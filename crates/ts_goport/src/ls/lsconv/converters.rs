@@ -1367,12 +1367,12 @@ mod tests {
         let original = "x";
         let parse_options = SourceFileParseOptions {
             file_name: "/component.vue".to_string(),
-            path: tspath::Path("/component.vue".to_string()),
+            path: tspath::Path::from("/component.vue"),
             ..Default::default()
         };
         let canonical = parse_source_file(&parse_options, " x", ScriptKind::TS);
         let mut supplemental_options = parse_options;
-        supplemental_options.path = tspath::Path("/component.vue::supplemental".to_string());
+        supplemental_options.path = tspath::Path::from("/component.vue::supplemental");
         let supplemental = parse_source_file(&supplemental_options, "  x", ScriptKind::TS);
         canonical.set_content_mapper_info(ContentMapperSourceFileInfo {
             original_text: original.to_string(),

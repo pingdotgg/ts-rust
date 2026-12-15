@@ -73,7 +73,7 @@ fn run_stability_api_usage(ctx: &mut RuleContext<'_, '_>, wanted: &'static str) 
     let mut diagnostics = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     ctx.tp
         .node_order(sf)
         .walk_preorder(|n| visit(ctx, &mut allow, &mut diagnostics, wanted, n));

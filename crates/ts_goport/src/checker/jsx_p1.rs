@@ -303,7 +303,7 @@ impl Checker {
             if attributes_type.is_nil() || self.is_type_any(attributes_type) {
                 return TypeId::NIL;
             }
-            // PERF (jsxname1): the attribute's `Name` (`text_name`), so the
+            // PERF: the attribute's `Name` (`text_name`), so the
             // property lookups compare name ids.
             return self.get_type_of_property_of_contextual_type(
                 attributes_type,
@@ -395,7 +395,7 @@ impl Checker {
             }
         }
         let jsx_namespace = self.get_jsx_namespace_at(node);
-        // PERF (jsxname1): the children name is interned once, so each member
+        // PERF: the children name is interned once, so each member
         // compares name ids, and the lookups below take each symbol's `Name`.
         let jsx_children_property_name = self.get_jsx_element_children_property_name(jsx_namespace);
         let mut discriminant_properties: Vec<Node> = Vec::new();
@@ -415,27 +415,14 @@ impl Checker {
                 discriminant_properties.push(p);
             }
         }
-        let mut discriminant_members: Vec<SymbolId> = Vec::new();
-        for s in self.get_properties_of_type(contextual_type) {
-            let keep = if !s.flags().intersects(SymbolFlags::OPTIONAL) || node.symbol().is_nil() {
-                false
-            } else {
-                let element = node.parent().parent();
-                let name = s.name();
-                if name == jsx_children_property_name
+        let discriminant_members = self.get_optional_discriminants(contextual_type, |name| {
+            let element = node.parent().parent();
+            node.symbol().is_nil()
+                || name == jsx_children_property_name
                     && is_jsx_element(element)
                     && !get_semantic_jsx_children(&element.children().nodes()).is_empty()
-                {
-                    false
-                } else {
-                    node.symbol().members().get(name).is_nil()
-                        && self.is_discriminant_property_key(contextual_type, TableKey::Name(name))
-                }
-            };
-            if keep {
-                discriminant_members.push(s);
-            }
-        }
+                || node.symbol().members().get(name).is_some()
+        });
         let mut discriminator = ObjectLiteralDiscriminator {
             props: discriminant_properties,
             members: discriminant_members,

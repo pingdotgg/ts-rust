@@ -521,7 +521,7 @@ impl Checker {
             for &augmentation in list {
                 if !is_global_scope_augmentation(augmentation.parent()) {
                     self.merge_module_augmentation(augmentation);
-                    // PERF (propfilt1): the merge can add names to the
+                    // PERF: the merge can add names to the
                     // members of Object or Function in place.
                     self.rebuild_augment_filters();
                 }
@@ -1380,11 +1380,10 @@ impl Checker {
 
     // Go: checker/checker.go:1800 getSuggestedLibForNonExistentName
     pub fn get_suggested_lib_for_non_existent_name(&mut self, name: &str) -> String {
-        let feature_map = get_feature_map();
-        if let Some(type_features) = feature_map.get(name) {
-            return type_features[0].lib.to_string();
-        }
-        String::new()
+        get_feature_map_entries(name)
+            .next()
+            .map(|entry| entry.lib.to_string())
+            .unwrap_or_default()
     }
 
     // Go: checker/checker.go:1808 getSuggestedSymbolForNonexistentSymbol
@@ -1459,8 +1458,7 @@ impl Checker {
     //   checker.go:8621) sets it, and the outer one (checker.go:16692 to
     //   16695) writes it again, so a kept entry can have seen `unknown`
     //   where a late member is now. Both are Property-like value symbols,
-    //   so no meaning that a name lookup asks for tells them apart (spell1
-    //   skeptic case c17 matches Go).
+    //   so no meaning that a name lookup asks for tells them apart.
     // The primitive type alias symbols are made on each call, as before, so a
     // hit makes the same symbols as a miss.
     // A project where a test runner's types are missing asks this for
@@ -1883,6 +1881,20 @@ impl Checker {
         declaration: Node,
         usage: Node,
     ) -> bool {
+        // PERF: a use after the end of the variable declaration is after the declaration
+        // in each case below, so the parent walks are not needed.
+        let root = get_root_declaration(declaration);
+        if is_variable_declaration(root) {
+            let statement = root.parent().parent();
+            let own_part = if is_for_in_or_of_statement(statement) {
+                statement.expression()
+            } else {
+                root
+            };
+            if usage.pos() >= own_part.end() {
+                return true;
+            }
+        }
         let declaration_file = get_source_file_of_node(declaration);
         let use_file = get_source_file_of_node(usage);
         if declaration_file != use_file {

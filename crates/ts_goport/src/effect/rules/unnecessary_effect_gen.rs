@@ -61,7 +61,7 @@ pub fn analyze_unnecessary_effect_gen(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }

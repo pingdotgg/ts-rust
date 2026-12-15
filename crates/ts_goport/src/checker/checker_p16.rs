@@ -128,6 +128,10 @@ impl Checker {
 
     // Go: checker/checker.go:14322 isDeprecatedSymbol
     pub fn is_deprecated_symbol(&mut self, symbol: SymbolId) -> bool {
+        // PERF: nearly all symbols end here.
+        if symbol.check_flags().intersects(CheckFlags::NO_DEPRECATION) {
+            return false;
+        }
         let parent_symbol = self.get_parent_of_symbol(symbol);
         let declarations = symbol.declarations();
         if parent_symbol.is_some() && declarations.len() > 1 {
@@ -316,7 +320,7 @@ impl Checker {
             {
                 merged_flags = merged_flags.without(SymbolFlags::CONST_ENUM_ONLY_MODULE);
             }
-            // memberflags1: an in-place merge (a transient target: the
+            // An in-place merge (a transient target: the
             // global and module augmentation merges of `initialize_checker`,
             // and `combine_symbol_tables` at check time) can make a property
             // in a resolved `properties` list optional, and then a stored
@@ -595,15 +599,23 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14625 getMergedSymbol
+    // PERF: this runs for each use of a name, and few symbols are merged. The
+    // mark is in the symbol (the nil symbol has none), so most calls ask no
+    // map.
+    #[inline]
     pub fn get_merged_symbol(&self, symbol: SymbolId) -> SymbolId {
-        if symbol.is_some() {
-            if let Some(&merged) = self.merged_symbols.get(&symbol) {
-                if merged.is_some() {
-                    return merged;
-                }
-            }
+        if !symbol.check_flags().intersects(CheckFlags::MAYBE_MERGED) {
+            return symbol;
         }
-        symbol
+        self.merged_symbol_of_marked(symbol)
+    }
+
+    #[inline(never)]
+    fn merged_symbol_of_marked(&self, symbol: SymbolId) -> SymbolId {
+        match self.merged_symbols.get(&symbol) {
+            Some(&merged) if merged.is_some() => merged,
+            _ => symbol,
+        }
     }
 
     // Go: checker/checker.go:14635 getParentOfSymbol
@@ -620,6 +632,7 @@ impl Checker {
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
         self.merged_symbols.insert(source, target);
+        source.mark_merged();
     }
 
     // Go: checker/checker.go:14646 getResolvedTarget (ts#64469)
@@ -675,13 +688,13 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14682 getLateBoundSymbol
-    // PERF: Most calls take the early exit. It compares the
-    // name by id (`COMPUTED_NAME`), and it is inlined: the rest is out of
-    // line (`get_late_bound_symbol_slow`), so the exit saves and restores no
-    // registers.
+    // PERF: most calls take the early exit. It is inlined, and the rest is
+    // out of line (`get_late_bound_symbol_slow`), so the exit saves and
+    // restores no registers.
     #[inline]
     pub fn get_late_bound_symbol(&mut self, symbol: SymbolId) -> SymbolId {
-        if !symbol.flags().intersects(SymbolFlags::CLASS_MEMBER) || symbol.name() != *COMPUTED_NAME
+        if !symbol.flags().intersects(SymbolFlags::CLASS_MEMBER)
+            || symbol.name() != INTERNAL_SYMBOL_NAME_COMPUTED
         {
             return symbol;
         }
@@ -1218,7 +1231,7 @@ impl Checker {
             return SymbolId::NIL;
         }
         let name_text = name.text();
-        // PERF (jsxname1): the export lookups below take the name's `Name`
+        // PERF: the export lookups below take the name's `Name`
         // (`text_name`), so they compare name ids.
         let name_key = name.text_name();
         let target_symbol =
@@ -1307,12 +1320,12 @@ impl Checker {
                     }
                 }
                 if is_import_or_export_specifier(specifier)
+                    && name_text != INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
                     && self.is_only_importable_as_default(
                         module_specifier,
                         module_symbol,
                         import_attributes_type,
                     )
-                    && name_text != INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
                 {
                     let module_kind_string = self.module_kind.string();
                     self.error(
@@ -1439,29 +1452,34 @@ impl Checker {
         import_attributes_type: TypeId,
     ) -> bool {
         // In Node.js, JSON modules don't get named exports
-        if ModuleKind::NODE16 <= self.module_kind && self.module_kind <= ModuleKind::NODE_NEXT {
-            let usage_mode = self.get_emit_syntax_for_module_specifier_expression(usage);
-            if usage_mode == ModuleKind::ES_NEXT {
-                if resolved_module.is_nil() {
-                    resolved_module = self.resolve_external_module_name(
-                        usage,
-                        usage,
-                        true, /*ignoreErrors*/
-                        import_attributes_type,
-                    );
-                }
-                let mut target_file = Node::NIL;
-                if resolved_module.is_some() {
-                    target_file = get_source_file_of_module(resolved_module);
-                }
-                return target_file.is_some()
-                    && (is_json_source_file(target_file)
-                        || tspath_get_declaration_file_extension(source_file_file_name(
-                            target_file,
-                        )) == ".d.json.ts");
-            }
+        if !(ModuleKind::NODE16 <= self.module_kind && self.module_kind <= ModuleKind::NODE_NEXT) {
+            return false;
         }
-        false
+        let is_json_module = |module: SymbolId| {
+            let target_file = get_source_file_of_module(module);
+            target_file.is_some()
+                && with_source_file_info(target_file, |info| {
+                    let file_name = info.file_name();
+                    info.script_kind == ScriptKind::JSON
+                        || file_name.ends_with(".d.json.ts")
+                            && tspath_get_declaration_file_extension(file_name) == ".d.json.ts"
+                })
+        };
+        // PERF: Go reads the mode of `usage` first. It is a lookup in the program, and few modules are JSON.
+        if resolved_module.is_some() && !is_json_module(resolved_module)
+            || self.get_emit_syntax_for_module_specifier_expression(usage) != ModuleKind::ES_NEXT
+        {
+            return false;
+        }
+        if resolved_module.is_nil() {
+            resolved_module = self.resolve_external_module_name(
+                usage,
+                usage,
+                true, /*ignoreErrors*/
+                import_attributes_type,
+            );
+        }
+        resolved_module.is_some() && is_json_module(resolved_module)
     }
 
     // Go: checker/checker.go:15117 canHaveSyntheticDefault
@@ -1681,8 +1699,3 @@ fn tspath_get_base_file_name(path: &str) -> &str {
         None => trimmed,
     }
 }
-
-/// `INTERNAL_SYMBOL_NAME_COMPUTED` as a `Name`, so `get_late_bound_symbol`
-/// compares ids and does not read the name text.
-static COMPUTED_NAME: std::sync::LazyLock<Name> =
-    std::sync::LazyLock::new(|| Name::from(INTERNAL_SYMBOL_NAME_COMPUTED));

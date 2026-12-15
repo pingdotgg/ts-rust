@@ -1174,7 +1174,7 @@ mod tests {
             (3.0, 646.0, 0x7fed_906a_378b_5987),
             (3.0, 647.0, f64::INFINITY.to_bits()),
             // Ties after the 256-bit rounding that num-bigint's to_f64 rounds
-            // down (gopow1 skeptic).
+            // down.
             (21_265.0, 58.0, 0x740c_3b21_e289_64df),
             (228_861.0, 36.0, 0x67fe_de2f_6ded_4ea1),
             (321_798.0, 7.0, 0x47f0_cd57_547b_4e59),

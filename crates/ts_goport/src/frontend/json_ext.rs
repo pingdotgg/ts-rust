@@ -52,7 +52,7 @@ goport_cell::shape_custom!(Json, AnyValue);
 /// Go `any` decoded from JSON (LSPAny): nil, `bool`, `float64`, `string`,
 /// `[]any` and `map[string]any`.
 /// PORT: `Object` keeps insertion order; Go map order is random.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Default, PartialEq)]
 pub enum LspAny {
     #[default]
     Null,
@@ -73,6 +73,21 @@ impl Clone for LspAny {
             LspAny::String(v) => LspAny::String(v.clone()),
             LspAny::Array(v) => LspAny::Array(v.clone()),
             LspAny::Object(v) => LspAny::Object(v.clone()),
+        }
+    }
+}
+
+// By hand: a build with `-Zfmt-debug=shallow` cuts a derive to the variant
+// name, and the language server logs this text.
+impl std::fmt::Debug for LspAny {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LspAny::Null => f.write_str("Null"),
+            LspAny::Bool(v) => f.debug_tuple("Bool").field(v).finish(),
+            LspAny::Number(v) => f.debug_tuple("Number").field(v).finish(),
+            LspAny::String(v) => f.debug_tuple("String").field(v).finish(),
+            LspAny::Array(v) => f.debug_tuple("Array").field(v).finish(),
+            LspAny::Object(v) => f.debug_tuple("Object").field(v).finish(),
         }
     }
 }

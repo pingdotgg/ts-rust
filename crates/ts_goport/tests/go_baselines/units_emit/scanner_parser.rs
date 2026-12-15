@@ -15,8 +15,8 @@
 
 use super::Subtests;
 use super::childprog::{in_child, install_map_fs, new_program, source_file};
+use super::must;
 use super::parsetestutil::{check_diagnostics, parse_type_script, parse_type_script_file};
-use super::{leak, must};
 use crate::support::vfstest::MapFs;
 use ts_goport::ast::{
     get_reparsed_node_for_node, get_source_file_of_node, source_file_diagnostics,
@@ -34,10 +34,10 @@ fn parse(name: &str, text: &str, kind: ScriptKind) -> Arc<SourceFile> {
     parse_source_file(
         &SourceFileParseOptions {
             file_name: name.to_string(),
-            path: Path(name.to_string()),
+            path: Path::from(name),
             ..Default::default()
         },
-        leak(text),
+        FileText::Shared(text.into()),
         kind,
     )
 }

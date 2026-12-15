@@ -426,11 +426,6 @@ pub(crate) fn get_literal_text(
     }
 }
 
-// Go: printer/utilities.go:341 isNotPrologueDirective
-pub(crate) fn is_not_prologue_directive(node: Node) -> bool {
-    !is_prologue_directive(node)
-}
-
 // Go: printer/utilities.go:345 RangeIsOnSingleLine
 pub fn range_is_on_single_line(r: TextRange, source_file: &SourceFile) -> bool {
     range_start_is_on_same_line_as_range_end(r, r, source_file)

@@ -24,7 +24,7 @@ fn run_strict_boolean_expressions(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnost
         |checks: &FxHashMap<Node, bool>, n: Node| checks.get(&n).copied().unwrap_or(false);
 
     // Breadth-first traversal matching the reference implementation
-    // PERF: the queue holds node order indexes (effperf4).
+    // PERF: the queue holds node order indexes.
     let order = ctx.tp.node_order(ctx.source_file);
     let mut node_to_visit: VecDeque<u32> = order.children(0).collect();
 

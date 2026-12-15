@@ -1,6 +1,7 @@
 use crate::contentmapper::Mapper;
 use crate::frontend::json_ext::JsonValue;
 use crate::frontend::prelude::*;
+use crate::frontend::tsoptions::option_fields::{OPTION_FIELD_NAMES, OptionField, option_fields};
 
 // Port of tsoptions/parsinghelpers.go.
 //
@@ -43,7 +44,9 @@ pub fn parse_string_array(value: &CompilerOptionsValue) -> Option<Vec<String>> {
 // Go: tsoptions/parsinghelpers.go:45 parseStringMap
 // PORT: the Go map values are `[]string`; a nil slice (a non-array value)
 // is `None`, so `verifyCompilerOptions` can tell nil from empty.
-fn parse_string_map(value: &CompilerOptionsValue) -> Option<IndexMap<String, Option<Vec<String>>>> {
+pub(super) fn parse_string_map(
+    value: &CompilerOptionsValue,
+) -> Option<IndexMap<String, Option<Vec<String>>>> {
     if let CompilerOptionsValue::Map(m) = value {
         let mut result = IndexMap::with_capacity(m.len());
         for (k, v) in m {
@@ -365,298 +368,46 @@ fn parse_compiler_options_worker(
     if let Some(option) = option {
         key = option.name;
     }
-    match key {
-        "allowJs" => all_options.allow_js = parse_tristate(value),
-        "allowImportingTsExtensions" => {
-            all_options.allow_importing_ts_extensions = parse_tristate(value)
-        }
-        "allowSyntheticDefaultImports" => {
-            all_options.allow_synthetic_default_imports = parse_tristate(value)
-        }
-        "allowNonTsExtensions" => all_options.allow_non_ts_extensions = parse_tristate(value),
-        "allowUmdGlobalAccess" => all_options.allow_umd_global_access = parse_tristate(value),
-        "allowUnreachableCode" => all_options.allow_unreachable_code = parse_tristate(value),
-        "allowUnusedLabels" => all_options.allow_unused_labels = parse_tristate(value),
-        "allowArbitraryExtensions" => {
-            all_options.allow_arbitrary_extensions = parse_tristate(value)
-        }
-        "alwaysStrict" => all_options.always_strict = parse_tristate(value),
-        "assumeChangesOnlyAffectDirectDependencies" => {
-            all_options.assume_changes_only_affect_direct_dependencies = parse_tristate(value);
-        }
-        "baseUrl" => all_options.base_url = parse_string(value),
-        "build" => all_options.build = parse_tristate(value),
-        "checkJs" => all_options.check_js = parse_tristate(value),
-        "customConditions" => all_options.custom_conditions = parse_string_array(value),
-        "composite" => all_options.composite = parse_tristate(value),
-        "declarationDir" => all_options.declaration_dir = parse_string(value),
-        "deduplicatePackages" => all_options.deduplicate_packages = parse_tristate(value),
-        "diagnostics" => all_options.diagnostics = parse_tristate(value),
-        "disableSizeLimit" => all_options.disable_size_limit = parse_tristate(value),
-        "disableSourceOfProjectReferenceRedirect" => {
-            all_options.disable_source_of_project_reference_redirect = parse_tristate(value);
-        }
-        "disableSolutionSearching" => {
-            all_options.disable_solution_searching = parse_tristate(value)
-        }
-        "disableReferencedProjectLoad" => {
-            all_options.disable_referenced_project_load = parse_tristate(value)
-        }
-        "declarationMap" => all_options.declaration_map = parse_tristate(value),
-        "declaration" => all_options.declaration = parse_tristate(value),
-        "downlevelIteration" => all_options.downlevel_iteration = parse_tristate(value),
-        "erasableSyntaxOnly" => all_options.erasable_syntax_only = parse_tristate(value),
-        "emitDeclarationOnly" => all_options.emit_declaration_only = parse_tristate(value),
-        "extendedDiagnostics" => all_options.extended_diagnostics = parse_tristate(value),
-        "emitDecoratorMetadata" => all_options.emit_decorator_metadata = parse_tristate(value),
-        "emitBOM" => all_options.emit_bom = parse_tristate(value),
-        "esModuleInterop" => all_options.es_module_interop = parse_tristate(value),
-        "exactOptionalPropertyTypes" => {
-            all_options.exact_optional_property_types = parse_tristate(value)
-        }
-        "explainFiles" => all_options.explain_files = parse_tristate(value),
-        "experimentalDecorators" => all_options.experimental_decorators = parse_tristate(value),
-        "forceConsistentCasingInFileNames" => {
-            all_options.force_consistent_casing_in_file_names = parse_tristate(value)
-        }
-        "generateCpuProfile" => all_options.generate_cpu_profile = parse_string(value),
-        "generateTrace" => all_options.generate_trace = parse_string(value),
-        "isolatedModules" => all_options.isolated_modules = parse_tristate(value),
-        "ignoreConfig" => all_options.ignore_config = parse_tristate(value),
-        "ignoreDeprecations" => all_options.ignore_deprecations = parse_string(value),
-        "importHelpers" => all_options.import_helpers = parse_tristate(value),
-        "incremental" => all_options.incremental = parse_tristate(value),
-        "init" => all_options.init = parse_tristate(value),
-        "inlineSourceMap" => all_options.inline_source_map = parse_tristate(value),
-        "inlineSources" => all_options.inline_sources = parse_tristate(value),
-        "isolatedDeclarations" => all_options.isolated_declarations = parse_tristate(value),
-        "jsx" => all_options.jsx = float_or_int32_to_flag(value, as_jsx_emit, JsxEmit),
-        "jsxFactory" => all_options.jsx_factory = parse_string(value),
-        "jsxFragmentFactory" => all_options.jsx_fragment_factory = parse_string(value),
-        "jsxImportSource" => all_options.jsx_import_source = parse_string(value),
-        "lib" => {
-            if let CompilerOptionsValue::StringList(lib) = value {
-                all_options.lib = Some(lib.clone());
-            } else {
-                all_options.lib = parse_string_array(value);
-            }
-        }
-        "libReplacement" => all_options.lib_replacement = parse_tristate(value),
-        "listEmittedFiles" => all_options.list_emitted_files = parse_tristate(value),
-        "listFiles" => all_options.list_files = parse_tristate(value),
-        "listFilesOnly" => all_options.list_files_only = parse_tristate(value),
-        "locale" => all_options.locale = parse_string(value),
-        // ts#64159 (options_generated.go:105): tspath.ToSourceMapLocation,
+    match (key, value) {
+        // The fields that do not have the parser of their type.
+        ("lib", CompilerOptionsValue::StringList(lib)) => all_options.lib = Some(lib.clone()),
+        // ts#64159 (options_generated.go:105, 208): tspath.ToSourceMapLocation,
         // slashes normalized, not rooted.
-        "mapRoot" => all_options.map_root = normalize_slashes(&parse_string(value)),
-        "module" => all_options.module = float_or_int32_to_flag(value, as_module_kind, ModuleKind),
-        "moduleDetectionKind" => {
-            all_options.module_detection =
-                float_or_int32_to_flag(value, as_module_detection_kind, ModuleDetectionKind);
-        }
-        "moduleResolution" => {
-            all_options.module_resolution =
-                float_or_int32_to_flag(value, as_module_resolution_kind, ModuleResolutionKind);
-        }
-        "moduleSuffixes" => all_options.module_suffixes = parse_string_array(value),
-        "moduleDetection" => {
-            all_options.module_detection =
-                float_or_int32_to_flag(value, as_module_detection_kind, ModuleDetectionKind);
-        }
-        "noCheck" => all_options.no_check = parse_tristate(value),
-        "noFallthroughCasesInSwitch" => {
-            all_options.no_fallthrough_cases_in_switch = parse_tristate(value)
-        }
-        "noEmitForJsFiles" => all_options.no_emit_for_js_files = parse_tristate(value),
-        "noErrorTruncation" => all_options.no_error_truncation = parse_tristate(value),
-        "noImplicitAny" => all_options.no_implicit_any = parse_tristate(value),
-        "noImplicitThis" => all_options.no_implicit_this = parse_tristate(value),
-        "noLib" => all_options.no_lib = parse_tristate(value),
-        "noPropertyAccessFromIndexSignature" => {
-            all_options.no_property_access_from_index_signature = parse_tristate(value)
-        }
-        "noUncheckedIndexedAccess" => {
-            all_options.no_unchecked_indexed_access = parse_tristate(value)
-        }
-        "noEmitHelpers" => all_options.no_emit_helpers = parse_tristate(value),
-        "noEmitOnError" => all_options.no_emit_on_error = parse_tristate(value),
-        "noImplicitReturns" => all_options.no_implicit_returns = parse_tristate(value),
-        "noUnusedLocals" => all_options.no_unused_locals = parse_tristate(value),
-        "noUnusedParameters" => all_options.no_unused_parameters = parse_tristate(value),
-        "noImplicitOverride" => all_options.no_implicit_override = parse_tristate(value),
-        "noUncheckedSideEffectImports" => {
-            all_options.no_unchecked_side_effect_imports = parse_tristate(value)
-        }
-        "outFile" => all_options.out_file = parse_string(value),
-        "noResolve" => all_options.no_resolve = parse_tristate(value),
-        "paths" => all_options.paths = parse_string_map(value),
-        "plugins" => {
+        ("mapRoot", _) => all_options.map_root = normalize_slashes(&parse_string(value)),
+        ("sourceRoot", _) => all_options.source_root = normalize_slashes(&parse_string(value)),
+        ("moduleDetectionKind", _) => all_options.module_detection.parse_value(value),
+        ("plugins", _) => {
             // Effect-TS/tsgo patch 013: parse @effect/language-service plugin configuration.
             all_options.effect =
                 crate::effect::etscore::parse_from_plugins(value).map(std::sync::Arc::new);
             // Native TypeScript does not load plugins; retain them only so tools can report the incompatibility.
-            // PORT: Go `core.Map` keeps a nil `[]any` (`NilList`) nil.
-            if let CompilerOptionsValue::NilList = value {
-                all_options.plugins = None;
-            } else if let CompilerOptionsValue::List(plugins) = value {
-                all_options.plugins = Some(
-                    plugins
-                        .iter()
-                        .map(|plugin| {
-                            if let CompilerOptionsValue::Map(plugin_map) = plugin {
-                                return PluginImport {
-                                    name: parse_string(
-                                        plugin_map
-                                            .get("name")
-                                            .unwrap_or(&CompilerOptionsValue::Nil),
-                                    ),
-                                };
-                            }
-                            PluginImport::default()
-                        })
-                        .collect(),
-                );
+            if let CompilerOptionsValue::NilList | CompilerOptionsValue::List(_) = value {
+                all_options.plugins.parse_value(value);
             }
         }
-        "preserveWatchOutput" => all_options.preserve_watch_output = parse_tristate(value),
-        "preserveConstEnums" => all_options.preserve_const_enums = parse_tristate(value),
-        "preserveSymlinks" => all_options.preserve_symlinks = parse_tristate(value),
-        "project" => all_options.project = parse_string(value),
-        "pretty" => all_options.pretty = parse_tristate(value),
-        "resolveJsonModule" => all_options.resolve_json_module = parse_tristate(value),
-        "resolvePackageJsonExports" => {
-            all_options.resolve_package_json_exports = parse_tristate(value)
-        }
-        "resolvePackageJsonImports" => {
-            all_options.resolve_package_json_imports = parse_tristate(value)
-        }
-        "reactNamespace" => all_options.react_namespace = parse_string(value),
-        "rewriteRelativeImportExtensions" => {
-            all_options.rewrite_relative_import_extensions = parse_tristate(value)
-        }
-        "rootDir" => all_options.root_dir = parse_string(value),
-        "rootDirs" => all_options.root_dirs = parse_string_array(value),
-        "removeComments" => all_options.remove_comments = parse_tristate(value),
-        "stableTypeOrdering" => all_options.stable_type_ordering = parse_tristate(value),
-        "strict" => all_options.strict = parse_tristate(value),
-        "strictBindCallApply" => all_options.strict_bind_call_apply = parse_tristate(value),
-        "strictBuiltinIteratorReturn" => {
-            all_options.strict_builtin_iterator_return = parse_tristate(value)
-        }
-        "strictFunctionTypes" => all_options.strict_function_types = parse_tristate(value),
-        "strictNullChecks" => all_options.strict_null_checks = parse_tristate(value),
-        "strictPropertyInitialization" => {
-            all_options.strict_property_initialization = parse_tristate(value)
-        }
-        "skipDefaultLibCheck" => all_options.skip_default_lib_check = parse_tristate(value),
-        "sourceMap" => all_options.source_map = parse_tristate(value),
-        // ts#64159 (options_generated.go:208): tspath.ToSourceMapLocation.
-        "sourceRoot" => all_options.source_root = normalize_slashes(&parse_string(value)),
-        "stripInternal" => all_options.strip_internal = parse_tristate(value),
-        "suppressOutputPathCheck" => all_options.suppress_output_path_check = parse_tristate(value),
-        "target" => {
-            all_options.target = float_or_int32_to_flag(value, as_script_target, ScriptTarget)
-        }
-        "traceResolution" => all_options.trace_resolution = parse_tristate(value),
-        "tsBuildInfoFile" => all_options.ts_build_info_file = parse_string(value),
-        "typeRoots" => all_options.type_roots = parse_string_array(value),
-        "types" => all_options.types = parse_string_array(value),
-        "useDefineForClassFields" => {
-            all_options.use_define_for_class_fields = parse_tristate(value)
-        }
-        "useUnknownInCatchVariables" => {
-            all_options.use_unknown_in_catch_variables = parse_tristate(value)
-        }
-        "verbatimModuleSyntax" => all_options.verbatim_module_syntax = parse_tristate(value),
-        "version" => all_options.version = parse_tristate(value),
-        "help" => all_options.help = parse_tristate(value),
-        "all" => all_options.all = parse_tristate(value),
-        "maxNodeModuleJsDepth" => all_options.max_node_module_js_depth = parse_number(value),
-        "skipLibCheck" => all_options.skip_lib_check = parse_tristate(value),
-        "noEmit" => all_options.no_emit = parse_tristate(value),
-        "showConfig" => all_options.show_config = parse_tristate(value),
-        "configFilePath" => all_options.config_file_path = parse_string(value),
-        "noDtsResolution" => all_options.no_dts_resolution = parse_tristate(value),
-        "pathsBasePath" => all_options.paths_base_path = parse_string(value),
-        "outDir" => all_options.out_dir = parse_string(value),
-        "newLine" => {
-            all_options.new_line = float_or_int32_to_flag(value, as_new_line_kind, NewLineKind)
-        }
-        "watch" => all_options.watch = parse_tristate(value),
-        "pprofDir" => all_options.pprof_dir = parse_string(value),
-        "singleThreaded" => all_options.single_threaded = parse_tristate(value),
-        "quiet" => all_options.quiet = parse_tristate(value),
-        "checkers" => all_options.checkers = parse_number(value),
-        "runExternalCode" => all_options.run_external_code = parse_tristate(value),
         _ => {
-            // different than any key above
-            return false;
+            let Some(i) = OPTION_FIELD_NAMES
+                .iter()
+                .position(|names| names.json == key)
+            else {
+                // different than any key above
+                return false;
+            };
+            option_fields(all_options)[i].parse_value(value);
         }
     }
     true
 }
 
-// PORT: Go `value.(T)` for the enum types of `floatOrInt32ToFlag`. One
-// accessor per Go type argument.
-fn as_jsx_emit(value: &CompilerOptionsValue) -> Option<JsxEmit> {
-    if let CompilerOptionsValue::JsxEmit(v) = value {
-        Some(*v)
-    } else {
-        None
-    }
-}
-fn as_module_kind(value: &CompilerOptionsValue) -> Option<ModuleKind> {
-    if let CompilerOptionsValue::ModuleKind(v) = value {
-        Some(*v)
-    } else {
-        None
-    }
-}
-fn as_module_detection_kind(value: &CompilerOptionsValue) -> Option<ModuleDetectionKind> {
-    if let CompilerOptionsValue::ModuleDetectionKind(v) = value {
-        Some(*v)
-    } else {
-        None
-    }
-}
-fn as_module_resolution_kind(value: &CompilerOptionsValue) -> Option<ModuleResolutionKind> {
-    if let CompilerOptionsValue::ModuleResolutionKind(v) = value {
-        Some(*v)
-    } else {
-        None
-    }
-}
-fn as_script_target(value: &CompilerOptionsValue) -> Option<ScriptTarget> {
-    if let CompilerOptionsValue::ScriptTarget(v) = value {
-        Some(*v)
-    } else {
-        None
-    }
-}
-fn as_new_line_kind(value: &CompilerOptionsValue) -> Option<NewLineKind> {
-    if let CompilerOptionsValue::NewLineKind(v) = value {
-        Some(*v)
-    } else {
-        None
-    }
-}
-
 // Go: tsoptions/parsinghelpers.go:348 floatOrInt32ToFlag
-// PORT: the Go type parameter `T ~int32` is the pair (`typed`, `from_i32`):
-// `typed` is Go `value.(T)` and `from_i32` is the Go conversion `T(...)`.
-// Go `value.(float64)` panics on another type; so does this port. A JSON
-// value of another type comes from a bad `.tsbuildinfo` (`"module": "x"`),
-// and the panic has Go's runtime text.
-fn float_or_int32_to_flag<T>(
-    value: &CompilerOptionsValue,
-    typed: fn(&CompilerOptionsValue) -> Option<T>,
-    from_i32: fn(i32) -> T,
-) -> T {
-    if let Some(v) = typed(value) {
-        return v;
-    }
+// PORT: the part for a value that is not of the enum type (`option_fields.rs`
+// has the Go `value.(T)`); the caller converts the int. Go `value.(float64)`
+// panics on another type; so does this port. A JSON value of another type
+// comes from a bad `.tsbuildinfo` (`"module": "x"`), and the panic has Go's
+// runtime text.
+pub(super) fn float_or_int32_to_flag(value: &CompilerOptionsValue) -> i32 {
     let go_type = match value {
-        CompilerOptionsValue::Number(f) => return from_i32(*f as i32),
+        CompilerOptionsValue::Number(f) => return *f as i32,
         CompilerOptionsValue::Nil => "nil",
         CompilerOptionsValue::Bool(_) => "bool",
         CompilerOptionsValue::String(_) => "string",
@@ -725,8 +476,8 @@ pub fn merge_compiler_options_with_paths<'a>(
 // with optional awareness of explicitly set null values in the raw JSON.
 // Fields in the source options will overwrite the corresponding fields in the target options,
 // including when they are explicitly set to null in the raw configuration (if rawSource is provided).
-// PORT: Go loops over the struct fields by reflection. The Rust port lists
-// each field with its Go json name, in Go field order. Go `IsZero` is
+// PORT: Go loops over the struct fields by reflection. The Rust port loops
+// over `option_fields`, in Go field order. Go `IsZero` is
 // `== Default::default()`. Go `[]string` fields are `Option<Vec<String>>`,
 // so `None` (nil) is zero and `Some(vec![])` (empty non-nil) is not, as in
 // Go. Go `rawSource any` is the map it must
@@ -757,158 +508,19 @@ pub fn merge_compiler_options<'a>(
         }
     }
 
-    // Go `reflect.Value.IsZero` for one field.
-    fn is_zero_value<T: Default + PartialEq>(value: &T) -> bool {
-        *value == T::default()
-    }
-
     // Do the merge, handling explicit nulls during the normal merge
-    macro_rules! merge_fields {
-        ($($field:ident => $json:literal,)*) => {
-            $(
-                // Get the JSON field name for this struct field and check if it's explicitly null
-                if explicit_null_fields.contains($json) {
-                    target_options.$field = Default::default();
-                } else if !is_zero_value(&source_options.$field) {
-                    // Normal merge behavior: copy non-zero fields
-                    target_options.$field = source_options.$field.clone();
-                }
-            )*
-        };
-    }
-    merge_fields! {
-        allow_js => "allowJs",
-        allow_arbitrary_extensions => "allowArbitraryExtensions",
-        allow_importing_ts_extensions => "allowImportingTsExtensions",
-        allow_non_ts_extensions => "allowNonTsExtensions",
-        allow_umd_global_access => "allowUmdGlobalAccess",
-        allow_unreachable_code => "allowUnreachableCode",
-        allow_unused_labels => "allowUnusedLabels",
-        assume_changes_only_affect_direct_dependencies => "assumeChangesOnlyAffectDirectDependencies",
-        check_js => "checkJs",
-        custom_conditions => "customConditions",
-        composite => "composite",
-        emit_declaration_only => "emitDeclarationOnly",
-        emit_bom => "emitBOM",
-        emit_decorator_metadata => "emitDecoratorMetadata",
-        declaration => "declaration",
-        declaration_dir => "declarationDir",
-        declaration_map => "declarationMap",
-        deduplicate_packages => "deduplicatePackages",
-        disable_size_limit => "disableSizeLimit",
-        disable_source_of_project_reference_redirect => "disableSourceOfProjectReferenceRedirect",
-        disable_solution_searching => "disableSolutionSearching",
-        disable_referenced_project_load => "disableReferencedProjectLoad",
-        erasable_syntax_only => "erasableSyntaxOnly",
-        exact_optional_property_types => "exactOptionalPropertyTypes",
-        experimental_decorators => "experimentalDecorators",
-        force_consistent_casing_in_file_names => "forceConsistentCasingInFileNames",
-        isolated_modules => "isolatedModules",
-        isolated_declarations => "isolatedDeclarations",
-        ignore_config => "ignoreConfig",
-        ignore_deprecations => "ignoreDeprecations",
-        import_helpers => "importHelpers",
-        inline_source_map => "inlineSourceMap",
-        inline_sources => "inlineSources",
-        init => "init",
-        incremental => "incremental",
-        jsx => "jsx",
-        jsx_factory => "jsxFactory",
-        jsx_fragment_factory => "jsxFragmentFactory",
-        jsx_import_source => "jsxImportSource",
-        lib => "lib",
-        lib_replacement => "libReplacement",
-        locale => "locale",
-        map_root => "mapRoot",
-        module => "module",
-        module_resolution => "moduleResolution",
-        module_suffixes => "moduleSuffixes",
-        module_detection => "moduleDetection",
-        new_line => "newLine",
-        no_emit => "noEmit",
-        no_check => "noCheck",
-        no_error_truncation => "noErrorTruncation",
-        no_fallthrough_cases_in_switch => "noFallthroughCasesInSwitch",
-        no_implicit_any => "noImplicitAny",
-        no_implicit_this => "noImplicitThis",
-        no_implicit_returns => "noImplicitReturns",
-        no_emit_helpers => "noEmitHelpers",
-        no_lib => "noLib",
-        no_property_access_from_index_signature => "noPropertyAccessFromIndexSignature",
-        no_unchecked_indexed_access => "noUncheckedIndexedAccess",
-        no_emit_on_error => "noEmitOnError",
-        no_unused_locals => "noUnusedLocals",
-        no_unused_parameters => "noUnusedParameters",
-        no_resolve => "noResolve",
-        no_implicit_override => "noImplicitOverride",
-        no_unchecked_side_effect_imports => "noUncheckedSideEffectImports",
-        out_dir => "outDir",
-        paths => "paths",
-        plugins => "plugins",
-        preserve_const_enums => "preserveConstEnums",
-        preserve_symlinks => "preserveSymlinks",
-        project => "project",
-        resolve_json_module => "resolveJsonModule",
-        resolve_package_json_exports => "resolvePackageJsonExports",
-        resolve_package_json_imports => "resolvePackageJsonImports",
-        remove_comments => "removeComments",
-        rewrite_relative_import_extensions => "rewriteRelativeImportExtensions",
-        react_namespace => "reactNamespace",
-        root_dir => "rootDir",
-        root_dirs => "rootDirs",
-        skip_lib_check => "skipLibCheck",
-        stable_type_ordering => "stableTypeOrdering",
-        strict => "strict",
-        strict_bind_call_apply => "strictBindCallApply",
-        strict_builtin_iterator_return => "strictBuiltinIteratorReturn",
-        strict_function_types => "strictFunctionTypes",
-        strict_null_checks => "strictNullChecks",
-        strict_property_initialization => "strictPropertyInitialization",
-        strip_internal => "stripInternal",
-        skip_default_lib_check => "skipDefaultLibCheck",
-        source_map => "sourceMap",
-        source_root => "sourceRoot",
-        suppress_output_path_check => "suppressOutputPathCheck",
-        target => "target",
-        trace_resolution => "traceResolution",
-        ts_build_info_file => "tsBuildInfoFile",
-        type_roots => "typeRoots",
-        types => "types",
-        use_define_for_class_fields => "useDefineForClassFields",
-        use_unknown_in_catch_variables => "useUnknownInCatchVariables",
-        verbatim_module_syntax => "verbatimModuleSyntax",
-        max_node_module_js_depth => "maxNodeModuleJsDepth",
-        allow_synthetic_default_imports => "allowSyntheticDefaultImports",
-        always_strict => "alwaysStrict",
-        base_url => "baseUrl",
-        downlevel_iteration => "downlevelIteration",
-        es_module_interop => "esModuleInterop",
-        out_file => "outFile",
-        config_file_path => "configFilePath",
-        no_dts_resolution => "noDtsResolution",
-        paths_base_path => "pathsBasePath",
-        diagnostics => "diagnostics",
-        extended_diagnostics => "extendedDiagnostics",
-        generate_cpu_profile => "generateCpuProfile",
-        generate_trace => "generateTrace",
-        list_emitted_files => "listEmittedFiles",
-        list_files => "listFiles",
-        explain_files => "explainFiles",
-        list_files_only => "listFilesOnly",
-        no_emit_for_js_files => "noEmitForJsFiles",
-        preserve_watch_output => "preserveWatchOutput",
-        pretty => "pretty",
-        version => "version",
-        watch => "watch",
-        show_config => "showConfig",
-        build => "build",
-        help => "help",
-        all => "all",
-        run_external_code => "runExternalCode",
-        pprof_dir => "pprofDir",
-        single_threaded => "singleThreaded",
-        quiet => "quiet",
-        checkers => "checkers",
+    let mut source_options = source_options.clone();
+    let fields = option_fields(target_options)
+        .into_iter()
+        .zip(option_fields(&mut source_options));
+    for (names, (target, source)) in OPTION_FIELD_NAMES.iter().zip(fields) {
+        // Get the JSON field name for this struct field and check if it's explicitly null
+        if explicit_null_fields.contains(names.json) {
+            target.set_zero();
+        } else {
+            // Normal merge behavior: copy non-zero fields
+            target.merge(source);
+        }
     }
 
     target_options
@@ -1200,7 +812,7 @@ mod tests {
         };
         let (json, errors) = parse_config_file_text_to_json(
             "/tsconfig.json",
-            Path("/tsconfig.json".to_string()),
+            Path::from("/tsconfig.json"),
             r#"{"types": [null, null], "lib": []}"#,
         );
         assert!(errors.is_empty());

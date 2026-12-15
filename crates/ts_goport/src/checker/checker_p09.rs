@@ -1,6 +1,7 @@
 //! Port of Go `checker/checker.go` lines 7528-8444 (checkExpression through
 //! resolveSignature).
 
+use super::checker_p32::as_strs;
 use crate::prelude::*;
 
 // PORT: Go `hasInferenceCandidates(info)` (inference.go) inlined as a local
@@ -49,6 +50,7 @@ impl Checker {
         let save_current_node = self.current_node;
         self.current_node = node;
         self.instantiation_count = 0;
+        self.infer_memo.checked_expressions += 1;
         EnteredExpression {
             _trace: trace,
             save_current_node,
@@ -84,12 +86,11 @@ impl Checker {
     // again for the call. The second check gives the same type when the first
     // had no effect (see `effects`) and read no contextual type (an enclosing
     // function can have another one now), and when nothing that runs now can
-    // change the answer: a flow loop, a binding pattern or a blocked inference.
+    // change the answer: a flow loop or a binding pattern.
     pub fn check_callee(&mut self, node: Node) -> TypeId {
         if !self.flow_loop_stack.is_empty()
             || !self.contextual_binding_patterns.is_empty()
             || self.flow_analysis_disabled
-            || self.is_inference_partially_blocked
             || self.tracer.is_some()
         {
             return self.check_expression(node);
@@ -103,14 +104,14 @@ impl Checker {
             self.flow_invocation_count += i32::from(has_flow);
             return t;
         }
-        let mut before = self.effects();
+        let (effects, flow) = (self.effects(), self.flow_invocation_count);
         let contextual_type_reads = self.contextual_type_reads;
         let t = self.check_expression(node);
-        let after = self.effects();
-        let has_flow = before.flow_invocations != after.flow_invocations;
-        before.flow_invocations = after.flow_invocations;
-        if before == after && contextual_type_reads == self.contextual_type_reads {
-            self.settled_callees.put(key, (t, has_flow));
+        let flow = self.flow_invocation_count - flow;
+        if self.effects() == effects + flow as u64
+            && self.contextual_type_reads == contextual_type_reads
+        {
+            self.settled_callees.put(key, (t, flow != 0));
         }
         t
     }
@@ -792,7 +793,7 @@ impl Checker {
                 c.is_template_literal_contextual_type(t)
             })
         } {
-            return self.get_template_literal_type(&texts, &types);
+            return self.get_template_literal_type(&as_strs(&texts), &types);
         }
         self.string_type
     }
@@ -1551,8 +1552,8 @@ impl Checker {
             return cached;
         }
         let save_resolution_start = self.resolution_start;
-        // The answer can depend on the resolution that runs now (see `Checker::effects`).
-        self.const_type_variable_memo.mark += u64::from(cached.is_some());
+        // The answer can be another one after the resolution that runs now.
+        self.infer_memo.unsettled += u32::from(cached.is_some());
         if cached.is_nil() {
             // If we haven't already done so, temporarily reset the resolution stack. This allows us to
             // handle "inverted" situations where, for example, an API client asks for the type of a symbol

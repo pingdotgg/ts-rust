@@ -307,7 +307,7 @@ fn test_get_source_file_for_resolved_module_uses_resolved_path() {
             );
             let resolved = ts_goport::program::ResolvedModule {
                 resolved_file_name: "/different.ts".to_string(),
-                resolved_path: ts_goport::frontend::tspath::Path("/resolved.ts".to_string()),
+                resolved_path: ts_goport::frontend::tspath::Path::from("/resolved.ts"),
                 ..Default::default()
             };
             let got = program.get_source_file_for_resolved_module(&resolved);
@@ -608,6 +608,67 @@ fn test_lazy_js_doc_link_marks_its_target_used() {
             assert_eq!(codes, Vec::<i32>::new());
         },
     );
+}
+
+// Go: testdata/tests/cases/compiler/sharedInterfaceBaseTypes.ts of ts#64737,
+// which is later than the pin. Both interfaces of a level extend the level
+// before it, so 2^40 paths go from `I40` to `I0`: without the visited set of
+// `has_base_type` this never ends. Delete the test when the pin has the case.
+#[test]
+fn test_shared_interface_base_types() {
+    in_child(module_path!(), "test_shared_interface_base_types", || {
+        let mut source = String::from("interface I0 { i0: string }\ninterface J0 { j0: string }\n");
+        for n in 1..=40 {
+            let p = n - 1;
+            source += &format!(
+                "interface A{n} extends I{p} {{ a{n}: string }}
+interface B{n} extends I{p} {{ b{n}: string }}
+interface I{n} extends A{n}, B{n} {{}}
+interface C{n} extends J{p} {{ c{n}: string }}
+interface D{n} extends J{p} {{ d{n}: string }}
+interface J{n} extends Both{n} {{}}
+type Both{n} = C{n} & D{n};\n"
+            );
+        }
+        source += "declare const viaInterfaces: I40;
+viaInterfaces.i0;
+declare const viaIntersections: J40;
+viaIntersections.j0;
+interface Leaf { leaf: string }
+interface Left extends Leaf {}
+interface Right extends Leaf {}
+interface Shared extends Left, Right {}
+interface Cycle1 extends Shared, Cycle2 {}
+interface Cycle2 extends Left, Cycle1 {}
+interface Self extends Shared, Self {}
+interface DefaultBase<T = DefaultDerived> extends Shared { next?: T }
+interface DefaultDerived extends DefaultBase {}\n";
+        let config = r#"{"compilerOptions":{"strict":true,"noEmit":true},"files":["a.ts"]}"#;
+        let map_fs = MapFs::from_map(
+            [("/a.ts", source.as_str()), ("/tsconfig.json", config)],
+            false, /*useCaseSensitiveFileNames*/
+        );
+        install_map_fs(&map_fs, "/");
+        let fs = bundled::wrap_fs(map_fs.fs());
+        let host = new_compiler_host("/", fs, &bundled::lib_path(), None, None, None);
+        let (parsed, errors) = get_parsed_command_line_of_config_file(
+            "/tsconfig.json",
+            Some(&CompilerOptions::default()),
+            None,
+            &HostAsParseConfigHost(host),
+            None,
+        );
+        assert_eq!(errors.len(), 0, "Expected no errors in parsed command line");
+        let p = new_program_with_config(map_fs.fs(), "/", Rc::new(parsed.expect("parsed config")));
+        let _current = ls_program::enter(&p);
+        let file = source_file(&p, "/a.ts").root;
+        let diagnostics = ls_program::get_semantic_diagnostics(&p, &context::background(), file);
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .map(|d| (d.code(), &source[d.pos() as usize..d.end() as usize]))
+            .collect();
+        assert_eq!(errors, [(2310, "Cycle1"), (2310, "Cycle2"), (2310, "Self")]);
+    });
 }
 
 /// The base types of the class, interface or tuple `t`, or `None` before Go

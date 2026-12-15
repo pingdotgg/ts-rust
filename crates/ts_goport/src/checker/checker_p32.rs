@@ -13,6 +13,13 @@ use std::borrow::Cow;
 const MAX_TEMPLATE_LITERAL_TYPE_LENGTH: usize = 50_000_000;
 const MAX_TEMPLATE_LITERAL_TYPE_SPANS: usize = 100_000;
 
+/// The texts for `get_template_literal_type` from a caller that owns them.
+// SIZE: the function has a copy for each type of text (2 KB). With this it
+// has two: `Name`, which is hot, and `&str`.
+pub(super) fn as_strs<T: AsRef<str>>(texts: &[T]) -> SmallVec<[&str; 8]> {
+    texts.iter().map(AsRef::as_ref).collect()
+}
+
 impl Checker {
     // Go: checker/checker.go:29625 getTypeOfFirstParameterOfSignature
     pub fn get_type_of_first_parameter_of_signature(&mut self, signature: SignatureId) -> TypeId {
@@ -195,7 +202,7 @@ impl Checker {
                     | TypeFlags::ANY_OR_UNKNOWN,
             )
             || flags.intersects(TypeFlags::STRING_LITERAL)
-                && self.get_string_literal_value_ref(t).is_empty()
+                && self.get_string_literal_value(t).is_empty()
             || flags.intersects(TypeFlags::NUMBER_LITERAL)
                 && self.get_number_literal_value(t).0 == 0.0
             || flags.intersects(TypeFlags::BIG_INT_LITERAL) && self.is_zero_big_int(t)
@@ -265,10 +272,10 @@ impl Checker {
         // new type. The texts, the key and the created type are the same.
         let mut new_types: SmallVec<[TypeId; 4]> = SmallVec::new();
         let mut ends: SmallVec<[usize; 5]> = SmallVec::new();
-        // PERF (tcsplit1): reserve the texts and the direct string literal
+        // PERF: reserve the texts and the direct string literal
         // spans once, so a long joined text is not copied as it grows. The
         // reserve stops at the length limit: past it the type is an error.
-        // PERF (perffu1): a span type with one of these flags is not a
+        // PERF: a span type with one of these flags is not a
         // literal, a template, a generic index type or a placeholder, so
         // `add_spans` returns `string` there. Then only the first text,
         // which is written before the spans, is reserved.
@@ -286,7 +293,7 @@ impl Checker {
                 break;
             }
             if t.flags().intersects(TypeFlags::STRING_LITERAL) {
-                capacity += self.get_string_literal_value_ref(t).len();
+                capacity += self.get_string_literal_value(t).len();
             }
         }
         let mut buf = String::with_capacity(capacity.min(MAX_TEMPLATE_LITERAL_TYPE_LENGTH + 1));
@@ -377,7 +384,7 @@ impl Checker {
         // PORT: Go joins the texts by bytes. `go_value` gives the port form
         // of the joined Go bytes (see `scanner_util::GO_STRING_MARKER`).
         if new_types.is_empty() {
-            // PERF (tcsplit1): without a marker, `go_value` and
+            // PERF: without a marker, `go_value` and
             // `combine_surrogate_pairs_cow` return `buf` as is, so one scan
             // is enough.
             if !crate::scanner_util::contains_go_string_marker(&buf) {
@@ -460,7 +467,7 @@ impl Checker {
             });
         }
         if flags.intersects(TypeFlags::STRING_LITERAL) {
-            let mapped = self.apply_string_mapping(symbol, self.get_string_literal_value_ref(t));
+            let mapped = self.apply_string_mapping(symbol, self.get_string_literal_value(t));
             return self.get_string_literal_type(mapped);
         }
         if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
@@ -469,7 +476,7 @@ impl Checker {
                 &t.as_template_literal_type().texts(),
                 &t.types(),
             );
-            return self.get_template_literal_type(&new_texts, &new_types);
+            return self.get_template_literal_type(&as_strs(&new_texts), &new_types);
         }
         if flags.intersects(TypeFlags::STRING_MAPPING) && symbol == t.symbol() {
             return t;
@@ -1468,8 +1475,8 @@ impl Checker {
         // that could cause infinite recursion. Instead, return anySignature.
         let signature;
         if self.linked_signature(call_target) == self.resolving_signature {
-            // Another evaluation can get the resolved one (see `Checker::effects`).
-            self.const_type_variable_memo.mark += 1;
+            // The answer is another one after the resolution.
+            self.infer_memo.unsettled += 1;
             signature = self.resolving_signature;
         } else {
             signature = self.get_resolved_signature(call_target, None, CheckMode::NORMAL);

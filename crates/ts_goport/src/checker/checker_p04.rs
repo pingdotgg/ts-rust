@@ -769,6 +769,11 @@ impl Checker {
     // Go: checker/checker.go:3515 checkFunctionOrConstructorSymbol
     // (ts#64739: a set, so the check reads no links and gives no id)
     pub fn check_function_or_constructor_symbol(&mut self, symbol: SymbolId) {
+        // PERF: one declaration with a body has nothing to agree with.
+        let declarations = symbol.declarations();
+        if declarations.len() == 1 && node_is_present(declarations[0].body()) {
+            return;
+        }
         // Only check the symbol once
         if self.constructor_or_function_checked.insert(symbol) {
             self.check_function_or_constructor_symbol_worker(symbol);

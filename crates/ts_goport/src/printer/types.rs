@@ -70,24 +70,6 @@ impl GeneratedIdentifierFlags {
         self & GeneratedIdentifierFlags::KIND_MASK
     }
 
-    // Go: printer/generatedidentifierflags.go:27 IsAuto
-    #[must_use]
-    pub fn is_auto(self) -> bool {
-        self.kind() == GeneratedIdentifierFlags::AUTO
-    }
-
-    // Go: printer/generatedidentifierflags.go:31 IsLoop
-    #[must_use]
-    pub fn is_loop(self) -> bool {
-        self.kind() == GeneratedIdentifierFlags::LOOP
-    }
-
-    // Go: printer/generatedidentifierflags.go:35 IsUnique
-    #[must_use]
-    pub fn is_unique(self) -> bool {
-        self.kind() == GeneratedIdentifierFlags::UNIQUE
-    }
-
     // Go: printer/generatedidentifierflags.go:39 IsNode
     #[must_use]
     pub fn is_node(self) -> bool {
@@ -402,15 +384,4 @@ pub trait EmitHost {
     // ts#64649: Go `GetEmitResolver()` became `NewEmitResolver(emitContext)`.
     fn new_emit_resolver(&self, emit_context: Rc<EmitContext>) -> Rc<dyn EmitResolver>;
     fn is_source_file_from_external_library(&self, file: Node) -> bool;
-}
-
-// ──────────────────────────────────────────────────────────────────────
-// sourcefilemetadataprovider.go
-// ──────────────────────────────────────────────────────────────────────
-
-/// Go `printer.SourceFileMetaDataProvider`.
-// PORT: `tspath.Path` is `&str`; a nil `*ast.SourceFileMetaData` is `None`.
-// Go: printer/sourcefilemetadataprovider.go:8 SourceFileMetaDataProvider
-pub trait SourceFileMetaDataProvider {
-    fn get_source_file_meta_data(&self, path: &str) -> Option<SourceFileMetaData>;
 }

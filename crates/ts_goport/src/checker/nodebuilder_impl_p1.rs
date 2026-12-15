@@ -66,7 +66,8 @@ pub struct NodeBuilderLinks {
 // `(path, resolution mode)`. `None` is the nil cache.
 #[derive(Clone, Debug, Default)]
 pub struct NodeBuilderSymbolLinks {
-    pub specifier_cache: Option<FxHashMap<(String, ResolutionMode), ModuleSpecifierResult>>,
+    pub specifier_cache:
+        Option<FxHashMap<(crate::frontend::tspath::Path, ResolutionMode), ModuleSpecifierResult>>,
 }
 
 // Go: checker/nodebuilderimpl.go:59 moduleSpecifierResult
@@ -233,7 +234,7 @@ pub fn new_node_builder_impl(
 // PORT: private accessors. `p1_ctx` clones the context handle out, for a
 // caller that keeps it across a Checker or tracker call. A reader of one
 // field (Go `b.ctx.<field>`) borrows `b`, then `b.ctx`, in one expression and
-// drops both borrows at its end (nbctx1: no `Rc` clone).
+// drops both borrows at its end, with no `Rc` clone.
 fn p1_ctx(b: &Rc<RefCell<NodeBuilderImpl>>) -> Rc<RefCell<NodeBuilderContext>> {
     b.borrow().ctx.clone()
 }

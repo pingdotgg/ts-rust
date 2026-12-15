@@ -86,7 +86,7 @@ fn run_floating_effect_in_vitest(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, n);
     }

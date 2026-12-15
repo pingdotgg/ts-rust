@@ -6,7 +6,7 @@ use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
-use goport_cell::list::{List, Word};
+use goport_cell::list::{Column, List, Word};
 use goport_cell::table::{NameMap, NameMapIter};
 use goport_cell::{heap_struct, scalar_newtype};
 
@@ -378,6 +378,27 @@ impl SymbolTable {
         }
     }
 
+    /// `get(name)` in a loop over the names of another table (`NameMap`).
+    #[inline]
+    #[must_use]
+    pub fn get_in_order(self, name: Name, next: &mut u32) -> SymbolId {
+        self.0.get_in_order(name.0, next)
+    }
+
+    /// The symbol at place `i` when its name is `name`, else nil.
+    #[inline(always)]
+    #[must_use]
+    pub fn get_at(self, i: u32, name: Name) -> SymbolId {
+        self.0.get_at(i, name.0)
+    }
+
+    /// True when the table is small and cannot have `name`.
+    #[inline(always)]
+    #[must_use]
+    pub fn lacks(self, name: Name) -> bool {
+        self.0.lacks(name.0)
+    }
+
     /// The place of the name in insert order, for `symbol_at`. Only for a
     /// table from which nothing is deleted.
     #[inline]
@@ -391,6 +412,20 @@ impl SymbolTable {
     #[must_use]
     pub fn symbol_at(self, i: usize) -> SymbolId {
         self.0.entry_at(i).1
+    }
+
+    /// The name of that symbol.
+    #[inline]
+    #[must_use]
+    pub fn name_at(self, i: usize) -> Name {
+        Name(self.0.entry_at(i).0)
+    }
+
+    /// The symbols in insert order. As for `position`.
+    #[inline(always)]
+    #[must_use]
+    pub fn column(self) -> Column<SymbolId> {
+        self.0.column()
     }
 
     /// The number of entries, with deleted ones. PERF: `len` counts them.
@@ -530,5 +565,13 @@ impl SymbolId {
     #[inline]
     pub fn add_flags(self, flags: SymbolFlags) {
         self.set_flags(self.flags() | flags);
+    }
+
+    /// A checker merged this symbol into another one. Other checkers can read
+    /// and mark the symbol at the same time. The mark never goes away.
+    pub fn mark_merged(self) {
+        if !self.check_flags().intersects(CheckFlags::MAYBE_MERGED) {
+            goport_cell::heap::raw::or32(self.bits(), 4, CheckFlags::MAYBE_MERGED.0);
+        }
     }
 }

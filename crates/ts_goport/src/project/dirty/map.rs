@@ -316,32 +316,24 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> Map<K, V> {
     // PORT: when nothing changed, the result is the base map (an `Rc` clone),
     // as in Go. Otherwise it is a new map.
     pub fn finalize_shared(&self) -> (Rc<FxHashMap<K, V>>, bool) {
-        if self.dirty.borrow().is_empty() {
-            return (self.base.borrow().clone(), false); // no changes, return base map
-        }
-        // Go: a nil base map gives make(map[K]V, len(m.dirty)); else maps.Clone.
-        let mut result: FxHashMap<K, V> = (**self.base.borrow()).clone();
-        let dirty: Vec<(K, Rc<MapEntry<K, V>>)> = self
-            .dirty
-            .borrow()
-            .iter()
-            .map(|(k, e)| (k.clone(), e.clone()))
-            .collect();
-        for (key, entry) in dirty {
+        let dirty = self.dirty.borrow();
+        let mut result = self.base.borrow().clone(); // no changes, return base map
+        for (key, entry) in dirty.iter() {
+            // Go: maps.Clone (the first `make_mut` clones: `base` holds the map).
+            let result = Rc::make_mut(&mut result);
             let e = entry.map_entry.borrow();
             if e.delete {
-                result.remove(&key);
+                result.remove(key);
             } else {
                 // PORT: a dirty entry that is not deleted always holds a
                 // value (Add, Change and Replace set one); Go would store nil.
+                let value = e.value.clone();
                 result.insert(
-                    key,
-                    e.value
-                        .clone()
-                        .unwrap_or_else(|| crate::core::go_nil_dereference()),
+                    key.clone(),
+                    value.unwrap_or_else(|| crate::core::go_nil_dereference()),
                 );
             }
         }
-        (Rc::new(result), true)
+        (result, !dirty.is_empty())
     }
 }

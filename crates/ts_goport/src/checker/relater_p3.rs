@@ -1,5 +1,6 @@
 //! Port of typescript-go `checker/relater.go` lines 1827-2795.
 
+use super::checker_p32::as_strs;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -463,11 +464,14 @@ impl Checker {
                 return true;
             }
         }
-        signature.resolved_return_type().is_nil()
+        let resolving = signature.resolved_return_type().is_nil()
             && self.find_resolution_cycle_start_index(
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
-            ) >= 0
+            ) >= 0;
+        // The answer is another one after the resolution.
+        self.infer_memo.unsettled += u32::from(resolving);
+        resolving
     }
 
     // Go: checker/relater.go:2153 findMatchingSignatures
@@ -851,19 +855,90 @@ impl Checker {
         if !flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             return true;
         }
-        let source_texts = source.as_template_literal_type().texts();
-        if *source_texts == *target.as_template_literal_type().texts() {
-            return false;
-        }
+        // Go first compares the text lists. Equal lists pass this test too.
         let (source_start, source_end) = template_literal_end_texts(source);
         let (target_start, target_end) = template_literal_end_texts(target);
         !literal_part_ends_match(
             &source_start,
             &source_end,
-            source_texts.len() == 1,
+            false,
             &target_start,
             &target_end,
         )
+    }
+
+    /// The `text_ends` of the string or template literal type `t`. None for
+    /// another type, for a template with a generic placeholder, whose
+    /// constraint can add to the ends, and for a template without `text_ends`.
+    pub(crate) fn literal_text_ends(&self, t: TypeId) -> Option<u64> {
+        if t.flags().intersects(TypeFlags::STRING_LITERAL) {
+            let value = self.string_literal_go_bytes(t);
+            return Some(text_ends(&value, &value));
+        }
+        let is_plain_template = t.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+            && t.go_plain()
+            && t.types().into_iter().all(|t| {
+                t.flags().intersects(TypeFlags::PRIMITIVE)
+                    && !t.flags().intersects(TypeFlags::INSTANTIABLE)
+            });
+        is_plain_template.then(|| t.text_ends())
+    }
+
+    /// True when Go `isTypeRelatedTo(source, target)` is false for the
+    /// template literal type `target` because the start or the end text of
+    /// the string or template literal `source` differs.
+    // PERF: a mapped type over template keys asks this for each pair of a key
+    // and an index signature (Sentry: 7.8 M pairs, 99.9% rejected). Go makes
+    // no type for such a pair, so no relater is needed. Upstream does the
+    // same test (#65734), but it also drops the counts below.
+    #[inline(never)]
+    pub fn template_literal_rejects(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        kind: RelationKind,
+    ) -> bool {
+        let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
+        if self.tracer.is_some() || is_template && kind == RelationKind::Comparable {
+            return false;
+        }
+        let Some(ends) = self.literal_text_ends(source) else {
+            return false;
+        };
+        if !misses_text_ends(ends, target)
+            && !self.template_literal_match_fails_early(source, target)
+        {
+            return false;
+        }
+        // What Go counts for a new pair: one relation result, and one
+        // instantiation (which gives `source` back) for a template literal.
+        // A pair that would reach a limit takes Go's path. Fast mode does
+        // not keep Go's counts.
+        if !crate::fast_mode::enabled() {
+            let key = RelationKey::Plain(PlainRelationKey {
+                source: source.id(),
+                target: target.id(),
+                intersection_state: 0,
+            });
+            let mut relation = self.relation_of(kind).borrow_mut();
+            if relation.get(key) == RelationComparisonResult::NONE {
+                if relation.size() >= 15_000_000
+                    || is_template
+                        && (self.instantiation_stack.len() == 100
+                            || self.instantiation_count >= 5_000_000
+                            || self.find_active_mapper(self.report_unreliable_mapper) != -1)
+                {
+                    return false;
+                }
+                relation.set(key, RelationComparisonResult::FAILED);
+                drop(relation);
+                if is_template {
+                    self.total_instantiation_count += 1;
+                    self.instantiation_count += 1;
+                }
+            }
+        }
+        true
     }
 
     /// The Go bytes of the value of the string literal type `t`.
@@ -1056,7 +1131,7 @@ impl Checker {
                         match_texts.push(Cow::Borrowed(text.as_str()));
                     }
                     match_texts.push(go_value_from_bytes(&get_source_text(s)[..p]));
-                    c.get_template_literal_type(&match_texts, &source_types[*seg..s])
+                    c.get_template_literal_type(&as_strs(&match_texts), &source_types[*seg..s])
                 };
                 matches.push(match_type);
                 *seg = s;
@@ -1152,7 +1227,7 @@ impl Checker {
             return true;
         }
         if source_flags.intersects(TypeFlags::STRING_LITERAL) {
-            let value = self.get_string_literal_value_ref(source);
+            let value = self.get_string_literal_value(source);
             return target_flags.intersects(TypeFlags::NUMBER)
                 && is_valid_number_string(value, false /*roundTripOnly*/)
                 || target_flags.intersects(TypeFlags::BIG_INT)
@@ -1305,6 +1380,8 @@ pub struct Relater {
     pub expanding_flags: ExpandingFlags,
     pub overflow: bool,
     pub relation_count: i32,
+    /// Not in Go: the texts of `Checker::relation_text` in this run.
+    pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
     pub next: Option<Rc<RefCell<Relater>>>,
 }
 
@@ -1435,6 +1512,7 @@ impl Checker {
                 expanding_flags,
                 overflow,
                 relation_count,
+                texts,
                 next,
             } = &mut *rb;
             *error_node = Node::NIL;
@@ -1453,6 +1531,9 @@ impl Checker {
             *expanding_flags = ExpandingFlags::NONE;
             *overflow = false;
             *relation_count = 0;
+            if !texts.is_empty() {
+                *texts = FxHashMap::default();
+            }
             *next = self.free_relater.take();
         }
         self.free_relater = Some(r);
@@ -1691,7 +1772,7 @@ impl Checker {
                     .flags()
                     .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION)
                 && self.is_weak_type(target)
-                && (!self.get_properties_of_type(source).is_empty()
+                && (!self.lazy_properties_of_type(source).is_empty()
                     || self.type_has_call_or_construct_signatures(source));
             let is_comparing_jsx_attributes = source
                 .object_flags()
@@ -2001,6 +2082,30 @@ fn template_literal_end_texts(t: TypeId) -> (Cow<'static, [u8]>, Cow<'static, [u
     )
 }
 
+/// The first 4 bytes of `start` and the last 4 bytes of `end`, and 0 for each
+/// byte that they do not have.
+pub(crate) fn text_ends(start: &[u8], end: &[u8]) -> u64 {
+    // The first byte of `start` and the last byte of `end` are the low bytes.
+    let add = |n: u32, &byte: &u8| n << 8 | u32::from(byte);
+    let start = match start.first_chunk() {
+        Some(&bytes) => u32::from_le_bytes(bytes),
+        None => start.iter().rev().fold(0, add),
+    };
+    let end = match end.last_chunk() {
+        Some(&bytes) => u32::from_be_bytes(bytes),
+        None => end.iter().fold(0, add),
+    };
+    u64::from(start) << 32 | u64::from(end)
+}
+
+/// True when a string or template literal with these `text_ends` does not
+/// start or end as the template literal type `target` does.
+#[inline]
+pub(crate) fn misses_text_ends(ends: u64, target: TypeId) -> bool {
+    target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+        && (ends ^ target.text_ends()) & target.text_ends_mask() != 0
+}
+
 /// The start and end texts (Go bytes) of the template literals in a list of
 /// template and string mapping types, read once, so that each string
 /// literal of a union is tested against them without reading each template
@@ -2119,7 +2224,7 @@ type T9 = Uppercase<string>;
                     &candidates[..],
                     &want[..],
                     "{:?}",
-                    c.get_string_literal_value_ref(s)
+                    c.get_string_literal_value(s)
                 );
                 kept += candidates.len();
                 for &t in &templates {
@@ -2128,7 +2233,7 @@ type T9 = Uppercase<string>;
                         assert!(
                             candidates.contains(&t),
                             "{:?}",
-                            c.get_string_literal_value_ref(s)
+                            c.get_string_literal_value(s)
                         );
                     }
                 }
@@ -2137,6 +2242,59 @@ type T9 = Uppercase<string>;
                 kept > matched && matched > 5 && kept < strings.len() * templates.len(),
                 "{kept} {matched}"
             );
+        });
+    }
+
+    /// `template_literal_rejects` is false for each pair that Go relates, and
+    /// a new pair adds what Go counts: one relation result, and one
+    /// instantiation when the source is a template.
+    #[test]
+    fn rejected_templates_are_unrelated_and_counted() {
+        let source = r#"
+type T1 = `a${number}`;
+type T2 = `b.${string}`;
+type S1 = "a.b";
+type S2 = "";
+type S3 = "\uD800a";
+type T3 = `\uD800${number}`;
+type T4 = `\uD800a${string}`;
+type T5 = `a\uD800${number}`;
+type T6 = `a${string}`;
+type T7 = `${number}b`;
+type T8 = `abcdef${number}ghijkl`;
+type T9 = `abcdeX${number}ghijkl`;
+type T10 = `abcdef${string}kl`;
+"#;
+        with_alias_types(source, |c, types| {
+            let counts = |c: &Checker| {
+                let relation = c.assignable_relation.borrow();
+                (relation.size(), c.total_instantiation_count)
+            };
+            let (template, target, string) = (types[0], types[1], types[2]);
+            let (size, count) = counts(c);
+            for _ in 0..2 {
+                assert!(!c.is_type_assignable_to(template, target));
+                assert_eq!(counts(c), (size + 1, count + 1));
+            }
+            assert!(!c.is_type_assignable_to(string, target));
+            assert_eq!(counts(c), (size + 2, count + 1));
+
+            let mut rejected = 0;
+            for kind in [RelationKind::Assignable, RelationKind::Comparable] {
+                for &s in types {
+                    for &t in types {
+                        if s == t || !t.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
+                            continue;
+                        }
+                        let relation = Rc::clone(c.relation_of(kind));
+                        let related = c.check_type_related_to(s, t, &relation, Node::NIL);
+                        let rejects = c.template_literal_rejects(s, t, kind);
+                        assert!(!(related && rejects), "{}", c.type_to_string_exported(t));
+                        rejected += i32::from(rejects);
+                    }
+                }
+            }
+            assert!(rejected > 100, "{rejected}");
         });
     }
 }

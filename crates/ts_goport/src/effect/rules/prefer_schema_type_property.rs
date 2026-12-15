@@ -43,7 +43,7 @@ pub fn analyze_prefer_schema_type_property(
 ) -> Vec<PreferSchemaTypePropertyMatch> {
     let mut matches = Vec::new();
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4). A match is not walked into.
+    // order. A match is not walked into.
     tp.node_order(sf).walk_preorder(|node| {
         if node.kind() == SyntaxKind::TypeReference
             && let Some(m) = analyze_prefer_schema_type_property_node(tp, sf, node)

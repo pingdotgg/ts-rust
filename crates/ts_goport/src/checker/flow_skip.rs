@@ -1,10 +1,8 @@
-//! flowskip1: skip a flow walk that can only return the declared type and
+//! Skips a flow walk that can only return the declared type and
 //! makes nothing on its way (Bun `is_never_narrowed`,
 //! `sema/check/flow.rs:4766-4886`, made exact against Go's walk).
 //!
-//! The Go model is in `studies/flowskip1/go-model.md` with the fixes in
-//! `studies/flowskip1/go-model-fix.md` (under
-//! `target/continuation-r97-goport`). In short: when every flow node that
+//! In short: when every flow node that
 //! Go's walk visits is inert for the reference R, `getTypeAtFlowNode`
 //! (flow.go:117) visits a fixed path pi(u) from the flow node u of R:
 //! - assignments, calls and array mutations continue at their antecedent;
@@ -37,7 +35,7 @@
 //! the common refusals (`flow_skip_sample`), and the file needs 8 steps per
 //! flow node that pass it: files whose walks the index would mostly refuse
 //! (tests with assertion calls, walks that end at the reference's own
-//! declaration) get no index (flowskip4).
+//! declaration) get no index.
 //!
 //! `GOPORT_FLOWSKIP`: unset or `1` on, `0` off, `verify` indexes every file,
 //! tests each walk, then runs Go's walk anyway, and panics when the skip
@@ -260,7 +258,7 @@ pub struct FlowSkip {
     /// of `confirm_steps`, 16 cost VS Code and TypeORM 0.1 to 0.3%
     /// instructions in indexes whose later walks were refused. 24 and 32
     /// with the look made T3 server's 4 checkers index their files later
-    /// (flowskip4). Files below it pay only the sample.
+    ///. Files below it pay only the sample.
     pub build_steps: u32,
     /// A walk with fewer loop turns to its root (and no move to an outer
     /// function there) is not tested: Go's walk is cheaper than the test.
@@ -275,7 +273,7 @@ pub struct FlowSkip {
     /// The largest gap once the count passed half of `build_steps` (0: no
     /// such limit), so a file near the threshold is decided soon. Without
     /// it, T3 server's 4 checkers indexed their files later (default
-    /// instructions -0.01% against -0.10% with it; flowskip4).
+    /// instructions -0.01% against -0.10% with it).
     pub near_gap: u32,
     files: FxHashMap<u32, FileState>,
     /// The last counted file and its live count. Its entry in `files` is
@@ -375,9 +373,9 @@ const FIRST_GAP: u32 = 4;
 /// The largest gap (`FlowSkip::sample_every`). The estimate needs few
 /// samples: a file is worth an index only when it has many walks. A gap of
 /// 4 cost VS Code +0.13% instructions. With 32, T3 server indexes 57 files
-/// (63 with a fixed gap of 4), but the skipped steps stay the same (38.28 M,
-/// flowskip3). 128 with `FlowSkip::near_gap` 32 against 32: fewer samples
-/// in the many files that never come near an index (flowskip4).
+/// (63 with a fixed gap of 4), but the skipped steps stay the same
+/// (38.28 M). 128 with `FlowSkip::near_gap` 32 against 32: fewer samples
+/// in the many files that never come near an index.
 const SAMPLE_EVERY: u32 = 128;
 
 /// The name that an assignment flow node assigns when it is a plain
@@ -1712,7 +1710,7 @@ impl Checker {
     /// The steps of pi(u) to its root (no move to an outer function, at
     /// most `DRY_CAP`): the length of Go's walk when nothing narrows. With
     /// `check`, also whether the index can skip the walk as far as a cheap
-    /// look sees (flowskip4): it is at least `min_steps` long, its reference
+    /// look sees: it is at least `min_steps` long, its reference
     /// has an indexed kind, no assignment on the path assigns the
     /// reference's root name (Go's walk stops there; the index refuses a
     /// mention), and no call on the path has a real effects signature

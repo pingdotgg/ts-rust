@@ -516,7 +516,7 @@ impl Checker {
         if contextual_type.is_nil() {
             return;
         }
-        // PERF (jsxname1): the property name's `Name` (`text_name`), so the
+        // PERF: the property name's `Name` (`text_name`), so the
         // lookup compares name ids.
         let prop = self.get_property_of_type(contextual_type, name.text_name());
         if prop.is_nil() || prop.declarations().is_empty() {
@@ -639,7 +639,7 @@ impl Checker {
             return self.get_intersection_type(&[left, right]);
         }
         let members = SymbolTable::new(&self.heap);
-        // PERF (jsxname1): names are `Name`s, so the set and the member
+        // PERF: names are `Name`s, so the set and the member
         // lookups compare name ids and copy no text.
         let mut skipped_private_members: FxHashSet<Name> = FxHashSet::default();
         let index_infos = if left == self.empty_object_type {
@@ -1213,6 +1213,9 @@ impl Checker {
         node: Node,
         ignore_arrow_functions: bool,
     ) -> bool {
+        if !may_be_in(node, NodeFlags::IN_TYPE_OR_PROPERTY) {
+            return false;
+        }
         find_ancestor_or_quit(node, |node| match node.kind() {
             SyntaxKind::PropertyDeclaration | SyntaxKind::ClassStaticBlockDeclaration => {
                 FindAncestorResult::FIND_ANCESTOR_TRUE
@@ -1293,8 +1296,8 @@ impl Checker {
                             .find_node_links(parent)
                             .flags()
                             .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER);
-                        // Another check can narrow here (see `Checker::effects`).
-                        self.const_type_variable_memo.mark += u64::from(is_in_check);
+                        // Another check can narrow here.
+                        self.infer_memo.unsettled += u32::from(is_in_check);
                         if !is_in_check {
                             self.add_node_check_flags(parent, NodeCheckFlags::IN_CHECK_IDENTIFIER);
                             let parent_type =
@@ -1511,17 +1514,15 @@ impl Checker {
         check_mode: CheckMode,
     ) -> TypeId {
         let t = self.check_expression_ex(node, check_mode);
-        // PERF: Go gets the contextual type of a literal in isConstContext and here again.
         let mut contextual_type = None;
         if self.is_const_context_ex(node, &mut contextual_type) {
             self.get_regular_type_of_literal_type(t)
         } else if checker_is_type_assertion(node) {
             t
         } else {
-            let contextual_type = match contextual_type {
-                Some(t) => t,
-                None => self.get_contextual_type(node, ContextFlags::NONE),
-            };
+            // PERF: the test above mostly made the same call.
+            let contextual_type = contextual_type
+                .unwrap_or_else(|| self.get_contextual_type(node, ContextFlags::NONE));
             let instantiated =
                 self.instantiate_contextual_type(contextual_type, node, ContextFlags::NONE);
             self.get_widened_literal_like_type_for_contextual_type(t, instantiated)
@@ -1762,9 +1763,10 @@ impl Checker {
 /// its first value; the conditions below keep the others:
 /// - `mark` did not move during the first walk. It moves when
 ///   `find_resolution_cycle_start_index` finds a cycle (a field read can give
-///   a value that is not cached), when `get_actual_type_variable` makes an indexed access again
-///   (that call can read lazy state that has no guard), and at the
-///   instantiation limits. An answer is stored only when `mark` did not move.
+///   a value that is not cached), when `get_actual_type_variable` makes an
+///   indexed access again (that call can read lazy state that has no guard),
+///   and at the instantiation limits. An answer is stored only when `mark`
+///   did not move.
 /// - No later write replaced a non-nil value of a field that a walk reads:
 ///   `resolved_default_constraint` and `resolved_constraint_of_distributive`
 ///   of a conditional type, `constraint_type` of a mapped type and
@@ -1781,10 +1783,10 @@ pub(crate) struct ConstTypeVariableMemo {
     /// entry counts too), plus the entries that the growth copied in. The
     /// table grows when this reaches its length.
     added: usize,
-    /// Moves at each event that makes a walk in progress unsafe to store:
-    /// an answer that another evaluation can give in another way (see also
-    /// `Checker::effects`).
+    /// Moves at each event that makes a walk in progress unsafe to store.
     pub(crate) mark: u64,
+    /// The writes that changed a field (`overwrite`).
+    pub(crate) overwrites: u32,
 }
 
 impl Default for ConstTypeVariableMemo {
@@ -1805,6 +1807,7 @@ impl ConstTypeVariableMemo {
             shift: 64 - len.trailing_zeros(),
             added: 0,
             mark: 0,
+            overwrites: 0,
         }
     }
 
@@ -1839,6 +1842,7 @@ impl ConstTypeVariableMemo {
     fn grow(&mut self) {
         let old = std::mem::replace(self, Self::with_slots(self.slots.len() * 4));
         self.mark = old.mark;
+        self.overwrites = old.overwrites;
         for &entry in old.slots.iter().filter(|&&entry| entry != 0) {
             let slot = self.slot(entry >> 1);
             self.slots[slot] = entry;
@@ -1862,6 +1866,7 @@ impl ConstTypeVariableMemo {
         self.slots.fill(0);
         self.added = 0;
         self.mark += 1;
+        self.overwrites += 1;
     }
 }
 

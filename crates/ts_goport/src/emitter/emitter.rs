@@ -9,7 +9,7 @@ use crate::prelude::*;
 use std::panic::resume_unwind;
 
 use super::program_emit::{
-    EmitResult, EmitterOptions, SourceMapEmitResult, WriteFile, WriteFileData,
+    EmitResult, EmitterOptions, SourceMapEmitResult, SpareMemory, WriteFile, WriteFileData,
 };
 use crate::declarations::{
     DeclarationTransformer, SupplementalReferencesTransformer,
@@ -56,6 +56,7 @@ pub struct Emitter {
     // #4699
     pub force_emit: bool,
     pub write_file: Option<WriteFile>,
+    pub(super) spare_memory: SpareMemory,
     /// PORT: not in Go. The JS part of the file when a job of the emit pool
     /// runs it (`program_emit`). Go runs it before the d.ts part, in the same
     /// emitter (`add_js_part`).
@@ -106,6 +107,7 @@ impl Emitter {
             emit_result: EmitResult::default(),
             force_emit: target.force_emit,
             write_file: target.write_file.clone(),
+            spare_memory: target.spare_memory.clone(),
             js_part: None,
         }
     }
@@ -124,12 +126,12 @@ impl Emitter {
         on_js_transformed: impl FnOnce(&EmitContext),
     ) -> EmitResult {
         let _trace = trace("emit", "path", true, || {
-            source_file_info(self.source_file).path().0.clone()
+            source_file_info(self.source_file).path().to_string()
         });
         // ts#64649 (emitter.go:50-53): one emit context and one emit resolver
         // for both outputs, so the d.ts part sees what the JS transforms
         // wrote in the context.
-        let emit_context = new_emit_context_with_memory(NodeMemory::default());
+        let emit_context = self.spare_memory.new_emit_context();
         let emit_resolver = host.new_emit_resolver(emit_context.clone());
         if self.emits_js() {
             let _trace = trace("emitJsFileOrBundle", "jsFilePath", true, || {
@@ -149,7 +151,10 @@ impl Emitter {
             let (source_file, diags) = self.run_declaration_transformers(host, emit_resolver);
             self.print_declaration_file(source_file, diags, &emit_context);
         }
-        self.finish()
+        let spare_memory = self.spare_memory.clone();
+        let result = self.finish();
+        spare_memory.end_emit_context(&emit_context);
+        result
     }
 
     /// The end of Go `emitter.emit`.
@@ -178,13 +183,10 @@ impl Emitter {
                 emit_resolver,
                 options(),
                 declaration_file_path,
-                self.paths.declaration_map_path(),
             )),
-            // PORT: Go passes the source file, and the transformer reads its
-            // `SupplementalSourceFiles()`. The Rust transformer takes that list.
             Box::new(new_supplemental_references_transformer(
                 host.clone(),
-                source_file_supplemental_source_files(self.source_file).to_vec(),
+                self.source_file,
                 declaration_file_path,
                 force_dts_emit,
             )),
@@ -194,7 +196,7 @@ impl Emitter {
     /// Go `tr.Push(tracing.PhaseEmit, "transformNodes", ..)`.
     fn trace_transform(&self) -> Option<crate::tracing::Pop> {
         trace("transformNodes", "path", false, || {
-            source_file_info(self.source_file).path().0.clone()
+            source_file_info(self.source_file).path().to_string()
         })
     }
 
@@ -910,7 +912,7 @@ pub fn get_script_transformers(
 // original. The program functions read parsed files only.
 pub fn parsed_source_file(file: Node) -> Node {
     if is_synthetic_node(file) {
-        return get_source_file_by_path(source_file_info(file).path().as_str());
+        return get_source_file_by_path(source_file_info(file).path());
     }
     file
 }

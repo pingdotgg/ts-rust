@@ -3,6 +3,10 @@
 
 use crate::prelude::*;
 use goport_cell::map::HMap;
+use smallvec::{SmallVec, smallvec};
+
+use super::checker_p21::{augment_filter_add_members, augment_filter_bits, augment_filter_has};
+use super::member_layout::Properties;
 
 impl Checker {
     // Go: checker/relater.go:909 findBestTypeForInvokable
@@ -98,7 +102,7 @@ impl Checker {
             self.get_signatures_of_structured_type(source, SignatureKind::CALL);
         let type_construct_signatures =
             self.get_signatures_of_structured_type(source, SignatureKind::CONSTRUCT);
-        let type_properties = self.get_properties_of_object_type(source);
+        let type_properties = self.lazy_properties_of_object_type(source);
         if (!type_call_signatures.is_empty() || !type_construct_signatures.is_empty())
             && type_properties.is_empty()
         {
@@ -165,24 +169,34 @@ impl Checker {
         match_discriminant_properties: bool,
         mut props_out: Option<&mut Vec<SymbolId>>,
     ) -> SymbolId {
-        for target_prop in self.get_properties_of_type(target) {
-            // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
-            if self.is_static_private_identifier_property(target_prop) {
-                continue;
-            }
+        let target_props = self.lazy_properties_of_type(target);
+        let mut next = 0;
+        for (i, declared) in target_props.declared().enumerate() {
             if require_optional_properties
-                || !target_prop.flags().intersects(SymbolFlags::OPTIONAL)
-                    && !target_prop.check_flags().intersects(CheckFlags::PARTIAL)
+                || !declared.flags().intersects(SymbolFlags::OPTIONAL)
+                    && !declared.check_flags().intersects(CheckFlags::PARTIAL)
             {
-                let source_prop = self.get_property_of_type(source, target_prop.name());
-                if source_prop.is_nil() {
+                // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
+                // PORT: Go tests this before the flags. Neither test has an
+                // effect, and most properties of a JSX target are optional.
+                if self.is_static_private_identifier_property(declared) {
+                    continue;
+                }
+                let has_source_prop =
+                    self.has_property_of_type_in_order(source, declared.name(), &mut next);
+                if has_source_prop && !match_discriminant_properties {
+                    continue;
+                }
+                let target_prop = self.property_at(target_props, i, declared);
+                if !has_source_prop {
                     match props_out.as_deref_mut() {
                         None => return target_prop,
                         Some(out) => out.push(target_prop),
                     }
-                } else if match_discriminant_properties {
+                } else {
                     let target_type = self.get_type_of_symbol(target_prop);
                     if target_type.flags().intersects(TypeFlags::UNIT) {
+                        let source_prop = self.get_property_of_type(source, target_prop.name());
                         let source_type = self.get_type_of_symbol(source_prop);
                         if !(source_type.flags().intersects(TypeFlags::ANY) || {
                             let a = self.get_regular_type_of_literal_type(source_type);
@@ -199,6 +213,69 @@ impl Checker {
             }
         }
         SymbolId::NIL
+    }
+
+    /// The walk of Go `getUnmatchedProperty` for `properties_related_to`:
+    /// the properties of `target` that the last loop there reads (the
+    /// arguments of `property_at`), and the property of `source` for each.
+    /// `Err`: the unmatched property. A nil property of `source` is one that
+    /// Go looks up only in the last loop.
+    ///
+    /// PERF: Go looks a required property up in both loops. And a JSX element
+    /// has some attributes where its props type has hundreds of optional
+    /// properties: the filter drops most of them without a lookup.
+    pub fn pair_properties(
+        &mut self,
+        source: TypeId,
+        target_props: Properties,
+        require_optional_properties: bool,
+    ) -> Result<SmallVec<[(u32, SymbolId, SymbolId); 16]>, SymbolId> {
+        let mut pairs = SmallVec::new();
+        let mut next = 0;
+        let mut filter = None;
+        for (i, target_prop) in target_props.declared().enumerate() {
+            let mut source_prop = SymbolId::NIL;
+            if require_optional_properties
+                || !target_prop.flags().intersects(SymbolFlags::OPTIONAL)
+                    && !target_prop.check_flags().intersects(CheckFlags::PARTIAL)
+            {
+                // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
+                if !self.is_static_private_identifier_property(target_prop) {
+                    source_prop =
+                        self.get_property_of_type_in_order(source, target_prop.name(), &mut next);
+                    if source_prop.is_nil() {
+                        return Err(self.property_at(target_props, i, target_prop));
+                    }
+                }
+            } else if filter
+                .get_or_insert_with(|| self.property_name_filter(source, target_props.len()))
+                .is_some_and(|filter| {
+                    !augment_filter_has(&filter, augment_filter_bits(&target_prop.name()))
+                })
+            {
+                continue;
+            }
+            pairs.push((i as u32, target_prop, source_prop));
+        }
+        Ok(pairs)
+    }
+
+    /// The names that `get_property_of_type` can find in `t`. None when a
+    /// lookup that finds nothing can change the state of the checker, and
+    /// when `t` has so many members that the filter costs more than the
+    /// `count` lookups.
+    fn property_name_filter(&self, t: TypeId, count: usize) -> Option<[u64; 4]> {
+        let object_flags = t.object_flags() & (ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::MAPPED);
+        if !t.flags().intersects(TypeFlags::OBJECT)
+            || object_flags != ObjectFlags::MEMBERS_RESOLVED
+            || self.members_in_progress != 0
+            || t.layout_members().len() >= count
+        {
+            return None;
+        }
+        let mut filter = self.augment_filters.all?;
+        augment_filter_add_members(&mut filter, t);
+        Some(filter)
     }
 
     // PORT: Go package function; it makes a list, so it is a `Checker` method.
@@ -244,6 +321,9 @@ pub trait Discriminator {
     fn name(&self, c: &Checker, index: i32) -> Name;
     /// True if index-th discriminator matches the given type
     fn matches(&mut self, c: &mut Checker, index: i32, t: TypeId) -> bool;
+    /// Called when index-th discriminator matched each object constituent
+    /// that has the property.
+    fn set_matches_all(&mut self, _index: i32) {}
 }
 
 // PORT: Go `TypeDiscriminator{c, props, isRelatedTo}`. The `c` field is
@@ -372,6 +452,39 @@ impl Checker {
             }
         }
         false
+    }
+
+    /// The `discriminantMembers` of an object literal or JSX attributes with
+    /// the contextual type `t`, a union: its optional discriminant properties,
+    /// without those for which `skip` is true and those that would exclude no
+    /// constituent.
+    // PERF: a JSX element type has hundreds of optional properties, and Go
+    // looks up each name in `t` again. In a union that is its own reduced
+    // type the answer is the property itself, and its flags mostly say that
+    // it is no discriminant, or that each constituent accepts `undefined`:
+    // then its absence excludes no constituent.
+    pub fn get_optional_discriminants(
+        &mut self,
+        t: TypeId,
+        skip: impl Fn(Name) -> bool,
+    ) -> Vec<SymbolId> {
+        let is_reduced = self.get_reduced_type(t) == t;
+        let mut result = Vec::new();
+        for s in self.get_properties_of_type(t) {
+            let flags = s.check_flags();
+            let has_no_effect = !flags.intersects(CheckFlags::SYNTHETIC_PROPERTY)
+                || flags.intersects(CheckFlags::ACCEPTS_UNDEFINED)
+                || flags & (CheckFlags::IS_DISCRIMINANT_COMPUTED | CheckFlags::IS_DISCRIMINANT)
+                    == CheckFlags::IS_DISCRIMINANT_COMPUTED;
+            if s.flags().intersects(SymbolFlags::OPTIONAL)
+                && !(is_reduced && has_no_effect)
+                && !skip(s.name())
+                && self.is_discriminant_property_key(t, TableKey::Name(s.name()))
+            {
+                result.push(s);
+            }
+        }
+        result
     }
 
     // Go: checker/relater.go:1096 getMatchingUnionConstituentForType
@@ -525,7 +638,7 @@ impl Checker {
         discriminator: &mut dyn Discriminator,
     ) -> TypeId {
         let types = target.types();
-        let mut include: Vec<Ternary> = vec![Ternary::FALSE; types.len()];
+        let mut include: SmallVec<[Ternary; 16]> = smallvec![Ternary::FALSE; types.len()];
         for (i, &t) in types.iter().enumerate() {
             if !t.flags().intersects(TypeFlags::PRIMITIVE) && {
                 let reduced = self.get_reduced_type(t);
@@ -534,11 +647,13 @@ impl Checker {
                 include[i] = Ternary::TRUE;
             }
         }
+        let mut is_narrowed = false;
         for n in 0..discriminator.len() {
             // If the remaining target types include at least one with a matching discriminant, eliminate those that
             // have non-matching discriminants. This ensures that we ignore erroneous discriminators and gradually
             // refine the target set without eliminating every constituent (which would lead to `never`).
             let mut matched = false;
+            let mut mismatched = false;
             // PERF (jsxname1): Go reads `discriminator.name(n)` for each
             // constituent. The name does not change in this loop, so it is
             // read once.
@@ -552,10 +667,19 @@ impl Checker {
                             matched = true;
                         } else {
                             include[i] = Ternary::MAYBE;
+                            mismatched = true;
                         }
                     }
                 }
             }
+            if !mismatched {
+                // A type that is being resolved can be another type later.
+                if !is_narrowed && self.type_resolutions.is_empty() {
+                    discriminator.set_matches_all(n);
+                }
+                continue;
+            }
+            is_narrowed |= matched;
             // Turn each Ternary.Maybe into Ternary.False if there was a match. Otherwise, revert to Ternary.True.
             for i in 0..types.len() {
                 if include[i] == Ternary::MAYBE {
@@ -713,6 +837,21 @@ impl Checker {
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
         let links = self.variance_links(symbol);
+        // PERF: in fast mode a checker takes the variances that another checker
+        // of the program computed. They are the same in each checker: Go
+        // restarts a circular computation from its smallest symbol for that
+        // (see below).
+        let shared = crate::fast_mode::enabled()
+            && self.tracer.is_none()
+            && !symbol.declarations().is_empty();
+        if shared && links.variances().is_nil() {
+            let declaration = symbol.declarations()[0];
+            let variances =
+                crate::program::with_shared_variances(|all| all.get(&declaration).cloned());
+            if let Some(variances) = variances {
+                links.set_variances(self.list_non_nil(&variances));
+            }
+        }
         if links.variances().is_nil() {
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
@@ -830,6 +969,12 @@ impl Checker {
                 // Store the results unless a restarted computation has already stored them.
                 if links.variances().is_empty() {
                     links.set_variances(self.list_non_nil(&variances));
+                    if shared {
+                        let declaration = symbol.declarations()[0];
+                        crate::program::with_shared_variances(|all| {
+                            all.insert(declaration, variances)
+                        });
+                    }
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -843,7 +988,10 @@ impl Checker {
             }
             drop(trace);
         }
-        links.variances()
+        let variances = links.variances();
+        // An open computation can show an empty list.
+        self.infer_memo.unsettled += u32::from(variances.is_empty());
+        variances
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.

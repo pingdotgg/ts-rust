@@ -2116,7 +2116,7 @@ impl SnapshotData {
                 vec![ERR_CLIENT_ERROR.clone()],
             ));
         }
-        let path = tspath::Path(s[second_dot + 1..].to_string());
+        let path = tspath::Path::from(s[second_dot + 1..].to_string());
 
         let source_file = program
             .get_source_file_by_path(&path)
@@ -2612,7 +2612,7 @@ impl Session {
             return Ok(Node::NIL);
         };
         let source_file = program
-            .get_source_file(&file.to_file_name(&program_base_directory(&program)))
+            .get_source_file(&file.to_file_name(&program_base_directory(program)))
             .map_or(Node::NIL, |f| f.root);
         if source_file.is_nil() {
             return Err(errors::errorf(
@@ -2733,7 +2733,7 @@ impl Session {
                    program: &Rc<compiler::NewProgram>|
          -> Result<(Option<ls::CompletionList>, Node), GoError> {
             let source_file = program
-                .get_source_file(&params.file.to_file_name(&program_base_directory(&program)))
+                .get_source_file(&params.file.to_file_name(&program_base_directory(program)))
                 .map_or(Node::NIL, |f| f.root);
             if source_file.is_nil() {
                 return Ok((None, source_file));

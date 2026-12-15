@@ -74,7 +74,7 @@ child_test! {
         let configured_project = session
             .snapshot()
             .project_collection
-            .configured_project(&tspath::Path("/home/projects/ts/p1/tsconfig.json".into()));
+            .configured_project(&tspath::Path::from("/home/projects/ts/p1/tsconfig.json"));
         assert!(configured_project.is_some());
 
         // Get language service to access the program
@@ -98,7 +98,7 @@ child_test! {
         let snapshot = session.snapshot();
         let configured_project = snapshot
             .project_collection
-            .configured_project(&tspath::Path("/home/projects/ts/p1/tsconfig.json".into()));
+            .configured_project(&tspath::Path::from("/home/projects/ts/p1/tsconfig.json"));
         let inferred_project = snapshot.project_collection.inferred_project();
         assert!(configured_project.is_some());
         assert!(inferred_project.is_some());

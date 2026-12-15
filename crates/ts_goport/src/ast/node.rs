@@ -123,14 +123,6 @@ impl Node {
         TextRange::new(self.pos(), self.end())
     }
 
-    /// Go `node.Flags & mask`, for flags that the binder does not add.
-    #[inline]
-    #[must_use]
-    pub fn parser_flags(self, mask: NodeFlags) -> NodeFlags {
-        debug_assert!(!mask.intersects(BINDER_ADDED_FLAGS));
-        self.flags() & mask
-    }
-
     #[inline(always)]
     pub(super) fn class_byte(self) -> u8 {
         raw::load8(self.bits(), CLASS)
@@ -539,7 +531,6 @@ pub(super) mod hook {
     pub(crate) const ITERATION_BODY: u32 = 3;
     pub(crate) const FUNCTION_BODY: u32 = 4;
     pub(crate) const LIST: u32 = 8;
-    pub(crate) const NODES: u32 = 8;
     pub(crate) const MODIFIERS: u32 = 9;
     pub(crate) const PARAMETERS: u32 = 10;
     pub(crate) const TOP_LEVEL_STATEMENTS: u32 = 11;
@@ -558,6 +549,31 @@ impl Iterator for ChildSlots {
         self.walk >>= 4;
         self.next += 1;
         Some(item)
+    }
+}
+
+/// The children of a node (`Node::iter_children`).
+#[derive(Clone)]
+pub struct Children {
+    slots: ChildSlots,
+    /// The rest of the current list.
+    list: NodeSliceIter,
+}
+
+impl Iterator for Children {
+    type Item = Node;
+    fn next(&mut self) -> Option<Node> {
+        loop {
+            if let Some(node) = self.list.next() {
+                return Some(node);
+            }
+            let (hook, word) = self.slots.next()?;
+            if hook >= hook::LIST {
+                self.list = NodeList::of(word).nodes().iter();
+            } else if word != 0 {
+                return Some(Node::of(word));
+            }
+        }
     }
 }
 
@@ -608,13 +624,11 @@ impl Node {
 
     /// The children, in the order of `for_each_child`.
     #[must_use]
-    pub fn iter_children(self) -> std::vec::IntoIter<Node> {
-        let mut children = Vec::new();
-        self.for_each_child(|child| {
-            children.push(child);
-            false
-        });
-        children.into_iter()
+    pub fn iter_children(self) -> Children {
+        Children {
+            slots: self.child_slots(),
+            list: NodeSlice::NIL.iter(),
+        }
     }
 
     /// `for_each_child` that also gives each list to `lists` before its
@@ -657,6 +671,20 @@ impl Node {
     /// that it finishes.
     pub fn set_parent_of_children(self) {
         self.each_child(|child| child.set_parent(self));
+    }
+
+    /// Sets the parent of the children in `word`, a slot that `WALK` has
+    /// `hook` for.
+    #[inline(always)]
+    pub(super) fn adopt(self, hook: u32, word: u32) {
+        if hook == 0 || word == 0 {
+        } else if hook < hook::LIST {
+            Node::of(word).set_parent(self);
+        } else {
+            for child in NodeList::of(word).nodes() {
+                child.set_parent(self);
+            }
+        }
     }
 }
 
@@ -911,6 +939,11 @@ impl Node {
 #[must_use]
 pub fn is_declaration_node(node: Node) -> bool {
     super::ast_generated::SYMBOL[node.class()] != 0
+}
+
+/// Go `node.FunctionLikeData() != nil`.
+pub(super) fn has_function_like_data(node: Node) -> bool {
+    FULL_SIGNATURE[node.class()] != 0
 }
 
 /// Go `node.LocalsContainerData() != nil`.

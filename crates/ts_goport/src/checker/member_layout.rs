@@ -10,12 +10,13 @@
 //! PORT: Go at the pin makes all members in `resolveObjectTypeMembers`. The
 //! result here is the same, because the resolve keeps what the pin decides
 //! at that moment: which members the type shares with its source, how many
-//! symbols it makes (`Checker::symbol_count`), and the members of each base.
+//! symbols it makes (`Checker::symbol_count`) and their ids, and the members
+//! of each base.
 //!
 //! All reads and writes of the two fields go through this file.
 
 use crate::prelude::*;
-use goport_cell::list::{Scalar, Slots, Word};
+use goport_cell::list::{Column, Scalar, Slots, Word};
 use goport_cell::map::{HashIndex, PairMap, hash_words};
 use smallvec::SmallVec;
 
@@ -27,22 +28,19 @@ const PROPERTIES: usize = 44;
 
 goport_cell::heap_struct! {
     /// The names and places of the members. Nothing in it is of one
-    /// instantiation. No field changes after the layout was made, except
-    /// `properties`, which goes from nil to the list.
+    /// instantiation, and no field changes after the layout was made.
     // Go: checker/types.go MemberLayout (ts#64915)
-    pub struct MemberLayout: (goport_cell::table::BYTES + 12) {
+    pub struct MemberLayout: (goport_cell::table::BYTES + 8) {
         // At 0: `members`.
         /// Where each member comes from: see `INHERITED` and `SELF`.
         origins, set_origins: List<u32> = goport_cell::table::BYTES;
-        /// The symbols of `members`, made on first use.
-        properties, set_properties: List<SymbolId> = goport_cell::table::BYTES + 4;
         /// `Checker::member_layout`.
-        key, set_key: List<u32> = goport_cell::table::BYTES + 8;
+        key, set_key: List<u32> = goport_cell::table::BYTES + 4;
     }
 
     /// The members of one type.
     // Go: checker/types.go LazyState (ts#64915)
-    pub struct LazyMembers: (24) {
+    pub struct LazyMembers: (32) {
         layout, set_layout: MemberLayout = 0;
         /// Nil when the declared members are the members.
         mapper, set_mapper: MapperId = 4;
@@ -57,6 +55,10 @@ goport_cell::heap_struct! {
         /// this type: here the first 32, then the others.
         shared, set_shared: u32 = 16;
         more_shared, set_more_shared: List<u32> = 20;
+        /// The ids of the members that are not shared, one after the other
+        /// from this one, or in `ids` when they do not follow each other.
+        first_id, set_first_id: u32 = 24;
+        ids, set_ids: List<u32> = 28;
     }
 }
 
@@ -68,6 +70,62 @@ goport_cell::heap_struct! {
 const INHERITED: u32 = 1 << 31;
 /// The symbol in the layout is the member: the base has no layout.
 const SELF: u32 = u32::MAX;
+
+/// The properties of a type in the order of Go `getPropertiesOfType`. The
+/// members of a type with lazy members are made one by one, by
+/// `Checker::property_at`.
+// Go: checker/checker.go getLayoutPropertiesOfType (ts#64915)
+#[derive(Clone, Copy)]
+pub struct Properties {
+    declared: Column<SymbolId>,
+    /// Nil when `declared` has the properties themselves.
+    lazy: LazyMembers,
+}
+
+impl Properties {
+    #[inline]
+    #[must_use]
+    pub fn len(self) -> usize {
+        self.declared.len()
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.declared.is_empty()
+    }
+
+    /// The properties as declared: for the names, flags and declarations
+    /// only.
+    #[inline]
+    pub fn declared(self) -> impl Iterator<Item = SymbolId> + Clone {
+        self.declared.iter()
+    }
+
+    // PERF: the table of a layout has the names, so this reads no symbol
+    // there.
+    #[inline]
+    pub fn names(self) -> impl Iterator<Item = Name> {
+        let layout = self.lazy.layout();
+        self.declared().enumerate().map(move |(i, symbol)| {
+            if layout.is_some() {
+                layout.members().name_at(i)
+            } else {
+                symbol.name()
+            }
+        })
+    }
+}
+
+impl From<List<SymbolId>> for Properties {
+    #[inline]
+    fn from(properties: List<SymbolId>) -> Self {
+        Self {
+            declared: properties.column(),
+            lazy: LazyMembers::NIL,
+        }
+    }
+}
 
 /// The members of a base type: its lazy members, or its property list.
 #[derive(Clone, Copy)]
@@ -121,12 +179,20 @@ impl TypeId {
         List::load(self.bits(), PROPERTIES)
     }
 
-    /// Go `len(t.properties) != 0`. Makes no member.
-    // Go: checker/types.go hasProperties (ts#64915)
+    /// Go `t.properties` of a resolved type.
     #[inline]
     #[must_use]
-    pub fn has_properties(self) -> bool {
-        !self.property_list().is_empty() || self.lazy_members().layout().members().slots() != 0
+    pub fn properties(self) -> Properties {
+        let list = self.property_list();
+        if list.is_nil() && self.has_lazy_members() {
+            let lazy = self.lazy_members();
+            Properties {
+                declared: lazy.layout().members().column(),
+                lazy,
+            }
+        } else {
+            list.into()
+        }
     }
 
     /// The members as declared, by name: for the names, flags and
@@ -150,6 +216,18 @@ impl TypeId {
         SymbolTable::store(self.bits(), MEMBERS, members);
     }
 
+    /// Go `t.members = other.members` and the same for the properties, for a
+    /// new type `t`.
+    pub(super) fn share_members(self, other: Self) {
+        self.set_has_lazy_members(other.has_lazy_members());
+        SymbolTable::store(
+            self.bits(),
+            MEMBERS,
+            SymbolTable::load(other.bits(), MEMBERS),
+        );
+        self.set_properties(other.property_list());
+    }
+
     /// Go `t.properties = properties`.
     #[inline]
     pub(super) fn set_properties(self, properties: List<SymbolId>) {
@@ -171,6 +249,16 @@ impl Checker {
             }
         } else {
             SymbolTable::load(t.bits(), MEMBERS).get(name)
+        }
+    }
+
+    /// The member that `layout_members` has as `declared` at place `i`.
+    #[inline(always)]
+    pub(super) fn member_at(&mut self, t: TypeId, i: u32, declared: SymbolId) -> SymbolId {
+        if t.has_lazy_members() {
+            self.lazy_member_at(t.lazy_members(), i as usize)
+        } else {
+            declared
         }
     }
 
@@ -220,23 +308,40 @@ impl Checker {
         t.property_list()
     }
 
-    /// The properties as declared: for the names, flags and declarations
-    /// only. Makes no member.
-    // Go: checker/types.go getLayoutProperties (ts#64915)
+    /// Go `getPropertiesOfType(t)`, for a reader that needs only some of the
+    /// members, or only their names, flags and declarations.
+    // PORT: ts#64915 calls `getPropertiesOfType` with the reduced apparent
+    // type, which reduces it again. That can make new types.
+    // Go: checker/checker.go getLayoutPropertiesOfType (ts#64915)
+    pub fn lazy_properties_of_type(&mut self, t: TypeId) -> Properties {
+        let t = self.get_reduced_apparent_type(t);
+        if t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
+            return self.get_properties_of_union_or_intersection_type(t).into();
+        }
+        self.lazy_properties_of_object_type(t)
+    }
+
+    /// Go `getPropertiesOfObjectType(t)`, as `lazy_properties_of_type`.
+    pub fn lazy_properties_of_object_type(&mut self, t: TypeId) -> Properties {
+        if !t.flags().intersects(TypeFlags::OBJECT) {
+            return List::NIL.into();
+        }
+        self.resolve_structured_type_members(t).properties()
+    }
+
+    /// The property that `properties.declared()` has as number `i`.
     #[inline]
-    #[must_use]
-    pub fn layout_properties(&self, t: TypeId) -> List<SymbolId> {
-        let lazy = t.lazy_members();
-        if lazy.is_nil() {
-            return t.property_list();
+    pub fn property_at(
+        &mut self,
+        properties: Properties,
+        i: usize,
+        declared: SymbolId,
+    ) -> SymbolId {
+        if properties.lazy.is_nil() {
+            declared
+        } else {
+            self.lazy_member_at(properties.lazy, i)
         }
-        let layout = lazy.layout();
-        if layout.properties().is_nil() {
-            let members = layout.members();
-            let n = members.slots();
-            layout.set_properties(List::build(&self.heap, n, |i| members.symbol_at(i)));
-        }
-        layout.properties()
     }
 
     /// Member number `i` of the layout.
@@ -271,7 +376,8 @@ impl Checker {
         } else if lazy.mapper().is_nil() || lazy.is_shared(origin as usize) {
             symbol
         } else {
-            let member = self.new_instantiated_symbol(symbol, lazy.mapper());
+            let id = lazy.id_of(origin as usize);
+            let member = self.new_instantiated_symbol(symbol, lazy.mapper(), id);
             // `new_lazy_members` counted it.
             self.symbol_count -= 1;
             member
@@ -288,11 +394,30 @@ impl LazyMembers {
     /// `shared` or `more_shared` has the bit of declared named member `i`.
     #[inline]
     fn is_shared(self, i: usize) -> bool {
-        let bits = match (i / 32).checked_sub(1) {
+        self.shared_word(i / 32) >> (i % 32) & 1 != 0
+    }
+
+    #[inline]
+    fn shared_word(self, i: usize) -> u32 {
+        match i.checked_sub(1) {
             None => self.shared(),
-            Some(word) => self.more_shared()[word],
-        };
-        bits >> (i % 32) & 1 != 0
+            Some(i) => self.more_shared()[i],
+        }
+    }
+
+    /// The id that Go gives to declared named member `i`, which is not
+    /// shared.
+    fn id_of(self, i: usize) -> u32 {
+        // The members before it that are not shared.
+        let words: u32 = (0..i / 32)
+            .map(|word| self.shared_word(word).count_zeros())
+            .sum();
+        let place = words + (!self.shared_word(i / 32) & ((1 << (i % 32)) - 1)).count_ones();
+        if self.ids().is_nil() {
+            self.first_id() + place
+        } else {
+            self.ids()[place as usize]
+        }
     }
 }
 
@@ -321,13 +446,15 @@ impl Checker {
     /// The first part of the members of an instantiated type, at the place
     /// of Go `instantiateSymbolTable`: which of the declared members does
     /// `instantiateSymbol` give back now? The others are new symbols of the
-    /// type, so they count now, and are made when they are read.
+    /// type, so they count now and take their ids now, and are made when they
+    /// are read.
     // PORT: an answer can change later, when the type of a member is known.
     pub(super) fn new_lazy_members(
         &mut self,
         named: List<SymbolId>,
         mapper: MapperId,
     ) -> LazyMembers {
+        let mut ids: SmallVec<[u32; 32]> = SmallVec::new();
         let words: SmallVec<[u32; 4]> = named
             .chunks(32)
             .map(|symbols| {
@@ -336,14 +463,23 @@ impl Checker {
                     if self.is_unaffected_by_instantiation(symbol, mapper) {
                         bits |= 1 << i;
                     } else {
-                        self.symbol_count += 1;
+                        ids.push(self.take_symbol_id());
                     }
                 }
                 bits
             })
             .collect();
+        self.symbol_count += ids.len() as u32;
         let lazy = LazyMembers::alloc(&self.heap);
         lazy.set_mapper(mapper);
+        if let (Some(&first), Some(&last)) = (ids.first(), ids.last()) {
+            lazy.set_first_id(first);
+            // A declared member took its own id between two of them, or
+            // another checker has the block of ids after this one.
+            if last - first != ids.len() as u32 - 1 {
+                lazy.set_ids(self.list(&ids));
+            }
+        }
         if let Some((&first, more)) = words.split_first() {
             lazy.set_shared(first);
             lazy.set_more_shared(self.list(more));
@@ -566,6 +702,45 @@ type T1 = Derived<string>;
                 assert!(c.get_properties(t)[0] == own && c.get_members(t).get("value") == value);
             },
         );
+    }
+
+    /// Go gives the new members their ids at the resolve. The name of a
+    /// unique symbol holds such an id, and `--generateTrace` prints it.
+    #[test]
+    fn a_member_has_the_id_of_the_resolve() {
+        // 40 members. Each fourth one is shared.
+        let members: String = (10..50)
+            .map(|i| format!("m{i}: {}; ", if i % 4 == 0 { "string" } else { "T" }))
+            .collect();
+        let text = format!(
+            "interface Many<T> {{ {members} }}\ntype T0 = Many<number>;\ntype T1 = Many<string>;\n"
+        );
+        with_diagnostics_of_a(&[("a.ts", text)], OPTIONS, |c, _, types| {
+            // Five ids are left in the block, and another checker has the next
+            // block.
+            let split = |c: &mut Checker| {
+                while c.take_symbol_id() % 256 != 250 {}
+                crate::ast::SymbolIdGenerator::default().next_id();
+            };
+            for (t, other_block) in [(types[0], false), (types[1], true)] {
+                while c.take_symbol_id() % 256 != 0 {}
+                if other_block {
+                    split(c);
+                }
+                let before = c.take_symbol_id();
+                c.resolve_structured_type_members(t);
+                let after = c.take_symbol_id();
+                let last = c.get_property_of_type(t, "m49").go_id();
+                assert_eq!(last, after - 1);
+                let ids: Vec<u32> = (10..50)
+                    .filter(|i| i % 4 != 0)
+                    .map(|i| c.get_property_of_type(t, &*format!("m{i}")).go_id())
+                    .collect();
+                assert_eq!((ids[0], ids[29]), (before + 1, last));
+                assert!(ids.is_sorted_by(|a, b| a < b));
+                assert_eq!(last - before == 30, !other_block);
+            }
+        });
     }
 
     /// A type with no type arguments and no bases has the declared table, as

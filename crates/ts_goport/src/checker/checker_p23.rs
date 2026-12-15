@@ -428,8 +428,7 @@ impl Checker {
             }
         }
         d.set_index_infos(self.list(&index_infos));
-        // memberflags1: code runs between these writes, so each one
-        // clears the weak bit.
+        // Code runs between these writes, so each one clears the weak bit.
         d.clear_weak_bits();
         // We resolve the members before computing the signatures because a signature may use
         // typeof with a qualified name expression that circularly references the type we are
@@ -480,7 +479,8 @@ impl Checker {
         if symbol.is_nil() || self.is_unaffected_by_instantiation(symbol, m) {
             return symbol;
         }
-        self.new_instantiated_symbol(symbol, m)
+        let id = self.take_symbol_id();
+        self.new_instantiated_symbol(symbol, m, id)
     }
 
     /// The first part of Go `instantiateSymbol`: it returns the symbol itself.
@@ -507,8 +507,14 @@ impl Checker {
         false
     }
 
-    /// The second part of Go `instantiateSymbol`.
-    pub(crate) fn new_instantiated_symbol(&mut self, symbol: SymbolId, m: MapperId) -> SymbolId {
+    /// The second part of Go `instantiateSymbol`. `id` is from
+    /// `take_symbol_id`.
+    pub(crate) fn new_instantiated_symbol(
+        &mut self,
+        symbol: SymbolId,
+        m: MapperId,
+        id: u32,
+    ) -> SymbolId {
         let mut symbol = symbol;
         let mut m = m;
         let links = self.value_symbol_links(symbol);
@@ -521,7 +527,7 @@ impl Checker {
         }
         // Create a new transient symbol that shares the underlying data with the original symbol.
         let result = self.instantiated_symbol_of(symbol);
-        let result_links = self.new_value_symbol_links(result);
+        let result_links = self.new_value_symbol_links_with_id(result, id);
         result_links.set_target(symbol);
         result_links.set_mapper(m);
         result_links.set_name_type(&self.heap, links.name_type());
@@ -570,13 +576,13 @@ impl Checker {
     /// reads the same as the shared data because no Go setter writes these
     /// fields of a symbol after it can be instantiated: every setter writes a
     /// symbol that its own function made, or a merge or late-bind target before
-    /// its members are resolved (the #64691 setter audit, bump E lane L3
-    /// report).
+    /// its members are resolved.
     pub(crate) fn instantiated_symbol_of(&mut self, s: SymbolId) -> SymbolId {
         let kept = CheckFlags::READONLY
             | CheckFlags::LATE
             | CheckFlags::OPTIONAL_PARAMETER
-            | CheckFlags::REST_PARAMETER;
+            | CheckFlags::REST_PARAMETER
+            | CheckFlags::PLAIN_DECLARATIONS;
         let result = self.new_symbol_ex(
             s.flags(),
             s.name(),

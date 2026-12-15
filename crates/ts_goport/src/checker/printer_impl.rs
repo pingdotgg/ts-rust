@@ -683,7 +683,7 @@ mod print_scope_tests {
     use crate::checker::utilities_p1::union_sort_tests::with_alias_types;
     use crate::prelude::*;
 
-    /// n1free: a to-string call that stores a serialized type under an
+    /// A to-string call that stores a serialized type under an
     /// enclosing declaration pins its print scope (`pin_print_scope` in
     /// `visit_and_transform_type`). The cached node outlives the call: it
     /// left the print owner, and a later call with that declaration clones

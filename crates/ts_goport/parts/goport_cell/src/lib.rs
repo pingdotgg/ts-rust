@@ -16,15 +16,23 @@
 
 pub mod alloc;
 pub mod atom;
+#[cfg(target_os = "linux")]
+mod exit;
+pub mod fact;
 pub mod heap;
 pub mod ids;
 pub mod index;
 pub mod list;
 pub mod map;
+pub mod record;
 pub mod shape;
+pub mod shared;
+#[cfg(all(target_pointer_width = "64", not(miri)))]
+mod sys;
 pub mod table;
 #[cfg(target_os = "linux")]
 mod thp;
+pub mod window;
 /// Only Linux has settings for huge pages.
 #[cfg(not(target_os = "linux"))]
 mod thp {

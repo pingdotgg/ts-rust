@@ -250,9 +250,17 @@ impl Checker {
         symbol: SymbolId,
         resolution_kind: MembersOrExportsResolutionKind,
     ) -> SymbolTable {
+        let is_static = resolution_kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS;
+        // PERF: only a dynamic name can be late-bound, and the binder saw all
+        // names. Then this does not read each member.
+        let has_dynamic_members = !symbol
+            .check_flags()
+            .intersects(CheckFlags::NO_DYNAMIC_MEMBERS);
+        if !is_static && !has_dynamic_members {
+            return self.combine_symbol_tables(symbol.members(), SymbolTable::NIL);
+        }
         let links = self.members_and_exports_links(symbol);
         if links.table(resolution_kind).is_nil() {
-            let is_static = resolution_kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS;
             let mut early_symbols = symbol.exports();
             if !is_static {
                 early_symbols = symbol.members();
@@ -260,9 +268,16 @@ impl Checker {
                 early_symbols = self.get_exports_of_module_worker(symbol).0;
             }
             links.set_table(resolution_kind, early_symbols);
+            // The early symbols can be seen while this runs.
+            self.infer_memo.partial += 1;
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
-            for decl in symbol.declarations() {
+            let declarations = if has_dynamic_members {
+                symbol.declarations()
+            } else {
+                List::NIL
+            };
+            for decl in declarations {
                 for member in get_members_of_declaration(decl) {
                     if is_static == has_static_modifier(member) {
                         if self.has_late_bindable_name(member) {
@@ -296,6 +311,7 @@ impl Checker {
             }
             let combined = self.combine_symbol_tables(early_symbols, late_symbols);
             links.set_table(resolution_kind, combined);
+            self.infer_memo.partial -= 1;
         }
         links.table(resolution_kind)
     }

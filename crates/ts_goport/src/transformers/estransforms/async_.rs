@@ -1,12 +1,12 @@
 //! Port of Go `transformers/estransforms/async.go`.
 
 use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{SuperAccessState, TxVisitors, impl_es_transformer};
-use crate::prelude::*;
-use crate::printer::{
-    ADVANCED_ASYNC_SUPER_HELPER, ASYNC_SUPER_HELPER, AutoGenerateOptions, EmitContext, EmitFlags,
-    GeneratedIdentifierFlags,
+use super::utilities::{
+    SuperAccessState, TxVisitors, impl_es_transformer, optimistic_file_level,
+    reserved_in_nested_scopes,
 };
+use crate::prelude::*;
+use crate::printer::{ADVANCED_ASYNC_SUPER_HELPER, ASYNC_SUPER_HELPER, EmitContext, EmitFlags};
 use crate::transformers::utilities::convert_binding_pattern_to_assignment_pattern;
 
 // Go: transformers/estransforms/async.go:12 asyncContextFlags
@@ -57,14 +57,6 @@ pub fn new_async_transformer(opts: &TransformOptions) -> Option<TransformerBox> 
     };
     tx.super_access.init_super_access_visitor(&opts.context);
     Some(Box::new(tx))
-}
-
-/// Go `printer.AutoGenerateOptions{Flags: Optimistic | FileLevel}`.
-fn optimistic_file_level() -> AutoGenerateOptions {
-    AutoGenerateOptions {
-        flags: GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
-        ..Default::default()
-    }
 }
 
 impl AsyncTransformer {
@@ -886,13 +878,7 @@ impl AsyncTransformer {
                     let rest_parameter = f.new_parameter_declaration(
                         ModifierList::NIL,
                         f.new_token(SyntaxKind::DotDotDotToken),
-                        f.new_unique_name_ex(
-                            "args",
-                            AutoGenerateOptions {
-                                flags: GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
-                                ..Default::default()
-                            },
-                        ),
+                        f.new_unique_name_ex("args", reserved_in_nested_scopes()),
                         Node::NIL,
                         Node::NIL,
                         Node::NIL,
@@ -906,13 +892,7 @@ impl AsyncTransformer {
             let new_parameter = f.new_parameter_declaration(
                 ModifierList::NIL,
                 Node::NIL,
-                f.new_generated_name_for_node_ex(
-                    param.name(),
-                    AutoGenerateOptions {
-                        flags: GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
-                        ..Default::default()
-                    },
-                ),
+                f.new_generated_name_for_node_ex(param.name(), reserved_in_nested_scopes()),
                 Node::NIL,
                 Node::NIL,
                 Node::NIL,
