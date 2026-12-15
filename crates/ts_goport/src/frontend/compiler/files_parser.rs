@@ -9,6 +9,7 @@ use rustc_hash::FxBuildHasher;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::hash::BuildHasher;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 
@@ -32,7 +33,7 @@ pub enum TaskKind {
 /// A reference to a file, from a root of the program or from another file.
 // Go: filesparser.go:80 addSubTask (the new parseTask), fileloader.go resolvedRef
 // PORT: Go makes a whole `parseTask` for each reference and loads only the
-// first one to each file name. Here a reference is small, and `arrive` makes
+// first one to each file name. Here a reference is small, and the parser makes
 // the task (`ParseTask`). VS Code has 11,000 files and 90,000 references.
 // It is `Send`: a parse worker makes the references of its file (`FileLoad`).
 #[derive(Clone, Default)]
@@ -48,8 +49,9 @@ pub struct SubTask {
     pub increase_depth: bool,
     pub elide_on_depth: bool,
     /// The task of the file name in `FilesParser::tasks` (Go loadedTask, or
-    /// the task itself). `arrive` sets it.
-    pub(super) task: usize,
+    /// the task itself). `None` until `FilesParser::run_reference`: then Go
+    /// has no loaded task either.
+    pub(super) task: Option<NonZeroUsize>,
     /// True when this reference made the task.
     pub(super) made_task: bool,
 }
@@ -382,12 +384,6 @@ struct ParseTaskData {
     started_sub_tasks: bool,
     /// Go packageId.
     package: Option<Arc<ResolvedModule>>,
-    /// What the references since the last `run_queued` ask for: Go
-    /// startSubtasks and lowered.
-    start_sub_tasks: bool,
-    lowered: bool,
-    /// The load waits for the parse worker of the file.
-    waits: bool,
 }
 
 impl ParseTaskData {
@@ -396,30 +392,39 @@ impl ParseTaskData {
     }
 }
 
+/// A reference that waits for its turn: the function that Go `start` queues.
+struct QueuedReference {
+    /// The task that has the reference, and the index in its `sub_tasks`.
+    parent: usize,
+    index: usize,
+    depth: i32,
+    /// The index of the path in `FilesParser::data`.
+    data: usize,
+}
+
 // Go: filesparser.go filesParser
-// PORT: Go runs each reference as a goroutine, or with `--singleThreaded` as
-// a stack of functions (core/workgroup.go). Here one thread runs the stack.
-// Tasks and paths are in lists, and an index takes the place of a pointer.
-// PORT: the parses run in parallel, like the Go work group. A parse worker
-// reads and parses a file, resolves its imports and asks for their files
-// (`PrefetchWorker`). The loader follows: it takes the load of a file when
-// the worker has it (`FilesParser::waits`), and only joins the references.
-// The order of the loads is not fixed then, as in Go, and the walk of
-// `get_processed_files` gives the same program for each order.
+// PORT: Go runs each reference on a goroutine, or with `--singleThreaded` on a
+// stack (core/workgroup.go). The order can decide the program: which files a
+// depth limit or a package id drops, and the order of the include reasons.
+// Here one thread runs the stack of `--singleThreaded` in each mode, so each
+// run gives the same program. Tasks and paths are in lists, and an index
+// takes the place of a pointer.
+// PORT: the parses run in parallel, as in Go. A parse worker reads and parses
+// a file, resolves its imports and asks for their files (`PrefetchWorker`).
+// The thread of the stack only takes the loads.
 pub struct FilesParser {
-    /// The paths to load, or whose references start again.
-    queue: Vec<usize>,
+    /// Go `singleThreadedWorkGroup.fns`.
+    queue: Vec<QueuedReference>,
     /// The index in `data` of each path.
     data_by_path: FxHashMap<PathId, usize>,
     data: Vec<ParseTaskData>,
+    /// The first one has the roots of the program as its sub tasks.
     tasks: Vec<ParseTask>,
     pub max_depth: i32,
     /// Go `singleThreaded`: no parse workers.
     pub single_threaded: bool,
     /// The parse workers whose loads this parser waits for.
     workers: Option<Arc<PrefetchShared>>,
-    /// The number of `data` entries that wait for a parse worker.
-    waits: usize,
     /// The hashes of the loaded paths in lower case.
     case_hashes: FxHashSet<u64>,
     /// True when two loaded paths can differ only in case.
@@ -429,6 +434,9 @@ pub struct FilesParser {
     /// the program.
     load_stats: Option<HostStatCache>,
 }
+
+/// The index of the task of the roots in `FilesParser::tasks`.
+const ROOTS: usize = 0;
 
 impl FilesParser {
     pub fn new(max_depth: i32, single_threaded: bool) -> Self {
@@ -440,7 +448,6 @@ impl FilesParser {
             max_depth,
             single_threaded,
             workers: None,
-            waits: 0,
             case_hashes: FxHashSet::default(),
             may_differ_in_case: false,
             load_stats: None,
@@ -503,13 +510,19 @@ fn all_roots_cached(
 
 impl FilesParser {
     // Go: filesparser.go:268 (*filesParser).parse
-    pub fn parse(&mut self, loader: &FileLoader, tasks: &mut [SubTask]) {
+    pub fn parse(&mut self, loader: &FileLoader, roots: Vec<SubTask>) {
+        self.tasks.push(ParseTask {
+            sub_tasks: roots,
+            ..ParseTask::default()
+        });
         if PREFETCH.with(|p| p.borrow().is_some()) {
-            self.run(loader, tasks);
+            self.start(loader, ROOTS, 0);
+            self.run_queue(loader, None);
             return;
         }
+        let roots = &self.tasks[ROOTS].sub_tasks;
         // A large program gets more parse workers (below) and bind threads.
-        let large = crate::program::note_program_load(tasks.len());
+        let large = crate::program::note_program_load(roots.len());
         // Workers that `start_default_lib_prefetch` started for this load.
         let mut early = EARLY_POOL.with(|early| early.borrow_mut().take());
         // The worker parses of these paths are freeable
@@ -522,8 +535,7 @@ impl FilesParser {
             early.discard();
         }
         // A host with its own file cache (`CompilerHost::prefetch_parses`)
-        // gets no workers. This does not set `single_threaded`, so the
-        // queue order stays that of a parallel load.
+        // gets no workers.
         let mut workers = if self.single_threaded || !loader.host.prefetch_parses() {
             0
         } else {
@@ -544,7 +556,7 @@ impl FilesParser {
         // When the host gives every root file from its cache, no worker
         // parse can be used, so no worker starts. The loader parses the
         // other files itself, as a load with no workers.
-        if !cached.is_empty() && all_roots_cached(loader, tasks, &cached) {
+        if !cached.is_empty() && all_roots_cached(loader, roots, &cached) {
             CACHED_LOADS.fetch_add(1, AtomicOrdering::Relaxed);
             workers = 0;
         }
@@ -552,7 +564,8 @@ impl FilesParser {
             if let Some(early) = early {
                 early.discard();
             }
-            self.run(loader, tasks);
+            self.start(loader, ROOTS, 0);
+            self.run_queue(loader, None);
             return;
         }
         POOL_LOADS.fetch_add(1, AtomicOrdering::Relaxed);
@@ -621,24 +634,16 @@ impl FilesParser {
             lock(&pool.shared.queue).redirects = redirects;
         }
         let prefetch = PrefetchGuard::install(pool.shared.clone());
-        // A content mapper adds its diagnostics in the order of the loads, and
-        // a trace tells which lookups were made before. With one of them the
-        // loader runs the tasks in the order of Go `--singleThreaded`.
-        if loader.content_mapper_extensions.is_empty()
-            && !loader
-                .opts
-                .config
-                .compiler_options()
-                .trace_resolution
-                .is_true()
-            && pool.workers > 0
-        {
+        // The OS can refuse every worker.
+        if pool.workers > 0 {
             self.workers = Some(Arc::clone(&pool.shared));
         }
-        self.start(loader, None, tasks, 0);
+        self.start(loader, ROOTS, 0);
         if !roots_queued {
-            pool.shared
-                .rank_roots(tasks, ROOT_RANK_PER_WORKER * pool.workers);
+            pool.shared.rank_roots(
+                &self.tasks[ROOTS].sub_tasks,
+                ROOT_RANK_PER_WORKER * pool.workers,
+            );
         }
         // The root jobs are queued now, so the added workers start at once.
         pool.add_workers(extra_worker_count(large));
@@ -660,47 +665,22 @@ impl FilesParser {
         crate::execute::build::build_task::drop_in_background(shared);
     }
 
-    /// Go `parse` without the workers: queue the root tasks and run the
-    /// queue until it is empty.
-    fn run(&mut self, loader: &FileLoader, tasks: &mut [SubTask]) {
-        self.start(loader, None, tasks, 0);
-        self.run_queue(loader, None);
-    }
-
     // Go: core/workgroup.go singleThreadedWorkGroup.RunAndWait
     // PORT: with `go_work_group_task`, a Go panic in a queued func ends the
     // run as it does in Go.
     // PORT: with the parse workers (`pool`), a run that opened a mapper
     // project queues the content-mapped jobs (`queue_mapped_prefetch`).
     fn run_queue(&mut self, loader: &FileLoader, mut pool: Option<&mut PrefetchPool>) {
-        loop {
-            while let Some(index) = self.queue.pop() {
-                // It was queued for the job of one name of the file, and now
-                // waits for the job of a name with other case.
-                if self.data[index].waits {
-                    continue;
-                }
-                if self.single_threaded {
-                    self.run_queued(loader, index);
-                } else {
-                    crate::core::go_work_group_task(|| self.run_queued(loader, index));
-                }
-                if let Some(pool) = pool.as_deref_mut()
-                    && loader.mapped_prefetch_ready.replace(false)
-                {
-                    self.queue_mapped_prefetch(loader, pool);
-                }
+        while let Some(reference) = self.queue.pop() {
+            if self.single_threaded {
+                self.run_reference(loader, reference);
+            } else {
+                crate::core::go_work_group_task(|| self.run_reference(loader, reference));
             }
-            let Some(workers) = self.workers.as_ref().filter(|_| self.waits > 0) else {
-                return;
-            };
-            for path in workers.take_done() {
-                if let Some(&index) = self.data_by_path.get(&path.id())
-                    && std::mem::take(&mut self.data[index].waits)
-                {
-                    self.waits -= 1;
-                    self.queue.push(index);
-                }
+            if let Some(pool) = pool.as_deref_mut()
+                && loader.mapped_prefetch_ready.replace(false)
+            {
+                self.queue_mapped_prefetch(loader, pool);
             }
         }
     }
@@ -714,10 +694,12 @@ impl FilesParser {
     /// imports reach).
     // PORT: not in Go (see `PrefetchJob::mapped`).
     fn queue_mapped_prefetch(&self, loader: &FileLoader, pool: &mut PrefetchPool) {
+        let mut seen = FxHashSet::default();
         let requests: Vec<PrefetchRequest> = self
             .queue
             .iter()
-            .flat_map(|&index| self.data[index].tasks())
+            .filter(|reference| seen.insert(reference.data))
+            .flat_map(|reference| self.data[reference.data].tasks())
             .map(|task| &self.tasks[task])
             .filter(|task| !task.loaded)
             .filter_map(|task| self.prefetch_request(loader, task))
@@ -730,196 +712,147 @@ impl FilesParser {
         }
     }
 
-    /// Queues `sub_tasks`, the references of `parent` or the roots.
+    /// Queues the references of the task `parent`.
     // Go: filesparser.go:273 (*filesParser).start
-    fn start(
-        &mut self,
-        loader: &FileLoader,
-        parent: Option<usize>,
-        sub_tasks: &mut [SubTask],
-        depth: i32,
-    ) {
-        let first_queued = self.queue.len();
-        for sub_task in sub_tasks {
-            self.arrive(loader, parent, sub_task, depth);
-        }
-        let Some(shared) = PREFETCH.with(|p| p.borrow().clone()) else {
-            return;
-        };
-        // The files with no job yet: a worker asks only for the references
-        // that it reads itself.
-        let requests: Vec<PrefetchRequest> = self.queue[first_queued..]
-            .iter()
-            .flat_map(|&index| self.data[index].tasks())
-            .map(|task| &self.tasks[task])
-            .filter(|task| !task.loaded && shared.job(&task.normalized_file_path).is_none())
-            .filter_map(|task| self.prefetch_request(loader, task))
-            .collect();
-        if !requests.is_empty() {
-            shared.queue_batch(requests);
-        }
-        if self.workers.is_none() {
-            return;
-        }
-        let mut kept = first_queued;
-        for at in first_queued..self.queue.len() {
-            let index = self.queue[at];
-            if self.waits_for_worker(index) {
-                let waits = &mut self.data[index].waits;
-                self.waits += usize::from(!std::mem::replace(waits, true));
-            } else {
-                self.queue[kept] = index;
-                kept += 1;
-            }
-        }
-        self.queue.truncate(kept);
-    }
-
-    /// Joins a reference with its path, and queues the path when there is
-    /// something to do.
-    // Go: filesparser.go:273 (*filesParser).start, up to the loop over the
-    // tasks of the path
-    // PORT: Go runs this when the reference comes from its queue. The end
-    // result does not depend on that order: a depth only goes down, and Go
-    // runs the functions in any order too. So a reference to a loaded path
-    // takes no place in the queue.
-    fn arrive(
-        &mut self,
-        loader: &FileLoader,
-        parent: Option<usize>,
-        sub_task: &mut SubTask,
-        depth: i32,
-    ) {
-        set_task_path(loader, sub_task);
-        let next = self.data.len();
-        let index = *self.data_by_path.entry(sub_task.path.id()).or_insert(next);
-        let existing = (index < next)
-            .then(|| {
-                self.data[index]
-                    .tasks()
-                    .find(|&task| self.tasks[task].normalized_file_path == sub_task.file_name)
-            })
-            .flatten();
-        let mut start_sub_tasks = false;
-        sub_task.task = existing.unwrap_or_else(|| {
-            sub_task.made_task = true;
-            let task = self.tasks.len();
-            self.tasks.push(ParseTask {
-                normalized_file_path: sub_task.file_name.clone(),
-                path: sub_task.path.clone(),
-                kind: sub_task.kind,
-                file: match (sub_task.kind, parent) {
-                    (TaskKind::Supplemental(index), Some(parent)) => self.tasks[parent]
-                        .file
-                        .as_ref()
-                        .map(|file| file.supplemental_source_files()[index as usize].clone()),
-                    _ => None,
-                },
-                lib_file: sub_task.lib_file.clone(),
-                include_reason: sub_task.include_reason.clone(),
-                data: index,
-                ..ParseTask::default()
-            });
-            if index == next {
+    fn start(&mut self, loader: &FileLoader, parent: usize, depth: i32) {
+        let first_new = self.tasks.len();
+        let mut sub_tasks = std::mem::take(&mut self.tasks[parent].sub_tasks);
+        for (index, sub_task) in sub_tasks.iter_mut().enumerate() {
+            set_task_path(loader, sub_task);
+            let next = self.data.len();
+            let data = *self.data_by_path.entry(sub_task.path.id()).or_insert(next);
+            if data == next {
+                let first_task = self.add_task(parent, sub_task, data);
                 self.data.push(ParseTaskData {
-                    first_task: task,
+                    first_task,
                     more_tasks: Vec::new(),
                     // PORT: Go `math.MaxInt`. Depths are small, so `i32::MAX` gives the same comparisons.
                     lowest_depth: i32::MAX,
                     started_sub_tasks: false,
                     package: None,
-                    start_sub_tasks: false,
-                    lowered: false,
-                    waits: false,
                 });
-            } else {
-                let data = &mut self.data[index];
-                data.more_tasks.push(task);
-                // This is new task for file name - so load subtasks if there was loading for any other casing
-                start_sub_tasks = data.started_sub_tasks;
             }
-            task
-        });
+            self.queue.push(QueuedReference {
+                parent,
+                index,
+                depth,
+                data,
+            });
+        }
+        self.tasks[parent].sub_tasks = sub_tasks;
+        let Some(shared) = PREFETCH.with(|p| p.borrow().clone()) else {
+            return;
+        };
+        // The files with no job yet: a worker asks only for the references
+        // that it reads itself.
+        let requests: Vec<PrefetchRequest> = self.tasks[first_new..]
+            .iter()
+            .filter(|task| shared.job(&task.normalized_file_path).is_none())
+            .filter_map(|task| self.prefetch_request(loader, task))
+            .collect();
+        if !requests.is_empty() {
+            shared.queue_batch(requests);
+        }
+    }
 
-        let data = &mut self.data[index];
+    /// The new task of `sub_task`, a reference of the task `parent`. `data` is
+    /// the index of its path.
+    fn add_task(&mut self, parent: usize, sub_task: &mut SubTask, data: usize) -> usize {
+        let index = self.tasks.len();
+        sub_task.task = NonZeroUsize::new(index);
+        sub_task.made_task = true;
+        self.tasks.push(ParseTask {
+            normalized_file_path: sub_task.file_name.clone(),
+            path: sub_task.path.clone(),
+            kind: sub_task.kind,
+            file: match sub_task.kind {
+                TaskKind::Supplemental(index) => self.tasks[parent]
+                    .file
+                    .as_ref()
+                    .map(|file| file.supplemental_source_files()[index as usize].clone()),
+                _ => None,
+            },
+            lib_file: sub_task.lib_file.clone(),
+            include_reason: sub_task.include_reason.clone(),
+            data,
+            ..ParseTask::default()
+        });
+        index
+    }
+
+    /// Joins a reference with its path, loads the files of the path that are
+    /// not loaded, and starts their references.
+    // Go: filesparser.go:288 (*filesParser).start, the queued function
+    fn run_reference(&mut self, loader: &FileLoader, reference: QueuedReference) {
+        let QueuedReference {
+            parent,
+            index,
+            depth,
+            data,
+        } = reference;
+        let mut start_sub_tasks = false;
+        let sub_task = &self.tasks[parent].sub_tasks[index];
+        if !sub_task.made_task {
+            let existing = self.data[data]
+                .tasks()
+                .find(|&task| self.tasks[task].normalized_file_path == sub_task.file_name);
+            if let Some(task) = existing {
+                self.tasks[parent].sub_tasks[index].task = NonZeroUsize::new(task);
+            } else {
+                let mut sub_task = sub_task.clone();
+                let task = self.add_task(parent, &mut sub_task, data);
+                self.tasks[parent].sub_tasks[index] = sub_task;
+                self.data[data].more_tasks.push(task);
+                // This is new task for file name - so load subtasks if there was loading for any other casing
+                start_sub_tasks = self.data[data].started_sub_tasks;
+            }
+        }
+
+        let sub_task = &self.tasks[parent].sub_tasks[index];
+        let path = &mut self.data[data];
         // Propagate packageId to data if we have one and data doesn't yet
-        if data.package.is_none() {
-            data.package.clone_from(&sub_task.package);
+        if path.package.is_none() {
+            path.package.clone_from(&sub_task.package);
         }
 
         let current_depth = depth + i32::from(sub_task.increase_depth);
-        let lowered = current_depth < data.lowest_depth;
+        let lowered = current_depth < path.lowest_depth;
         if lowered {
             // If we're seeing this task at a lower depth than before,
             // reprocess its subtasks to ensure they are loaded.
-            data.lowest_depth = current_depth;
+            path.lowest_depth = current_depth;
             start_sub_tasks = true;
-            data.started_sub_tasks = true;
+            path.started_sub_tasks = true;
         }
 
         if sub_task.elide_on_depth && current_depth > self.max_depth {
             return;
         }
 
-        data.start_sub_tasks |= start_sub_tasks;
-        data.lowered |= lowered;
-        if !data.waits && (start_sub_tasks || data.tasks().any(|task| !self.tasks[task].loaded)) {
-            self.queue.push(index);
-        }
-    }
-
-    /// Loads the files of a path that are not loaded, and starts their
-    /// references.
-    // Go: filesparser.go:318 (*filesParser).start, the loop over the tasks
-    // of the path
-    fn run_queued(&mut self, loader: &FileLoader, index: usize) {
-        let data = &mut self.data[index];
-        let start_sub_tasks = std::mem::take(&mut data.start_sub_tasks);
-        let lowered = std::mem::take(&mut data.lowered);
-        for at in 0..=data.more_tasks.len() {
+        for at in 0..=self.data[data].more_tasks.len() {
             let task = match at {
-                0 => self.data[index].first_task,
-                at => self.data[index].more_tasks[at - 1],
+                0 => self.data[data].first_task,
+                at => self.data[data].more_tasks[at - 1],
             };
             let mut load_sub_tasks = start_sub_tasks;
             if !self.tasks[task].loaded {
+                if let Some(workers) = &self.workers {
+                    workers.finish(&self.tasks[task].normalized_file_path);
+                }
                 self.tasks[task].load(loader);
                 let case_hash = self.tasks[task].case_hash;
                 self.may_differ_in_case |= !self.case_hashes.insert(case_hash);
                 if self.tasks[task].redirected {
                     // Always load redirected task
                     load_sub_tasks = true;
-                    self.data[index].started_sub_tasks = true;
+                    self.data[data].started_sub_tasks = true;
                 }
             }
             if load_sub_tasks && (lowered || !self.tasks[task].started_sub_tasks) {
                 self.tasks[task].started_sub_tasks = true;
-                let mut sub_tasks = std::mem::take(&mut self.tasks[task].sub_tasks);
-                let depth = self.data[index].lowest_depth;
-                self.start(loader, Some(task), &mut sub_tasks, depth);
-                self.tasks[task].sub_tasks = sub_tasks;
+                self.start(loader, task, self.data[data].lowest_depth);
             }
         }
-        // A reference of the first tasks can make the path wait for the job
-        // of a later task (a name with other case). The loop then loaded that
-        // task here, and no worker tells the end of a job that the loader
-        // took.
-        if self.data[index].waits && !self.waits_for_worker(index) {
-            self.data[index].waits = false;
-            self.waits -= 1;
-            self.queue.push(index);
-        }
-    }
-
-    /// True when a parse worker will end the job of a task of the path that
-    /// is not loaded.
-    fn waits_for_worker(&self, index: usize) -> bool {
-        self.workers.as_ref().is_some_and(|workers| {
-            self.data[index]
-                .tasks()
-                .map(|task| &self.tasks[task])
-                .any(|task| !task.loaded && workers.works_on(&task.normalized_file_path))
-        })
     }
 
     /// The parse of a task's file that the parse workers can do ahead of
@@ -986,11 +919,7 @@ impl FilesParser {
     }
 
     // Go: filesparser.go:337 (*filesParser).getProcessedFiles
-    pub fn get_processed_files(
-        &mut self,
-        loader: &FileLoader,
-        root_tasks: &[SubTask],
-    ) -> ProcessedFiles {
+    pub fn get_processed_files(&mut self, loader: &FileLoader) -> ProcessedFiles {
         let total_file_count = loader.total_file_count.get() as usize;
         let lib_file_count = loader.lib_file_count.get() as usize;
 
@@ -1042,7 +971,6 @@ impl FilesParser {
             /// Go `seen map[*parseTaskData]string`: for each path the task
             /// that was seen first.
             seen: Vec<Option<usize>>,
-            reasons: FileIncludeReasons,
             missing_files: &'a mut Vec<String>,
             duplicate_source_files: &'a mut Vec<DuplicateSourceFile>,
             files: &'a mut Vec<Arc<SourceFile>>,
@@ -1087,7 +1015,6 @@ impl FilesParser {
 
             /// `seen` and `task` name one file with different casing.
             fn add_casing_diagnostic(&mut self, seen: usize, task: usize, sub_task: &SubTask) {
-                self.include_processor.file_include_reasons = Rc::new(self.reasons.clone());
                 self.include_processor
                     .add_processing_diagnostics_for_file_casing(
                         &self.parser.tasks[seen].path,
@@ -1105,11 +1032,21 @@ impl FilesParser {
             // Go: filesparser.go:598 (*filesParser).addIncludeReason
             fn add_include_reason(&mut self, mut task: usize, reason: &FileIncludeReason) {
                 while self.parser.tasks[task].redirected {
-                    task = self.parser.tasks[task].sub_tasks[0].task;
+                    // Go follows its own task of the output. It is not loaded
+                    // when an earlier reference loaded the output.
+                    match &self.parser.tasks[task].sub_tasks[0] {
+                        SubTask {
+                            task: Some(output),
+                            made_task: true,
+                            ..
+                        } => task = output.get(),
+                        _ => return,
+                    }
                 }
                 let task = &self.parser.tasks[task];
                 if task.loaded {
-                    self.reasons.add(&task.path, reason.clone());
+                    Rc::make_mut(&mut self.include_processor.file_include_reasons)
+                        .add(&task.path, reason.clone());
                 }
             }
 
@@ -1117,7 +1054,11 @@ impl FilesParser {
             fn collect_files(&mut self, sub_tasks: &[SubTask]) {
                 let loader = self.loader;
                 for sub_task in sub_tasks {
-                    let id = sub_task.task;
+                    // The references of its file did not start, so Go has only
+                    // the task of the reference, which is not loaded.
+                    let Some(id) = sub_task.task.map(NonZeroUsize::get) else {
+                        continue;
+                    };
                     let redirected = self.parser.tasks[id].redirected;
                     // Exclude automatic type directive tasks from include reason processing,
                     // as these are internal implementation details and should not contribute
@@ -1252,14 +1193,12 @@ impl FilesParser {
                     // to the reasons for including files.
                     if redirected {
                         if !loader.opts.can_use_project_reference_source() {
-                            let (file_name, output) =
-                                (task.normalized_file_path.clone(), sub_tasks[0].task);
                             self.output_file_to_project_reference_source
                                 .as_mut()
                                 .expect("outputFileToProjectReferenceSource is set when project reference source is not used")
                                 .insert(
-                                    self.parser.tasks[output].path.clone(),
-                                    file_name.into_string(),
+                                    sub_tasks[0].path.clone(),
+                                    task.normalized_file_path.as_str().to_string(),
                                 );
                         }
                         continue;
@@ -1325,12 +1264,14 @@ impl FilesParser {
             source_file_meta_datas,
             source_files_found_searching_node_modules,
         } = FileMaps::collect(self.single_threaded, |file_maps| {
+            let roots = std::mem::take(&mut self.tasks[ROOTS].sub_tasks);
+            let references = self.tasks.iter().map(|task| task.sub_tasks.len());
+            include_processor.file_include_reasons = Rc::new(FileIncludeReasons::with_capacity(
+                roots.len() + references.sum::<usize>(),
+            ));
             let mut collector = Collector {
                 loader,
                 seen: vec![None; self.data.len()],
-                reasons: FileIncludeReasons::with_capacity(
-                    root_tasks.len() + self.tasks.iter().map(|t| t.sub_tasks.len()).sum::<usize>(),
-                ),
                 tasks_seen_by_name_ignore_case: (self.may_differ_in_case
                     && loader.compare_paths_options.use_case_sensitive_file_names)
                     .then(FxHashMap::default),
@@ -1355,8 +1296,7 @@ impl FilesParser {
                 total_file_count,
                 parser: self,
             };
-            collector.collect_files(root_tasks);
-            collector.include_processor.file_include_reasons = Rc::new(collector.reasons);
+            collector.collect_files(&roots);
         });
         loader.sort_libs(&mut lib_files);
 
@@ -2389,11 +2329,6 @@ struct PrefetchShared {
     /// `PrefetchQueue::by_name`, which is read without the queue lock.
     jobs: Arc<JobMap>,
     ready: Condvar,
-    /// The paths of the jobs that ended since the loader looked last
-    /// (`take_done`).
-    ended: Mutex<Vec<Path>>,
-    /// Wakes the loader when a worker finds no more work.
-    idle: Condvar,
     /// The workers that can still take a job (`WorkerExit`).
     running: Mutex<usize>,
     /// Tells `PrefetchPool::wait` that none can.
@@ -2572,8 +2507,6 @@ impl PrefetchShared {
             }),
             jobs,
             ready: Condvar::new(),
-            ended: Mutex::default(),
-            idle: Condvar::new(),
             running: Mutex::default(),
             exited: Condvar::new(),
             closed: AtomicBool::new(false),
@@ -2686,32 +2619,30 @@ impl PrefetchShared {
         self.jobs.get(file_name)
     }
 
-    /// True when a worker will end a job of the file `file_name`, which
-    /// `take_done` then gives.
-    fn works_on(&self, file_name: &Path) -> bool {
-        self.jobs.get(file_name).is_some_and(|job| {
-            job.mapped.is_none()
-                && matches!(
-                    *lock(&job.state),
-                    PrefetchState::Queued | PrefetchState::Running
-                )
-        })
-    }
-
-    /// The files whose jobs ended since the last call. Waits for one.
-    // PERF: it looks again after a short time. When a worker has more work,
-    // it does not wake the loader for each file, which costs it more than
-    // the loader needs for the file.
-    fn take_done(&self) -> Vec<Path> {
-        let mut ended = lock(&self.ended);
-        while ended.is_empty() {
-            ended = self
-                .idle
-                .wait_timeout(ended, std::time::Duration::from_micros(100))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+    /// Waits until a worker ended the job of the file `file_name`, if there is
+    /// one. A job that no worker has started goes to the next free one.
+    fn finish(&self, file_name: &Path) {
+        let Some(job) = self.job(file_name).filter(|job| job.mapped.is_none()) else {
+            return;
+        };
+        if matches!(*lock(&job.state), PrefetchState::Queued) {
+            let mut queue = lock(&self.queue);
+            queue.push_pending(Arc::clone(&job));
+            self.wake(&mut queue, 1);
         }
-        std::mem::take(&mut ended)
+        let mut state = lock(&job.state);
+        let mut waited = None;
+        while matches!(*state, PrefetchState::Queued | PrefetchState::Running) {
+            waited.get_or_insert_with(std::time::Instant::now);
+            state = job.wait_done(state);
+        }
+        drop(state);
+        if let Some(start) = waited {
+            self.count(|c| {
+                c.waited += 1;
+                c.wait += start.elapsed();
+            });
+        }
     }
 
     /// Wakes the workers for `jobs` new jobs, with the queue lock held: a
@@ -3250,9 +3181,6 @@ fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
             None
         });
         job.settle(result);
-        if job.mapped.is_none() {
-            lock(&shared.ended).push(job.opts.path.clone());
-        }
         if let Some(started) = started {
             shared.count(|c| c.busy += started.elapsed());
         }
@@ -3329,7 +3257,6 @@ impl<'s> PrefetchWorker<'s> {
                 job = job.or_else(|| queue.pending.pop());
             }
             let Some(job) = job.or_else(|| queue.mapped.pop()) else {
-                shared.idle.notify_one();
                 queue.sleepers += 1;
                 queue = shared
                     .ready

@@ -448,9 +448,9 @@ pub fn process_all_program_files(
         loader.add_automatic_type_directive_tasks();
     }
 
-    let mut root_tasks = std::mem::take(&mut loader.root_tasks);
+    let root_tasks = std::mem::take(&mut loader.root_tasks);
     let mut files_parser = FilesParser::new(max_node_module_js_depth, single_threaded);
-    files_parser.parse(&loader, &mut root_tasks);
+    files_parser.parse(&loader, root_tasks);
     if let Some(resolve_ahead) = resolve_ahead
         && let Some(resolver) = loader
             .resolver
@@ -493,13 +493,13 @@ pub fn process_all_program_files(
         mapper.host = None;
     }
 
-    let processed_files = files_parser.get_processed_files(&loader, &root_tasks);
+    let processed_files = files_parser.get_processed_files(&loader);
     let module_resolution_error = loader.module_resolution_error.borrow().clone();
     // PERF: in a one-program process the loader state (every parse task)
     // lives until the process ends anyway; freeing it is serial work before
     // the bind. Go leaves it to the garbage collector.
     if FORGET_LOADER_STATE.with(Cell::get) {
-        std::mem::forget((loader, files_parser, root_tasks));
+        std::mem::forget((loader, files_parser));
     }
     (processed_files, module_resolution_error)
 }

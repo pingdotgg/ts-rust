@@ -97,8 +97,12 @@ impl FileIncludeReasons {
 
     /// Adds a reason of the file at `path`.
     pub fn add(&mut self, path: &Path, reason: FileIncludeReason) {
+        // A casing diagnostic reads the map before the walk ends.
+        if let Some(by_path) = self.by_path.get_mut() {
+            let reasons = by_path.entry(path.clone()).or_default();
+            reasons.push(Rc::new(reason.clone()));
+        }
         self.list.push((path.clone(), reason));
-        self.by_path.take();
     }
 
     /// The reasons of the file at `path`.
