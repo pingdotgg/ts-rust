@@ -84,7 +84,6 @@ fn check_api_stability_leaks(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 // gets the exports in table order, so equal names keep that order.
 fn sorted_api_stability_exports(ctx: &mut RuleContext<'_, '_>, module: SymbolId) -> Vec<SymbolId> {
     let mut exports = ctx.tp.checker.get_exports_of_module_exported(module);
-    let c = &*ctx.tp.checker;
     crate::gostd::slices::stable_sort_by(&mut exports, |&left, &right| {
         if left.is_nil() || right.is_nil() {
             if left == right {
@@ -95,10 +94,7 @@ fn sorted_api_stability_exports(ctx: &mut RuleContext<'_, '_>, module: SymbolId)
             }
             return std::cmp::Ordering::Less;
         }
-        crate::scanner_util::compare_go_strings(
-            left.name().as_str(),
-            right.name().as_str(),
-        )
+        crate::scanner_util::compare_go_strings(left.name().as_str(), right.name().as_str())
     });
     exports
 }
@@ -192,10 +188,7 @@ impl ApiStabilityWalker {
         if symbol.is_nil() {
             return;
         }
-        if symbol
-            .flags()
-            .intersects(SymbolFlags::MODULE)
-        {
+        if symbol.flags().intersects(SymbolFlags::MODULE) {
             self.inspect_module(ctx, symbol);
             return;
         }
@@ -385,8 +378,7 @@ fn api_stability_export_display_name(
 /// export, preferring a local declaration and falling back to the `export * from`
 /// declaration that forwards it.
 fn api_stability_export_location(ctx: &mut RuleContext<'_, '_>, export_symbol: SymbolId) -> Node {
-    let declarations: Vec<Node> = export_symbol.declarations().to_vec();
-    for declaration in declarations {
+    for declaration in export_symbol.declarations() {
         if declaration.is_nil() || get_source_file_of_node(declaration) != ctx.source_file {
             continue;
         }
@@ -568,13 +560,12 @@ fn api_stability_symbol_is_internal_body(
     symbol: SymbolId,
     visiting: &mut InternalVisiting,
 ) -> bool {
-    let files = api_stability_module_source_files(ctx.tp.checker, module);
+    let files = api_stability_module_source_files(module);
     if files.is_empty() {
         return false;
     }
     let mut found = false;
-    let declarations: Vec<Node> = symbol.declarations().to_vec();
-    for declaration in declarations {
+    for declaration in symbol.declarations() {
         if declaration.is_nil() || !api_stability_declaration_in_files(declaration, &files) {
             continue;
         }
@@ -586,7 +577,7 @@ fn api_stability_symbol_is_internal_body(
     if found && api_stability_symbol_is_module_export(ctx, module, symbol) {
         return true;
     }
-    for statement in api_stability_module_export_statements(ctx.tp.checker, module) {
+    for statement in api_stability_module_export_statements(module) {
         if statement.is_nil() || statement.kind() != SyntaxKind::ExportDeclaration {
             continue;
         }
@@ -674,7 +665,7 @@ fn api_stability_declaration_path_is_internal(
 }
 
 /// Go `slices.ContainsFunc(symbol.Declarations, ast.IsAliasSymbolDeclaration)`.
-fn api_stability_has_alias_symbol_declaration(c: &Checker, symbol: SymbolId) -> bool {
+fn api_stability_has_alias_symbol_declaration(symbol: SymbolId) -> bool {
     symbol
         .declarations()
         .iter()
@@ -695,14 +686,10 @@ fn api_stability_import_target_is_internal(
     symbol: SymbolId,
     visiting: &mut InternalVisiting,
 ) -> bool {
-    if symbol.is_nil()
-        || !symbol
-            .flags()
-            .intersects(SymbolFlags::ALIAS)
-    {
+    if symbol.is_nil() || !symbol.flags().intersects(SymbolFlags::ALIAS) {
         return false;
     }
-    if !api_stability_has_alias_symbol_declaration(ctx.tp.checker, symbol) {
+    if !api_stability_has_alias_symbol_declaration(symbol) {
         return false;
     }
     let target_module = api_stability_import_target_module(ctx, declaration);
@@ -756,14 +743,10 @@ fn api_stability_import_equals_target_is_internal(
     declaration: Node,
     visiting: &mut InternalVisiting,
 ) -> bool {
-    if symbol.is_nil()
-        || !symbol
-            .flags()
-            .intersects(SymbolFlags::ALIAS)
-    {
+    if symbol.is_nil() || !symbol.flags().intersects(SymbolFlags::ALIAS) {
         return false;
     }
-    if !api_stability_has_alias_symbol_declaration(ctx.tp.checker, symbol) {
+    if !api_stability_has_alias_symbol_declaration(symbol) {
         return false;
     }
     if declaration.kind() != SyntaxKind::ImportEqualsDeclaration {
@@ -875,8 +858,7 @@ fn api_stability_declaration_modules(
         return Vec::new();
     }
     let mut modules: Vec<SymbolId> = Vec::new();
-    let declarations: Vec<Node> = symbol.declarations().to_vec();
-    for declaration in declarations {
+    for declaration in symbol.declarations() {
         if declaration.is_nil() {
             continue;
         }
@@ -918,14 +900,10 @@ fn api_stability_aliased_target_is_internal(
     symbol: SymbolId,
     visiting: &mut InternalVisiting,
 ) -> bool {
-    if symbol.is_nil()
-        || !symbol
-            .flags()
-            .intersects(SymbolFlags::ALIAS)
-    {
+    if symbol.is_nil() || !symbol.flags().intersects(SymbolFlags::ALIAS) {
         return false;
     }
-    if !api_stability_has_alias_symbol_declaration(ctx.tp.checker, symbol) {
+    if !api_stability_has_alias_symbol_declaration(symbol) {
         return false;
     }
     let target = api_stability_immediate_aliased_symbol(ctx.tp.checker, symbol);
@@ -961,12 +939,12 @@ fn api_stability_forwarding_statement_of(declaration: Node) -> Node {
 /// namespace or ambient module is declared by its module declaration, and its
 /// members live in the file containing that declaration. Merged namespace
 /// declarations therefore contribute every file they appear in.
-fn api_stability_module_source_files(c: &Checker, module: SymbolId) -> Vec<Node> {
+fn api_stability_module_source_files(module: SymbolId) -> Vec<Node> {
     if module.is_nil() {
         return Vec::new();
     }
     let mut files: Vec<Node> = Vec::new();
-    for &declaration in &module.declarations() {
+    for declaration in module.declarations() {
         if declaration.is_nil() {
             continue;
         }
@@ -991,12 +969,12 @@ fn api_stability_module_source_files(c: &Checker, module: SymbolId) -> Vec<Node>
 /// forwarded symbol itself and are inspected through symbol.Declarations; only
 /// star forwards need this separate enumeration. A dotted namespace declaration
 /// nests module declarations, so the body chain is followed to its module block.
-fn api_stability_module_export_statements(c: &Checker, module: SymbolId) -> Vec<Node> {
+fn api_stability_module_export_statements(module: SymbolId) -> Vec<Node> {
     if module.is_nil() {
         return Vec::new();
     }
     let mut statements: Vec<Node> = Vec::new();
-    for &declaration in &module.declarations() {
+    for declaration in module.declarations() {
         if declaration.is_nil() {
             continue;
         }
@@ -1067,7 +1045,7 @@ fn api_stability_module_of_entity(ctx: &mut RuleContext<'_, '_>, entity: Node) -
     if module.flags().intersects(SymbolFlags::ALIAS) {
         module = c.get_aliased_symbol(module);
     }
-    if module.is_nil() || api_stability_module_source_files(c, module).is_empty() {
+    if module.is_nil() || api_stability_module_source_files(module).is_empty() {
         return SymbolId::NIL;
     }
     module

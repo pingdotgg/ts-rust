@@ -115,7 +115,7 @@ fn export(tp: &mut TypeParser<'_>, sf: Node, name: &str) -> SymbolId {
     assert!(module.is_some(), "no module symbol");
     c.get_exports_of_module_exported(module)
         .into_iter()
-        .find(|&symbol| symbol.is_some() && c.sym(symbol).name == name)
+        .find(|&symbol| symbol.is_some() && symbol.name() == name)
         .unwrap_or_else(|| panic!("export {name:?} not found"))
 }
 
@@ -246,8 +246,7 @@ fn test_api_stability_safety_post_budget_refusal_is_cheap() {
                         !analysis.member_table_resolution_is_safe(tp, declaration, &empty),
                         "exhausted analysis must refuse member table resolution"
                     );
-                    let type_symbol = tp.checker.ty(declaration).symbol();
-                    let first_declaration = tp.checker.sym(type_symbol).declarations[0];
+                    let first_declaration = declaration.symbol().declarations()[0];
                     assert!(
                         !analysis.annotation_resolution_is_safe(tp, first_declaration, &empty),
                         "exhausted analysis must refuse annotation resolution"

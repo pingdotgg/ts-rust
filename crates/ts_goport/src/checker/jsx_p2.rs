@@ -131,14 +131,15 @@ impl Checker {
         sig: SignatureId,
         forced_lookup_location: &str,
     ) -> TypeId {
-        if let Some(composite) = sig.composite() {
+        let composite = sig.composite();
+        if composite.is_some() {
             // JSX Elements using the legacy `props`-field based lookup (eg, react class components) need to treat the `props` member as an input
             // instead of an output position when resolving the signature. We need to go back to the input signatures of the composite signature,
             // get the type of `props` on each return type individually, and then _intersect them_, rather than union them (as would normally occur
             // for a union signature). It's an unfortunate quirk of looking in the output of the signature for the type we want to use for the input.
             // The default behavior of `getTypeOfFirstParameterOfSignatureWithFallback` when no `props` member name is defined is much more sane.
             let mut results: Vec<TypeId> = Vec::new();
-            for &signature in &composite.signatures {
+            for signature in composite.signatures() {
                 let instance = self.get_return_type_of_signature(signature);
                 if self.is_type_any(instance) {
                     return instance;
@@ -190,15 +191,8 @@ impl Checker {
     ) -> TypeId {
         let declared_managed_type = self.get_declared_type_of_symbol(managed_sym);
         // fetches interface type, or initializes symbol links type parameters
-        if managed_sym
-            .flags()
-            .intersects(SymbolFlags::TYPE_ALIAS)
-        {
-            let params = self
-                .type_alias_links
-                .get(managed_sym)
-                .type_parameters
-                .clone();
+        if managed_sym.flags().intersects(SymbolFlags::TYPE_ALIAS) {
+            let params = self.type_alias_links.get(managed_sym).type_parameters;
             if params.len() >= type_arguments.len() {
                 let args = self.fill_missing_type_arguments(
                     type_arguments,
@@ -215,19 +209,11 @@ impl Checker {
         if declared_managed_type
             .object_flags()
             .intersects(ObjectFlags::CLASS_OR_INTERFACE)
-            && declared_managed_type
-                .as_interface_type()
-                .type_parameters()
-                .len()
-                >= type_arguments.len()
+            && declared_managed_type.type_parameters().len() >= type_arguments.len()
         {
-            let type_parameters = declared_managed_type
-                .as_interface_type()
-                .type_parameters()
-                .to_vec();
             let args = self.fill_missing_type_arguments(
                 type_arguments,
-                &type_parameters,
+                &declared_managed_type.type_parameters(),
                 type_arguments.len() as i32,
                 in_java_script,
             );
@@ -322,8 +308,7 @@ impl Checker {
                         .is_empty()
                 {
                     // More than one property on ElementAttributesProperty is an error
-                    let declaration =
-                        jsx_element_attrib_prop_interface_sym.declarations()[0];
+                    let declaration = jsx_element_attrib_prop_interface_sym.declarations()[0];
                     self.error(
                         declaration,
                         diag::The_global_type_JSX_0_may_not_have_more_than_one_property,
@@ -346,10 +331,7 @@ impl Checker {
             return self.get_or_create_type_from_signature(fake_signature);
         }
         let tag_type = self.check_expression_cached(context.tag_name());
-        if tag_type
-            .flags()
-            .intersects(TypeFlags::STRING_LITERAL)
-        {
+        if tag_type.flags().intersects(TypeFlags::STRING_LITERAL) {
             let result =
                 self.get_intrinsic_attributes_type_from_string_literal_type(tag_type, context);
             if result.is_nil() {
@@ -434,12 +416,13 @@ impl Checker {
         self.value_symbol_links
             .get_by_id(parameter_symbol)
             .resolved_type = result;
+        let parameters = self.list(&[parameter_symbol]);
         self.new_signature(
             SignatureFlags::NONE,
             Node::NIL,
-            &[],
+            List::NIL,
             SymbolId::NIL,
-            &[parameter_symbol],
+            parameters,
             element_type,
             TypePredicateId::NIL,
             1,

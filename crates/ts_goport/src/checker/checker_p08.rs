@@ -241,8 +241,9 @@ impl Checker {
                 );
                 let source_symbol = get_source_file_of_node(node).symbol();
                 if source_symbol.is_some() {
-                    let exports = source_symbol.exports();
-                    let already_exported_symbol = exports.get(node.property_name_or_name().text());
+                    let already_exported_symbol = source_symbol
+                        .exports()
+                        .get(node.property_name_or_name().text());
                     if already_exported_symbol == target {
                         let exporting_declaration = already_exported_symbol
                             .declarations()
@@ -485,12 +486,13 @@ impl Checker {
         if is_import_specifier(node) {
             let target_symbol = self.resolve_alias_with_deprecation_check(symbol, node);
             // PORT: Go checks `targetSymbol.Declarations != nil`; an empty slice here.
-            if self.is_deprecated_symbol(target_symbol)
-                && !target_symbol.declarations().is_empty()
+            if self.is_deprecated_symbol(target_symbol) && !target_symbol.declarations().is_empty()
             {
-                let declarations = target_symbol.declarations();
-                let name = target_symbol.name();
-                self.add_deprecated_suggestion(node, &declarations, &name);
+                self.add_deprecated_suggestion(
+                    node,
+                    &target_symbol.declarations(),
+                    &target_symbol.name(),
+                );
             }
         }
     }
@@ -716,8 +718,7 @@ impl Checker {
             let mut result = DeclarationSpaces::NONE;
             let s = self.get_symbol_of_declaration(node);
             let target = self.resolve_alias(s);
-            let declarations = target.declarations();
-            for d in declarations {
+            for d in target.declarations() {
                 result = DeclarationSpaces(result.0 | self.get_declaration_spaces(d).0);
             }
             return result;
@@ -905,7 +906,8 @@ impl Checker {
                 | SyntaxKind::GetAccessor
                 | SyntaxKind::SetAccessor => {
                     if is_set_accessor_declaration(member)
-                        && member.symbol()
+                        && member
+                            .symbol()
                             .flags()
                             .intersects(SymbolFlags::GET_ACCESSOR)
                     {
@@ -978,8 +980,7 @@ impl Checker {
             {
                 continue;
             }
-            let declarations = local.declarations();
-            for declaration in declarations {
+            for declaration in local.declarations() {
                 if is_variable_declaration(declaration)
                     || is_parameter_declaration(declaration)
                     || is_binding_element(declaration)

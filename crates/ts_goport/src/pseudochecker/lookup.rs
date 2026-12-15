@@ -5,9 +5,6 @@ use crate::prelude::*;
 use super::PseudoChecker;
 use super::types::*;
 
-// PORT: every method that can reach a `node.Symbol.Declarations` read takes
-// `symbols: &SymbolArena` (the checker's arena) as its first parameter. See
-// the note on `PseudoChecker` in mod.rs.
 // PORT: Go `debug.FailBadSyntaxKind` panics; so does the port
 // (`gostd::debug::fail_bad_syntax_kind`). Go returns
 // `nil` after it, which is unreachable, so the Rust return type is
@@ -155,7 +152,7 @@ impl PseudoChecker {
         }
         let init = declaration.initializer();
         if init.is_some() && declaration.symbol().is_some() {
-            let declarations = &declaration.symbol().declarations();
+            let declarations = declaration.symbol().declarations();
             if declarations.len() == 1
                 || declarations
                     .iter()
@@ -979,7 +976,6 @@ mod debug_site_tests {
     #[test]
     fn bad_node_kinds_are_go_debug_failures() {
         let pc = new_pseudo_checker(true, false);
-        let symbols = SymbolArena::new();
         let ident = node_of_kind("x;", SyntaxKind::Identifier);
         assert_eq!(
             go_panic_text(|| {

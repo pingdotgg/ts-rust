@@ -48,7 +48,7 @@ pub fn clone_node_builder_context(context: &Rc<RefCell<NodeBuilderContext>>) -> 
 
 // Go: checker/nodebuilderscopes.go:35 localsRecord
 struct LocalsRecord {
-    name: String,
+    name: Name,
     old_symbol: SymbolId,
 }
 
@@ -82,14 +82,13 @@ impl Checker {
         // `ast.GetSymbolId(symbol)`. That call gives the symbol its id, so it
         // is made too (`ValueSymbolLinkStore`).
         get_symbol_id(symbol);
-        let id = symbol;
-        let old_type = ctx.borrow_mut().enclosing_symbol_types.insert(id, t);
+        let old_type = ctx.borrow_mut().enclosing_symbol_types.insert(symbol, t);
         Box::new(move || {
             let mut c = ctx.borrow_mut();
             if let Some(old_type) = old_type {
-                c.enclosing_symbol_types.insert(id, old_type);
+                c.enclosing_symbol_types.insert(symbol, old_type);
             } else {
-                c.enclosing_symbol_types.remove(&id);
+                c.enclosing_symbol_types.remove(&symbol);
             }
         })
     }
@@ -103,29 +102,20 @@ impl Checker {
         let expanded_params = self
             .get_expanded_parameters(signature, true /*skipUnionExpanding*/)
             .swap_remove(0);
-        let (declaration, type_parameters, parameters, mapper) = {
-            let sig = signature;
-            (
-                sig.declaration(),
-                sig.type_parameters(),
-                sig.parameters(),
-                sig.mapper(),
-            )
-        };
         let cleanup = self.enter_new_scope(
             b,
-            declaration,
+            signature.declaration(),
             &expanded_params,
-            &type_parameters,
-            &parameters,
-            mapper,
+            &signature.type_parameters(),
+            &signature.parameters(),
+            signature.mapper(),
         );
         (expanded_params, cleanup)
     }
 
     // Go: checker/nodebuilderscopes.go:59 enterNewScope
     // PORT: the cleanup closure takes the checker, because undoing a fake
-    // scope writes to the symbol tables that the checker owns.
+    // scope writes to a symbol table in the memory of the checker.
     pub fn enter_new_scope(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -168,7 +158,7 @@ impl Checker {
             if expanded_params.is_empty() || !expanded_params.iter().any(|p| p.is_some()) {
                 cleanup_params = None;
             } else {
-                let mut adds: Vec<(String, SymbolId)> = Vec::new();
+                let mut adds: Vec<(Name, SymbolId)> = Vec::new();
                 for (p_index, &param) in expanded_params.iter().enumerate() {
                     let original_param = original_parameters
                         .get(p_index)
@@ -179,24 +169,16 @@ impl Checker {
                     if !original_parameters.is_empty() && original_param != param {
                         // Can't reference the expanded parameter name, just the original, unless we've expanded the param list for some reason
                         if original_param.is_some() {
-                            adds.push((original_param.name().to_string(), original_param));
+                            adds.push((original_param.name(), original_param));
                         }
+                    } else if let Some(d) = param.declarations().into_iter().find(|&d| {
+                        is_parameter_declaration(d)
+                            && d.name().is_some()
+                            && is_binding_pattern(d.name())
+                    }) {
+                        self.enter_new_scope_bind_pattern(d.name(), &mut adds);
                     } else {
-                        let declarations = param.declarations();
-                        let mut some = false;
-                        for d in declarations {
-                            if is_parameter_declaration(d)
-                                && d.name().is_some()
-                                && is_binding_pattern(d.name())
-                            {
-                                self.enter_new_scope_bind_pattern(d.name(), &mut adds);
-                                some = true;
-                                break;
-                            }
-                        }
-                        if !some {
-                            adds.push((param.name().to_string(), param));
-                        }
+                        adds.push((param.name(), param));
                     }
                 }
                 cleanup_params = self.push_fake_scope(b, "params", adds);
@@ -208,16 +190,13 @@ impl Checker {
                 .intersects(NodeBuilderFlags::GENERATE_NAMES_FOR_SHADOWED_TYPE_PARAMS)
                 && type_parameters.iter().any(|p| p.is_some())
             {
-                let mut adds: Vec<(String, SymbolId)> = Vec::new();
+                let mut adds: Vec<(Name, SymbolId)> = Vec::new();
                 for &type_param in type_parameters {
                     if type_param.is_nil() {
                         continue;
                     }
-                    let type_param_name = self
-                        .type_parameter_to_name(b, type_param)
-                        .text()
-                        .to_string();
-                    adds.push((type_param_name, type_param.symbol()));
+                    let type_param_name = self.type_parameter_to_name(b, type_param).text();
+                    adds.push((type_param_name.into(), type_param.symbol()));
                 }
                 cleanup_type_params = self.push_fake_scope(b, "typeParams", adds);
             }
@@ -240,7 +219,7 @@ impl Checker {
     // Go: checker/nodebuilderscopes.go:184 bindPatternWorker (closure in enterNewScope)
     // PORT: the Go closure returns after the first element it handles, and so
     // does this method.
-    fn enter_new_scope_bind_pattern(&mut self, p: Node, adds: &mut Vec<(String, SymbolId)>) {
+    fn enter_new_scope_bind_pattern(&mut self, p: Node, adds: &mut Vec<(Name, SymbolId)>) {
         if let Some(e) = p.elements().iter().next() {
             match e.kind() {
                 SyntaxKind::OmittedExpression => {}
@@ -251,7 +230,7 @@ impl Checker {
     }
 
     // Go: checker/nodebuilderscopes.go:198 bindElementWorker (closure in enterNewScope)
-    fn enter_new_scope_bind_element(&mut self, e: Node, adds: &mut Vec<(String, SymbolId)>) {
+    fn enter_new_scope_bind_element(&mut self, e: Node, adds: &mut Vec<(Name, SymbolId)>) {
         if e.name().is_some() && is_binding_pattern(e.name()) {
             self.enter_new_scope_bind_pattern(e.name(), adds);
             return;
@@ -259,7 +238,7 @@ impl Checker {
         let symbol = self.get_symbol_of_declaration(e);
         if symbol.is_some() {
             // omitted expressions are now parsed as nameless binding patterns and also have no symbol
-            adds.push((symbol.name().to_string(), symbol));
+            adds.push((symbol.name(), symbol));
         }
     }
 
@@ -268,7 +247,7 @@ impl Checker {
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
         kind: &str,
-        adds: Vec<(String, SymbolId)>,
+        adds: Vec<(Name, SymbolId)>,
     ) -> Option<Box<dyn FnOnce(&mut Checker)>> {
         let ctx = scopes_ctx(b);
         let enclosing_declaration = ctx.borrow().enclosing_declaration;
@@ -293,19 +272,16 @@ impl Checker {
         if locals.is_nil() {
             locals = SymbolTable::new(&self.heap);
         }
-        let mut new_locals: Vec<String> = Vec::new();
+        let mut new_locals: Vec<Name> = Vec::new();
         let mut old_locals: Vec<LocalsRecord> = Vec::new();
         for (name, symbol) in adds {
             // Add cleanup information only if we don't own the fake scope
             if existing_fake_scope.is_some() {
-                let old_symbol = locals.get(&name);
+                let old_symbol = locals.get(name);
                 if old_symbol.is_nil() {
-                    new_locals.push(name.clone());
+                    new_locals.push(name);
                 } else {
-                    old_locals.push(LocalsRecord {
-                        name: name.clone(),
-                        old_symbol,
-                    });
+                    old_locals.push(LocalsRecord { name, old_symbol });
                 }
             }
             locals.set(&self.heap, name, symbol);
@@ -330,7 +306,7 @@ impl Checker {
         } else {
             // We did not create the current scope, so we have to clean it up
             let undo = move |c: &mut Checker| {
-                for s in &new_locals {
+                for s in new_locals {
                     locals.delete(s);
                 }
                 for s in old_locals {

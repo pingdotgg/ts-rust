@@ -14,8 +14,6 @@ use crate::ls::prelude::*;
 //   Rust builder owns the map; the fixer reads it back from
 //   `nb.impl_.borrow().id_to_symbol` after each build (PORTING "Programs and
 //   checkers").
-// - Go reads `*ast.Symbol` fields directly. Here they are read from the
-//   checker's symbol arena (`type_checker.sym(s)`).
 
 use crate::flags_macros::go_flags;
 
@@ -86,7 +84,7 @@ impl<'a> MissingMemberFixer<'a> {
         preserve_optional: PreserveOptionalFlags,
         abstract_: bool,
     ) -> Vec<Node> {
-        let declarations: Vec<Node> = symbol.declarations().to_vec();
+        let declarations = symbol.declarations();
         let declaration = declarations.first().copied().unwrap_or(Node::NIL);
 
         let quote_preference = lsutil::get_quote_preference(source_file, &self.preferences);
@@ -323,9 +321,8 @@ impl<'a> MissingMemberFixer<'a> {
     fn get_call_signatures(&mut self, t: TypeId) -> Vec<SignatureId> {
         if t.is_union() {
             // PORT: Go `core.FlatMap` over `t.Types()`.
-            let types = t.types().to_vec();
             let mut result: Vec<SignatureId> = Vec::new();
-            for member in types {
+            for member in t.types() {
                 result.extend(self.type_checker.get_call_signatures(member));
             }
             return result;
@@ -635,26 +632,27 @@ impl<'a> MissingMemberFixer<'a> {
 
         let mut has_rest_parameter = false;
         for &signature in signatures {
-            let sig = signature;
-            let max_args = max_args_signature;
-            min_argument_count = min_argument_count.min(sig.min_argument_count());
-            if sig.has_rest_parameter() {
+            min_argument_count = min_argument_count.min(signature.min_argument_count());
+            if signature.has_rest_parameter() {
                 has_rest_parameter = true;
             }
-            if sig.parameters().len() >= max_args.parameters().len()
-                && (!sig.has_rest_parameter() || max_args.has_rest_parameter())
+            if signature.parameters().len() >= max_args_signature.parameters().len()
+                && (!signature.has_rest_parameter() || max_args_signature.has_rest_parameter())
             {
                 max_args_signature = signature;
             }
         }
 
-        let max_args = max_args_signature;
-        let max_non_rest_args =
-            max_args.parameters().len() as i32 - if max_args.has_rest_parameter() { 1 } else { 0 };
-        let parameter_symbols: Vec<SymbolId> = max_args.parameters().to_vec();
-        let mut parameter_names: Vec<String> = Vec::with_capacity(parameter_symbols.len());
-        for symbol in parameter_symbols {
-            parameter_names.push(symbol.name().as_str().to_string());
+        let max_args_parameters = max_args_signature.parameters();
+        let max_non_rest_args = max_args_parameters.len() as i32
+            - if max_args_signature.has_rest_parameter() {
+                1
+            } else {
+                0
+            };
+        let mut parameter_names: Vec<String> = Vec::with_capacity(max_args_parameters.len());
+        for symbol in max_args_parameters {
+            parameter_names.push(symbol.name().to_string());
         }
         let mut parameters = create_dummy_parameters(
             self.change_tracker.node_factory(),

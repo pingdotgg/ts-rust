@@ -565,10 +565,8 @@ impl SymbolExtractor<'_> {
                 symbol,
                 first_declaration,
             );
-            export.script_element_kind_modifiers = lsutil::get_symbol_modifiers(
-                checker_lease.try_checker(&mut *self.checker),
-                symbol,
-            );
+            export.script_element_kind_modifiers =
+                lsutil::get_symbol_modifiers(checker_lease.try_checker(&mut *self.checker), symbol);
         }
 
         if symbol.name() == INTERNAL_SYMBOL_NAME_DEFAULT

@@ -125,7 +125,7 @@ fn get_inferred_return_type_from_checker(tp: &mut TypeParser<'_>, declaration: N
         let signatures = c.get_signatures_of_type(decl_type, SignatureKind::CALL);
         if signatures.len() > 1 {
             let mut return_types = Vec::new();
-            for &sig in signatures.iter() {
+            for sig in signatures {
                 let rt = c.get_return_type_of_signature(sig);
                 if rt.is_some() {
                     return_types.push(rt);

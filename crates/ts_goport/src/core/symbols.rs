@@ -4,7 +4,7 @@
 
 use super::{FlowFlags, Node};
 use crate::flags::{CheckFlags, SymbolFlags};
-use goport_cell::atom::Atom;
+use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
 use goport_cell::table::{NameMap, NameMapIter};
@@ -162,6 +162,27 @@ impl From<&Name> for Name {
     }
 }
 
+impl From<Known> for Name {
+    #[inline(always)]
+    fn from(s: Known) -> Self {
+        Self(s.atom())
+    }
+}
+
+impl PartialEq<Known> for Name {
+    #[inline(always)]
+    fn eq(&self, other: &Known) -> bool {
+        self.0 == other.atom()
+    }
+}
+
+impl PartialEq<Name> for Known {
+    #[inline(always)]
+    fn eq(&self, other: &Name) -> bool {
+        other.0 == self.atom()
+    }
+}
+
 impl From<std::borrow::Cow<'_, str>> for Name {
     fn from(s: std::borrow::Cow<'_, str>) -> Self {
         Self(Atom::new(&s))
@@ -255,6 +276,12 @@ impl From<&Name> for TableKey<'_> {
     #[inline(always)]
     fn from(name: &Name) -> Self {
         TableKey::Name(*name)
+    }
+}
+impl From<Known> for TableKey<'_> {
+    #[inline(always)]
+    fn from(name: Known) -> Self {
+        TableKey::Name(name.into())
     }
 }
 impl<'a> From<&'a str> for TableKey<'a> {

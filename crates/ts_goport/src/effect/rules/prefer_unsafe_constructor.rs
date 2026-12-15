@@ -165,8 +165,7 @@ fn analyze_prefer_unsafe_constructor_node(
     }
 
     let unsafe_name = name.clone() + "Unsafe";
-    let declarations = sym.declarations();
-    for decl in declarations.iter().copied() {
+    for decl in sym.declarations() {
         if decl.is_nil() {
             continue;
         }
@@ -270,20 +269,16 @@ fn unsafe_sibling_matches_call(
         // Relate the applicable signature alone: calling the sibling where
         // `(constructor params) => <success type>` is expected. This instantiates
         // generic siblings against the concrete argument and result types.
-        let sig_type_parameters = sig.type_parameters().to_vec();
-        let sig_this_parameter = sig.this_parameter();
-        let sig_parameters = sig.parameters().to_vec();
         let sig_return_type = tp.checker.get_return_type_of_signature_exported(sig);
         let sig_fn_type = tp.checker.new_function_type(
-            &sig_type_parameters,
-            sig_this_parameter,
-            &sig_parameters,
+            &sig.type_parameters(),
+            sig.this_parameter(),
+            &sig.parameters(),
             sig_return_type,
         );
-        let resolved_parameters = resolved.parameters().to_vec();
         let expected =
             tp.checker
-                .new_function_type(&[], SymbolId::NIL, &resolved_parameters, success_type);
+                .new_function_type(&[], SymbolId::NIL, &resolved.parameters(), success_type);
         if !tp.checker.is_type_assignable_to(sig_fn_type, expected) {
             continue;
         }
@@ -308,10 +303,9 @@ fn unsafe_sibling_matches_call(
 /// accepted by its parameter (falling back to the constraint for type parameters).
 // Go: rules/prefer_unsafe_constructor.go signatureAcceptsArguments
 fn signature_accepts_arguments(tp: &mut TypeParser<'_>, sig: SignatureId, args: &[Node]) -> bool {
-    let params = sig.parameters().to_vec();
-    let min_argument_count = sig.min_argument_count();
+    let params = sig.parameters();
     let has_rest_parameter = sig.has_rest_parameter();
-    if (args.len() as i32) < min_argument_count {
+    if (args.len() as i32) < sig.min_argument_count() {
         return false;
     }
     if args.len() > params.len() && !has_rest_parameter {

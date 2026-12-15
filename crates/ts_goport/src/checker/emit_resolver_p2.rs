@@ -583,14 +583,13 @@ impl EmitResolver {
         }
 
         let mut enum_result = Node::NIL;
-        let (t_flags, t_symbol, true_type, false_type) =
-            self.with_checker(|c| (t.flags(), t.symbol(), c.true_type, c.false_type));
-        if t_flags.intersects(TypeFlags::ENUM_LIKE) {
+        let (true_type, false_type) = self.with_checker(|c| (c.true_type, c.false_type));
+        if t.flags().intersects(TypeFlags::ENUM_LIKE) {
             enum_result = self.with_checker(|c| {
                 let request_node_builder = self.node_builder(c);
                 c.node_builder_symbol_to_expression(
                     &request_node_builder,
-                    t_symbol,
+                    t.symbol(),
                     SymbolFlags::VALUE,
                     node,
                     NodeBuilderFlags::NONE,
@@ -614,12 +613,11 @@ impl EmitResolver {
         if enum_result.is_some() {
             return enum_result;
         }
-        if !t_flags.intersects(TypeFlags::LITERAL) {
+        if !t.flags().intersects(TypeFlags::LITERAL) {
             return Node::NIL; // non-literal type
         }
-        let value = self.with_checker(|c| t.as_literal_type().literal_value());
         let factory = &self.emit_context().factory;
-        match value {
+        match t.as_literal_type().literal_value() {
             Some(LiteralValue::String(value)) => {
                 factory.new_string_literal(value, TokenFlags::NONE)
             }
@@ -710,8 +708,8 @@ impl EmitResolver {
             if instance_index_symbol.is_some() {
                 // PORT: Go collects `maps.Values` of a Go map, whose order is random. This
                 // uses the symbol table's own order.
-                let members = c.get_members_of_symbol(sym);
-                let sibling_symbols: Vec<SymbolId> = members.values().collect();
+                let sibling_symbols: Vec<SymbolId> =
+                    c.get_members_of_symbol(sym).values().collect();
                 instance_infos =
                     c.get_index_infos_of_index_symbol(instance_index_symbol, &sibling_symbols);
             }
@@ -753,7 +751,7 @@ impl EmitResolver {
                                         == SymbolAccessibility::ACCESSIBLE
                             });
                         if all_component_computed_names_serializable {
-                            for &comp in &components {
+                            for comp in components {
                                 if c.has_late_bindable_name(comp) {
                                     // skip late bound props that contribute to the index signature - they'll be preserved via other means
                                     continue;
@@ -882,8 +880,7 @@ impl EmitResolver {
                     location,
                 );
 
-                if root_value_symbol.is_some() && !root_value_symbol.declarations().is_empty()
-                {
+                if root_value_symbol.is_some() && !root_value_symbol.declarations().is_empty() {
                     is_type_only = root_value_symbol
                         .declarations()
                         .iter()
@@ -1049,14 +1046,12 @@ impl EmitResolver {
             if s.is_nil() || s.parent().is_nil() {
                 return false;
             }
-            let parent = s.parent();
-            let parent_type = c.get_declared_type_of_symbol(parent);
+            let parent_type = c.get_declared_type_of_symbol(s.parent());
             if parent_type.is_nil() {
                 return false;
             }
-            let name = s.name();
             for base in c.get_base_types(parent_type) {
-                let base_prop = c.get_property_of_type(base, &name);
+                let base_prop = c.get_property_of_type(base, s.name());
                 if base_prop.is_nil() {
                     continue;
                 }

@@ -1015,19 +1015,19 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
 
         // Literal types
         if flags.intersects(TypeFlags::STRING_LITERAL)
-            && let Some(LiteralValue::String(val)) = t.as_literal_type().value()
+            && let Some(LiteralValue::String(val)) = t.as_literal_type().literal_value()
         {
             let literal = self.f.new_string_literal(val.as_str(), TokenFlags::NONE);
             return Ok((self.create_api_call("Literal", &[literal]), true));
         }
         if flags.intersects(TypeFlags::NUMBER_LITERAL) {
-            let text = t.as_literal_type().string();
+            let text = t.as_literal_type().literal_string();
             let literal = self.f.new_numeric_literal(text, TokenFlags::NONE);
             return Ok((self.create_api_call("Literal", &[literal]), true));
         }
         if flags.intersects(TypeFlags::BOOLEAN_LITERAL) {
             let is_true = matches!(
-                t.as_literal_type().value(),
+                t.as_literal_type().literal_value(),
                 Some(LiteralValue::Bool(true))
             );
             let keyword = if is_true {
@@ -1041,14 +1041,12 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
 
         // Union types
         if flags.intersects(TypeFlags::UNION) {
-            let types = t.types().to_vec();
-            return self.process_union_type(&types, ctx);
+            return self.process_union_type(&t.types(), ctx);
         }
 
         // Intersection types
         if flags.intersects(TypeFlags::INTERSECTION) {
-            let types = t.types().to_vec();
-            return self.process_intersection_type(&types, ctx);
+            return self.process_intersection_type(&t.types(), ctx);
         }
 
         // Array types (check before generic object)
@@ -1186,7 +1184,7 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
     ) -> Result<(Node, bool), String> {
         let type_args = self.tp.checker.get_type_arguments(t);
         let mut elems = Vec::with_capacity(type_args.len());
-        for &ta in type_args.iter() {
+        for ta in type_args {
             elems.push(self.process_type(ta, ctx)?);
         }
 
@@ -1215,9 +1213,7 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
             let prop_name = self.tp.checker.symbol_to_string(prop);
             let prop_type = self.tp.checker.get_type_of_symbol_exported(prop);
 
-            let is_optional = prop
-                .flags()
-                .intersects(SymbolFlags::OPTIONAL);
+            let is_optional = prop.flags().intersects(SymbolFlags::OPTIONAL);
 
             let schema_expr = if is_optional {
                 let inner_expr = self.process_type(prop_type, ctx)?;
@@ -1252,14 +1248,9 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
 
         // PORT: Go `recordEntry{key, value}` is a pair.
         let mut records: Vec<(Node, Node)> = Vec::new();
-        for &info in index_infos.iter() {
-            let (key_type, value_type) = {
-                let info = info;
-                (info.key_type, info.value_type)
-            };
-
-            let key_schema = self.process_type(key_type, ctx)?;
-            let value_schema = self.process_type(value_type, ctx)?;
+        for info in index_infos {
+            let key_schema = self.process_type(info.key_type(), ctx)?;
+            let value_schema = self.process_type(info.value_type(), ctx)?;
             records.push((key_schema, value_schema));
         }
 

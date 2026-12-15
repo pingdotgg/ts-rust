@@ -79,13 +79,9 @@ impl TypeParser<'_> {
                 if prop.is_nil() {
                     continue;
                 }
-                let (flags, value_declaration) = {
-                    let s = prop;
-                    (s.flags(), s.value_declaration())
-                };
-                if !flags.intersects(SymbolFlags::PROPERTY)
-                    || flags.intersects(SymbolFlags::OPTIONAL)
-                    || value_declaration.is_nil()
+                if !prop.flags().intersects(SymbolFlags::PROPERTY)
+                    || prop.flags().intersects(SymbolFlags::OPTIONAL)
+                    || prop.value_declaration().is_nil()
                 {
                     continue;
                 }

@@ -77,15 +77,12 @@ impl ApiStabilityAnalysis {
             return;
         }
 
-        let local_type_parameters: Vec<TypeId> = declaration
-            .data()
-            .as_interface_type()
-            .map(|iface| iface.local_type_parameters().to_vec())
-            .unwrap_or_default();
-        for type_parameter in local_type_parameters {
-            let child =
-                self.type_surface(tp, type_parameter, ApiStabilityInspection::Shallow, subst);
-            surface.merge(child);
+        if declaration.kind().is_interface() {
+            for type_parameter in declaration.local_type_parameters() {
+                let child =
+                    self.type_surface(tp, type_parameter, ApiStabilityInspection::Shallow, subst);
+                surface.merge(child);
+            }
         }
 
         let members = symbol.members();
@@ -173,8 +170,7 @@ impl ApiStabilityAnalysis {
         }
         let child = self.type_surface(tp, member_type, ApiStabilityInspection::Shallow, subst);
         surface.merge(child);
-        let declarations: Vec<Node> = member.declarations().to_vec();
-        for declaration in declarations {
+        for declaration in member.declarations() {
             if !self.should_inspect_member_declaration(declaration) {
                 continue;
             }
@@ -265,19 +261,15 @@ impl ApiStabilityAnalysis {
             if info.is_nil() {
                 continue;
             }
-            let (index_declaration, key_type, value_type) = {
-                let data = info;
-                (data.declaration(), data.key_type(), data.value_type())
-            };
-            if index_declaration.is_nil() {
+            if info.declaration().is_nil() {
                 continue;
             }
             self.collect_index_signature_surface(
                 tp,
                 surface,
-                index_declaration,
-                key_type,
-                value_type,
+                info.declaration(),
+                info.key_type(),
+                info.value_type(),
                 subst,
                 symbol,
             );
@@ -303,13 +295,11 @@ impl ApiStabilityAnalysis {
         if info.is_nil() {
             return;
         }
-        let (declaration, mut key_type, mut value_type) = {
-            let data = info;
-            (data.declaration(), data.key_type(), data.value_type())
-        };
+        let declaration = info.declaration();
         if self.declaration_child_boundary(tp, surface, declaration, owner) {
             return;
         }
+        let mut key_type = info.key_type();
         if key_type.is_nil() {
             key_type = self.represented_type_from_node(
                 tp,
@@ -317,6 +307,7 @@ impl ApiStabilityAnalysis {
                 subst,
             );
         }
+        let mut value_type = info.value_type();
         if value_type.is_nil() {
             value_type = self.represented_type_from_node(
                 tp,
@@ -426,7 +417,7 @@ impl ApiStabilityAnalysis {
             );
         if !resolved {
             let symbol = declaration.symbol();
-            if !api_stability_symbol_declares_heritage(tp.checker, symbol) {
+            if !api_stability_symbol_declares_heritage(symbol) {
                 return;
             }
             let (lazy_bases, ok) = self.base_types_safely(tp, declaration, subst);
@@ -455,24 +446,17 @@ impl ApiStabilityAnalysis {
         if base.is_nil() {
             return;
         }
-        if base
-            .flags()
-            .intersects(TypeFlags::INTERSECTION)
+        if base.flags().intersects(TypeFlags::INTERSECTION)
             && self.heritage_child_boundary_symbol(tp, base, base).is_nil()
         {
             self.collect_child_type_arguments(tp, surface, base, subst);
-            let constituents = base.types().to_vec();
-            for constituent in constituents {
+            for constituent in base.types() {
                 self.collect_inherited_base(tp, surface, constituent, inspect, subst);
             }
             return;
         }
         let mut target = base;
-        if base
-            .object_flags()
-            .intersects(ObjectFlags::REFERENCE)
-            && base.target().is_some()
-        {
+        if base.object_flags().intersects(ObjectFlags::REFERENCE) && base.target().is_some() {
             target = base.target();
         }
         if target.is_nil()
@@ -573,7 +557,7 @@ impl ApiStabilityAnalysis {
         members: SymbolTable,
         symbol: SymbolId,
     ) {
-        for name in sorted_symbol_table_keys(tp.checker, members) {
+        for name in sorted_symbol_table_keys(members) {
             if name == "prototype" {
                 continue;
             }
@@ -614,10 +598,8 @@ impl ApiStabilityAnalysis {
         t: TypeId,
         subst: &ApiStabilitySubstitution,
     ) {
-        let instantiated = t
-            .object_flags()
-            .intersects(ObjectFlags::INSTANTIATED)
-            && t.target().is_some();
+        let instantiated =
+            t.object_flags().intersects(ObjectFlags::INSTANTIATED) && t.target().is_some();
         let mut source = t;
         let mut current = subst.clone();
         if instantiated {
@@ -642,9 +624,7 @@ impl ApiStabilityAnalysis {
                 self.note_materializing_read();
                 for member in tp.checker.get_properties_of_type_exported(t) {
                     if member.is_nil()
-                        || member
-                            .flags()
-                            .intersects(SymbolFlags::TYPE_PARAMETER)
+                        || member.flags().intersects(SymbolFlags::TYPE_PARAMETER)
                         || api_stability_symbol_is_non_public(tp.checker, member)
                     {
                         continue;
@@ -790,19 +770,15 @@ impl ApiStabilityAnalysis {
             if info.is_nil() {
                 continue;
             }
-            let (declaration, key_type, value_type) = {
-                let data = info;
-                (data.declaration(), data.key_type(), data.value_type())
-            };
-            if declaration.is_nil() {
+            if info.declaration().is_nil() {
                 continue;
             }
             self.collect_index_signature_surface(
                 tp,
                 surface,
-                declaration,
-                key_type,
-                value_type,
+                info.declaration(),
+                info.key_type(),
+                info.value_type(),
                 subst,
                 symbol,
             );
@@ -905,21 +881,14 @@ impl ApiStabilityAnalysis {
         self.record_symbol(tp, surface, symbol);
         let mut source = t;
         let mut current = subst.clone();
-        if t
-            .object_flags()
-            .intersects(ObjectFlags::INSTANTIATED)
-            && t.target().is_some()
-        {
+        if t.object_flags().intersects(ObjectFlags::INSTANTIATED) && t.target().is_some() {
             source = t.target();
             let mapper = t.mapper();
             if mapper.is_some() {
                 current = self.extend_mapper_substitution(subst, t, mapper);
             }
         }
-        if !source
-            .object_flags()
-            .intersects(ObjectFlags::MAPPED)
-        {
+        if !source.object_flags().intersects(ObjectFlags::MAPPED) {
             return;
         }
         let mut constraint_node = Node::NIL;
@@ -959,9 +928,7 @@ impl ApiStabilityAnalysis {
         if name.is_some() {
             let child = self.type_surface(tp, name, ApiStabilityInspection::Shallow, &current);
             surface.merge(child);
-        } else if name_node.is_some()
-            || api_stability_mapped_declaration_has_name(tp.checker, source)
-        {
+        } else if name_node.is_some() || api_stability_mapped_declaration_has_name(source) {
             surface.block();
         }
         let mut template = checker_integration::get_mapped_type_template_type(tp.checker, source);
@@ -1030,10 +997,7 @@ impl ApiStabilityAnalysis {
         if t.is_nil() {
             return surface;
         }
-        if t
-            .object_flags()
-            .intersects(ObjectFlags::CLASS_OR_INTERFACE)
-        {
+        if t.object_flags().intersects(ObjectFlags::CLASS_OR_INTERFACE) {
             // A class or interface target is inspected through its declaration, not
             // through the resolved member surface.
             self.collect_declaration_surface(tp, &mut surface, t, inspect, subst);
@@ -1070,8 +1034,8 @@ impl ApiStabilityAnalysis {
         if signature.is_nil() {
             return new_api_stability_surface();
         }
-        let raw = raw_signature(tp.checker, signature);
-        if raw.is_nil() || api_stability_signature_is_non_public(tp.checker, raw) {
+        let raw = raw_signature(signature);
+        if raw.is_nil() || api_stability_signature_is_non_public(raw) {
             return new_api_stability_surface();
         }
         let key = ApiStabilitySignatureKey {
@@ -1120,7 +1084,7 @@ impl ApiStabilityAnalysis {
         self.record_signature_stability(tp, &mut surface, raw);
 
         let mut signature_subst = subst.clone();
-        let mut concrete_parameters: Vec<SymbolId> = Vec::new();
+        let mut concrete_parameters = List::NIL;
         let mut concrete_this = SymbolId::NIL;
         if concrete.is_some() && concrete != raw {
             signature_subst = self.extend_signature_substitution(subst, concrete);
@@ -1130,11 +1094,10 @@ impl ApiStabilityAnalysis {
                 let child = self.type_surface(tp, argument, ApiStabilityInspection::Shallow, subst);
                 surface.merge(child);
             }
-            concrete_parameters = concrete.parameters().to_vec();
+            concrete_parameters = concrete.parameters();
             concrete_this = concrete.this_parameter();
         }
-        let type_parameters = raw.type_parameters().to_vec();
-        for type_parameter in type_parameters {
+        for type_parameter in raw.type_parameters() {
             let (_, _, replaced) = self.substitute(tp, &signature_subst, type_parameter);
             if replaced {
                 // A bound argument replaces the declaration; its constraint and default
@@ -1160,8 +1123,7 @@ impl ApiStabilityAnalysis {
                 &signature_subst,
             );
         }
-        let raw_parameters = raw.parameters().to_vec();
-        for (index, &parameter) in raw_parameters.iter().enumerate() {
+        for (index, &parameter) in raw.parameters().iter().enumerate() {
             let concrete_parameter = concrete_parameters
                 .get(index)
                 .copied()
@@ -1280,7 +1242,7 @@ impl ApiStabilityAnalysis {
         if resolved.is_some() {
             return (resolved, true);
         }
-        let node = signature_return_type_node(tp.checker, signature);
+        let node = signature_return_type_node(signature);
         if node.is_nil() {
             return (TypeId::NIL, false);
         }
@@ -1329,8 +1291,7 @@ impl ApiStabilityAnalysis {
         if resolved.is_some() {
             return (resolved, true);
         }
-        let declarations: Vec<Node> = parameter.declarations().to_vec();
-        for declaration in declarations {
+        for declaration in parameter.declarations() {
             if declaration.is_nil() || declaration.kind() != SyntaxKind::Parameter {
                 continue;
             }
@@ -1371,11 +1332,7 @@ impl ApiStabilityAnalysis {
             return TypeId::NIL;
         }
         let symbol = self.symbol_at_type_name_node(tp, node.type_name());
-        if symbol.is_nil()
-            || !symbol
-                .flags()
-                .intersects(SymbolFlags::TYPE_PARAMETER)
-        {
+        if symbol.is_nil() || !symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
             return TypeId::NIL;
         }
         self.note_materializing_symbol_read(
@@ -1418,11 +1375,7 @@ impl ApiStabilityAnalysis {
         subst: &ApiStabilitySubstitution,
         t: TypeId,
     ) -> (TypeId, ApiStabilitySubstitution, bool) {
-        if t.is_nil()
-            || !t
-                .flags()
-                .intersects(TypeFlags::TYPE_PARAMETER)
-        {
+        if t.is_nil() || !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return (TypeId::NIL, subst.clone(), false);
         }
         // A distributive conditional check is the distributed clone of its declared
@@ -1477,14 +1430,13 @@ impl ApiStabilityAnalysis {
         signature: SignatureId,
         t: TypeId,
     ) -> (TypeId, bool) {
-        let raw = raw_signature(tp.checker, signature);
+        let raw = raw_signature(signature);
         if raw.is_nil() {
             return (TypeId::NIL, false);
         }
         let arguments = self.signature_arguments(tp, signature);
         if !arguments.is_empty() {
-            let parameters = raw.type_parameters().to_vec();
-            for (index, &parameter) in parameters.iter().enumerate() {
+            for (index, &parameter) in raw.type_parameters().iter().enumerate() {
                 if parameter == t && index < arguments.len() {
                     return (arguments[index], true);
                 }
@@ -1509,15 +1461,10 @@ impl ApiStabilityAnalysis {
         signature: SignatureId,
         t: TypeId,
     ) -> (TypeId, bool) {
-        if signature.is_nil()
-            || t.is_nil()
-            || !t
-                .flags()
-                .intersects(TypeFlags::TYPE_PARAMETER)
-        {
+        if signature.is_nil() || t.is_nil() || !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return (TypeId::NIL, false);
         }
-        let raw = raw_signature(tp.checker, signature);
+        let raw = raw_signature(signature);
         if raw.is_nil() || raw == signature {
             return (TypeId::NIL, false);
         }
@@ -1543,8 +1490,8 @@ impl ApiStabilityAnalysis {
         concrete: SignatureId,
     ) -> FxHashMap<TypeId, TypeId> {
         let mut bound = FxHashMap::default();
-        let raw_parameters = raw.parameters().to_vec();
-        let concrete_parameters = concrete.parameters().to_vec();
+        let raw_parameters = raw.parameters();
+        let concrete_parameters = concrete.parameters();
         if raw_parameters.len() == concrete_parameters.len() {
             for index in 0..raw_parameters.len() {
                 self.bind_signature_parameter(
@@ -1555,15 +1502,14 @@ impl ApiStabilityAnalysis {
                 );
             }
         }
-        let raw_this = raw.this_parameter();
-        let concrete_this = concrete.this_parameter();
-        self.bind_signature_parameter(tp, &mut bound, raw_this, concrete_this);
+        self.bind_signature_parameter(
+            tp,
+            &mut bound,
+            raw.this_parameter(),
+            concrete.this_parameter(),
+        );
         let raw_return = self.parameter_return_type(tp, raw, &ApiStabilitySubstitution::default());
-        if raw_return.is_some()
-            && raw_return
-                .flags()
-                .intersects(TypeFlags::TYPE_PARAMETER)
-        {
+        if raw_return.is_some() && raw_return.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             let concrete_return =
                 checker_integration::get_resolved_return_type_of_signature_if_materialized(
                     tp.checker, concrete,
@@ -1587,11 +1533,7 @@ impl ApiStabilityAnalysis {
             return;
         }
         let raw_type = self.parameter_type_of(tp, raw_parameter);
-        if raw_type.is_nil()
-            || !raw_type
-                .flags()
-                .intersects(TypeFlags::TYPE_PARAMETER)
-        {
+        if raw_type.is_nil() || !raw_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return;
         }
         let mut concrete_type = checker_integration::get_resolved_type_of_symbol_if_materialized(
@@ -1713,7 +1655,7 @@ impl ApiStabilityAnalysis {
         if declaration.is_nil() || !api_stability_has_function_like_data(declaration) {
             return;
         }
-        let raw_type_parameters = raw.type_parameters().to_vec();
+        let raw_type_parameters = raw.type_parameters();
         for (index, type_parameter) in declaration.type_parameters().iter().enumerate() {
             if type_parameter.is_nil()
                 || type_parameter.kind() != SyntaxKind::TypeParameter
@@ -1750,7 +1692,7 @@ impl ApiStabilityAnalysis {
                 signature_subst,
             );
         }
-        let raw_parameters = raw.parameters().to_vec();
+        let raw_parameters = raw.parameters();
         let mut parameter_index = 0;
         for parameter in declaration.parameters() {
             if parameter.is_nil() || parameter.kind() != SyntaxKind::Parameter {
@@ -1808,7 +1750,7 @@ impl ApiStabilityAnalysis {
             SyntaxKind::TypeReference => {
                 let symbol = self.symbol_at_type_name_node(tp, node.type_name());
                 self.record_symbol(tp, surface, symbol);
-                if api_stability_represented_surface_accepts_arguments(tp.checker, represented) {
+                if api_stability_represented_surface_accepts_arguments(represented) {
                     self.collect_type_argument_provenance(
                         tp,
                         surface,
@@ -1821,7 +1763,7 @@ impl ApiStabilityAnalysis {
             SyntaxKind::ExpressionWithTypeArguments => {
                 let symbol = self.symbol_at_type_name_node(tp, node.expression());
                 self.record_symbol(tp, surface, symbol);
-                if api_stability_represented_surface_accepts_arguments(tp.checker, represented) {
+                if api_stability_represented_surface_accepts_arguments(represented) {
                     self.collect_type_argument_provenance(
                         tp,
                         surface,
@@ -1841,7 +1783,7 @@ impl ApiStabilityAnalysis {
                     let symbol = self.symbol_at_type_name_node(tp, qualifier);
                     self.record_symbol(tp, surface, symbol);
                 }
-                if api_stability_represented_surface_accepts_arguments(tp.checker, represented) {
+                if api_stability_represented_surface_accepts_arguments(represented) {
                     self.collect_type_argument_provenance(
                         tp,
                         surface,
@@ -1889,7 +1831,7 @@ impl ApiStabilityAnalysis {
             }
             SyntaxKind::IndexedAccessType => {
                 let (object_type, index_type) =
-                    api_stability_represented_indexed_access(tp.checker, represented);
+                    api_stability_represented_indexed_access(represented);
                 self.collect_type_node_provenance(
                     tp,
                     surface,
@@ -1907,7 +1849,7 @@ impl ApiStabilityAnalysis {
             }
             SyntaxKind::ConditionalType => {
                 let (check_type, extends_type) =
-                    api_stability_represented_conditional_parts(tp.checker, represented);
+                    api_stability_represented_conditional_parts(represented);
                 self.collect_type_node_provenance(
                     tp,
                     surface,
@@ -1933,10 +1875,7 @@ impl ApiStabilityAnalysis {
                 let mut constraint = TypeId::NIL;
                 let mut name_type = TypeId::NIL;
                 let mut template_type = TypeId::NIL;
-                if represented
-                    .object_flags()
-                    .intersects(ObjectFlags::MAPPED)
-                {
+                if represented.object_flags().intersects(ObjectFlags::MAPPED) {
                     constraint = checker_integration::get_mapped_type_constraint_type(
                         tp.checker,
                         represented,
@@ -1967,7 +1906,7 @@ impl ApiStabilityAnalysis {
 }
 
 // Go: typeparser/api_stability.go apiStabilityRepresentedMembers
-pub fn api_stability_represented_members(c: &Checker, t: TypeId) -> Vec<TypeId> {
+pub fn api_stability_represented_members(t: TypeId) -> Vec<TypeId> {
     if t.is_nil() {
         return Vec::new();
     }
@@ -1995,12 +1934,8 @@ pub fn api_stability_represented_contains_type(members: &[TypeId], t: TypeId) ->
 /// Compiler normalization flattens nested aggregates, so a written constituent
 /// such as `A = string | number` is retained as its individual members rather
 /// than as one aggregate component.
-pub fn api_stability_represented_contains_aggregate(
-    c: &Checker,
-    members: &[TypeId],
-    t: TypeId,
-) -> bool {
-    let constituents = api_stability_represented_members(c, t);
+pub fn api_stability_represented_contains_aggregate(members: &[TypeId], t: TypeId) -> bool {
+    let constituents = api_stability_represented_members(t);
     if constituents.is_empty() {
         return false;
     }
@@ -2029,7 +1964,7 @@ impl ApiStabilityAnalysis {
         represented: TypeId,
         subst: &ApiStabilitySubstitution,
     ) {
-        let members = api_stability_represented_members(tp.checker, represented);
+        let members = api_stability_represented_members(represented);
         for member in list.nodes() {
             if member.is_nil() {
                 continue;
@@ -2037,11 +1972,7 @@ impl ApiStabilityAnalysis {
             let member_type = self.represented_type_from_node(tp, member, subst);
             if member_type.is_nil()
                 || (!api_stability_represented_contains_type(&members, member_type)
-                    && !api_stability_represented_contains_aggregate(
-                        tp.checker,
-                        &members,
-                        member_type,
-                    ))
+                    && !api_stability_represented_contains_aggregate(&members, member_type))
             {
                 continue;
             }
@@ -2051,7 +1982,7 @@ impl ApiStabilityAnalysis {
 }
 
 // Go: typeparser/api_stability.go apiStabilityRepresentedIndexedAccess
-pub fn api_stability_represented_indexed_access(c: &Checker, t: TypeId) -> (TypeId, TypeId) {
+pub fn api_stability_represented_indexed_access(t: TypeId) -> (TypeId, TypeId) {
     if t.is_some() && t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
         let indexed = t.as_indexed_access_type();
         return (indexed.object_type(), indexed.index_type());
@@ -2060,7 +1991,7 @@ pub fn api_stability_represented_indexed_access(c: &Checker, t: TypeId) -> (Type
 }
 
 // Go: typeparser/api_stability.go apiStabilityRepresentedConditionalParts
-pub fn api_stability_represented_conditional_parts(c: &Checker, t: TypeId) -> (TypeId, TypeId) {
+pub fn api_stability_represented_conditional_parts(t: TypeId) -> (TypeId, TypeId) {
     if t.is_some() && t.flags().intersects(TypeFlags::CONDITIONAL) {
         let conditional = t.as_conditional_type();
         return (conditional.check_type(), conditional.extends_type());
@@ -2074,10 +2005,7 @@ pub fn api_stability_represented_conditional_parts(c: &Checker, t: TypeId) -> (T
 /// application the checker evaluated away (an eliminated conditional resolving
 /// to `never` or to a primitive) exposes none of its arguments, so recording
 /// them would report a symbol the surface cannot expose.
-pub fn api_stability_represented_surface_accepts_arguments(
-    c: &Checker,
-    represented: TypeId,
-) -> bool {
+pub fn api_stability_represented_surface_accepts_arguments(represented: TypeId) -> bool {
     if represented.is_nil() {
         return true;
     }
@@ -2143,14 +2071,14 @@ impl ApiStabilityAnalysis {
                     kind,
                 );
             if ok && !signatures.is_empty() {
-                raw = raw_signature(tp.checker, signatures[0]);
+                raw = raw_signature(signatures[0]);
             }
         }
         if raw.is_nil() {
             return;
         }
         if api_stability_has_function_like_data(node) && node.type_parameter_list().is_some() {
-            let raw_type_parameters = raw.type_parameters().to_vec();
+            let raw_type_parameters = raw.type_parameters();
             for (index, type_parameter) in node.type_parameters().iter().enumerate() {
                 if type_parameter.is_nil()
                     || type_parameter.kind() != SyntaxKind::TypeParameter
@@ -2184,7 +2112,7 @@ impl ApiStabilityAnalysis {
                 );
             }
         }
-        let raw_parameters = raw.parameters().to_vec();
+        let raw_parameters = raw.parameters();
         for (index, parameter) in node.parameters().iter().enumerate() {
             if parameter.is_nil() || parameter.kind() != SyntaxKind::Parameter {
                 continue;
@@ -2215,11 +2143,7 @@ impl ApiStabilityAnalysis {
 /// instantiated member (and its signature) the table belongs to. The scan runs
 /// only for a computed declaration, so simply named members keep the direct
 /// lookup.
-pub fn api_stability_member_symbol_for_declaration(
-    c: &Checker,
-    members: SymbolTable,
-    member: Node,
-) -> SymbolId {
+pub fn api_stability_member_symbol_for_declaration(members: SymbolTable, member: Node) -> SymbolId {
     if member.is_nil() || members.is_nil() {
         return SymbolId::NIL;
     }
@@ -2229,7 +2153,7 @@ pub fn api_stability_member_symbol_for_declaration(
     {
         return members.get(&simple);
     }
-    for key in sorted_symbol_table_keys(c, members) {
+    for key in sorted_symbol_table_keys(members) {
         let candidate = members.get(&key);
         if candidate.is_nil() {
             continue;
@@ -2277,8 +2201,7 @@ impl ApiStabilityAnalysis {
             match member.kind() {
                 SyntaxKind::PropertySignature => {
                     let mut property_type = TypeId::NIL;
-                    let property =
-                        api_stability_member_symbol_for_declaration(tp.checker, members, member);
+                    let property = api_stability_member_symbol_for_declaration(members, member);
                     if property.is_some() {
                         // The concrete instantiated member is read through the ordinary
                         // guarded accessor: a materialized component is used directly,
@@ -2296,8 +2219,7 @@ impl ApiStabilityAnalysis {
                     );
                 }
                 SyntaxKind::MethodSignature => {
-                    let property =
-                        api_stability_member_symbol_for_declaration(tp.checker, members, member);
+                    let property = api_stability_member_symbol_for_declaration(members, member);
                     if property.is_nil() {
                         continue;
                     }
@@ -2310,7 +2232,7 @@ impl ApiStabilityAnalysis {
                                 SignatureKind::CALL,
                             );
                         if ok && !signatures.is_empty() {
-                            let raw = raw_signature(tp.checker, signatures[0]);
+                            let raw = raw_signature(signatures[0]);
                             self.collect_function_signature_provenance(
                                 tp, surface, member, raw, subst,
                             );
@@ -2326,7 +2248,7 @@ impl ApiStabilityAnalysis {
                     }
                     let signatures = self.materialized_signatures_of_symbol(tp.checker, property);
                     if !signatures.is_empty() {
-                        let raw = raw_signature(tp.checker, signatures[0]);
+                        let raw = raw_signature(signatures[0]);
                         self.collect_function_signature_provenance(tp, surface, member, raw, subst);
                     }
                 }
@@ -2343,7 +2265,7 @@ impl ApiStabilityAnalysis {
                             kind,
                         );
                     if ok && !signatures.is_empty() {
-                        let raw = raw_signature(tp.checker, signatures[0]);
+                        let raw = raw_signature(signatures[0]);
                         self.collect_function_signature_provenance(tp, surface, member, raw, subst);
                     }
                 }
@@ -2358,16 +2280,12 @@ impl ApiStabilityAnalysis {
                             if info.is_nil() {
                                 continue;
                             }
-                            let (declaration, value_type) = {
-                                let data = info;
-                                (data.declaration(), data.value_type())
-                            };
-                            if declaration == member {
+                            if info.declaration() == member {
                                 self.collect_type_node_provenance(
                                     tp,
                                     surface,
                                     member.type_(),
-                                    value_type,
+                                    info.value_type(),
                                     subst,
                                 );
                                 break;
@@ -2397,7 +2315,7 @@ impl ApiStabilityAnalysis {
         if !api_stability_has_function_like_data(declaration) {
             return;
         }
-        let raw_parameters = raw.parameters().to_vec();
+        let raw_parameters = raw.parameters();
         let mut parameter_index = 0;
         for parameter in declaration.parameters() {
             if parameter.is_nil() || parameter.kind() != SyntaxKind::Parameter {
@@ -2452,9 +2370,7 @@ impl ApiStabilityAnalysis {
     ) -> Vec<TypeId> {
         if t.is_nil()
             || !t.flags().intersects(TypeFlags::OBJECT)
-            || !t
-                .object_flags()
-                .intersects(ObjectFlags::REFERENCE)
+            || !t.object_flags().intersects(ObjectFlags::REFERENCE)
         {
             return Vec::new();
         }
@@ -2505,7 +2421,7 @@ impl ApiStabilityAnalysis {
         if declared.level <= ApiStabilityLevel::Stable {
             return;
         }
-        let raw = raw_signature(tp.checker, signature);
+        let raw = raw_signature(signature);
         self.add_finding(
             surface,
             ApiStabilityFindingKey {
@@ -2527,22 +2443,18 @@ impl ApiStabilityAnalysis {
         if t.is_nil() {
             return SymbolId::NIL;
         }
-        if let alias = t.alias() {
-            let alias_symbol = alias.symbol();
-            if alias_symbol.is_some()
-                && tp
-                    .declared_api_stability_of_symbol(alias_symbol)
-                    .declaration
-                    .is_some()
-            {
-                return alias_symbol;
-            }
+        let alias_symbol = t.alias().symbol();
+        if alias_symbol.is_some()
+            && tp
+                .declared_api_stability_of_symbol(alias_symbol)
+                .declaration
+                .is_some()
+        {
+            return alias_symbol;
         }
         let mut symbol = t.symbol();
         if symbol.is_nil()
-            && t
-                .object_flags()
-                .intersects(ObjectFlags::REFERENCE)
+            && t.object_flags().intersects(ObjectFlags::REFERENCE)
             && t.target().is_some()
         {
             symbol = t.target().symbol();
@@ -2571,24 +2483,17 @@ impl ApiStabilityAnalysis {
         base: TypeId,
         target: TypeId,
     ) -> SymbolId {
-        if base.is_some()
-            && let alias = base.alias()
+        let alias_symbol = base.alias().symbol();
+        if alias_symbol.is_some()
+            && tp
+                .declared_api_stability_of_symbol(alias_symbol)
+                .declaration
+                .is_some()
         {
-            let alias_symbol = alias.symbol();
-            if alias_symbol.is_some()
-                && tp
-                    .declared_api_stability_of_symbol(alias_symbol)
-                    .declaration
-                    .is_some()
-            {
-                return alias_symbol;
-            }
+            return alias_symbol;
         }
-        let mut symbol = SymbolId::NIL;
-        if target.is_some() {
-            symbol = target.symbol();
-        }
-        if symbol.is_nil() && base.is_some() {
+        let mut symbol = target.symbol();
+        if symbol.is_nil() {
             symbol = base.symbol();
         }
         if symbol.is_nil() {
@@ -2619,11 +2524,11 @@ impl ApiStabilityAnalysis {
         if t.is_nil() {
             return;
         }
-        if let alias = t.alias()
-            && !self.alias_arguments_are_self(tp, Some(&alias))
-            && api_stability_represented_surface_accepts_arguments(tp.checker, t)
+        let alias = t.alias();
+        if !self.alias_arguments_are_self(tp, alias)
+            && api_stability_represented_surface_accepts_arguments(t)
         {
-            for *&argument in alias.type_arguments() {
+            for argument in alias.type_arguments() {
                 if argument.is_nil() {
                     continue;
                 }
@@ -2631,9 +2536,7 @@ impl ApiStabilityAnalysis {
                 surface.merge(child);
             }
         }
-        if t
-            .object_flags()
-            .intersects(ObjectFlags::REFERENCE)
+        if t.object_flags().intersects(ObjectFlags::REFERENCE)
             && t.target().is_some()
             && t.target() != t
         {
@@ -2681,11 +2584,7 @@ impl ApiStabilityAnalysis {
                 continue;
             }
             let mut target = base;
-            if base
-                .object_flags()
-                .intersects(ObjectFlags::REFERENCE)
-                && base.target().is_some()
-            {
+            if base.object_flags().intersects(ObjectFlags::REFERENCE) && base.target().is_some() {
                 target = base.target();
             }
             if target.is_nil()
@@ -2750,8 +2649,7 @@ impl ApiStabilityAnalysis {
         if member.is_nil() {
             return SymbolId::NIL;
         }
-        let declarations: Vec<Node> = member.declarations().to_vec();
-        for declaration in declarations {
+        for declaration in member.declarations() {
             let declaring = self.declaration_declaring_symbol(tp, declaration);
             if declaring.is_some() {
                 return declaring;
@@ -2843,18 +2741,14 @@ impl ApiStabilityAnalysis {
         signature: SignatureId,
         owner: SymbolId,
     ) -> bool {
-        let raw = raw_signature(tp.checker, signature);
+        let raw = raw_signature(signature);
         if raw.is_nil() {
             return false;
         }
         let declared = tp.declared_api_stability_of_signature(raw);
         if declared.declaration.is_some() {
             if owner.is_some()
-                && api_stability_declaration_belongs_to_symbol(
-                    tp.checker,
-                    declared.declaration,
-                    owner,
-                )
+                && api_stability_declaration_belongs_to_symbol(declared.declaration, owner)
             {
                 return false;
             }
@@ -2867,7 +2761,7 @@ impl ApiStabilityAnalysis {
         let raw_declaration = raw.declaration();
         if raw_declaration.is_some()
             && owner.is_some()
-            && api_stability_declaration_belongs_to_symbol(tp.checker, raw_declaration, owner)
+            && api_stability_declaration_belongs_to_symbol(raw_declaration, owner)
         {
             return false;
         }
@@ -2923,11 +2817,7 @@ impl ApiStabilityAnalysis {
 /// of a symbol's own declarations. It distinguishes a root function's overload
 /// signatures (declarations of the root symbol) from child signatures declared
 /// in another component.
-pub fn api_stability_declaration_belongs_to_symbol(
-    c: &Checker,
-    declaration: Node,
-    symbol: SymbolId,
-) -> bool {
+pub fn api_stability_declaration_belongs_to_symbol(declaration: Node, symbol: SymbolId) -> bool {
     if declaration.is_nil() || symbol.is_nil() {
         return false;
     }
@@ -3095,11 +2985,7 @@ impl ApiStabilityAnalysis {
             SyntaxKind::InferType => true,
             SyntaxKind::TypeReference => {
                 let symbol = self.symbol_at_type_name_node(tp, node.type_name());
-                if symbol.is_some()
-                    && symbol
-                        .flags()
-                        .intersects(SymbolFlags::TYPE_PARAMETER)
-                {
+                if symbol.is_some() && symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
                     return true;
                 }
                 for argument in node.type_arguments() {
@@ -3172,14 +3058,11 @@ impl ApiStabilityAnalysis {
         if symbol.is_nil() || symbol.declarations().is_empty() {
             return false;
         }
-        symbol
-            .declarations()
-            .iter()
-            .any(|&declaration| {
-                let source_file = get_source_file_of_node(declaration);
-                source_file.is_nil()
-                    || !is_source_file_default_library(&source_file_info(source_file).path)
-            })
+        symbol.declarations().iter().any(|&declaration| {
+            let source_file = get_source_file_of_node(declaration);
+            source_file.is_nil()
+                || !is_source_file_default_library(&source_file_info(source_file).path)
+        })
     }
 
     // Go: typeparser/api_stability.go apiStabilityAnalysis.shouldInspectMemberDeclaration
@@ -3204,7 +3087,7 @@ impl ApiStabilityAnalysis {
 // Go: typeparser/api_stability.go typeParameterAnnotationNode
 /// typeParameterAnnotationNode returns the declared constraint or default
 /// annotation of a type parameter.
-pub fn type_parameter_annotation_node(c: &Checker, t: TypeId, constraint: bool) -> Node {
+pub fn type_parameter_annotation_node(t: TypeId, constraint: bool) -> Node {
     if t.is_nil() {
         return Node::NIL;
     }
@@ -3227,7 +3110,7 @@ pub fn type_parameter_annotation_node(c: &Checker, t: TypeId, constraint: bool) 
 // Go: typeparser/api_stability.go signatureReturnTypeNode
 /// signatureReturnTypeNode returns the declared return type annotation of a
 /// signature, or nil when the return type is inferred.
-pub fn signature_return_type_node(c: &Checker, signature: SignatureId) -> Node {
+pub fn signature_return_type_node(signature: SignatureId) -> Node {
     if signature.is_nil() {
         return Node::NIL;
     }
@@ -3269,7 +3152,7 @@ pub fn api_stability_index_signature_value_node(declaration: Node) -> Node {
 // Go: typeparser/api_stability.go apiStabilityMappedDeclarationHasName
 /// apiStabilityMappedDeclarationHasName reports whether a mapped type declared a
 /// `as` clause whose name type the checker has not materialized.
-pub fn api_stability_mapped_declaration_has_name(c: &Checker, t: TypeId) -> bool {
+pub fn api_stability_mapped_declaration_has_name(t: TypeId) -> bool {
     if t.is_nil() {
         return false;
     }
@@ -3287,7 +3170,7 @@ pub fn api_stability_mapped_declaration_has_name(c: &Checker, t: TypeId) -> bool
 // Go: typeparser/api_stability.go apiStabilityTypeAliasDeclaration
 /// apiStabilityTypeAliasDeclaration returns the type alias declaration of a
 /// symbol.
-pub fn api_stability_type_alias_declaration(c: &Checker, symbol: SymbolId) -> Node {
+pub fn api_stability_type_alias_declaration(symbol: SymbolId) -> Node {
     if symbol.is_nil() {
         return Node::NIL;
     }
@@ -3310,7 +3193,7 @@ pub fn api_stability_type_alias_declaration(c: &Checker, symbol: SymbolId) -> No
 /// symbol declares heritage clauses. It reads declaration structure only and is
 /// used to distinguish an unmaterialized heritage surface from one with nothing
 /// to resolve.
-pub fn api_stability_symbol_declares_heritage(c: &Checker, symbol: SymbolId) -> bool {
+pub fn api_stability_symbol_declares_heritage(symbol: SymbolId) -> bool {
     if symbol.is_nil() {
         return false;
     }
@@ -3342,10 +3225,8 @@ pub fn api_stability_symbol_declares_heritage(c: &Checker, symbol: SymbolId) -> 
 
 // Go: typeparser/api_stability.go sortedSymbolTableKeys
 // PORT: Go `sort.Strings` compares Go bytes (`scanner_util::compare_go_strings`).
-pub fn sorted_symbol_table_keys(c: &Checker, table: SymbolTable) -> Vec<String> {
-    let mut keys: Vec<String> = table.iter()
-        .map(|(key, _)| key.to_string())
-        .collect();
+pub fn sorted_symbol_table_keys(table: SymbolTable) -> Vec<String> {
+    let mut keys: Vec<String> = table.iter().map(|(key, _)| key.to_string()).collect();
     crate::gostd::slices::stable_sort_by(&mut keys, |left, right| {
         crate::scanner_util::compare_go_strings(left, right)
     });
@@ -3388,7 +3269,7 @@ pub fn api_stability_symbol_is_non_public(c: &mut Checker, symbol: SymbolId) -> 
         return true;
     }
     if c.is_private_identifier_symbol(symbol)
-        || api_stability_symbol_has_only_internal_declarations(c, symbol)
+        || api_stability_symbol_has_only_internal_declarations(symbol)
     {
         return true;
     }
@@ -3400,7 +3281,7 @@ pub fn api_stability_symbol_is_non_public(c: &mut Checker, symbol: SymbolId) -> 
 /// A public declaration keeps a merged property visible even when another
 /// declaration marks that property internal. Declaration-less synthetic members
 /// also stay visible rather than inheriting the visibility of a referenced type.
-pub fn api_stability_symbol_has_only_internal_declarations(c: &Checker, symbol: SymbolId) -> bool {
+pub fn api_stability_symbol_has_only_internal_declarations(symbol: SymbolId) -> bool {
     if symbol.is_nil() || symbol.declarations().is_empty() {
         return false;
     }
@@ -3430,7 +3311,7 @@ pub fn api_stability_property_declaration_is_internal(declaration: Node) -> bool
 // Go: typeparser/api_stability.go apiStabilitySignatureIsNonPublic
 /// apiStabilitySignatureIsNonPublic filters construct and method signatures whose
 /// declaration is private or protected.
-pub fn api_stability_signature_is_non_public(c: &Checker, signature: SignatureId) -> bool {
+pub fn api_stability_signature_is_non_public(signature: SignatureId) -> bool {
     let declaration = signature.declaration();
     if declaration.is_nil() {
         return false;

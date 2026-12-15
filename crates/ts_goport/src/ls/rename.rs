@@ -366,7 +366,7 @@ impl<P: ProgramView> LanguageService<P> {
         ch: &mut Checker,
         program: &P,
     ) -> Option<&'static Message> {
-        for &declaration in symbol.declarations().iter() {
+        for declaration in symbol.declarations() {
             if is_defined_in_library_file(program, declaration) {
                 return Some(
                     diag::You_cannot_rename_elements_that_are_defined_in_the_standard_TypeScript_library,
@@ -375,11 +375,10 @@ impl<P: ProgramView> LanguageService<P> {
         }
 
         // Cannot rename `default` as in `import { default as foo } from "./someModule"`
-        let symbol_parent = symbol.parent();
         if is_identifier(node)
             && node.text() == "default"
-            && symbol_parent.is_some()
-            && symbol_parent.flags().intersects(SymbolFlags::MODULE)
+            && symbol.parent().is_some()
+            && symbol.parent().flags().intersects(SymbolFlags::MODULE)
         {
             return Some(diag::You_cannot_rename_this_element);
         }
@@ -426,7 +425,7 @@ pub fn would_rename_in_other_node_modules(
         }
     }
 
-    let declarations = sym.declarations().to_vec();
+    let declarations = sym.declarations();
     if declarations.is_empty() {
         return None;
     }
@@ -435,7 +434,7 @@ pub fn would_rename_in_other_node_modules(
         module::node_module_package_root_for_file(source_file_file_name(original_file));
     if original_package.is_empty() {
         // Original source file is not in node_modules.
-        for &declaration in &declarations {
+        for declaration in declarations {
             if is_inside_node_modules(source_file_file_name(get_source_file_of_node(declaration))) {
                 return Some(
                     diag::You_cannot_rename_elements_that_are_defined_in_a_node_modules_folder,
@@ -446,7 +445,7 @@ pub fn would_rename_in_other_node_modules(
     }
 
     // Original source file is in node_modules.
-    for &declaration in &declarations {
+    for declaration in declarations {
         let decl_package = module::node_module_package_root_for_file(source_file_file_name(
             get_source_file_of_node(declaration),
         ));
@@ -504,8 +503,6 @@ pub fn try_remove_index_file_name(file_name: &str) -> String {
 impl<P: ProgramView> LanguageService<P> {
     // Go: ls/rename.go:303 getRenameInfoForModule
     // getRenameInfoForModule handles rename validation for module specifiers.
-    // PORT: Go reads `moduleSymbol.Declarations` without a checker; the
-    // symbol arena is an extra first parameter, as for ast helpers.
     pub fn get_rename_info_for_module(
         &self,
         ctx: &Context,

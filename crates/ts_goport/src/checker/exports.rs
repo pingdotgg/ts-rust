@@ -9,9 +9,9 @@ use crate::prelude::*;
 // `checker-api-tools/names_exports_services.tsv` column 5.
 // PORT: Go package-level functions in this file (`IsTypeUsableAsPropertyName`,
 // `GetPropertyNameFromType`, `GetDeclarationModifierFlagsFromSymbol`,
-// `IsTupleType`) read type or symbol data, so they are Checker methods.
-// PORT: a Go `[]*T` result is a `Vec<T>`. Where the twin returns a
-// `SharedList`, the wrapper copies it into a `Vec`.
+// `IsTupleType`) are Checker methods here.
+// PORT: a Go `[]*T` result is a `Vec<T>`. Where the twin returns a `List`,
+// the wrapper copies it into a `Vec`.
 
 impl Checker {
     // Go: checker/exports.go:8 GetStringType
@@ -335,8 +335,7 @@ impl Checker {
     }
 
     // Go: checker/exports.go:235 IsTupleTypeTarget
-    // PORT: a Go package function; a `Checker` method here because it reads
-    // the type arena.
+    // PORT: a Go package function; a `Checker` method here.
     pub fn is_tuple_type_target(&self, t: TypeId) -> bool {
         self.is_tuple_type(t) && t.target() == t
     }
@@ -596,10 +595,8 @@ impl Checker {
     }
 
     // Go: checker/exports.go:410 IsDistributedTypeParameter
-    // PORT: a Go package function; a `Checker` method here because it reads
-    // the type arena.
+    // PORT: a Go package function; a `Checker` method here.
     pub fn is_distributed_type_parameter(&self, t: TypeId) -> bool {
-        let ty = t;
-        ty.flags().intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_distributed()
+        t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.as_type_parameter().is_distributed()
     }
 }

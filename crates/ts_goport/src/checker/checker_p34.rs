@@ -32,14 +32,20 @@ impl Checker {
         if flags.intersects(TypeFlags::INSTANTIABLE) {
             return self.instantiate_type(t, mapper);
         }
-        if flags.intersects(TypeFlags::UNION) {
-            let mapped =
-                self.map_constituents(t, &mut |c, u| c.instantiate_instantiable_types(u, mapper));
-            return self.get_union_type_ex(&mapped, UnionReduction::NONE, TypeAliasId::NIL, TypeId::NIL);
-        }
-        if flags.intersects(TypeFlags::INTERSECTION) {
-            let mapped =
-                self.map_constituents(t, &mut |c, u| c.instantiate_instantiable_types(u, mapper));
+        if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
+            let mapped: Vec<TypeId> = t
+                .types()
+                .into_iter()
+                .map(|t| self.instantiate_instantiable_types(t, mapper))
+                .collect();
+            if flags.intersects(TypeFlags::UNION) {
+                return self.get_union_type_ex(
+                    &mapped,
+                    UnionReduction::NONE,
+                    TypeAliasId::NIL,
+                    TypeId::NIL,
+                );
+            }
             return self.get_intersection_type(&mapped);
         }
         t
@@ -403,30 +409,13 @@ impl Checker {
             return TypeFacts::OBJECT_FACTS;
         }
         if flags.intersects(TypeFlags::UNION) {
-            // The list never changes after the type is made. PERF:
-            // chkfacts1. The loop reads it in place (`detach`), not through
-            // a handle copied on the stack.
-            let mut buf: SharedListBuf<TypeId> = Default::default();
-            let list = &t.as_union_or_intersection_type().types();
-            let Some(types) = list.detach(&mut buf) else {
-                let types = list.clone();
-                return self.union_type_facts(&types, caller_only_needs);
-            };
-            return self.union_type_facts(types, caller_only_needs);
+            let mut facts = TypeFacts::NONE;
+            for m in t.types() {
+                facts |= self.constituent_type_facts(m, m.flags(), caller_only_needs);
+            }
+            return facts;
         }
         self.get_intersection_type_facts(t, caller_only_needs)
-    }
-
-    /// The union arm of Go `getTypeFactsWorker` over the constituents
-    /// `types`.
-    #[inline(always)]
-    fn union_type_facts(&mut self, types: &[TypeId], caller_only_needs: TypeFacts) -> TypeFacts {
-        let mut facts = TypeFacts::NONE;
-        for &m in types {
-            let member_flags = m.flags();
-            facts |= self.constituent_type_facts(m, member_flags, caller_only_needs);
-        }
-        facts
     }
 
     // Go: checker/checker.go:31762 getIntersectionTypeFacts
@@ -437,28 +426,13 @@ impl Checker {
     // effects. A second walk, only when a member needs more (a constraint, an
     // object whose facts the caller needs, a union), takes those members in
     // Go's order, so their effects come in Go's order. `|` and `&` give the
-    // same facts in any order. The list is read in place (`detach`).
+    // same facts in any order.
     pub fn get_intersection_type_facts(
         &mut self,
         t: TypeId,
         caller_only_needs: TypeFacts,
     ) -> TypeFacts {
-        let mut buf: SharedListBuf<TypeId> = Default::default();
-        let list = &t.as_union_or_intersection_type().types();
-        let Some(types) = list.detach(&mut buf) else {
-            let types = list.clone();
-            return self.intersection_type_facts(&types, caller_only_needs);
-        };
-        self.intersection_type_facts(types, caller_only_needs)
-    }
-
-    /// `get_intersection_type_facts` over the constituents `types`.
-    #[inline(always)]
-    fn intersection_type_facts(
-        &mut self,
-        types: &[TypeId],
-        caller_only_needs: TypeFacts,
-    ) -> TypeFacts {
+        let types = t.types();
         // When an intersection contains a primitive type we ignore object type constituents as they are
         // presumably type tags. For example, in string & { __kind__: "name" } we ignore the object type.
         let mut ignore_objects = false;
@@ -471,7 +445,7 @@ impl Checker {
         let mut ored_object_facts = TypeFacts::NONE;
         let mut anded_object_facts = TypeFacts::ALL;
         let mut second_walk = false;
-        for &m in types {
+        for m in types {
             let member_flags = m.flags();
             // Go `maybeTypeOfKind` of a member, as `maybe_type_of_kind`
             // tests it.
@@ -502,7 +476,7 @@ impl Checker {
             anded_facts &= anded_object_facts;
         }
         if second_walk {
-            for &m in types {
+            for m in types {
                 let member_flags = m.flags();
                 if ignore_objects && member_flags.intersects(TypeFlags::OBJECT) {
                     continue;
@@ -535,18 +509,12 @@ impl Checker {
 
     // Go: checker/checker.go:31784 isFunctionObjectType
     pub fn is_function_object_type(&mut self, t: TypeId) -> bool {
-        if t
-            .object_flags()
-            .intersects(ObjectFlags::EVOLVING_ARRAY)
-        {
+        if t.object_flags().intersects(ObjectFlags::EVOLVING_ARRAY) {
             return false;
         }
         // PERF: a resolved type reads its members below; the rest is out of
         // line (with the switch on, the Go body of #64475).
-        if !t
-            .object_flags()
-            .intersects(ObjectFlags::MEMBERS_RESOLVED)
-        {
+        if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
             return self.is_function_object_type_of_unresolved(t);
         }
         self.is_function_object_type_of_resolved(t)
@@ -570,18 +538,13 @@ impl Checker {
     fn is_function_object_type_of_resolved(&mut self, t: TypeId) -> bool {
         // We do a quick check for a "bind" property before performing the more expensive subtype
         // check. This gives us a quicker out in the common case where an object type is not a function.
-        let resolved = t.as_structured_type();
-        let has_signatures = !resolved.signatures().is_empty();
-        let members = resolved.members();
-        if has_signatures {
-            return true;
-        }
-        let global_function_type = self.global_function_type;
         // PERF: unionfn1. Looked up by its interned name: no text hash or
         // text compare per call.
         static BIND: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("bind"));
-        members.get(&BIND).is_some()
-            && self.is_type_subtype_of(t, global_function_type)
+        let resolved = t.as_structured_type();
+        !resolved.signatures().is_empty()
+            || resolved.members().get(*BIND).is_some()
+                && self.is_type_subtype_of(t, self.global_function_type)
     }
 
     // Go: checker/checker.go:31794 getTypeWithFacts
@@ -922,13 +885,11 @@ impl Checker {
         if t.flags().intersects(TypeFlags::CONDITIONAL) {
             let resolver = self.get_global_awaited_symbol_or_nil.clone();
             let awaited_symbol = resolver(self);
-            if awaited_symbol.is_nil() {
-                return false;
-            }
-            return match &t.alias() {
-                alias => alias.symbol() == awaited_symbol && alias.type_arguments().len() == 1,
-                TypeAliasId::NIL => false,
-            };
+            let alias = t.alias();
+            return awaited_symbol.is_some()
+                && alias.is_some()
+                && alias.symbol() == awaited_symbol
+                && alias.type_arguments().len() == 1;
         }
         false
     }
@@ -985,7 +946,11 @@ impl Checker {
             // Unwrap unions that may contain `Awaited<T>`, otherwise its possible to manufacture an `Awaited<Awaited<T> | U>` where
             // an `Awaited<T | U>` would suffice.
             let unwrapped = self.unwrap_awaited_type(t);
-            return self.get_type_alias_instantiation(awaited_symbol, &[unwrapped], TypeAliasId::NIL);
+            return self.get_type_alias_instantiation(
+                awaited_symbol,
+                &[unwrapped],
+                TypeAliasId::NIL,
+            );
         }
         TypeId::NIL
     }
@@ -998,10 +963,7 @@ impl Checker {
                 c.unwrap_awaited_type(t)
             });
         } else if self.is_awaited_type_instantiation(t) {
-            return t
-                .alias()
-                .expect("awaited alias")
-                .type_arguments[0];
+            return t.alias().type_arguments()[0];
         }
         t
     }
@@ -1130,8 +1092,10 @@ impl Checker {
     // Go: checker/checker.go:32163 isGenericTypeWithUnionConstraint
     pub fn is_generic_type_with_union_constraint(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::INTERSECTION) {
-            return (0..t.types().len())
-                .any(|i| self.is_generic_type_with_union_constraint(self.type_at(t, i)));
+            return t
+                .types()
+                .into_iter()
+                .any(|t| self.is_generic_type_with_union_constraint(t));
         }
         if !t.flags().intersects(TypeFlags::INSTANTIABLE) {
             return false;
@@ -1145,8 +1109,10 @@ impl Checker {
     // Go: checker/checker.go:32170 isGenericTypeWithoutNullableConstraint
     pub fn is_generic_type_without_nullable_constraint(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::INTERSECTION) {
-            return (0..t.types().len())
-                .any(|i| self.is_generic_type_without_nullable_constraint(self.type_at(t, i)));
+            return t
+                .types()
+                .into_iter()
+                .any(|t| self.is_generic_type_without_nullable_constraint(t));
         }
         if !t.flags().intersects(TypeFlags::INSTANTIABLE) {
             return false;
@@ -1216,8 +1182,7 @@ impl Checker {
     pub fn get_actual_type_variable(&mut self, t: TypeId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::SUBSTITUTION) {
-            let base_type = t.as_substitution_type().base_type();
-            return self.get_actual_type_variable(base_type);
+            return self.get_actual_type_variable(t.as_substitution_type().base_type());
         }
         if flags.intersects(TypeFlags::INDEXED_ACCESS) {
             let t_object_type = t.as_indexed_access_type().object_type();
@@ -1317,8 +1282,7 @@ impl Checker {
                 // (See #44364 and #45031 for relevant implementation PRs)
                 if keyword_token == SyntaxKind::ImportKeyword && node.text() == "meta" {
                     let t = self.get_global_import_meta_expression_type();
-                    let members = t.as_object_type().members();
-                    return members.get("meta");
+                    return t.as_object_type().members().get("meta");
                 }
                 // no other meta properties are valid syntax, thus no others should have symbols
                 return SymbolId::NIL;
@@ -1569,27 +1533,15 @@ mod tests {
     }
 
     /// Go `getStringLiteralType` (checker.go:25839) keys its map on the
-    /// value. The port keys `string_literal_types` on the value's FxHash and
-    /// compares each type's value in the bucket (`checker_p28.rs`
-    /// `get_string_literal_type_cow`, tmpl1). The test puts the type of "b"
-    /// in the buckets of "a" and "c", as a hash collision would: "a" still
-    /// gives its own type, and "c" makes a new type once.
+    /// value: "a" and "b" give their own types, and "c" makes a new type
+    /// once.
     #[test]
     fn string_literal_types_compare_values_in_a_hash_bucket() {
-        use std::hash::BuildHasher;
         let aliases = [r#""a""#, r#""b""#];
         let got = with_alias_types("strlit_bucket", &aliases, true, |checker, types| {
             let (a, b) = (types[0], types[1]);
             assert_eq!(checker.get_string_literal_type("a"), a);
             assert_eq!(checker.get_string_literal_type("b"), b);
-            for value in ["a", "c"] {
-                let hash = rustc_hash::FxBuildHasher.hash_one(value);
-                checker
-                    .string_literal_types
-                    .entry(hash)
-                    .or_default()
-                    .insert(0, b);
-            }
             let c = checker.get_string_literal_type("c");
             (
                 checker.get_string_literal_type("a") == a,

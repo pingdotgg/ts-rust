@@ -269,7 +269,7 @@ impl LanguageService {
         if quick_info.is_empty() {
             return (String::new(), String::new(), String::new(), Vec::new());
         }
-        let quick_info_runs = info.display_parts.borrow().get_runs(c);
+        let quick_info_runs = info.display_parts.borrow().get_runs();
 
         let documentation = get_documentation_for_symbol(
             &self.documentation_location_mapper(Feature::HOVER),
@@ -502,10 +502,9 @@ pub fn documentation_from_root_symbols(
         if root_symbol.is_nil() {
             continue;
         }
-        let mut declarations = root_symbol.declarations();
-        let value_declaration = root_symbol.value_declaration();
-        if declarations.is_empty() && value_declaration.is_some() {
-            declarations = vec![value_declaration].into();
+        let mut declarations = root_symbol.declarations().to_vec();
+        if declarations.is_empty() && root_symbol.value_declaration().is_some() {
+            declarations.push(root_symbol.value_declaration());
         }
         for declaration in declarations {
             let documentation = get_documentation_from_declaration(
@@ -997,9 +996,8 @@ impl QuickInfoWriter<'_> {
                 if i != 0 {
                     self.dpw.borrow_mut().write_punctuation(", ");
                 }
-                let tp_symbol = tp.symbol();
                 self.write_symbol_classified(
-                    tp_symbol,
+                    tp.symbol(),
                     Node::NIL,
                     SymbolFlags::NONE,
                     SYMBOL_FORMAT_FLAGS,
@@ -1242,8 +1240,9 @@ impl QuickInfoWriter<'_> {
             self.write_type_classified(t, container, TYPE_FORMAT_FLAGS);
             if t.flags().intersects(TypeFlags::LITERAL) {
                 self.dpw.borrow_mut().write_operator(" = ");
-                let literal = t.as_literal_type().string();
-                self.dpw.borrow_mut().write_literal(&literal);
+                self.dpw
+                    .borrow_mut()
+                    .write_literal(&t.as_literal_type().literal_string());
             }
             self.set_declaration(value_declaration);
         }
@@ -1331,11 +1330,11 @@ impl QuickInfoWriter<'_> {
                                 SymbolFlags::NONE,
                                 SYMBOL_FORMAT_FLAGS,
                             );
-                            let declared_type = self.c.get_declared_type_of_symbol_exported(symbol);
-                            let params = declared_type
+                            let params = self
+                                .c
+                                .get_declared_type_of_symbol_exported(symbol)
                                 .as_interface_type()
-                                .local_type_parameters()
-                                .to_vec();
+                                .local_type_parameters();
                             self.write_type_params(&params);
                         }
                     } else if !self.try_expand_symbol(symbol, flags) {
@@ -1346,11 +1345,11 @@ impl QuickInfoWriter<'_> {
                             SymbolFlags::NONE,
                             SYMBOL_FORMAT_FLAGS,
                         );
-                        let declared_type = self.c.get_declared_type_of_symbol_exported(symbol);
-                        let params = declared_type
+                        let params = self
+                            .c
+                            .get_declared_type_of_symbol_exported(symbol)
                             .as_interface_type()
-                            .local_type_parameters()
-                            .to_vec();
+                            .local_type_parameters();
                         self.write_type_params(&params);
                     }
                 }
@@ -1440,25 +1439,19 @@ impl QuickInfoWriter<'_> {
                 self.write_type_classified(cons, container, TYPE_FORMAT_FLAGS);
             }
             // Show context: "in ClassName<T>" or "in funcName<T>(...)"
-            let symbol_parent = symbol.parent();
-            if symbol_parent.is_some() {
+            if symbol.parent().is_some() {
                 // Class/Interface type parameter
                 self.dpw.borrow_mut().write_keyword(" in ");
                 self.write_symbol_classified(
-                    symbol_parent,
+                    symbol.parent(),
                     container,
                     SymbolFlags::NONE,
                     SYMBOL_FORMAT_FLAGS,
                 );
-                let parent_type = self.c.get_declared_type_of_symbol_exported(symbol_parent);
-                // PORT: Go `AsInterfaceType()` returns nil for other types; the
-                // Option form of the accessor keeps that test.
-                let parent_params = parent_type
-                    .data()
-                    .as_interface_type()
-                    .map(|parent_interface| parent_interface.local_type_parameters().to_vec());
-                if let Some(parent_params) = parent_params {
-                    self.write_type_params(&parent_params);
+                let parent_type = self.c.get_declared_type_of_symbol_exported(symbol.parent());
+                // Go: parentType.AsInterfaceType() != nil
+                if parent_type.kind().is_interface() {
+                    self.write_type_params(&parent_type.local_type_parameters());
                 }
             } else {
                 // Method/function type parameter
@@ -1497,9 +1490,9 @@ impl QuickInfoWriter<'_> {
                             SymbolFlags::NONE,
                             SYMBOL_FORMAT_FLAGS,
                         );
-                        let decl_symbol = declaration.symbol();
-                        if decl_symbol.is_some() {
-                            let ta_params = self.c.get_type_alias_type_parameters(decl_symbol);
+                        if declaration.symbol().is_some() {
+                            let ta_params =
+                                self.c.get_type_alias_type_parameters(declaration.symbol());
                             self.write_type_params(&ta_params);
                         }
                     }

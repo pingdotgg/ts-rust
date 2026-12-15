@@ -21,8 +21,6 @@ use std::collections::VecDeque;
 use std::time::SystemTime;
 
 // Go: ls/autoimport/util.go:24 tryGetModuleIDAndFileNameOfModuleSymbol
-// PORT: Go reads the symbol through its pointer; the port takes the arena
-// that owns it (a checker's `symbols`), like the ast helpers.
 pub fn try_get_module_id_and_file_name_of_module_symbol(
     symbol: SymbolId,
 ) -> (ModuleID, String, bool) {
@@ -47,7 +45,6 @@ pub fn try_get_module_id_and_file_name_of_module_symbol(
 }
 
 // Go: ls/autoimport/util.go:41 getModuleIDAndFileNameOfModuleSymbol
-// PORT: the arena parameter as in `try_get_module_id_and_file_name_of_module_symbol`.
 pub fn get_module_id_and_file_name_of_module_symbol(symbol: SymbolId) -> (ModuleID, String) {
     if !symbol.is_external_module() {
         crate::core::go_panic("symbol is not an external module".to_string());
@@ -154,9 +151,8 @@ pub fn get_package_names_in_node_modules(
 }
 
 // Go: ls/autoimport/util.go:118 getDefaultLikeExportNameFromDeclaration
-// PORT: the arena parameter as in `try_get_module_id_and_file_name_of_module_symbol`.
 pub fn get_default_like_export_name_from_declaration(symbol: SymbolId) -> String {
-    for &d in symbol.declarations().iter() {
+    for d in symbol.declarations() {
         // "export default" in this case. See `ExportAssignment`for more details.
         if is_export_assignment(d) {
             let inner_expression =
@@ -182,19 +178,11 @@ pub fn get_default_like_export_name_from_declaration(symbol: SymbolId) -> String
             return name.text().to_string();
         }
         let parent = symbol.parent();
-        if parent.is_some() && !is_external_module_symbol_in(parent) {
+        if parent.is_some() && !parent.is_external_module() {
             return parent.name().to_string();
         }
     }
     String::new()
-}
-
-/// Go `checker.IsExternalModuleSymbol(moduleSymbol)`.
-// PORT: the port has it as a `Checker` method; this is the same test on an
-// arena, for callers that have no checker.
-fn is_external_module_symbol_in(module_symbol: SymbolId) -> bool {
-    let s = module_symbol;
-    s.flags.intersects(SymbolFlags::MODULE) && s.name.as_bytes()[0] == b'"'
 }
 
 // Go: ls/autoimport/util.go:145 getResolvedPackageNames

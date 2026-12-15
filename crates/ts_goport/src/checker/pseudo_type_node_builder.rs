@@ -247,21 +247,13 @@ impl Checker {
                 let expanded_params = self
                     .get_expanded_parameters(signature, true /*skipUnionExpanding*/)
                     .swap_remove(0);
-                let (type_parameters, parameters, mapper) = {
-                    let sig = signature;
-                    (
-                        sig.type_parameters(),
-                        sig.parameters(),
-                        sig.mapper(),
-                    )
-                };
                 let cleanup = self.enter_new_scope(
                     b,
                     d.signature,
                     &expanded_params,
-                    &type_parameters,
-                    &parameters,
-                    mapper,
+                    &signature.type_parameters(),
+                    &signature.parameters(),
+                    signature.mapper(),
                 );
                 let mut type_params = NodeList::NIL;
                 if !d.type_parameters.is_empty() {
@@ -329,21 +321,13 @@ impl Checker {
                         let expanded_params = self
                             .get_expanded_parameters(signature, true /*skipUnionExpanding*/)
                             .swap_remove(0);
-                        let (type_parameters, parameters, mapper) = {
-                            let sig = signature;
-                            (
-                                sig.type_parameters(),
-                                sig.parameters(),
-                                sig.mapper(),
-                            )
-                        };
                         cleanup = Some(self.enter_new_scope(
                             b,
                             elem.signature(),
                             &expanded_params,
-                            &type_parameters,
-                            &parameters,
-                            mapper,
+                            &signature.type_parameters(),
+                            &signature.parameters(),
+                            signature.mapper(),
                         ));
                     }
                     let mut new_prop = Node::NIL;
@@ -539,9 +523,7 @@ impl Checker {
                     return true;
                 }
                 if type_from_pseudo.flags().intersects(TypeFlags::UNION)
-                    && undefined_stripped
-                        .flags()
-                        .intersects(TypeFlags::UNION)
+                    && undefined_stripped.flags().intersects(TypeFlags::UNION)
                 {
                     // does union comparison in general, since the unions may not be `==` identical due to aliasing and the like
                     if self.compare_types_identical(type_from_pseudo, undefined_stripped)
@@ -595,10 +577,8 @@ impl Checker {
                 let target_props = self.get_properties_of_type(undefined_stripped);
                 // Count total declarations across all target prop symbols to handle getter/setter pairs,
                 // which are two elements in pt.Elements but only one symbol in targetProps.
-                let mut target_decl_count = 0usize;
-                for &prop in &target_props {
-                    target_decl_count += prop.declarations().len();
-                }
+                let target_decl_count: usize =
+                    target_props.iter().map(|p| p.declarations().len()).sum();
                 if pt.elements.len() != target_decl_count {
                     return false;
                 }
@@ -606,13 +586,13 @@ impl Checker {
                     let mut target_prop = SymbolId::NIL;
                     let elem_symbol = elem.name.parent().symbol();
                     if elem_symbol.is_some() {
-                        let name = elem_symbol.name();
-                        target_prop = self.get_property_of_type(undefined_stripped, &name);
+                        target_prop =
+                            self.get_property_of_type(undefined_stripped, elem_symbol.name());
                     }
                     if target_prop.is_nil() {
                         // Name lookup failed or returned no result; search target properties
                         // for one whose declaration name node matches the one we have
-                        for &prop in &target_props {
+                        for prop in target_props {
                             let value_declaration = prop.value_declaration();
                             if value_declaration.is_some() && value_declaration.name() == elem.name
                             {
@@ -627,9 +607,7 @@ impl Checker {
                             return false;
                         }
                     }
-                    let target_is_optional = target_prop
-                        .flags()
-                        .intersects(SymbolFlags::OPTIONAL);
+                    let target_is_optional = target_prop.flags().intersects(SymbolFlags::OPTIONAL);
                     if elem.optional != target_is_optional {
                         if report_errors {
                             tracker_report_inference_fallback(self, b, elem.name.parent());
@@ -759,7 +737,8 @@ impl Checker {
                 }
                 // Pseudo-tuples come from `as const` array literals, so they only ever have required elements.
                 // If the target tuple has optional, rest, or variadic elements, the structures can't match.
-                if undefined_stripped.target_tuple_type()
+                if undefined_stripped
+                    .target_tuple_type()
                     .combined_flags()
                     .intersects(ElementFlags::NON_REQUIRED)
                 {
@@ -861,8 +840,7 @@ impl Checker {
             }
             return false;
         } else if this_parameter.is_some() && is_this_identifier(params[0].name) {
-            let target_param = this_parameter;
-            let param_type = self.get_type_of_parameter(target_param);
+            let param_type = self.get_type_of_parameter(this_parameter);
             if !self.pseudo_type_equivalent_to_type(
                 b,
                 &params[0].type_,
@@ -891,8 +869,7 @@ impl Checker {
         }
         for (i, p) in params.iter().enumerate() {
             let target_param = target_parameters[i];
-            let value_declaration = target_param.value_declaration();
-            if p.optional != self.is_optional_parameter(value_declaration) {
+            if p.optional != self.is_optional_parameter(target_param.value_declaration()) {
                 if report_errors {
                     tracker_report_inference_fallback(self, b, p.name.parent());
                 }
@@ -925,10 +902,8 @@ impl Checker {
         if !is_type_predicate_node(node) {
             return false;
         }
-        let (predicate_kind, predicate_parameter_name, predicate_type) = {
-            let p = predicate;
-            (p.kind(), p.parameter_name(), p.type_())
-        };
+        let predicate_kind = predicate.kind();
+        let predicate_type = predicate.type_();
         // Check asserts modifier matches
         let is_asserts = node.asserts_modifier().is_some();
         let predicate_is_asserts = predicate_kind == TypePredicateKind::ASSERTS_THIS
@@ -944,7 +919,7 @@ impl Checker {
             return false;
         }
         // For identifier predicates, check parameter name matches
-        if !is_this && node.parameter_name().text() != predicate_parameter_name {
+        if !is_this && node.parameter_name().text() != predicate.parameter_name() {
             return false;
         }
         // Check the narrowed type, if any

@@ -310,8 +310,7 @@ impl Checker {
             }
             let expression_symbol = expression_type.symbol();
             if expression_symbol.is_some() {
-                let value_decl =
-                    get_class_like_declaration_of_symbol(expression_symbol);
+                let value_decl = get_class_like_declaration_of_symbol(expression_symbol);
                 if value_decl.is_some() && has_modifier(value_decl, ModifierFlags::ABSTRACT) {
                     self.error(
                         node,
@@ -424,16 +423,10 @@ impl Checker {
             return false;
         }
         let first_base = base_types[0];
-        if first_base
-            .flags()
-            .intersects(TypeFlags::INTERSECTION)
-        {
-            let types = first_base
-                .as_intersection_type()
-                .types();
+        if first_base.flags().intersects(TypeFlags::INTERSECTION) {
+            let types = first_base.types();
             let (mixin_flags, _) = self.find_mixins(&types);
-            let members = first_base.types();
-            for (i, intersection_member) in members.into_iter().enumerate() {
+            for (i, intersection_member) in types.into_iter().enumerate() {
                 // We want to ignore mixin ctors
                 if !mixin_flags[i] {
                     if intersection_member
@@ -458,7 +451,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:8924 someSignature
-    // PORT: Go package-level func; it reads signature data, so it is a Checker method.
+    // PORT: a Go package function.
     pub fn some_signature(
         &mut self,
         signatures: &[SignatureId],
@@ -470,7 +463,8 @@ impl Checker {
                 if f(self, sig) {
                     return true;
                 }
-            } else if composite.is_union() && composite.signatures().into_iter().any(|s| f(self, s)) {
+            } else if composite.is_union() && composite.signatures().into_iter().any(|s| f(self, s))
+            {
                 return true;
             }
         }
@@ -940,11 +934,9 @@ impl Checker {
     }
 
     // Go: checker/checker.go:9225 signatureHasLiteralTypes
-    // PORT: Go package-level func; it reads signature data, so it is a Checker method.
+    // PORT: a Go package function.
     pub fn signature_has_literal_types(&self, s: SignatureId) -> bool {
-        s
-            .flags()
-            .intersects(SignatureFlags::HAS_LITERAL_TYPES)
+        s.flags().intersects(SignatureFlags::HAS_LITERAL_TYPES)
     }
 
     // Go: checker/checker.go:9229 getOptionalCallSignature
@@ -1017,8 +1009,6 @@ impl Checker {
             }
             let mut check_candidate: SignatureId;
             let mut inference_context = InferenceContextId::NIL;
-            // PERF: the type parameters are read from the candidate in place
-            // (`new_inference_context_of_signature`), not copied.
             if !candidate.type_parameters().is_empty() {
                 let type_argument_types: SmallVec<[TypeId; 4]>;
                 if !s.type_arguments.is_empty() {
@@ -1044,7 +1034,12 @@ impl Checker {
                     if is_in_js_file(s.node) {
                         flags |= InferenceFlags::ANY_DEFAULT;
                     }
-                    inference_context = self.new_inference_context_of_signature(candidate, flags);
+                    inference_context = self.new_inference_context(
+                        &candidate.type_parameters(),
+                        candidate,
+                        flags,
+                        None,
+                    );
                     type_argument_types = self.infer_type_arguments(
                         s.node,
                         candidate,
@@ -1062,14 +1057,14 @@ impl Checker {
                 }
                 let mut inferred_type_parameters = List::NIL;
                 if inference_context.is_some() {
-                    let context = self.inference_context(inference_context);
-                    inferred_type_parameters = context.inferred_type_parameters();
+                    inferred_type_parameters = self
+                        .inference_context(inference_context)
+                        .inferred_type_parameters();
                 }
-                let candidate_declaration = candidate.declaration();
                 check_candidate = self.get_signature_instantiation(
                     candidate,
                     &type_argument_types,
-                    is_in_js_file(candidate_declaration),
+                    is_in_js_file(candidate.declaration()),
                     inferred_type_parameters,
                 );
                 // If the original signature has a generic rest type, instantiation may produce a
@@ -1114,13 +1109,13 @@ impl Checker {
                         s.arg_check_mode,
                         inference_context,
                     );
-                    let context = self.inference_context(inference_context);
-                    let inferred_type_parameters = context.inferred_type_parameters();
-                    let candidate_declaration = candidate.declaration();
+                    let inferred_type_parameters = self
+                        .inference_context(inference_context)
+                        .inferred_type_parameters();
                     check_candidate = self.get_signature_instantiation(
                         candidate,
                         &type_argument_types,
-                        is_in_js_file(candidate_declaration),
+                        is_in_js_file(candidate.declaration()),
                         inferred_type_parameters,
                     );
                     // If the original signature has a generic rest type, instantiation may produce a
@@ -1253,7 +1248,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:9401 acceptsVoid
-    // PORT: Go package-level func; it reads type data, so it is a Checker method.
+    // PORT: a Go package function.
     pub fn accepts_void(&self, t: TypeId) -> bool {
         t.flags().intersects(TypeFlags::VOID)
     }
@@ -1305,8 +1300,7 @@ impl Checker {
         // the declared number of type parameters, the call has an incorrect arity.
         let len = type_arguments.len() as i32;
         // PERF: callcopy1. Go reads the minimum count first; it only reads
-        // declarations, so a call with no type arguments skips it and the
-        // list copy.
+        // declarations, so a call with no type arguments skips it.
         if len == 0 {
             return true;
         }

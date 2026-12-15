@@ -2104,8 +2104,8 @@ mod tests {
     #[test]
     fn synthetic_expression_keeps_its_type() {
         let f = NodeFactory::new();
-        let e = f.new_synthetic_expression(TypeId(42), true, Node::NIL);
-        assert_eq!(synthetic_expression_type(e), TypeId(42));
+        let e = f.new_synthetic_expression(TypeId::of(42), true, Node::NIL);
+        assert_eq!(synthetic_expression_type(e), TypeId::of(42));
         assert!(e.is_spread());
         assert!(e.tuple_name_source().is_nil());
     }

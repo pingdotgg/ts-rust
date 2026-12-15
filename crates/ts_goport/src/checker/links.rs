@@ -157,18 +157,19 @@ mod tests {
         let explicit = get_symbol_id(global);
         assert!((1..BLOCK_ID_OFFSET).contains(&explicit), "an explicit call");
         store.get_by_id(global);
-        assert_eq!(global.go_id(), explicit);
-        let first = tried.go_id();
+        assert_eq!(get_symbol_id(global), explicit);
+        let first = get_symbol_id(tried);
         assert!(first >= BLOCK_ID_OFFSET && (first - BLOCK_ID_OFFSET).is_multiple_of(256));
         assert_eq!(
-            [had, got, inserted].map(SymbolId::go_id),
+            [had, got, inserted].map(get_symbol_id),
             [first + 1, first + 2, first + 3],
             "Get, TryGet and Has give block ids in read order"
         );
         let second = ValueSymbolLinkStore::default();
         second.has_by_id(other);
-        assert!((other.go_id() - BLOCK_ID_OFFSET).is_multiple_of(256));
-        assert_ne!(other.go_id(), first);
+        let other = get_symbol_id(other);
+        assert!(other > BLOCK_ID_OFFSET && (other - BLOCK_ID_OFFSET).is_multiple_of(256));
+        assert_ne!(other, first);
         // The text of a block id has 15 digits (late-bound names).
         assert_eq!(BLOCK_ID_OFFSET.to_string(), "281474976710656");
     }

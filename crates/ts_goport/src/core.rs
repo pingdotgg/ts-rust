@@ -135,6 +135,7 @@ impl Node {
 }
 
 mod symbols;
+pub use goport_cell::heap::live_bytes;
 pub use symbols::*;
 
 /// Go `ast.PatternAmbientModule`.

@@ -863,6 +863,11 @@ pub struct Checker {
     /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
     /// every call (`class_local_type_parameters`).
     pub class_local_type_parameters: HMap<TypeId, List<TypeId>>,
+    /// Go `UnionType.constituentMap`, by union type (`get_key_property_name`).
+    pub constituent_maps: FxHashMap<TypeId, HMap<TypeId, TypeId>>,
+    /// Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`, by
+    /// type. Only the node builder fills it.
+    pub object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
     pub total_instantiation_count: u32,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
@@ -1355,6 +1360,8 @@ impl Checker {
             symbol_count: 0,
             signature_count: 0,
             class_local_type_parameters: HMap::new(),
+            constituent_maps: FxHashMap::default(),
+            object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
             empty_anonymous_resolves: 0,
             instantiation_count: 0,

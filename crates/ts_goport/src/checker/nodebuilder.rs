@@ -90,15 +90,13 @@ impl NodeBuilder {
 
 // Go: checker/nodebuilder.go:188 simplifyClassDeclaration
 fn simplify_class_declaration(
-    c: &Checker,
     f: &crate::ast::NodeFactory,
     mut class_decl: Node,
     symbol: SymbolId,
 ) -> Node {
     let original_class_decl = symbol
         .declarations()
-        .iter()
-        .copied()
+        .into_iter()
         .find(|&d| is_class_like(d))
         .unwrap_or(class_decl);
     let modifiers =
@@ -125,7 +123,6 @@ fn simplify_class_declaration(
 
 // Go: checker/nodebuilder.go:212 simplifyModifiers
 fn simplify_modifiers(
-    c: &Checker,
     f: &crate::ast::NodeFactory,
     new_decl: Node,
     is_decl_kind: fn(Node) -> bool,
@@ -133,8 +130,7 @@ fn simplify_modifiers(
 ) -> Node {
     let decl_with_modifiers = symbol
         .declarations()
-        .iter()
-        .copied()
+        .into_iter()
         .find(|&d| is_decl_kind(d))
         .unwrap_or(new_decl);
     let modifiers =
@@ -367,19 +363,14 @@ impl Checker {
         for node in nodes {
             match node.kind() {
                 SyntaxKind::ClassDeclaration => {
-                    result.push(simplify_class_declaration(self, f, node, symbol))
+                    result.push(simplify_class_declaration(f, node, symbol))
                 }
-                SyntaxKind::EnumDeclaration => result.push(simplify_modifiers(
-                    self,
-                    f,
-                    node,
-                    is_enum_declaration,
-                    symbol,
-                )),
+                SyntaxKind::EnumDeclaration => {
+                    result.push(simplify_modifiers(f, node, is_enum_declaration, symbol))
+                }
                 SyntaxKind::InterfaceDeclaration => {
                     if meaning.intersects(SymbolFlags::INTERFACE) {
                         result.push(simplify_modifiers(
-                            self,
                             f,
                             node,
                             is_interface_declaration,
@@ -387,13 +378,9 @@ impl Checker {
                         ));
                     }
                 }
-                SyntaxKind::ModuleDeclaration => result.push(simplify_modifiers(
-                    self,
-                    f,
-                    node,
-                    is_module_declaration,
-                    symbol,
-                )),
+                SyntaxKind::ModuleDeclaration => {
+                    result.push(simplify_modifiers(f, node, is_module_declaration, symbol))
+                }
                 _ => {}
             }
         }

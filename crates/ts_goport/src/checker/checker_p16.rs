@@ -142,10 +142,7 @@ impl Checker {
         let parent_symbol = self.get_parent_of_symbol(symbol);
         let declarations = symbol.declarations();
         if parent_symbol.is_some() && declarations.len() > 1 {
-            if parent_symbol
-                .flags()
-                .intersects(SymbolFlags::INTERFACE)
-            {
+            if parent_symbol.flags().intersects(SymbolFlags::INTERFACE) {
                 for &d in &declarations {
                     if self.is_deprecated_declaration(d) {
                         return true;
@@ -202,18 +199,14 @@ impl Checker {
     // Go: checker/checker.go:14360 newParameter
     pub fn new_parameter(&mut self, name: &str, t: TypeId) -> SymbolId {
         let symbol = self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, name);
-        self.value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type = t;
+        self.value_symbol_links.get_by_id(symbol).resolved_type = t;
         symbol
     }
 
     // Go: checker/checker.go:14366 newProperty
     pub fn new_property(&mut self, name: &str, t: TypeId) -> SymbolId {
         let symbol = self.new_symbol(SymbolFlags::PROPERTY, name);
-        self.value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type = t;
+        self.value_symbol_links.get_by_id(symbol).resolved_type = t;
         symbol
     }
 
@@ -236,8 +229,8 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14385 mergeSymbolTable
-    // PORT: Go ranges over the map in random order; this iterates a snapshot
-    // of `source` in insertion order.
+    // PORT: Go ranges over the map in random order; this iterates `source` in
+    // insertion order.
     pub fn merge_symbol_table(
         &mut self,
         target: SymbolTable,
@@ -245,9 +238,8 @@ impl Checker {
         unidirectional: bool,
         merged_parent: SymbolId,
     ) {
-        for (id, source_symbol) in source.iter() {
-            // PERF: by name id (`get_name`), not by text.
-            let target_symbol = target.get(&id);
+        for (id, source_symbol) in source {
+            let target_symbol = target.get(id);
             let merged = if target_symbol.is_some() {
                 self.merge_symbol(target_symbol, source_symbol, unidirectional)
             } else {
@@ -346,28 +338,18 @@ impl Checker {
                 self.weak_bits_off = true;
             }
             target.set_flags(target.flags() | merged_flags);
-            let source_value_declaration = source.value_declaration();
-            if source_value_declaration.is_some() {
-                set_value_declaration(target, source_value_declaration);
+            if source.value_declaration().is_some() {
+                set_value_declaration(target, source.value_declaration());
             }
-            let source_declarations = source.declarations();
-            let target_declarations = &mut target.declarations();
-            for &d in source_declarations.iter() {
-                target_declarations.push(d);
+            target
+                .set_declarations(self.concat_lists(target.declarations(), source.declarations()));
+            if source.members().is_some() {
+                let table = get_members(&self.heap, target);
+                self.merge_symbol_table(table, source.members(), unidirectional, SymbolId::NIL);
             }
-            let source_members = source.members();
-            if source_members.is_some() {
-                let mut members = target.members();
-                let table = get_symbol_table(&self.heap, &mut members);
-                target.set_members(members);
-                self.merge_symbol_table(table, source_members, unidirectional, SymbolId::NIL);
-            }
-            let source_exports = source.exports();
-            if source_exports.is_some() {
-                let mut exports = target.exports();
-                let table = get_symbol_table(&self.heap, &mut exports);
-                target.set_exports(exports);
-                self.merge_symbol_table(table, source_exports, unidirectional, target);
+            if source.exports().is_some() {
+                let table = get_exports(&self.heap, target);
+                self.merge_symbol_table(table, source.exports(), unidirectional, target);
             }
             if !unidirectional {
                 self.record_merged_symbol(target, source);
@@ -377,7 +359,7 @@ impl Checker {
             // as we will already report a "Declaration name conflicts..." error, and this error
             // won't make much sense.
             if target != self.global_this_symbol {
-                let first_declaration = self.get_first_declaration(source);
+                let first_declaration = get_first_declaration(source);
                 let symbol_string = self.symbol_to_string(target);
                 self.error(
                     get_name_of_declaration(first_declaration),
@@ -407,8 +389,8 @@ impl Checker {
             diag::Duplicate_identifier_0
         };
         // PORT: Go `ast.GetSourceFileOfNode(nil)` returns nil.
-        let source_first = self.get_first_declaration(source);
-        let target_first = self.get_first_declaration(target);
+        let source_first = get_first_declaration(source);
+        let target_first = get_first_declaration(target);
         let source_symbol_file = if source_first.is_some() {
             get_source_file_of_node(source_first)
         } else {
@@ -450,10 +432,13 @@ impl Checker {
         symbol_name: &str,
         source: SymbolId,
     ) {
-        let target_declarations = target.declarations();
-        let source_declarations = source.declarations();
-        for &node in target_declarations.iter() {
-            self.add_duplicate_declaration_error(node, message, symbol_name, &source_declarations);
+        for node in target.declarations() {
+            self.add_duplicate_declaration_error(
+                node,
+                message,
+                symbol_name,
+                &source.declarations(),
+            );
         }
     }
 
@@ -551,16 +536,15 @@ impl Checker {
     ) -> Diagnostic {
         self.error(location, message, args)
     }
+}
 
-    // Go: checker/checker.go:14550 getFirstDeclaration
-    // PORT: package-level Go function that reads symbol data, so a method.
-    pub fn get_first_declaration(&self, symbol: SymbolId) -> Node {
-        let declarations = &symbol.declarations();
-        if !declarations.is_empty() {
-            return declarations[0];
-        }
-        Node::NIL
+// Go: checker/checker.go:14550 getFirstDeclaration
+fn get_first_declaration(symbol: SymbolId) -> Node {
+    let declarations = symbol.declarations();
+    if !declarations.is_empty() {
+        return declarations[0];
     }
+    Node::NIL
 }
 
 // Go: checker/checker.go:14557 getExcludedSymbolFlags
@@ -620,33 +604,18 @@ pub fn get_excluded_symbol_flags(flags: SymbolFlags) -> SymbolFlags {
     result
 }
 
-// PORT: Go `maps.Clone(table)` on an `ast.SymbolTable`. A nil map clones to
-// nil; otherwise a new table with the same entries.
-fn maps_clone_symbol_table(heap: &Bump, table: SymbolTable) -> SymbolTable {
-    table.copy(heap)
-}
-
 impl Checker {
     // Go: checker/checker.go:14613 cloneSymbol
     pub fn clone_symbol(&mut self, symbol: SymbolId) -> SymbolId {
-        let flags = symbol.flags();
-        let name = symbol.name();
-        let result = self.new_symbol(flags, &name);
+        let result = self.new_symbol(symbol.flags(), symbol.name());
         // Force reallocation if anything is ever appended to declarations
-        // PORT: a `Vec` clone never shares storage, which is what the Go
-        // capacity-limited slice ensures.
-        let declarations = symbol.declarations();
-        let parent = symbol.parent();
-        let value_declaration = symbol.value_declaration();
-        let members = symbol.members();
-        let exports = symbol.exports();
-        result.set_declarations(declarations);
-        result.set_parent(parent);
-        result.set_value_declaration(value_declaration);
-        let cloned_members = maps_clone_symbol_table(&self.heap, members);
-        result.set_members(cloned_members);
-        let cloned_exports = maps_clone_symbol_table(&self.heap, exports);
-        result.set_exports(cloned_exports);
+        // PORT: `concat_lists` (`merge_symbol`) makes a new list, which is
+        // what the Go capacity-limited slice ensures.
+        result.set_declarations(symbol.declarations());
+        result.set_parent(symbol.parent());
+        result.set_value_declaration(symbol.value_declaration());
+        result.set_members(symbol.members().copy(&self.heap));
+        result.set_exports(symbol.exports().copy(&self.heap));
         self.record_merged_symbol(result, symbol);
         result
     }
@@ -732,14 +701,14 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14682 getLateBoundSymbol
-    // PERF: chkport1 item 7. Most calls take the early exit. It reads the
-    // symbol once and compares the name by id (`COMPUTED_NAME`), and it is
-    // inlined: the rest is out of line (`get_late_bound_symbol_slow`), so
-    // the exit saves and restores no registers.
+    // PERF: chkport1 item 7. Most calls take the early exit. It compares the
+    // name by id (`COMPUTED_NAME`), and it is inlined: the rest is out of
+    // line (`get_late_bound_symbol_slow`), so the exit saves and restores no
+    // registers.
     #[inline]
     pub fn get_late_bound_symbol(&mut self, symbol: SymbolId) -> SymbolId {
-        let s = symbol;
-        if !s.flags().intersects(SymbolFlags::CLASS_MEMBER) || s.name() != *COMPUTED_NAME {
+        if !symbol.flags().intersects(SymbolFlags::CLASS_MEMBER) || symbol.name() != *COMPUTED_NAME
+        {
             return symbol;
         }
         self.get_late_bound_symbol_slow(symbol)
@@ -966,14 +935,11 @@ impl Checker {
             if immediate_target.is_nil() {
                 let symbol =
                     self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, node.name().text());
-                let declarations = alias.declarations();
-                symbol.set_declarations(declarations);
+                symbol.set_declarations(alias.declarations());
                 // Go reads the links (and gives the id) before the right side.
                 self.value_symbol_links.get_by_id(symbol);
                 let resolved_type = self.get_global_abstract_module_source_type();
-                self.value_symbol_links
-                    .get_by_id(symbol)
-                    .resolved_type = resolved_type;
+                self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
                 self.alias_symbol_links.get(alias).immediate_target = symbol;
             }
             return self.alias_symbol_links.get(alias).immediate_target;
@@ -1093,8 +1059,7 @@ impl Checker {
     pub fn report_non_default_export(&mut self, module_symbol: SymbolId, node: Node) {
         let exports = module_symbol.exports();
         let node_symbol = node.symbol();
-        let node_symbol_name = node_symbol.name();
-        if exports.is_some() && exports.get(&node_symbol_name).is_some() {
+        if exports.is_some() && exports.get(node_symbol.name()).is_some() {
             let module_string = self.symbol_to_string(module_symbol);
             let node_symbol_string = self.symbol_to_string(node_symbol);
             self.error(
@@ -1116,28 +1081,26 @@ impl Checker {
                 export_star = exports.get(INTERNAL_SYMBOL_NAME_EXPORT_STAR);
             }
             if export_star.is_some() {
-                let declarations = export_star.declarations();
                 let mut default_export = Node::NIL;
-                for &decl in declarations.iter() {
-                    let found = if !(is_export_declaration(decl)
-                        && decl.module_specifier().is_some())
-                    {
-                        false
-                    } else {
-                        let import_attributes_type =
-                            self.get_type_from_import_attributes(get_import_attributes(decl));
-                        let resolved_external_module_name = self.resolve_external_module_name(
-                            decl,
-                            decl.module_specifier(),
-                            false, /*ignoreErrors*/
-                            import_attributes_type,
-                        );
-                        resolved_external_module_name.is_some() && {
-                            let resolved_exports = resolved_external_module_name.exports();
-                            resolved_exports.get(INTERNAL_SYMBOL_NAME_DEFAULT)
-                                .is_some()
-                        }
-                    };
+                for decl in export_star.declarations() {
+                    let found =
+                        if !(is_export_declaration(decl) && decl.module_specifier().is_some()) {
+                            false
+                        } else {
+                            let import_attributes_type =
+                                self.get_type_from_import_attributes(get_import_attributes(decl));
+                            let resolved_external_module_name = self.resolve_external_module_name(
+                                decl,
+                                decl.module_specifier(),
+                                false, /*ignoreErrors*/
+                                import_attributes_type,
+                            );
+                            resolved_external_module_name.is_some()
+                                && resolved_external_module_name
+                                    .exports()
+                                    .get(INTERNAL_SYMBOL_NAME_DEFAULT)
+                                    .is_some()
+                        };
                     if found {
                         default_export = decl;
                         break;
@@ -1164,7 +1127,7 @@ impl Checker {
         dont_resolve_alias: bool,
     ) -> SymbolId {
         let exports = module_symbol.exports();
-        let export_value = exports.get(&*EXPORT_EQUALS_NAME);
+        let export_value = exports.get(*EXPORT_EQUALS_NAME);
         let export_symbol = if export_value.is_some() {
             let t = self.get_type_of_symbol(export_value);
             self.get_property_of_type_ex(
@@ -1297,36 +1260,32 @@ impl Checker {
                 }
                 // PORT: Go `moduleSymbol.Exports[...]` with a nil `moduleSymbol`
                 // is guarded by `moduleSymbol != nil`.
-                let has_export_equals = module_symbol.is_some() && {
-                    let exports = module_symbol.exports();
-                    exports.get(&*EXPORT_EQUALS_NAME).is_some()
-                };
+                let has_export_equals = module_symbol.is_some()
+                    && module_symbol.exports().get(*EXPORT_EQUALS_NAME).is_some();
                 let mut symbol_from_variable;
                 // First check if module was specified with "export=". If so, get the member from the resolved type
                 if has_export_equals {
                     let t = self.get_type_of_symbol(target_symbol);
                     symbol_from_variable = self.get_property_of_type_ex(
-                        t, &name_key, true,  /*skipObjectFunctionPropertyAugment*/
+                        t, name_key, true,  /*skipObjectFunctionPropertyAugment*/
                         false, /*includeTypeOnlyMembers*/
                     );
                 } else {
-                    symbol_from_variable = self.get_property_of_variable(target_symbol, &name_key);
+                    symbol_from_variable = self.get_property_of_variable(target_symbol, name_key);
                 }
                 // if symbolFromVariable is export - get its final target
                 symbol_from_variable =
                     self.resolve_symbol_ex(symbol_from_variable, dont_resolve_alias);
                 let mut export_container = target_symbol;
-                let has_export_equals = module_symbol.is_some() && {
-                    let exports = module_symbol.exports();
-                    exports.get(&*EXPORT_EQUALS_NAME).is_some()
-                };
+                let has_export_equals = module_symbol.is_some()
+                    && module_symbol.exports().get(*EXPORT_EQUALS_NAME).is_some();
                 if has_export_equals {
                     // For `export =` modules, supplemental type/namespace exports live on the original module symbol.
                     export_container = module_symbol;
                 }
                 let mut symbol_from_module = self.get_export_of_module(
                     export_container,
-                    &name_key,
+                    name_key,
                     specifier,
                     dont_resolve_alias,
                 );
@@ -1442,12 +1401,12 @@ impl Checker {
         {
             return value_symbol;
         }
-        let flags = value_symbol.flags() | type_symbol.flags();
-        let name = value_symbol.name();
-        let result = self.new_symbol(flags, &name);
+        let result = self.new_symbol(
+            value_symbol.flags() | type_symbol.flags(),
+            value_symbol.name(),
+        );
         go_assert!(
-            !value_symbol.declarations().is_empty()
-                || !type_symbol.declarations().is_empty()
+            !value_symbol.declarations().is_empty() || !type_symbol.declarations().is_empty()
         );
         // Go: slices.Compact(slices.Concat(...)) removes consecutive duplicates.
         let mut declarations: Vec<Node> = value_symbol.declarations().to_vec();
@@ -1457,16 +1416,11 @@ impl Checker {
         if parent.is_nil() {
             parent = type_symbol.parent();
         }
-        let value_declaration = value_symbol.value_declaration();
-        let type_members = type_symbol.members();
-        let value_exports = value_symbol.exports();
-        result.set_declarations(declarations.into());
+        result.set_declarations(self.list(&declarations));
         result.set_parent(parent);
-        result.set_value_declaration(value_declaration);
-        let members = maps_clone_symbol_table(&self.heap, type_members);
-        result.set_members(members);
-        let exports = maps_clone_symbol_table(&self.heap, value_exports);
-        result.set_exports(exports);
+        result.set_value_declaration(value_symbol.value_declaration());
+        result.set_members(type_symbol.members().copy(&self.heap));
+        result.set_exports(value_symbol.exports().copy(&self.heap));
         result
     }
 
@@ -1689,8 +1643,9 @@ impl Checker {
             }
             self.add_diagnostic(diagnostic);
         } else {
-            let exports = module_symbol.exports();
-            if exports.get(INTERNAL_SYMBOL_NAME_DEFAULT)
+            if module_symbol
+                .exports()
+                .get(INTERNAL_SYMBOL_NAME_DEFAULT)
                 .is_some()
             {
                 self.error(

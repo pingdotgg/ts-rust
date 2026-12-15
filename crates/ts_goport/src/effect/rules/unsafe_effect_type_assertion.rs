@@ -111,7 +111,7 @@ pub fn analyze_unsafe_effect_type_assertion(
         let mut channels = Vec::with_capacity(2);
         if original_e.is_some()
             && asserted_e.is_some()
-            && !is_any_type(c, original_e)
+            && !is_any_type(original_e)
             && !c.is_type_assignable_to(original_e, asserted_e)
         {
             channels.push(UnsafeEffectTypeAssertionChannel {
@@ -122,7 +122,7 @@ pub fn analyze_unsafe_effect_type_assertion(
         }
         if original_r.is_some()
             && asserted_r.is_some()
-            && !is_any_type(c, original_r)
+            && !is_any_type(original_r)
             && !c.is_type_assignable_to(original_r, asserted_r)
         {
             channels.push(UnsafeEffectTypeAssertionChannel {
@@ -155,8 +155,7 @@ pub fn analyze_unsafe_effect_type_assertion(
 }
 
 // Go: rules/unsafe_effect_type_assertion.go isAnyType
-// PORT: takes the checker to read the type flags.
-fn is_any_type(c: &Checker, t: TypeId) -> bool {
+fn is_any_type(t: TypeId) -> bool {
     t.is_some() && t.flags().intersects(TypeFlags::ANY)
 }
 

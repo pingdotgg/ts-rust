@@ -64,10 +64,8 @@ impl Checker {
             return t;
         }
         let members = SymbolTable::new(&self.heap);
-        let props = self.get_properties_of_object_type(t).to_vec();
-        for prop in props {
-            let prop_name = prop.name();
-            members.set(&self.heap, prop_name, prop);
+        for prop in self.get_properties_of_object_type(t) {
+            members.set(&self.heap, prop.name(), prop);
         }
         for e in missing_elements {
             let name = self.get_property_name_from_binding_element(e);
@@ -78,19 +76,12 @@ impl Checker {
                 e, false, /*includePatternInType*/
                 true,  /*reportErrors*/
             );
-            self.value_symbol_links
-                .get_by_id(symbol)
-                .resolved_type = resolved_type;
-            let symbol_name = symbol.name();
-            members.set(&self.heap, symbol_name, symbol);
+            self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
+            members.set(&self.heap, symbol.name(), symbol);
         }
-        let t_symbol = t.symbol();
-        let index_infos = self.get_index_infos_of_type(t).to_vec();
-        let result = self.new_anonymous_type(t_symbol, members, &[], &[], &index_infos);
-        // memberflags1: not the weak bits of `t`; `result` has other
-        // members (the missing elements) and no signatures.
-        let object_flags = t.object_flags().without(ObjectFlags::WEAK_BITS);
-        result.set_object_flags(object_flags);
+        let index_infos = self.get_index_infos_of_type(t);
+        let result = self.new_anonymous_type(t.symbol(), members, &[], &[], &index_infos);
+        result.set_object_flags(t.object_flags());
         result
     }
 
@@ -115,7 +106,7 @@ impl Checker {
         }
         let mut element_types: Vec<TypeId> = self.get_element_types(t).to_vec();
         let mut element_infos: Vec<TupleElementInfo> =
-            t.target_tuple_type().element_infos();
+            t.target_tuple_type().element_infos().to_vec();
         let mut i = self.get_type_reference_arity(t) as usize;
         while i < pattern_elements.len() {
             let e = pattern_elements.get(i);
@@ -130,7 +121,11 @@ impl Checker {
                     );
                 }
                 element_types.push(element_type);
-                element_infos.push(TupleElementInfo::new(&self.heap, ElementFlags::OPTIONAL, Node::NIL));
+                element_infos.push(TupleElementInfo::new(
+                    &self.heap,
+                    ElementFlags::OPTIONAL,
+                    Node::NIL,
+                ));
                 if !is_omitted_expression(e) && !self.has_default_value(e) {
                     let any_type = self.any_type;
                     self.report_implicit_any(e, any_type, WideningKind::NORMAL);
@@ -187,13 +182,9 @@ impl Checker {
             let t = self.get_type_of_func_class_enum_module_worker(symbol);
             // PORT: Go assigns through the links pointer taken before the
             // worker call; re-fetch the record here.
-            self.value_symbol_links
-                .get_by_id(symbol)
-                .resolved_type = t;
+            self.value_symbol_links.get_by_id(symbol).resolved_type = t;
         }
-        self.value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type
+        self.value_symbol_links.get_by_id(symbol).resolved_type
     }
 
     // Go: checker/checker.go:17321 getTypeOfFuncClassEnumModuleWorker
@@ -237,8 +228,7 @@ impl Checker {
         if flags.intersects(TypeFlags::TYPE_VARIABLE) {
             return base_constructor_type;
         } else if flags.intersects(TypeFlags::INTERSECTION) {
-            let types = base_constructor_type.types();
-            for t in types {
+            for t in base_constructor_type.types() {
                 if t.flags().intersects(TypeFlags::TYPE_VARIABLE) {
                     return t;
                 }
@@ -258,19 +248,14 @@ impl Checker {
      */
     // Go: checker/checker.go:17366 getBaseConstructorTypeOfClass
     pub fn get_base_constructor_type_of_class(&mut self, t: TypeId) -> TypeId {
-        let resolved = t
-            .as_interface_type()
-            .resolved_base_constructor_type();
-        if resolved.is_some() {
-            return resolved;
+        let data = t.as_interface_type();
+        if data.resolved_base_constructor_type().is_some() {
+            return data.resolved_base_constructor_type();
         }
         let base_type_node = self.get_base_type_node_of_class(t);
         if base_type_node.is_nil() {
-            let undefined_type = self.undefined_type;
-            t
-                .as_interface_type()
-                .set_resolved_base_constructor_type(undefined_type);
-            return undefined_type;
+            data.set_resolved_base_constructor_type(self.undefined_type);
+            return self.undefined_type;
         }
         if !self.push_type_resolution(
             t.into(),
@@ -288,31 +273,18 @@ impl Checker {
             self.resolve_structured_type_members(base_constructor_type);
         }
         if !self.pop_type_resolution() {
-            let t_symbol = t.symbol();
-            let value_declaration = t_symbol.value_declaration();
-            let symbol_string = self.symbol_to_string(t_symbol);
+            let symbol_string = self.symbol_to_string(t.symbol());
             self.error(
-                value_declaration,
+                t.symbol().value_declaration(),
                 diag::X_0_is_referenced_directly_or_indirectly_in_its_own_base_expression,
                 args![symbol_string],
             );
-            if t
-                .as_interface_type()
-                .resolved_base_constructor_type()
-                .is_nil()
-            {
-                let error_type = self.error_type;
-                t
-                    .as_interface_type()
-                    .set_resolved_base_constructor_type(error_type);
+            if data.resolved_base_constructor_type().is_nil() {
+                data.set_resolved_base_constructor_type(self.error_type);
             }
-            return t
-                .as_interface_type()
-                .resolved_base_constructor_type();
+            return data.resolved_base_constructor_type();
         }
-        if !base_constructor_type
-            .flags()
-            .intersects(TypeFlags::ANY)
+        if !base_constructor_type.flags().intersects(TypeFlags::ANY)
             && base_constructor_type != self.null_widening_type
             && !self.is_constructor_type(base_constructor_type)
         {
@@ -336,9 +308,8 @@ impl Checker {
                 let constraint = self.get_constraint_from_type_parameter(base_constructor_type);
                 let mut ctor_return = self.unknown_type;
                 if constraint.is_some() {
-                    let ctor_sigs = self
-                        .get_signatures_of_type(constraint, SignatureKind::CONSTRUCT)
-                        .to_vec();
+                    let ctor_sigs =
+                        self.get_signatures_of_type(constraint, SignatureKind::CONSTRUCT);
                     if !ctor_sigs.is_empty() {
                         ctor_return = self.get_return_type_of_signature(ctor_sigs[0]);
                     }
@@ -356,32 +327,15 @@ impl Checker {
                 }
             }
             self.add_diagnostic(err);
-            if t
-                .as_interface_type()
-                .resolved_base_constructor_type()
-                .is_nil()
-            {
-                let error_type = self.error_type;
-                t
-                    .as_interface_type()
-                    .set_resolved_base_constructor_type(error_type);
+            if data.resolved_base_constructor_type().is_nil() {
+                data.set_resolved_base_constructor_type(self.error_type);
             }
-            return t
-                .as_interface_type()
-                .resolved_base_constructor_type();
+            return data.resolved_base_constructor_type();
         }
-        if t
-            .as_interface_type()
-            .resolved_base_constructor_type()
-            .is_nil()
-        {
-            t
-                .as_interface_type()
-                .set_resolved_base_constructor_type(base_constructor_type);
+        if data.resolved_base_constructor_type().is_nil() {
+            data.set_resolved_base_constructor_type(base_constructor_type);
         }
-        t
-            .as_interface_type()
-            .resolved_base_constructor_type()
+        data.resolved_base_constructor_type()
     }
 
     // Go: checker/checker.go:17418 isFunctionType
@@ -411,9 +365,7 @@ impl Checker {
     // rest parameter of type any[].
     // Go: checker/checker.go:17435 isMixinConstructorType
     pub fn is_mixin_constructor_type(&mut self, t: TypeId) -> bool {
-        let signatures = self
-            .get_signatures_of_type(t, SignatureKind::CONSTRUCT)
-            .to_vec();
+        let signatures = self.get_signatures_of_type(t, SignatureKind::CONSTRUCT);
         if signatures.len() == 1 {
             let s = signatures[0];
             if s.type_parameters().is_empty()
@@ -430,12 +382,8 @@ impl Checker {
     }
 
     // Go: checker/checker.go:17447 signatureHasRestParameter
-    // PORT: Go package function on `*Signature`; it reads signature data, so
-    // it is a `Checker` method taking the handle.
     pub fn signature_has_rest_parameter(&self, sig: SignatureId) -> bool {
-        sig
-            .flags()
-            .intersects(SignatureFlags::HAS_REST_PARAMETER)
+        sig.has_rest_parameter()
     }
 
     // Go: checker/checker.go:17451 getTypeOfParameter
@@ -466,9 +414,8 @@ impl Checker {
         {
             Some(Tristate::Unknown) => {
                 let optional = test(declaration);
-                self.value_symbol_links
-                    .get_by_id(symbol)
-                    .optional_parameter = bool_to_tristate(optional);
+                self.value_symbol_links.get_by_id(symbol).optional_parameter =
+                    bool_to_tristate(optional);
                 optional
             }
             Some(memo) => {
@@ -567,10 +514,8 @@ impl Checker {
         omit_type_references: bool,
     ) -> TypeId {
         let mut inferences: Vec<TypeId> = Vec::new();
-        let t_symbol = t.symbol();
-        if t_symbol.is_some() && !t_symbol.declarations().is_empty() {
-            let declarations = t_symbol.declarations();
-            for &declaration in declarations.iter() {
+        if t.symbol().is_some() {
+            for declaration in t.symbol().declarations() {
                 if is_infer_type_node(declaration.parent()) {
                     // When an 'infer T' declaration is immediately contained in a type reference node
                     // (such as 'Foo<infer T>'), T's constraint is inferred from the constraint of the
@@ -598,22 +543,16 @@ impl Checker {
                                         //   type Foo<T extends string, U extends T> = [T, U];
                                         //   type Bar<T> = T extends Foo<infer X, infer X> ? Foo<X, X> : T;
                                         // the instantiated constraint for U is X, so we discard that inference.
-                                        let shared_type_parameters: Rc<Vec<TypeId>> =
-                                            Rc::new(type_parameters.clone());
                                         let targets: Vec<DeferredTypeFn> = (0..type_parameters
                                             .len())
-                                            .map(|index| {
-                                                let type_parameters =
-                                                    Rc::clone(&shared_type_parameters);
-                                                let f: DeferredTypeFn =
-                                                    Rc::new(move |c: &mut Checker| {
-                                                        c.get_effective_type_argument_at_index(
-                                                            parent,
-                                                            &type_parameters,
-                                                            index as i32,
-                                                        )
-                                                    });
-                                                f
+                                            .map(|index| -> DeferredTypeFn {
+                                                Rc::new(move |c: &mut Checker| {
+                                                    c.get_effective_type_argument_at_index(
+                                                        parent,
+                                                        &type_parameters,
+                                                        index as i32,
+                                                    )
+                                                })
                                             })
                                             .collect();
                                         let mapper = self
@@ -673,7 +612,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:17596 getTypeParametersForTypeReferenceOrImport
-    pub fn get_type_parameters_for_type_reference_or_import(&mut self, node: Node) -> Vec<TypeId> {
+    pub fn get_type_parameters_for_type_reference_or_import(&mut self, node: Node) -> Span<TypeId> {
         let t = self.get_type_from_type_node(node);
         if !self.is_error_type(t) {
             let symbol = self.get_resolved_symbol_or_nil(node);
@@ -681,7 +620,7 @@ impl Checker {
                 return self.get_type_parameters_for_type_and_symbol(t, symbol);
             }
         }
-        Vec::new()
+        List::NIL.all()
     }
 
     // Go: checker/checker.go:17607 getTypeParametersForTypeAndSymbol
@@ -689,23 +628,19 @@ impl Checker {
         &mut self,
         t: TypeId,
         symbol: SymbolId,
-    ) -> Vec<TypeId> {
+    ) -> Span<TypeId> {
         if !self.is_error_type(t) {
             if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-                let type_parameters = self.type_alias_links.get(symbol).type_parameters.clone();
+                let type_parameters = self.type_alias_links.get(symbol).type_parameters;
                 if !type_parameters.is_empty() {
-                    return type_parameters;
+                    return type_parameters.all();
                 }
             }
             if t.object_flags().intersects(ObjectFlags::REFERENCE) {
-                let target = t.target();
-                return target
-                    .as_interface_type()
-                    .local_type_parameters()
-                    .to_vec();
+                return t.target_interface_type().local_type_parameters();
             }
         }
-        Vec::new()
+        List::NIL.all()
     }
 
     // Go: checker/checker.go:17621 getEffectiveTypeArgumentAtIndex
@@ -732,21 +667,18 @@ impl Checker {
 
     // Go: checker/checker.go:17636 getConstraintFromIndexedAccess
     pub fn get_constraint_from_indexed_access(&mut self, t: TypeId) -> TypeId {
-        let (object_type, index_type, access_flags) = {
-            let d = t.as_indexed_access_type();
-            (d.object_type(), d.index_type(), d.access_flags())
-        };
+        let d = t.as_indexed_access_type();
         if self.is_mapped_type_generic_indexed_access(t) {
             // For indexed access types of the form { [P in K]: E }[X], where K is non-generic and X is generic,
             // we substitute an instantiation of E where P is replaced with X.
-            return self.substitute_indexed_mapped_type(object_type, index_type);
+            return self.substitute_indexed_mapped_type(d.object_type(), d.index_type());
         }
-        let index_constraint = self.get_simplified_type_or_constraint(index_type);
-        if index_constraint.is_some() && index_constraint != index_type {
+        let index_constraint = self.get_simplified_type_or_constraint(d.index_type());
+        if index_constraint.is_some() && index_constraint != d.index_type() {
             let indexed_access = self.get_indexed_access_type_or_undefined(
-                object_type,
+                d.object_type(),
                 index_constraint,
-                access_flags,
+                d.access_flags(),
                 Node::NIL,
                 TypeAliasId::NIL,
             );
@@ -754,12 +686,12 @@ impl Checker {
                 return indexed_access;
             }
         }
-        let object_constraint = self.get_simplified_type_or_constraint(object_type);
-        if object_constraint.is_some() && object_constraint != object_type {
+        let object_constraint = self.get_simplified_type_or_constraint(d.object_type());
+        if object_constraint.is_some() && object_constraint != d.object_type() {
             return self.get_indexed_access_type_or_undefined(
                 object_constraint,
-                index_type,
-                access_flags,
+                d.index_type(),
+                d.access_flags(),
                 Node::NIL,
                 TypeAliasId::NIL,
             );
@@ -786,11 +718,8 @@ impl Checker {
 
     // Go: checker/checker.go:17672 getDefaultConstraintOfConditionalType
     pub fn get_default_constraint_of_conditional_type(&mut self, t: TypeId) -> TypeId {
-        if t
-            .as_conditional_type()
-            .resolved_default_constraint()
-            .is_nil()
-        {
+        let d = t.as_conditional_type();
+        if d.resolved_default_constraint().is_nil() {
             // An `any` branch of a conditional type would normally be viral - specifically, without special handling here,
             // a conditional type with a single branch of type `any` would be assignable to anything, since it's constraint would simplify to
             // just `any`. This result is _usually_ unwanted - so instead here we elide an `any` branch from the constraint type,
@@ -805,23 +734,18 @@ impl Checker {
                 self.get_union_type(&[true_constraint, false_constraint])
             };
             // constvar1: the computation can write the field first.
-            let old = t.as_conditional_type().resolved_default_constraint();
+            let old = d.resolved_default_constraint();
             self.const_type_variable_memo
                 .overwrite(old.is_some() && old != resolved);
-            t
-                .as_conditional_type()
-                .set_resolved_default_constraint(resolved);
+            d.set_resolved_default_constraint(resolved);
         }
-        t.as_conditional_type().resolved_default_constraint()
+        d.resolved_default_constraint()
     }
 
     // Go: checker/checker.go:17693 getConstraintOfDistributiveConditionalType
     pub fn get_constraint_of_distributive_conditional_type(&mut self, t: TypeId) -> TypeId {
-        if t
-            .as_conditional_type()
-            .resolved_constraint_of_distributive()
-            .is_nil()
-        {
+        let d = t.as_conditional_type();
+        if d.resolved_constraint_of_distributive().is_nil() {
             // Check if we have a conditional type of the form 'T extends U ? X : Y', where T is a constrained
             // type parameter. If so, create an instantiation of the conditional type where T is replaced
             // with its constraint. We do this because if the constraint is a union type it will be distributed
@@ -833,65 +757,47 @@ impl Checker {
             // Please note: the distributive constraint is a kludge for emulating what a negated type could to do filter
             // a union - once negated types exist and are applied to the conditional false branch, this "constraint"
             // likely doesn't need to exist.
-            let (is_distributive, root_check_type, check_type, d_mapper) = {
-                let d = t.as_conditional_type();
-                let root = d.root();
-                (
-                    root.is_distributive(),
-                    root.check_type(),
-                    d.check_type(),
-                    d.mapper(),
-                )
-            };
-            let t_id = t;
             let cached = self
                 .cached_types
                 .get(&CachedTypeKey {
                     kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
-                    type_id: t_id,
+                    type_id: t,
                 })
                 .copied()
                 .unwrap_or_default();
-            if is_distributive && cached != t {
-                let mut constraint = self.get_simplified_type(check_type, false /*writing*/);
-                if constraint == check_type {
+            if d.root().is_distributive() && cached != t {
+                let mut constraint =
+                    self.get_simplified_type(d.check_type(), false /*writing*/);
+                if constraint == d.check_type() {
                     constraint = self.get_constraint_of_type(constraint);
                 }
-                if constraint.is_some() && constraint != check_type {
-                    let mapper = self.prepend_type_mapping(root_check_type, constraint, d_mapper);
+                if constraint.is_some() && constraint != d.check_type() {
+                    let mapper =
+                        self.prepend_type_mapping(d.root().check_type(), constraint, d.mapper());
                     let instantiated = self.get_conditional_type_instantiation(
-                        t, mapper, true, /*forConstraint*/
+                        t,
+                        mapper,
+                        true, /*forConstraint*/
                         TypeAliasId::NIL,
                     );
                     if !instantiated.flags().intersects(TypeFlags::NEVER) {
                         // constvar1: the instantiation can write the field first.
-                        let old = t
-                            .as_conditional_type()
-                            .resolved_constraint_of_distributive();
+                        let old = d.resolved_constraint_of_distributive();
                         self.const_type_variable_memo
                             .overwrite(old.is_some() && old != instantiated);
-                        t
-                            .as_conditional_type()
-                            .set_resolved_constraint_of_distributive(instantiated);
+                        d.set_resolved_constraint_of_distributive(instantiated);
                         return instantiated;
                     }
                 }
             }
             let no_constraint_type = self.no_constraint_type;
-            let old = t
-                .as_conditional_type()
-                .resolved_constraint_of_distributive();
+            let old = d.resolved_constraint_of_distributive();
             self.const_type_variable_memo
                 .overwrite(old.is_some() && old != no_constraint_type);
-            t
-                .as_conditional_type()
-                .set_resolved_constraint_of_distributive(no_constraint_type);
+            d.set_resolved_constraint_of_distributive(no_constraint_type);
         }
-        let resolved = t
-            .as_conditional_type()
-            .resolved_constraint_of_distributive();
-        if resolved != self.no_constraint_type {
-            return resolved;
+        if d.resolved_constraint_of_distributive() != self.no_constraint_type {
+            return d.resolved_constraint_of_distributive();
         }
         TypeId::NIL
     }
@@ -953,8 +859,7 @@ impl Checker {
      */
     // Go: checker/checker.go:17765 isThislessInterface
     pub fn is_thisless_interface(&mut self, symbol: SymbolId) -> bool {
-        let declarations = symbol.declarations();
-        for &declaration in declarations.iter() {
+        for declaration in symbol.declarations() {
             if is_interface_declaration(declaration) {
                 if declaration.flags().intersects(NodeFlags::CONTAINS_THIS) {
                     return false;
@@ -971,9 +876,7 @@ impl Checker {
                             Node::NIL,
                         );
                         if base_symbol.is_nil()
-                            || !base_symbol
-                                .flags()
-                                .intersects(SymbolFlags::INTERFACE)
+                            || !base_symbol.flags().intersects(SymbolFlags::INTERFACE)
                         {
                             return false;
                         }
@@ -1395,13 +1298,12 @@ impl KeyBuilder {
     }
 
     // Go: checker/checker.go:17857 keyBuilder.writeSymbol
-    // PORT: `ast.GetSymbolId` takes the symbol arena per the contract.
     pub fn write_symbol(&mut self, s: SymbolId) {
         self.write_uint64(get_symbol_id(s));
     }
 
     // Go: checker/checker.go:17861 keyBuilder.writeType
-    // PORT: Go writes `t.id`; the handle value is the type id.
+    // PORT: Go writes `t.id`. The handle is as unique and needs no read of `t`.
     #[inline]
     pub fn write_type(&mut self, t: TypeId) {
         self.write_uint32(t.bits());
@@ -1436,7 +1338,7 @@ impl KeyBuilder {
 
     // Go: checker/checker.go:17873 keyBuilder.writeAlias
     pub fn write_alias(&mut self, alias: TypeAliasId) {
-        if let alias = alias {
+        if alias.is_some() {
             self.write_byte(1);
             self.write_symbol(alias.symbol());
             self.write_types(&alias.type_arguments());
@@ -1488,12 +1390,8 @@ impl KeyBuilder {
         type_parameters: &mut Vec<TypeId>,
         constrained: &mut bool,
     ) {
-        let ref_target = ref_.target();
-        self.write_type(ref_target);
-        // PORT: read in place by index; the resolved list does not change.
-        let count = ref_.as_type_reference().resolved_type_arguments().len();
-        for i in 0..count {
-            let t = ref_.as_type_reference().resolved_type_arguments()[i];
+        self.write_type(ref_.target());
+        for t in ref_.as_type_reference().resolved_type_arguments() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 if ignore_constraints || c.get_constraint_of_type_parameter(t).is_nil() {
                     let index = match type_parameters.iter().position(|&p| p == t) {
@@ -1600,7 +1498,9 @@ impl ShortKey {
     #[inline(always)]
     fn write_types(&mut self, types: &[TypeId]) {
         // `a` then `b`, 4 little-endian bytes each.
-        let pair = |a: TypeId, b: TypeId| (u64::from(a.bits()) | (u64::from(b.bits()) << 32)).to_le_bytes();
+        let pair = |a: TypeId, b: TypeId| {
+            (u64::from(a.bits()) | (u64::from(b.bits()) << 32)).to_le_bytes()
+        };
         self.put((types.len() as i32 as i64 as u64).to_le_bytes());
         match *types {
             [] => {}
@@ -1657,12 +1557,6 @@ pub fn instantiation_key(target: u32, key: CacheHashKey) -> CacheHashKey {
     }
 }
 
-// PORT: the Go `get*Key` functions below are package functions. The ones
-// that only use type ids (and alias symbols) are free functions; functions
-// that write aliases take the symbol arena because `ast.GetSymbolId` does.
-// Each also has a `Checker` method with the same name and Go parameters
-// (supplying `&self.symbols`), so callers can use either form.
-
 // Go: checker/checker.go:17928 getTypeListKey
 // PERF: a list of 1 or 2 types is a 12 or 16 byte key (the count as 8 bytes,
 // then 4 bytes for each type). It is built in a stack array and hashed with
@@ -1696,8 +1590,32 @@ fn type_list_key_with_builder(types: &[TypeId]) -> CacheHashKey {
 }
 
 // Go: checker/checker.go:17934 getAliasKey
-pub fn get_alias_key( alias: TypeAliasId) -> CacheHashKey {
+pub fn get_alias_key(alias: TypeAliasId) -> CacheHashKey {
     let mut b = KeyBuilder::default();
+    b.write_alias(alias);
+    b.hash()
+}
+
+// Go: checker/checker.go:17940 getUnionKey
+pub fn get_union_key(types: &[TypeId], origin: TypeId, alias: TypeAliasId) -> CacheHashKey {
+    let mut b = KeyBuilder::default();
+    if origin.is_nil() {
+        b.write_types(types);
+    } else if origin.flags().intersects(TypeFlags::UNION) {
+        b.write_byte(b'|');
+        b.write_types(&origin.types());
+    } else if origin.flags().intersects(TypeFlags::INTERSECTION) {
+        b.write_byte(b'&');
+        b.write_types(&origin.types());
+    } else if origin.flags().intersects(TypeFlags::INDEX) {
+        // origin type id alone is insufficient, as `keyof x` may resolve to multiple WIP values while `x` is still resolving
+        b.write_byte(b'#');
+        b.write_type(origin);
+        b.write_byte(b'|');
+        b.write_types(types);
+    } else {
+        panic!("Unhandled case in getUnionKey");
+    }
     b.write_alias(alias);
     b.hash()
 }
@@ -1710,7 +1628,10 @@ pub fn get_intersection_key(
     flags: IntersectionFlags,
     alias: TypeAliasId,
 ) -> CacheHashKey {
-    let alias_parts = alias.map(|a| (a.symbol, a.type_arguments.as_slice()));
+    let alias_type_arguments = alias.type_arguments();
+    let alias_parts = alias
+        .is_some()
+        .then(|| (alias.symbol(), &alias_type_arguments[..]));
     let reduce = !flags.intersects(IntersectionFlags::NO_CONSTRAINT_REDUCTION);
     let tail_len = if reduce {
         alias_key_len(alias_parts)
@@ -1728,10 +1649,7 @@ pub fn get_intersection_key(
         b.put([b'*']);
     }
     let key = b.hash();
-    debug_assert_eq!(
-        key,
-        intersection_key_with_builder(types, flags, alias)
-    );
+    debug_assert_eq!(key, intersection_key_with_builder(types, flags, alias));
     key
 }
 
@@ -1788,9 +1706,12 @@ pub fn get_type_instantiation_key(
     alias: TypeAliasId,
     single_signature: bool,
 ) -> CacheHashKey {
+    let alias_type_arguments = alias.type_arguments();
     type_instantiation_key_parts(
         type_arguments,
-        alias.map(|a| (a.symbol, a.type_arguments.as_slice())),
+        alias
+            .is_some()
+            .then(|| (alias.symbol(), &alias_type_arguments[..])),
         single_signature,
     )
 }
@@ -1862,16 +1783,16 @@ pub fn get_indexed_access_key(
 }
 
 // Go: checker/checker.go:18021 getTemplateTypeKey
-pub fn get_template_type_key(texts: &[String], types: &[TypeId]) -> CacheHashKey {
+pub fn get_template_type_key(texts: &[impl AsRef<str>], types: &[TypeId]) -> CacheHashKey {
     let mut b = KeyBuilder::default();
     b.write_types(types);
     b.write_byte(b'|');
     for s in texts {
-        b.write_int(s.len() as i32);
+        b.write_int(s.as_ref().len() as i32);
     }
     b.write_byte(b'|');
     for s in texts {
-        b.write_string(s);
+        b.write_string(s.as_ref());
     }
     b.hash()
 }
@@ -1882,11 +1803,7 @@ pub fn get_conditional_type_key(
     alias: TypeAliasId,
     for_constraint: bool,
 ) -> CacheHashKey {
-    type_instantiation_key_parts(
-        type_arguments,
-        alias.map(|a| (a.symbol, a.type_arguments.as_slice())),
-        for_constraint,
-    )
+    get_type_instantiation_key(type_arguments, alias, for_constraint)
 }
 
 // Go: checker/checker.go:18063 getNodeListKey
@@ -1900,112 +1817,6 @@ pub fn get_node_list_key(nodes: &[Node]) -> CacheHashKey {
 }
 
 impl Checker {
-    // Go: checker/checker.go:17928 getTypeListKey
-    pub fn get_type_list_key(&self, types: &[TypeId]) -> CacheHashKey {
-        get_type_list_key(types)
-    }
-
-    // Go: checker/checker.go:17934 getAliasKey
-    pub fn get_alias_key(&self, alias: TypeAliasId) -> CacheHashKey {
-        get_alias_key(alias)
-    }
-
-    // Go: checker/checker.go:17940 getUnionKey
-    pub fn get_union_key(
-        &self,
-        types: &[TypeId],
-        origin: TypeId,
-        alias: TypeAliasId,
-    ) -> CacheHashKey {
-        let mut b = KeyBuilder::default();
-        if origin.is_nil() {
-            b.write_types(types);
-        } else {
-            let origin_flags = origin.flags();
-            if origin_flags.intersects(TypeFlags::UNION) {
-                b.write_byte(b'|');
-                b.write_types(&origin.types());
-            } else if origin_flags.intersects(TypeFlags::INTERSECTION) {
-                b.write_byte(b'&');
-                b.write_types(&origin.types());
-            } else if origin_flags.intersects(TypeFlags::INDEX) {
-                // origin type id alone is insufficient, as `keyof x` may resolve to multiple WIP values while `x` is still resolving
-                b.write_byte(b'#');
-                b.write_type(origin);
-                b.write_byte(b'|');
-                b.write_types(types);
-            } else {
-                panic!("Unhandled case in getUnionKey");
-            }
-        }
-        b.write_alias(alias);
-        b.hash()
-    }
-
-    // Go: checker/checker.go:17964 getIntersectionKey
-    pub fn get_intersection_key(
-        &self,
-        types: &[TypeId],
-        flags: IntersectionFlags,
-        alias: TypeAliasId,
-    ) -> CacheHashKey {
-        get_intersection_key(types, flags, alias)
-    }
-
-    // Go: checker/checker.go:17975 getTupleKey
-    pub fn get_tuple_key(
-        &self,
-        element_infos: &[TupleElementInfo],
-        readonly: bool,
-    ) -> CacheHashKey {
-        get_tuple_key(element_infos, readonly)
-    }
-
-    // Go: checker/checker.go:17998 getTypeAliasInstantiationKey
-    pub fn get_type_alias_instantiation_key(
-        &self,
-        type_arguments: &[TypeId],
-        alias: TypeAliasId,
-    ) -> CacheHashKey {
-        get_type_alias_instantiation_key(type_arguments, alias)
-    }
-
-    // Go: checker/checker.go:18002 getTypeInstantiationKey
-    pub fn get_type_instantiation_key(
-        &self,
-        type_arguments: &[TypeId],
-        alias: TypeAliasId,
-        single_signature: bool,
-    ) -> CacheHashKey {
-        get_type_instantiation_key(type_arguments, alias, single_signature)
-    }
-
-    // Go: checker/checker.go:18012 getIndexedAccessKey
-    pub fn get_indexed_access_key(
-        &self,
-        object_type: TypeId,
-        index_type: TypeId,
-        access_flags: AccessFlags,
-        alias: TypeAliasId,
-    ) -> CacheHashKey {
-        get_indexed_access_key(object_type, index_type, access_flags, alias)
-    }
-
-    // Go: checker/checker.go:18021 getTemplateTypeKey
-    pub fn get_template_type_key(&self, texts: &[String], types: &[TypeId]) -> CacheHashKey {
-        get_template_type_key(texts, types)
-    }
-
-    // Go: checker/checker.go:18035 getConditionalTypeKey
-    pub fn get_conditional_type_key(
-        &self,
-        type_arguments: &[TypeId],
-        alias: TypeAliasId,
-        for_constraint: bool,
-    ) -> CacheHashKey {
-        get_conditional_type_key(type_arguments, alias, for_constraint)
-    }
-
     // Go: checker/checker.go:18045 getRelationKey
     // PORT: perf. A plain key is returned as its key bytes, not hashed (see
     // `RelationKey`).
@@ -2019,7 +1830,7 @@ impl Checker {
         ignore_constraints: bool,
     ) -> (RelationKey, bool) {
         let (mut source, mut target) = (source, target);
-        if is_identity && source > target {
+        if is_identity && source.id() > target.id() {
             std::mem::swap(&mut source, &mut target);
         }
         if self.is_type_reference_with_generic_arguments(source)
@@ -2058,74 +1869,44 @@ impl Checker {
         (RelationKey::Generic(b.hash()), constrained)
     }
 
-    // Go: checker/checker.go:18063 getNodeListKey
-    pub fn get_node_list_key(&self, nodes: &[Node]) -> CacheHashKey {
-        get_node_list_key(nodes)
-    }
-
     // Go: checker/checker.go:18072 isTypeReferenceWithGenericArguments
     pub fn is_type_reference_with_generic_arguments(&mut self, t: TypeId) -> bool {
         if !self.is_non_deferred_type_reference(t) {
             return false;
         }
-        // PORT: a resolved list is read in place instead of copied. It does
-        // not change once set.
-        let (count, memo) = {
-            let d = t.as_type_reference();
-            (d.resolved_type_arguments().len(), d.generic_arguments_memo)
-        };
-        if count == 0 {
+        let type_arguments = t.as_type_reference().resolved_type_arguments();
+        if type_arguments.is_empty() {
             let type_arguments = self.get_type_arguments(t);
-            for t in type_arguments {
-                if t.flags().intersects(TypeFlags::TYPE_PARAMETER)
-                    || self.is_type_reference_with_generic_arguments(t)
-                {
-                    return true;
-                }
-            }
-            return false;
+            return self.has_generic_type_argument(type_arguments);
         }
         // PORT: memo, no Go counterpart. A non-deferred reference keeps its
         // non-empty resolved list for good, and the result depends only on
         // that list, so the walk runs once per type. Relation keys ask this
         // on every comparison.
-        if memo != GenericArgumentsMemo::Unknown {
+        if t.generic_arguments_known() {
             debug_assert_eq!(
-                memo == GenericArgumentsMemo::True,
-                self.type_arguments_have_generic_arguments(t, count)
+                t.has_generic_arguments(),
+                self.has_generic_type_argument(type_arguments)
             );
-            return memo == GenericArgumentsMemo::True;
+            return t.has_generic_arguments();
         }
-        let result = self.type_arguments_have_generic_arguments(t, count);
-        let memo = if result {
-            GenericArgumentsMemo::True
-        } else {
-            GenericArgumentsMemo::False
-        };
-        t
-            .as_type_reference()
-            .set_generic_arguments_memo(memo);
+        let result = self.has_generic_type_argument(type_arguments);
+        t.set_has_generic_arguments(result);
+        t.set_generic_arguments_known(true);
         result
     }
 
-    /// The walk of `is_type_reference_with_generic_arguments` over the
-    /// first `count` resolved type arguments of `t`.
-    fn type_arguments_have_generic_arguments(&mut self, t: TypeId, count: usize) -> bool {
-        for i in 0..count {
-            let a = t.as_type_reference().resolved_type_arguments()[i];
-            if a.flags().intersects(TypeFlags::TYPE_PARAMETER)
-                || self.is_type_reference_with_generic_arguments(a)
-            {
-                return true;
-            }
-        }
-        false
+    /// The walk of `is_type_reference_with_generic_arguments`.
+    fn has_generic_type_argument(&mut self, type_arguments: List<TypeId>) -> bool {
+        type_arguments.into_iter().any(|t| {
+            t.flags().intersects(TypeFlags::TYPE_PARAMETER)
+                || self.is_type_reference_with_generic_arguments(t)
+        })
     }
 
     // Go: checker/checker.go:18078 isNonDeferredTypeReference
     pub fn is_non_deferred_type_reference(&self, t: TypeId) -> bool {
-        t.object_flags().intersects(ObjectFlags::REFERENCE)
-            && t.as_type_reference().node().is_nil()
+        t.object_flags().intersects(ObjectFlags::REFERENCE) && t.as_type_reference().node().is_nil()
     }
 
     // Return true if type parameter originates in an unconstrained declaration in a type parameter list
@@ -2139,7 +1920,7 @@ impl Checker {
         if target_symbol.is_nil() {
             return false;
         }
-        for &d in &target_symbol.declarations() {
+        for d in target_symbol.declarations() {
             if is_type_parameter_declaration(d)
                 && (d.constraint().is_some()
                     || is_mapped_type_node(d.parent())
@@ -2210,10 +1991,7 @@ impl Checker {
             // We can use a cached resolved type if no optionality was included in that type.
             let symbol = self.get_symbol_of_declaration(node);
             if symbol.is_some() {
-                let resolved_type = self
-                    .value_symbol_links
-                    .get_by_id(symbol)
-                    .resolved_type;
+                let resolved_type = self.value_symbol_links.get_by_id(symbol).resolved_type;
                 if resolved_type.is_some()
                     && !(self.strict_null_checks && is_optional_declaration(node))
                 {
@@ -2254,10 +2032,10 @@ mod key_hash_tests {
             );
         }
         for _ in 0..100_000 {
-            let t = TypeId(next() as u32);
+            let t = TypeId::of(next() as u32);
             let mut b = KeyBuilder::default();
             b.write_type(t);
-            // `write_alias(None)` writes this byte.
+            // `write_alias(TypeAliasId::NIL)` writes this byte.
             b.write_byte(0);
             assert_eq!(type_key_no_alias(t), b.hash());
         }
@@ -2311,12 +2089,13 @@ mod key_hash_tests {
                         want.extend_from_slice(s.as_bytes());
                     }
                     _ => {
-                        let types: Vec<TypeId> =
-                            (0..(v >> 56) % 80).map(|_| TypeId(next() as u32)).collect();
+                        let types: Vec<TypeId> = (0..(v >> 56) % 80)
+                            .map(|_| TypeId::of(next() as u32))
+                            .collect();
                         b.write_types(&types);
                         want.extend((types.len() as u64).to_le_bytes());
                         for t in &types {
-                            want.extend(t.0.to_le_bytes());
+                            want.extend(t.bits().to_le_bytes());
                         }
                     }
                 }
@@ -2325,7 +2104,7 @@ mod key_hash_tests {
             assert_eq!(b.hash(), CacheHashKey { hi, lo }, "len {}", want.len());
         }
         for _ in 0..100_000 {
-            let (t0, t1) = (TypeId(next() as u32), TypeId(next() as u32));
+            let (t0, t1) = (TypeId::of(next() as u32), TypeId::of(next() as u32));
             assert_eq!(get_type_list_key(&[t0]), type_list_key_with_builder(&[t0]));
             assert_eq!(
                 get_type_list_key(&[t0, t1]),

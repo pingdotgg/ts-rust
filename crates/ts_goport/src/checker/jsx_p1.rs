@@ -433,7 +433,7 @@ impl Checker {
     ) -> TypeId {
         let key = DiscriminatedContextualTypeKey {
             node_id: node,
-            type_id: contextual_type.id(),
+            type_id: contextual_type,
         };
         if let Some(&discriminated) = self.discriminated_contextual_types.get(&key) {
             if discriminated.is_some() {
@@ -442,9 +442,7 @@ impl Checker {
         }
         let jsx_namespace = self.get_jsx_namespace_at(node);
         // PERF (jsxname1): the children name is interned once, so each member
-        // compares name ids. The lookups below take each symbol's `Name`, so
-        // they compare name ids and use the hash that the interner keeps. Go
-        // stores no string hash: its map lookups hash the text each time.
+        // compares name ids, and the lookups below take each symbol's `Name`.
         let jsx_children_property_name =
             Name::from(self.get_jsx_element_children_property_name(jsx_namespace));
         let mut discriminant_properties: Vec<Node> = Vec::new();
@@ -454,9 +452,11 @@ impl Checker {
                 false
             } else {
                 let initializer = p.initializer();
-                let name = symbol.name();
                 (initializer.is_nil() || self.is_possibly_discriminant_value(initializer))
-                    && self.is_discriminant_property_key(contextual_type, TableKey::Name(&name))
+                    && self.is_discriminant_property_key(
+                        contextual_type,
+                        TableKey::Name(symbol.name()),
+                    )
             };
             if keep {
                 discriminant_properties.push(p);
@@ -464,9 +464,7 @@ impl Checker {
         }
         let mut discriminant_members: Vec<SymbolId> = Vec::new();
         for s in self.get_properties_of_type(contextual_type) {
-            let keep = if !s.flags().intersects(SymbolFlags::OPTIONAL)
-                || node.symbol().is_nil()
-            {
+            let keep = if !s.flags().intersects(SymbolFlags::OPTIONAL) || node.symbol().is_nil() {
                 false
             } else {
                 let element = node.parent().parent();
@@ -477,9 +475,8 @@ impl Checker {
                 {
                     false
                 } else {
-                    let node_members = node.symbol().members();
-                    node_members.get(&name).is_nil()
-                        && self.is_discriminant_property_key(contextual_type, TableKey::Name(&name))
+                    node.symbol().members().get(name).is_nil()
+                        && self.is_discriminant_property_key(contextual_type, TableKey::Name(name))
                 }
             };
             if keep {
@@ -1039,10 +1036,7 @@ impl Checker {
             return t;
         }
         let mut resolved_alias = jsx_factory_symbol;
-        if jsx_factory_symbol
-            .flags()
-            .intersects(SymbolFlags::ALIAS)
-        {
+        if jsx_factory_symbol.flags().intersects(SymbolFlags::ALIAS) {
             resolved_alias = self.resolve_alias(jsx_factory_symbol);
         }
 
@@ -1369,8 +1363,7 @@ impl Checker {
             let flags = *object_flags
                 | ObjectFlags::OBJECT_LITERAL
                 | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL;
-            let r = result;
-            r.set_object_flags(r.object_flags() | flags);
+            result.set_object_flags(result.object_flags() | flags);
             result
         };
         let jsx_namespace = self.get_jsx_namespace_at(opening_like_element);
@@ -1388,29 +1381,25 @@ impl Checker {
                 let member = attribute_decl.symbol();
                 if is_jsx_attribute(attribute_decl) {
                     let expr_type = self.check_jsx_attribute(attribute_decl, check_mode);
-                    object_flags = object_flags
-                        | (expr_type.object_flags() & ObjectFlags::PROPAGATING_FLAGS);
-                    let member_flags = member.flags();
-                    let member_name = member.name();
+                    object_flags =
+                        object_flags | (expr_type.object_flags() & ObjectFlags::PROPAGATING_FLAGS);
                     let attribute_symbol =
-                        self.new_symbol(SymbolFlags::PROPERTY | member_flags, &member_name);
-                    let member_declarations = member.declarations();
-                    let member_parent = member.parent();
-                    let member_value_declaration = member.value_declaration();
-                    attribute_symbol.set_declarations(member_declarations);
-                    attribute_symbol.set_parent(member_parent);
-                    if member_value_declaration.is_some() {
-                        attribute_symbol.set_value_declaration(member_value_declaration);
+                        self.new_symbol(SymbolFlags::PROPERTY | member.flags(), member.name());
+                    attribute_symbol.set_declarations(member.declarations());
+                    attribute_symbol.set_parent(member.parent());
+                    if member.value_declaration().is_some() {
+                        attribute_symbol.set_value_declaration(member.value_declaration());
                     }
-                    let links = self
-                        .value_symbol_links
-                        .get_by_id(attribute_symbol);
+                    let links = self.value_symbol_links.get_by_id(attribute_symbol);
                     links.resolved_type = expr_type;
                     links.target = member;
-                    let attribute_symbol_name = attribute_symbol.name();
-                    attributes_table.set(&self.heap, attribute_symbol_name.clone(), attribute_symbol);
+                    attributes_table.set(&self.heap, attribute_symbol.name(), attribute_symbol);
                     if all_attributes_table.is_some() {
-                        all_attributes_table.set(&self.heap, attribute_symbol_name, attribute_symbol);
+                        all_attributes_table.set(
+                            &self.heap,
+                            attribute_symbol.name(),
+                            attribute_symbol,
+                        );
                     }
                     if attribute_decl.name().text() == jsx_children_property_name {
                         explicitly_specify_children_attribute = true;
@@ -1558,8 +1547,7 @@ impl Checker {
                 let children_prop_symbol =
                     self.new_symbol(SymbolFlags::PROPERTY, &jsx_children_property_name);
                 // Go `links := c.valueSymbolLinks.Get(childrenPropSymbol)` gives the id here.
-                self.value_symbol_links
-                    .get_by_id(children_prop_symbol);
+                self.value_symbol_links.get_by_id(children_prop_symbol);
                 let resolved_type;
                 if child_types.len() == 1 {
                     resolved_type = child_types[0];
@@ -1592,7 +1580,11 @@ impl Checker {
                 set_node_parent(value_declaration, attribute_parent);
                 set_node_symbol(value_declaration, children_prop_symbol);
                 let child_prop_map = SymbolTable::new(&self.heap);
-                child_prop_map.set(&self.heap, jsx_children_property_name.clone(), children_prop_symbol);
+                child_prop_map.set(
+                    &self.heap,
+                    &jsx_children_property_name,
+                    children_prop_symbol,
+                );
                 let children_type =
                     self.new_anonymous_type(attributes_symbol, child_prop_map, &[], &[], &[]);
                 let propagating =
@@ -1665,10 +1657,7 @@ impl Checker {
         if element_type.flags().intersects(TypeFlags::STRING) {
             return vec![self.any_signature];
         }
-        if element_type
-            .flags()
-            .intersects(TypeFlags::STRING_LITERAL)
-        {
+        if element_type.flags().intersects(TypeFlags::STRING_LITERAL) {
             let intrinsic_type =
                 self.get_intrinsic_attributes_type_from_string_literal_type(element_type, caller);
             if intrinsic_type.is_nil() {
@@ -1691,18 +1680,14 @@ impl Checker {
             // No construct signatures, try call signatures
             signatures = self.get_signatures_of_type(apparent_elem_type, SignatureKind::CALL);
         }
-        if signatures.is_empty()
-            && apparent_elem_type
-                .flags()
-                .intersects(TypeFlags::UNION)
-        {
+        if signatures.is_empty() && apparent_elem_type.flags().intersects(TypeFlags::UNION) {
             // If each member has some combination of new/call signatures; make a union signature list for those
-            let types = apparent_elem_type.types();
-            let lists: Vec<Vec<SignatureId>> = types
-                .iter()
-                .map(|&t| self.get_uninstantiated_jsx_signatures_of_type(t, caller))
+            let lists: Vec<Vec<SignatureId>> = apparent_elem_type
+                .types()
+                .into_iter()
+                .map(|t| self.get_uninstantiated_jsx_signatures_of_type(t, caller))
                 .collect();
-            signatures = self.get_union_signatures(&lists).into();
+            return self.get_union_signatures(&lists);
         }
         signatures.to_vec()
     }

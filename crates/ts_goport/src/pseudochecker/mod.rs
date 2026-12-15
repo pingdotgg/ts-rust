@@ -6,7 +6,7 @@
 //!
 //! Callers use it the way Go code uses the package:
 //! `pseudochecker::new_pseudo_type_union(...)`,
-//! `pc.get_type_of_declaration(&self.symbols, node)`.
+//! `pc.get_type_of_declaration(node)`.
 
 use crate::prelude::*;
 
@@ -27,10 +27,7 @@ pub use types::*;
 // extracting the `mergeSymbol` core checker logic into a reusable component.
 
 /// Go `pseudochecker.PseudoChecker`.
-// PORT: Go reads `node.Symbol.Declarations` through shared symbol pointers.
-// Here symbols live in an arena, so each method that can reach a symbol read
-// takes `symbols: &SymbolArena` (the checker's arena) as its first
-// parameter. The struct holds only the two Go flags, so it is `Copy`.
+// PORT: the struct holds only the two Go flags, so it is `Copy`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PseudoChecker {
     pub strict_null_checks: bool,

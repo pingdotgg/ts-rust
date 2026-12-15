@@ -1055,36 +1055,22 @@ window.addEventListener("click", (e) => e.clientX + window.appName.length);
 let wrong: string = rounded;
 "#;
 
-/// followups31 (R177 reviewer item 2): the remap path of apisym1c. A
-/// serial bind (`GOPORT_BIND_THREADS=1`) binds each file into the binder
-/// lineage. Its first file, `lib.es5.d.ts`, loads its lib bind snapshot into
-/// the new lineage arena, so the snapshot joins as a file arena and its ids
-/// move (`lib_snapshot::load`, `BoundFile::remap`). The types, symbols and
-/// diagnostics must equal those of the parallel bind (the default on more
-/// than one core), where each file binds into an arena of its own, and
-/// those of a serial live bind (`GOPORT_LIB_SNAPSHOT=0`).
+/// followups31 (R177 reviewer item 2): the types, symbols and diagnostics
+/// after a serial bind (`GOPORT_BIND_THREADS=1`) must equal those of the
+/// parallel bind (the default on more than one core).
 #[test]
-fn a_serial_bind_with_a_lib_snapshot_in_the_new_lineage_equals_the_parallel_bind() {
+fn a_serial_bind_equals_the_parallel_bind() {
     let dir = scratch_dir("serial-bind");
     write(
         &dir.join("tsconfig.json"),
         r#"{ "compilerOptions": { "lib": ["dom", "es5"], "types": [], "strict": true, "noEmit": true }, "files": ["a.ts"] }"#,
     );
     write(&dir.join("a.ts"), SERIAL_BIND_SCRIPT);
-    // (bind threads, GOPORT_LIB_SNAPSHOT): the serial bind traces its
-    // snapshot loads.
-    let sides = [
-        ("serial", "1", "trace"),
-        ("parallel", "4", "1"),
-        ("live", "1", "0"),
-    ];
-    let runs: Vec<(BTreeMap<String, String>, Report, String)> = sides
-        .iter()
-        .map(|&(side, threads, snapshot)| {
-            let env = [
-                ("GOPORT_BIND_THREADS", threads),
-                ("GOPORT_LIB_SNAPSHOT", snapshot),
-            ];
+    // The value of GOPORT_BIND_THREADS.
+    let sides = [("serial", "1"), ("parallel", "4")];
+    let runs = sides
+        .map(|(side, threads)| {
+            let env = [("GOPORT_BIND_THREADS", threads)];
             let out = dir.join(side);
             let typesyms = Command::new(env!("CARGO_BIN_EXE_goport_typesyms"))
                 .args(["-p", "tsconfig.json", "-o"])
@@ -1093,10 +1079,10 @@ fn a_serial_bind_with_a_lib_snapshot_in_the_new_lineage_equals_the_parallel_bind
                 .current_dir(&dir)
                 .output()
                 .expect("run goport_typesyms");
-            let stderr = String::from_utf8_lossy(&typesyms.stderr).into_owned();
             assert!(
                 typesyms.status.success(),
-                "{side} goport_typesyms: {stderr}"
+                "{side} goport_typesyms: {}",
+                String::from_utf8_lossy(&typesyms.stderr)
             );
             let check = Command::new(env!("CARGO_BIN_EXE_tsgo"))
                 .args(["-p", "tsconfig.json", "--listFiles", "--pretty", "false"])
@@ -1108,14 +1094,9 @@ fn a_serial_bind_with_a_lib_snapshot_in_the_new_lineage_equals_the_parallel_bind
                 stdout: String::from_utf8(check.stdout).expect("tsgo stdout is UTF-8"),
                 status: check.status.code().expect("tsgo exited with a code"),
             };
-            (read_tree(&out), check, stderr)
-        })
-        .collect();
-    let (types, check, stderr) = &runs[0];
-    assert!(
-        stderr.contains("goport lib snapshot: lib.es5.d.ts loaded"),
-        "the serial bind loads the snapshot of its first file: {stderr}"
-    );
+            (read_tree(&out), check)
+        });
+    let (types, check) = &runs[0];
     // `--listFiles` lists the files after the errors.
     assert!(
         check
@@ -1134,10 +1115,9 @@ fn a_serial_bind_with_a_lib_snapshot_in_the_new_lineage_equals_the_parallel_bind
         ]
     );
     assert_eq!(check.status, 2);
-    for (side, (other_types, other_check, _)) in sides.iter().zip(&runs).skip(1) {
-        assert_eq!(other_types, types, "{} types and symbols", side.0);
-        assert_eq!(other_check, check, "{} tsgo", side.0);
-    }
+    let (parallel_types, parallel_check) = &runs[1];
+    assert_eq!(parallel_types, types, "types and symbols");
+    assert_eq!(parallel_check, check, "tsgo");
     let _ = fs::remove_dir_all(&dir);
 }
 

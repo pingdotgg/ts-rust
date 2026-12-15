@@ -766,3 +766,13 @@ impl Drop for Pages {
 pub fn used_bytes() -> usize {
     NEXT_PAGE.load(Ordering::Relaxed) as usize * PAGE
 }
+
+/// The bytes that the living owners hold. Tests compare it before and after
+/// an owner dies.
+#[must_use]
+pub fn live_bytes() -> usize {
+    let free = FREE.lock().map_or(0, |free| {
+        free.iter().map(|&(_, pages)| pages as usize).sum::<usize>()
+    });
+    used_bytes() - free * PAGE
+}

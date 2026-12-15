@@ -63,11 +63,9 @@ impl Checker {
             if combined == sig || combined.is_nil() {
                 combined = sig;
             } else {
-                let combined_type_parameters = combined.type_parameters();
-                let sig_type_parameters = sig.type_parameters();
                 if self.compare_type_parameters_identical(
-                    &combined_type_parameters,
-                    &sig_type_parameters,
+                    &combined.type_parameters(),
+                    &sig.type_parameters(),
                 ) {
                     combined = self.combine_union_or_intersection_member_signatures(
                         combined, sig, false, /*isUnion*/
@@ -190,8 +188,7 @@ impl Checker {
         if this_parameter.is_some() {
             self.assign_parameter_type(this_parameter, TypeId::NIL);
         }
-        let parameters = signature.parameters();
-        for parameter in parameters {
+        for parameter in signature.parameters() {
             self.assign_parameter_type(parameter, TypeId::NIL);
         }
     }
@@ -222,27 +219,15 @@ impl Checker {
             && declaration.initializer().is_nil()
             && is_optional_declaration(declaration);
         let resolved_type = self.add_optionality_ex(t, false, is_optional);
-        self.value_symbol_links
-            .get_by_id(parameter)
-            .resolved_type = resolved_type;
+        self.value_symbol_links.get_by_id(parameter).resolved_type = resolved_type;
         if declaration.is_some() && !is_identifier(declaration.name()) {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
-            if self
-                .value_symbol_links
-                .get_by_id(parameter)
-                .resolved_type
-                == self.unknown_type
-            {
+            if self.value_symbol_links.get_by_id(parameter).resolved_type == self.unknown_type {
                 let binding_pattern_type =
                     self.get_type_from_binding_pattern(declaration.name(), false, false);
-                self.value_symbol_links
-                    .get_by_id(parameter)
-                    .resolved_type = binding_pattern_type;
+                self.value_symbol_links.get_by_id(parameter).resolved_type = binding_pattern_type;
             }
-            let resolved_type = self
-                .value_symbol_links
-                .get_by_id(parameter)
-                .resolved_type;
+            let resolved_type = self.value_symbol_links.get_by_id(parameter).resolved_type;
             self.assign_binding_element_types(declaration.name(), resolved_type);
         }
     }
@@ -261,9 +246,7 @@ impl Checker {
                 );
                 if is_identifier(name) {
                     let symbol = self.get_symbol_of_declaration(element);
-                    self.value_symbol_links
-                        .get_by_id(symbol)
-                        .resolved_type = t;
+                    self.value_symbol_links.get_by_id(symbol).resolved_type = t;
                 } else {
                     self.assign_binding_element_types(name, t);
                 }
@@ -679,11 +662,11 @@ impl Checker {
         state: &mut InstantiationExpressionTypeState,
         signatures: &[SignatureId],
     ) -> Vec<SignatureId> {
-        let type_arguments = state.type_arguments.clone();
+        let type_arguments = &state.type_arguments;
         let mut applicable_signatures: Vec<SignatureId> = Vec::new();
         for sig in signatures.iter().copied() {
             if !sig.type_parameters().is_empty()
-                && self.has_correct_type_argument_arity(sig, &type_arguments)
+                && self.has_correct_type_argument_arity(sig, type_arguments)
             {
                 applicable_signatures.push(sig);
             }
@@ -691,15 +674,13 @@ impl Checker {
         let mut result = Vec::with_capacity(applicable_signatures.len());
         for sig in applicable_signatures {
             let type_argument_types =
-                self.check_type_arguments(sig, &type_arguments, true /*reportErrors*/, None);
+                self.check_type_arguments(sig, type_arguments, true /*reportErrors*/, None);
             if let Some(type_argument_types) = type_argument_types {
-                let declaration = sig.declaration();
                 result.push(self.get_signature_instantiation(
                     sig,
                     &type_argument_types,
-                    is_in_js_file(declaration),
-                    &[],
-                    0,
+                    is_in_js_file(sig.declaration()),
+                    List::NIL,
                 ));
             } else {
                 result.push(sig);
@@ -747,16 +728,12 @@ impl Checker {
         let flags = t.flags();
         if flags.intersects(TypeFlags::OBJECT) {
             self.resolve_structured_type_members(t);
-            let resolved_call_signatures =
-                t.as_structured_type().call_signatures().to_vec();
+            let resolved_call_signatures = t.call_signatures();
             let call_signatures = self.instantiation_expression_get_instantiated_signatures(
                 state,
                 &resolved_call_signatures,
             );
-            let resolved_construct_signatures = t
-                .as_structured_type()
-                .construct_signatures()
-                .to_vec();
+            let resolved_construct_signatures = t.construct_signatures();
             let construct_signatures = self.instantiation_expression_get_instantiated_signatures(
                 state,
                 &resolved_construct_signatures,
@@ -767,8 +744,8 @@ impl Checker {
             *has_applicable_signature = *has_applicable_signature
                 || !call_signatures.is_empty()
                 || !construct_signatures.is_empty();
-            if call_signatures != resolved_call_signatures
-                || construct_signatures != resolved_construct_signatures
+            if call_signatures != *resolved_call_signatures
+                || construct_signatures != *resolved_construct_signatures
             {
                 let symbol = self.new_symbol(
                     SymbolFlags::NONE,
@@ -779,26 +756,19 @@ impl Checker {
                     t_symbol.is_some(),
                     "Instantiation expression source type must have a symbol"
                 );
-                let declarations = t_symbol.declarations();
-                symbol.set_declarations(declarations);
+                symbol.set_declarations(t_symbol.declarations());
                 let result = self.new_object_type(
                     ObjectFlags::ANONYMOUS | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE,
                     symbol,
                 );
-                let (members, index_infos) = {
-                    let resolved = t.as_structured_type();
-                    (resolved.members(), resolved.index_infos())
-                };
                 self.set_structured_type_members(
                     result,
-                    members,
+                    t.members(),
                     &call_signatures,
                     &construct_signatures,
-                    &index_infos,
+                    &t.index_infos(),
                 );
-                result
-                    .as_instantiation_expression_type()
-                    .set_node(state.node);
+                result.set_node(state.node);
                 return result;
             }
         } else if flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE) {
@@ -820,9 +790,7 @@ impl Checker {
             });
         } else if flags.intersects(TypeFlags::INTERSECTION) {
             // PORT: Go `core.SameMap`; getIntersectionType sees the same elements either way.
-            let types = t
-                .as_intersection_type()
-                .types();
+            let types = t.types();
             let mut mapped = Vec::with_capacity(types.len());
             for member in types {
                 mapped.push(self.instantiation_expression_get_instantiated_type_part(
@@ -1017,9 +985,7 @@ impl Checker {
         );
         if awaited_type == operand_type
             && !self.is_error_type(awaited_type)
-            && !operand_type
-                .flags()
-                .intersects(TypeFlags::ANY_OR_UNKNOWN)
+            && !operand_type.flags().intersects(TypeFlags::ANY_OR_UNKNOWN)
         {
             self.add_error_or_suggestion(
                 false,
@@ -1181,7 +1147,12 @@ impl Checker {
         );
         let type1 = self.check_expression_ex(when_true, check_mode);
         let type2 = self.check_expression_ex(when_false, check_mode);
-        self.get_union_type_ex(&[type1, type2], UnionReduction::SUBTYPE, TypeAliasId::NIL, TypeId::NIL)
+        self.get_union_type_ex(
+            &[type1, type2],
+            UnionReduction::SUBTYPE,
+            TypeAliasId::NIL,
+            TypeId::NIL,
+        )
     }
 
     // Go: checker/checker.go:11176 checkTruthinessExpression
@@ -1409,8 +1380,7 @@ impl Checker {
             && self.is_deprecated_symbol(target_symbol)
             && self.is_uncalled_function_reference(node, target_symbol)
         {
-            let declarations = target_symbol.declarations();
-            self.add_deprecated_suggestion(node, &declarations, node.text());
+            self.add_deprecated_suggestion(node, &target_symbol.declarations(), node.text());
         }
         let mut declaration = local_or_export_symbol.value_declaration();
         let immediate_declaration = declaration;
@@ -1503,9 +1473,7 @@ impl Checker {
                 let grandparent = parent.parent();
                 grandparent.is_some() && self.is_destructuring_assignment_target(grandparent)
             };
-        let is_module_exports = symbol
-            .flags()
-            .intersects(SymbolFlags::MODULE_EXPORTS);
+        let is_module_exports = symbol.flags().intersects(SymbolFlags::MODULE_EXPORTS);
         let type_is_automatic = t == self.auto_type || t == self.auto_array_type;
         let is_automatic_type_in_non_null =
             type_is_automatic && parent_kind == SyntaxKind::NonNullExpression;
@@ -1541,8 +1509,7 @@ impl Checker {
             || t != self.auto_type
                 && t != self.auto_array_type
                 && (!self.strict_null_checks
-                    || t
-                        .flags()
+                    || t.flags()
                         .intersects(TypeFlags::ANY_OR_UNKNOWN | TypeFlags::VOID)
                     || is_in_type_query(node)
                     || self.is_in_ambient_or_type_node(node)

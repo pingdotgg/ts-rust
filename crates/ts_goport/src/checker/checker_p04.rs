@@ -60,17 +60,12 @@ impl Checker {
             let symbol = self.get_resolved_symbol_or_nil(node);
             if symbol.is_some() {
                 let declarations = symbol.declarations();
-                let mut some = false;
-                for &d in &declarations {
-                    if is_type_declaration(d) && self.is_deprecated_declaration(d) {
-                        some = true;
-                        break;
-                    }
-                }
-                if some {
-                    let name = symbol.name();
+                if declarations
+                    .iter()
+                    .any(|&d| is_type_declaration(d) && self.is_deprecated_declaration(d))
+                {
                     let suggestion_node = self.get_deprecated_suggestion_node(node);
-                    self.add_deprecated_suggestion(suggestion_node, &declarations, &name);
+                    self.add_deprecated_suggestion(suggestion_node, &declarations, &symbol.name());
                 }
             }
         }
@@ -480,16 +475,12 @@ impl Checker {
                     self.error(e, diag::A_rest_element_type_must_be_an_array_type, args![]);
                     break;
                 }
-                // PORT: Go `t.TargetTupleType().combinedFlags` reads the tuple
-                // data of the reference target; spelled out through the arena.
-                let is_rest_tuple = self.is_tuple_type(t) && {
-                    let target = t.target();
-                    target
-                        .as_tuple_type()
-                        .combined_flags()
-                        .intersects(ElementFlags::REST)
-                };
-                if self.is_array_type(t) || is_rest_tuple {
+                if self.is_array_type(t)
+                    || self.is_tuple_type(t)
+                        && t.target_tuple_type()
+                            .combined_flags()
+                            .intersects(ElementFlags::REST)
+                {
                     flags |= ElementFlags::REST;
                 }
             }
@@ -1246,9 +1237,7 @@ impl Checker {
         // need any return statements.
         if t.is_some()
             && (self.maybe_type_of_kind(t, TypeFlags::VOID)
-                || t
-                    .flags()
-                    .intersects(TypeFlags::ANY | TypeFlags::UNDEFINED))
+                || t.flags().intersects(TypeFlags::ANY | TypeFlags::UNDEFINED))
         {
             return;
         }
@@ -1317,9 +1306,7 @@ impl Checker {
         let t = self.unwrap_return_type(return_type, get_function_flags(fn_));
         t.is_some()
             && (self.maybe_type_of_kind(t, TypeFlags::VOID)
-                || t
-                    .flags()
-                    .intersects(TypeFlags::ANY | TypeFlags::UNDEFINED))
+                || t.flags().intersects(TypeFlags::ANY | TypeFlags::UNDEFINED))
     }
 
     // Go: checker/checker.go:3838 checkBlock
@@ -1426,8 +1413,7 @@ impl Checker {
         {
             // EnumLiteral type at condition with known value is always truthy or always falsy, likely an error
             let truthy = crate::evaluator::is_truthy(
-                t
-                    .as_literal_type()
+                t.as_literal_type()
                     .literal_value()
                     .as_ref()
                     .expect("Unhandled case in IsTruthy"),

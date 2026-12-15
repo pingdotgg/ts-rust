@@ -432,11 +432,10 @@ pub fn find_all_initial_declarations(c: &mut Checker, node: Node) -> Vec<Node> {
     }
 
     let symbol = get_symbol_of_call_hierarchy_declaration(c, node);
-    // PORT: Go tests `symbol.Declarations == nil`; an empty list is the same here.
-    if symbol.is_nil() || symbol.declarations().is_empty() {
+    if symbol.is_nil() || symbol.declarations().is_nil() {
         return Vec::new();
     }
-    let symbol_declarations: Vec<Node> = symbol.declarations().to_vec();
+    let symbol_declarations = symbol.declarations();
 
     // Go: callhierarchy.go:349 declKey
     struct DeclKey {

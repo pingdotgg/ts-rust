@@ -215,7 +215,7 @@ impl Checker {
         {
             return;
         }
-        let members = self.resolve_structured_type_members(reduced_type).members;
+        let members = self.resolve_structured_type_members(reduced_type).members();
         for (name, symbol) in members.iter() {
             if self.is_named_member(symbol, &name) {
                 cb(self, symbol, &name);

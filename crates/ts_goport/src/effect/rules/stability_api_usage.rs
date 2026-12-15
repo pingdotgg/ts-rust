@@ -132,8 +132,8 @@ fn visit(
         let symbol = ctx.tp.checker.get_symbol_at_location_exported(node);
         let resolved_symbol = ctx.tp.reference_symbol_at_node(node);
         let use_symbol = selected_declaration.is_nil()
-            || !symbol_has_declaration(ctx.tp.checker, symbol, selected_declaration)
-                && !symbol_has_declaration(ctx.tp.checker, resolved_symbol, selected_declaration);
+            || !symbol_has_declaration(symbol, selected_declaration)
+                && !symbol_has_declaration(resolved_symbol, selected_declaration);
         if stability.stability.is_empty() && use_symbol {
             stability = read_symbol(ctx, symbol);
         }
@@ -166,7 +166,7 @@ fn visit(
 }
 
 // Go: rules/stability_api_usage.go symbolHasDeclaration
-fn symbol_has_declaration(c: &Checker, symbol: SymbolId, declaration: Node) -> bool {
+fn symbol_has_declaration(symbol: SymbolId, declaration: Node) -> bool {
     if symbol.is_nil() || declaration.is_nil() {
         return false;
     }

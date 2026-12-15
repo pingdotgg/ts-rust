@@ -231,8 +231,7 @@ fn contains_unresolved_type_variable(
         return true;
     }
     if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-        let parts = t.types().to_vec();
-        for part in parts {
+        for part in t.types() {
             if contains_unresolved_type_variable(c, part, seen) {
                 return true;
             }

@@ -98,7 +98,7 @@ fn try_convert_to_datafirst(
                 let c = &mut *ctx.tp.checker;
                 let call_sigs = c.get_signatures_of_type(expr_type, SignatureKind::CALL);
                 let arg_count = arg.arguments().len();
-                for &sig in call_sigs.iter() {
+                for sig in call_sigs {
                     if sig.parameters().len() == arg_count + 1 {
                         is_data_first = true;
                         did_something = true;

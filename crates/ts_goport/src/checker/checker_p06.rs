@@ -98,7 +98,7 @@ impl Checker {
                 let prop_name = prop.name();
                 let mut some = false;
                 for base in self.get_base_types(t) {
-                    if self.get_property_of_object_type(base, &prop_name).is_some()
+                    if self.get_property_of_object_type(base, prop_name).is_some()
                         && self.get_index_type_of_type(base, info_key_type).is_some()
                     {
                         some = true;
@@ -243,8 +243,7 @@ impl Checker {
                 let parameters = declaration.parameters();
                 if parameters.len() == 1 && parameters.get(0).type_().is_some() {
                     let param_type = self.get_type_from_type_node(parameters.get(0).type_());
-                    let distributed = param_type.distributed();
-                    for t in distributed {
+                    for t in param_type.distributed() {
                         index_signature_map.entry(t).or_default().push(declaration);
                     }
                 }
@@ -422,9 +421,8 @@ impl Checker {
             if self.check_inherited_properties_are_identical(t, first_interface_declaration.name())
             {
                 for base_type in self.get_base_types(t) {
-                    let this_type = t.as_interface_type().this_type();
                     let base_with_this =
-                        self.get_type_with_this_argument(base_type, this_type, false);
+                        self.get_type_with_this_argument(base_type, t.this_type(), false);
                     self.check_type_assignable_to(
                         type_with_this,
                         base_with_this,
@@ -456,16 +454,12 @@ impl Checker {
         if base_types.len() < 2 {
             return true;
         }
-        let mut seen: FxHashMap<String, InheritanceInfo> = FxHashMap::default();
-        // PORT: Go `c.resolveDeclaredMembers(t)` returns `t.AsInterfaceType()`;
-        // the declared members are read back from `t` after the call.
+        let mut seen: FxHashMap<Name, InheritanceInfo> = FxHashMap::default();
         self.resolve_declared_members(t);
-        let declared_members = t.as_interface_type().declared_members();
-        for (id, p) in declared_members.iter() {
+        for (id, p) in t.declared_members() {
             if self.is_named_member(p, &id) {
-                let name = p.name().to_string();
                 seen.insert(
-                    name,
+                    p.name(),
                     InheritanceInfo {
                         prop: p,
                         containing_type: t,
@@ -475,15 +469,12 @@ impl Checker {
         }
         let mut identical = true;
         for base in base_types {
-            let this_type = t.as_interface_type().this_type();
-            let base_with_this = self.get_type_with_this_argument(base, this_type, false);
-            let properties = self.get_properties_of_type(base_with_this);
-            for prop in properties {
-                let prop_name = prop.name().to_string();
-                match seen.get(&prop_name).copied() {
+            let base_with_this = self.get_type_with_this_argument(base, t.this_type(), false);
+            for prop in self.get_properties_of_type(base_with_this) {
+                match seen.get(&prop.name()).copied() {
                     None => {
                         seen.insert(
-                            prop_name,
+                            prop.name(),
                             InheritanceInfo {
                                 prop,
                                 containing_type: base,
@@ -558,10 +549,8 @@ impl Checker {
             let declarations = enum_symbol.declarations();
             if declarations.len() > 1 {
                 // ts#64566 (Go N' checker.go:5202): the const test of the first enum declaration.
-                let first_enum_declaration = get_declaration_of_kind(
-                    enum_symbol,
-                    SyntaxKind::EnumDeclaration,
-                );
+                let first_enum_declaration =
+                    get_declaration_of_kind(enum_symbol, SyntaxKind::EnumDeclaration);
                 let enum_is_const = is_enum_const(first_enum_declaration);
                 // check that const is placed\omitted on all enum declarations
                 for &decl in &declarations {
@@ -828,8 +817,7 @@ impl Checker {
         let result;
         let module_decl = symbol
             .declarations()
-            .iter()
-            .copied()
+            .into_iter()
             .find(|&d| is_module_with_string_literal_name(d))
             .unwrap_or(Node::NIL);
         if module_decl.is_nil() {
@@ -845,10 +833,9 @@ impl Checker {
 
 impl Checker {
     // Go: checker/checker.go:5375 getFirstNonAmbientClassOrFunctionDeclaration
-    // PORT: package-level Go function that reads symbol data, so it is a
-    // `Checker` method per the contract.
+    // PORT: a Go package function.
     pub fn get_first_non_ambient_class_or_function_declaration(&self, symbol: SymbolId) -> Node {
-        for &declaration in &symbol.declarations() {
+        for declaration in symbol.declarations() {
             if (is_class_declaration(declaration)
                 || is_function_declaration(declaration) && node_is_present(declaration.body()))
                 && !declaration.flags().intersects(NodeFlags::AMBIENT)
@@ -1213,14 +1200,13 @@ impl Checker {
                 self.value_symbol_links.get_by_id(member);
                 let value_type = self.check_expression_cached(attribute.value());
                 let resolved_type = self.get_regular_type_of_literal_type(value_type);
-                self.value_symbol_links
-                    .get_by_id(member)
-                    .resolved_type = resolved_type;
-                let member_name = member.name();
-                members.set(&self.heap, member_name, member);
+                self.value_symbol_links.get_by_id(member).resolved_type = resolved_type;
+                members.set(&self.heap, member.name(), member);
             }
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
-            t.set_object_flags(t.object_flags() | ObjectFlags::OBJECT_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE);
+            t.set_object_flags(
+                t.object_flags() | ObjectFlags::OBJECT_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE,
+            );
             self.type_node_links.get(node).resolved_type = t;
         }
         self.type_node_links.get(node).resolved_type
@@ -1735,8 +1721,9 @@ impl Checker {
     pub fn check_external_module_exports(&mut self, node: Node) {
         let module_symbol = self.get_symbol_of_declaration(node);
         if !self.module_symbol_links.get(module_symbol).exports_checked {
-            let module_exports = module_symbol.exports();
-            let export_equals_symbol = module_exports.get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
+            let export_equals_symbol = module_symbol
+                .exports()
+                .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
             // An export assignment is in error if (a) the module exports value members or (b) if the module exports type or
             // namespace members and the exported entity also exports type or namespace members.
             if export_equals_symbol.is_some()

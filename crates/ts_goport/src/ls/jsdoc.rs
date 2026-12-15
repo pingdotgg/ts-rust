@@ -25,8 +25,7 @@ pub fn get_symbol_documentation_comment(c: &mut Checker, symbol: SymbolId) -> St
     }
     let mut parts: Vec<String> = Vec::new();
     let mut seen: FxHashSet<Node> = FxHashSet::default();
-    let declarations = symbol.declarations();
-    for decl in declarations.iter().copied() {
+    for decl in symbol.declarations() {
         if decl.is_nil() {
             continue;
         }
@@ -53,15 +52,13 @@ pub fn get_symbol_documentation_comment(c: &mut Checker, symbol: SymbolId) -> St
 /// GetSymbolJSDocTags collects a symbol's JSDoc tags. It backs the API's Symbol.getJsDocTags
 /// and mirrors Strada's getJsDocTagsFromDeclarations, except each tag's text is rendered as a
 /// plain string rather than SymbolDisplayPart[]. Tags with no text have an empty Text field.
-// PORT: Go reads `symbol.Declarations` with no checker. `c` is the checker
-// whose arena holds `symbol`.
-pub fn get_symbol_js_doc_tags(c: &Checker, symbol: SymbolId) -> Vec<JSDocTagInfo> {
+pub fn get_symbol_js_doc_tags(symbol: SymbolId) -> Vec<JSDocTagInfo> {
     if symbol.is_nil() {
         return Vec::new();
     }
     let mut infos: Vec<JSDocTagInfo> = Vec::new();
     let mut seen: FxHashSet<Node> = FxHashSet::default();
-    for decl in symbol.declarations().iter().copied() {
+    for decl in symbol.declarations() {
         if decl.is_nil() {
             continue;
         }
@@ -242,8 +239,7 @@ pub fn get_js_doc_or_tag(
             if object_type.is_some() {
                 let prop = c.get_property_of_type_exported(object_type, name.text());
                 if prop.is_some() {
-                    let declarations = prop.declarations();
-                    for d in declarations {
+                    for d in prop.declarations() {
                         let jsdoc = get_js_doc(d);
                         if jsdoc.is_some() {
                             return jsdoc;
@@ -286,25 +282,23 @@ pub fn get_js_doc_or_tag(
                     c.get_base_constructor_type_of_class_exported(class_type);
                 let static_base_type = c.get_apparent_type_exported(base_constructor_type);
                 let prop = c.get_property_of_type_exported(static_base_type, symbol_name);
-                if prop.is_some() {
-                    let prop_value_declaration = prop.value_declaration();
-                    if prop_value_declaration.is_some() && seen_symbols.insert(prop) {
-                        let js_doc = get_js_doc_or_tag(c, prop_value_declaration, seen_symbols);
-                        if js_doc.is_some() {
-                            return js_doc;
-                        }
+                if prop.is_some() && prop.value_declaration().is_some() && seen_symbols.insert(prop)
+                {
+                    let js_doc = get_js_doc_or_tag(c, prop.value_declaration(), seen_symbols);
+                    if js_doc.is_some() {
+                        return js_doc;
                     }
                 }
             } else {
                 for base_type in c.get_base_types_exported(class_type) {
                     let prop = c.get_property_of_type_exported(base_type, symbol_name);
-                    if prop.is_some() {
-                        let prop_value_declaration = prop.value_declaration();
-                        if prop_value_declaration.is_some() && seen_symbols.insert(prop) {
-                            let js_doc = get_js_doc_or_tag(c, prop_value_declaration, seen_symbols);
-                            if js_doc.is_some() {
-                                return js_doc;
-                            }
+                    if prop.is_some()
+                        && prop.value_declaration().is_some()
+                        && seen_symbols.insert(prop)
+                    {
+                        let js_doc = get_js_doc_or_tag(c, prop.value_declaration(), seen_symbols);
+                        if js_doc.is_some() {
+                            return js_doc;
                         }
                     }
                 }

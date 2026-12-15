@@ -36,8 +36,7 @@ impl Checker {
             return true;
         }
         if flags.intersects(TypeFlags::INTERSECTION) {
-            return (0..t.types().len())
-                .all(|i| self.is_valid_base_type(self.type_at(t, i)));
+            return t.types().iter().all(|&t| self.is_valid_base_type(t));
         }
         false
     }
@@ -85,39 +84,28 @@ impl Checker {
         let mut this_argument = this_argument;
         if t.object_flags().intersects(ObjectFlags::REFERENCE) {
             let target = t.target();
-            let type_parameter_count = target.as_interface_type().type_parameters().len();
-            let args = {
-                let type_arguments = self.get_type_arguments(t);
-                (type_parameter_count == type_arguments.len()).then(|| {
-                    // PERF: room for the this-argument, and no heap
-                    // allocation for up to 8 arguments.
-                    let mut args: SmallVec<[TypeId; 8]> =
-                        SmallVec::with_capacity(type_arguments.len() + 1);
-                    // PERF: a copy loop; `extend_from_slice` calls memmove
-                    // and memcpy for a few ids.
-                    args.extend(type_arguments.iter().copied());
-                    args
-                })
-            };
-            if let Some(mut args) = args {
+            let type_arguments = self.get_type_arguments(t);
+            if target.type_parameters().len() == type_arguments.len() {
                 if this_argument.is_nil() {
-                    this_argument = target.as_interface_type().this_type();
+                    this_argument = target.this_type();
                 }
+                // PERF: no heap allocation for up to 8 arguments.
+                let mut args: SmallVec<[TypeId; 8]> =
+                    SmallVec::with_capacity(type_arguments.len() + 1);
+                args.extend(type_arguments);
                 args.push(this_argument);
                 return self.create_type_reference(target, &args);
             }
             return t;
         } else if t.flags().intersects(TypeFlags::INTERSECTION) {
-            // PORT: Go `core.SameMap` + `core.Same` is "no element changed"
-            // (`None`) here.
-            let count = t.types().len();
-            let Some(new_types) =
-                self.map_stored_types_if_changed(t, count, Checker::type_at, &mut |c, ty| {
-                    c.get_type_with_this_argument(ty, this_argument, need_apparent_type)
-                })
-            else {
+            let types = t.types();
+            let new_types: SmallVec<[TypeId; 8]> = types
+                .iter()
+                .map(|&t| self.get_type_with_this_argument(t, this_argument, need_apparent_type))
+                .collect();
+            if new_types[..] == types[..] {
                 return t;
-            };
+            }
             return self.get_intersection_type(&new_types);
         }
         if need_apparent_type {
@@ -194,8 +182,7 @@ impl Checker {
         let mut readonly_computed_number_property = true;
         let mut readonly_computed_symbol_property = true;
         let mut property_symbols: Vec<SymbolId> = Vec::new();
-        let declarations = index_symbol.declarations();
-        for &declaration in declarations.iter() {
+        for declaration in index_symbol.declarations() {
             if is_index_signature_declaration(declaration) {
                 let parameters = declaration.parameters();
                 let return_type_node = declaration.type_();
@@ -333,8 +320,12 @@ impl Checker {
         }
         let mut union_type = self.undefined_type;
         if !prop_types.is_empty() {
-            union_type =
-                self.get_union_type_ex(&prop_types, UnionReduction::SUBTYPE, TypeAliasId::NIL, TypeId::NIL);
+            union_type = self.get_union_type_ex(
+                &prop_types,
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
         }
         self.new_index_info(
             key_type,
@@ -404,8 +395,7 @@ impl Checker {
 
     // Go: checker/checker.go:20223 isValidIndexKeyType
     pub fn is_valid_index_key_type(&mut self, t: TypeId) -> bool {
-        if t
-            .flags()
+        if t.flags()
             .intersects(TypeFlags::STRING | TypeFlags::NUMBER | TypeFlags::ES_SYMBOL)
         {
             return true;
@@ -414,8 +404,7 @@ impl Checker {
             return true;
         }
         if t.flags().intersects(TypeFlags::INTERSECTION) && !self.is_generic_type(t) {
-            let types = t.types();
-            return types.iter().any(|&t| self.is_valid_index_key_type(t));
+            return t.types().iter().any(|&t| self.is_valid_index_key_type(t));
         }
         false
     }
@@ -533,17 +522,14 @@ impl Checker {
             let type_node = param.type_();
             // Include parameter symbol instead of property symbol in the signature
             if param_symbol.is_some()
-                && param_symbol
-                    .flags()
-                    .intersects(SymbolFlags::PROPERTY)
+                && param_symbol.flags().intersects(SymbolFlags::PROPERTY)
                 && !is_binding_pattern(param.name())
             {
-                let name = param_symbol.name();
                 let resolve_name = self.resolve_name.clone();
                 let resolved_symbol = resolve_name(
                     self,
                     param,
-                    &name,
+                    &param_symbol.name(),
                     SymbolFlags::VALUE,
                     None,  /*nameNotFoundMessage*/
                     false, /*isUse*/
@@ -841,8 +827,7 @@ impl Checker {
         }
         if is_get_accessor_declaration(declaration) && self.has_bindable_name(declaration) {
             let symbol = self.get_symbol_of_declaration(declaration);
-            let set_accessor =
-                get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
+            let set_accessor = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
             return self.get_annotated_accessor_type(set_accessor);
         }
         self.get_return_type_of_full_signature(declaration)
@@ -1023,8 +1008,12 @@ impl Checker {
                 return return_type;
             }
             // Return a union of the return expression types.
-            return_type =
-                self.get_union_type_ex(&types, UnionReduction::SUBTYPE, TypeAliasId::NIL, TypeId::NIL);
+            return_type = self.get_union_type_ex(
+                &types,
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
         }
         if return_type.is_some() || yield_type.is_some() || next_type.is_some() {
             if yield_type.is_some() {
@@ -1148,9 +1137,8 @@ impl Checker {
                 let callee_type = self.check_expression_cached(expr.expression());
                 let merged = self.get_merged_symbol(fn_.symbol());
                 if callee_type.symbol() == merged
-                    && (!is_function_expression_or_arrow_function(
-                        fn_.symbol().value_declaration(),
-                    ) || self.is_constant_reference(expr.expression()))
+                    && (!is_function_expression_or_arrow_function(fn_.symbol().value_declaration())
+                        || self.is_constant_reference(expr.expression()))
                 {
                     is_bare_self_call = true;
                 }

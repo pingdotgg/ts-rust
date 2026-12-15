@@ -13,8 +13,7 @@ impl Checker {
         widening_kind: WideningKind,
     ) {
         if self.no_implicit_any
-            && t
-                .object_flags()
+            && t.object_flags()
                 .intersects(ObjectFlags::CONTAINS_WIDENING_TYPE)
         {
             if widening_kind == WideningKind::NORMAL
@@ -91,8 +90,7 @@ impl Checker {
     // Go: checker/checker.go:20933 reportWideningErrorsInType
     pub fn report_widening_errors_in_type(&mut self, t: TypeId) -> bool {
         let mut error_reported = false;
-        if t
-            .object_flags()
+        if t.object_flags()
             .intersects(ObjectFlags::CONTAINS_WIDENING_TYPE)
         {
             if t.flags().intersects(TypeFlags::UNION) {
@@ -111,8 +109,7 @@ impl Checker {
             } else if self.is_object_literal_type(t) {
                 for p in self.get_properties_of_object_type(t) {
                     let s = self.get_type_of_symbol(p);
-                    if s
-                        .object_flags()
+                    if s.object_flags()
                         .intersects(ObjectFlags::CONTAINS_WIDENING_TYPE)
                     {
                         error_reported = self.report_widening_errors_in_type(s);
@@ -277,9 +274,6 @@ impl Checker {
     }
 
     // Go: checker/checker.go:21055 instantiateSignatureEx
-    // PORT: the source lists are read by index instead of cloned (no call
-    // below changes the lists of `sig`), and the new lists move into the
-    // signature through `new_signature_owned`.
     pub fn instantiate_signature_ex(
         &mut self,
         sig: SignatureId,
@@ -287,71 +281,41 @@ impl Checker {
         erase_type_parameters: bool,
     ) -> SignatureId {
         let mut m = m;
-        let mut fresh_type_parameters: Vec<TypeId> = Vec::new();
-        let type_parameter_count = sig.type_parameters().len();
-        if type_parameter_count != 0 && !erase_type_parameters {
+        let type_parameters = sig.type_parameters();
+        let mut fresh_type_parameters = List::NIL;
+        if !type_parameters.is_empty() && !erase_type_parameters {
             // First create a fresh set of type parameters, then include a mapping from the old to the
             // new type parameters in the mapper function. Finally store this mapper in the new type
             // parameters such that we can use it when instantiating constraints.
-            fresh_type_parameters.reserve_exact(type_parameter_count);
-            for i in 0..type_parameter_count {
-                let tp = sig.type_parameters()[i];
-                let fresh = self.clone_type_parameter(tp);
-                fresh_type_parameters.push(fresh);
-            }
-            // PORT: `new_type_mapper(sig.type_parameters, fresh)` inlined,
-            // so the array form copies the source list straight from the
-            // signature into the mapper (the copy `new_array_type_mapper`
-            // makes) and the single form copies nothing.
-            let fresh_mapper = if type_parameter_count == 1 {
-                let source = sig.type_parameters()[0];
-                self.new_simple_type_mapper(source, fresh_type_parameters[0])
-            } else {
-                let sources: List<TypeId> = sig.type_parameters().as_slice().into();
-                let targets: List<TypeId> = fresh_type_parameters.as_slice().into();
-                self.new_array_type_mapper_shared(sources, targets)
-            };
+            let fresh: SmallVec<[TypeId; 8]> = type_parameters
+                .into_iter()
+                .map(|tp| self.clone_type_parameter(tp))
+                .collect();
+            fresh_type_parameters = self.list(&fresh);
+            let fresh_mapper = self.new_type_mapper_shared(type_parameters, fresh_type_parameters);
             m = self.combine_type_mappers(fresh_mapper, m);
-            for &tp in &fresh_type_parameters {
+            for tp in fresh_type_parameters {
                 tp.as_type_parameter().set_mapper(m);
             }
         }
         // Don't compute resolvedReturnType and resolvedTypePredicate now,
         // because using `mapper` now could trigger inferences to become fixed. (See `createInferenceContext`.)
         // See GH#17600.
-        let (sig_flags, sig_declaration, sig_this_parameter, sig_min_argument_count) = {
-            let s = sig;
-            (
-                s.flags(),
-                s.declaration(),
-                s.this_parameter(),
-                s.min_argument_count(),
-            )
-        };
-        let this_parameter = self.instantiate_symbol(sig_this_parameter, m);
-        // PORT: `instantiate_symbols(sig.parameters, m)`: every parameter is
-        // instantiated once, in order. Go may return the input slice when
-        // nothing changes; the Rust signature owns its list either way.
-        let parameter_count = sig.parameters().len();
-        let mut parameters: Vec<SymbolId> = Vec::with_capacity(parameter_count);
-        for i in 0..parameter_count {
-            let parameter = sig.parameters()[i];
-            let instantiated = self.instantiate_symbol(parameter, m);
-            parameters.push(instantiated);
-        }
-        let result = self.new_signature_owned(
-            sig_flags & SignatureFlags::PROPAGATING_FLAGS,
-            sig_declaration,
+        let this_parameter = self.instantiate_symbol(sig.this_parameter(), m);
+        let parameters =
+            self.instantiate_shared_list(sig.parameters(), m, Checker::instantiate_symbol);
+        let result = self.new_signature(
+            sig.flags() & SignatureFlags::PROPAGATING_FLAGS,
+            sig.declaration(),
             fresh_type_parameters,
             this_parameter,
             parameters,
             TypeId::NIL,          /*resolvedReturnType*/
             TypePredicateId::NIL, /*resolvedTypePredicate*/
-            sig_min_argument_count,
+            sig.min_argument_count(),
         );
-        let r = result;
-        r.target = sig;
-        r.mapper = m;
+        result.set_target(sig);
+        result.set_mapper(m);
         result
     }
 
@@ -362,40 +326,28 @@ impl Checker {
         if new_value_type == value_type {
             return info;
         }
-        let (key_type, is_readonly, declaration, components) = {
-            let i = info;
-            (
-                i.key_type(),
-                i.is_readonly(),
-                i.declaration(),
-                i.components(),
-            )
-        };
         self.new_index_info(
-            key_type,
+            info.key_type(),
             new_value_type,
-            is_readonly,
-            declaration,
-            &components,
+            info.is_readonly(),
+            info.declaration(),
+            &info.components(),
         )
     }
 
     // Go: checker/checker.go:21086 resolveAnonymousTypeMembers
     pub fn resolve_anonymous_type_members(&mut self, t: TypeId) {
-        let (d_target, d_mapper) = {
-            let d = t.as_object_type();
-            (d.target(), d.mapper())
-        };
-        if d_target.is_some() {
+        let d = t.as_object_type();
+        if d.target().is_some() {
             self.set_structured_type_members(t, SymbolTable::NIL, &[], &[], &[]);
-            let properties = self.get_properties_of_object_type(d_target);
-            let members = self.create_instantiated_symbol_table(&properties, d_mapper);
-            let call_signatures =
-                self.instantiate_signatures_of_type(d_target, SignatureKind::CALL, d_mapper);
-            let construct_signatures =
-                self.instantiate_signatures_of_type(d_target, SignatureKind::CONSTRUCT, d_mapper);
-            let target_index_infos = self.get_index_infos_of_type(d_target);
-            let index_infos = self.instantiate_index_infos(&target_index_infos, d_mapper);
+            let properties = self.get_properties_of_object_type(d.target());
+            let members = self.create_instantiated_symbol_table(&properties, d.mapper());
+            let calls = self.get_signatures_of_type(d.target(), SignatureKind::CALL);
+            let call_signatures = self.instantiate_signatures(&calls, d.mapper());
+            let constructs = self.get_signatures_of_type(d.target(), SignatureKind::CONSTRUCT);
+            let construct_signatures = self.instantiate_signatures(&constructs, d.mapper());
+            let target_index_infos = self.get_index_infos_of_type(d.target());
+            let index_infos = self.instantiate_index_infos(&target_index_infos, d.mapper());
             self.set_structured_type_members(
                 t,
                 members,
@@ -405,8 +357,7 @@ impl Checker {
             );
             return;
         }
-        let t_symbol = t.symbol();
-        let symbol = self.get_merged_symbol(t_symbol);
+        let symbol = self.get_merged_symbol(t.symbol());
         if symbol.flags().intersects(SymbolFlags::TYPE_LITERAL) {
             self.set_structured_type_members(t, SymbolTable::NIL, &[], &[], &[]);
             let members = self.get_members_of_symbol(symbol);
@@ -430,16 +381,12 @@ impl Checker {
         if symbol == self.global_this_symbol {
             let vars_only = SymbolTable::new(&self.heap);
             for p in members.values() {
-                let (p_flags, p_name, p_declarations) = {
-                    let ps = p;
-                    (ps.flags(), ps.name(), ps.declarations())
-                };
-                if !p_flags.intersects(SymbolFlags::BLOCK_SCOPED)
-                    && !(p_flags.intersects(SymbolFlags::VALUE_MODULE)
-                        && !p_declarations.is_empty()
-                        && p_declarations.iter().all(|&d| is_ambient_module(d)))
+                if !p.flags().intersects(SymbolFlags::BLOCK_SCOPED)
+                    && !(p.flags().intersects(SymbolFlags::VALUE_MODULE)
+                        && !p.declarations().is_empty()
+                        && p.declarations().into_iter().all(is_ambient_module))
                 {
-                    vars_only.set(&self.heap, p_name, p);
+                    vars_only.set(&self.heap, p.name(), p);
                 }
             }
             members = vars_only;
@@ -453,7 +400,6 @@ impl Checker {
                 .flags()
                 .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION | TypeFlags::TYPE_VARIABLE)
             {
-                // PORT: Go `maps.Clone(members)` (nil stays nil).
                 members = members.copy(&self.heap);
                 let base_properties = self.get_properties_of_type(base_constructor_type);
                 self.add_inherited_members(members, &base_properties);
@@ -464,7 +410,7 @@ impl Checker {
         }
         let index_symbol = members.get(INTERNAL_SYMBOL_NAME_INDEX);
         if index_symbol.is_some() {
-            let sibling_symbols = members.values();
+            let sibling_symbols: Vec<SymbolId> = members.values().collect();
             index_infos = self.get_index_infos_of_index_symbol(index_symbol, &sibling_symbols);
         } else {
             if base_constructor_index_info.is_some() {
@@ -472,28 +418,20 @@ impl Checker {
             }
             if symbol.flags().intersects(SymbolFlags::ENUM) {
                 let declared_type = self.get_declared_type_of_symbol(symbol);
-                let is_enum = declared_type.flags().intersects(TypeFlags::ENUM) || {
-                    let properties = t.as_object_type().properties();
-                    properties.iter().any(|&prop| {
+                if declared_type.flags().intersects(TypeFlags::ENUM)
+                    || d.properties().into_iter().any(|prop| {
                         let prop_type = self.get_type_of_symbol(prop);
                         prop_type.flags().intersects(TypeFlags::NUMBER_LIKE)
                     })
-                };
-                if is_enum {
+                {
                     index_infos.push(self.enum_number_index_info);
                 }
             }
         }
-        {
-            let ty = t;
-            let d = &mut ty.as_object_type();
-            let (signatures, call_signature_count) =
-                (d.signatures(), d.call_signature_count());
-            d.set_signatures(signatures, call_signature_count, index_infos.into());
-            // memberflags1: code runs between these writes, so each one
-            // clears the weak bit.
-            ty.clear_weak_bits();
-        }
+        d.set_index_infos(self.list(&index_infos));
+        // memberflags1: code runs between these writes, so each one
+        // clears the weak bit.
+        d.clear_weak_bits();
         // We resolve the members before computing the signatures because a signature may use
         // typeof with a qualified name expression that circularly references the type we are
         // in the process of resolving (see issue #6072). The temporarily empty signature list
@@ -503,30 +441,20 @@ impl Checker {
             .intersects(SymbolFlags::FUNCTION | SymbolFlags::METHOD)
         {
             let signatures = self.get_signatures_of_symbol(symbol);
-            let ty = t;
-            let d = &mut ty.as_object_type();
-            let call_signature_count = signatures.len() as i32;
-            let index_infos = d.index_infos();
-            d.set_signatures(signatures.into(), call_signature_count, index_infos);
-            ty.clear_weak_bits();
+            d.set_signatures_list(self.list(&signatures));
+            d.set_call_signature_count(signatures.len() as i32);
+            d.clear_weak_bits();
         }
         // And likewise for construct signatures for classes
         if symbol.flags().intersects(SymbolFlags::CLASS) {
             let class_type = self.get_declared_type_of_class_or_interface(symbol);
-            let symbol_members = symbol.members();
-            let constructor_symbol = symbol_members.get(INTERNAL_SYMBOL_NAME_CONSTRUCTOR);
+            let constructor_symbol = symbol.members().get(INTERNAL_SYMBOL_NAME_CONSTRUCTOR);
             let mut construct_signatures = self.get_signatures_of_symbol(constructor_symbol);
             if construct_signatures.is_empty() {
                 construct_signatures = self.get_default_construct_signatures(class_type);
             }
-            let ty = t;
-            let d = &mut ty.as_object_type();
-            let mut signatures = d.signatures().to_vec();
-            signatures.extend(construct_signatures);
-            let (call_signature_count, index_infos) =
-                (d.call_signature_count(), d.index_infos());
-            d.set_signatures(signatures.into(), call_signature_count, index_infos);
-            ty.clear_weak_bits();
+            d.set_signatures_list(self.append_to_list(d.signatures(), &construct_signatures));
+            d.clear_weak_bits();
         }
     }
 
@@ -550,15 +478,11 @@ impl Checker {
 
     // Go: checker/checker.go:21185 instantiateSymbolTable
     pub fn instantiate_symbol_table(&mut self, symbols: SymbolTable, m: MapperId) -> SymbolTable {
-        if symbols.len() == 0 {
+        if symbols.is_empty() {
             return SymbolTable::NIL;
         }
         let result = SymbolTable::with_capacity(&self.heap, symbols.len());
-        // PERF: the snapshot of the table (the loop calls `&mut self`
-        // methods) goes on the stack when it is small, in place of the
-        // `entries()` Vec. Same entries in the same order.
-        let entries: SmallVec<[(Name, SymbolId); 16]> = symbols.iter().collect();
-        for (id, symbol) in entries {
+        for (id, symbol) in symbols {
             if self.is_named_member(symbol, &id) {
                 let instantiated = self.instantiate_symbol(symbol, m);
                 result.set(&self.heap, id, instantiated);
@@ -584,7 +508,7 @@ impl Checker {
                 links.name_type,
             )
         };
-        if m.is_some() && self.mapper(m).maps_this_only() && self.is_thisless(symbol) {
+        if m.is_some() && m.maps_this_only() && self.is_thisless(symbol) {
             return symbol;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
@@ -599,22 +523,15 @@ impl Checker {
                 return symbol;
             }
         }
-        // Create a new transient symbol that shares the underlying data with the original symbol.
-        // PERF (instfast1): the source symbol is read once for the test and
-        // the copy when it is not an instantiation itself (99% of the calls).
-        let source = symbol;
-        let full = if source.check_flags().intersects(CheckFlags::INSTANTIATED) {
+        if symbol.check_flags().intersects(CheckFlags::INSTANTIATED) {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
             // type mappers. This ensures that original type identities are properly preserved and that aliases
             // always reference a non-aliases.
             symbol = links_target;
             m = self.combine_type_mappers(links_mapper, m);
-            instantiated_symbol_of(symbol)
-        } else {
-            instantiated_symbol_of(source)
-        };
-        self.symbol_count += 1;
-        let result = self.symbols.push_symbol(full);
+        }
+        // Create a new transient symbol that shares the underlying data with the original symbol.
+        let result = self.instantiated_symbol_of(symbol);
         // PERF: Go `Get` and then sets three fields. `result` is new, so its
         // record is added once with every field set.
         self.value_symbol_links.insert_new_by_id(
@@ -636,7 +553,7 @@ impl Checker {
     // assumed not to be free of "this" references.
     // Go: checker/checker.go:21239 isThisless
     pub fn is_thisless(&self, symbol: SymbolId) -> bool {
-        let declarations = &symbol.declarations();
+        let declarations = symbol.declarations();
         if declarations.len() == 1 {
             let declaration = declarations[0];
             if declaration.is_some() {
@@ -660,38 +577,36 @@ impl Checker {
         }
         false
     }
-}
 
-/// The new symbol of Go `instantiateSymbol` for source `s`: its flags with
-/// TRANSIENT, the check flags it keeps with INSTANTIATED, and the data that
-/// Go `newSharedDataSymbol` (checker.go:14346, #64691) shares with `s`: name,
-/// declarations, value declaration, parent, members, exports and export
-/// symbol. Go calls newSharedDataSymbol and then sets the check flags; the
-/// port builds the full symbol and pushes it once.
-/// PORT: Go shares one `symbolData`, so a later set on either symbol writes
-/// both. Here the instance gets a copy (a `SymbolTable` is an id, so the
-/// tables themselves are shared). The copy reads the same as the shared data
-/// because no Go setter writes these fields of a symbol after it can be
-/// instantiated: every setter writes a symbol that its own function made,
-/// or a merge or late-bind target before its members are resolved (the
-/// #64691 setter audit, bump E lane L3 report).
-#[inline(always)]
-pub(crate) fn instantiated_symbol_of(s: SymbolId) -> Symbol {
-    Symbol {
-        flags: s.flags() | SymbolFlags::TRANSIENT,
-        check_flags: CheckFlags::INSTANTIATED
-            | s.check_flags()
-                & (CheckFlags::READONLY
-                    | CheckFlags::LATE
-                    | CheckFlags::OPTIONAL_PARAMETER
-                    | CheckFlags::REST_PARAMETER),
-        name: s.name(),
-        declarations: s.declarations(),
-        value_declaration: s.value_declaration(),
-        members: s.members(),
-        exports: s.exports(),
-        parent: s.parent(),
-        export_symbol: s.export_symbol(),
+    /// The new symbol of Go `instantiateSymbol` for source `s`: its flags with
+    /// TRANSIENT, the check flags it keeps with INSTANTIATED, and the data that
+    /// Go `newSharedDataSymbol` (checker.go:14346, #64691) shares with `s`: name,
+    /// declarations, value declaration, parent, members, exports and export
+    /// symbol.
+    /// PORT: Go shares one `symbolData`, so a later set on either symbol writes
+    /// both. Here the instance gets a copy (both hold the same tables). The copy
+    /// reads the same as the shared data because no Go setter writes these
+    /// fields of a symbol after it can be instantiated: every setter writes a
+    /// symbol that its own function made, or a merge or late-bind target before
+    /// its members are resolved (the #64691 setter audit, bump E lane L3
+    /// report).
+    pub(crate) fn instantiated_symbol_of(&mut self, s: SymbolId) -> SymbolId {
+        let kept = CheckFlags::READONLY
+            | CheckFlags::LATE
+            | CheckFlags::OPTIONAL_PARAMETER
+            | CheckFlags::REST_PARAMETER;
+        let result = self.new_symbol_ex(
+            s.flags(),
+            s.name(),
+            CheckFlags::INSTANTIATED | s.check_flags() & kept,
+        );
+        result.set_declarations(s.declarations());
+        result.set_value_declaration(s.value_declaration());
+        result.set_members(s.members());
+        result.set_exports(s.exports());
+        result.set_parent(s.parent());
+        result.set_export_symbol(s.export_symbol());
+        result
     }
 }
 
@@ -760,8 +675,7 @@ impl Checker {
         let base_constructor_type = self.get_base_constructor_type_of_class(class_type);
         let base_signatures =
             self.get_signatures_of_type(base_constructor_type, SignatureKind::CONSTRUCT);
-        let class_symbol = class_type.symbol();
-        let declaration = get_class_like_declaration_of_symbol(class_symbol);
+        let declaration = get_class_like_declaration_of_symbol(class_type.symbol());
         let is_abstract =
             declaration.is_some() && has_syntactic_modifier(declaration, ModifierFlags::ABSTRACT);
         if base_signatures.is_empty() {
@@ -770,23 +684,17 @@ impl Checker {
             } else {
                 SignatureFlags::CONSTRUCT
             };
-            let local_type_parameters = class_type
-                .as_interface_type()
-                .local_type_parameters()
-                .to_vec();
-            let sig = self.new_signature(
+            let local_type_parameters = self.class_local_type_parameters(class_type);
+            return vec![self.new_signature(
                 flags,
                 Node::NIL,
-                &local_type_parameters,
+                local_type_parameters,
                 SymbolId::NIL,
-                &[],
+                List::NIL,
                 class_type,
                 TypePredicateId::NIL,
                 0,
-            );
-            let origin = self.class_type_parameters_origin(class_type);
-            sig.set_type_parameters_origin(origin);
-            return vec![sig];
+            )];
         }
         let base_type_node = self.get_base_type_node_of_class(class_type);
         let is_java_script = declaration.is_some() && is_in_js_file(declaration);
@@ -812,19 +720,12 @@ impl Checker {
                 } else {
                     self.clone_signature(base_sig)
                 };
-                let local_type_parameters = class_type
-                    .as_interface_type()
-                    .local_type_parameters()
-                    .to_vec();
-                let origin = self.class_type_parameters_origin(class_type);
-                let s = sig;
-                s.set_type_parameters(local_type_parameters);
-                s.type_parameters_origin = origin;
-                s.set_resolved_return_type(class_type);
+                sig.set_type_parameters(self.class_local_type_parameters(class_type));
+                sig.set_resolved_return_type(class_type);
                 if is_abstract {
-                    s.set_flags(s.flags() | SignatureFlags::ABSTRACT);
+                    sig.set_flags(sig.flags() | SignatureFlags::ABSTRACT);
                 } else {
-                    s.set_flags(s.flags().without(SignatureFlags::ABSTRACT));
+                    sig.set_flags(sig.flags().without(SignatureFlags::ABSTRACT));
                 }
                 result.push(sig);
             }
@@ -832,35 +733,27 @@ impl Checker {
         result
     }
 
-    /// `get_property_name_from_type` as an interned `Name`. String literal
-    /// and unique symbol names are interned from the type with no `String`.
+    /// `get_property_name_from_type` as a `Name`.
     ///
-    /// PORT: a string or number literal type keeps its name after the first
-    /// call, so each mapped member does not intern the text again or format
-    /// the number again. The literal value never changes.
+    /// PORT: a number literal type keeps its name after the first call, so
+    /// each mapped member does not format the number again. The literal value
+    /// never changes.
     pub fn get_property_name_from_type_as_name(&self, t: TypeId) -> Name {
-        let ty = t;
-        if ty
-            .flags()
-            .intersects(TypeFlags::STRING_LITERAL | TypeFlags::NUMBER_LITERAL)
-        {
-            let literal = ty.as_literal_type();
-            return literal
-                .property_name()
-                .get_or_init(|| match literal.value.as_ref() {
-                    Some(LiteralValue::String(s))
-                        if ty.flags().intersects(TypeFlags::STRING_LITERAL) =>
-                    {
-                        Name::from(s.as_str())
-                    }
-                    _ => Name::from(self.get_property_name_from_type(t)),
-                })
-                .clone();
+        let flags = t.flags();
+        if flags.intersects(TypeFlags::STRING_LITERAL) && t.literal_kind() == LiteralKind::String {
+            return t.as_literal_type().literal_text();
         }
-        if ty.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
-            return Name::from(ty.as_unique_es_symbol_type().name().as_str());
+        if flags.intersects(TypeFlags::NUMBER_LITERAL) {
+            let literal = t.as_literal_type();
+            if literal.property_name().is_empty() {
+                literal.set_property_name(self.get_property_name_from_type(t).into());
+            }
+            return literal.property_name();
         }
-        Name::from(self.get_property_name_from_type(t).as_str())
+        if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
+            return t.as_unique_es_symbol_type().name();
+        }
+        self.get_property_name_from_type(t).into()
     }
 
     // Go: checker/checker.go:21335 resolveMappedTypeMembers
@@ -898,19 +791,14 @@ impl Checker {
                         // String enum members from separate enums with identical values
                         // are distinct types with the same property name. Make the resulting
                         // property symbol's name type be the union of those enum member types.
-                        // PERF: intern1 fix 3. Lookups by `Name`: an id
-                        // compare with the hash the interner keeps.
-                        let existing_prop = members.get(&prop_name);
+                        let existing_prop = members.get(prop_name);
                         if existing_prop.is_some() {
-                            let existing_name_type = c
-                                .value_symbol_links
-                                .get_by_id(existing_prop)
-                                .name_type;
+                            let existing_name_type =
+                                c.value_symbol_links.get_by_id(existing_prop).name_type;
                             let name_type_union =
                                 c.get_union_type(&[existing_name_type, prop_name_type]);
-                            c.value_symbol_links
-                                .get_by_id(existing_prop)
-                                .name_type = name_type_union;
+                            c.value_symbol_links.get_by_id(existing_prop).name_type =
+                                name_type_union;
                             let existing_key_type =
                                 c.mapped_symbol_links.get(existing_prop).key_type;
                             let key_type_union = c.get_union_type(&[existing_key_type, key_type]);
@@ -919,17 +807,14 @@ impl Checker {
                             let mut modifiers_prop = SymbolId::NIL;
                             if c.is_type_usable_as_property_name(key_type) {
                                 let key_name = c.get_property_name_from_type_as_name(key_type);
-                                modifiers_prop =
-                                    c.get_property_of_type_name(modifiers_type, &key_name);
+                                modifiers_prop = c.get_property_of_type(modifiers_type, key_name);
                             }
                             let is_optional = template_modifiers
                                 .intersects(MappedTypeModifiers::INCLUDE_OPTIONAL)
                                 || !template_modifiers
                                     .intersects(MappedTypeModifiers::EXCLUDE_OPTIONAL)
                                     && modifiers_prop.is_some()
-                                    && modifiers_prop
-                                        .flags()
-                                        .intersects(SymbolFlags::OPTIONAL);
+                                    && modifiers_prop.flags().intersects(SymbolFlags::OPTIONAL);
                             let is_readonly = template_modifiers
                                 .intersects(MappedTypeModifiers::INCLUDE_READONLY)
                                 || !template_modifiers
@@ -939,9 +824,7 @@ impl Checker {
                             let strip_optional = c.strict_null_checks
                                 && !is_optional
                                 && modifiers_prop.is_some()
-                                && modifiers_prop
-                                    .flags()
-                                    .intersects(SymbolFlags::OPTIONAL);
+                                && modifiers_prop.flags().intersects(SymbolFlags::OPTIONAL);
                             let mut late_flag = CheckFlags::NONE;
                             if modifiers_prop.is_some() {
                                 late_flag = modifiers_prop.check_flags() & CheckFlags::LATE;
@@ -953,22 +836,22 @@ impl Checker {
                                     } else {
                                         SymbolFlags::NONE
                                     },
-                                // PERF: the `Name`, not its text, so the name
-                                // is not interned a second time.
-                                prop_name.clone(),
+                                prop_name,
                             );
-                            prop.set_check_flags(late_flag
-                                | CheckFlags::MAPPED
-                                | if is_readonly {
-                                    CheckFlags::READONLY
-                                } else {
-                                    CheckFlags::NONE
-                                }
-                                | if strip_optional {
-                                    CheckFlags::STRIP_OPTIONAL
-                                } else {
-                                    CheckFlags::NONE
-                                });
+                            prop.set_check_flags(
+                                late_flag
+                                    | CheckFlags::MAPPED
+                                    | if is_readonly {
+                                        CheckFlags::READONLY
+                                    } else {
+                                        CheckFlags::NONE
+                                    }
+                                    | if strip_optional {
+                                        CheckFlags::STRIP_OPTIONAL
+                                    } else {
+                                        CheckFlags::NONE
+                                    },
+                            );
                             // PERF: Go `Get` and then sets the fields. `prop`
                             // is new, so each record is added once with its
                             // fields set. A nil `modifiers_prop` is the
@@ -989,8 +872,7 @@ impl Checker {
                                 },
                             );
                             if modifiers_prop.is_some() && should_link_prop_declarations {
-                                let declarations = modifiers_prop.declarations();
-                                prop.set_declarations(declarations);
+                                prop.set_declarations(modifiers_prop.declarations());
                             }
                             members.set(&c.heap, prop_name, prop);
                         }
@@ -1063,10 +945,7 @@ impl Checker {
             .resolved_type
             .is_nil()
         {
-            let mapped_type = self
-                .value_symbol_links
-                .get_by_id(symbol)
-                .containing_type;
+            let mapped_type = self.value_symbol_links.get_by_id(symbol).containing_type;
             let pushed = self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,
@@ -1102,10 +981,7 @@ impl Checker {
                 && !self.maybe_type_of_kind(prop_type, TypeFlags::UNDEFINED | TypeFlags::VOID)
             {
                 prop_type = self.get_optional_type(prop_type, true /*isProperty*/);
-            } else if symbol
-                .check_flags()
-                .intersects(CheckFlags::STRIP_OPTIONAL)
-            {
+            } else if symbol.check_flags().intersects(CheckFlags::STRIP_OPTIONAL) {
                 prop_type = self.remove_missing_or_undefined_type(prop_type);
             }
             if self.pop_type_resolution() {
@@ -1129,9 +1005,7 @@ impl Checker {
                 );
             }
         }
-        self.value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type
+        self.value_symbol_links.get_by_id(symbol).resolved_type
     }
 
     // Return the lower bound of the key type in a mapped type. Intuitively, the lower
@@ -1141,25 +1015,27 @@ impl Checker {
     pub fn get_lower_bound_of_key_type(&mut self, t: TypeId) -> TypeId {
         let flags = t.flags();
         if flags.intersects(TypeFlags::INDEX) {
-            let index_target = t.as_index_type().target();
-            let t = self.get_apparent_type(index_target);
+            let t = self.get_apparent_type(t.as_index_type().target());
             if self.is_generic_tuple_type(t) {
                 return self.get_known_keys_of_tuple_type(t);
             }
             return self.get_index_type(t);
         } else if flags.intersects(TypeFlags::CONDITIONAL) {
-            let (is_distributive, root_check_type) = {
-                let root = t.as_conditional_type().root();
-                (root.is_distributive(), root.check_type())
-            };
-            if is_distributive {
-                let check_type = t.as_conditional_type().check_type();
+            let conditional = t.as_conditional_type();
+            let root = conditional.root();
+            if root.is_distributive() {
+                let check_type = conditional.check_type();
                 let constraint = self.get_lower_bound_of_key_type(check_type);
                 if constraint != check_type {
-                    let t_mapper = t.as_conditional_type().mapper();
-                    let mapper = self.prepend_type_mapping(root_check_type, constraint, t_mapper);
+                    let mapper = self.prepend_type_mapping(
+                        root.check_type(),
+                        constraint,
+                        conditional.mapper(),
+                    );
                     return self.get_conditional_type_instantiation(
-                        t, mapper, false, /*forConstraint*/
+                        t,
+                        mapper,
+                        false, /*forConstraint*/
                         TypeAliasId::NIL,
                     );
                 }
@@ -1231,43 +1107,37 @@ impl Checker {
     // Go: checker/checker.go:21512 getArrayMemberCallSignatures
     pub fn get_array_member_call_signatures(&mut self, t: TypeId) -> Vec<SignatureId> {
         // Check if union is exclusively instantiations of a member of the global Array or ReadonlyArray type.
-        let mut member_name = String::new();
-        let types = t.types();
-        for (i, u) in types.into_iter().enumerate() {
-            let (u_object_flags, u_symbol) = {
-                let ut = u;
-                (ut.object_flags(), ut.symbol())
-            };
-            if !u_object_flags.intersects(ObjectFlags::INSTANTIATED) || u_symbol.is_nil() || {
-                let u_parent = u_symbol.parent();
-                u_parent.is_nil() || !self.is_array_or_tuple_symbol(u_parent)
-            } {
+        let mut member_name = Name::EMPTY;
+        for (i, u) in t.types().into_iter().enumerate() {
+            let symbol = u.symbol();
+            if !u.object_flags().intersects(ObjectFlags::INSTANTIATED)
+                || symbol.is_nil()
+                || symbol.parent().is_nil()
+                || !self.is_array_or_tuple_symbol(symbol.parent())
+            {
                 return Vec::new();
             }
             if i == 0 {
-                member_name = u_symbol.name().to_string();
-            } else if member_name != u_symbol.name() {
+                member_name = symbol.name();
+            } else if member_name != symbol.name() {
                 return Vec::new();
             }
         }
         // Transform the type from `(A[] | B[])["member"]` to `(A | B)[]["member"]` (since we pretend array is covariant anyway).
         let array_arg = self.map_type(t, &mut |c: &mut Checker, u: TypeId| {
-            let u_mapper = u.mapper();
-            let u_parent = u.symbol().parent();
-            let array_type = if c.is_readonly_array_symbol(u_parent) {
+            let array_type = if c.is_readonly_array_symbol(u.symbol().parent()) {
                 c.global_readonly_array_type
             } else {
                 c.global_array_type
             };
             let type_parameter = array_type.as_interface_type().type_parameters()[0];
-            c.get_mapped_type(type_parameter, u_mapper)
+            c.get_mapped_type(type_parameter, u.mapper())
         });
         let readonly = self.some_type(t, &mut |c: &mut Checker, u: TypeId| {
-            let u_parent = u.symbol().parent();
-            c.is_readonly_array_symbol(u_parent)
+            c.is_readonly_array_symbol(u.symbol().parent())
         });
         let array_type = self.create_array_type_ex(array_arg, readonly);
-        let prop_type = self.get_type_of_property_of_type(array_type, &member_name);
+        let prop_type = self.get_type_of_property_of_type(array_type, member_name);
         self.get_signatures_of_type(prop_type, SignatureKind::CALL)
             .to_vec()
     }
@@ -1425,21 +1295,15 @@ impl Checker {
     ) -> SignatureId {
         let left_type_parameters = left.type_parameters();
         let right_type_parameters = right.type_parameters();
-        let (type_params, type_params_origin) = if left_type_parameters.is_empty() {
-            (
-                right_type_parameters.clone(),
-                self.share_type_parameters_origin(right),
-            )
+        let type_params = if left_type_parameters.is_empty() {
+            right_type_parameters
         } else {
-            (
-                left_type_parameters.clone(),
-                self.share_type_parameters_origin(left),
-            )
+            left_type_parameters
         };
         let mut param_mapper = MapperId::NIL;
         if !left_type_parameters.is_empty() && !right_type_parameters.is_empty() {
             // We just use the type parameter defaults from the first signature
-            param_mapper = self.new_type_mapper(&right_type_parameters, &left_type_parameters);
+            param_mapper = self.new_type_mapper_shared(right_type_parameters, left_type_parameters);
         }
         let mut flags = (left.flags() | right.flags())
             & SignatureFlags::PROPAGATING_FLAGS.without(SignatureFlags::HAS_REST_PARAMETER);
@@ -1454,58 +1318,46 @@ impl Checker {
         {
             flags |= SignatureFlags::HAS_REST_PARAMETER;
         }
-        let (left_this_parameter, right_this_parameter) = (
+        let this_param = self.combine_union_or_intersection_this_param(
             left.this_parameter(),
             right.this_parameter(),
-        );
-        let this_param = self.combine_union_or_intersection_this_param(
-            left_this_parameter,
-            right_this_parameter,
             param_mapper,
             is_union,
         );
-        let min_arg_count = std::cmp::max(
-            left.min_argument_count(),
-            right.min_argument_count(),
-        );
+        let min_arg_count = std::cmp::max(left.min_argument_count(), right.min_argument_count());
         let result = self.new_signature(
             flags,
             declaration,
-            &type_params,
+            type_params,
             this_param,
-            &params,
+            self.list(&params),
             TypeId::NIL,
             TypePredicateId::NIL,
             min_arg_count,
         );
-        result.set_type_parameters_origin(type_params_origin);
         let left_composite = left.composite();
-        let left_mapper = left.mapper();
-        let mut left_signatures: Vec<SignatureId> = match &left_composite {
-            Some(composite) if composite.is_union => composite.signatures.clone(),
-            _ => vec![left],
+        let mut left_signatures = if left_composite.is_some() && left_composite.is_union() {
+            left_composite.signatures().to_vec()
+        } else {
+            vec![left]
         };
         left_signatures.push(right);
-        result.set_composite(Some(Rc::new(CompositeSignature {
+        result.set_composite(CompositeSignature::new(
+            &self.heap,
             is_union,
-            signatures: left_signatures,
-        })));
+            &left_signatures,
+        ));
+        let left_is_same_composite =
+            left_composite.is_some() && left_composite.is_union() == is_union;
         if param_mapper.is_some() {
-            if left_composite
-                .as_ref()
-                .is_some_and(|c| c.is_union == is_union)
-                && left_mapper.is_some()
-            {
-                let combined = self.combine_type_mappers(left_mapper, param_mapper);
+            if left_is_same_composite && left.mapper().is_some() {
+                let combined = self.combine_type_mappers(left.mapper(), param_mapper);
                 result.set_mapper(combined);
             } else {
                 result.set_mapper(param_mapper);
             }
-        } else if left_composite
-            .as_ref()
-            .is_some_and(|c| c.is_union == is_union)
-        {
-            result.set_mapper(left_mapper);
+        } else if left_is_same_composite {
+            result.set_mapper(left.mapper());
         }
         result
     }
@@ -1555,15 +1407,15 @@ impl Checker {
                 either_has_effective_rest && !needs_extra_rest_element && i == (longest_count - 1);
             let is_optional = i >= self.get_min_argument_count(longest)
                 && i >= self.get_min_argument_count(shorter);
-            let mut left_name = String::new();
-            let mut right_name = String::new();
+            let mut left_name = Name::EMPTY;
+            let mut right_name = Name::EMPTY;
             if i < left_count {
-                left_name = self.get_parameter_name_at_position(left, i);
+                left_name = self.get_parameter_name_at_position(left, i).into();
             }
             if i < right_count {
-                right_name = self.get_parameter_name_at_position(right, i);
+                right_name = self.get_parameter_name_at_position(right, i).into();
             }
-            let mut param_name = String::new();
+            let mut param_name = Name::EMPTY;
             if left_name == right_name {
                 param_name = left_name;
             } else if left_name.is_empty() {
@@ -1572,7 +1424,7 @@ impl Checker {
                 param_name = left_name;
             }
             if param_name.is_empty() {
-                param_name = format!("arg{i}");
+                param_name = format!("arg{i}").into();
             }
             let param_symbol = self.new_symbol_ex(
                 SymbolFlags::FUNCTION_SCOPED_VARIABLE
@@ -1581,7 +1433,7 @@ impl Checker {
                     } else {
                         SymbolFlags::NONE
                     },
-                param_name.as_str(),
+                param_name,
                 if is_rest_param {
                     CheckFlags::REST_PARAMETER
                 } else if is_optional {
@@ -1607,8 +1459,7 @@ impl Checker {
                 CheckFlags::REST_PARAMETER,
             );
             // Go `links := c.valueSymbolLinks.Get(restParamSymbol)` gives the id here.
-            self.value_symbol_links
-                .get_by_id(rest_param_symbol);
+            self.value_symbol_links.get_by_id(rest_param_symbol);
             let type_at_position = self.get_type_at_position(shorter, longest_count);
             let mut resolved_type = self.create_array_type(type_at_position);
             self.value_symbol_links
@@ -1715,7 +1566,7 @@ impl Checker {
         let mut signatures = signatures;
         for &sig in new_signatures {
             let should_append = signatures.is_empty()
-                || signatures.clone().into_iter().all(|s| {
+                || signatures.iter().all(|&s| {
                     self.compare_signatures_identical(
                         s,
                         sig,
@@ -1742,33 +1593,21 @@ impl Checker {
         union: bool,
     ) -> Vec<IndexInfoId> {
         let mut index_infos = index_infos;
-        let (new_key_type, new_value_type, new_is_readonly) = {
-            let n = new_info;
-            (n.key_type(), n.value_type(), n.is_readonly())
-        };
         for i in 0..index_infos.len() {
             let info = index_infos[i];
-            let (key_type, value_type, is_readonly) = {
-                let n = info;
-                (n.key_type(), n.value_type(), n.is_readonly())
-            };
-            if key_type == new_key_type {
-                let result_value_type;
-                let result_is_readonly;
+            if info.key_type() == new_info.key_type() {
+                let value_types = [info.value_type(), new_info.value_type()];
+                let value_type;
+                let is_readonly;
                 if union {
-                    result_value_type = self.get_union_type(&[value_type, new_value_type]);
-                    result_is_readonly = is_readonly || new_is_readonly;
+                    value_type = self.get_union_type(&value_types);
+                    is_readonly = info.is_readonly() || new_info.is_readonly();
                 } else {
-                    result_value_type = self.get_intersection_type(&[value_type, new_value_type]);
-                    result_is_readonly = is_readonly && new_is_readonly;
+                    value_type = self.get_intersection_type(&value_types);
+                    is_readonly = info.is_readonly() && new_info.is_readonly();
                 }
-                index_infos[i] = self.new_index_info(
-                    key_type,
-                    result_value_type,
-                    result_is_readonly,
-                    Node::NIL,
-                    &[],
-                );
+                index_infos[i] =
+                    self.new_index_info(info.key_type(), value_type, is_readonly, Node::NIL, &[]);
                 return index_infos;
             }
         }

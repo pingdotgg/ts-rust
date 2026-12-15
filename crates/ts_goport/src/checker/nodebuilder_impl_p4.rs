@@ -56,25 +56,20 @@ impl Checker {
         let is_array_or_tuple = self.is_array_or_tuple_type(t);
         if is_array_or_tuple {
             // Deferred and regular references share a cycle identity.
-            let target = t.target();
-            let type_arguments = self.get_type_arguments(t).to_vec();
-            type_id = self.create_type_reference(target, &type_arguments);
+            let type_arguments = self.get_type_arguments(t);
+            type_id = self.create_type_reference(t.target(), &type_arguments);
         }
         if ctx.borrow().visited_types.contains(&type_id) {
             return self.create_cyclic_structure_placeholder(b);
         }
 
-        let (t_flags, t_object_flags, t_symbol) = {
-            let ty = t;
-            (ty.flags(), ty.object_flags(), ty.symbol())
-        };
-        let is_constructor_object = t_object_flags.intersects(ObjectFlags::ANONYMOUS)
-            && t_symbol.is_some()
-            && t_symbol.flags().intersects(SymbolFlags::CLASS);
+        let is_constructor_object = t.object_flags().intersects(ObjectFlags::ANONYMOUS)
+            && t.symbol().is_some()
+            && t.symbol().flags().intersects(SymbolFlags::CLASS);
         let id: Option<CompositeSymbolIdentity> = if is_array_or_tuple {
             // Do not bound finite container nesting by the shared Array symbol or tuple origin.
             None
-        } else if t_object_flags.intersects(ObjectFlags::REFERENCE)
+        } else if t.object_flags().intersects(ObjectFlags::REFERENCE)
             && t.as_type_reference().node().is_some()
         {
             Some(CompositeSymbolIdentity {
@@ -82,17 +77,16 @@ impl Checker {
                 symbol_id: 0,
                 node_id: get_node_id(t.as_type_reference().node()),
             })
-        } else if t_flags.intersects(TypeFlags::CONDITIONAL) {
-            let root_node = t.as_conditional_type().root().node();
+        } else if t.flags().intersects(TypeFlags::CONDITIONAL) {
             Some(CompositeSymbolIdentity {
                 is_constructor_node: false,
                 symbol_id: 0,
-                node_id: get_node_id(root_node),
+                node_id: get_node_id(t.as_conditional_type().root().node()),
             })
-        } else if t_symbol.is_some() {
+        } else if t.symbol().is_some() {
             Some(CompositeSymbolIdentity {
                 is_constructor_node: is_constructor_object,
-                symbol_id: get_symbol_id(t_symbol),
+                symbol_id: get_symbol_id(t.symbol()),
                 node_id: 0,
             })
         } else {
@@ -153,7 +147,7 @@ impl Checker {
         // PORT: Go restores the origin depth in a `defer`; the port restores
         // it on each return below (`restore_origin`).
         let mut origin_depth: Option<(CompositeSymbolIdentity, i32)> = None;
-        if t_object_flags.intersects(ObjectFlags::REVERSE_MAPPED) {
+        if t.object_flags().intersects(ObjectFlags::REVERSE_MAPPED) {
             // Growing type arguments can prevent a reverse mapped type from repeating.
             // Bound expansion by its mapped declaration as well as its type identity.
             let mapped_type = t.as_reverse_mapped_type().mapped_type();
@@ -324,11 +318,10 @@ impl Checker {
         }
 
         let t_flags = t.flags();
-        let t_alias = t.alias();
 
         if t_flags.intersects(TypeFlags::ANY) {
-            if let alias = &t_alias {
-                return self.type_alias_to_type_reference_node(b, alias);
+            if t.alias().is_some() {
+                return self.type_alias_to_type_reference_node(b, t.alias());
             }
             if t == self.unresolved_type {
                 return e.add_synthetic_leading_comment(
@@ -360,17 +353,14 @@ impl Checker {
             nb_add_length(b, 6);
             return f.new_keyword_type_node(SyntaxKind::BigIntKeyword);
         }
-        if t_flags.intersects(TypeFlags::BOOLEAN) && t_alias.is_nil() {
+        if t_flags.intersects(TypeFlags::BOOLEAN) && t.alias().is_nil() {
             nb_add_length(b, 7);
             return f.new_keyword_type_node(SyntaxKind::BooleanKeyword);
         }
         let mut expanding_enum = false;
         if t_flags.intersects(TypeFlags::ENUM_LIKE) {
             let t_symbol = t.symbol();
-            if t_symbol
-                .flags()
-                .intersects(SymbolFlags::ENUM_MEMBER)
-            {
+            if t_symbol.flags().intersects(SymbolFlags::ENUM_MEMBER) {
                 let parent_symbol = self.get_parent_of_symbol(t_symbol);
                 let parent_name =
                     self.symbol_to_type_node(b, parent_symbol, SymbolFlags::TYPE, NodeList::NIL);
@@ -420,25 +410,21 @@ impl Checker {
             if !t_flags.intersects(TypeFlags::UNION)
                 || !self.should_expand_type(b, t, false /*isAlias*/)
             {
-                let t_symbol = t.symbol();
-                return self.symbol_to_type_node(b, t_symbol, SymbolFlags::TYPE, NodeList::NIL);
+                return self.symbol_to_type_node(b, t.symbol(), SymbolFlags::TYPE, NodeList::NIL);
             }
             expanding_enum = true;
         }
         if t_flags.intersects(TypeFlags::STRING_LITERAL) {
-            let value = match &t.as_literal_type().literal_value() {
-                Some(LiteralValue::String(s)) => s.clone(),
-                _ => panic!("interface conversion: literal value is not string"),
-            };
+            let value = self.get_string_literal_value_ref(t);
             // PORT: Go `len` counts Go bytes (see `scanner_util::go_len`).
-            nb_add_length(b, go_len(&value) as i32 + 2);
-            let lit = self.nb_new_string_literal(b, &value);
+            nb_add_length(b, go_len(value) as i32 + 2);
+            let lit = self.nb_new_string_literal(b, value);
             e.add_emit_flags(lit, EmitFlags::NO_ASCII_ESCAPING);
             return f.new_literal_type_node(lit);
         }
         if t_flags.intersects(TypeFlags::NUMBER_LITERAL) {
-            let value = match &t.as_literal_type().literal_value() {
-                Some(LiteralValue::Number(n)) => *n,
+            let value = match t.as_literal_type().literal_value() {
+                Some(LiteralValue::Number(n)) => n,
                 _ => panic!("interface conversion: literal value is not jsnum.Number"),
             };
             let text = value.to_string();
@@ -458,8 +444,8 @@ impl Checker {
             return f.new_literal_type_node(f.new_big_int_literal(text + "n", TokenFlags::NONE));
         }
         if t_flags.intersects(TypeFlags::BOOLEAN_LITERAL) {
-            let value = match &t.as_literal_type().literal_value() {
-                Some(LiteralValue::Bool(v)) => *v,
+            let value = match t.as_literal_type().literal_value() {
+                Some(LiteralValue::Bool(v)) => v,
                 _ => panic!("interface conversion: literal value is not bool"),
             };
             if value {
@@ -472,13 +458,12 @@ impl Checker {
         }
         if t_flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
             if !nb_flags(b).intersects(NodeBuilderFlags::ALLOW_UNIQUE_ES_SYMBOL_TYPE) {
-                let t_symbol = t.symbol();
                 let enclosing = ctx.borrow().enclosing_declaration;
-                if self.is_value_symbol_accessible(t_symbol, enclosing) {
+                if self.is_value_symbol_accessible(t.symbol(), enclosing) {
                     nb_add_length(b, 6);
                     return self.symbol_to_type_node(
                         b,
-                        t_symbol,
+                        t.symbol(),
                         SymbolFlags::VALUE,
                         NodeList::NIL,
                     );
@@ -533,50 +518,38 @@ impl Checker {
             return f.new_this_type_node();
         }
 
-        if in_type_alias.is_empty() {
-            if let alias = &t_alias {
-                let use_outside = nb_flags(b)
-                    .intersects(NodeBuilderFlags::USE_ALIAS_DEFINED_OUTSIDE_CURRENT_SCOPE);
-                let accessible = use_outside || {
+        if in_type_alias.is_empty()
+            && t.alias().is_some()
+            && (nb_flags(b).intersects(NodeBuilderFlags::USE_ALIAS_DEFINED_OUTSIDE_CURRENT_SCOPE)
+                || {
                     let enclosing = ctx.borrow().enclosing_declaration;
-                    self.is_type_symbol_accessible(alias.symbol(), enclosing)
-                };
-                if accessible {
-                    // If we should expand this type alias, skip the alias and fall through to expand the underlying type
-                    if !self.should_expand_type(b, t, true /*isAlias*/) {
-                        let sym = alias.symbol();
-                        let type_argument_nodes = self.map_to_type_nodes(
-                            b,
-                            &alias.type_arguments(),
-                            false, /*isBareList*/
-                        );
-                        if is_reserved_member_name(&sym.name())
-                            && !sym.flags().intersects(SymbolFlags::CLASS)
-                        {
-                            return f.new_type_reference_node(
-                                f.new_identifier(""),
-                                type_argument_nodes,
-                            );
-                        }
-                        let global_array_symbol = self.global_array_type.symbol();
-                        if type_argument_nodes.is_some()
-                            && type_argument_nodes.nodes().len() == 1
-                            && sym == global_array_symbol
-                        {
-                            return f.new_array_type_node(type_argument_nodes.nodes().get(0));
-                        }
-                        return self.symbol_to_type_node(
-                            b,
-                            sym,
-                            SymbolFlags::TYPE,
-                            type_argument_nodes,
-                        );
-                    }
-                    // Expanding: increment depth and process the underlying type
-                    ctx.borrow_mut().depth += 1;
-                    *depth_incremented = true;
+                    self.is_type_symbol_accessible(t.alias().symbol(), enclosing)
+                })
+        {
+            // If we should expand this type alias, skip the alias and fall through to expand the underlying type
+            if !self.should_expand_type(b, t, true /*isAlias*/) {
+                let sym = t.alias().symbol();
+                let type_argument_nodes = self.map_to_type_nodes(
+                    b,
+                    &t.alias().type_arguments(),
+                    false, /*isBareList*/
+                );
+                if is_reserved_member_name(&sym.name())
+                    && !sym.flags().intersects(SymbolFlags::CLASS)
+                {
+                    return f.new_type_reference_node(f.new_identifier(""), type_argument_nodes);
                 }
+                if type_argument_nodes.is_some()
+                    && type_argument_nodes.nodes().len() == 1
+                    && sym == self.global_array_type.symbol()
+                {
+                    return f.new_array_type_node(type_argument_nodes.nodes().get(0));
+                }
+                return self.symbol_to_type_node(b, sym, SymbolFlags::TYPE, type_argument_nodes);
             }
+            // Expanding: increment depth and process the underlying type
+            ctx.borrow_mut().depth += 1;
+            *depth_incremented = true;
         }
 
         let object_flags = t.object_flags();
@@ -656,14 +629,9 @@ impl Checker {
             if t_symbol.is_some() {
                 return self.symbol_to_type_node(b, t_symbol, SymbolFlags::TYPE, NodeList::NIL);
             }
-            let variance_symbol = if self.variance_type_parameter.is_some() {
-                self.variance_type_parameter.symbol()
-            } else {
-                SymbolId::NIL
-            };
+            let variance_symbol = self.variance_type_parameter.symbol();
             let name = if (t == self.marker_super_type_for_check
                 || t == self.marker_sub_type_for_check)
-                && self.variance_type_parameter.is_some()
                 && variance_symbol.is_some()
             {
                 (if t == self.marker_sub_type_for_check {
@@ -685,8 +653,7 @@ impl Checker {
         let t_flags = t.flags();
         if t_flags.intersects(TypeFlags::UNION | TypeFlags::INTERSECTION) {
             let types: Vec<TypeId> = if t_flags.intersects(TypeFlags::UNION) {
-                let members = t.types();
-                self.format_union_types(&members, expanding_enum)
+                self.format_union_types(&t.types(), expanding_enum)
             } else {
                 t.types().to_vec()
             };
@@ -719,24 +686,21 @@ impl Checker {
             return self.create_anonymous_type_node(b, t);
         }
         if t_flags.intersects(TypeFlags::INDEX) {
-            let indexed_type = t.target();
             nb_add_length(b, 6);
-            let index_type_node = self.type_to_type_node(b, indexed_type);
+            let index_type_node = self.type_to_type_node(b, t.target());
             return f.new_type_operator_node(SyntaxKind::KeyOfKeyword, index_type_node);
         }
         if t_flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-            let (texts, types) = {
-                let tl = t.as_template_literal_type();
-                (tl.texts(), tl.types())
-            };
-            let template_head = f.new_template_head(texts[0].clone(), "", TokenFlags::NONE);
+            let texts = t.as_template_literal_type().texts();
+            let types = t.types();
+            let template_head = f.new_template_head(texts[0], "", TokenFlags::NONE);
             e.add_emit_flags(template_head, EmitFlags::NO_ASCII_ESCAPING);
             let mut spans = Vec::with_capacity(types.len());
             for (i, &ty) in types.iter().enumerate() {
                 let res = if i < types.len() - 1 {
-                    f.new_template_middle(texts[i + 1].clone(), "", TokenFlags::NONE)
+                    f.new_template_middle(texts[i + 1], "", TokenFlags::NONE)
                 } else {
-                    f.new_template_tail(texts[i + 1].clone(), "", TokenFlags::NONE)
+                    f.new_template_tail(texts[i + 1], "", TokenFlags::NONE)
                 };
                 e.add_emit_flags(res, EmitFlags::NO_ASCII_ESCAPING);
                 let type_node = self.type_to_type_node(b, ty);
@@ -747,24 +711,19 @@ impl Checker {
             return f.new_template_literal_type_node(template_head, template_spans);
         }
         if t_flags.intersects(TypeFlags::STRING_MAPPING) {
-            let target = t.target();
-            let type_node = self.type_to_type_node(b, target);
+            let type_node = self.type_to_type_node(b, t.target());
             // PORT: Go `t.AsStringMappingType().symbol` is the type's symbol.
-            let mapping_symbol = t.symbol();
             return self.symbol_to_type_node(
                 b,
-                mapping_symbol,
+                t.symbol(),
                 SymbolFlags::TYPE,
                 f.new_node_list(&[type_node]),
             );
         }
         if t_flags.intersects(TypeFlags::INDEXED_ACCESS) {
-            let (object_type, index_type) = {
-                let ia = t.as_indexed_access_type();
-                (ia.object_type(), ia.index_type())
-            };
-            let object_type_node = self.type_to_type_node(b, object_type);
-            let index_type_node = self.type_to_type_node(b, index_type);
+            let object_type_node =
+                self.type_to_type_node(b, t.as_indexed_access_type().object_type());
+            let index_type_node = self.type_to_type_node(b, t.index_type());
             nb_add_length(b, 2);
             return f.new_indexed_access_type_node(object_type_node, index_type_node);
         }
@@ -772,8 +731,7 @@ impl Checker {
             return self.visit_and_transform_type(b, t, Checker::conditional_type_to_type_node);
         }
         if t_flags.intersects(TypeFlags::SUBSTITUTION) {
-            let base_type = t.as_substitution_type().base_type();
-            let type_node = self.type_to_type_node(b, base_type);
+            let type_node = self.type_to_type_node(b, t.as_substitution_type().base_type());
             if !self.is_no_infer_type(t) {
                 return type_node;
             }
@@ -823,11 +781,11 @@ impl Checker {
     pub fn type_alias_to_type_reference_node(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
-        alias: &TypeAlias,
+        alias: TypeAliasId,
     ) -> Node {
         let name = self.symbol_to_entity_name_node(b, alias.symbol());
         let type_arguments =
-            self.map_to_type_nodes(b, alias.type_arguments(), false /*isBareList*/);
+            self.map_to_type_nodes(b, &alias.type_arguments(), false /*isBareList*/);
         let e = nb_e(b);
         e.factory().new_type_reference_node(name, type_arguments)
     }
@@ -918,10 +876,7 @@ impl Checker {
             }
 
             let mut params = self.get_type_parameters_of_class_or_interface(b, target_symbol);
-            let target_mapper = self
-                .value_symbol_links
-                .get_by_id(next_symbol)
-                .mapper;
+            let target_mapper = self.value_symbol_links.get_by_id(next_symbol).mapper;
             if target_mapper.is_some() {
                 params = params
                     .into_iter()

@@ -18,8 +18,6 @@ use crate::ls::autoimport::prelude::*;
 //   come out in another order.
 // - Go `*importsCollection` values are shared between the map and the
 //   caller of `getNewImportEntry`: `Rc<RefCell<ImportsCollection>>`.
-// - Go `symbol.Name` / `symbol.Parent` reads take the symbol arena, as the
-//   ast helpers do (`symbols: &SymbolArena`).
 
 use crate::frontend::compiler;
 use crate::gostd::Context;
@@ -615,10 +613,9 @@ fn import_symbols(c: &mut Checker, import_adder: &mut dyn ImportAdder, symbols: 
 // TryGetAutoImportableReferenceFromTypeNode converts import type references in a type node
 // to simple type references and returns the transformed type node and the symbols that need
 // to be imported.
-// PORT: `symbols` is the arena that owns the `idToSymbol` symbols (a
-// checker's `symbols`), read by `getNameForExportedSymbol`. The Go closure
-// appends to the local `symbols` slice; here that list is the visitor's
-// `ctx`. Go `map[*ast.IdentifierNode]*ast.Symbol` is `FxHashMap<Node, SymbolId>`.
+// PORT: the Go closure appends to the local `symbols` slice; here that list
+// is the visitor's `ctx`. Go `map[*ast.IdentifierNode]*ast.Symbol` is
+// `FxHashMap<Node, SymbolId>`.
 pub fn try_get_auto_importable_reference_from_type_node(
     import_type_node: Node,
     id_to_symbol: &FxHashMap<Node, SymbolId>,

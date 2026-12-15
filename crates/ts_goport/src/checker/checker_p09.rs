@@ -183,9 +183,7 @@ impl Checker {
             },
             false, /*allowMembers*/
         );
-        if contextual_signature.is_nil()
-            || !contextual_signature.type_parameters().is_empty()
-        {
+        if contextual_signature.is_nil() || !contextual_signature.type_parameters().is_empty() {
             return t;
         }
         if check_mode.intersects(CheckMode::SKIP_GENERIC_FUNCTIONS) {
@@ -217,9 +215,8 @@ impl Checker {
         {
             // Instantiate the signature with its own type parameters as type arguments, possibly
             // renaming the type parameters to ensure they have unique names.
-            let signature_type_parameters = signature.type_parameters();
             let unique_type_parameters =
-                self.get_unique_type_parameters(context, &signature_type_parameters);
+                self.get_unique_type_parameters(context, &signature.type_parameters());
             let instantiated_signature = self
                 .get_signature_instantiation_without_filling_in_type_arguments(
                     signature,
@@ -302,8 +299,9 @@ impl Checker {
                             self.inference_context(context).inferred_type_parameters(),
                             self.list(&unique_type_parameters),
                         );
-                        let rare = self.inference_context_mut(context).rare_mut();
-                        rare.inferred_type_parameters = inferred;
+                        self.inference_context_mut(context)
+                            .rare_mut()
+                            .inferred_type_parameters = inferred;
                     }
                     return self.get_or_create_type_from_signature(instantiated_signature);
                 }
@@ -347,21 +345,17 @@ impl Checker {
         let mut result: Vec<TypeId> = Vec::with_capacity(type_parameters.len());
         for &tp in type_parameters {
             let name = tp.symbol().name();
-            let inferred_type_parameters = self
-                .inference_context(context)
-                .inferred_type_parameters()
-                .to_vec();
+            let inferred_type_parameters =
+                self.inference_context(context).inferred_type_parameters();
             if self.has_type_parameter_by_name(&inferred_type_parameters, &name)
                 || self.has_type_parameter_by_name(&result, &name)
             {
-                let mut combined = inferred_type_parameters.clone();
+                let mut combined = inferred_type_parameters.to_vec();
                 combined.extend(result.iter().copied());
                 let new_name = self.get_unique_type_parameter_name(&combined, &name);
                 let symbol = self.new_symbol(SymbolFlags::TYPE_PARAMETER, &new_name);
                 let new_type_parameter = self.new_type_parameter(symbol);
-                new_type_parameter
-                    .as_type_parameter()
-                    .set_target(tp);
+                new_type_parameter.as_type_parameter().set_target(tp);
                 old_type_parameters.push(tp);
                 new_type_parameters.push(new_type_parameter);
                 result.push(new_type_parameter);
@@ -380,9 +374,7 @@ impl Checker {
 
     // Go: checker/checker.go:7909 hasTypeParameterByName
     pub fn has_type_parameter_by_name(&self, type_parameters: &[TypeId], name: &str) -> bool {
-        type_parameters
-            .iter()
-            .any(|&tp| tp.symbol().name() == name)
+        type_parameters.iter().any(|&tp| tp.symbol().name() == name)
     }
 
     // Go: checker/checker.go:7915 getUniqueTypeParameterName
@@ -705,8 +697,7 @@ impl Checker {
             }
             return self.get_base_constructor_type_of_class(class_type);
         }
-        let this_type = class_type.as_interface_type().this_type();
-        self.get_type_with_this_argument(base_class_type, this_type, false)
+        self.get_type_with_this_argument(base_class_type, class_type.this_type(), false)
     }
 
     // Go: checker/checker.go:8162 isInConstructorArgumentInitializer
@@ -844,7 +835,8 @@ impl Checker {
                 let spread_type = self.check_expression_ex(e.expression(), check_mode);
                 if self.is_array_like_type(spread_type) {
                     element_types[i] = spread_type;
-                    element_infos[i] = TupleElementInfo::new(&self.heap, ElementFlags::VARIADIC, Node::NIL);
+                    element_infos[i] =
+                        TupleElementInfo::new(&self.heap, ElementFlags::VARIADIC, Node::NIL);
                 } else if in_destructuring_pattern {
                     // Given the following situation:
                     //    var c: {};
@@ -873,7 +865,8 @@ impl Checker {
                         }
                     }
                     element_types[i] = rest_element_type;
-                    element_infos[i] = TupleElementInfo::new(&self.heap, ElementFlags::REST, Node::NIL);
+                    element_infos[i] =
+                        TupleElementInfo::new(&self.heap, ElementFlags::REST, Node::NIL);
                 } else {
                     element_types[i] = self.check_iterated_type_or_element_type(
                         IterationUse::SPREAD,
@@ -881,12 +874,14 @@ impl Checker {
                         self.undefined_type,
                         e.expression(),
                     );
-                    element_infos[i] = TupleElementInfo::new(&self.heap, ElementFlags::REST, Node::NIL);
+                    element_infos[i] =
+                        TupleElementInfo::new(&self.heap, ElementFlags::REST, Node::NIL);
                 }
             } else if self.exact_optional_property_types && is_omitted_expression(e) {
                 has_omitted_expression = true;
                 element_types[i] = self.undefined_or_missing_type;
-                element_infos[i] = TupleElementInfo::new(&self.heap, ElementFlags::OPTIONAL, Node::NIL);
+                element_infos[i] =
+                    TupleElementInfo::new(&self.heap, ElementFlags::OPTIONAL, Node::NIL);
             } else {
                 let t = self.check_expression_for_mutable_location(e, check_mode);
                 element_types[i] =
@@ -944,8 +939,12 @@ impl Checker {
                     };
                 }
             }
-            element_type =
-                self.get_union_type_ex(&element_types, UnionReduction::SUBTYPE, TypeAliasId::NIL, TypeId::NIL);
+            element_type = self.get_union_type_ex(
+                &element_types,
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
         } else {
             element_type = if self.strict_null_checks {
                 self.implicit_never_type
@@ -970,7 +969,11 @@ impl Checker {
             return cached;
         }
         let literal_type = self.clone_type_reference(t);
-        literal_type.set_object_flags(literal_type.object_flags() | ObjectFlags::ARRAY_LITERAL | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL);
+        literal_type.set_object_flags(
+            literal_type.object_flags()
+                | ObjectFlags::ARRAY_LITERAL
+                | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
+        );
         self.cached_types.insert(key, literal_type);
         literal_type
     }
@@ -1162,9 +1165,7 @@ impl Checker {
         }) {
             if access_node.kind() == SyntaxKind::ElementAccessExpression
                 && is_assignment_target(access_node)
-                && object_type
-                    .object_flags()
-                    .intersects(ObjectFlags::MAPPED)
+                && object_type.object_flags().intersects(ObjectFlags::MAPPED)
                 && self
                     .get_mapped_type_modifiers(object_type)
                     .intersects(MappedTypeModifiers::INCLUDE_READONLY)
@@ -1213,8 +1214,7 @@ impl Checker {
         property_name: &str,
     ) -> SymbolId {
         let apparent_type = self.get_apparent_type(object_type);
-        let distributed = apparent_type.distributed();
-        for t in distributed {
+        for t in apparent_type.distributed() {
             let prop = self.get_property_of_type(t, property_name);
             if prop.is_some() {
                 return prop;
@@ -1255,9 +1255,7 @@ impl Checker {
         for i in 2..args.len() {
             self.check_expression_cached(args[i]);
         }
-        if specifier_type
-            .flags()
-            .intersects(TypeFlags::NULLABLE)
+        if specifier_type.flags().intersects(TypeFlags::NULLABLE)
             || !self.is_type_assignable_to(specifier_type, self.string_type)
         {
             let type_string = self.type_to_string_exported(specifier_type);
@@ -1389,9 +1387,7 @@ impl Checker {
         let return_type = self.get_return_type_of_signature(signature);
         // Treat any call to the global 'Symbol' function that is part of a const variable or readonly property
         // as a fresh unique symbol literal type.
-        if return_type
-            .flags()
-            .intersects(TypeFlags::ES_SYMBOL_LIKE)
+        if return_type.flags().intersects(TypeFlags::ES_SYMBOL_LIKE)
             && self.is_symbol_or_symbol_for_call(node)
         {
             return self.get_es_symbol_like_type_for_node(walk_up_parenthesized_expressions(

@@ -567,9 +567,7 @@ impl TypeParser<'_> {
             // Check identifiers
             if current.kind() == SyntaxKind::Identifier {
                 let sym = self.get_symbol_at_location(current);
-                if sym.is_some()
-                    && is_symbol_declared_in_range(self.checker, sym, params_start, params_end)
-                {
+                if sym.is_some() && is_symbol_declared_in_range(sym, params_start, params_end) {
                     return true;
                 }
             }
@@ -578,12 +576,7 @@ impl TypeParser<'_> {
             if current.kind() == SyntaxKind::ShorthandPropertyAssignment {
                 let value_sym = self.checker.get_shorthand_assignment_value_symbol(current);
                 if value_sym.is_some()
-                    && is_symbol_declared_in_range(
-                        self.checker,
-                        value_sym,
-                        params_start,
-                        params_end,
-                    )
+                    && is_symbol_declared_in_range(value_sym, params_start, params_end)
                 {
                     return true;
                 }
@@ -600,10 +593,9 @@ impl TypeParser<'_> {
 }
 
 /// isSymbolDeclaredInRange checks if any of the symbol's declarations fall within the given range.
-// PORT: Go reads `sym.Declarations` directly; the symbol arena is on the checker.
 // Go: typeparser/effect_fn_opportunity.go isSymbolDeclaredInRange
-fn is_symbol_declared_in_range(c: &Checker, sym: SymbolId, start: i32, end: i32) -> bool {
-    for &decl in sym.declarations().iter() {
+fn is_symbol_declared_in_range(sym: SymbolId, start: i32, end: i32) -> bool {
+    for decl in sym.declarations() {
         if decl.is_some() && decl.pos() >= start && decl.end() <= end {
             return true;
         }

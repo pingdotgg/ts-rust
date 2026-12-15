@@ -5812,6 +5812,17 @@ impl BindRecords {
         self.0[index].bind_word()
     }
 
+    /// The binder fields of slot `index` that are in its record: the
+    /// symbol, Go `node.Flags` and the `bind` word. `None` for the nil slot
+    /// and alias slots.
+    #[cfg(test)]
+    pub fn node_fields(self, index: usize) -> Option<(SymbolId, NodeFlags, u32)> {
+        let record = &self.0[index];
+        record
+            .is_node()
+            .then(|| (record.symbol(), record.flags(), record.bind_word()))
+    }
+
     /// Writes the `bind` word of slot `index`: a flow node of the file (its
     /// low half) or an extras index with `BIND_EXTRA`. Never the nil slot,
     /// whose `bind` is the owner word (checked in release builds too).

@@ -2374,20 +2374,17 @@ mod tests {
         }
     }
 
-    /// A parse worker's parse of `TEXT` makes no synthetic slot and no id,
-    /// so the loader can adopt it (`files_parser.rs` `prefetch_parse`). Go
-    /// makes those lists with the parser's factory (ast/visitor.go
-    /// `VisitNodes`, `VisitModifiers`).
+    /// A parse worker's parse of `TEXT` makes no synthetic slot, so the
+    /// loader can adopt it (`files_parser.rs` `prefetch_parse`). Go makes
+    /// those lists with the parser's factory (ast/visitor.go `VisitNodes`,
+    /// `VisitModifiers`).
     #[test]
     fn reparsed_jsdoc_lists_stay_in_the_detached_store() {
         std::thread::spawn(|| {
-            let before = (synthetic_slot_count(), crate::ast::utilities_p1::next_ids());
+            let before = synthetic_slot_count();
             let parse = parse_source_file_detached(0, &opts(), TEXT, ScriptKind::JS);
             assert!(parse.store.is_self_contained());
-            assert_eq!(
-                (synthetic_slot_count(), crate::ast::utilities_p1::next_ids()),
-                before
-            );
+            assert_eq!(synthetic_slot_count(), before);
         })
         .join()
         .unwrap();

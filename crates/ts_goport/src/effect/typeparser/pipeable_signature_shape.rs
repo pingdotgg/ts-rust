@@ -25,9 +25,7 @@ pub struct PipeableTypePair {
 }
 
 // Go: typeparser/pipeable_signature_shape.go rawSignature
-// PORT: Go reads `signature.Target()` without a checker; here the signature
-// arena is on the checker, so it takes `c`.
-pub fn raw_signature(c: &Checker, signature: SignatureId) -> SignatureId {
+pub fn raw_signature(signature: SignatureId) -> SignatureId {
     let mut signature = signature;
     while signature.is_some() && signature.target().is_some() {
         signature = signature.target();
@@ -42,8 +40,8 @@ pub fn pipeable_signature_shapes_match(
     candidate: SignatureId,
     subject_index: i32,
 ) -> bool {
-    let data_first = raw_signature(c, data_first);
-    let candidate = raw_signature(c, candidate);
+    let data_first = raw_signature(data_first);
+    let candidate = raw_signature(candidate);
     if data_first.is_nil() || candidate.is_nil() {
         return false;
     }
@@ -76,8 +74,8 @@ pub fn pipeable_signature_shapes_match(
 /// Generic binders are paired by structural occurrence rather than declaration
 /// order, with maps in both directions to preserve binder identity.
 // PORT: Go keeps `checker *checker.Checker` in the struct. A clone of the
-// matcher (compareUnionAt) would need a second `&mut Checker`, so every
-// method takes `c` instead. Go `work *int` and `unionSearch *int` are shared
+// matcher (compareUnionAt) would need a second `&mut Checker`, so the
+// methods take `c` instead. Go `work *int` and `unionSearch *int` are shared
 // by all clones: `Rc<Cell<i32>>`. Go ranges `leftToRight` in map order (in
 // validateBinders); the port uses insertion order.
 #[derive(Clone)]
@@ -101,7 +99,7 @@ pub fn compare_pipeable_signature_types(
     if data_first.is_nil() || candidate.is_nil() {
         return false;
     }
-    let left_parameters = data_first.parameters().to_vec();
+    let left_parameters = data_first.parameters();
     if subject_index < 0 || subject_index as usize >= left_parameters.len() {
         return false;
     }
@@ -134,22 +132,17 @@ pub fn compare_pipeable_signature_types(
         work: Rc::new(Cell::new(0)),
         union_search: Rc::new(Cell::new(0)),
     };
-    let data_first_type_parameters = data_first.type_parameters().to_vec();
-    m.register_binders(c, &data_first_type_parameters, true);
-    let candidate_type_parameters = candidate.type_parameters().to_vec();
-    m.register_binders(c, &candidate_type_parameters, false);
-    let returned_type_parameters = returned.type_parameters().to_vec();
-    m.register_binders(c, &returned_type_parameters, false);
+    m.register_binders(&data_first.type_parameters(), true);
+    m.register_binders(&candidate.type_parameters(), false);
+    m.register_binders(&returned.type_parameters(), false);
     if m.left_binders.len() != m.right_binders.len() {
         return false;
     }
 
-    let right_parameters = candidate.parameters().to_vec();
+    let right_parameters = candidate.parameters();
     if right_parameters.len() != left_parameters.len() - 1 {
         return false;
     }
-    let data_first_has_rest = data_first.has_rest_parameter();
-    let candidate_has_rest = candidate.has_rest_parameter();
     let mut right_index = 0usize;
     for (left_index, &left_parameter) in left_parameters.iter().enumerate() {
         if left_index as i32 == subject_index {
@@ -158,21 +151,20 @@ pub fn compare_pipeable_signature_types(
         if !m.compare_parameter(
             c,
             left_parameter,
-            left_index == left_parameters.len() - 1 && data_first_has_rest,
+            left_index == left_parameters.len() - 1 && data_first.has_rest_parameter(),
             right_parameters[right_index],
-            right_index == right_parameters.len() - 1 && candidate_has_rest,
+            right_index == right_parameters.len() - 1 && candidate.has_rest_parameter(),
             0,
         ) {
             return false;
         }
         right_index += 1;
     }
-    let returned_parameter = returned.parameters()[0];
     if !m.compare_parameter(
         c,
         left_parameters[subject_index as usize],
         false,
-        returned_parameter,
+        returned.parameters()[0],
         false,
         0,
     ) {
@@ -188,7 +180,7 @@ pub fn compare_pipeable_signature_types(
 
 impl SignatureTypeMatcher {
     // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.registerBinders
-    pub fn register_binders(&mut self, c: &Checker, types: &[TypeId], left: bool) {
+    pub fn register_binders(&mut self, types: &[TypeId], left: bool) {
         for &t in types {
             if t.is_nil() || !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 continue;
@@ -214,7 +206,7 @@ impl SignatureTypeMatcher {
         if left.is_nil()
             || right.is_nil()
             || left_rest != right_rest
-            || symbol_is_optional(c, left) != symbol_is_optional(c, right)
+            || symbol_is_optional(left) != symbol_is_optional(right)
         {
             return false;
         }
@@ -225,9 +217,7 @@ impl SignatureTypeMatcher {
 }
 
 // Go: typeparser/pipeable_signature_shape.go symbolIsOptional
-// PORT: Go reads `symbol.Flags` without a checker; the symbol arena is on
-// the checker here.
-pub fn symbol_is_optional(c: &Checker, symbol: SymbolId) -> bool {
+pub fn symbol_is_optional(symbol: SymbolId) -> bool {
     symbol.is_some() && symbol.flags().intersects(SymbolFlags::OPTIONAL)
 }
 
@@ -272,18 +262,15 @@ impl SignatureTypeMatcher {
             let left_alias = left.alias();
             let right_alias = right.alias();
             if left_alias.is_some() || right_alias.is_some() {
-                break 'body match (left_alias, right_alias) {
-                    (left_alias, right_alias) => {
-                        same_symbol_reference(c, left_alias.symbol(), right_alias.symbol())
-                            && self.compare_type_list(
-                                c,
-                                left_alias.type_arguments(),
-                                right_alias.type_arguments(),
-                                depth + 1,
-                            )
-                    }
-                    _ => false,
-                };
+                break 'body left_alias.is_some()
+                    && right_alias.is_some()
+                    && same_symbol_reference(c, left_alias.symbol(), right_alias.symbol())
+                    && self.compare_type_list(
+                        c,
+                        &left_alias.type_arguments(),
+                        &right_alias.type_arguments(),
+                        depth + 1,
+                    );
             }
 
             let left_flags = left.flags();
@@ -300,24 +287,25 @@ impl SignatureTypeMatcher {
             }
 
             if left_flags.intersects(TypeFlags::UNION) {
-                let left_types = left.types().to_vec();
-                let right_types = right.types().to_vec();
-                self.compare_union(c, &left_types, &right_types, depth + 1)
+                self.compare_union(c, &left.types(), &right.types(), depth + 1)
             } else if left_flags.intersects(TypeFlags::INTERSECTION) {
                 // Preserve compiler order for intersections; unlike unions, their order
                 // can affect overloaded callable behavior.
-                let left_types = left.types().to_vec();
-                let right_types = right.types().to_vec();
-                self.compare_type_list(c, &left_types, &right_types, depth + 1)
+                self.compare_type_list(c, &left.types(), &right.types(), depth + 1)
             } else if left_flags.intersects(TypeFlags::CONDITIONAL) {
-                let left_check = left.as_conditional_type().check_type();
-                let right_check = right.as_conditional_type().check_type();
-                if !self.compare_type(c, left_check, right_check, depth + 1) {
-                    break 'body false;
-                }
-                let left_extends = left.as_conditional_type().extends_type();
-                let right_extends = right.as_conditional_type().extends_type();
-                if !self.compare_type(c, left_extends, right_extends, depth + 1) {
+                let left_conditional = left.as_conditional_type();
+                let right_conditional = right.as_conditional_type();
+                if !self.compare_type(
+                    c,
+                    left_conditional.check_type(),
+                    right_conditional.check_type(),
+                    depth + 1,
+                ) || !self.compare_type(
+                    c,
+                    left_conditional.extends_type(),
+                    right_conditional.extends_type(),
+                    depth + 1,
+                ) {
                     break 'body false;
                 }
                 let left_true = c.get_true_type_of_conditional_type(left);
@@ -329,60 +317,68 @@ impl SignatureTypeMatcher {
                 let right_false = c.get_false_type_of_conditional_type(right);
                 self.compare_type(c, left_false, right_false, depth + 1)
             } else if left_flags.intersects(TypeFlags::INDEXED_ACCESS) {
-                let left_object = left.as_indexed_access_type().object_type();
-                let right_object = right.as_indexed_access_type().object_type();
-                if !self.compare_type(c, left_object, right_object, depth + 1) {
-                    break 'body false;
-                }
-                let left_index = left.as_indexed_access_type().index_type();
-                let right_index = right.as_indexed_access_type().index_type();
-                self.compare_type(c, left_index, right_index, depth + 1)
+                let left_indexed = left.as_indexed_access_type();
+                let right_indexed = right.as_indexed_access_type();
+                self.compare_type(
+                    c,
+                    left_indexed.object_type(),
+                    right_indexed.object_type(),
+                    depth + 1,
+                ) && self.compare_type(
+                    c,
+                    left_indexed.index_type(),
+                    right_indexed.index_type(),
+                    depth + 1,
+                )
             } else if left_flags.intersects(TypeFlags::INDEX) {
-                let left_target = left.as_index_type().target();
-                let right_target = right.as_index_type().target();
-                self.compare_type(c, left_target, right_target, depth + 1)
+                self.compare_type(
+                    c,
+                    left.as_index_type().target(),
+                    right.as_index_type().target(),
+                    depth + 1,
+                )
             } else if left_flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-                if left.as_template_literal_type().texts()
-                    != right.as_template_literal_type().texts()
-                {
-                    break 'body false;
-                }
-                let left_types = left.as_template_literal_type().types().to_vec();
-                let right_types = right.as_template_literal_type().types().to_vec();
-                self.compare_type_list(c, &left_types, &right_types, depth + 1)
+                let left_template = left.as_template_literal_type();
+                let right_template = right.as_template_literal_type();
+                *left_template.texts() == *right_template.texts()
+                    && self.compare_type_list(
+                        c,
+                        &left_template.types(),
+                        &right_template.types(),
+                        depth + 1,
+                    )
             } else if left_flags.intersects(TypeFlags::STRING_MAPPING) {
-                let left_symbol = left.symbol();
-                let right_symbol = right.symbol();
-                if !same_symbol_reference(c, left_symbol, right_symbol) {
-                    break 'body false;
-                }
-                let left_target = left.as_string_mapping_type().target();
-                let right_target = right.as_string_mapping_type().target();
-                self.compare_type(c, left_target, right_target, depth + 1)
+                same_symbol_reference(c, left.symbol(), right.symbol())
+                    && self.compare_type(
+                        c,
+                        left.as_string_mapping_type().target(),
+                        right.as_string_mapping_type().target(),
+                        depth + 1,
+                    )
             } else if left_flags.intersects(TypeFlags::SUBSTITUTION) {
-                let left_base = left.as_substitution_type().base_type();
-                let right_base = right.as_substitution_type().base_type();
-                if !self.compare_type(c, left_base, right_base, depth + 1) {
-                    break 'body false;
-                }
-                let left_constraint = left.as_substitution_type().subst_constraint();
-                let right_constraint = right.as_substitution_type().subst_constraint();
-                self.compare_type(c, left_constraint, right_constraint, depth + 1)
+                let left_substitution = left.as_substitution_type();
+                let right_substitution = right.as_substitution_type();
+                self.compare_type(
+                    c,
+                    left_substitution.base_type(),
+                    right_substitution.base_type(),
+                    depth + 1,
+                ) && self.compare_type(
+                    c,
+                    left_substitution.constraint(),
+                    right_substitution.constraint(),
+                    depth + 1,
+                )
             } else if left_flags.intersects(TypeFlags::OBJECT) {
                 self.compare_object(c, left, right, depth + 1)
             } else if left_flags.intersects(TypeFlags::LITERAL) {
                 // Go `reflect.DeepEqual(left.Value(), right.Value())`.
-                let same_value =
-                    left.as_literal_type().literal_value() == right.as_literal_type().literal_value();
-                let left_symbol = left.symbol();
-                let right_symbol = right.symbol();
-                same_value && same_optional_symbol(c, left_symbol, right_symbol)
+                left.as_literal_type().literal_value() == right.as_literal_type().literal_value()
+                    && same_optional_symbol(c, left.symbol(), right.symbol())
             } else if left_flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL)
                 || left_flags.intersects(TypeFlags::ENUM)
             {
-                let left_symbol = left.symbol();
-                let right_symbol = right.symbol();
-                same_symbol_reference(c, left_symbol, right_symbol)
+                same_symbol_reference(c, left.symbol(), right.symbol())
             } else if left_flags.intersects(TypeFlags::SINGLETON) {
                 true
             } else {
@@ -411,9 +407,7 @@ impl SignatureTypeMatcher {
             self.right_to_left.insert(right, left);
             return true;
         }
-        let left_symbol = left.symbol();
-        let right_symbol = right.symbol();
-        left == right || same_symbol_reference(c, left_symbol, right_symbol)
+        left == right || same_symbol_reference(c, left.symbol(), right.symbol())
     }
 
     // Go: typeparser/pipeable_signature_shape.go signatureTypeMatcher.compareObject
@@ -451,12 +445,9 @@ impl SignatureTypeMatcher {
             }
             let left_target = left.target();
             let right_target = right.target();
-            let same_target = left_target == right_target || {
-                let left_target_symbol = left_target.symbol();
-                let right_target_symbol = right_target.symbol();
-                same_symbol_reference(c, left_target_symbol, right_target_symbol)
-            };
-            if !same_target {
+            if left_target != right_target
+                && !same_symbol_reference(c, left_target.symbol(), right_target.symbol())
+            {
                 return false;
             }
             let left_arguments = c.get_type_arguments_exported(left);
@@ -470,9 +461,7 @@ impl SignatureTypeMatcher {
             if left_anonymous || right_anonymous {
                 return false;
             }
-            let left_symbol = left.symbol();
-            let right_symbol = right.symbol();
-            return same_symbol_reference(c, left_symbol, right_symbol);
+            return same_symbol_reference(c, left.symbol(), right.symbol());
         }
         self.compare_anonymous_object(c, left, right, depth + 1)
     }
@@ -493,8 +482,8 @@ impl SignatureTypeMatcher {
         {
             return false;
         }
-        self.register_binders(c, &[left_binder], true);
-        self.register_binders(c, &[right_binder], false);
+        self.register_binders(&[left_binder], true);
+        self.register_binders(&[right_binder], false);
         if !self.compare_type(c, left_binder, right_binder, depth + 1) {
             return false;
         }
@@ -546,7 +535,7 @@ impl SignatureTypeMatcher {
                 .copied()
                 .unwrap_or(SymbolId::NIL);
             if right_property.is_nil()
-                || symbol_is_optional(c, left_property) != symbol_is_optional(c, right_property)
+                || symbol_is_optional(left_property) != symbol_is_optional(right_property)
                 || c.is_readonly_symbol(left_property) != c.is_readonly_symbol(right_property)
             {
                 return false;
@@ -563,20 +552,16 @@ impl SignatureTypeMatcher {
         if left_indexes.len() != right_indexes.len() {
             return false;
         }
-        for i in 0..left_indexes.len() {
-            if left_indexes[i].is_readonly()
-                != right_indexes[i].is_readonly()
+        for (left_index, right_index) in left_indexes.into_iter().zip(right_indexes) {
+            if left_index.is_readonly() != right_index.is_readonly()
+                || !self.compare_type(c, left_index.key_type(), right_index.key_type(), depth + 1)
+                || !self.compare_type(
+                    c,
+                    left_index.value_type(),
+                    right_index.value_type(),
+                    depth + 1,
+                )
             {
-                return false;
-            }
-            let left_key = left_indexes[i].key_type();
-            let right_key = right_indexes[i].key_type();
-            if !self.compare_type(c, left_key, right_key, depth + 1) {
-                return false;
-            }
-            let left_value = left_indexes[i].value_type();
-            let right_value = right_indexes[i].value_type();
-            if !self.compare_type(c, left_value, right_value, depth + 1) {
                 return false;
             }
         }
@@ -623,12 +608,10 @@ impl SignatureTypeMatcher {
         {
             return false;
         }
-        let left_type_parameters = left.type_parameters().to_vec();
-        self.register_binders(c, &left_type_parameters, true);
-        let right_type_parameters = right.type_parameters().to_vec();
-        self.register_binders(c, &right_type_parameters, false);
-        let left_parameters = left.parameters().to_vec();
-        let right_parameters = right.parameters().to_vec();
+        self.register_binders(&left.type_parameters(), true);
+        self.register_binders(&right.type_parameters(), false);
+        let left_parameters = left.parameters();
+        let right_parameters = right.parameters();
         if left_parameters.len() != right_parameters.len() {
             return false;
         }
@@ -642,15 +625,13 @@ impl SignatureTypeMatcher {
         {
             return false;
         }
-        let left_has_rest = left.has_rest_parameter();
-        let right_has_rest = right.has_rest_parameter();
         for i in 0..left_parameters.len() {
             if !self.compare_parameter(
                 c,
                 left_parameters[i],
-                i == left_parameters.len() - 1 && left_has_rest,
+                i == left_parameters.len() - 1 && left.has_rest_parameter(),
                 right_parameters[i],
-                i == right_parameters.len() - 1 && right_has_rest,
+                i == right_parameters.len() - 1 && right.has_rest_parameter(),
                 depth + 1,
             ) {
                 return false;
@@ -808,14 +789,11 @@ pub fn no_infer_base_type(c: &mut Checker, t: TypeId) -> TypeId {
     if c.is_no_infer_type(t) {
         return t.as_substitution_type().base_type();
     }
-    let alias = t.alias() else {
-        return TypeId::NIL;
-    };
-    if alias.type_arguments().len() != 1 || alias.symbol().is_nil() {
+    let alias = t.alias();
+    if alias.is_nil() || alias.type_arguments().len() != 1 || alias.symbol().is_nil() {
         return TypeId::NIL;
     }
-    let declarations = alias.symbol().declarations().to_vec();
-    for declaration in declarations {
+    for declaration in alias.symbol().declarations() {
         if is_no_infer_alias_declaration(c, declaration) {
             return alias.type_arguments()[0];
         }

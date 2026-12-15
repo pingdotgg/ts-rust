@@ -98,15 +98,15 @@ The Go internals are at `~/.explore/repos/microsoft__TypeScript@673a5f17d713/tsc
 - `ast.X`, `scanner.X`, `tspath.X`, `core.X` -> the snake-case free
   function (`grep -rn "pub fn x\b" crates/ts_goport/src`).
 - `*checker.Type` -> `TypeId` (Go nil is `TypeId::NIL`). Type fields and
-  methods go through the checker: `t.Flags()` -> `c.ty(t).flags`,
-  `t.Symbol()` -> `c.ty(t).symbol`, `t.Types()` -> `c.ty(t).types()`.
+  methods are methods of the handle: `t.Flags()` -> `t.flags()`,
+  `t.Symbol()` -> `t.symbol()`, `t.Types()` -> `t.types()`.
 - `*ast.Node`, `*ast.SourceFile` and every node alias -> `Node`.
   `node.ForEachChild(visit)` -> `node.for_each_child(|n| ..)` (returns
   `bool`, true stops). `sf.Text()` -> `source_file_text(sf)`,
   `sf.FileName()` -> `source_file_file_name(sf)`.
-- `*ast.Symbol` -> `SymbolId`; `symbol.Name` -> `c.sym(s).name` (check the
-  field type), `symbol.Flags` -> `c.sym(s).flags`,
-  `symbol.Declarations` -> `c.sym(s).declarations`.
+- `*ast.Symbol` -> `SymbolId`; `symbol.Name` -> `s.name()` (a `Name`),
+  `symbol.Flags` -> `s.flags()`,
+  `symbol.Declarations` -> `s.declarations()`.
 - `*ast.Diagnostic` -> `Diagnostic`. `*diagnostics.Message` -> `&'static Message`.
   Effect messages are `diag::Name` from `crate::effect::diag` (the Go
   `tsdiag.Name`, generated from `effectDiagnosticMessages.json`).

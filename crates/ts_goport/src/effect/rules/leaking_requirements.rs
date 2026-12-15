@@ -368,8 +368,7 @@ fn has_leakable_service_annotation(c: &mut Checker, t: TypeId) -> bool {
         }
     }
 
-    let declarations: Vec<Node> = sym.declarations().iter().copied().collect();
-    for decl in declarations {
+    for decl in sym.declarations() {
         if decl.is_nil() {
             continue;
         }

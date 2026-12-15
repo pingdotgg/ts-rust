@@ -178,9 +178,7 @@ impl Checker {
                 self.lookup_symbol_for_private_identifier_declaration(right.text(), right);
             if assignment_kind != AssignmentKind::NONE
                 && lexically_scoped_symbol.is_some()
-                && lexically_scoped_symbol
-                    .value_declaration()
-                    .is_some()
+                && lexically_scoped_symbol.value_declaration().is_some()
                 && is_method_declaration(lexically_scoped_symbol.value_declaration())
             {
                 self.grammar_error_on_node(
@@ -291,12 +289,9 @@ impl Checker {
                     return self.any_type;
                 }
                 if left_symbol == self.global_this_symbol {
-                    let global_exports = self.global_this_symbol.exports();
-                    let global_symbol = global_exports.get(right.text());
+                    let global_symbol = self.global_this_symbol.exports().get(right.text());
                     if global_symbol.is_some()
-                        && global_symbol
-                            .flags()
-                            .intersects(SymbolFlags::BLOCK_SCOPED)
+                        && global_symbol.flags().intersects(SymbolFlags::BLOCK_SCOPED)
                     {
                         let type_string = self.type_to_string(left_type);
                         self.error(
@@ -329,8 +324,7 @@ impl Checker {
                 }
                 return self.error_type;
             }
-            let info_is_readonly = index_info.is_readonly();
-            if info_is_readonly && (is_assignment_target(node) || is_delete_target(node)) {
+            if index_info.is_readonly() && (is_assignment_target(node) || is_delete_target(node)) {
                 let type_string = self.type_to_string(apparent_type);
                 self.error(
                     node,
@@ -370,8 +364,11 @@ impl Checker {
             {
                 // PORT: Go checks `Declarations != nil`; the binder never stores an
                 // empty non-nil slice, so `!is_empty()` matches.
-                let declarations = target_prop_symbol.declarations();
-                self.add_deprecated_suggestion(right, &declarations, right.text());
+                self.add_deprecated_suggestion(
+                    right,
+                    &target_prop_symbol.declarations(),
+                    right.text(),
+                );
             }
             self.check_property_not_used_before_declaration(prop, node, right);
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
@@ -417,8 +414,7 @@ impl Checker {
         // accessor, or optional method.
         let assignment_kind = get_assignment_target_kind(node);
         if assignment_kind == AssignmentKind::DEFINITE {
-            let is_optional =
-                prop.is_some() && prop.flags().intersects(SymbolFlags::OPTIONAL);
+            let is_optional = prop.is_some() && prop.flags().intersects(SymbolFlags::OPTIONAL);
             return self.remove_missing_type(prop_type, is_optional);
         }
         if prop.is_some() {
@@ -578,8 +574,7 @@ impl Checker {
         if class_type.is_some() {
             let base_class_types = self.get_base_types(class_type);
             if !base_class_types.is_empty() {
-                let name = property.name();
-                return self.get_type_of_property_of_type(base_class_types[0], &name);
+                return self.get_type_of_property_of_type(base_class_types[0], property.name());
             }
         }
         TypeId::NIL
@@ -612,8 +607,8 @@ impl Checker {
     /// the parameter `containingClassSymbol` too. Go puts the id of the
     /// symbol in the key (`ast.GetSymbolId`), so it gives the symbol its id
     /// here.
-    // PORT: the key holds the key of the class node, or the arena index of
-    // any other symbol (`get_symbol_name_for_private_identifier_of_symbol`);
+    // PORT: the key holds the key of the class node, or the handle of any
+    // other symbol (`get_symbol_name_for_private_identifier_of_symbol`);
     // the id is only given, as Go gives it. A class with private members
     // has its id from the bind already (`program::bind_all`, PORTING.md,
     // Threads).
@@ -623,10 +618,7 @@ impl Checker {
         description: &str,
     ) -> String {
         get_symbol_id(containing_class_symbol);
-        get_symbol_name_for_private_identifier_of_symbol(
-            containing_class_symbol,
-            description,
-        )
+        get_symbol_name_for_private_identifier_of_symbol(containing_class_symbol, description)
     }
 
     // Go: checker/checker.go:11708 lookupSymbolForPrivateIdentifierDeclaration
@@ -640,13 +632,11 @@ impl Checker {
         while containing_class.is_some() {
             let symbol = containing_class.symbol();
             let name = self.private_identifier_symbol_name(symbol, prop_name);
-            let members = symbol.members();
-            let prop = members.get(&name);
+            let prop = symbol.members().get(&name);
             if prop.is_some() {
                 return prop;
             }
-            let exports = symbol.exports();
-            let prop = exports.get(&name);
+            let prop = symbol.exports().get(&name);
             if prop.is_some() {
                 return prop;
             }
@@ -661,8 +651,7 @@ impl Checker {
         left_type: TypeId,
         lexically_scoped_identifier: SymbolId,
     ) -> SymbolId {
-        let name = lexically_scoped_identifier.name();
-        self.get_property_of_type(left_type, &name)
+        self.get_property_of_type(left_type, lexically_scoped_identifier.name())
     }
 
     // Go: checker/checker.go:11728 checkPrivateIdentifierPropertyAccess
@@ -696,9 +685,7 @@ impl Checker {
             // - There is a lexically scoped private identifier AND it shadows the one we found on the type.
             // - It is an attempt to access the private identifier outside of the class.
             if lexically_scoped_identifier.is_some()
-                && lexically_scoped_identifier
-                    .value_declaration()
-                    .is_some()
+                && lexically_scoped_identifier.value_declaration().is_some()
             {
                 let lexical_value_decl = lexically_scoped_identifier.value_declaration();
                 let lexical_class = get_containing_class(lexical_value_decl);
@@ -765,8 +752,7 @@ impl Checker {
             && containing_flags.intersects(TypeFlags::UNION)
             && !containing_flags.intersects(TypeFlags::PRIMITIVE)
         {
-            let types = containing_type.types();
-            for subtype in types {
+            for subtype in containing_type.types() {
                 if self
                     .get_property_of_type(subtype, prop_node.text())
                     .is_nil()
@@ -1161,10 +1147,8 @@ impl Checker {
             let declared_type = self.get_declared_type_of_symbol(parent);
             let base_types = self.get_base_types(declared_type);
             if !base_types.is_empty() {
-                let name = prop.name();
-                let super_property = self.get_property_of_type(base_types[0], &name);
-                return super_property.is_some()
-                    && super_property.value_declaration().is_some();
+                let super_property = self.get_property_of_type(base_types[0], prop.name());
+                return super_property.is_some() && super_property.value_declaration().is_some();
             }
         }
         false
@@ -1312,8 +1296,7 @@ impl Checker {
             let mut declaring_class_declaration = Node::NIL;
             let parent = self.get_parent_of_symbol(prop);
             if parent.is_some() {
-                declaring_class_declaration =
-                    get_class_like_declaration_of_symbol(parent);
+                declaring_class_declaration = get_class_like_declaration_of_symbol(parent);
             }
             if declaring_class_declaration.is_nil()
                 || !self.is_node_within_class(location, declaring_class_declaration)
@@ -1388,7 +1371,7 @@ impl Checker {
             .intersects(TypeFlags::TYPE_PARAMETER)
         {
             // get the original type -- represented as the type constraint of the 'this' type
-            if containing_type.as_type_parameter().is_this_type() {
+            if containing_type.is_this_type() {
                 containing_type = self.get_constraint_of_type_parameter(containing_type);
             } else {
                 containing_type = self.get_base_constraint_of_type(containing_type);
@@ -1428,14 +1411,9 @@ impl Checker {
         if !prop.check_flags().intersects(CheckFlags::SYNTHETIC) {
             return callback(self, prop);
         }
-        let containing_type = self
-            .value_symbol_links
-            .get_by_id(prop)
-            .containing_type;
-        let types = containing_type.types();
-        let name = prop.name();
-        for t in types {
-            let p = self.get_property_of_type(t, &name);
+        let containing_type = self.value_symbol_links.get_by_id(prop).containing_type;
+        for t in containing_type.types() {
+            let p = self.get_property_of_type(t, prop.name());
             if p.is_some() && self.for_each_property(p, callback) {
                 return true;
             }
@@ -1556,10 +1534,7 @@ impl Checker {
         }
         if this_type.is_some() {
             // 2. The constraint of a type parameter used for an explicit 'this' parameter
-            if this_type
-                .flags()
-                .intersects(TypeFlags::TYPE_PARAMETER)
-            {
+            if this_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 this_type = self.get_constraint_of_type_parameter(this_type);
             }
         } else {
@@ -1654,10 +1629,7 @@ impl Checker {
                         .is_some()
                         {
                             let resolved = self.get_resolved_symbol(expression);
-                            if resolved
-                                .flags()
-                                .intersects(SymbolFlags::MODULE_EXPORTS)
-                            {
+                            if resolved.flags().intersects(SymbolFlags::MODULE_EXPORTS) {
                                 return TypeId::NIL;
                             }
                         }
@@ -1796,14 +1768,10 @@ mod tests {
 
     // Go `getSymbolNameForPrivateIdentifier` (binder/binder.go) writes the
     // class symbol's id into the name of each private identifier symbol.
-    // Each file binds into its own arena here, and
-    // `SymbolArena::prepare_file_arena` moves the ids, and so these names,
-    // when the arena joins the program after the lib files. The members and
-    // exports tables must then find the moved names: their hash filter and
-    // index are built again (corefix1). The checker finds each private name
-    // as Go `lookupSymbolForPrivateIdentifierDeclaration` (checker.go:11711)
-    // does, in tables of 2, 8, 9 and 41 entries (with no index and with
-    // one).
+    // Here the binder writes a key of the class node, and the checker must
+    // make the same name. It finds each private name as Go
+    // `lookupSymbolForPrivateIdentifierDeclaration` (checker.go:11711) does,
+    // in tables of 2, 8, 9 and 41 entries (with no index and with one).
     #[test]
     fn private_names_are_found_after_the_file_arena_moves() {
         let mut source = String::new();
