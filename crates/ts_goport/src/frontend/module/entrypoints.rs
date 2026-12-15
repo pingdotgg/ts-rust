@@ -5,7 +5,7 @@
 //! `modulespecifiers.ProcessEntrypointEnding` (language service) use them.
 //!
 //! PORT: shapes follow `resolver_p1.rs` and `resolver_p2.rs`: Go
-//! `*packagejson.InfoCacheEntry` is `Option<Rc<InfoCacheEntry>>`, Go
+//! `*packagejson.InfoCacheEntry` is `Option<Arc<InfoCacheEntry>>`, Go
 //! `*resolved` is `Option<Resolved>`. Go `*collections.Set[string]` is
 //! `Option<FxHashSet<String>>` (`None` is nil). Go `*ResolvedEntrypoint`
 //! values are shared (`Rc<ResolvedEntrypoint>`).
@@ -70,7 +70,7 @@ impl DefaultResolver {
     // (`ResolutionState::zero` is private to `resolver_p1.rs`).
     pub fn get_entrypoints_from_package_json_info(
         &self,
-        package_json: &Option<Rc<InfoCacheEntry>>,
+        package_json: &Option<Arc<InfoCacheEntry>>,
         package_name: &str,
         enable_directory_search: bool,
     ) -> Vec<Rc<ResolvedEntrypoint>> {
@@ -225,7 +225,7 @@ impl ResolutionState<'_> {
     // Go: module/resolver.go:2497 loadEntrypointsFromExportMap
     pub fn load_entrypoints_from_export_map(
         &mut self,
-        package_json: &Option<Rc<InfoCacheEntry>>,
+        package_json: &Option<Arc<InfoCacheEntry>>,
         package_name: &str,
         exports: &ExportsOrImports,
     ) -> Vec<Rc<ResolvedEntrypoint>> {

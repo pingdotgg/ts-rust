@@ -186,7 +186,7 @@ impl module::Resolver for CallbackModuleResolver {
     fn get_package_scope_for_path(
         &self,
         directory: &str,
-    ) -> Option<Rc<crate::frontend::packagejson::InfoCacheEntry>> {
+    ) -> Option<Arc<crate::frontend::packagejson::InfoCacheEntry>> {
         self.fallback_resolver.get_package_scope_for_path(directory)
     }
 
