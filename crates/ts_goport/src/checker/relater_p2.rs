@@ -940,13 +940,11 @@ impl Checker {
         let shared = crate::fast_mode::enabled()
             && self.tracer.is_none()
             && !symbol.declarations().is_empty();
-        if shared && self.get(slot).is_nil() {
-            let declaration = symbol.declarations()[0];
-            let variances =
-                crate::program::with_shared_variances(|all| all.get(&declaration).cloned());
-            if let Some(variances) = variances {
-                let _ = self.set_final(slot, self.list_non_nil(&variances));
-            }
+        if shared
+            && self.get(slot).is_nil()
+            && let Some(variances) = self.shared_variances(symbol)
+        {
+            let _ = self.set_final(slot, variances);
         }
         if self.get(slot).is_nil() {
             let frame = self.begin();
@@ -979,9 +977,11 @@ impl Checker {
                 }
                 if min_index > stack_index {
                     let save_variance_stack = std::mem::take(&mut self.variance_stack);
+                    let save_variance_group = std::mem::take(&mut self.variance_group);
                     let entry = &save_variance_stack[min_index];
                     self.get_variances_worker(entry.symbol, &entry.type_parameters);
                     self.variance_stack = save_variance_stack;
+                    self.variance_group = save_variance_group;
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
@@ -1067,7 +1067,11 @@ impl Checker {
                 }
                 // Store the results unless a restarted computation has already stored them.
                 if self.get(slot).is_empty() {
-                    let _ = self.set(slot, self.list_non_nil(&variances));
+                    // Another checker can have been faster. Its variances fit
+                    // to those that this computation took from it.
+                    let faster = shared.then(|| self.shared_variances(symbol)).flatten();
+                    let variances = faster.unwrap_or_else(|| self.list_non_nil(&variances));
+                    let _ = self.set(slot, variances);
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -1081,21 +1085,46 @@ impl Checker {
             }
             drop(trace);
             self.end(frame);
-            // Not the value of an open computation.
-            if shared
-                && let Some(variances) = slot.ready()
-                && !variances.is_empty()
-            {
-                let declaration = symbol.declarations()[0];
-                crate::program::with_shared_variances(|all| {
-                    all.insert(declaration, variances.to_vec())
-                });
+            if shared {
+                self.variance_group.push(symbol);
+                if self.variance_stack.is_empty() {
+                    self.share_variances();
+                }
             }
         }
         let variances = self.get(slot);
         // An open computation can show an empty list.
         self.infer_memo.unsettled += u32::from(variances.is_empty());
         variances
+    }
+
+    /// Fast mode: the variances of `symbol` that a checker has shared.
+    fn shared_variances(&self, symbol: SymbolId) -> Option<List<VarianceFlags>> {
+        let declaration = symbol.declarations()[0];
+        crate::program::with_shared_variances(|all| {
+            let variances = all.get(&declaration)?;
+            Some(self.list_non_nil(variances))
+        })
+    }
+
+    /// Fast mode: shares the variances of `variance_group`.
+    ///
+    /// In one step: the variances of types that refer to each other are
+    /// right only together. A checker that takes some of them and computes the
+    /// others can get other values, because no circularity starts it again.
+    fn share_variances(&mut self) {
+        let mut found = Vec::new();
+        for symbol in std::mem::take(&mut self.variance_group) {
+            let variances = self.get_final(self.find_variance_links(symbol).variances());
+            if !variances.is_empty() {
+                found.push((symbol.declarations()[0], variances.to_vec()));
+            }
+        }
+        crate::program::with_shared_variances(|all| {
+            for (declaration, variances) in found {
+                all.entry(declaration).or_insert(variances);
+            }
+        });
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
