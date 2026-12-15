@@ -591,22 +591,8 @@ pub(crate) struct VersionTables {
     bound: OnceLock<()>,
     /// Go `Program.packagesMap`, made on first use (`get_packages_map`).
     packages_map: OnceLock<Arc<FxHashMap<String, bool>>>,
-    /// The `FileTables` of each file id, made on first use. Only for leaked
-    /// tables.
-    file_tables: OnceLock<Vec<OnceLock<FileTables>>>,
 }
 
-/// What the module queries of a checker read of one file.
-// PERF: a checker asks for these for each import. Go finds each of them in a
-// map with the path of the file as the key.
-struct FileTables {
-    /// The options of the project reference that owns the file, or of the
-    /// program.
-    options: &'static CompilerOptions,
-    meta: &'static SourceFileMetaData,
-    /// Go `resolvedModules[file.Path()]`.
-    resolved_modules: Option<&'static crate::frontend::module::ModeAwareCache<Arc<ResolvedModule>>>,
-}
 
 impl VersionTables {
     /// Tables with only the program files set.
@@ -622,7 +608,6 @@ impl VersionTables {
             go: None,
             bound: OnceLock::new(),
             packages_map: OnceLock::new(),
-            file_tables: OnceLock::new(),
         }
     }
 
@@ -630,27 +615,6 @@ impl VersionTables {
         self.go
             .as_ref()
             .expect("Go frontend data of an alias resolver program")
-    }
-
-    /// The `FileTables` of a file of this program.
-    fn file_tables(&'static self, file: Node) -> Option<&'static FileTables> {
-        let all = self.file_tables.get_or_init(|| {
-            let limit = self.file_id_limit();
-            (0..limit).map(|_| OnceLock::new()).collect()
-        });
-        let tables = all.get(file.file_index())?.get_or_init(|| {
-            let go = self.go();
-            let info = source_file_info(file);
-            let path = info.path();
-            FileTables {
-                options: go
-                    .get_redirect_for_resolution(path)
-                    .map_or(prog().options, |redirect| redirect.compiler_options()),
-                meta: go.get_source_file_meta_data(path),
-                resolved_modules: go.resolved_modules_of(path),
-            }
-        });
-        Some(tables)
     }
 
     /// The length of a table with an entry for each id of a program file.
@@ -945,14 +909,6 @@ fn go_frontend() -> Option<Rc<crate::frontend::compiler::NewProgram>> {
 /// none.
 fn with_go<R>(f: impl FnOnce(&go_frontend::GoSharedState) -> R) -> R {
     with_tables(|tables| f(tables.go()))
-}
-
-/// The `FileTables` of `file` when the current program has leaked tables.
-fn file_tables(file: Node) -> Option<&'static FileTables> {
-    match &state().tables {
-        TablesSlot::Leaked(tables) => tables.file_tables(file),
-        TablesSlot::Version(_) => None,
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1821,9 +1777,6 @@ fn with_file_options_and_meta<R>(
     f: impl FnOnce(&str, &CompilerOptions, &SourceFileMetaData) -> R,
 ) -> R {
     let info = source_file_info(file);
-    if let Some(tables) = file_tables(file) {
-        return f(info.file_name(), tables.options, tables.meta);
-    }
     with_go(|go| {
         let options = go
             .get_redirect_for_resolution(info.path())
@@ -2166,10 +2119,10 @@ pub fn get_resolved_module(
             mode,
         )));
     }
-    if let Some(tables) = file_tables(file) {
+    if let TablesSlot::Leaked(tables) = &state().tables {
         return tables
-            .resolved_modules?
-            .get(&(module_reference, mode) as &dyn crate::frontend::module::ModeAwareKey)
+            .go()
+            .get_resolved_module(file, module_reference, mode)
             .map(|module| ResolvedModuleRef::Static(module));
     }
     with_go(|go| {
