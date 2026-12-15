@@ -147,7 +147,7 @@ impl MuxConn {
                 // panics again with it): `go_wait_group_goroutine` ends it
                 // for a Go panic, and `go_crash` for any other.
                 let conn = self.clone();
-                std::thread::spawn(move || {
+                std::thread::spawn(crate::core::thread_main(move || {
                     let handled = catch_unwind(AssertUnwindSafe(|| {
                         go_wait_group_goroutine(|| conn.handle_request(&msg))
                     }));
@@ -156,7 +156,7 @@ impl MuxConn {
                         Ok(Err(err)) => conn.record_request_error(err),
                         Err(payload) => crate::execute::tsc::go_crash(payload),
                     }
-                });
+                }));
             } else if msg.is_notification() {
                 let _ = self.handler.handle_notification(
                     &context::background(),
