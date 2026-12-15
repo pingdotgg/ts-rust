@@ -542,6 +542,18 @@ impl Checker {
         links.resolved_exports()
     }
 
+    /// True when the exports of the module are known, and none was merged into
+    /// another symbol.
+    pub fn has_only_unmerged_exports(&self, module_symbol: SymbolId) -> bool {
+        let exports = self
+            .find_module_symbol_links(module_symbol)
+            .resolved_exports();
+        exports.is_some()
+            && exports
+                .values()
+                .all(|export| self.get_merged_symbol(export) == export)
+    }
+
     // Go: checker/checker.go:16556 getExportsOfModuleWorker
     pub fn get_exports_of_module_worker(
         &mut self,

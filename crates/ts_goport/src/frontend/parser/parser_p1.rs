@@ -188,6 +188,8 @@ pub struct Parser<'a> {
     pub has_decorated_parameter: bool,
     /// `SourceFileInfo::has_enum_declaration`
     pub has_enum_declaration: bool,
+    /// `SourceFileInfo::export_statements`
+    pub export_statements: usize,
     /// `SourceFileInfo::has_arguments_identifier`
     pub has_arguments_identifier: bool,
 
@@ -240,6 +242,7 @@ pub fn new_parser<'a>() -> Parser<'a> {
         reparsed_clones: Vec::new(),
         has_decorated_parameter: false,
         has_enum_declaration: false,
+        export_statements: 0,
         has_arguments_identifier: false,
         jsdoc_cut_text: None,
         jsdoc_tail_first: i32::MAX,
@@ -765,6 +768,7 @@ impl<'a> Parser<'a> {
             script_kind: self.script_kind,
             has_decorated_parameter: self.has_decorated_parameter,
             has_enum_declaration: self.has_enum_declaration,
+            export_statements: self.export_statements,
             has_arguments_identifier: self.has_arguments_identifier,
             node_count: self.factory.node_count(),
             text_count: self.factory.text_count(),

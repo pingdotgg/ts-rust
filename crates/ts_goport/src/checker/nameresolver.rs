@@ -455,7 +455,7 @@ pub fn resolve<R: NameResolver>(
             && last_location == location.attributes();
         let locals = location.locals();
         // Locals of a source file are not in scope (because they get merged into the global symbol table)
-        if locals.is_some() && !is_global_source_file(location) {
+        if locals.is_some() && !is_script(location) {
             result = c.lookup(locals, name, meaning, lookup);
             if result.is_some() {
                 let mut use_result = true;
@@ -521,7 +521,7 @@ pub fn resolve<R: NameResolver>(
             match location.kind() {
                 SyntaxKind::SourceFile | SyntaxKind::ModuleDeclaration => {
                     // PORT: Go `case KindSourceFile: if !external { break }; fallthrough`.
-                    if is_global_source_file(location) {
+                    if is_script(location) {
                         break 'switch_;
                     }
                     if is_module_attributes {
@@ -1045,4 +1045,11 @@ pub fn is_self_reference_location(node: Node, last_location: Node) -> bool {
         | SyntaxKind::ModuleDeclaration => true, // For `namespace N { N; }`
         _ => false,
     }
+}
+
+/// Go `isGlobalSourceFile`, for a file that is bound.
+// PERF: Go tests the module indicators of the file. The binder gives a symbol
+// to modules and JSON files only, and the resolver reads it next.
+fn is_script(location: Node) -> bool {
+    is_source_file(location) && (location.symbol().is_nil() || is_in_json_file(location))
 }
