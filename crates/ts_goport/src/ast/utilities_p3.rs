@@ -900,27 +900,29 @@ impl Ancestors {
 // the specifier, and the state differs from the real scope in both directions. The port keeps Go's arrays and
 // capacities so that each walk reads what Go reads. `visited` is keyed by the Node handle instead of Go
 // `NodeId` (same identity).
-#[derive(Default)]
-struct ModuleInstanceWalk {
+struct ModuleInstanceWalk<'a> {
     visited: FxHashMap<Node, ModuleInstanceState>,
     // The slots of all live backing arrays, one array after the other.
     slots: Vec<Node>,
-    // PERF: the blocks that getModuleInstanceStateForAliasTarget searched: how often, and from the search
-    // `SEARCHES_BEFORE_INDEX` on their statements by name.
-    searched: FxHashMap<Node, (u32, StatementsByName)>,
+    searched: &'a mut SearchedBlocks,
 }
+
+/// The blocks of a file that getModuleInstanceStateForAliasTarget searched: how often, and from the search
+/// `SEARCHES_BEFORE_INDEX` on their statements by name.
+#[derive(Default)]
+pub struct SearchedBlocks(FxHashMap<Node, (u32, StatementsByName)>);
 
 // The statements of a block by each name that `node_has_name` finds in them, in block order.
 type StatementsByName = FxHashMap<Name, Rc<Vec<Node>>>;
 
-// A block with fewer searches than this gets no index: lucide-react has 1,700 names in one `export {}`, and
-// most blocks have a few.
+// A block with fewer searches than this gets no index. lucide-react has 1,700 names in one `export {}`, and
+// 1,700 namespaces that each export 2 names of the file. Most blocks have a few searches.
 const SEARCHES_BEFORE_INDEX: u32 = 8;
 
-impl ModuleInstanceWalk {
+impl SearchedBlocks {
     // The statements of `block` that have the name `name`, or None: the caller tests each statement.
     fn statements_named(&mut self, block: Node, name: Name) -> Option<Rc<Vec<Node>>> {
-        let (searches, index) = self.searched.entry(block).or_default();
+        let (searches, index) = self.0.entry(block).or_default();
         *searches += 1;
         if *searches < SEARCHES_BEFORE_INDEX {
             return None;
@@ -937,7 +939,9 @@ impl ModuleInstanceWalk {
         }
         Some(index.get(&name).cloned().unwrap_or_default())
     }
+}
 
+impl ModuleInstanceWalk<'_> {
     // Push a virtual parent pointer onto `ancestors` and return it.
     // PORT: Go `append(ancestors, parent)`. `stack_store` is true while the calling frame's 32-byte stack store
     // for this append is unused: for an append that does not escape, Go 1.27 gives the first append to an
@@ -1017,6 +1021,14 @@ const MAX_KEPT_WALK_SLOTS: usize = 1 << 16;
 
 // Go: ast/utilities.go:2451 GetModuleInstanceState
 pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
+    get_module_instance_state_in(node, &mut SearchedBlocks::default())
+}
+
+/// `get_module_instance_state` for a caller that asks for many modules of one file.
+pub fn get_module_instance_state_in(
+    node: Node,
+    searched: &mut SearchedBlocks,
+) -> ModuleInstanceState {
     // PORT: Go passes a nil `visited` map and getModuleInstanceStateCached allocates it on first use.
     // Every later call shares that map, so allocating it here is equivalent.
     // PERF: `slots` is the empty buffer of an earlier call. Every backing array is written in full when it is
@@ -1024,7 +1036,7 @@ pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
     let mut walk = ModuleInstanceWalk {
         visited: FxHashMap::default(),
         slots: WALK_SLOTS.take(),
-        searched: FxHashMap::default(),
+        searched,
     };
     let state = get_module_instance_state_unexported(node, Ancestors::NIL, &mut walk);
     let mut slots = walk.slots;
@@ -1042,7 +1054,7 @@ pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
 fn get_module_instance_state_unexported(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     let body = node.body();
     if body.is_some() {
@@ -1057,7 +1069,7 @@ fn get_module_instance_state_unexported(
 fn get_module_instance_state_cached(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     if let Some(&cached) = walk.visited.get(&node) {
         if cached != ModuleInstanceState::UNKNOWN {
@@ -1080,7 +1092,7 @@ fn get_module_instance_state_cached(
 fn get_module_instance_state_worker(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     // A module is uninstantiated if it contains only
     match node.kind() {
@@ -1158,7 +1170,7 @@ fn get_module_instance_state_worker(
 fn get_module_instance_state_for_alias_target(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     let name = node.property_name_or_name();
     if name.kind() != SyntaxKind::Identifier {
@@ -1175,7 +1187,7 @@ fn get_module_instance_state_for_alias_target(
             let mut found = ModuleInstanceState::UNKNOWN;
             let statements_ancestors = walk.push_ancestor(ancestors, p, &mut stack_store);
             // PERF: Go tests each statement of the block for each specifier, which is quadratic.
-            let named = walk.statements_named(p, name_text);
+            let named = walk.searched.statements_named(p, name_text);
             let mut tested = p
                 .statements()
                 .into_iter()

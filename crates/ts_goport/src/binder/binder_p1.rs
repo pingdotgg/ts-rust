@@ -85,6 +85,8 @@ pub struct Binder {
     /// #99). Go binds each operand that is a BinaryExpression by recursion;
     /// here it gets a frame. Empty between binds.
     pub binary_frames: Vec<super::binder_p3::BindBinaryFrame>,
+    /// Rust-only: for `get_module_instance_state_in`.
+    pub searched_blocks: SearchedBlocks,
 }
 
 // Go: binder/binder.go:84 ActiveLabel
@@ -2007,7 +2009,7 @@ impl Binder {
 
     // Go: binder/binder.go:821 declareModuleSymbol
     pub fn declare_module_symbol(&mut self, node: Node) -> ModuleInstanceState {
-        let state = get_module_instance_state(node);
+        let state = get_module_instance_state_in(node, &mut self.searched_blocks);
         let instantiated = state != ModuleInstanceState::NON_INSTANTIATED;
         self.declare_symbol_and_add_to_symbol_table(
             node,
