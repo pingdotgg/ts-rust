@@ -170,12 +170,12 @@ pub fn shares_files_among(checkers: usize) -> bool {
 /// (`checker/worker.rs`): with `GOPORT_STORE=1`, until it is a part of fast
 /// mode. `program::uses_store` says it for a program.
 pub fn store() -> bool {
-    shares_files() && std::env::var("GOPORT_STORE").as_deref() == Ok("1")
+    shares_files() && crate::switch::var("GOPORT_STORE").as_deref() == Some("1")
 }
 
 /// Tests of the store: the number of its threads.
 pub fn store_threads() -> Option<usize> {
-    let threads = std::env::var("GOPORT_STORE_THREADS").ok()?;
+    let threads = crate::switch::var("GOPORT_STORE_THREADS")?;
     Some(threads.parse().expect("a number"))
 }
 
@@ -203,7 +203,7 @@ pub(crate) fn store_checks_again() -> bool {
 /// Tests of the store: how many workers a thread has. They take its files in
 /// turn, so a value that depends on the worker shows without threads.
 pub fn store_workers() -> usize {
-    let workers = std::env::var("GOPORT_STORE_WORKERS");
+    let workers = crate::switch::var("GOPORT_STORE_WORKERS");
     workers.map_or(1, |workers| workers.parse().expect("a number"))
 }
 
@@ -211,7 +211,7 @@ pub fn store_workers() -> usize {
 /// the path of a list: the pass checks only the files with these names, in
 /// this order.
 pub fn store_order() -> Option<String> {
-    std::env::var("GOPORT_STORE_ORDER").ok()
+    crate::switch::var("GOPORT_STORE_ORDER")
 }
 
 /// Turns fast mode off for the checkers that this process makes from now on.

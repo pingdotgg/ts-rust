@@ -1057,7 +1057,7 @@ impl Checker {
         if self.get(t.resolved_base_constraint()).is_nil() {
             return self.finish(frame, t.resolved_base_constraint(), constraint);
         }
-        self.end(frame);
+        self.end_known(frame, t.resolved_base_constraint());
         constraint
     }
 

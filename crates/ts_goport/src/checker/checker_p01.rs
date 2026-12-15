@@ -9,7 +9,7 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::member_layout::MemberLayouts;
-use crate::checker::shared_rules::SharedRules;
+use crate::checker::shared_rules::{RulesOfMode, SharedRules};
 use crate::checker::tables::ObjectIds;
 use crate::checker::worker::{Start, Tables};
 use crate::diagnostics::Message;
@@ -22,6 +22,7 @@ use goport_cell::list::List;
 use goport_cell::map::HMap;
 use goport_cell::once::LazyLock;
 use goport_cell::shared::PairMap;
+use goport_cell::store_only::StoreOnly;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -598,7 +599,7 @@ pub struct Fixed {
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
     /// What takes the place of answers that depend on time (`shared_rules`).
-    pub shared_rules: SharedRules,
+    pub shared_rules: RulesOfMode,
     /// nevfast1: `GOPORT_FAST_NEVER_ORDER=1` (`fast_never_order_from_env`).
     /// Not in Go. Set once at creation; on, `some_property_reduces_to_never`
     /// tests the names in the port's faster order.
@@ -872,7 +873,7 @@ pub struct Checker {
     /// What the start of this checker found, for the jobs of the files.
     pub(crate) start_errors: Arc<Vec<Diagnostic>>,
     /// Not nil when other checkers check the other files with the same types.
-    pub(crate) foreign_nodes: Option<Arc<ForeignNodes>>,
+    pub(crate) foreign_nodes: StoreOnly<Arc<ForeignNodes>>,
     pub factory: NodeFactory,
     /// All link stores of Go (`links.rs`).
     pub links: crate::checker::links::Links,

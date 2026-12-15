@@ -30,6 +30,8 @@ macro_rules! rules {
         }
 
         impl SharedRules {
+            const NONE: SharedRules = SharedRules { $($name: false,)* scramble: 0 };
+
             /// The rules in `names`, with commas between them, or `all`.
             fn named(names: &str) -> SharedRules {
                 let on = |name: &str| names.split(',').any(|n| n == name || n == "all");
@@ -84,14 +86,14 @@ impl SharedRules {
     /// `GOPORT_SHARED_RULES` is for tests: names of rules, or `all`, with
     /// commas between them. With an empty value no rule is on.
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
-    pub fn of_mode() -> SharedRules {
-        let names = std::env::var("GOPORT_SHARED_RULES").ok();
+    pub fn of_mode() -> RulesOfMode {
+        let names = crate::switch::var("GOPORT_SHARED_RULES");
         let mode = if crate::fast_mode::enabled() {
             "all"
         } else {
             ""
         };
-        SharedRules::named(names.as_deref().unwrap_or(mode))
+        RulesOfMode(SharedRules::named(names.as_deref().unwrap_or(mode)))
     }
 
     /// The place of an object in an order that nothing else decides. The
@@ -106,6 +108,29 @@ impl SharedRules {
             x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
         }
         x ^ (x >> 16)
+    }
+}
+
+/// The rules of a checker. On wasm, which has no fast mode, they are a
+/// constant: the code of the rules is not in the module.
+#[derive(Clone, Copy, Debug)]
+pub struct RulesOfMode(SharedRules);
+
+impl std::ops::Deref for RulesOfMode {
+    type Target = SharedRules;
+    #[inline(always)]
+    fn deref(&self) -> &SharedRules {
+        if cfg!(target_family = "wasm") {
+            return &SharedRules::NONE;
+        }
+        &self.0
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for RulesOfMode {
+    fn deref_mut(&mut self) -> &mut SharedRules {
+        &mut self.0
     }
 }
 
