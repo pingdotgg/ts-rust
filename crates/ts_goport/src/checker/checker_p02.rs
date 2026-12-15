@@ -378,6 +378,7 @@ impl Checker {
 
     // Go: checker/checker.go:1332 initializeChecker
     pub fn initialize_checker(&mut self) {
+        self.member_layouts.open();
         // Initialize global symbol table
         let mut ambient_module_symbols: Vec<SymbolId> = Vec::new();
         let files = self.files.clone();
@@ -528,6 +529,7 @@ impl Checker {
         // results from the globals table (see there).
         self.globals_complete = true;
         self.merges_at_start = self.merge_version;
+        self.member_layouts.close();
     }
 
     // Go: checker/checker.go:1423 mergeGlobalSymbol

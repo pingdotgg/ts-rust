@@ -787,6 +787,10 @@ impl Checker {
             };
             let t = self.new_object_type(kind, symbol);
             links.set_declared_type(t);
+            if self.get_merged_symbol(symbol) != symbol {
+                // `symbol` stays in use: see `MemberLayouts`.
+                self.member_layouts.open();
+            }
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
             let outer_type_parameter_count = outer_type_parameters.len();

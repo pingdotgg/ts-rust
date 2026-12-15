@@ -11,7 +11,9 @@
 //! result here is the same, because the resolve keeps what the pin decides
 //! at that moment: which members the type shares with its source, how many
 //! symbols it makes (`Checker::symbol_count`) and their ids, and the members
-//! of each base.
+//! of each base. A member also gets the flags that its declared symbol has at
+//! that moment. A merge can change these flags later. While that is possible,
+//! the resolve makes the members at once (`MemberLayouts::open`).
 //!
 //! All reads and writes of the two fields go through this file.
 
@@ -195,20 +197,48 @@ impl NewIds {
 #[derive(Default)]
 pub(crate) struct MemberLayouts {
     by_key: HashIndex,
-    /// The place in `named_members`, by the declared table and its number of
-    /// entries. Late binding can add entries.
+    /// The place in `named_members`, by the declared table and the
+    /// `Checker::merge_version`. A merge can change a table in place.
     named: PairMap<SymbolTable, u32, u32>,
     named_members: Vec<NamedMembers>,
     answers: Vec<Answers>,
     origins: Vec<u32>,
     places: ClearMap<Name, u32>,
+    /// Not 0 while a merge can change a declared member in place.
+    open: u32,
+    /// The members that types made at once then, each after its declared
+    /// member.
+    made_at_once: Vec<(SymbolId, SymbolId)>,
 }
 
+/// Go copies the flags of a declared member when it instantiates the member.
+/// A later merge can change them in place, when an earlier merge made the
+/// declared member. Two places merge: the start of the checker, and the late
+/// binding of the symbol that has the member. `open` and `close` are around
+/// both.
+///
+/// A symbol that was merged into another one can stay in use: it has a type,
+/// or the merge was one-way. Then two symbols have the same members, and the
+/// late binding of the second one changes members of types of the first one.
+/// This is rare, and for it nothing closes what `open` opened.
 impl MemberLayouts {
-    /// Go `mergeModuleAugmentation` can change a declared table in place.
-    pub(super) fn clear(&mut self) {
-        *self = Self::default();
+    pub(super) fn open(&mut self) {
+        self.open += 1;
     }
+
+    pub(super) fn close(&mut self) {
+        self.open -= 1;
+        if self.open == 0 {
+            self.made_at_once.clear();
+        }
+    }
+}
+
+/// Is `symbol` the result of a merge? A late bound symbol is not, and no
+/// merge changes it after its late binding.
+fn can_change_in_place(symbol: SymbolId) -> bool {
+    symbol.flags().intersects(SymbolFlags::TRANSIENT)
+        && !symbol.check_flags().intersects(CheckFlags::LATE)
 }
 
 impl MemberLayout {
@@ -486,8 +516,8 @@ impl Checker {
         if declared.is_nil() {
             return NamedMembers::default();
         }
-        let count = declared.slots() as u32;
-        if let Some(place) = self.member_layouts.named.get(declared, count) {
+        let version = self.merge_version as u32;
+        if let Some(place) = self.member_layouts.named.get(declared, version) {
             return self.member_layouts.named_members[place as usize];
         }
         let mut named = Vec::with_capacity(declared.slots());
@@ -504,7 +534,7 @@ impl Checker {
         let answers = layouts.answers.len() + named.symbols.len().div_ceil(32) * 2;
         layouts.answers.resize(answers, Answers::default());
         let place = layouts.named_members.len() as u32;
-        layouts.named.insert(declared, count, place);
+        layouts.named.insert(declared, version, place);
         layouts.named_members.push(named);
         named
     }
@@ -517,9 +547,15 @@ impl Checker {
     // PORT: an answer can change later, when the type of a member is known.
     pub(super) fn new_lazy_members(
         &mut self,
-        named: NamedMembers,
+        named: &mut NamedMembers,
         mapper: MapperId,
     ) -> LazyMembers {
+        if self.member_layouts.open != 0 && named.symbols.into_iter().any(can_change_in_place) {
+            // The new members are the named members of a layout that only
+            // this type has.
+            named.symbols = self.instantiate_named_members(named.symbols, mapper);
+            return LazyMembers::alloc(&self.heap);
+        }
         let mut ids = NewIds::default();
         let mut words: SmallVec<[u32; 4]> = SmallVec::new();
         let mut place = named.answers as usize;
@@ -570,6 +606,34 @@ impl Checker {
             lazy.set_more_shared(self.list(more));
         }
         lazy
+    }
+
+    /// Go `instantiateSymbolTable`.
+    #[cold]
+    fn instantiate_named_members(
+        &mut self,
+        symbols: List<SymbolId>,
+        mapper: MapperId,
+    ) -> List<SymbolId> {
+        let mut members = Vec::with_capacity(symbols.len());
+        for symbol in symbols {
+            let member = self.instantiate_symbol(symbol, mapper);
+            if member != symbol && can_change_in_place(symbol) {
+                self.member_layouts.made_at_once.push((symbol, member));
+            }
+            members.push(member);
+        }
+        self.list(&members)
+    }
+
+    /// A merge changed `target` in place. In Go its instances have a pointer
+    /// to its data, and only their flags are their own.
+    pub(super) fn share_data_with_instances(&self, target: SymbolId) {
+        for &(declared, member) in &self.member_layouts.made_at_once {
+            if declared == target {
+                member.share_data(target);
+            }
+        }
     }
 
     /// Does `instantiateSymbol` give back `symbol` itself? And is that final?

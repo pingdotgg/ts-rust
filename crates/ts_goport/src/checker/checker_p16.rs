@@ -341,10 +341,17 @@ impl Checker {
             if source.members().is_some() {
                 let table = get_members(&self.heap, target);
                 self.merge_symbol_table(table, source.members(), unidirectional, SymbolId::NIL);
+                if unidirectional {
+                    // `source` stays in use: see `MemberLayouts`.
+                    self.member_layouts.open();
+                }
             }
             if source.exports().is_some() {
                 let table = get_exports(&self.heap, target);
                 self.merge_symbol_table(table, source.exports(), unidirectional, target);
+            }
+            if in_place {
+                self.share_data_with_instances(target);
             }
             if !unidirectional {
                 self.record_merged_symbol(target, source);
@@ -639,6 +646,17 @@ impl Checker {
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
         lazy::change();
+        if source
+            .flags()
+            .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
+            && self
+                .find_declared_type_links(source)
+                .declared_type()
+                .is_some()
+        {
+            // `source` stays in use: see `MemberLayouts`.
+            self.member_layouts.open();
+        }
         self.merged_symbols.insert(source, target);
         source.mark_merged();
     }
