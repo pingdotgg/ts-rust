@@ -230,7 +230,9 @@ at the top of each module has the details.
   the factory made it: an emit, a to-string call of the checker, a scope, a
   program version of the language server, or the thread (`ast/heaps.rs`).
   **A table that lives longer than such a memory must not keep one of its
-  nodes.** A freed handle does not panic: it reads zeros or another node.
+  nodes.** A freed handle does not panic: it reads zeros or another node. In
+  a debug build (`CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true` for the release
+  tests) `kind()` of a freed node panics until the memory is used again.
 - To-string calls: Go `getNodeBuilder` returns `release`, and its callers
   defer it. Here the entries of `checker/printer_impl.rs` open a print scope
   (`enter_print_scope`), and the end of the outermost scope frees the nodes
