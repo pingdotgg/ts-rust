@@ -6,8 +6,10 @@
 //! The Go standard library pieces that osvfs reaches (`os.DirFS`,
 //! `os.RemoveAll`, `filepath.Abs`, `filepath.Clean`) are ported here too.
 
+use super::mod_impl::decode_bytes;
 use crate::frontend::nativepath::is_network_path;
 use crate::frontend::prelude::*;
+use crate::scanner_util::contains_go_string_marker;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::ffi::{OsStr, OsString};
@@ -293,6 +295,25 @@ fn simple_to_lower(r: char) -> char {
     }
 }
 
+/// `path` when `Common` gives the OS the same text: a normal path below "/"
+/// with no byte that `DirFs::join` refuses.
+// PERF: a program asks for tens of thousands of files, and `Common` makes
+// seven strings for each.
+#[cfg(unix)]
+fn same_os_path(path: &str) -> Option<&OsPath> {
+    let same = path.starts_with('/')
+        && !path.ends_with('/')
+        && is_normalized_path(path)
+        && !path.contains('\0')
+        && !contains_go_string_marker(path);
+    same.then(|| OsPath::new(path))
+}
+
+#[cfg(not(unix))]
+fn same_os_path(_: &str) -> Option<&OsPath> {
+    None
+}
+
 impl Fs for OsFs {
     // Go: os.go:89 CaseSensitivity
     fn use_case_sensitive_file_names(&self) -> bool {
@@ -304,6 +325,9 @@ impl Fs for OsFs {
         if is_network_path(path) {
             return (String::new(), false);
         }
+        if let Some(path) = same_os_path(path) {
+            return std::fs::read(path).map_or_else(|_| (String::new(), false), decode_bytes);
+        }
         self.common.read_file(path)
     }
 
@@ -311,6 +335,9 @@ impl Fs for OsFs {
     fn directory_exists(&self, path: &str) -> bool {
         if is_network_path(path) {
             return false;
+        }
+        if let Some(path) = same_os_path(path) {
+            return path.is_dir();
         }
         self.common.directory_exists(path)
     }
@@ -320,6 +347,9 @@ impl Fs for OsFs {
         if is_network_path(path) {
             return false;
         }
+        if let Some(path) = same_os_path(path) {
+            return std::fs::metadata(path).is_ok_and(|md| !md.is_dir());
+        }
         self.common.file_exists(path)
     }
 
@@ -328,6 +358,10 @@ impl Fs for OsFs {
         if is_network_path(path) {
             return Entries::default();
         }
+        #[cfg(target_os = "linux")]
+        if let Some(entries) = same_os_path(path).and_then(plain_entries) {
+            return entries;
+        }
         self.common.get_accessible_entries(path)
     }
 
@@ -335,6 +369,10 @@ impl Fs for OsFs {
     fn stat(&self, path: &str) -> Option<FileInfo> {
         if is_network_path(path) {
             return None;
+        }
+        if let Some(os_path) = same_os_path(path) {
+            let md = std::fs::metadata(os_path).ok()?;
+            return Some(file_info_from_metadata(basename(path), &md));
         }
         self.common.stat(path)
     }
@@ -845,6 +883,42 @@ fn read_dir_entries_typed(
         });
     }
     Ok(entries)
+}
+
+/// `Common::get_accessible_entries`, or `None` when it has to look at more
+/// than the names and types in the directory.
+// PERF: the include walk lists thousands of directories, and a `DirEntry` is
+// 90 bytes.
+#[cfg(target_os = "linux")]
+fn plain_entries(path: &OsPath) -> Option<Entries> {
+    use rustix::fs::{FileType, Mode, OFlags, RawDir, openat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let fd = openat(rustix::fs::CWD, path, flags, Mode::empty()).ok()?;
+    let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 8192];
+    let mut raw = RawDir::new(&fd, &mut buf);
+    let mut entries = Entries {
+        symlinks: Some(FxHashSet::default()),
+        ..Entries::default()
+    };
+    while let Some(entry) = raw.next() {
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_bytes();
+        let names = match entry.file_type() {
+            FileType::Directory if name == b"." || name == b".." => continue,
+            FileType::Directory => &mut entries.directories,
+            FileType::RegularFile => &mut entries.files,
+            FileType::Symlink | FileType::Unknown => return None,
+            _ => continue,
+        };
+        names.push(String::from_utf8(name.to_vec()).ok()?);
+    }
+    for names in [&mut entries.files, &mut entries.directories] {
+        if names.iter().any(|name| contains_go_string_marker(name)) {
+            return None;
+        }
+        crate::gostd::slices::stable_sort_by(names, String::cmp);
+    }
+    Some(entries)
 }
 
 /// The entries of `os_read_dir`, not sorted.
