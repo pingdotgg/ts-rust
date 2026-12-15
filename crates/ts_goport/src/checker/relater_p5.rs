@@ -621,21 +621,25 @@ impl Checker {
             && !self.is_empty_array_literal_type(source)
             && !self.is_tuple_type(source);
         let target_props = self.lazy_properties_of_type(target);
-        let pairs = match self.pair_properties(source, target_props, require_optional_properties) {
-            Ok(pairs) => pairs,
-            Err(unmatched_property) => {
-                if report_errors && self.should_report_unmatched_property_error(source, target) {
-                    self.report_unmatched_property(
-                        r,
-                        source,
-                        target,
-                        unmatched_property,
-                        require_optional_properties,
-                    );
-                }
-                return Ternary::FALSE;
+        let mut pairs = smallvec::SmallVec::new();
+        let unmatched_property = self.pair_properties(
+            source,
+            target_props,
+            require_optional_properties,
+            &mut pairs,
+        );
+        if unmatched_property.is_some() {
+            if report_errors && self.should_report_unmatched_property_error(source, target) {
+                self.report_unmatched_property(
+                    r,
+                    source,
+                    target,
+                    unmatched_property,
+                    require_optional_properties,
+                );
             }
-        };
+            return Ternary::FALSE;
+        }
         if self.is_object_literal_type(target) {
             let source_props = self.get_properties_of_type(source);
             for source_prop in self.exclude_properties(source_props, excluded_properties) {
@@ -660,7 +664,7 @@ impl Checker {
         // from the target union, across all members
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
         let mut next = 0;
-        for (i, declared, mut source_prop) in pairs {
+        for &(i, declared, mut source_prop) in &pairs {
             let name = declared.name();
             let target_prop_flags = declared.flags();
             if !excluded_properties.contains(&name)
@@ -1032,10 +1036,7 @@ impl Checker {
         let matches = (source == self.global_string_type && target == self.string_type)
             || (source == self.global_number_type && target == self.number_type)
             || (source == self.global_boolean_type && target == self.boolean_type)
-            || {
-                let get_global_es_symbol_type = self.get_global_es_symbol_type.clone();
-                source == get_global_es_symbol_type(self) && target == self.es_symbol_type
-            };
+            || { source == self.get_global_es_symbol_type() && target == self.es_symbol_type };
         if matches {
             let target_str = self.type_to_string_exported(target);
             let source_str = self.type_to_string_exported(source);

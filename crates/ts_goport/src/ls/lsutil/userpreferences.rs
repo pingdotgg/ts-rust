@@ -56,7 +56,7 @@ pub fn new_default_user_preferences() -> UserPreferences {
 //
 // At least one tag must be present on each preference field.
 // The `,invert` modifier inverts boolean values (e.g., VS Code's "suppress" -> our "include").
-// PORT: the tags are in `USER_PREFERENCES_FIELDS`.
+// PORT: the tags are in `PREFERENCE_TAGS`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UserPreferences {
     pub format_code_settings: FormatCodeSettings,

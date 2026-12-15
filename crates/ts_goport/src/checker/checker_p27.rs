@@ -870,28 +870,25 @@ impl Checker {
     }
 
     // Go: checker/checker.go:25254 getGlobalImportMetaExpressionType
-    pub fn get_global_import_meta_expression_type(&mut self) -> TypeId {
-        if self.deferred_global_import_meta_expression_type.is_nil() {
-            // Create a synthetic type `ImportMetaExpression { meta: MetaProperty }`
-            let symbol = self.new_symbol(SymbolFlags::NONE, "ImportMetaExpression");
-            let import_meta_type = (self.get_global_import_meta_type.clone())(self);
-            let meta_property_symbol =
-                self.new_symbol_ex(SymbolFlags::PROPERTY, "meta", CheckFlags::READONLY);
-            meta_property_symbol.set_parent(symbol);
-            self.value_symbol_links(meta_property_symbol)
-                .resolved_type()
-                .init(import_meta_type);
-            let members = self.create_symbol_table(&[meta_property_symbol]);
-            symbol.set_members(members);
-            let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
-            self.deferred_global_import_meta_expression_type = t;
-        }
-        self.deferred_global_import_meta_expression_type
+    // PORT: the function that keeps the type is in `lazy_globals`.
+    pub(super) fn create_import_meta_expression_type(&mut self) -> TypeId {
+        // Create a synthetic type `ImportMetaExpression { meta: MetaProperty }`
+        let symbol = self.new_symbol(SymbolFlags::NONE, "ImportMetaExpression");
+        let import_meta_type = self.get_global_import_meta_type();
+        let meta_property_symbol =
+            self.new_symbol_ex(SymbolFlags::PROPERTY, "meta", CheckFlags::READONLY);
+        meta_property_symbol.set_parent(symbol);
+        self.value_symbol_links(meta_property_symbol)
+            .resolved_type()
+            .init(import_meta_type);
+        let members = self.create_symbol_table(&[meta_property_symbol]);
+        symbol.set_members(members);
+        self.new_anonymous_type(symbol, members, &[], &[], &[])
     }
 
     // Go: checker/checker.go:25269 createIterableType
     pub fn create_iterable_type(&mut self, iterated_type: TypeId) -> TypeId {
-        let iterable = (self.get_global_iterable_type_checked.clone())(self);
+        let iterable = self.get_global_iterable_type_checked();
         let void_type = self.void_type;
         let undefined_type = self.undefined_type;
         self.create_type_from_generic_global_type(
@@ -1319,8 +1316,11 @@ impl Checker {
 
     // Go: checker/checker.go:25524 getConditionalFlowTypeOfType
     pub fn get_conditional_flow_type_of_type(&mut self, t: TypeId, mut node: Node) -> TypeId {
-        // PERF: the loop finds something only in these two places.
-        if !may_be_in(node, NodeFlags::IN_TRUE_OR_MAPPED_TYPE) {
+        // PERF: the loop finds something only in these two places. From the
+        // file and its last token it comes to the nil parent of the file.
+        if !may_be_in(node, NodeFlags::IN_TRUE_OR_MAPPED_TYPE)
+            && !matches!(node.kind(), SyntaxKind::SourceFile | SyntaxKind::EndOfFile)
+        {
             return t;
         }
         let mut constraints: SmallVec<[TypeId; 4]> = SmallVec::new();

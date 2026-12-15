@@ -163,6 +163,8 @@ macro_rules! fact_maps {
             BaseTypes,
             ReducedIntersection,
             ContextChecked,
+            EnumValues,
+            InitializerIsUndefined,
             UnionProperty,
             KeyProperty,
         }
@@ -180,6 +182,8 @@ macro_rules! fact_maps {
             BaseTypes(TypeId),
             ReducedIntersection(TypeId),
             ContextChecked(Node),
+            EnumValues(Node),
+            InitializerIsUndefined(Node),
             UnionProperty(UnionProperty),
             KeyProperty(TypeId),
         }
@@ -201,6 +205,10 @@ macro_rules! fact_maps {
                     Self::BaseTypes(t) => to(BaseTypes(t), c, value),
                     Self::ReducedIntersection(t) => to(ReducedIntersection(t), c, value),
                     Self::ContextChecked(node) => to(ContextChecked(node), c, value),
+                    Self::EnumValues(node) => to(EnumValues(node), c, value),
+                    Self::InitializerIsUndefined(node) => {
+                        to(InitializerIsUndefined(node), c, value)
+                    }
                     Self::UnionProperty(slot) => to(slot, c, value),
                     Self::KeyProperty(t) => to(KeyProperty(t), c, value),
                 }
@@ -398,32 +406,58 @@ impl Slot for UnionProperty {
     }
 }
 
-/// Go `NodeCheckFlagsContextChecked`: 1 when the parameters of a function
-/// expression have their contextual types.
-#[derive(Clone, Copy)]
-pub struct ContextChecked(pub Node);
+/// Facts that are flags of a node (Go `NodeLinks.flags`).
+macro_rules! node_flag_slots {
+    ($($(#[$doc:meta])* $kind:ident -> $value:ty: |$flags:ident| $get:expr, |$set:pat_param| $new:expr;)*) => {$(
+        $(#[$doc])*
+        #[derive(Clone, Copy)]
+        pub struct $kind(pub Node);
 
-impl Slot for ContextChecked {
-    type Value = u32;
-    #[inline(always)]
-    fn load(self, c: &Checker) -> Option<u32> {
-        let flags = c.find_node_links(self.0).flags();
-        flags
-            .intersects(NodeCheckFlags::CONTEXT_CHECKED)
-            .then_some(1)
-    }
-    fn store(self, c: &mut Checker, value: u32) -> u32 {
-        c.add_node_check_flags(self.0, NodeCheckFlags::CONTEXT_CHECKED);
-        value
-    }
-    #[inline(always)]
-    fn place(self) -> Place {
-        Place::ContextChecked(self.0)
-    }
-    #[inline(always)]
-    fn code(self) -> u64 {
-        object_code(Kind::ContextChecked, self.0.bits())
-    }
+        impl Slot for $kind {
+            type Value = $value;
+            #[inline(always)]
+            fn load(self, c: &Checker) -> Option<$value> {
+                let $flags = c.find_node_links(self.0).flags();
+                Some($get)
+            }
+            fn store(self, c: &mut Checker, value: $value) -> $value {
+                let $set = value;
+                c.add_node_check_flags(self.0, $new);
+                value
+            }
+            #[inline(always)]
+            fn place(self) -> Place {
+                Place::$kind(self.0)
+            }
+            #[inline(always)]
+            fn code(self) -> u64 {
+                object_code(Kind::$kind, self.0.bits())
+            }
+        }
+    )*};
+}
+
+node_flag_slots! {
+    /// 1 when the parameters of a function expression have their contextual
+    /// types.
+    ContextChecked -> u32: |flags| u32::from(flags.intersects(NodeCheckFlags::CONTEXT_CHECKED)),
+        |_| NodeCheckFlags::CONTEXT_CHECKED;
+    /// 1 when the members of an enum declaration have their values
+    /// (`enum_member_value`).
+    EnumValues -> u32: |flags| u32::from(flags.intersects(NodeCheckFlags::ENUM_VALUES_COMPUTED)),
+        |_| NodeCheckFlags::ENUM_VALUES_COMPUTED;
+    /// Go `parameterInitializerContainsUndefined`.
+    InitializerIsUndefined -> Tristate:
+        |flags| if !flags.intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED) {
+            Tristate::Unknown
+        } else {
+            bool_to_tristate(flags.intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED))
+        },
+        |value| if value.is_true() {
+            NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED | NodeCheckFlags::INITIALIZER_IS_UNDEFINED
+        } else {
+            NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
+        };
 }
 
 /// Go `typeNodeLinks.Get(node).resolvedType`.
@@ -556,6 +590,8 @@ pub struct Frames {
     /// The start of the newest computation.
     time: Time,
     low: Cell<Time>,
+    /// See `unfinished_reads`.
+    reads: Cell<u64>,
     /// The private values, oldest first.
     privates: Vec<Private>,
     /// The newest private value of each chain: its number from 1, or 0.
@@ -595,6 +631,7 @@ impl Frames {
             on,
             time: if on { 0 } else { FINAL },
             low: Cell::new(FINAL),
+            reads: Cell::new(0),
             privates: Vec::new(),
             heads: vec![0; CHAINS].try_into().expect("the length is right"),
             contexts: Vec::new(),
@@ -689,6 +726,10 @@ impl Checker {
         let Frame { start, outer } = frame;
         std::mem::forget(frame);
         if self.frames.low.get() == FINAL {
+            debug_assert!(
+                (self.frames.privates.last()).is_none_or(|private| private.low < start),
+                "a statement has left a final value"
+            );
             self.frames.low.set(outer);
         } else {
             self.end_unfinished(start, outer);
@@ -739,7 +780,9 @@ impl Checker {
         let Statement { frame, older } = statement;
         let Frame { start, outer } = frame;
         std::mem::forget(frame);
-        if self.frames.low.get() != FINAL {
+        // A statement inside can have read what this one made, and this one
+        // does not know it.
+        if self.frames.low.get() != FINAL || self.frames.privates.len() > older {
             self.end_unfinished_statement(start, older);
         }
         self.frames.low.set(outer);
@@ -792,18 +835,29 @@ impl Checker {
     }
 
     /// The oldest unfinished state that the running computation has read. A
-    /// cache that is not a fact keeps it with its values, for `depends_on`.
+    /// cache that is not a fact and ends with its computation keeps it with
+    /// its values, for `depends_on`.
     #[inline(always)]
     pub(crate) fn low(&self) -> Time {
         self.frames.low.get()
+    }
+
+    /// Moves when unfinished state is read. A cache that is not a fact and
+    /// lives longer than a computation keeps a value only when this did not
+    /// move while the value was computed: a time says nothing later.
+    #[inline(always)]
+    pub(crate) fn unfinished_reads(&self) -> u64 {
+        self.frames.reads.get()
     }
 
     /// The running computation has read unfinished state that was made at
     /// `time`.
     #[inline(always)]
     pub(crate) fn depends_on(&self, time: Time) {
-        if time < self.frames.low.get() {
-            self.frames.low.set(time);
+        if time != FINAL {
+            let Frames { low, reads, .. } = &self.frames;
+            low.set(low.get().min(time));
+            reads.set(reads.get() + 1);
         }
     }
 
@@ -830,6 +884,13 @@ impl Checker {
             Some(value) if value.to_bits() != 0 => value,
             _ => self.get_private(slot),
         }
+    }
+
+    /// The value of a fact when it is final, or nil. For a cache that lives
+    /// longer than the running computation.
+    #[inline(always)]
+    pub(crate) fn get_final<S: Slot>(&self, slot: S) -> S::Value {
+        slot.load(self).unwrap_or(S::Value::from_bits(0))
     }
 
     /// As `get`, when the slot was nil a moment ago.

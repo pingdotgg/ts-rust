@@ -1232,10 +1232,16 @@ impl GoSharedState {
         module_reference: &str,
         mode: ResolutionMode,
     ) -> Option<&Arc<ResolvedModule>> {
-        let info = source_file_info(file);
-        self.resolved_modules
-            .get(info.path())?
+        self.resolved_modules_of(source_file_info(file).path())?
             .get(&(module_reference, mode) as &dyn crate::frontend::module::ModeAwareKey)
+    }
+
+    /// Go `p.resolvedModules[path]`.
+    pub(super) fn resolved_modules_of(
+        &self,
+        path: &Path,
+    ) -> Option<&ModeAwareCache<Arc<ResolvedModule>>> {
+        self.resolved_modules.get(path)
     }
 
     // Go: compiler/program.go:669 GetResolvedModules (ranged over: every

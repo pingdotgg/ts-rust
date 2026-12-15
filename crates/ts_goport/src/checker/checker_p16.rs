@@ -702,8 +702,10 @@ impl Checker {
     /// member named `INTERNAL_SYMBOL_NAME_COMPUTED`.
     #[inline(never)]
     fn get_late_bound_symbol_slow(&mut self, symbol: SymbolId) -> SymbolId {
-        let links = self.late_bound_links(symbol);
-        if links.late_symbol().is_nil() {
+        let slot = self.late_bound_links(symbol).late_symbol();
+        let mut late_symbol = self.get(slot);
+        if late_symbol.is_nil() {
+            let frame = self.begin();
             let declarations = symbol.declarations();
             let mut has_late_bindable = false;
             for &d in &declarations {
@@ -721,11 +723,13 @@ impl Checker {
                     self.get_members_of_symbol(parent);
                 }
             }
+            late_symbol = self.get(slot);
+            if late_symbol.is_nil() {
+                late_symbol = self.set(slot, symbol);
+            }
+            self.end(frame);
         }
-        if links.late_symbol().is_nil() {
-            links.set_late_symbol(symbol);
-        }
-        links.late_symbol()
+        late_symbol
     }
 
     // Go: checker/checker.go:14702 resolveSymbol
@@ -1264,11 +1268,7 @@ impl Checker {
                 symbol_from_variable =
                     self.resolve_symbol_ex(symbol_from_variable, dont_resolve_alias);
                 let mut export_container = target_symbol;
-                let has_export_equals = module_symbol.is_some()
-                    && module_symbol
-                        .exports()
-                        .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
-                        .is_some();
+                // Only the binder gives a module its `export=`.
                 if has_export_equals {
                     // For `export =` modules, supplemental type/namespace exports live on the original module symbol.
                     export_container = module_symbol;
@@ -1427,11 +1427,10 @@ impl Checker {
     ) -> SymbolId {
         if symbol.flags().intersects(SymbolFlags::MODULE) {
             let name: TableKey<'a> = name.into();
-            let name_text = name.text();
             let exports = self.get_exports_of_symbol(symbol);
             let export_symbol = exports.get(name);
             let resolved = self.resolve_symbol_ex(export_symbol, dont_resolve_alias);
-            let export_star_declaration = self.type_only_export_star(symbol, name_text);
+            let export_star_declaration = self.type_only_export_star(symbol, name);
             self.mark_symbol_of_alias_declaration_if_type_only(specifier, export_star_declaration);
             return resolved;
         }
@@ -1449,16 +1448,6 @@ impl Checker {
         if !(ModuleKind::NODE16 <= self.module_kind && self.module_kind <= ModuleKind::NODE_NEXT) {
             return false;
         }
-        let is_json_module = |module: SymbolId| {
-            let target_file = get_source_file_of_module(module);
-            target_file.is_some()
-                && with_source_file_info(target_file, |info| {
-                    let file_name = info.file_name();
-                    info.script_kind == ScriptKind::JSON
-                        || file_name.ends_with(".d.json.ts")
-                            && tspath_get_declaration_file_extension(file_name) == ".d.json.ts"
-                })
-        };
         // PERF: Go reads the mode of `usage` first. It is a lookup in the program, and few modules are JSON.
         if resolved_module.is_some() && !is_json_module(resolved_module)
             || self.get_emit_syntax_for_module_specifier_expression(usage) != ModuleKind::ES_NEXT
@@ -1692,4 +1681,16 @@ fn tspath_get_base_file_name(path: &str) -> &str {
         Some(i) => &trimmed[i + 1..],
         None => trimmed,
     }
+}
+
+fn is_json_module(module: SymbolId) -> bool {
+    let file = get_source_file_of_module(module);
+    // PERF: the flags of the file answer for all but declaration files.
+    is_in_json_file(file)
+        || file.flags().intersects(NodeFlags::AMBIENT)
+            && with_source_file_info(file, |info| {
+                let name = info.file_name();
+                name.ends_with(".d.json.ts")
+                    && tspath_get_declaration_file_extension(name) == ".d.json.ts"
+            })
 }

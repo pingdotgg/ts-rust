@@ -102,6 +102,19 @@ impl Properties {
         self.declared.iter()
     }
 
+    #[inline]
+    #[must_use]
+    pub fn declared_at(self, i: usize) -> SymbolId {
+        self.declared.get(i)
+    }
+
+    /// Equal for two that have the same symbols.
+    #[inline]
+    #[must_use]
+    pub fn id(self) -> u32 {
+        self.declared.object()
+    }
+
     // PERF: the table of a layout has the names, so this reads no symbol
     // there.
     #[inline]
@@ -134,14 +147,59 @@ pub(super) struct LayoutBase {
     properties: List<SymbolId>,
 }
 
+/// The named members of a declared table, in the order of the table.
+#[derive(Clone, Copy, Default)]
+pub(super) struct NamedMembers {
+    symbols: List<SymbolId>,
+    /// The place in `MemberLayouts::answers` of the first 32 symbols, for a
+    /// mapper that maps only `this`. The next ones follow, and then those for
+    /// all other mappers.
+    answers: u32,
+}
+
+/// What Go `instantiateSymbol` does with 32 of the named members.
+#[derive(Clone, Copy, Default)]
+struct Answers {
+    /// The members with a final answer.
+    known: u32,
+    /// Those of them that each instantiation shares.
+    shared: u32,
+}
+
+/// The ids of the new symbols of a type, in the order of the symbols.
+#[derive(Default)]
+struct NewIds {
+    first: u32,
+    len: u32,
+    /// All of them, when they do not follow each other.
+    list: Vec<u32>,
+}
+
+impl NewIds {
+    fn add(&mut self, id: u32, n: u32) {
+        if self.len == 0 {
+            self.first = id;
+        }
+        if self.list.is_empty() && id != self.first + self.len {
+            self.list.extend(self.first..self.first + self.len);
+        }
+        if !self.list.is_empty() {
+            self.list.extend(id..id + n);
+        }
+        self.len += n;
+    }
+}
+
 /// The layouts of one checker (Go `memberLayoutCache`), and the reused
 /// buffers of `create_member_layout`.
 #[derive(Default)]
 pub(crate) struct MemberLayouts {
     by_key: HashIndex,
-    /// The named members of a declared table that has this number of
-    /// entries, in the order of the table. Late binding can add entries.
-    named: PairMap<SymbolTable, u32, List<SymbolId>>,
+    /// The place in `named_members`, by the declared table and its number of
+    /// entries. Late binding can add entries.
+    named: PairMap<SymbolTable, u32, u32>,
+    named_members: Vec<NamedMembers>,
+    answers: Vec<Answers>,
     origins: Vec<u32>,
     places: FxHashMap<Name, u32>,
 }
@@ -424,13 +482,13 @@ impl LazyMembers {
 // The parts of `resolve_object_type_members`.
 impl Checker {
     /// The named members of a declared table, in the order of the table.
-    pub(super) fn declared_named_members(&mut self, declared: SymbolTable) -> List<SymbolId> {
+    pub(super) fn declared_named_members(&mut self, declared: SymbolTable) -> NamedMembers {
         if declared.is_nil() {
-            return List::NIL;
+            return NamedMembers::default();
         }
         let count = declared.slots() as u32;
-        if let Some(named) = self.member_layouts.named.get(declared, count) {
-            return named;
+        if let Some(place) = self.member_layouts.named.get(declared, count) {
+            return self.member_layouts.named_members[place as usize];
         }
         let mut named = Vec::with_capacity(declared.slots());
         for (id, symbol) in declared {
@@ -438,8 +496,16 @@ impl Checker {
                 named.push(symbol);
             }
         }
-        let named = self.list(&named);
-        self.member_layouts.named.insert(declared, count, named);
+        let layouts = &mut self.member_layouts;
+        let named = NamedMembers {
+            symbols: List::new(&self.heap, &named),
+            answers: layouts.answers.len() as u32,
+        };
+        let answers = layouts.answers.len() + named.symbols.len().div_ceil(32) * 2;
+        layouts.answers.resize(answers, Answers::default());
+        let place = layouts.named_members.len() as u32;
+        layouts.named.insert(declared, count, place);
+        layouts.named_members.push(named);
         named
     }
 
@@ -451,40 +517,72 @@ impl Checker {
     // PORT: an answer can change later, when the type of a member is known.
     pub(super) fn new_lazy_members(
         &mut self,
-        named: List<SymbolId>,
+        named: NamedMembers,
         mapper: MapperId,
     ) -> LazyMembers {
-        let mut ids: SmallVec<[u32; 32]> = SmallVec::new();
-        let words: SmallVec<[u32; 4]> = named
-            .chunks(32)
-            .map(|symbols| {
-                let mut bits = 0;
+        let mut ids = NewIds::default();
+        let mut words: SmallVec<[u32; 4]> = SmallVec::new();
+        let mut place = named.answers as usize;
+        if !mapper.maps_this_only() {
+            place += named.symbols.len().div_ceil(32);
+        }
+        for symbols in named.symbols.chunks(32) {
+            let mut answers = self.member_layouts.answers[place];
+            let all = u32::MAX >> (32 - symbols.len());
+            if answers.known == all {
+                // PERF: soon most answers are final. Then this looks at no
+                // member.
+                let n = (all ^ answers.shared).count_ones();
+                self.take_symbol_ids(n, |id, n| ids.add(id, n));
+            } else {
                 for (i, &symbol) in symbols.iter().enumerate() {
-                    if self.is_unaffected_by_instantiation(symbol, mapper) {
-                        bits |= 1 << i;
-                    } else {
-                        ids.push(self.take_symbol_id());
+                    let bit = 1 << i;
+                    if answers.known & bit == 0 {
+                        let (shared, known) = self.shares_member(symbol, mapper);
+                        answers.shared |= bit * u32::from(shared);
+                        answers.known |= bit * u32::from(known);
+                    }
+                    if answers.shared & bit == 0 {
+                        ids.add(self.take_symbol_id(), 1);
                     }
                 }
-                bits
-            })
-            .collect();
-        self.symbol_count += ids.len() as u32;
+                self.member_layouts.answers[place] = answers;
+            }
+            #[cfg(debug_assertions)]
+            for (i, &symbol) in symbols.iter().enumerate() {
+                let shared = self.is_unaffected_by_instantiation(symbol, mapper);
+                assert_eq!(shared, answers.shared >> i & 1 != 0, "{:?}", symbol.name());
+            }
+            words.push(answers.shared);
+            place += 1;
+        }
+        self.symbol_count += ids.len;
         let lazy = LazyMembers::alloc(&self.heap);
         lazy.set_mapper(mapper);
-        if let (Some(&first), Some(&last)) = (ids.first(), ids.last()) {
-            lazy.set_first_id(first);
-            // A declared member took its own id between two of them, or
-            // another checker has the block of ids after this one.
-            if last - first != ids.len() as u32 - 1 {
-                lazy.set_ids(self.list(&ids));
-            }
+        lazy.set_first_id(ids.first);
+        // A declared member took its own id between two of them, or another
+        // checker has the block of ids after this one.
+        if !ids.list.is_empty() {
+            lazy.set_ids(self.list(&ids.list));
         }
         if let Some((&first, more)) = words.split_first() {
             lazy.set_shared(first);
             lazy.set_more_shared(self.list(more));
         }
         lazy
+    }
+
+    /// Does `instantiateSymbol` give back `symbol` itself? And is that final?
+    fn shares_member(&mut self, symbol: SymbolId, mapper: MapperId) -> (bool, bool) {
+        let reads = self.unfinished_reads();
+        let shared = self.is_unaffected_by_instantiation(symbol, mapper);
+        // The answer can change while a type of the symbol is not known.
+        let links = self.value_symbol_links_without_id(symbol);
+        let is_final = shared
+            || self.get_final(links.resolved_type()).is_some()
+                && (!symbol.flags().intersects(SymbolFlags::SET_ACCESSOR)
+                    || self.get_final(links.write_type()).is_some());
+        (shared, is_final && reads == self.unfinished_reads())
     }
 
     /// Go `getPropertiesOfType(t)` for the base type `t`.
@@ -512,10 +610,10 @@ impl Checker {
         t: TypeId,
         source: TypeId,
         lazy: LazyMembers,
-        named: List<SymbolId>,
+        named: NamedMembers,
         bases: &[LayoutBase],
     ) {
-        lazy.set_layout(self.member_layout(source, named, bases));
+        lazy.set_layout(self.member_layout(source, named.symbols, bases));
         lazy.set_bases(List::build(&self.heap, bases.len(), |i| bases[i].lazy));
         t.set_has_lazy_members(true);
         LazyMembers::store(t.bits(), MEMBERS, lazy);
@@ -621,42 +719,88 @@ mod tests {
 
     const OPTIONS: &str = r#""strict": true, "target": "esnext", "noEmit": true"#;
 
-    /// The test case of microsoft/TypeScript#64475 with its baseline, which
-    /// is the output of Go before any lazy members.
+    /// A case of `tests/fixtures/lazy_members` and the lines of its
+    /// `.errors.txt`, when it has one.
+    macro_rules! case {
+        ($name:literal) => {
+            ($name, case!($name, ".ts"), "")
+        };
+        ($name:literal, errors) => {
+            ($name, case!($name, ".ts"), case!($name, ".errors.txt"))
+        };
+        ($name:literal, $end:literal) => {
+            include_str!(concat!("../../tests/fixtures/lazy_members/", $name, $end))
+        };
+    }
+
+    /// The cases of microsoft/TypeScript#64475, #64915, #65093 and #65529,
+    /// and of the reviews of #64915. The errors are the output of Go at the
+    /// pin, which makes all members in the resolve. Later versions give other
+    /// errors for `inheritedMemberOrder` and `circularDeclaredPropertyAccess`.
     #[test]
-    fn instantiated_reference_lazy_members() {
-        const CASE: &str =
-            include_str!("../../tests/fixtures/lazy_members/instantiatedReferenceLazyMembers.ts");
-        const ERRORS: &str = include_str!(
-            "../../tests/fixtures/lazy_members/instantiatedReferenceLazyMembers.errors.txt"
-        );
-        // The compiler runner takes the option lines at the top out.
-        let unit: String = CASE
-            .lines()
-            .skip_while(|line| line.starts_with("// @") || line.trim().is_empty())
-            .map(|line| format!("{line}\n"))
-            .collect();
-        let errors = with_diagnostics_of_a(&[("a.ts", unit)], OPTIONS, |_, diagnostics, _| {
-            let mut lines = Vec::new();
-            for diagnostic in &diagnostics {
-                let text = crate::program::format_diagnostic(diagnostic);
-                lines.extend(text.lines().map(|line| {
-                    let start = line.find("a.ts(").unwrap_or(0);
-                    line[start..].to_string()
-                }));
+    fn the_cases_give_the_errors_of_eager_members() {
+        let cases = [
+            case!("instantiatedReferenceLazyMembers", errors),
+            case!("lateBoundMemberLayoutReentrancy"),
+            case!("lazyInheritedMemberLookup"),
+            case!("namespaceImportOfCallableInterfaceExport"),
+            case!("sharedMemberLayoutGenericBase1"),
+            case!("sharedMemberLayoutGenericBase2"),
+            case!("sharedMemberLayoutThisIntersectionBase", errors),
+            case!("sharedMemberLayoutTupleBases", errors),
+            case!("inheritedMemberOrder", errors),
+            case!("circularDeclaredPropertyAccess", errors),
+            case!("mixinTwoBases", errors),
+            case!("variadicTupleBase", errors),
+            case!("declaredMemberThroughInterfaces"),
+            case!("inheritedMemberOverOther", errors),
+            case!("augmentationAfterLayout", errors),
+        ];
+        for (name, text, errors) in cases {
+            // The option lines at the top are not a part of the file, and the
+            // last file is the one with the errors.
+            let mut files: Vec<(&str, String)> = Vec::new();
+            for line in text.lines() {
+                if let Some(file) = line.strip_prefix("// @filename: ") {
+                    files.push((file, String::new()));
+                } else if let Some((_, text)) = files.last_mut() {
+                    *text += line;
+                    *text += "\n";
+                } else if !line.starts_with("// @") && !line.trim().is_empty() {
+                    files.push((name, format!("{line}\n")));
+                }
             }
-            lines
-        });
-        let expected: Vec<String> = ERRORS
-            .lines()
-            .take_while(|line| !line.trim().is_empty())
-            .map(|line| {
-                line.trim_end()
-                    .replace("instantiatedReferenceLazyMembers", "a")
-            })
-            .collect();
-        assert_eq!(expected.len(), 13);
-        assert_eq!(errors, expected);
+            files.last_mut().expect("the case has a file").0 = "a.ts";
+            let options = if name == "namespaceImportOfCallableInterfaceExport" {
+                r#""strict": true, "module": "commonjs", "esModuleInterop": true, "noEmit": true"#
+            } else {
+                OPTIONS
+            };
+            let found = with_diagnostics_of_a(&files, options, |_, diagnostics, _| {
+                let mut lines = Vec::new();
+                for diagnostic in &diagnostics {
+                    let text = crate::program::format_diagnostic(diagnostic);
+                    lines.extend(text.lines().map(|line| {
+                        let start = line.find("a.ts(").unwrap_or(0);
+                        line[start..].to_string()
+                    }));
+                }
+                lines
+            });
+            // The errors of the last file.
+            let start = format!("{name}.ts(");
+            let mut expected = Vec::new();
+            let mut last = false;
+            for line in errors.lines().take_while(|line| !line.trim().is_empty()) {
+                if !line.starts_with(' ') {
+                    last = line.starts_with(&start);
+                }
+                if last {
+                    expected.push(line.trim_end().replace(&start, "a.ts("));
+                }
+            }
+            assert_eq!(found, expected, "{name}");
+        }
     }
 
     /// Two instantiations share the layout. A lookup makes one member, an

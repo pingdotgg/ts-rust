@@ -255,7 +255,7 @@ impl Checker {
             self.end(frame);
             return prop;
         }
-        let name = table_key_name(name);
+        let name = Name::from(name);
         if skip_object_function_property_augment
             && (self.has_frames() || self.property_cache_table(t, true).slots() != slots)
         {
@@ -317,8 +317,9 @@ impl Checker {
         // live on the stack up to their inline size.
         let mut prop_set: SmallVec<[SymbolId; 8]> = SmallVec::new();
         let mut prop_set_index: FxHashSet<SymbolId> = FxHashSet::default();
-        // Each property found, one time when neighbors have the same.
-        let mut found: SmallVec<[SymbolId; 8]> = SmallVec::new();
+        // Each property found, one time when neighbors have the same, and
+        // whether it is read-only when that is known.
+        let mut found: SmallVec<[(SymbolId, Option<bool>); 8]> = SmallVec::new();
         let mut index_types: SmallVec<[TypeId; 4]> = SmallVec::new();
         let is_union = containing_type.flags().intersects(TypeFlags::UNION);
         // Flags we want to propagate to the result if they exist in all source symbols
@@ -345,9 +346,6 @@ impl Checker {
                     false,
                 );
                 if prop.is_some() {
-                    if found.last() != Some(&prop) {
-                        found.push(prop);
-                    }
                     let prop_symbol_flags = prop.flags();
                     if single_prop.is_nil() {
                         single_prop = prop;
@@ -404,11 +402,16 @@ impl Checker {
                                 prop_flags.without(SymbolFlags::ACCESSOR) | SymbolFlags::PROPERTY;
                         }
                     }
+                    if self.is_declared_by_call(prop) {
+                        found.push((prop, Some(self.is_readonly_symbol(prop))));
+                    } else if found.last() != Some(&(prop, None)) {
+                        found.push((prop, None));
+                    }
                 } else if is_union {
                     let mut index_info = IndexInfoId::NIL;
                     if name_literal_type.is_some() || !is_late_bound_name(name.text()) {
                         if name_literal_type.is_nil() {
-                            name_literal_type = self.get_string_literal_type(table_key_name(name));
+                            name_literal_type = self.get_string_literal_type(name);
                         }
                         index_info = self.get_applicable_index_info(t, name_literal_type);
                     }
@@ -484,8 +487,9 @@ impl Checker {
         }
         // PORT: Go reads the flags of each property in the loop above, and
         // makes the private test below before the return of a single property.
-        // PERF: most names have a single property, which needs neither.
-        for &prop in &found {
+        // In a union that property is in all constituents, so the test is false.
+        // PERF: most names have a single property, which needs no flags.
+        for &(prop, is_readonly) in &found {
             let modifiers = self.get_declaration_modifier_flags_from_symbol(prop);
             let write_modifiers =
                 self.get_declaration_modifier_flags_from_symbol_ex(prop, true /*isWrite*/);
@@ -497,9 +501,10 @@ impl Checker {
                     optional_flag = optional_flag & prop_symbol_flags;
                 }
             }
-            if is_union && self.is_readonly_symbol(prop) {
+            let is_readonly = is_readonly.unwrap_or_else(|| self.is_readonly_symbol(prop));
+            if is_union && is_readonly {
                 check_flags |= CheckFlags::READONLY;
-            } else if !is_union && !self.is_readonly_symbol(prop) {
+            } else if !is_union && !is_readonly {
                 check_flags = check_flags.without(CheckFlags::READONLY);
             }
             if modifiers.intersects(ModifierFlags::PROTECTED)
@@ -618,7 +623,7 @@ impl Checker {
         prop_types.extend(index_types.iter().copied());
         let result = self.new_symbol_ex(
             prop_flags | optional_flag,
-            table_key_name(name),
+            Name::from(name),
             check_flags | synthetic_flag,
         );
         result.set_declarations(self.list(&declarations));
@@ -665,6 +670,12 @@ impl Checker {
             return self.value_symbol_links(s).target();
         }
         s
+    }
+
+    /// True when `is_readonly_symbol(prop)` has an effect: it checks the
+    /// `Object.defineProperty` call in a JS file that declares `prop`.
+    pub fn is_declared_by_call(&self, prop: SymbolId) -> bool {
+        self.has_js_files && prop.declarations().iter().any(|&d| is_call_expression(d))
     }
 
     /**
@@ -792,13 +803,11 @@ impl Checker {
         } else if flags.intersects(TypeFlags::NUMBER_LIKE) {
             return self.global_number_type;
         } else if flags.intersects(TypeFlags::BIG_INT_LIKE) {
-            let get_global_big_int_type = self.get_global_big_int_type.clone();
-            return get_global_big_int_type(self);
+            return self.get_global_big_int_type();
         } else if flags.intersects(TypeFlags::BOOLEAN_LIKE) {
             return self.global_boolean_type;
         } else if flags.intersects(TypeFlags::ES_SYMBOL_LIKE) {
-            let get_global_es_symbol_type = self.get_global_es_symbol_type.clone();
-            return get_global_es_symbol_type(self);
+            return self.get_global_es_symbol_type();
         } else if flags.intersects(TypeFlags::NON_PRIMITIVE) {
             return self.empty_object_type;
         } else if flags.intersects(TypeFlags::INDEX) {
@@ -2196,14 +2205,6 @@ impl Checker {
     }
 }
 
-/// The `Name` of a table key. A text key is interned.
-fn table_key_name(key: TableKey<'_>) -> Name {
-    match key {
-        TableKey::Text(text) => Name::from(text),
-        TableKey::Name(name) => name,
-    }
-}
-
 /// Go `core.AppendIfUnique` for the declarations list of
 /// `create_union_or_intersection_property`, which can grow long. While the
 /// list is short, an add scans it. From `SCAN` nodes on, an open-addressing
@@ -2353,7 +2354,7 @@ type MK = A & B;
 type KM = C & D;
 "#;
         let got = with_alias_types(SOURCE, |c, types| {
-            c.fast_never_order = false;
+            c.fixed.fast_never_order = false;
             types[..2]
                 .iter()
                 .map(|&i| {
@@ -2381,7 +2382,7 @@ type MK = A & B;
 type KM = C & D;
 "#;
         let got = with_alias_types(SOURCE, |c, types| {
-            c.fast_never_order = true;
+            c.fixed.fast_never_order = true;
             types[..2]
                 .iter()
                 .map(|&i| {
@@ -2416,7 +2417,7 @@ type D = A<string> & (A<string> | B);
 type I<T extends A<string> | A<number>> = A<string> & T & { kind: "b" };
 "#;
         let got = with_alias_types(SOURCE, |c, types| {
-            c.fast_never_order = true;
+            c.fixed.fast_never_order = true;
             let (d, i) = (types[0], types[1]);
             let constituents = i.types();
             let props: Vec<SymbolId> = constituents[..2]
@@ -2535,7 +2536,7 @@ type I<T extends A<string> | A<number>> = A<string> & T & { kind: "b" };
     #[test]
     fn intersection_reduction_reentrancy() {
         let got = with_alias_types("type T = {};", |c, _| {
-            c.fast_never_order = false;
+            c.fixed.fast_never_order = false;
             c.free_property_counts.clear();
             let property = c.new_symbol(SymbolFlags::PROPERTY, "value");
             let members = c.create_symbol_table(&[property]);

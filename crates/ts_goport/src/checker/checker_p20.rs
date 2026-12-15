@@ -220,7 +220,7 @@ impl Checker {
             if omit_key_type.flags().intersects(TypeFlags::NEVER) {
                 return source;
             }
-            let omit_type_alias = (self.get_global_omit_symbol.clone())(self);
+            let omit_type_alias = self.get_global_omit_symbol();
             if omit_type_alias.is_nil() {
                 return self.error_type;
             }
@@ -793,9 +793,7 @@ impl Checker {
     // Go: checker/checker.go:18668 isGlobalSymbolConstructor
     pub fn is_global_symbol_constructor(&mut self, node: Node) -> bool {
         let symbol = self.get_symbol_of_node(node);
-        let global_symbol = (self
-            .get_global_es_symbol_constructor_type_symbol_or_nil
-            .clone())(self);
+        let global_symbol = self.get_global_es_symbol_constructor_type_symbol_or_nil();
         global_symbol.is_some() && symbol == global_symbol
     }
 
@@ -1464,8 +1462,15 @@ impl Checker {
                 return self.error_type;
             }
             let target_symbol = self.resolve_alias(symbol);
-            let alias_declaration = self.get_declaration_of_alias_symbol(symbol);
-            let export_symbol = self.get_target_of_alias_declaration(alias_declaration);
+            let alias_links = self.alias_symbol_links(symbol);
+            let mut export_symbol = SymbolId::NIL;
+            if alias_links.search_repeats() {
+                export_symbol = self.get(alias_links.immediate_target());
+            }
+            if export_symbol.is_nil() {
+                let alias_declaration = self.get_declaration_of_alias_symbol(symbol);
+                export_symbol = self.get_target_of_alias_declaration(alias_declaration);
+            }
             // It only makes sense to get the type of a value symbol. If the result of resolving
             // the alias is not a value, then it has no type. To get the type associated with a
             // type symbol, call getDeclaredTypeOfSymbol.

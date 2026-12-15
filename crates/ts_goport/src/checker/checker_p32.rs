@@ -633,7 +633,7 @@ impl Checker {
         if prop_type.is_some() {
             return prop_type;
         }
-        let index_info = self.get_applicable_index_info_for_name(t, name.text());
+        let index_info = self.get_applicable_index_info_for_name(t, name);
         if index_info.is_some() {
             return self.add_optionality_ex(
                 index_info.value_type(),
@@ -665,6 +665,7 @@ impl Checker {
      * @returns the contextual type of an expression.
      */
     pub fn get_contextual_type(&mut self, node: Node, context_flags: ContextFlags) -> TypeId {
+        self.contextual_type_reads += 1;
         if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return TypeId::NIL;
@@ -677,6 +678,12 @@ impl Checker {
         );
         if index >= 0 {
             return self.contextual_infos[index as usize].t;
+        }
+        // PERF: Go gets the type of an object or array literal again after its check.
+        let popped = &self.popped_contextual_info;
+        if popped.node == node && popped.is_settled && context_flags == ContextFlags::NONE {
+            self.depends_on(popped.low);
+            return popped.t;
         }
         let parent = node.parent();
         if parent.is_nil() {
@@ -1451,7 +1458,7 @@ impl Checker {
                 return self.string_type;
             }
             if arg_index == 1 {
-                return (self.get_global_import_call_options_type.clone())(self);
+                return self.get_global_import_call_options_type();
             }
             return self.any_type;
         }
