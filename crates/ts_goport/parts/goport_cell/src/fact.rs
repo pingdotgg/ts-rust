@@ -50,6 +50,8 @@ pub type Fact<T = u32> = FactIn<'static, T>;
 pub struct Write<'a> {
     pub fact: FactIn<'a>,
     pub value: u32,
+    /// Not even an equal value may be there before (`Fact::with_first`).
+    first: bool,
 }
 
 impl<'a, T: Word> FactIn<'a, T> {
@@ -178,6 +180,19 @@ impl<'a, T: Word> FactIn<'a, T> {
         Write {
             fact: self.untyped(),
             value: value.to_bits(),
+            first: false,
+        }
+    }
+
+    /// As `with`, for a fact that stands for more words than itself: `fill` of
+    /// `commit` writes the others. The group is lost when the fact has a value,
+    /// also an equal one, because the other words can differ.
+    #[inline]
+    #[must_use]
+    pub fn with_first(self, value: T) -> Write<'a> {
+        Write {
+            first: true,
+            ..self.with(value)
         }
     }
 
@@ -252,12 +267,31 @@ impl FactIn<'_> {
 /// values sees all of them. For two writes of one fact, the last one counts.
 /// The order of `group` is not kept.
 ///
+/// `fill` runs when it is certain that the group gets in, and before a thread
+/// sees one of its values. It writes what the values stand for: the other
+/// words of an object, flags with `or32`, a list of work to do. A thread can
+/// see these before the values. `fill` must not read a fact, because it would
+/// wait for itself.
+///
 /// It takes each fact with `BUSY`, in the order of their places, so commits
 /// cannot wait for each other in a circle. A reader waits while a fact is
-/// `BUSY`. That is a few stores long, as no other code runs in it. The first
+/// `BUSY`. That is a few stores long, as only `fill` runs in it. The first
 /// value comes after the last `BUSY`, so who sees a value finds no fact of
 /// the group in its old state.
-pub fn commit(group: &mut [Write<'_>]) -> bool {
+pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
+    let Some(taken) = take_all(group) else {
+        return false;
+    };
+    fill();
+    for write in &group[..taken] {
+        write.fact.store(write.value);
+    }
+    true
+}
+
+/// Takes each fact of `group` that is nil, and moves these writes to the
+/// front. Returns their number, or `None` when the group is lost.
+fn take_all(group: &mut [Write<'_>]) -> Option<usize> {
     for write in &*group {
         write.fact.check(write.value);
     }
@@ -274,15 +308,12 @@ pub fn commit(group: &mut [Write<'_>]) -> bool {
         if before == NIL {
             group[taken] = write;
             taken += 1;
-        } else if before != write.value {
+        } else if write.first || before != write.value {
             for write in &group[..taken] {
                 write.fact.store(NIL);
             }
-            return false;
+            return None;
         }
     }
-    for write in &group[..taken] {
-        write.fact.store(write.value);
-    }
-    true
+    Some(taken)
 }

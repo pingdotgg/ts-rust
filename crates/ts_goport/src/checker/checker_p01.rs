@@ -10,7 +10,8 @@
 
 use crate::checker::checker_p34::SettledAnswers;
 use crate::checker::member_layout::MemberLayouts;
-use crate::checker::tables::{ObjectIds, Table};
+use crate::checker::tables::ObjectIds;
+use crate::checker::worker::{Start, Tables};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -222,7 +223,7 @@ pub struct AssignmentReducedKey {
     pub id2: TypeId,
 }
 
-/// The key of `Checker::jsx_intrinsic_signatures`.
+/// The key of `Tables::jsx_intrinsic_signatures`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct JsxIntrinsicKey {
     pub namespace: SymbolId,
@@ -815,19 +816,15 @@ impl Fixed {
 pub struct Checker {
     pub id: u32,
     pub(crate) fixed: Fixed,
+    /// The tables of the objects that are found by their content.
+    pub(crate) tables: Tables,
     pub type_count: u32,
     pub symbol_count: u32,
     pub signature_count: u32,
     pub(super) type_ids: ObjectIds,
     pub(super) signature_ids: ObjectIds,
-    /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
-    /// every call (`class_local_type_parameters`).
-    pub class_local_type_parameters: Table<HMap<TypeId, List<TypeId>>>,
     /// Go `UnionType.constituentMap`, by union type (`get_key_property_name`).
     pub constituent_maps: FxHashMap<TypeId, HMap<TypeId, TypeId>>,
-    /// Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`, by
-    /// type. Only the node builder fills it.
-    pub object_type_without_abstract_construct_signatures: Table<FxHashMap<TypeId, TypeId>>,
     pub total_instantiation_count: u32,
     /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
     /// since the check of the current file started.
@@ -858,35 +855,18 @@ pub struct Checker {
     pub is_inference_partially_blocked: bool,
     pub emit_resolver: Option<Rc<crate::checker::emit_resolver_p1::EmitResolver>>,
     pub was_canceled: bool,
-    pub string_literal_types: Table<FlatMap<Name, TypeId>>,
-    pub number_literal_types: Table<FxHashMap<NumberKey, TypeId>>,
-    pub bigint_literal_types: Table<FxHashMap<PseudoBigIntKey, TypeId>>,
-    pub enum_literal_types: Table<FxHashMap<EnumLiteralKey, TypeId>>,
-    pub indexed_access_types: Table<CacheKeyMap<TypeId>>,
-    pub template_literal_types: Table<CacheKeyMap<TypeId>>,
-    pub string_mapping_types: Table<FxHashMap<StringMappingKey, TypeId>>,
-    pub unique_es_symbol_types: Table<FxHashMap<SymbolId, TypeId>>,
     pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
-    pub undefined_properties: Table<FxHashMap<SymbolId, SymbolId>>,
     /// By the specifier node: the last `location` and its module symbol
     /// (`resolve_external_module_name`).
     pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
-    /// Only in fast mode: the signature of the intrinsic JSX elements with
-    /// this JSX namespace and attributes type.
-    pub jsx_intrinsic_signatures: Table<FxHashMap<JsxIntrinsicKey, SignatureId>>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
     /// Not in Go: the `resolve_structured_type_members_slow` calls that run
     /// now. Such a type can have an incomplete member table.
     pub members_in_progress: u32,
-    pub substitution_types: Table<FxHashMap<SubstitutionTypeKey, TypeId>>,
-    /// A set: each type has itself as value.
-    pub marker_types: Table<FxHashMap<TypeId, TypeId>>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
-    pub unresolved_symbols: Table<FxHashMap<Name, SymbolId>>,
-    pub error_types: Table<CacheKeyMap<TypeId>>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
     /// PORT: port-only memo of the spelling suggestion from the globals
@@ -894,8 +874,6 @@ pub struct Checker {
     /// with the `merge_version` from before its scan. Read and filled only
     /// when `globals_complete` is set.
     pub global_spelling_suggestions: FxHashMap<(u32, SymbolFlags), (u64, GlobalSpellingSuggestion)>,
-    pub tuple_types: Table<CacheKeyMap<TypeId>>,
-    pub union_types: Table<CacheKeyMap<TypeId>>,
     /// PERF (unionmemo1, not in Go): see `UnionCalls`.
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
     /// PERF (not in Go): see `union_runs`.
@@ -915,7 +893,6 @@ pub struct Checker {
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
-    pub pattern_for_type: Table<FxHashMap<TypeId, Node>>,
     pub reliability_flags: RelationComparisonResult,
     pub cached_arguments_referenced: FxHashMap<Node, bool>,
     /// PERF: `get_property_of_type_ex`'s filters of the member
@@ -1076,25 +1053,41 @@ pub struct Checker {
 // PORT: Go `make(map...)` initializations are the `Default` values in the
 // struct literal; Go nil fields not set here keep their nil value.
 impl Checker {
-    pub fn new(checker_index: usize) -> Checker {
-        bind_all();
-        let program = prog();
-        let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
-        // The tables are for all checkers of the store.
-        let store = crate::fast_mode::store();
-        let links = crate::checker::links::Links::new(store);
+    /// A checker that goes on after `start`. All that is not in it is empty.
+    pub(crate) fn with_start(checker_index: usize, start: Start) -> Checker {
+        let Start {
+            fixed,
+            tables,
+            frames,
+            links,
+            type_ids,
+            signature_ids,
+            member_layouts,
+            relations,
+            augment_filters,
+            weak_bits_off,
+            errors,
+            foreign_nodes,
+        } = start;
+        let [
+            subtype_relation,
+            strict_subtype_relation,
+            assignable_relation,
+            comparable_relation,
+            identity_relation,
+        ] = relations.map(|relation| Rc::new(RefCell::new(relation)));
+        let job = FileJob::with_errors(errors.iter());
         let flow_bit = crate::ast::checker_bit(links.number());
-        let mut c = Checker {
+        Checker {
             id: u32::try_from(checker_index + 1).expect("checker id overflow"),
-            fixed: Fixed::new(program, &files),
+            fixed,
+            tables,
             type_count: 0,
             symbol_count: 0,
             signature_count: 0,
-            type_ids: ObjectIds::new(store),
-            signature_ids: ObjectIds::new(store),
-            class_local_type_parameters: Table::new(store),
+            type_ids,
+            signature_ids,
             constituent_maps: FxHashMap::default(),
-            object_type_without_abstract_construct_signatures: Table::new(store),
             total_instantiation_count: 0,
             order_signs: Default::default(),
             cut_constraints: FxHashSet::default(),
@@ -1111,45 +1104,28 @@ impl Checker {
             is_inference_partially_blocked: false,
             emit_resolver: None,
             was_canceled: false,
-            string_literal_types: Table::new(store),
-            number_literal_types: Table::new(store),
-            bigint_literal_types: Table::new(store),
-            enum_literal_types: Table::new(store),
-            indexed_access_types: Table::new(store),
-            template_literal_types: Table::new(store),
-            string_mapping_types: Table::new(store),
-            unique_es_symbol_types: Table::new(store),
             this_expando_kinds: FxHashMap::default(),
             this_expando_locations: FxHashMap::default(),
-            undefined_properties: Table::new(store),
             resolved_specifiers: FxHashMap::default(),
-            jsx_intrinsic_signatures: Table::new(store),
             applicable_index_infos: FxHashMap::default(),
             members_in_progress: 0,
-            substitution_types: Table::new(store),
-            marker_types: Table::new(store),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
-            unresolved_symbols: Table::new(store),
-            error_types: Table::new(store),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),
             global_spelling_suggestions: FxHashMap::default(),
-            tuple_types: Table::new(store),
-            union_types: Table::new(store),
             union_calls: Default::default(),
             type_order: Default::default(),
-            job: FileJob::default(),
-            start_errors: Arc::default(),
-            foreign_nodes: None,
+            job,
+            start_errors: errors,
+            foreign_nodes,
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
             links,
             in_check_identifier: Vec::new(),
             external_module_containers: None,
-            pattern_for_type: Table::new(store),
             reliability_flags: RelationComparisonResult::default(),
             cached_arguments_referenced: FxHashMap::default(),
-            augment_filters: Default::default(),
+            augment_filters,
             contextual_binding_patterns: Vec::new(),
             type_resolutions: Vec::new(),
             resolution_start: 0,
@@ -1189,11 +1165,11 @@ impl Checker {
             constraint_start: FINAL,
             relaters: Vec::new(),
             used_relaters: 0,
-            subtype_relation: Rc::new(RefCell::new(Relation::new(store))),
-            strict_subtype_relation: Rc::new(RefCell::new(Relation::new(store))),
-            assignable_relation: Rc::new(RefCell::new(Relation::new(store))),
-            comparable_relation: Rc::new(RefCell::new(Relation::new(store))),
-            identity_relation: Rc::new(RefCell::new(Relation::new(store))),
+            subtype_relation,
+            strict_subtype_relation,
+            assignable_relation,
+            comparable_relation,
+            identity_relation,
             _jsx_namespace: Name::EMPTY,
             _jsx_factory_entity: Node::NIL,
             skip_direct_inference_nodes: FxHashSet::default(),
@@ -1206,26 +1182,36 @@ impl Checker {
             within_unreachable_code: false,
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
-            member_layouts: MemberLayouts::new(store),
+            member_layouts,
             long_lists: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),
             infer_memo: Default::default(),
             merge_version: 0,
-            weak_bits_off: false,
+            weak_bits_off,
             union_subset_answers: FxHashMap::default(),
-            frames: Frames::new(store),
+            frames,
             free_property_counts: Vec::new(),
             heap: Bump::new(),
             inference_heap: Bump::new(),
-            // Go: compiler/checkerpool.go:375 makes the tracer when the pool
-            // has a tracing session; NewChecker stores it (checker.go:941).
-            tracer: crate::tracing::new_checker_tracer(checker_index),
+            tracer: None,
             effect_links: None,
             effect_relation_errors: FxHashMap::default(),
             binary_frames: Vec::new(),
-        };
+        }
+    }
+
+    pub fn new(checker_index: usize) -> Checker {
+        bind_all();
+        let program = prog();
+        let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
+        let fixed = Fixed::new(program, &files);
+        let store = crate::program::uses_store();
+        let mut c = Checker::with_start(checker_index, Start::new(fixed, store));
+        // Go: compiler/checkerpool.go:375 makes the tracer when the pool
+        // has a tracing session; NewChecker stores it (checker.go:941).
+        c.tracer = crate::tracing::new_checker_tracer(checker_index);
         c.fixed.array_variances = c.list(&[VarianceFlags::COVARIANT]);
         c.fixed.lazy_globals = LazyGlobals::alloc(&c.heap);
         // PORT: Go `make(ast.SymbolTable, n)` sizes the map, and so does this.

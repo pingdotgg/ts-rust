@@ -398,7 +398,7 @@ impl Checker {
             namespace,
             attributes: result,
         };
-        if let Some(signature) = self.jsx_intrinsic_signatures.get(key) {
+        if let Some(signature) = self.tables.jsx_intrinsic_signatures.get(key) {
             return signature;
         }
         let reads = self.unfinished_reads();
@@ -427,7 +427,7 @@ impl Checker {
             1,
         );
         if crate::fast_mode::enabled() && reads == self.unfinished_reads() {
-            let signatures = &mut self.jsx_intrinsic_signatures;
+            let signatures = &mut self.tables.jsx_intrinsic_signatures;
             return signatures.insert(&self.heap, key, signature);
         }
         signature

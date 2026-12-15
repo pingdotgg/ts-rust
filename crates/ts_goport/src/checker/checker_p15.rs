@@ -177,6 +177,7 @@ impl Checker {
         let mut contextual_type_has_pattern = false;
         if contextual_type.is_some() {
             let pattern = self
+                .tables
                 .pattern_for_type
                 .get(contextual_type)
                 .unwrap_or_default();
@@ -1705,7 +1706,7 @@ impl Checker {
     pub fn produce_deferred_diagnostics(&mut self) {
         let callbacks = self.job.deferred_diagnostic_callbacks.clone();
         for cb in callbacks {
-            cb(self);
+            self.run_statement(|c| cb(c));
         }
         self.job.deferred_diagnostic_callbacks = Vec::new();
     }

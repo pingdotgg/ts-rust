@@ -428,11 +428,12 @@ impl Checker {
         if class_type.all_type_parameters().is_empty() {
             return List::NIL;
         }
-        if let Some(list) = self.class_local_type_parameters.get(class_type) {
+        if let Some(list) = self.tables.class_local_type_parameters.get(class_type) {
             return list;
         }
         let list = self.list_non_nil(&class_type.local_type_parameters());
-        self.class_local_type_parameters
+        self.tables
+            .class_local_type_parameters
             .insert(&self.heap, class_type, list)
     }
 
@@ -503,7 +504,7 @@ impl Checker {
     // Go: checker/checker.go:25893 getStringLiteralType
     pub fn get_string_literal_type(&mut self, value: impl Into<Name>) -> TypeId {
         let value = value.into();
-        if let Some(t) = self.string_literal_types.get(value) {
+        if let Some(t) = self.tables.string_literal_types.get(value) {
             return t;
         }
         let t = self.new_literal_type(
@@ -511,13 +512,15 @@ impl Checker {
             Some(LiteralValue::String(value)),
             TypeId::NIL,
         );
-        self.string_literal_types.insert(&self.heap, value, t)
+        self.tables
+            .string_literal_types
+            .insert(&self.heap, value, t)
     }
 
     // Go: checker/checker.go:25902 getNumberLiteralType
     pub fn get_number_literal_type(&mut self, value: Number) -> TypeId {
         let key = NumberKey::from(value);
-        if let Some(t) = self.number_literal_types.get(key) {
+        if let Some(t) = self.tables.number_literal_types.get(key) {
             return t;
         }
         let t = self.new_literal_type(
@@ -525,13 +528,13 @@ impl Checker {
             Some(LiteralValue::Number(value)),
             TypeId::NIL,
         );
-        self.number_literal_types.insert(&self.heap, key, t)
+        self.tables.number_literal_types.insert(&self.heap, key, t)
     }
 
     // Go: checker/checker.go:25919 getBigIntLiteralType
     pub fn get_big_int_literal_type(&mut self, value: PseudoBigInt) -> TypeId {
         let key = PseudoBigIntKey::from(&value);
-        if let Some(t) = self.bigint_literal_types.get(key) {
+        if let Some(t) = self.tables.bigint_literal_types.get(key) {
             return t;
         }
         let t = self.new_literal_type(
@@ -539,7 +542,7 @@ impl Checker {
             Some(LiteralValue::PseudoBigInt(value)),
             TypeId::NIL,
         );
-        self.bigint_literal_types.insert(&self.heap, key, t)
+        self.tables.bigint_literal_types.insert(&self.heap, key, t)
     }
 
     // text is a valid bigint string excluding a trailing `n`, but including a possible prefix `-`.
@@ -614,12 +617,12 @@ impl Checker {
             enum_symbol,
             value: LiteralValueKey::from(&value),
         };
-        if let Some(t) = self.enum_literal_types.get(key) {
+        if let Some(t) = self.tables.enum_literal_types.get(key) {
             return t;
         }
         let t = self.new_literal_type(TypeFlags::ENUM_LITERAL | kind, Some(value), TypeId::NIL);
         t.set_symbol(symbol);
-        self.enum_literal_types.insert(&self.heap, key, t)
+        self.tables.enum_literal_types.insert(&self.heap, key, t)
     }
 
     // Go: checker/checker.go:25981 isLiteralType
@@ -1187,7 +1190,7 @@ impl Checker {
             return types[0];
         }
         let key = get_union_key(types, origin, alias);
-        if let Some(t) = self.union_types.get(key) {
+        if let Some(t) = self.tables.union_types.get(key) {
             return t;
         }
         if self.has_frames() {
@@ -1210,14 +1213,14 @@ impl Checker {
         {
             t.set_flags(t.flags() | TypeFlags::BOOLEAN);
         }
-        self.union_types.insert(&self.heap, key, t)
+        self.tables.union_types.insert(&self.heap, key, t)
     }
 
     // Go: checker/checker.go:26358 UnionTypes
     // PORT: Go returns `iter.Seq[*Type]` over the map values; this returns
     // them as a `Vec` (map order, like Go).
     pub fn union_types(&self) -> Vec<TypeId> {
-        self.union_types.own().values().copied().collect()
+        self.tables.union_types.own().values().copied().collect()
     }
 
     // Go: checker/checker.go:26362 addTypesToUnion

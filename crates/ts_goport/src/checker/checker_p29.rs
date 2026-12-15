@@ -1573,12 +1573,12 @@ impl Checker {
             // Defer the operation by creating an indexed access type.
             let persistent_access_flags = access_flags & AccessFlags::PERSISTENT;
             let key = get_indexed_access_key(object_type, index_type, access_flags, alias);
-            if let Some(t) = self.indexed_access_types.get(key) {
+            if let Some(t) = self.tables.indexed_access_types.get(key) {
                 return t;
             }
             let t = self.new_indexed_access_type(object_type, index_type, persistent_access_flags);
             t.set_alias(alias);
-            return self.indexed_access_types.insert(&self.heap, key, t);
+            return self.tables.indexed_access_types.insert(&self.heap, key, t);
         }
         // In the following we resolve T[K] to the type of the property in T selected by K.
         // We treat boolean as different from other unions to improve errors;

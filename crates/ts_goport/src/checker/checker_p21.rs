@@ -757,7 +757,7 @@ impl Checker {
     }
 
     /// The types of the slots of `augment_filters`, in slot order.
-    fn augment_globals(&self) -> [TypeId; 4] {
+    pub(crate) fn augment_globals(&self) -> [TypeId; 4] {
         [
             self.global_function_type,
             self.global_callable_function_type,

@@ -243,7 +243,7 @@ impl Checker {
             // calls can be kept without a count (`UnionCalls`). No other
             // entry of the map has a union in its key.
             let key = get_template_type_key(texts, types);
-            if let Some(t) = self.template_literal_types.get(key) {
+            if let Some(t) = self.tables.template_literal_types.get(key) {
                 return t;
             }
             let effects = |c: &Checker| (c.union_calls.mark, c.union_calls.origins);
@@ -258,7 +258,10 @@ impl Checker {
                 c.get_template_literal_type(texts, &replaced)
             });
             if effects(self) == before && t != self.error_type {
-                return self.template_literal_types.insert(&self.heap, key, t);
+                return self
+                    .tables
+                    .template_literal_types
+                    .insert(&self.heap, key, t);
             }
             return t;
         }
@@ -408,7 +411,7 @@ impl Checker {
             }
         }
         let key = get_template_type_key_of_buffer(&buf, &ends, &new_types);
-        if let Some(t) = self.template_literal_types.get(key) {
+        if let Some(t) = self.tables.template_literal_types.get(key) {
             return t;
         }
         let mut start = 0;
@@ -422,7 +425,9 @@ impl Checker {
             .collect();
         debug_assert_eq!(key, get_template_type_key(&new_texts, &new_types));
         let t = self.new_template_literal_type(&new_texts, &new_types);
-        self.template_literal_types.insert(&self.heap, key, t)
+        self.tables
+            .template_literal_types
+            .insert(&self.heap, key, t)
     }
 
     // Go: checker/checker.go:29856 getTemplateStringForType
@@ -553,11 +558,13 @@ impl Checker {
         t: TypeId,
     ) -> TypeId {
         let key = StringMappingKey { s: symbol, t };
-        if let Some(result) = self.string_mapping_types.get(key) {
+        if let Some(result) = self.tables.string_mapping_types.get(key) {
             return result;
         }
         let result = self.new_string_mapping_type(symbol, t);
-        self.string_mapping_types.insert(&self.heap, key, result)
+        self.tables
+            .string_mapping_types
+            .insert(&self.heap, key, result)
     }
 
     // Go: checker/checker.go:29934 substituteIndexedMappedType
@@ -1535,7 +1542,8 @@ impl Checker {
                 // by the type of the left operand, except for the special case of Javascript declarations of the form
                 // `namespace.prop = namespace.prop || {}`.
                 let t = self.get_contextual_type(binary, context_flags);
-                if node == binary.right() && (t.is_nil() || self.pattern_for_type.get(t).is_some())
+                if node == binary.right()
+                    && (t.is_nil() || self.tables.pattern_for_type.get(t).is_some())
                 {
                     return self.get_type_of_expression(binary.left());
                 }

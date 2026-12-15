@@ -80,17 +80,23 @@ pub(crate) struct Mark {
 pub(crate) struct ForeignNodes(Vec<Option<Mutex<FxIndexSet<Node>>>>);
 
 impl ForeignNodes {
-    /// For the program of this thread. A file that is not checked has none.
-    pub fn new(files: impl Iterator<Item = Node>) -> Arc<Self> {
+    /// With the nodes that the start found. A file that is not checked has
+    /// no list.
+    pub fn new(program: &'static GoProgram, start: &FileJob) -> Self {
         let mut nodes = Vec::new();
-        for file in files.filter(|&file| !crate::program::skip_type_checking(file, false)) {
+        for file in program.source_files().map(|file| file.root) {
+            if crate::program::skip_type_checking(file, false) {
+                continue;
+            }
             let index = file.file_index();
             if nodes.len() <= index {
                 nodes.resize_with(index + 1, || None);
             }
-            nodes[index] = Some(Mutex::default());
+            let found = start.files.get(&file);
+            let found = found.map(|links| links.deferred_nodes.clone());
+            nodes[index] = Some(Mutex::new(found.unwrap_or_default()));
         }
-        Arc::new(Self(nodes))
+        Self(nodes)
     }
 
     fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, FxIndexSet<Node>>> {
@@ -99,14 +105,21 @@ impl ForeignNodes {
     }
 }
 
+impl FileJob {
+    pub fn with_errors<'a>(errors: impl Iterator<Item = &'a Diagnostic>) -> Self {
+        let mut job = Self::default();
+        for error in errors {
+            job.diagnostics.add(error.clone());
+        }
+        job
+    }
+}
+
 impl Checker {
     /// The job of `file` starts.
     pub(crate) fn begin_file(&mut self, file: Node) {
-        self.job = FileJob::default();
-        let start_errors = Arc::clone(&self.start_errors);
-        for error in start_errors.iter().filter(|error| error.file() == file) {
-            self.job.diagnostics.add(error.clone());
-        }
+        let errors = self.start_errors.iter();
+        self.job = FileJob::with_errors(errors.filter(|error| error.file == file));
     }
 
     /// The job ends. Nothing that only this job can know stays in the checker.
