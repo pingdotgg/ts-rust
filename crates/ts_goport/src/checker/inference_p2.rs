@@ -888,6 +888,7 @@ impl Checker {
             compare_types,
             mapper: MapperId::NIL,
             non_fixing_mapper: MapperId::NIL,
+            time: self.now(),
             rare: None,
         });
         let mapper = self.new_inference_type_mapper(n, true /*fixing*/);

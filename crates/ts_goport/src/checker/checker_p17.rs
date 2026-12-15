@@ -1488,12 +1488,14 @@ impl Checker {
             if cached.is_some() {
                 return cached;
             }
+            let frame = self.begin();
             let result = self.create_default_property_wrapper_for_module(
                 symbol,
                 original_symbol,
                 SymbolId::NIL,
             );
             self.set(slot, result);
+            self.end(frame);
             return result;
         }
         TypeId::NIL
@@ -1516,12 +1518,14 @@ impl Checker {
             if cached.is_some() {
                 return cached;
             }
+            let frame = self.begin();
             let file = original_symbol
                 .declarations()
                 .iter()
                 .copied()
                 .find(|d| is_source_file(*d))
                 .unwrap_or_default();
+            // The first importer decides, as in Go.
             let has_synthetic_default = self.can_have_synthetic_default(
                 file,
                 original_symbol,
@@ -1556,6 +1560,7 @@ impl Checker {
                 synthetic_type = t;
             }
             self.set(slot, synthetic_type);
+            self.end(frame);
             return synthetic_type;
         }
         t

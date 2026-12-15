@@ -322,13 +322,15 @@ pub struct InferenceContext {
     pub mapper: MapperId,
     /// Mapper that doesn't fix inferences
     pub non_fixing_mapper: MapperId,
+    /// The start of the computation that makes inferences in it.
+    pub time: Time,
     /// The other Go fields, or `None` while all of them are Go zero values.
     pub rare: Option<Box<InferenceContextRare>>,
 }
 
 // 32-bit targets (wasm32) have smaller pointers and do not check this.
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<InferenceContext>() == 56);
+const _: () = assert!(std::mem::size_of::<InferenceContext>() == 64);
 
 /// The fields of Go `InferenceContext` that only signature inference sets.
 #[derive(Clone, Default)]
@@ -393,6 +395,7 @@ impl Default for InferenceContext {
             compare_types: nil_type_comparer(),
             mapper: MapperId::NIL,
             non_fixing_mapper: MapperId::NIL,
+            time: FINAL,
             rare: None,
         }
     }
@@ -1111,6 +1114,8 @@ pub struct Checker {
     /// The start of the first computation on these stacks.
     pub reverse_mapped_start: Time,
     pub reverse_expanding_flags: ExpandingFlags,
+    /// The start of the outermost base constraint that is computed now.
+    pub constraint_start: Time,
     pub free_relater: Option<Rc<RefCell<Relater>>>,
     pub subtype_relation: Rc<RefCell<Relation>>,
     pub strict_subtype_relation: Rc<RefCell<Relation>>,
@@ -1525,6 +1530,7 @@ impl Checker {
             reverse_mapped_target_stack: Vec::new(),
             reverse_mapped_start: FINAL,
             reverse_expanding_flags: ExpandingFlags::default(),
+            constraint_start: FINAL,
             free_relater: None,
             subtype_relation: Rc::new(RefCell::new(Relation::default())),
             strict_subtype_relation: Rc::new(RefCell::new(Relation::default())),

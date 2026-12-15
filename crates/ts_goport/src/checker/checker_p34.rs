@@ -732,10 +732,25 @@ impl Checker {
             kind: CachedTypeKind::AWAITED_TYPE,
             type_id: t,
         });
-        let awaited_type = self.get(slot);
-        if awaited_type.is_some() {
-            return awaited_type;
+        let mut awaited_type = self.get(slot);
+        if awaited_type.is_nil() {
+            let frame = self.begin();
+            awaited_type =
+                self.compute_awaited_type_no_alias(t, error_node, diagnostic_message, args);
+            self.set(slot, awaited_type);
+            self.end(frame);
         }
+        awaited_type
+    }
+
+    /// The part of Go `getAwaitedTypeNoAliasEx` after the cache.
+    fn compute_awaited_type_no_alias(
+        &mut self,
+        t: TypeId,
+        error_node: Node,
+        diagnostic_message: Option<&'static Message>,
+        args: Vec<String>,
+    ) -> TypeId {
         // For a union, get a union of the awaited types of each constituent.
         if t.flags().intersects(TypeFlags::UNION) {
             if self.is_awaited_type_on_stack(t) {
@@ -753,12 +768,10 @@ impl Checker {
                 c.get_awaited_type_no_alias_ex(t, error_node, diagnostic_message, args.clone())
             });
             self.awaited_type_stack.pop();
-            self.set(slot, mapped);
             return mapped;
         }
         // If `type` is generic and should be wrapped in `Awaited<T>`, return it.
         if self.is_awaited_type_needed(t) {
-            self.set(slot, t);
             return t;
         }
         let mut this_type_for_error = TypeId::NIL;
@@ -821,10 +834,6 @@ impl Checker {
                 args,
             );
             self.awaited_type_stack.pop();
-            if awaited_type.is_nil() {
-                return TypeId::NIL;
-            }
-            self.set(slot, awaited_type);
             return awaited_type;
         }
         // The type was not a promise, so it could not be unwrapped any further.
@@ -863,7 +872,6 @@ impl Checker {
             }
             return TypeId::NIL;
         }
-        self.set(slot, t);
         t
     }
 

@@ -910,6 +910,10 @@ impl Checker {
             self.end(frame);
             return self.circular_constraint_type;
         }
+        let outer_start = self.constraint_start;
+        if stack.is_empty() {
+            self.constraint_start = self.now();
+        }
         let mut constraint = TypeId::NIL;
         // We always explore at least 10 levels of nested constraints. Thereafter, we continue to explore
         // up to 50 levels of nested constraints provided there are no "deeply nested" types on the stack
@@ -928,8 +932,9 @@ impl Checker {
             new_stack.push(identity);
             constraint = self.compute_base_constraint(simplified, &new_stack);
         } else {
-            self.never_final();
+            self.depends_on(self.constraint_start);
         }
+        self.constraint_start = outer_start;
         if !self.pop_type_resolution() {
             if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 let error_node = self.get_constraint_declaration(t);
