@@ -19,6 +19,8 @@
 //!   the data of another object. That is a logic error. But a write through
 //!   it can change the text of a `&str`, which is undefined behavior, and the
 //!   compiler does not find it: an owner must live longer than its handles;
+//! - `Slots::set` and `List::push` check the place that they write. Only
+//!   debug builds check a place that is read;
 //! - each field access is one atomic operation of the field's size, so two
 //!   threads never race. `Relaxed` is a plain `mov` or `ldr`.
 //!
@@ -696,7 +698,10 @@ pub mod raw {
         ($atomic:ty, $int:ty, $at:ident, $load:ident, $store:ident) => {
             #[inline(always)]
             fn $at(h: u32, offset: usize) -> &'static $atomic {
-                debug_assert!(offset.is_multiple_of(size_of::<$int>()));
+                debug_assert!(
+                    offset.is_multiple_of(size_of::<$int>()) && u32::try_from(offset).is_ok(),
+                    "no field has the offset {offset}"
+                );
                 // SAFETY: the module doc. The address is aligned: an object
                 // is at a multiple of 8 bytes, and each caller passes a
                 // multiple of the field size (`heap_struct!` checks it).
@@ -1110,6 +1115,11 @@ impl Bump {
             && block > EMPTY
             && owner(block) == self.owner
         {
+            // All checkers have the owner number 0.
+            debug_assert!(
+                self.made_after(Self::new().mark(), block),
+                "a map must grow in its own `Bump`"
+            );
             raw::store32(block, 0, first.get());
             first.set(block);
         }

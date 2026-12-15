@@ -18,7 +18,7 @@ use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
 use goport_cell::heap::Bump;
 use goport_cell::list::{List, Span};
-use goport_cell::{heap_bits, heap_struct};
+use goport_cell::{heap_bits, heap_struct, scalar_enum};
 use smallvec::SmallVec;
 
 /// Scratch list for the type set of a union or intersection under
@@ -385,27 +385,6 @@ const _: () = {
         i += 1;
     }
 };
-
-/// A `u8` enum as a heap field: its number, and the first variant for a
-/// number that no variant has.
-macro_rules! scalar_enum {
-    ($ty:ty, $all:expr) => {
-        impl goport_cell::list::Scalar for $ty {
-            const SIZE: usize = 1;
-            #[inline(always)]
-            fn load(h: u32, offset: usize) -> Self {
-                let n = goport_cell::heap::raw::load8(h, offset) as usize;
-                const ALL: &[$ty] = &$all;
-                if n < ALL.len() { ALL[n] } else { ALL[0] }
-            }
-            #[inline(always)]
-            fn store(h: u32, offset: usize, value: Self) {
-                goport_cell::heap::raw::store8(h, offset, value as u8);
-            }
-        }
-    };
-}
-pub(crate) use scalar_enum;
 
 scalar_enum!(TypeKind, {
     let mut all = [TypeKind::Nil; TypeKind::ALL.len()];

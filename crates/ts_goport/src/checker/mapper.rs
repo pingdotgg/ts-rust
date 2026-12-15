@@ -56,7 +56,7 @@ pub enum MapperData {
     Inference,
 }
 
-crate::checker::type_objects::scalar_enum!(
+goport_cell::scalar_enum!(
     MapperData,
     [
         MapperData::Base,

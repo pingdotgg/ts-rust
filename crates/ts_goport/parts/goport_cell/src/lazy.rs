@@ -177,6 +177,7 @@ impl<M: Table> Cache<M> {
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)] // `heap_struct!`
 mod tests {
     use super::*;
     use crate::heap::Bump;

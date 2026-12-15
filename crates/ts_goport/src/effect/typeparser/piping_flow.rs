@@ -6,11 +6,10 @@
 //! PORT: a flow, a step and a parsed call are objects in the heap of the
 //! checker (Go: pointers and slices). A copy is a handle.
 
-use crate::checker::type_objects::scalar_enum;
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use goport_cell::heap_struct;
 use goport_cell::list::Word;
+use goport_cell::{heap_struct, scalar_enum};
 
 /// Go `TransformationKind`: how a step is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
