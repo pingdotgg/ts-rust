@@ -1306,10 +1306,10 @@ impl FilesParser {
                         let path_lower_case = t.path.case_insensitive_key();
                         // PERF (collect1): one lookup (Go: a get, then a set).
                         let first = match tasks_seen_by_name_ignore_case.entry(path_lower_case) {
-                            std::collections::hash_map::Entry::Occupied(entry) => {
+                            hashbrown::hash_map::Entry::Occupied(entry) => {
                                 Some(entry.get().clone())
                             }
-                            std::collections::hash_map::Entry::Vacant(entry) => {
+                            hashbrown::hash_map::Entry::Vacant(entry) => {
                                 entry.insert(task.clone());
                                 None
                             }

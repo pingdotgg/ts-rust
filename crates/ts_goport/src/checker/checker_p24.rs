@@ -1037,14 +1037,14 @@ impl Checker {
         for u in t.types() {
             for prop in self.get_properties_of_type(u) {
                 match counts.entry(prop.name().id()) {
-                    indexmap::map::Entry::Occupied(entry) => {
+                    goport_cell::index_map::Entry::Occupied(entry) => {
                         let entry = entry.into_mut();
                         entry.0 += 1;
                         if entry.1 && prop.value_declaration() != entry.2 {
                             entry.1 = self.is_public_method(prop);
                         }
                     }
-                    indexmap::map::Entry::Vacant(entry) => {
+                    goport_cell::index_map::Entry::Vacant(entry) => {
                         entry.insert((1, self.is_public_method(prop), prop.value_declaration()));
                     }
                 }

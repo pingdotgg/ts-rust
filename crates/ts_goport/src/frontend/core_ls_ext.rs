@@ -5,8 +5,7 @@
 //! collections/ordered_map.go `DiffOrderedMaps`, `DiffOrderedMapsFunc`.
 
 use crate::frontend::prelude::*;
-use std::collections::HashMap;
-use std::hash::{BuildHasher, Hash};
+use std::hash::Hash;
 
 // PORT: Go `==` on a `comparable` value. Go compares pointers by address, so
 // `Rc` compares with `Rc::ptr_eq` (map-project decision 2), while strings,
@@ -69,7 +68,7 @@ pub trait GoMap<K, V> {
     fn go_range(&self, f: &mut dyn FnMut(&K, &V));
 }
 
-impl<K: Eq + Hash, V, S: BuildHasher> GoMap<K, V> for HashMap<K, V, S> {
+impl<K: Eq + Hash, V> GoMap<K, V> for FxHashMap<K, V> {
     fn go_get(&self, key: &K) -> Option<&V> {
         self.get(key)
     }
@@ -81,7 +80,7 @@ impl<K: Eq + Hash, V, S: BuildHasher> GoMap<K, V> for HashMap<K, V, S> {
     }
 }
 
-impl<K: Eq + Hash, V, S: BuildHasher> GoMap<K, V> for IndexMap<K, V, S> {
+impl<K: Eq + Hash, V> GoMap<K, V> for IndexMap<K, V> {
     fn go_get(&self, key: &K) -> Option<&V> {
         self.get(key)
     }
@@ -312,9 +311,9 @@ impl crate::frontend::core_ext::TypeAcquisition {
 // Go: collections/ordered_map.go:295 DiffOrderedMaps
 // PORT: Go `*OrderedMap` is `IndexMap`. Values compare with Go `==`
 // (`GoComparable`: `Rc` by pointer).
-pub fn diff_ordered_maps<K: Eq + Hash, V: GoComparable, S: BuildHasher>(
-    m1: &IndexMap<K, V, S>,
-    m2: &IndexMap<K, V, S>,
+pub fn diff_ordered_maps<K: Eq + Hash, V: GoComparable>(
+    m1: &IndexMap<K, V>,
+    m2: &IndexMap<K, V>,
     on_added: impl FnMut(&K, &V),
     on_removed: impl FnMut(&K, &V),
     on_modified: impl FnMut(&K, &V, &V),
@@ -325,9 +324,9 @@ pub fn diff_ordered_maps<K: Eq + Hash, V: GoComparable, S: BuildHasher>(
 // Go: collections/ordered_map.go:301 DiffOrderedMapsFunc
 // PORT: the callbacks can not change `m1` or `m2` while they are borrowed,
 // so the Go re-read of the key count on each step changes nothing.
-pub fn diff_ordered_maps_func<K: Eq + Hash, V, S: BuildHasher>(
-    m1: &IndexMap<K, V, S>,
-    m2: &IndexMap<K, V, S>,
+pub fn diff_ordered_maps_func<K: Eq + Hash, V>(
+    m1: &IndexMap<K, V>,
+    m2: &IndexMap<K, V>,
     mut equal_values: impl FnMut(&V, &V) -> bool,
     mut on_added: impl FnMut(&K, &V),
     mut on_removed: impl FnMut(&K, &V),

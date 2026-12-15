@@ -35,15 +35,16 @@ mod seeded_state;
 use core::default::Default;
 use core::hash::{BuildHasher, Hasher};
 #[cfg(feature = "std")]
-use std::collections::{HashMap, HashSet};
+use hashbrown::{HashMap, HashSet, Shared};
 
-/// Type alias for a hash map that uses the Fx hashing algorithm.
+/// Type alias for a hash map that uses the Fx hashing algorithm. All maps of this type run one copy
+/// of the machine code (`hashbrown/src/raw/shared.rs`).
 #[cfg(feature = "std")]
-pub type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
+pub type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher, Shared>;
 
-/// Type alias for a hash set that uses the Fx hashing algorithm.
+/// Type alias for a hash set that uses the Fx hashing algorithm. See `FxHashMap`.
 #[cfg(feature = "std")]
-pub type FxHashSet<V> = HashSet<V, FxBuildHasher>;
+pub type FxHashSet<V> = HashSet<V, FxBuildHasher, Shared>;
 
 #[cfg(feature = "rand")]
 pub use random_state::{FxHashMapRand, FxHashSetRand, FxRandomState};

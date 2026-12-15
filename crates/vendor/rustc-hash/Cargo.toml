@@ -45,6 +45,11 @@ std = []
 name = "rustc_hash"
 path = "src/lib.rs"
 
+[dependencies.hashbrown]
+version = "=0.17.1"
+default-features = false
+features = ["raw-entry"]
+
 [dependencies.rand]
 version = "0.8"
 optional = true

@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use ts_goport::frontend::json::json_unmarshal;
 use ts_goport::frontend::json_ext::LspAny;
 use ts_goport::tracing::{Arg, Phase, start_tracing};

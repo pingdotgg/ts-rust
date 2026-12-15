@@ -95,12 +95,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "equivalent"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f"
-
-[[package]]
 name = "errno"
 version = "0.3.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -141,6 +135,7 @@ name = "goport_cell"
 version = "7.0.0-dev"
 dependencies = [
  "libc",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -152,7 +147,6 @@ dependencies = [
  "goport_cell",
  "goport_util",
  "hashbrown",
- "indexmap",
  "jiff",
  "memchr",
  "miow",
@@ -170,8 +164,8 @@ dependencies = [
 name = "goport_lsproto"
 version = "7.0.0-dev"
 dependencies = [
+ "goport_cell",
  "goport_util",
- "indexmap",
  "rustc-hash",
 ]
 
@@ -180,7 +174,6 @@ name = "goport_util"
 version = "7.0.0-dev"
 dependencies = [
  "goport_cell",
- "indexmap",
  "lzma-rust2",
  "memchr",
  "name-to-handle-at",
@@ -197,18 +190,6 @@ dependencies = [
 [[package]]
 name = "hashbrown"
 version = "0.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
-
-[[package]]
-name = "indexmap"
-version = "2.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9"
-dependencies = [
- "equivalent",
- "hashbrown",
-]
 
 [[package]]
 name = "inotify"
@@ -489,8 +470,9 @@ dependencies = [
 [[package]]
 name = "rustc-hash"
 version = "2.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "94300abf3f1ae2e2b8ffb7b58043de3d399c73fa6f4b73826402a5c457614dbe"
+dependencies = [
+ "hashbrown",
+]
 
 [[package]]
 name = "rustix"
@@ -702,10 +684,10 @@ version = "7.0.0-dev"
 dependencies = [
  "bumpalo",
  "flate2",
+ "goport_cell",
  "goport_core",
  "goport_lsproto",
  "goport_util",
- "indexmap",
  "jiff",
  "memchr",
  "miow",

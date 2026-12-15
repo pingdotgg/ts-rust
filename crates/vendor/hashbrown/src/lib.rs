@@ -65,6 +65,7 @@ mod scopeguard;
 mod set;
 mod table;
 
+pub use crate::alloc::Shared;
 pub use crate::hasher::DefaultHashBuilder;
 #[cfg(feature = "default-hasher")]
 pub use crate::hasher::DefaultHasher;

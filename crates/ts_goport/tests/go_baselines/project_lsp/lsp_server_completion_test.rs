@@ -49,7 +49,7 @@ pub(super) fn init_completion_client(cwd: &str, entries: &[(&str, &str)]) -> Lsp
         lsproto::InitializedParams::default(),
     );
 
-    let mut settings = indexmap::IndexMap::new();
+    let mut settings = goport_cell::index_map::IndexMap::new();
     settings.insert("typescript".to_string(), LspAny::Null);
     client.send_notification(
         &lsproto::WORKSPACE_DID_CHANGE_CONFIGURATION_INFO,

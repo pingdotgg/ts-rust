@@ -1,4 +1,4 @@
-use crate::alloc::{Allocator, Global};
+use crate::alloc::{Allocator, Global, Shared};
 use crate::raw::{Bucket, RawDrain, RawExtractIf, RawIntoIter, RawIter, RawTable};
 use crate::{DefaultHashBuilder, Equivalent, TryReserveError};
 use core::borrow::Borrow;
@@ -1046,6 +1046,35 @@ impl<K, V, S, A: Allocator> HashMap<K, V, S, A> {
     }
 }
 
+/// The constructors of a map with the shared code (`raw/shared.rs`).
+impl<K, V, S> HashMap<K, V, S, Shared> {
+    /// As `with_hasher` of a map with `Global`.
+    #[must_use]
+    #[inline]
+    pub const fn with_hasher(hash_builder: S) -> Self {
+        Self {
+            hash_builder,
+            table: RawTable::new_in(Shared),
+        }
+    }
+
+    /// As `with_capacity_and_hasher` of a map with `Global`.
+    #[must_use]
+    #[inline]
+    pub fn with_capacity_and_hasher(capacity: usize, hash_builder: S) -> Self {
+        Self {
+            hash_builder,
+            table: RawTable::with_capacity_in(capacity, Shared),
+        }
+    }
+}
+
+impl<K, V, S, A: Allocator> HashMap<K, V, S, A> {
+    /// Whether the map runs the shared code. That code makes its hasher from nothing, so the
+    /// hasher must have no state.
+    const SHARED: bool = RawTable::<(K, V), A>::SHARED && size_of::<S>() == 0;
+}
+
 impl<K, V, S, A> HashMap<K, V, S, A>
 where
     K: Eq + Hash,
@@ -1079,6 +1108,9 @@ where
     /// ```
     #[cfg_attr(feature = "inline-more", inline)]
     pub fn reserve(&mut self, additional: usize) {
+        if Self::SHARED {
+            return self.table.reserve_keys::<S>(additional);
+        }
         self.table
             .reserve(additional, make_hasher::<_, V, S>(&self.hash_builder));
     }
@@ -1205,8 +1237,19 @@ where
     /// ```
     #[cfg_attr(feature = "inline-more", inline)]
     pub fn entry(&mut self, key: K) -> Entry<'_, K, V, S, A> {
-        let hash = make_hash::<K, S>(&self.hash_builder, &key);
-        if let Some(elem) = self.table.find(hash, equivalent_key(&key)) {
+        // A vacant entry makes room for one element here, not when it gets its value. The map of
+        // std does this too (`rustc_entry`), and it decides the iteration order.
+        let (hash, elem) = if Self::SHARED {
+            self.table.entry_of_key::<S>(&key)
+        } else {
+            let hash = make_hash::<K, S>(&self.hash_builder, &key);
+            let elem = self.table.find(hash, equivalent_key(&key));
+            if elem.is_none() {
+                self.reserve(1);
+            }
+            (hash, elem)
+        };
+        if let Some(elem) = elem {
             Entry::Occupied(OccupiedEntry {
                 hash,
                 elem,
@@ -1280,6 +1323,9 @@ where
     where
         Q: Hash + Equivalent<K> + ?Sized,
     {
+        if Self::SHARED {
+            return self.table.find_key::<Q, S>(k).map(|x| &x.1);
+        }
         // Avoid `Option::map` because it bloats LLVM IR.
         if self.table.is_empty() {
             None
@@ -1313,6 +1359,9 @@ where
     where
         Q: Hash + Equivalent<K> + ?Sized,
     {
+        if Self::SHARED {
+            return self.table.find_key::<Q, S>(k).map(|x| (&x.0, &x.1));
+        }
         // Avoid `Option::map` because it bloats LLVM IR.
         if self.table.is_empty() {
             None
@@ -1383,6 +1432,9 @@ where
     where
         Q: Hash + Equivalent<K> + ?Sized,
     {
+        if Self::SHARED {
+            return self.table.find_key::<Q, S>(k).is_some();
+        }
         if self.table.is_empty() {
             false
         } else {
@@ -1416,6 +1468,9 @@ where
     where
         Q: Hash + Equivalent<K> + ?Sized,
     {
+        if Self::SHARED {
+            return self.table.find_key_mut::<Q, S>(k).map(|x| &mut x.1);
+        }
         // Avoid `Option::map` because it bloats LLVM IR.
         if self.table.is_empty() {
             None
@@ -1804,6 +1859,9 @@ where
     /// ```
     #[cfg_attr(feature = "inline-more", inline)]
     pub fn insert(&mut self, k: K, v: V) -> Option<V> {
+        if Self::SHARED {
+            return self.table.insert_key::<S>(k, v);
+        }
         let hash = make_hash(&self.hash_builder, &k);
         let equivalent = equivalent_key(&k);
         let hasher = make_hasher(&self.hash_builder);
@@ -1993,6 +2051,9 @@ where
     where
         Q: Hash + Equivalent<K> + ?Sized,
     {
+        if Self::SHARED {
+            return self.table.remove_key::<Q, S>(k);
+        }
         let hash = make_hash::<Q, S>(&self.hash_builder, k);
         self.table.remove_entry(hash, equivalent_key(k))
     }
@@ -4217,13 +4278,11 @@ impl<'a, K, V, S, A: Allocator> VacantEntry<'a, K, V, S, A> {
         K: Hash,
         S: BuildHasher,
     {
-        let table = &mut self.table.table;
-        let entry = table.insert_entry(
-            self.hash,
-            (self.key, value),
-            make_hasher::<_, V, S>(&self.table.hash_builder),
-        );
-        &mut entry.1
+        // `entry` made the room.
+        unsafe {
+            let table = &mut self.table.table;
+            &mut table.insert_no_grow(self.hash, (self.key, value)).as_mut().1
+        }
     }
 
     /// Sets the value of the entry with the [`VacantEntry`]'s key,
@@ -4248,11 +4307,11 @@ impl<'a, K, V, S, A: Allocator> VacantEntry<'a, K, V, S, A> {
         K: Hash,
         S: BuildHasher,
     {
-        let elem = self.table.table.insert(
-            self.hash,
-            (self.key, value),
-            make_hasher::<_, V, S>(&self.table.hash_builder),
-        );
+        // `entry` made the room.
+        let elem = unsafe {
+            let table = &mut self.table.table;
+            table.insert_no_grow(self.hash, (self.key, value))
+        };
         OccupiedEntry {
             hash: self.hash,
             elem,

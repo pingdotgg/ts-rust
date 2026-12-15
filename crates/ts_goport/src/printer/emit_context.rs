@@ -1862,11 +1862,11 @@ impl Originals {
             Some(cell) => cell,
             None => {
                 return match self.other.entry(node) {
-                    std::collections::hash_map::Entry::Vacant(entry) => {
+                    hashbrown::hash_map::Entry::Vacant(entry) => {
                         entry.insert(original);
                         true
                     }
-                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    hashbrown::hash_map::Entry::Occupied(mut entry) => {
                         Self::check_overwrite(*entry.get(), original, allow_overwrite);
                         if allow_overwrite {
                             entry.insert(original);

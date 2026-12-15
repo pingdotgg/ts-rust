@@ -135,7 +135,7 @@ impl<T> IsZero for Option<T> {
 }
 
 // PORT: Go omits only a nil map; Rust cannot tell nil from empty.
-impl<K, V, S> IsZero for IndexMap<K, V, S> {
+impl<K, V> IsZero for IndexMap<K, V> {
     fn is_zero(&self) -> bool {
         self.is_empty()
     }

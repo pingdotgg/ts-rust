@@ -9,7 +9,7 @@
 //! info types. The Go `UnmarshalJSON` methods are not ported; no test reads
 //! a readable build info back.
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use ts_goport::execute::incremental::build_info::{
     BuildInfo, BuildInfoDiagnostic, BuildInfoDiagnosticsOfFile, BuildInfoEmitSignature,
     BuildInfoFileId, BuildInfoFileIdListId, BuildInfoFileInfo, BuildInfoFilePendingEmit,

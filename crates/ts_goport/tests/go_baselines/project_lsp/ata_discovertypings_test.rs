@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ts_goport::frontend::core_ext::TypeAcquisition;
 use ts_goport::frontend::semver;

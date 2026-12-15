@@ -1479,7 +1479,7 @@ fn js_ts_config(
     use_aliases: bool,
     quote_style: &str,
     ignore_case: bool,
-) -> indexmap::IndexMap<String, ts_goport::frontend::json_ext::LspAny> {
+) -> goport_cell::index_map::IndexMap<String, ts_goport::frontend::json_ext::LspAny> {
     use ts_goport::frontend::json_ext::LspAny;
     let obj = |entries: Vec<(&str, LspAny)>| {
         LspAny::Object(
@@ -1505,7 +1505,7 @@ fn js_ts_config(
             )]),
         ),
     ]);
-    let mut items = indexmap::IndexMap::new();
+    let mut items = goport_cell::index_map::IndexMap::new();
     items.insert("js/ts".to_string(), config);
     items
 }

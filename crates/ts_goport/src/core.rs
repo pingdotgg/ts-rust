@@ -3,15 +3,10 @@
 //! Every Go pointer to a shared object becomes a `Copy` handle. Handle value
 //! zero is Go `nil`, so Go `x == nil` ports to `x.is_nil()`.
 
-use indexmap::IndexMap;
+/// The hasher of an `IndexMap` is always Fx, so these are other names for it.
+pub use goport_cell::index_map::{IndexMap as FxIndexMap, IndexSet as FxIndexSet};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::sync::Arc;
-
-/// `IndexMap` with the Fx hasher. Keys are small ids or short names, so Fx
-/// is faster than SipHash. Iteration order is still insertion order.
-pub type FxIndexMap<K, V> = IndexMap<K, V, FxBuildHasher>;
-/// `IndexSet` with the Fx hasher.
-pub type FxIndexSet<K> = indexmap::IndexSet<K, FxBuildHasher>;
 
 use crate::flags::{CheckFlags, FlowFlags, NodeFlags, SymbolFlags};
 
@@ -867,7 +862,7 @@ impl<K: LinkKey, V: Default, P: LinkPage<V>> LinkStore<K, V, P> {
     #[cold]
     #[inline(never)]
     fn map_insert_new(&mut self, key: K, value: V) -> &mut V {
-        self.map.entry(key).insert_entry(value).into_mut()
+        self.map.entry(key).insert(value).into_mut()
     }
 
     /// Go `store.Has(key)`.

@@ -15,7 +15,7 @@
 
 use std::cell::RefCell;
 
-use indexmap::{IndexMap, IndexSet};
+use goport_cell::index_map::{IndexMap, IndexSet};
 use rustc_hash::FxHashMap;
 use ts_goport::frontend::json::json_unmarshal;
 use ts_goport::frontend::json_ext::LspAny;

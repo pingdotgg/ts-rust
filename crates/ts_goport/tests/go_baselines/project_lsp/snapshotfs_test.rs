@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ts_goport::flags::ScriptKind;
 use ts_goport::frontend::tspath::Path;

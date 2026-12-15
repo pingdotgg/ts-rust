@@ -7,7 +7,7 @@ use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, 
 
 use super::map::{self, HashMap, Keys};
 use crate::DefaultHashBuilder;
-use crate::alloc::{Allocator, Global};
+use crate::alloc::{Allocator, Global, Shared};
 use crate::raw::RawExtractIf;
 
 // Future Optimization (FIXME!)
@@ -464,7 +464,7 @@ impl<T, S> HashSet<T, S, Global> {
     #[cfg_attr(feature = "rustc-dep-of-std", rustc_const_stable_indirect)]
     pub const fn with_hasher(hasher: S) -> Self {
         Self {
-            map: HashMap::with_hasher(hasher),
+            map: HashMap::<T, (), S, Global>::with_hasher(hasher),
         }
     }
 
@@ -501,7 +501,28 @@ impl<T, S> HashSet<T, S, Global> {
     #[cfg_attr(feature = "inline-more", inline)]
     pub fn with_capacity_and_hasher(capacity: usize, hasher: S) -> Self {
         Self {
-            map: HashMap::with_capacity_and_hasher(capacity, hasher),
+            map: HashMap::<T, (), S, Global>::with_capacity_and_hasher(capacity, hasher),
+        }
+    }
+}
+
+/// The constructors of a set with the shared code (`raw/shared.rs`).
+impl<T, S> HashSet<T, S, Shared> {
+    /// As `with_hasher` of a set with `Global`.
+    #[must_use]
+    #[inline]
+    pub const fn with_hasher(hasher: S) -> Self {
+        Self {
+            map: HashMap::<T, (), S, Shared>::with_hasher(hasher),
+        }
+    }
+
+    /// As `with_capacity_and_hasher` of a set with `Global`.
+    #[must_use]
+    #[inline]
+    pub fn with_capacity_and_hasher(capacity: usize, hasher: S) -> Self {
+        Self {
+            map: HashMap::<T, (), S, Shared>::with_capacity_and_hasher(capacity, hasher),
         }
     }
 }
@@ -820,7 +841,8 @@ where
     pub fn union<'a>(&'a self, other: &'a Self) -> Union<'a, T, S, A> {
         // We'll iterate one set in full, and only the remaining difference from the other.
         // Use the smaller set for the difference in order to reduce hash lookups.
-        let (smaller, larger) = if self.len() <= other.len() {
+        // As the set of std: `self` comes first when the lengths are equal.
+        let (smaller, larger) = if self.len() < other.len() {
             (self, other)
         } else {
             (other, self)
@@ -1120,6 +1142,8 @@ where
     /// ```
     #[cfg_attr(feature = "inline-more", inline)]
     pub fn replace(&mut self, value: T) -> Option<T> {
+        // As the set of std: `insert` and `replace` make room before they look.
+        self.map.reserve(1);
         let value = UnsafeCell::new(value);
         // SAFETY: We know the key is no longer accessed after the initial check.
         match self.map.entry_ref(unsafe { &*value.get() }) {
@@ -2004,8 +2028,8 @@ where
 
     #[cfg_attr(feature = "inline-more", inline)]
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let (lower, upper) = self.iter.size_hint();
-        (lower.saturating_sub(self.other.len()), upper)
+        // As the set of std: a set that is made from the difference gets its size from this.
+        (0, self.iter.size_hint().1)
     }
 
     #[cfg_attr(feature = "inline-more", inline)]

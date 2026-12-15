@@ -11,7 +11,7 @@ use crate::frontend::tspath::path::{
     is_rooted_disk_path,
 };
 use crate::options::CompilerOptions;
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use std::sync::Arc;
 
 // Go: effectconfigraw MergeEffectCompilerOptions

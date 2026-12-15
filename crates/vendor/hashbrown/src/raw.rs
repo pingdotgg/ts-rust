@@ -1,3 +1,5 @@
+mod shared;
+
 use crate::TryReserveError;
 use crate::control::{BitMaskIter, Group, Tag, TagSliceExt};
 use crate::scopeguard::{ScopeGuard, guard};
@@ -604,6 +606,8 @@ impl<T> RawTable<T, Global> {
 
 impl<T, A: Allocator> RawTable<T, A> {
     const TABLE_LAYOUT: TableLayout = TableLayout::new::<T>();
+    /// Whether the table runs the shared code (`shared.rs`).
+    pub(crate) const SHARED: bool = A::SHARED && !T::IS_ZERO_SIZED;
 
     /// Creates a new empty hash table without allocating any memory, using the
     /// given allocator.
@@ -768,6 +772,9 @@ impl<T, A: Allocator> RawTable<T, A> {
     /// Erases an element from the table without dropping it.
     #[cfg_attr(feature = "inline-more", inline)]
     unsafe fn erase_no_drop(&mut self, item: &Bucket<T>) {
+        if Self::SHARED {
+            return unsafe { self.shared_erase(item.as_ptr()) };
+        }
         unsafe {
             let index = self.bucket_index(item);
             self.table.erase(index);
@@ -834,6 +841,9 @@ impl<T, A: Allocator> RawTable<T, A> {
         if self.is_empty() {
             // Special case empty table to avoid surprising O(capacity) time.
             return;
+        }
+        if Self::SHARED {
+            return unsafe { self.shared_clear() };
         }
         // Ensure that the table is reset even if one of the drops panic
         let mut self_ = guard(self, |self_| self_.clear_no_drop());
@@ -1065,8 +1075,10 @@ impl<T, A: Allocator> RawTable<T, A> {
     ///
     /// This does not check if the given element already exists in the table.
     #[cfg_attr(feature = "inline-more", inline)]
-    #[cfg(feature = "rustc-internal-api")]
     pub(crate) unsafe fn insert_no_grow(&mut self, hash: u64, value: T) -> Bucket<T> {
+        if Self::SHARED {
+            return unsafe { self.shared_insert(hash, value) };
+        }
         unsafe {
             let (index, old_ctrl) = self.table.prepare_insert_index(hash);
             let bucket = self.table.bucket(index);
@@ -2734,8 +2746,6 @@ impl RawTableInner {
     /// * The [`RawTableInner`] must have properly initialized control bytes.
     ///
     /// [`undefined behavior`]: https://doc.rust-lang.org/reference/behavior-considered-undefined.html
-    #[expect(clippy::inline_always)]
-    #[inline(always)]
     unsafe fn reserve_rehash_inner<A>(
         &mut self,
         alloc: &A,
@@ -3293,6 +3303,12 @@ impl<T: Clone, A: Allocator + Clone> Clone for RawTable<T, A> {
     fn clone(&self) -> Self {
         if self.table.is_empty_singleton() {
             Self::new_in(self.alloc.clone())
+        } else if Self::SHARED {
+            Self {
+                table: unsafe { self.shared_clone() },
+                alloc: self.alloc.clone(),
+                marker: PhantomData,
+            }
         } else {
             // SAFETY: This is safe as we are taking the size of an already allocated table
             // and therefore capacity overflow cannot occur, `self.table.num_buckets()` is power
@@ -3501,6 +3517,12 @@ unsafe impl<#[may_dangle] T, A: Allocator> Drop for RawTable<T, A> {
 impl<T, A: Allocator> Drop for RawTable<T, A> {
     #[cfg_attr(feature = "inline-more", inline)]
     fn drop(&mut self) {
+        if Self::SHARED {
+            if !self.table.is_empty_singleton() {
+                unsafe { self.shared_drop() };
+            }
+            return;
+        }
         // SAFETY:
         // 1. We call the function only once;
         // 2. We know for sure that `alloc` and `table_layout` matches the [`Allocator`]

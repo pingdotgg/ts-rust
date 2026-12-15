@@ -1600,12 +1600,12 @@ impl Checker {
         };
         if self.flow_skip.hot_file != Some(file) {
             let count = match self.flow_skip.files.entry(file) {
-                std::collections::hash_map::Entry::Occupied(entry) => match entry.into_mut() {
+                hashbrown::hash_map::Entry::Occupied(entry) => match entry.into_mut() {
                     FileState::Unsupported => return Err(Refusal::File),
                     FileState::Built(_) => None,
                     FileState::Counting(count) => Some(*count),
                 },
-                std::collections::hash_map::Entry::Vacant(entry) => {
+                hashbrown::hash_map::Entry::Vacant(entry) => {
                     // Only a static file (the CLI case) is indexed: its flow
                     // nodes live for the process.
                     if static_flow_nodes(file).is_none() {

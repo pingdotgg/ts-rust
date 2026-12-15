@@ -1151,7 +1151,6 @@ fn build_program(
         tables.package_json_cache = Arc::clone(&old.tables.package_json_cache);
     }
     drop(replaced);
-    drop(previous);
     let program_state = ProgramState {
         cwd: intern_program_str(&cwd),
         use_case_sensitive_file_names,

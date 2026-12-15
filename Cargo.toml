@@ -1,4 +1,5 @@
 [workspace]
+exclude = ["crates/vendor"]
 members = [
     "crates/ts_goport",
     "crates/ts_goport/parts/goport_cell",
@@ -47,3 +48,9 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# One copy of the hash table code for all key and value types: see
+# crates/vendor/README.md.
+[patch.crates-io]
+hashbrown = { path = "crates/vendor/hashbrown" }
+rustc-hash = { path = "crates/vendor/rustc-hash" }

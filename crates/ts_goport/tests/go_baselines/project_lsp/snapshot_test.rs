@@ -3,7 +3,7 @@
 
 use std::rc::{Rc, Weak};
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use rustc_hash::FxHashSet;
 use ts_goport::frontend::compiler::{self, NewProgram};
 use ts_goport::frontend::tspath::Path;

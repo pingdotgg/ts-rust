@@ -833,10 +833,10 @@ impl DiagnosticsCollection {
         }
         let id = self.diagnostics.len();
         match self.diagnostic_index.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
+            hashbrown::hash_map::Entry::Vacant(entry) => {
                 entry.insert(id);
             }
-            std::collections::hash_map::Entry::Occupied(_) => {
+            hashbrown::hash_map::Entry::Occupied(_) => {
                 self.diagnostic_collisions.entry(key).or_default().push(id);
             }
         }

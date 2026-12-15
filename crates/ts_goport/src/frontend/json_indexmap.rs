@@ -6,7 +6,7 @@
 use crate::frontend::json::{
     JsonDecoder, JsonError, MarshalerTo, UnmarshalerFrom, json_unmarshal_decode,
 };
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 
 // Go: collections/ordered_map.go:263 (*OrderedMap).UnmarshalJSONFrom
 // PORT: Go `collections.OrderedMap` is `IndexMap`. `IndexMap::insert` keeps
