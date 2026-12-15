@@ -81,7 +81,10 @@ case $target in
     use+="$(llvm force-remove-attribute=uwtable "${opt[@]:0:4}")"
     last=(-- -Clto=off -Clinker-plugin-lto "-Clinker=$here/pgo-link.sh")
     export RELEASE_WORK=$work RELEASE_TRAIN RELEASE_LLVM=$llvm RELEASE_CS_PROFILE=$out/cs.profdata RELEASE_LTO RELEASE_COUNT
-    RELEASE_LTO=$(printf '%s\n' -Wl,-u,rust_eh_personality -Wl,--lto-O3 -Wl,--lto-CGO3 "${opt[@]/#/-Wl,-mllvm,-}" -Wl,-mllvm,-enable-merge-functions)
+    # Smaller code at no speed cost (4% of the tsc): one copy of functions that are equal but for constants, a jump table only from
+    # 16 cases, and in the functions for size the block order with the fewest jump bytes.
+    opt+=(enable-merge-functions enable-global-merge-func min-jump-table-entries=16 apply-ext-tsp-for-size)
+    RELEASE_LTO=$(printf '%s\n' -Wl,-u,rust_eh_personality -Wl,--lto-O3 -Wl,--lto-CGO3 "${opt[@]/#/-Wl,-mllvm,-}")
     # No SLP vectorizer: with these counters it takes more than 8 minutes, and it runs after LLVM has added them.
     RELEASE_COUNT=$(printf '%s\n' -Wl,--lto-cs-profile-generate,--lto-cs-profile-file=unused -Wl,-mllvm,-vectorize-slp=false,-mllvm,-vp-counters-per-site=8 \
       -Wl,-u,__llvm_profile_runtime "$std"/libprofiler_builtins-*.rlib "$work/pgo-train-rt-cs.o" $wrap)
