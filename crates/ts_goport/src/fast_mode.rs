@@ -47,7 +47,8 @@ pub struct Size {
     pub declaration_nodes: usize,
 }
 
-/// 0: not read yet, 1: off, 2: on.
+/// 0: not read yet, 1: off, 2: on, 3: on, but not for each program
+/// (`check_as_go`).
 static STATE: AtomicU8 = AtomicU8::new(0);
 
 /// Set by `take_flag` for `tsc -b` (a build flag comes first in Go:
@@ -150,6 +151,8 @@ pub fn enabled() -> bool {
             STATE.store(if on { 2 } else { 1 }, Ordering::Relaxed);
             on
         }
+        3 => !(crate::core::try_prog())
+            .is_some_and(|program| program.checks_as_go.load(Ordering::Relaxed)),
         state => state == 2,
     }
 }
@@ -163,14 +166,16 @@ pub fn shares_files() -> bool {
 /// `shares_files` with this number of checkers. One checker shares with
 /// nobody, but with `store` or `random_split` it checks its files as many do.
 pub fn shares_files_among(checkers: usize) -> bool {
-    shares_files() && (checkers > 1 || store() || random_split().is_some())
+    store() || shares_files() && (checkers > 1 || random_split().is_some())
 }
 
 /// True when the threads of a check share one store of types
 /// (`checker/worker.rs`): with `GOPORT_STORE=1`, until it is a part of fast
-/// mode. `program::uses_store` says it for a program.
+/// mode. Also in `tsc -b`. `program::uses_store` says it for a program.
 pub fn store() -> bool {
-    shares_files() && crate::switch::var("GOPORT_STORE").as_deref() == Some("1")
+    enabled()
+        && (ONE_PROGRAM.load(Ordering::Relaxed) || BUILD.load(Ordering::Relaxed))
+        && crate::switch::var("GOPORT_STORE").as_deref() == Some("1")
 }
 
 /// Tests of the store: the number of its threads, also with `--checkers`.
@@ -214,10 +219,16 @@ pub fn store_order() -> Option<String> {
     crate::switch::var("GOPORT_STORE_ORDER")
 }
 
-/// Turns fast mode off for the checkers that this process makes from now on.
-/// A part of fast mode that can change a diagnostic must ask `enabled` when
-/// the checker is made, not once for the process.
-pub fn check_as_go() {
+/// Turns fast mode off for the checkers that are made from now on for
+/// `program`. A part of fast mode that can change a diagnostic must ask
+/// `enabled` when the checker is made, not once for the process.
+pub fn check_as_go(program: &crate::core::GoProgram) {
+    program.checks_as_go.store(true, Ordering::Relaxed);
+    STATE.store(3, Ordering::Relaxed);
+}
+
+/// `check_as_go` for the one program of the process, before it is made.
+pub fn turn_off() {
     STATE.store(1, Ordering::Relaxed);
 }
 
@@ -240,7 +251,7 @@ pub fn random_split() -> Option<u64> {
 // was not measured. A program with 50 000 source nodes (trpc) wants 8 too.
 #[must_use]
 pub fn checker_count(size: Size) -> usize {
-    if BUILD.load(Ordering::Relaxed) {
+    if BUILD.load(Ordering::Relaxed) && !store() {
         return 4;
     }
     static CORES: OnceLock<(usize, usize)> = OnceLock::new();

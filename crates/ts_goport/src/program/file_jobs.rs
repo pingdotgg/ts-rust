@@ -255,6 +255,13 @@ pub(super) fn begin_planned_emit() -> Option<OfThreads<FileJobs<PrintedFile>>> {
     })
 }
 
+/// Starts the jobs of `plan_emit` when no check has taken them.
+pub(crate) fn start_planned_emit() {
+    if let Some(jobs) = begin_planned_emit() {
+        jobs.start();
+    }
+}
+
 /// Forgets the planned emit and its outputs.
 pub(super) fn drop_planned_emit() {
     with_planned_emit(std::mem::take);
@@ -267,10 +274,7 @@ pub(super) fn drop_planned_emit() {
 pub(crate) fn print_files(files: &[(Node, EmitterOptions)]) -> Option<Vec<PrintedFile>> {
     let mut printed: Vec<Option<PrintedFile>> = files.iter().map(|_| None).collect();
     loop {
-        // No check has taken them.
-        if let Some(jobs) = begin_planned_emit() {
-            jobs.start();
-        }
+        start_planned_emit();
         if let Some(jobs) = with_planned_emit(std::mem::take).jobs {
             if !jobs.wait() {
                 restart_checkers();

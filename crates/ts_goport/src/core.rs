@@ -184,6 +184,8 @@ pub struct GoProgram {
     // checker code keeps `&'static GoProgram` borrows. It holds only small
     // values; the per-version data is in the tables.
     pub(crate) state: goport_cell::once::OnceLock<crate::program::ProgramState>,
+    /// Fast mode is off for this program (`fast_mode::check_as_go`).
+    pub(crate) checks_as_go: std::sync::atomic::AtomicBool,
 }
 
 static NEXT_PROGRAM_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);

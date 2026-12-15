@@ -20,6 +20,7 @@ use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
 use crate::prelude::*;
+use crate::checker::worker::{forget_ended_checkers, free_ended_checkers};
 use crate::switch::{OfThreads, Threads};
 use goport_cell::once::OnceLock;
 use std::borrow::Cow;
@@ -36,7 +37,9 @@ mod fast_check;
 mod file_jobs;
 mod file_queue;
 mod go_frontend;
-pub(crate) use file_jobs::{plan_emit, print_files, run_on_workers, with_worker_checker};
+pub(crate) use file_jobs::{
+    plan_emit, print_files, run_on_workers, start_planned_emit, with_worker_checker,
+};
 use file_jobs::run_file_jobs;
 pub mod ls_program;
 
@@ -246,13 +249,18 @@ impl CheckerPool {
             workers,
             mut threads,
             emit,
+            store,
             ..
         } = self;
         // A pool that only ends with the process forgets its checkers and
         // synthetic nodes (see `create_checkers`);
         // a released program frees them here.
+        let heaps = Arc::new((Mutex::new(workers.len()), Condvar::new()));
         for worker in &workers {
-            let _ = worker.send(Box::new(|| {
+            let heap = store.then(|| HeapInUse(Arc::clone(&heaps)));
+            let _ = worker.send(Box::new(move || {
+                heap.map(HeapInUse::end_all);
+                free_ended_checkers();
                 drop(WORKER_CHECKER.with(|slot| slot.borrow_mut().take()));
                 free_synthetic_nodes();
                 WORKER_RELEASED.with(|released| released.set(true));
@@ -277,6 +285,29 @@ impl CheckerPool {
     fn stop(self) -> Vec<std::thread::JoinHandle<()>> {
         drop(self.checkers);
         Vec::new()
+    }
+}
+
+/// A worker of a store, which can use the heaps of all others. The number of
+/// them is behind the lock.
+struct HeapInUse(Arc<(Mutex<usize>, Condvar)>);
+
+impl HeapInUse {
+    /// This worker does no more work. Waits until that is true for all.
+    fn end_all(self) {
+        let workers = Arc::clone(&self.0);
+        drop(self);
+        let (count, ended) = &*workers;
+        let count = count.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(ended.wait_while(count, |count| *count > 0));
+    }
+}
+
+impl Drop for HeapInUse {
+    fn drop(&mut self) {
+        let (count, ended) = &*self.0;
+        *count.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        ended.notify_all();
     }
 }
 
@@ -1031,6 +1062,7 @@ pub fn new_alias_resolver_program(
         id: next_program_id(),
         options: intern_compiler_options(&options),
         state: OnceLock::new(),
+        checks_as_go: Default::default(),
     }));
     let program_state = ProgramState {
         cwd: intern_program_str(current_directory),
@@ -2765,7 +2797,7 @@ fn restart_checkers() {
     // The workers of a store use the objects of each other, so none can go
     // while one still checks a file.
     for_each_checker_parallel(|_, _| ());
-    crate::fast_mode::check_as_go();
+    crate::fast_mode::check_as_go(prog());
     let id = prog().id;
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));
     // This waits, so the old checkers do not see the new state.
@@ -2839,6 +2871,7 @@ fn start_checkers(count: usize) -> CheckerPool {
                     // not leak them.
                     if !WORKER_RELEASED.with(std::cell::Cell::get) {
                         std::mem::forget(WORKER_CHECKER.with(|slot| slot.borrow_mut().take()));
+                        forget_ended_checkers();
                         forget_synthetic_nodes();
                     }
                 });

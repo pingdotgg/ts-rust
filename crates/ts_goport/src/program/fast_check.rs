@@ -34,6 +34,7 @@ use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::file_job::ForeignNodes;
 use crate::checker::store_stats::Stats;
+use crate::checker::worker::keep_heap;
 use crate::emitter::program_emit::PrintedFile;
 use crate::gostd::slices::stable_sort_by;
 
@@ -462,7 +463,7 @@ impl Pass {
             self.stop(&mut self.lock());
         }
         // Their heaps hold objects that the others use.
-        std::mem::forget(more);
+        more.into_iter().for_each(keep_heap);
     }
 
     // PERF (sched): the declaration diagnostics of a file that this checker
@@ -585,7 +586,7 @@ impl Pass {
         other.job.backwards = true;
         let found = check(&mut other, file);
         // Its heap holds objects that the others use.
-        std::mem::forget(other);
+        keep_heap(other);
         found.len() == diagnostics.len()
             && found
                 .iter()
