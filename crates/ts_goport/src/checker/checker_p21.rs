@@ -1128,7 +1128,7 @@ impl Checker {
         if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);
             named_members = self.declared_named_members(declared_members);
-            lazy = self.new_lazy_members(&mut named_members, mapper);
+            lazy = self.new_lazy_members(source.symbol(), &mut named_members, mapper);
             call_signatures = self.instantiate_shared_list(
                 call_signatures,
                 mapper,

@@ -342,8 +342,8 @@ impl Checker {
                 let table = get_members(&self.heap, target);
                 self.merge_symbol_table(table, source.members(), unidirectional, SymbolId::NIL);
                 if unidirectional {
-                    // `source` stays in use: see `MemberLayouts`.
-                    self.member_layouts.open();
+                    self.mark_shared_members(source);
+                    self.mark_shared_members(target);
                 }
             }
             if source.exports().is_some() {
@@ -646,19 +646,42 @@ impl Checker {
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
         lazy::change();
-        if source
-            .flags()
-            .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
-            && self
-                .find_declared_type_links(source)
-                .declared_type()
-                .is_some()
-        {
-            // `source` stays in use: see `MemberLayouts`.
-            self.member_layouts.open();
-        }
-        self.merged_symbols.insert(source, target);
+        let before = self.merged_symbols.insert(source, target);
         source.mark_merged();
+        if let Some(before) = before
+            && before != target
+            && source.members().is_some()
+        {
+            // `source` gave its members to `before` too.
+            self.mark_shared_members(before);
+            self.mark_shared_members(target);
+        }
+    }
+
+    /// No Go counterpart. `symbol` has members that another symbol has too,
+    /// and both stay in use. The mark is an entry in `merged_symbols` with the
+    /// symbol itself, which changes no answer of `get_merged_symbol`. A symbol
+    /// that was merged into another one has an entry already.
+    fn mark_shared_members(&mut self, mut symbol: SymbolId) {
+        // The last symbol that got the members. A merge goes to a symbol that
+        // this checker made later, so this ends.
+        loop {
+            let merged = self.get_merged_symbol(symbol);
+            if merged == symbol {
+                break;
+            }
+            symbol = merged;
+        }
+        self.merged_symbols.insert(symbol, symbol);
+        symbol.mark_merged();
+    }
+
+    /// Does another symbol have members of `symbol`? See
+    /// `mark_shared_members`.
+    #[inline]
+    pub(super) fn shares_members(&self, symbol: SymbolId) -> bool {
+        symbol.check_flags().intersects(CheckFlags::MAYBE_MERGED)
+            && self.merged_symbols.contains_key(&symbol)
     }
 
     // Go: checker/checker.go:14646 getResolvedTarget (ts#64469)

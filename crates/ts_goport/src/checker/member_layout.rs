@@ -204,34 +204,12 @@ pub(crate) struct MemberLayouts {
     answers: Vec<Answers>,
     origins: Vec<u32>,
     places: ClearMap<Name, u32>,
-    /// Not 0 while a merge can change a declared member in place.
-    open: u32,
-    /// The members that types made at once then, each after its declared
-    /// member.
+    /// Not 0 in the start of the checker and in the late binding of a symbol:
+    /// see `merge_can_follow`.
+    pub(super) open: u32,
+    /// The members that types made at once, when a merge could follow. Each
+    /// one is after its declared member.
     made_at_once: Vec<(SymbolId, SymbolId)>,
-}
-
-/// Go copies the flags of a declared member when it instantiates the member.
-/// A later merge can change them in place, when an earlier merge made the
-/// declared member. Two places merge: the start of the checker, and the late
-/// binding of the symbol that has the member. `open` and `close` are around
-/// both.
-///
-/// A symbol that was merged into another one can stay in use: it has a type,
-/// or the merge was one-way. Then two symbols have the same members, and the
-/// late binding of the second one changes members of types of the first one.
-/// This is rare, and for it nothing closes what `open` opened.
-impl MemberLayouts {
-    pub(super) fn open(&mut self) {
-        self.open += 1;
-    }
-
-    pub(super) fn close(&mut self) {
-        self.open -= 1;
-        if self.open == 0 {
-            self.made_at_once.clear();
-        }
-    }
 }
 
 /// Is `symbol` the result of a merge? A late bound symbol is not, and no
@@ -547,10 +525,11 @@ impl Checker {
     // PORT: an answer can change later, when the type of a member is known.
     pub(super) fn new_lazy_members(
         &mut self,
+        source: SymbolId,
         named: &mut NamedMembers,
         mapper: MapperId,
     ) -> LazyMembers {
-        if self.member_layouts.open != 0 && named.symbols.into_iter().any(can_change_in_place) {
+        if self.merge_can_follow(source) && named.symbols.into_iter().any(can_change_in_place) {
             // The new members are the named members of a layout that only
             // this type has.
             named.symbols = self.instantiate_named_members(named.symbols, mapper);
@@ -606,6 +585,17 @@ impl Checker {
             lazy.set_more_shared(self.list(more));
         }
         lazy
+    }
+
+    /// Go copies the flags of a declared member when it instantiates the
+    /// member. Can a merge change the declared members of `symbol` after now?
+    /// - The start of the checker merges, and so does the late binding of
+    ///   `symbol`, which ends before most types of `symbol` are resolved.
+    /// - Another symbol can have the same members, and its late binding can
+    ///   come later. Then `symbol` has an entry in `merged_symbols`.
+    #[inline]
+    fn merge_can_follow(&self, symbol: SymbolId) -> bool {
+        self.member_layouts.open != 0 || self.shares_members(symbol)
     }
 
     /// Go `instantiateSymbolTable`.
