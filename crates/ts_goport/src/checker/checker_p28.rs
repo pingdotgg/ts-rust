@@ -102,6 +102,7 @@ impl Checker {
             call_signatures.len(),
             self.list(index_infos),
         );
+        t.set_has_given_members(true);
         t
     }
 
@@ -118,6 +119,25 @@ impl Checker {
         } else {
             self.list(&[call_signatures, construct_signatures].concat())
         }
+    }
+
+    /// Keeps from what the checker made `t`, for `compare_made_types` and
+    /// `for_each_part`.
+    pub fn keep_sources(&self, t: TypeId, left: TypeId, right: TypeId, place: u32) {
+        if self.shared_rules.type_order || self.shared_rules.heights {
+            let made_from = MadeFrom::alloc(&self.heap);
+            made_from.set_left(left);
+            made_from.set_right(right);
+            made_from.set_place(place);
+            t.set_made_from(made_from);
+        }
+    }
+
+    /// The number of the next type of a spread or rest
+    /// (`MadeFrom::place`).
+    pub fn next_made_place(&mut self) -> u32 {
+        self.made_types += 1;
+        self.made_types
     }
 
     // Go: checker/checker.go:25676 tryCreateTypeReference
@@ -1073,7 +1093,9 @@ impl Checker {
                 || types[1].flags().intersects(TypeFlags::UNION))
         {
             let (mut id1, mut id2) = (types[0], types[1]);
-            if id1.id() > id2.id() {
+            // Go compares the ids. Any order does, if it is the same in each
+            // call.
+            if id1.bits() > id2.bits() {
                 std::mem::swap(&mut id1, &mut id2);
             }
             let key = UnionOfUnionKey {

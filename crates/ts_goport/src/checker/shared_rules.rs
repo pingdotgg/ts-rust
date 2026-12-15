@@ -22,13 +22,19 @@ macro_rules! rules {
         #[derive(Clone, Copy, Debug, Default)]
         pub struct SharedRules {
             $($(#[$meta])* pub $name: bool,)*
+            /// For tests, 0 is off: `place` is random.
+            pub scramble: u32,
         }
 
         impl SharedRules {
             /// The rules in `names`, with commas between them, or `all`.
             fn named(names: &str) -> SharedRules {
                 let on = |name: &str| names.split(',').any(|n| n == name || n == "all");
-                SharedRules { $($name: on(stringify!($name)),)* }
+                let seed = names.split(',').find_map(|n| n.strip_prefix("scramble="));
+                SharedRules {
+                    $($name: on(stringify!($name)),)*
+                    scramble: seed.map_or(0, |seed| seed.parse().unwrap_or(0)),
+                }
             }
         }
     };
@@ -55,17 +61,41 @@ rules! {
     /// `getTypeForBindingElementParent` reads the type of a parameter only
     /// when contextual typing gives it.
     binding,
+    /// `isDeeplyNestedType` compares heights, not creation numbers
+    /// (`Checker::type_height`). `TypeId::number` holds the height.
+    heights,
+    /// `CompareTypes` ends with the parts that the constructors of the types
+    /// got, not with their ids (`Checker::compare_type_structure`).
+    type_order,
+    /// `compareSymbols` reads no symbol id, also not the id in the name of a
+    /// unique symbol (`Checker::compare_symbol_names`).
+    symbol_order,
 }
 
 impl SharedRules {
     /// The rules of a checker that is made now.
     ///
-    /// `GOPORT_SHARED_RULES` is for tests: names of rules, or `all`. With an
-    /// empty value no rule is on.
+    /// `GOPORT_SHARED_RULES` is for tests: names of rules, or `all`, with
+    /// commas between them. With an empty value no rule is on.
+    /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
     pub fn of_mode() -> SharedRules {
         let names = std::env::var("GOPORT_SHARED_RULES").ok();
         let mode = if crate::fast_mode::enabled() { "all" } else { "" };
         SharedRules::named(names.as_deref().unwrap_or(mode))
+    }
+
+    /// The place of an object in an order that nothing else decides. The
+    /// output must not depend on it.
+    pub fn place(self, handle: u32) -> u32 {
+        if self.scramble == 0 {
+            return handle;
+        }
+        // One to one, so two objects never have one place.
+        let mut x = handle ^ self.scramble.wrapping_mul(0x9E37_79B9);
+        for _ in 0..2 {
+            x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
+        }
+        x ^ (x >> 16)
     }
 }
 
@@ -307,8 +337,9 @@ impl Checker {
         let mut last_type_id = 0;
         for &t in stack {
             if self.has_origin(t, origin) {
-                count += usize::from(t.id() >= last_type_id);
-                last_type_id = t.id();
+                let id = self.type_height(t);
+                count += usize::from(id >= last_type_id);
+                last_type_id = id;
             }
         }
         count >= max_depth

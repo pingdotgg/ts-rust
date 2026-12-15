@@ -172,6 +172,20 @@ impl Checker {
         properties: &[Node],
         symbol: SymbolId,
     ) -> TypeId {
+        let outer = std::mem::take(&mut self.made_types);
+        let result = self.get_rest_type_worker(source, properties, symbol);
+        self.made_types = outer;
+        result
+    }
+
+    /// `get_rest_type` for one member of a union: the types that it makes
+    /// count on (`MadeFrom::place`).
+    fn get_rest_type_worker(
+        &mut self,
+        source: TypeId,
+        properties: &[Node],
+        symbol: SymbolId,
+    ) -> TypeId {
         let source = self.filter_type(source, &mut |c: &mut Checker, t: TypeId| {
             !t.flags().intersects(TypeFlags::NULLABLE)
         });
@@ -180,7 +194,7 @@ impl Checker {
         }
         if source.flags().intersects(TypeFlags::UNION) {
             return self.map_type(source, &mut |c: &mut Checker, t: TypeId| {
-                c.get_rest_type(t, properties, symbol)
+                c.get_rest_type_worker(t, properties, symbol)
             });
         }
         let mut literal_types: Vec<TypeId> = Vec::with_capacity(properties.len());
@@ -237,6 +251,8 @@ impl Checker {
         }
         let index_infos = self.get_index_infos_of_type(source);
         let result = self.new_anonymous_type(symbol, members, &[], &[], &index_infos);
+        let place = self.next_made_place();
+        self.keep_sources(result, source, TypeId::NIL, place);
         result.set_object_flags(result.object_flags() | ObjectFlags::OBJECT_REST_TYPE);
         result
     }
@@ -395,6 +411,10 @@ impl Checker {
             Vec::new()
         };
         let result = self.new_anonymous_type(SymbolId::NIL, members, &[], &[], &index_infos);
+        self.keep_sources(result, TypeId::NIL, TypeId::NIL, 0);
+        if result.made_from().is_some() {
+            result.made_from().set_pattern(pattern);
+        }
         result.set_object_flags(result.object_flags() | object_flags);
         if include_pattern_in_type {
             self.pattern_for_type.insert(result, pattern);
@@ -1149,6 +1169,7 @@ impl Checker {
         }
         let result =
             self.new_anonymous_type_ex(t.symbol(), members, in_order, &[], &[], &widened_infos);
+        self.keep_sources(result, t, TypeId::NIL, 0);
         // Retain js literal flag through widening
         let retained =
             t.object_flags() & (ObjectFlags::JS_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE);

@@ -414,8 +414,9 @@ impl InferenceStack {
             let prev_entry = self.entries[prev as usize];
             if prev_entry.id == id {
                 entry.prev = prev;
+                // `invoke_once` has made the heights.
                 entry.steps =
-                    prev_entry.steps + u32::from(t.id() >= self.types[prev as usize].id());
+                    prev_entry.steps + u32::from(t.number() >= self.types[prev as usize].number());
             }
         }
         self.types.push(t);
@@ -1130,6 +1131,11 @@ impl Checker {
             // PORT: perf. Each stack entry keeps its recursion ids, so the
             // deeply nested checks below compare ids instead of reading
             // every entry's type again (see `inference_stack_ids`).
+            if self.shared_rules.heights {
+                // The stacks compare the numbers of their types.
+                self.type_height(source);
+                self.type_height(target);
+            }
             let first = s.source_stack.set_ids.len();
             let ids = self.inference_stack_ids(source, &mut s.source_stack.set_ids);
             s.source_stack.push_ids(source, ids, first);
@@ -1268,13 +1274,14 @@ impl Checker {
             if matching {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
                 // type ids are an indicator of newer instantiations caused by recursion.
-                if t.id() >= last_type_id {
+                let id = t.number();
+                if id >= last_type_id {
                     count += 1;
                     if count >= max_depth {
                         return true;
                     }
                 }
-                last_type_id = t.id();
+                last_type_id = id;
             }
         }
         false
@@ -2550,7 +2557,7 @@ mod tests {
         (1..=count)
             .map(|id| {
                 let t = TypeId::alloc(heap);
-                t.set_id(id);
+                t.set_number(id);
                 t
             })
             .collect()
@@ -2702,13 +2709,13 @@ mod tests {
         let mut last = 0;
         for (&t, entry) in stack.types.iter().zip(&stack.entries) {
             if entry.id == probe {
-                if t.id() >= last {
+                if t.number() >= last {
                     count += 1;
                     if count >= max_depth {
                         return true;
                     }
                 }
-                last = t.id();
+                last = t.number();
             }
         }
         false
