@@ -1248,6 +1248,13 @@ pub struct Checker {
     /// Rule `known`: the conditional types that have no distributive
     /// constraint only because of `restrictive_in_file`.
     pub unconstrained_in_file: Vec<TypeId>,
+    pub file_in_check: Node,
+    /// This is the second check of the file, by a new checker, after a sign
+    /// in the first one (`fast_check.rs`).
+    pub checks_again: bool,
+    /// The check of this file made a type that keeps an order of this file.
+    /// The next file needs a new checker (`fast_check.rs`).
+    pub leaves_order: std::cell::Cell<bool>,
     /// The results with `RelationComparisonResult::READS_ORDER`.
     pub relations_of_file: Vec<(RelationKind, RelationKey)>,
     /// `u32::MAX` with the rule `nesting`, else 0. Go counts a type of a stack
@@ -1679,6 +1686,9 @@ impl Checker {
             restrictive_in_file: FxHashSet::default(),
             constraints_of_file: FxHashMap::default(),
             unconstrained_in_file: Vec::new(),
+            file_in_check: Node::NIL,
+            checks_again: false,
+            leaves_order: std::cell::Cell::new(false),
             relations_of_file: Vec::new(),
             counted_number: 0,
             made_types: 0,

@@ -12,9 +12,10 @@
 //! - A limit, or a value or type of another file, decides a result
 //!   (`Checker::limit_decides`, `Checker::first_file_decides`). Then a new
 //!   checker checks the file again.
-//! - A value needs itself (`Checker::cycle_decides`). The first file that asks
-//!   for one value of the cycle decides the types of all, so the checker that
-//!   met it checks no other file. After the signs above too.
+//! - The first file that asks for a value decides what all files get: it is
+//!   part of a cycle (`Checker::cycle_decides`), or the order of the types of
+//!   that file is in it (`Checker::leaves_order`). Then the checker checks no
+//!   other file. After the signs above too.
 //! - A checker reported an error in a file that it has not checked, so it does
 //!   not report it again (`OtherError`).
 //!
@@ -358,23 +359,25 @@ impl Pass {
             // can check another one.
             let mut checked = Vec::new();
             let mut ends = false;
-            while let Some((i, mut renew)) = self.next(me) {
-                renew |= ends || crate::fast_mode::splits_alone();
+            while let Some((i, renews)) = self.next(me) {
+                let renews = renews || ends || crate::fast_mode::splits_alone();
+                let mut again = false;
                 loop {
-                    if renew && !checked.is_empty() {
+                    if again || renews && !checked.is_empty() {
                         renew_checker(me, &checked);
                         self.lock().other_errors[me].clear();
                         checked.clear();
                     }
                     let is_new = checked.is_empty();
                     let next = with_checker_at(me, |checker| {
+                        checker.checks_again = again;
                         self.check_file(me, checker, i, check, is_new)
                     });
                     if next != Next::Again {
                         ends = next == Next::End;
                         break;
                     }
-                    renew = true;
+                    again = true;
                 }
                 checked.push(self.files[i]);
                 mine.push(self.files[i]);
@@ -411,10 +414,12 @@ impl Pass {
         checker.first_file_decides.set(false);
         checker.cycle_decides = false;
         let diagnostics = check(checker, file);
-        let depends_on_others = checker.limit_decides || checker.first_file_decides.get();
-        if depends_on_others && !is_new {
+        let limit = checker.limit_decides;
+        let first = checker.first_file_decides.get();
+        if limit && !is_new || first && !checker.checks_again {
             return Next::Again;
         }
+        let ends = limit || first || checker.cycle_decides || checker.leaves_order.get();
         let mut errors = Vec::new();
         for error in &checker.diagnostics.all()[seen..] {
             // A global diagnostic has no file.
@@ -468,17 +473,13 @@ impl Pass {
         }
         state.results[i] = Some(checked);
         state.open -= 1;
-        state.limits += usize::from(checker.limit_decides);
+        state.limits += usize::from(limit);
         if state.limits > self.most_limits {
             self.stop(&mut state);
         } else if state.open == 0 {
             self.done.notify_all();
         }
-        if depends_on_others || checker.cycle_decides {
-            Next::End
-        } else {
-            Next::Go
-        }
+        if ends { Next::End } else { Next::Go }
     }
 
     fn stop(&self, state: &mut State) {
