@@ -211,7 +211,7 @@ macro_rules! fact_maps {
                 }
                 #[inline(always)]
                 fn store(self, c: &mut Checker, value: $value) {
-                    let _ = c.frames.maps.$map.insert(&c.heap, self.0, value);
+                    c.frames.maps.$map.put(&c.heap, self.0, value);
                 }
                 fn fact(self, c: &Checker) -> Option<Fact> {
                     c.frames.maps.$map.fact(&c.heap, self.0)

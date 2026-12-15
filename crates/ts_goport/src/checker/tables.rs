@@ -305,6 +305,16 @@ impl<M: Map> Table<M> {
         value
     }
 
+    /// Gives `key` the value also when it has another one. No other thread
+    /// must see the table now.
+    #[inline]
+    pub fn put(&mut self, heap: &Bump, key: M::Key, value: M::Value) {
+        match &self.shared {
+            Some(shared) => shared.fact(heap, key).init(value.to_bits()),
+            None => self.own.put(key, value),
+        }
+    }
+
     /// The place of the value of `key`, for `fact::commit`. `None`: only this
     /// checker has the table.
     #[must_use]
