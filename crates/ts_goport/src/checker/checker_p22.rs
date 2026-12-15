@@ -148,25 +148,27 @@ impl Checker {
     }
 
     // Go: checker/checker.go:20048 resolveDeclaredMembers
-    pub fn resolve_declared_members(&mut self, t: TypeId) -> TypeId {
-        let d = t.as_interface_type();
-        if self.get(DeclaredMembers(t)).is_nil() {
-            let frame = self.begin();
-            let symbol = t.symbol();
-            let members = self.get_members_of_symbol(symbol);
-            self.set_unfinished(DeclaredMembers(t), t);
-            d.set_declared_members(members);
-            let call_signatures =
-                self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_CALL));
-            d.set_declared_call_signatures(self.list(&call_signatures));
-            let construct_signatures =
-                self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_NEW));
-            d.set_declared_construct_signatures(self.list(&construct_signatures));
-            let index_infos = self.get_index_infos_of_symbol(symbol);
-            d.set_declared_index_infos(self.list(&index_infos));
-            let _ = self.finish(frame, DeclaredMembers(t), t);
+    pub fn resolve_declared_members(&mut self, t: TypeId) -> DeclaredMembers {
+        let slot = t.as_interface_type().resolved_declared_members();
+        let known = self.get(slot);
+        if known.is_some() {
+            return known;
         }
-        d
+        let frame = self.begin();
+        let symbol = t.symbol();
+        let members = self.get_members_of_symbol(symbol);
+        let declared = DeclaredMembers::alloc(&self.heap);
+        // A reentrant call sees what is there.
+        self.set_unfinished(slot, declared);
+        declared.set_members(members);
+        let call_signatures = self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_CALL));
+        declared.set_call_signatures(self.list(&call_signatures));
+        let construct_signatures =
+            self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_NEW));
+        declared.set_construct_signatures(self.list(&construct_signatures));
+        let index_infos = self.get_index_infos_of_symbol(symbol);
+        declared.set_index_infos(self.list(&index_infos));
+        self.finish(frame, slot, declared)
     }
 
     // Go: checker/checker.go:20061 getIndexInfosOfSymbol

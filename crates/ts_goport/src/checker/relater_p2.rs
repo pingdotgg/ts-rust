@@ -599,20 +599,15 @@ impl Checker {
     // constituent types keyed by the literal types of the property by that name in each constituent type. Return
     // an empty string if no such discriminant property exists.
     // Go: checker/relater.go:1111 getKeyPropertyName
-    // PORT: Go `UnionType.constituentMap` is in `Checker::constituent_maps`.
     pub fn get_key_property_name(&mut self, t: TypeId) -> Name {
-        let u = t.as_union_type();
-        if self.get(KeyProperty(t)).is_nil() {
-            let frame = self.begin();
-            let (key_property_name, constituent_map) = self.compute_key_property_name_and_map(t);
-            u.set_key_property_name(key_property_name);
-            match constituent_map {
-                Some(map) => self.constituent_maps.insert(t, map),
-                None => self.constituent_maps.remove(&t),
-            };
-            let _ = self.finish(frame, KeyProperty(t), t);
+        let slot = t.as_union_type().key_property();
+        let known = self.get(slot);
+        if known.is_some() {
+            return known.name();
         }
-        u.key_property_name()
+        let frame = self.begin();
+        let property = self.compute_key_property_name_and_map(t);
+        self.finish(frame, slot, property).name()
     }
 
     // Given a union type for which getKeyPropertyName returned a non-empty string, return the constituent
@@ -620,21 +615,23 @@ impl Checker {
     // Go: checker/relater.go:1124 getConstituentTypeForKeyType
     pub fn get_constituent_type_for_key_type(&mut self, t: TypeId, key_type: TypeId) -> TypeId {
         let key = self.get_regular_type_of_literal_type(key_type);
-        let result = self
-            .constituent_maps
-            .get(&t)
-            .map_or(TypeId::NIL, |m| m.at(key));
-        if result != self.unknown_type {
-            return result;
+        let constituents = self.get(t.key_property()).constituents();
+        let at = constituents.partition_point(|&pair| pair >> 32 < u64::from(key.bits()));
+        match constituents.get(at) {
+            Some(&pair) if pair >> 32 == u64::from(key.bits()) => {
+                let result = TypeId::of(pair as u32);
+                if result == self.unknown_type {
+                    TypeId::NIL
+                } else {
+                    result
+                }
+            }
+            _ => TypeId::NIL,
         }
-        TypeId::NIL
     }
 
     // Go: checker/relater.go:1132 computeKeyPropertyNameAndMap
-    pub fn compute_key_property_name_and_map(
-        &mut self,
-        t: TypeId,
-    ) -> (Name, Option<HMap<TypeId, TypeId>>) {
+    pub fn compute_key_property_name_and_map(&mut self, t: TypeId) -> KeyProperty {
         let types = t.types();
         if types.len() < 10
             || t.object_flags().intersects(ObjectFlags::PRIMITIVE_UNION)
@@ -644,17 +641,23 @@ impl Checker {
                 .count()
                 < 10
         {
-            return (Name::EMPTY, None);
+            return KeyProperty::NONE;
         }
-        let key_property_name = self.get_key_property_candidate_name(&types);
-        if key_property_name.is_empty() {
-            return (Name::EMPTY, None);
+        let name = self.get_key_property_candidate_name(&types);
+        if name.is_empty() {
+            return KeyProperty::NONE;
         }
-        let map_by_key_property = self.map_types_by_key_property(&types, key_property_name);
-        if map_by_key_property.is_none() {
-            return (Name::EMPTY, None);
-        }
-        (key_property_name, map_by_key_property)
+        let Some(map) = self.map_types_by_key_property(&types, name) else {
+            return KeyProperty::NONE;
+        };
+        let mut constituents: Vec<u64> = (map.iter())
+            .map(|(key, t)| u64::from(key.bits()) << 32 | u64::from(t.bits()))
+            .collect();
+        constituents.sort_unstable();
+        let property = KeyProperty::alloc(&self.heap);
+        property.set_name(name);
+        property.set_constituents(self.list(&constituents));
+        property
     }
 
     // PORT: Go package function; reads type data, so it is a `Checker` method.

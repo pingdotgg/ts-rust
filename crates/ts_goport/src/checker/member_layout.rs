@@ -895,7 +895,7 @@ type T1 = Derived<string>;
         with_diagnostics_of_a(&[("a.ts", text.into())], OPTIONS, |c, _, types| {
             let t = c.resolve_structured_type_members(types[0]);
             assert!(!t.has_lazy_members());
-            assert!(c.get_members(t) == t.declared_members());
+            assert!(c.get_members(t) == c.resolve_declared_members(t).members());
         });
     }
 

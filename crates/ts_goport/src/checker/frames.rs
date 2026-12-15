@@ -161,8 +161,7 @@ slot_kinds! {
     IterationTypesOf FlowLoopType ContextFreeType DiscriminatedContextualType
     InstantiationExpressionType ModuleImportAttributes EnumRelation Related UnionProperty
     // Flags of a type.
-    Members DeclaredMembers BaseTypes KeyProperty ReducedIntersection GenericKind
-    UnknownLikeUnion NotGeneric
+    Members ReducedIntersection GenericKind UnknownLikeUnion NotGeneric
     // Of a symbol.
     Discriminant
     // Of a node.
@@ -372,13 +371,6 @@ flag_slots! {
         } else {
             t.object_flags().without(ObjectFlags::MEMBERS_RESOLVED)
         });
-    /// Go `InterfaceType.declaredMembersResolved`.
-    DeclaredMembers: |t| t.declared_members_resolved(),
-        |resolved| t.set_declared_members_resolved(resolved);
-    /// Go `InterfaceType.baseTypesResolved`.
-    BaseTypes: |t| t.base_types_resolved(), |resolved| t.set_base_types_resolved(resolved);
-    /// `UnionType.keyPropertyName` and `constituentMap` are known.
-    KeyProperty: |t| t.key_property_known(), |known| t.set_key_property_known(known);
     /// PERF: no Go field. `is_generic_mapped_type` is false (fast mode).
     NotGeneric: |t| t.known_not_generic(), |known| t.set_known_not_generic(known);
 }

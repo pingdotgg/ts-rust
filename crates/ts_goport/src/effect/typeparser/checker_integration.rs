@@ -272,11 +272,8 @@ pub fn get_resolved_base_types_of_type_if_materialized(
     {
         return (Vec::new(), false);
     }
-    let data = t.as_interface_type();
-    if c.get(BaseTypes(t)).is_nil() {
-        return (Vec::new(), false);
-    }
-    (data.resolved_base_types().to_vec(), true)
+    let resolved = c.get(t.as_interface_type().resolved_base_types());
+    (resolved.to_vec(), resolved.is_some())
 }
 
 // Go: shim/checker/integration.go GetResolvedMembersOfTypeIfMaterialized

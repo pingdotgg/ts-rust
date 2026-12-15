@@ -813,8 +813,8 @@ pub struct Checker {
     /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
     /// every call (`class_local_type_parameters`).
     pub class_local_type_parameters: Table<HMap<TypeId, List<TypeId>>>,
-    /// Go `UnionType.constituentMap`, by union type (`get_key_property_name`).
-    pub constituent_maps: FxHashMap<TypeId, HMap<TypeId, TypeId>>,
+    /// The base types that the running calls of `get_base_types` have found.
+    pub found_base_types: Vec<(TypeId, List<TypeId>)>,
     /// Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`, by
     /// type. Only the node builder fills it.
     pub object_type_without_abstract_construct_signatures: Table<FxHashMap<TypeId, TypeId>>,
@@ -1078,7 +1078,7 @@ impl Checker {
             symbol_count: 0,
             signature_count: 0,
             class_local_type_parameters: Table::new(store),
-            constituent_maps: FxHashMap::default(),
+            found_base_types: Vec::new(),
             object_type_without_abstract_construct_signatures: Table::new(store),
             total_instantiation_count: 0,
             order_signs: Default::default(),

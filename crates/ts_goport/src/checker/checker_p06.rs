@@ -447,8 +447,7 @@ impl Checker {
             return true;
         }
         let mut seen: FxHashMap<Name, InheritanceInfo> = FxHashMap::default();
-        self.resolve_declared_members(t);
-        for (id, p) in t.declared_members() {
+        for (id, p) in self.resolve_declared_members(t).members() {
             if self.is_named_member(p, &id) {
                 seen.insert(
                     p.name(),

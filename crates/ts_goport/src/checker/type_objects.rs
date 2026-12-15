@@ -127,19 +127,14 @@ kind_fields! {
     outer_type_parameter_count, set_outer_type_parameter_count: i32 = 68;
     /// The "this" type (nil if none).
     this_type, set_this_type: TypeId = 72;
-    resolved_base_types, set_resolved_base_types: List<TypeId> = 80;
-    declared_members, set_declared_members: SymbolTable = 84;
-    declared_call_signatures, set_declared_call_signatures: List<SignatureId> = 88;
-    declared_construct_signatures, set_declared_construct_signatures: List<SignatureId> = 92;
-    declared_index_infos, set_declared_index_infos: List<IndexInfoId> = 96;
 
     // Go: checker/types.go:1291 TupleType
-    element_infos, set_element_infos: List<TupleElementInfo> = 100;
+    element_infos, set_element_infos: List<TupleElementInfo> = 88;
     /// Number of required or variadic elements.
-    min_length, set_min_length: i32 = 104;
+    min_length, set_min_length: i32 = 92;
     /// Number of initial required or optional elements.
-    fixed_length, set_fixed_length: i32 = 108;
-    combined_flags, set_combined_flags: ElementFlags = 112;
+    fixed_length, set_fixed_length: i32 = 96;
+    combined_flags, set_combined_flags: ElementFlags = 100;
 
     // Go: checker/types.go:1320 MappedType
     /// `*ast.MappedTypeNode`. The offset of `node`.
@@ -168,10 +163,6 @@ kind_fields! {
     // Go: checker/types.go:1378 UnionType
     /// Denormalized union, intersection, or index type in which union originates.
     origin, set_origin: TypeId = 24;
-    /// Property with unique unit type that exists in every object/intersection
-    /// in union type. Empty when it is not known or there is none
-    /// (`has_key_property`).
-    key_property_name, set_key_property_name: Name = 80;
     /// PERF: no Go field. What the members add to `includes` in Go
     /// `addTypesToUnion` (`includes_of_union_members`), or none before it is
     /// known.
@@ -209,6 +200,32 @@ kind_fields! {
     combined_mapper, set_combined_mapper: MapperId = 36;
     check_type, set_check_type: TypeId = 40;
     extends_type, set_extends_type: TypeId = 44;
+}
+
+heap_struct! {
+    /// What an interface, class or tuple declares itself.
+    // Go: checker/types.go:1225 InterfaceType
+    pub struct DeclaredMembers: (16) {
+        members, set_members: SymbolTable = 0;
+        call_signatures, set_call_signatures: List<SignatureId> = 4;
+        construct_signatures, set_construct_signatures: List<SignatureId> = 8;
+        index_infos, set_index_infos: List<IndexInfoId> = 12;
+    }
+
+    /// The property with a unique unit type that exists in every object and
+    /// intersection of a union.
+    // Go: checker/types.go:1378 UnionType
+    pub struct KeyProperty: (8) {
+        name, set_name: Name = 0;
+        /// Go `constituentMap`: a type of the property and the constituent
+        /// with it, in one number. In the order of these numbers.
+        constituents, set_constituents: List<u64> = 4;
+    }
+}
+
+impl KeyProperty {
+    /// The union has none. Its name is empty.
+    pub const NONE: Self = Self::of(goport_cell::heap::EMPTY);
 }
 
 /// The lazy fields of some kinds: facts (`frames.rs`).
@@ -254,6 +271,12 @@ kind_facts! {
     resolved_type_arguments: List<TypeId> = 36;
     /// KINDS: EvolvingArray.
     final_array_type: TypeId = 68;
+    /// Go `keyPropertyName` and `constituentMap`. KINDS: Union.
+    key_property: KeyProperty = 80;
+    /// `List::EMPTY` when there are none. KINDS: Interface, Tuple.
+    resolved_base_types: List<TypeId> = 80;
+    /// Go `declaredMembers`, ... KINDS: Interface, Tuple.
+    resolved_declared_members: DeclaredMembers = 84;
     resolved_base_constructor_type: TypeId = 76;
     resolved_reduced_type: TypeId = 76;
     resolved_properties: List<SymbolId> = 72;
@@ -270,9 +293,6 @@ heap_bits! {
     contains_error, set_contains_error = 2;
     // Tuple
     readonly, set_readonly = 3;
-    // Interface, Tuple
-    base_types_resolved, set_base_types_resolved = 4;
-    declared_members_resolved, set_declared_members_resolved = 5;
     /// PERF: no Go field. `is_weak` holds the answer of `is_weak_type` for a
     /// resolved object type. `set_signatures` and each other write of the
     /// members clears it.
@@ -287,8 +307,6 @@ heap_bits! {
     /// `scanner_util::GO_STRING_MARKER`: its port form is its Go bytes.
     go_plain_known, set_go_plain_known = 10;
     go_plain, set_go_plain = 11;
-    /// Union: Go `keyPropertyName` is computed.
-    key_property_known, set_key_property_known = 12;
     /// PORT: the type has `LazyMembers` (`member_layout.rs`).
     has_lazy_members, set_has_lazy_members = 13;
     /// PERF: no Go field. An inference walk to this type was long
@@ -329,7 +347,7 @@ pub enum TypeKind {
     Tuple,
 }
 
-const MAX_TYPE_BYTES: usize = 120;
+const MAX_TYPE_BYTES: usize = 104;
 
 impl TypeKind {
     const ALL: [(Self, usize, &'static str); 21] = [
@@ -357,7 +375,7 @@ impl TypeKind {
         (Self::ReverseMapped, 80, "ReverseMappedType"),
         (Self::EvolvingArray, 72, "EvolvingArrayType"),
         (Self::TypeReference, 64, "TypeReference"),
-        (Self::Interface, 104, "InterfaceType"),
+        (Self::Interface, 88, "InterfaceType"),
         (Self::Tuple, MAX_TYPE_BYTES, "TupleType"),
     ];
 

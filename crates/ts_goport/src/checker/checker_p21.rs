@@ -315,7 +315,8 @@ impl Checker {
                 self.get(slot.resolved_type_arguments()).is_some()
             }
             TypeSystemPropertyName::RESOLVED_BASE_TYPES => {
-                self.get(BaseTypes(as_type(r.target))).is_some()
+                let slot = as_type(r.target).as_interface_type();
+                self.get(slot.resolved_base_types()).is_some()
             }
             TypeSystemPropertyName::RESOLVED_BASE_CONSTRUCTOR_TYPE => {
                 let slot = as_type(r.target).as_interface_type();
@@ -1155,10 +1156,10 @@ impl Checker {
         type_arguments: List<TypeId>,
     ) {
         let resolved = self.resolve_declared_members(source);
-        let declared_members = resolved.declared_members();
-        let mut call_signatures = resolved.declared_call_signatures();
-        let mut construct_signatures = resolved.declared_construct_signatures();
-        let mut index_infos = resolved.declared_index_infos();
+        let declared_members = resolved.members();
+        let mut call_signatures = resolved.call_signatures();
+        let mut construct_signatures = resolved.construct_signatures();
+        let mut index_infos = resolved.index_infos();
         let mut mapper = MapperId::NIL;
         let mut named_members = NamedMembers::default();
         let mut lazy = LazyMembers::NIL;
@@ -1287,53 +1288,67 @@ impl Checker {
         {
             return List::NIL;
         }
-        let data = t.as_interface_type();
-        if self.get(BaseTypes(t)).is_nil() {
-            let frame = self.begin();
-            if !self.push_type_resolution(
-                TypeSystemEntity::Type(t),
-                TypeSystemPropertyName::RESOLVED_BASE_TYPES,
-            ) {
-                self.end(frame);
-                return data.resolved_base_types();
-            }
-            // The base types can be seen one by one.
-            self.infer_memo.partial += 1;
-            let t_symbol = t.symbol();
-            if t.object_flags().intersects(ObjectFlags::TUPLE) {
-                let base = self.get_tuple_base_type(t);
-                data.set_resolved_base_types(self.list(&[base]));
-            } else if t_symbol
-                .flags()
-                .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
-            {
-                if t_symbol.flags().intersects(SymbolFlags::CLASS) {
-                    self.resolve_base_types_of_class(t);
-                }
-                if t_symbol.flags().intersects(SymbolFlags::INTERFACE) {
-                    self.resolve_base_types_of_interface(t);
-                }
-            } else {
-                panic!("Unhandled case in getBaseTypes");
-            }
-            if !self.pop_type_resolution() {
-                for declaration in t_symbol.declarations() {
-                    if is_class_declaration(declaration) || is_interface_declaration(declaration) {
-                        self.report_circular_base_type(declaration, t);
-                    }
-                }
-            }
-            // In general, base type resolution always precedes member resolution. However, it is possible
-            // for resolution of type parameter defaults to cause circularity errors, possibly leaving
-            // members partially resolved. Here we ensure any such partial resolution is reset.
-            // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
-            self.clear(Members(t));
-            t.clear_weak_bits();
-            self.drop_augment_filter_of(t);
-            self.infer_memo.partial -= 1;
-            let _ = self.finish(frame, BaseTypes(t), t);
+        let slot = t.as_interface_type().resolved_base_types();
+        let known = self.get(slot);
+        if known.is_some() {
+            return known;
         }
-        data.resolved_base_types()
+        let frame = self.begin();
+        if !self.push_type_resolution(
+            TypeSystemEntity::Type(t),
+            TypeSystemPropertyName::RESOLVED_BASE_TYPES,
+        ) {
+            self.end(frame);
+            let found = self.found_base_types.iter().rev();
+            return found
+                .copied()
+                .find_map(|(of, found)| (of == t).then_some(found))
+                .unwrap_or_default();
+        }
+        // The base types can be seen one by one.
+        self.infer_memo.partial += 1;
+        self.found_base_types.push((t, List::EMPTY));
+        let t_symbol = t.symbol();
+        if t.object_flags().intersects(ObjectFlags::TUPLE) {
+            let base = self.get_tuple_base_type(t);
+            self.add_base_type(base);
+        } else if t_symbol
+            .flags()
+            .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
+        {
+            if t_symbol.flags().intersects(SymbolFlags::CLASS) {
+                self.resolve_base_types_of_class(t);
+            }
+            if t_symbol.flags().intersects(SymbolFlags::INTERFACE) {
+                self.resolve_base_types_of_interface(t);
+            }
+        } else {
+            panic!("Unhandled case in getBaseTypes");
+        }
+        if !self.pop_type_resolution() {
+            for declaration in t_symbol.declarations() {
+                if is_class_declaration(declaration) || is_interface_declaration(declaration) {
+                    self.report_circular_base_type(declaration, t);
+                }
+            }
+        }
+        // In general, base type resolution always precedes member resolution. However, it is possible
+        // for resolution of type parameter defaults to cause circularity errors, possibly leaving
+        // members partially resolved. Here we ensure any such partial resolution is reset.
+        // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
+        self.clear(Members(t));
+        t.clear_weak_bits();
+        self.drop_augment_filter_of(t);
+        self.infer_memo.partial -= 1;
+        let (_, found) = (self.found_base_types.pop()).expect("it is added above");
+        self.finish(frame, slot, found)
+    }
+
+    /// Go `data.resolvedBaseTypes = append(data.resolvedBaseTypes, base)` in
+    /// the running `get_base_types`. A reentrant call sees each partial list.
+    fn add_base_type(&mut self, base: TypeId) {
+        let (_, found) = (self.found_base_types.last_mut()).expect("getBaseTypes runs");
+        *found = found.with(&self.heap, base);
     }
 
     // Go: checker/checker.go:19642 getTupleBaseType
@@ -1431,8 +1446,7 @@ impl Checker {
             );
             return;
         }
-        t.as_interface_type()
-            .set_resolved_base_types(self.list(&[reduced_base_type]));
+        self.add_base_type(reduced_base_type);
     }
 
     // Go: checker/checker.go:19703 getBaseTypeNodeOfClass
@@ -1877,7 +1891,6 @@ impl Checker {
 
     // Go: checker/checker.go:19934 resolveBaseTypesOfInterface
     pub fn resolve_base_types_of_interface(&mut self, t: TypeId) {
-        let data = t.as_interface_type();
         for declaration in t.symbol().declarations() {
             if is_interface_declaration(declaration) {
                 for node in get_extends_heritage_clause_elements(declaration) {
@@ -1886,11 +1899,7 @@ impl Checker {
                     if !self.is_error_type(base_type) {
                         if self.is_valid_base_type(base_type) {
                             if t != base_type && !self.has_base_type(base_type, t) {
-                                // Go `append`. A reentrant read sees each
-                                // partial list.
-                                data.set_resolved_base_types(
-                                    data.resolved_base_types().with(&self.heap, base_type),
-                                );
+                                self.add_base_type(base_type);
                             } else {
                                 self.report_circular_base_type(declaration, t);
                             }
@@ -2400,13 +2409,11 @@ declare class K {{ static s: number }}
                 .map(|i| Name::from(format!("addedLater{i}")))
                 .find(|name| c.augment_lookups_miss(any_function, name))
                 .unwrap();
-            let table = function
-                .as_interface_type()
-                .declared_members()
-                .copy(&c.heap);
+            let declared = c.resolve_declared_members(function);
+            let table = declared.members().copy(&c.heap);
             let symbol = c.new_symbol(SymbolFlags::PROPERTY, &added);
             table.set(&c.heap, &added, symbol);
-            function.as_interface_type().set_declared_members(table);
+            declared.set_members(table);
             let flags = function
                 .object_flags()
                 .without(ObjectFlags::MEMBERS_RESOLVED);
@@ -2419,10 +2426,7 @@ declare class K {{ static s: number }}
 
             build_filter(c, &types);
             let callable = c.global_callable_function_type;
-            callable.as_interface_type().set_base_types_resolved(false);
-            callable
-                .as_interface_type()
-                .set_resolved_base_types(List::NIL);
+            callable.resolved_base_types().init(List::NIL);
             c.get_base_types(callable);
             let reset_dropped = c.augment_filters.of[AUGMENT_CALLABLE].is_nil()
                 && c.augment_filters.all.is_none()
