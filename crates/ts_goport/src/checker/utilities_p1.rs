@@ -760,18 +760,17 @@ impl Checker {
                     return c;
                 }
             } else {
+                // One of them is an instantiation expression type. Its order to
+                // the other one is by symbol: declaration, name, id. Its order to
+                // its own kind is by declaration, then by expression. All of its
+                // kind have one symbol name, so the two orders only disagree
+                // when the other type has that name too (see `union_runs`).
                 if (t1.object_flags().0 ^ t2.object_flags().0)
                     & ObjectFlags::INSTANTIATION_EXPRESSION_TYPE.0
                     != 0
+                    && t1.symbol().name() == t2.symbol().name()
                 {
-                    // One order by declaration, but another order after it.
-                    let first = |t: TypeId| t.symbol().declarations().first().copied();
-                    let by_declaration = first(t1)
-                        .zip(first(t2))
-                        .is_some_and(|(n1, n2)| self.compare_nodes(n1, n2) != 0);
-                    if !by_declaration {
-                        self.type_order.not_transitive.set(true);
-                    }
+                    self.type_order.not_transitive.set(true);
                 }
                 let c = self.compare_symbols_worker(t1.symbol(), t2.symbol());
                 if c != 0 {
@@ -1054,7 +1053,7 @@ impl Checker {
     /// `t` is or would be, and whether it is there. This is Go's search, not
     /// Rust's `binary_search_by`, which looks at other elements: it made 4%
     /// more comparisons on realworld repos, and a comparison can
-    /// assign lazy symbol ids. No keys: one search reads too few elements.
+    /// assign lazy symbol ids.
     // Go: slices/sort.go:152 BinarySearchFunc
     pub(crate) fn search_union_types(&self, types: &[TypeId], t: TypeId) -> (usize, bool) {
         crate::gostd::slices::binary_search_func(types, t, |&probe, &t| {
@@ -1831,7 +1830,8 @@ type U = I & M & O;
     /// Each arm of `compare_types`, and the ties: two interfaces with one
     /// name, references to one generic type, intersections with the same
     /// first member, string literals with a long shared prefix, objects
-    /// with no symbol (tuples), instantiations of one anonymous type.
+    /// with no symbol (tuples), instantiations of one anonymous type,
+    /// instantiation expression types beside other object types.
     const SOURCE: &str = r#"
 interface A { a: 1 }
 interface B { b: 1 }
@@ -1916,10 +1916,14 @@ type T69 = Promise<A> | Promise<B> | Array<A> | Array<B> | [A] | [B, A];
 type T70 = (A & B) | (A & { z: 1 }) | (Abcdefghijklmn1 & B) | (B & Abcdefghijklmn2);
 type T71 = "abcdefghijklmnop1" | "abcdefghijklmnop2" | `x${string}` | `x${number}`;
 type T72 = { x: 1 } | { y: 2 } | ReturnType<typeof f<string>> | ReturnType<typeof f<number>>;
+type T73 = typeof f;
+type T74 = typeof f<string>;
+type T75 = typeof f<number>;
+type T76 = typeof f<boolean> | [string] | {} | { x: 1 };
 "#;
 
-    /// `compare_types` is a strict total order on the types of `SOURCE`, and
-    /// `order_of_types` has its signs. A run merge needs both.
+    /// `compare_types` is a strict total order on the types of `SOURCE`. A run
+    /// merge needs that.
     #[test]
     fn union_sort_key_agrees_with_compare_types() {
         with_alias_types(SOURCE, |c, types| {
@@ -1944,12 +1948,17 @@ type T72 = { x: 1 } | { y: 2 } | ReturnType<typeof f<string>> | ReturnType<typeo
     /// `CompareTypes`, once each.
     fn go_union_members(c: &Checker, sources: &[TypeId]) -> Vec<TypeId> {
         let mut types = Vec::new();
+        let mut last = TypeId::NIL;
         for &t in sources {
+            if t == last {
+                continue;
+            }
             if t.flags().intersects(TypeFlags::UNION) {
                 types.extend(t.types());
             } else if !t.flags().intersects(TypeFlags::NEVER) {
                 types.push(t);
             }
+            last = t;
         }
         sort_stable_func(&mut types, |&a, &b| c.compare_types(a, b));
         types.dedup();
@@ -2017,6 +2026,50 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
         types.sort_unstable_by_key(|t| t.id());
         types.dedup();
         types
+    }
+
+    /// Go's order is not transitive between instantiation expression types
+    /// and a spread of one of them: Go compares the first by expression, and
+    /// the spread by symbol, and it has the symbol of its source. No merge
+    /// runs then, and the members of a union are the list of Go's sort.
+    #[test]
+    fn spread_of_an_instantiation_expression_is_sorted_as_go() {
+        const SPREAD: &str = r#"
+declare function f<T>(x: T): T;
+declare namespace f { export const p: 1; }
+declare const c: boolean;
+const s = f<string>;
+const n = f<number>;
+function spread<T>(t: T) { return { ...t, ...(c ? s : {}) }; }
+type S = typeof s;
+type N = typeof n;
+type Copy = ReturnType<typeof spread>;
+"#;
+        with_alias_types(SPREAD, |c, types| {
+            let (s, n) = (types[0], types[1]);
+            let copy = *types
+                .iter()
+                .find(|&&t| t != s && t.symbol() == s.symbol())
+                .expect("a spread with the symbol of `s`");
+            assert!(!c.type_order.not_transitive.get());
+            // The later expression gets the lower symbol id.
+            assert!(get_symbol_id(n.symbol()) < get_symbol_id(s.symbol()));
+            for (a, b) in [(copy, s), (s, n), (n, copy)] {
+                assert!(c.compare_types(a, b) < 0, "{a:?} {b:?}");
+            }
+            for list in [
+                [copy, s, n],
+                [copy, n, s],
+                [s, copy, n],
+                [s, n, copy],
+                [n, copy, s],
+                [n, s, copy],
+            ] {
+                let go = go_union_members(c, &list);
+                let (set, _, ordered) = c.add_types_to_union(&list);
+                assert_eq!((&set[..], ordered), (&go[..], false), "{list:?}");
+            }
+        });
     }
 
     /// Long lists with many repeated types and unions have Go's members.
