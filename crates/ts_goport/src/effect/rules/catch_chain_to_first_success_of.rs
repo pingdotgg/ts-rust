@@ -1,233 +1,71 @@
-//! Port of Effect-TS/tsgo `internal/rules/catch_chain_to_first_success_of.go`.
+// Go: internal/rules/catch_chain_to_first_success_of.go
 
-use crate::effect::diag;
-use crate::effect::etscore::*;
-use crate::effect::rule::*;
-use crate::effect::typeparser::*;
-use crate::prelude::*;
+use super::prelude::*;
 
-/// CatchChainToFirstSuccessOf suggests firstSuccessOf for equivalent catch fallback chains.
-// Go: rules/catch_chain_to_first_success_of.go CatchChainToFirstSuccessOf
 pub static CATCH_CHAIN_TO_FIRST_SUCCESS_OF: Rule = Rule {
     name: "catchChainToFirstSuccessOf",
     default_severity: Severity::Suggestion,
     codes: &[377107],
-    run: run_catch_chain_to_first_success_of,
+    only: None,
+    check: Check::File(|ctx| {
+        for flow in ctx.tp.piping_flows(ctx.source_file, true) {
+            // The names of the steps, and the errors of their fallbacks.
+            let mut chain: Vec<(Node, TypeId)> = Vec::new();
+            let (mut input, mut output) = (TypeId::NIL, TypeId::NIL);
+            for step in flow.transformations() {
+                let error = fallback_error(ctx.tp, step);
+                if error.is_some() && chain.is_empty() {
+                    input = error_of(ctx.tp, step.input_type());
+                }
+                let mut next = TypeId::NIL;
+                if error.is_some() && input.is_some() {
+                    next = error_of(ctx.tp, step.out_type());
+                }
+                if next.is_some() {
+                    output = next;
+                    chain.push((step.callee(), error));
+                } else {
+                    report(ctx, &chain, input, output);
+                    chain.clear();
+                }
+            }
+            report(ctx, &chain, input, output);
+        }
+    }),
 };
 
-fn run_catch_chain_to_first_success_of(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_chain_to_first_success_of(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Chained_Effect_catch_fallbacks_that_ignore_the_error_can_be_written_with_Effect_firstSuccessOf_Wrap_each_lazy_fallback_with_Effect_suspend_to_preserve_when_it_is_constructed_effect_catchChainToFirstSuccessOf,
-            Vec::new(),
-            Vec::new(),
-        ));
-    }
-    diagnostics
-}
-
-// Go: rules/catch_chain_to_first_success_of.go CatchChainToFirstSuccessOfMatch
-#[derive(Clone, Copy)]
-pub struct CatchChainToFirstSuccessOfMatch {
-    pub source_file: Node,
-    pub location: TextRange,
-}
-
-// Go: rules/catch_chain_to_first_success_of.go catchChainToFirstSuccessOfCandidate
-// PORT: Go keeps a pointer into the flow's transformations; the port keeps a copy.
-#[derive(Clone)]
-pub struct CatchChainToFirstSuccessOfCandidate {
-    pub transformation: PipingFlowTransformation,
-    pub error_type: TypeId,
-}
-
-/// AnalyzeCatchChainToFirstSuccessOf finds consecutive zero-argument catch fallbacks.
-// Go: rules/catch_chain_to_first_success_of.go AnalyzeCatchChainToFirstSuccessOf
-pub fn analyze_catch_chain_to_first_success_of(
-    tp: &mut TypeParser<'_>,
-    sf: Node,
-) -> Vec<CatchChainToFirstSuccessOfMatch> {
-    if sf.is_nil() {
-        return Vec::new();
-    }
-
-    // PORT: Go's `flush` closure.
-    fn flush(
-        c: &mut Checker,
-        sf: Node,
-        matches: &mut Vec<CatchChainToFirstSuccessOfMatch>,
-        chain: &mut Vec<CatchChainToFirstSuccessOfCandidate>,
-        initial_error: &mut TypeId,
-        output_error: &mut TypeId,
-    ) {
-        if catch_chain_preserves_first_success_of_error(c, *initial_error, *output_error, chain) {
-            let outermost = &chain[chain.len() - 1].transformation;
-            matches.push(CatchChainToFirstSuccessOfMatch {
-                source_file: sf,
-                location: get_error_range_for_node(sf, outermost.callee),
-            });
-        }
-        chain.clear();
-        *initial_error = TypeId::NIL;
-        *output_error = TypeId::NIL;
-    }
-
-    let mut matches = Vec::new();
-    for flow in tp.piping_flows(sf, true).iter() {
-        let mut chain: Vec<CatchChainToFirstSuccessOfCandidate> = Vec::new();
-        let mut initial_error = TypeId::NIL;
-        let mut output_error = TypeId::NIL;
-
-        for i in 0..flow.transformations.len() {
-            let transformation = &flow.transformations[i];
-            let (candidate, ok) =
-                analyze_catch_chain_to_first_success_of_candidate(tp, transformation);
-            if !ok {
-                flush(
-                    tp.checker,
-                    sf,
-                    &mut matches,
-                    &mut chain,
-                    &mut initial_error,
-                    &mut output_error,
-                );
-                continue;
-            }
-
-            if chain.is_empty() {
-                let mut input_type = flow.subject.out_type;
-                if i > 0 {
-                    input_type = flow.transformations[i - 1].out_type;
-                }
-                let input_effect = tp.strict_effect_type(input_type);
-                let Some(input_effect) = input_effect.filter(|e| e.e.is_some()) else {
-                    flush(
-                        tp.checker,
-                        sf,
-                        &mut matches,
-                        &mut chain,
-                        &mut initial_error,
-                        &mut output_error,
-                    );
-                    continue;
-                };
-                initial_error = input_effect.e;
-            }
-
-            let output_effect = tp.strict_effect_type(transformation.out_type);
-            let Some(output_effect) = output_effect.filter(|e| e.e.is_some()) else {
-                flush(
-                    tp.checker,
-                    sf,
-                    &mut matches,
-                    &mut chain,
-                    &mut initial_error,
-                    &mut output_error,
-                );
-                continue;
-            };
-            chain.push(candidate.expect("ok candidate"));
-            output_error = output_effect.e;
-        }
-
-        flush(
-            tp.checker,
-            sf,
-            &mut matches,
-            &mut chain,
-            &mut initial_error,
-            &mut output_error,
-        );
-    }
-
-    matches
-}
-
-// Go: rules/catch_chain_to_first_success_of.go analyzeCatchChainToFirstSuccessOfCandidate
-// PORT: Go returns a zero candidate with `false`; the port returns `None` there.
-fn analyze_catch_chain_to_first_success_of_candidate(
-    tp: &mut TypeParser<'_>,
-    transformation: &PipingFlowTransformation,
-) -> (Option<CatchChainToFirstSuccessOfCandidate>, bool) {
-    if transformation.callee.is_nil()
-        || !tp.is_node_reference_to_effect_module_api(transformation.callee, member!("catch"))
-        || transformation.args.len() != 1
-    {
-        return (None, false);
-    }
-
-    let lazy = parse_lazy_expression(transformation.args[0], LazyExpressionFlags::THUNK);
-    if lazy.as_ref().is_none_or(|lazy| lazy.expression.is_nil()) {
-        return (None, false);
-    }
-
-    let handler_type = tp.get_type_at_location(transformation.args[0]);
-    if handler_type.is_nil() {
-        return (None, false);
-    }
-    let signatures = tp
-        .checker
-        .get_signatures_of_type_exported(handler_type, SignatureKind::CALL);
-    if signatures.len() != 1 {
-        return (None, false);
-    }
-
-    let return_type = tp
-        .checker
-        .get_return_type_of_signature_exported(signatures[0]);
-    let fallback_type = tp.strict_effect_type(return_type);
-    let Some(fallback_type) = fallback_type.filter(|e| e.e.is_some()) else {
-        return (None, false);
+/// Reports the chain when `Effect.firstSuccessOf` gives the same error.
+fn report(ctx: &mut RuleContext<'_, '_>, chain: &[(Node, TypeId)], input: TypeId, output: TypeId) {
+    let [others @ .., (last, last_error)] = chain else {
+        return;
     };
-
-    (
-        Some(CatchChainToFirstSuccessOfCandidate {
-            transformation: transformation.clone(),
-            error_type: fallback_type.e,
-        }),
-        true,
-    )
+    let checker = &mut *ctx.tp.checker;
+    let mut goes_into = |from: TypeId, to: TypeId| {
+        !from.flags().intersects(TypeFlags::ANY) && checker.is_type_assignable_to(from, to)
+    };
+    if !others.is_empty()
+        && goes_into(*last_error, output)
+        && goes_into(output, *last_error)
+        && goes_into(input, output)
+        && others.iter().all(|&(_, error)| goes_into(error, output))
+    {
+        ctx.report_node(*last, diag::Chained_Effect_catch_fallbacks_that_ignore_the_error_can_be_written_with_Effect_firstSuccessOf_Wrap_each_lazy_fallback_with_Effect_suspend_to_preserve_when_it_is_constructed_effect_catchChainToFirstSuccessOf, &[]);
+    }
 }
 
-// Go: rules/catch_chain_to_first_success_of.go catchChainPreservesFirstSuccessOfError
-fn catch_chain_preserves_first_success_of_error(
-    c: &mut Checker,
-    initial_error: TypeId,
-    output_error: TypeId,
-    chain: &[CatchChainToFirstSuccessOfCandidate],
-) -> bool {
-    if initial_error.is_nil()
-        || output_error.is_nil()
-        || chain.len() < 2
-        || initial_error.flags().intersects(TypeFlags::ANY)
-        || output_error.flags().intersects(TypeFlags::ANY)
+/// The error of the fallback in `Effect.catch(() => fallback)`.
+fn fallback_error(tp: &mut TypeParser<'_>, step: Step) -> TypeId {
+    if !tp.step_calls(step, 1, member!("catch"))
+        || lazy_expression(step.args().at(0), LazyExpressionFlags::THUNK).is_nil()
     {
-        return false;
+        return TypeId::NIL;
     }
+    let handler = tp.get_type_at_location(step.args().at(0));
+    let returned = tp.single_return_type(handler);
+    error_of(tp, returned)
+}
 
-    let final_error = chain[chain.len() - 1].error_type;
-    // catch retains only the final fallback error, while firstSuccessOf unions all
-    // candidate errors. The union is unchanged only when each earlier error fits.
-    if final_error.is_nil()
-        || final_error.flags().intersects(TypeFlags::ANY)
-        || !c.is_type_assignable_to_exported(final_error, output_error)
-        || !c.is_type_assignable_to_exported(output_error, final_error)
-        || !c.is_type_assignable_to_exported(initial_error, output_error)
-    {
-        return false;
-    }
-
-    for candidate in &chain[..chain.len() - 1] {
-        if candidate.error_type.is_nil()
-            || candidate.error_type.flags().intersects(TypeFlags::ANY)
-            || !c.is_type_assignable_to_exported(candidate.error_type, output_error)
-        {
-            return false;
-        }
-    }
-    true
+fn error_of(tp: &mut TypeParser<'_>, t: TypeId) -> TypeId {
+    tp.strict_effect_type(t)
+        .map_or(TypeId::NIL, |effect| effect.e)
 }

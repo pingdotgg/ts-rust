@@ -52,96 +52,46 @@ pub fn create_string(
     if package_name.is_empty() {
         return String::new();
     }
+    let Some(pattern) = key_patterns.iter().find(|p| p.target == target) else {
+        return String::new();
+    };
 
-    for key_pattern in key_patterns {
-        if key_pattern.target != target {
-            continue;
-        }
+    // The file name without its extension. A file "index" has the name of
+    // its directory.
+    let name = source_file_name.rsplit('/').next().unwrap_or_default();
+    let name = name.rsplit_once('.').map_or(name, |(name, _)| name);
+    let is_index = strings::to_lower(name) == "index";
+    let name = if is_index { "" } else { name };
 
-        // Construct onlyFileName: basename without extension, strip "index" suffix
-        let mut only_file_name: String = match source_file_name.rfind('/') {
-            None => source_file_name.to_string(),
-            Some(last_index) => source_file_name[last_index + 1..].to_string(),
-        };
-        if let Some(last_ext_index) = only_file_name.rfind('.') {
-            only_file_name.truncate(last_ext_index);
-        }
-        if strings::to_lower(&only_file_name).ends_with("/index") {
-            only_file_name.truncate(only_file_name.len() - 6);
-        }
-        // The TS reference strips "index" when the filename IS "index" (after removing extension)
-        if strings::to_lower(&only_file_name) == "index" {
-            only_file_name = String::new();
-        }
-        if let Some(rest) = only_file_name.strip_prefix('/') {
-            only_file_name = rest.to_string();
-        }
+    // The directory below the one of the package.
+    let directory = crate::frontend::tspath::get_directory_path(source_file_name);
+    let Some(directory) = directory.strip_prefix(package_directory) else {
+        return String::new();
+    };
+    let slash = if directory.ends_with('/') { "" } else { "/" };
+    let directory = [directory, slash].concat();
+    let directory = directory.strip_prefix('/').unwrap_or(&directory);
+    let mut folders = pattern.skip_leading_path.iter().flatten();
+    let below = folders.find_map(|folder| directory.strip_prefix(folder));
+    let directory = match pattern.pattern {
+        "package-identifier" => "",
+        // "default" and "default-hashed"
+        _ => below.unwrap_or(directory),
+    };
 
-        // Construct subDirectory: directory relative to package directory
-        let mut sub_directory = crate::frontend::tspath::get_directory_path(source_file_name);
-        if !sub_directory.starts_with(package_directory) {
-            continue;
+    let same = crate::fswatch::pathcompare::equal_fold(name, class_name);
+    let class_name = if same { "" } else { class_name };
+    let mut key = String::new();
+    for part in [package_name, directory, name, class_name] {
+        let part = part.strip_prefix('/').unwrap_or(part);
+        let part = part.strip_suffix('/').unwrap_or(part);
+        if !part.trim().is_empty() {
+            key += if key.is_empty() { "" } else { "/" };
+            key += part;
         }
-        sub_directory = sub_directory[package_directory.len()..].to_string();
-        if !sub_directory.ends_with('/') {
-            sub_directory.push('/');
-        }
-        if let Some(rest) = sub_directory.strip_prefix('/') {
-            sub_directory = rest.to_string();
-        }
-        for prefix in key_pattern.skip_leading_path.iter().flatten() {
-            if sub_directory.starts_with(prefix.as_str()) {
-                sub_directory = sub_directory[prefix.len()..].to_string();
-                break;
-            }
-        }
-
-        // Construct parts based on pattern
-        let mut parts: Vec<String>;
-        let class_name_matches =
-            crate::fswatch::pathcompare::equal_fold(&only_file_name, class_name);
-
-        match key_pattern.pattern.as_str() {
-            "package-identifier" => {
-                parts = vec![package_name.to_string(), only_file_name.clone()];
-                if !class_name_matches {
-                    parts.push(class_name.to_string());
-                }
-            }
-            _ => {
-                // "default" and "default-hashed"
-                parts = vec![
-                    package_name.to_string(),
-                    sub_directory.clone(),
-                    only_file_name.clone(),
-                ];
-                if !class_name_matches {
-                    parts.push(class_name.to_string());
-                }
-            }
-        }
-
-        // Strip leading/trailing slashes from each part
-        for part in &mut parts {
-            let mut p: &str = part.as_str();
-            p = p.strip_prefix('/').unwrap_or(p);
-            p = p.strip_suffix('/').unwrap_or(p);
-            *part = p.to_string();
-        }
-
-        // Filter empty parts and join
-        let filtered: Vec<String> = parts
-            .into_iter()
-            .filter(|part| !part.trim().is_empty())
-            .collect();
-        let full_key = filtered.join("/");
-
-        // Hash if default-hashed pattern
-        if key_pattern.pattern == "default-hashed" {
-            return cyrb53(&full_key);
-        }
-        return full_key;
     }
-
-    String::new()
+    if pattern.pattern == "default-hashed" {
+        return cyrb53(&key);
+    }
+    key
 }

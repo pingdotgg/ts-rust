@@ -1,276 +1,175 @@
-//! Port of Effect-TS/tsgo `internal/typeparser/data_first_signature.go`.
+//! Port of Effect-TS/tsgo `internal/typeparser/data_first_signature.go` at
+//! `@effect/tsgo@0.51.1` (`47cb1ed7`): the calls `f(self, x)` and `f(x, self)`
+//! of a function that also has the form `f(x)(self)`.
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
 
-/// Go `ParsedDataFirstOrLastCall`.
-#[derive(Clone, Debug)]
-pub struct ParsedDataFirstOrLastCall {
-    pub node: Node,
-    pub callee: Node,
-    pub subject: Node,
-    pub args: Vec<Node>,
-    pub subject_index: i32,
-}
-
-/// Go `PipeableSignatureWitness`.
-#[derive(Clone, Debug)]
-pub struct PipeableSignatureWitness {
-    pub argument_types: Vec<TypeId>,
-    pub subject_type: TypeId,
-}
-
 impl TypeParser<'_> {
-    // Go: typeparser/data_first_signature.go TypeParser.DataFirstOrLastCall
-    pub fn data_first_or_last_call(&mut self, node: Node) -> Option<Rc<ParsedDataFirstOrLastCall>> {
-        if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
+    // Go: typeparser/data_first_signature.go DataFirstOrLastCall
+    /// Which argument of a call is the subject? `None` when the call has no
+    /// pipeable form, and when two arguments can be the subject.
+    pub(super) fn data_first_or_last_call(&mut self, node: Node) -> Option<Applied> {
+        let arguments = node.arguments();
+        let is_spread = |argument: Node| argument.kind() == SyntaxKind::SpreadElement;
+        if arguments.len() < 2 || arguments.iter().any(is_spread) {
             return None;
         }
-        if node.expression().is_nil() || node.argument_list().is_nil() || node.arguments().len() < 2
-        {
-            return None;
-        }
-        let call_arguments = node.arguments();
-
-        for arg in call_arguments {
-            if arg.is_nil() || arg.kind() == SyntaxKind::SpreadElement {
-                return None;
-            }
-        }
-
         let resolved = self.checker.get_resolved_signature_exported(node);
-        if resolved.is_nil() {
-            return None;
-        }
-        if (call_arguments.len() as i32) < resolved.min_argument_count()
-            || (call_arguments.len() > resolved.parameters().len()
-                && !resolved.has_rest_parameter())
+        let parameters = resolved.parameters();
+        if resolved.is_nil()
+            || (arguments.len() as i32) < resolved.min_argument_count()
+            || arguments.len() > parameters.len() && !resolved.has_rest_parameter()
         {
             return None;
         }
-
-        let resolved_declaration = raw_signature(resolved).declaration();
-        let mut resolved_symbol = SymbolId::NIL;
-        if resolved_declaration.is_some() {
-            resolved_symbol = self.checker.get_symbol_of_declaration(resolved_declaration);
-        }
-        if resolved_declaration.is_some() && resolved_symbol.is_nil() {
-            return None;
-        }
+        let symbol = self.symbol_of_signature(resolved);
         let callee_type = self.get_type_at_location(node.expression());
-        if callee_type.is_nil() {
+        if raw_signature(resolved).declaration().is_some() && symbol.is_nil()
+            || callee_type.is_nil()
+        {
             return None;
         }
         let candidates = self
             .checker
-            .get_signatures_of_type_exported(callee_type, SignatureKind::CALL);
-
-        let mut subject_indexes: Vec<usize> = vec![0];
-        if call_arguments.len() == 2 {
-            let last = call_arguments.len() - 1;
-            let mut prefer_first = false;
-            let params = resolved.parameters();
-            if !params.is_empty() {
-                prefer_first = is_likely_self_parameter(params[0]);
-            }
-            if prefer_first {
-                subject_indexes = vec![0, last];
-            } else {
-                subject_indexes = vec![last, 0];
-            }
-        }
-
-        let mut matched: Option<Rc<ParsedDataFirstOrLastCall>> = None;
-        for subject_index in subject_indexes {
-            let subject_type = self.get_type_at_location(call_arguments[subject_index]);
+            .get_signatures_of_type(callee_type, SignatureKind::CALL);
+        let is_self = |i: usize| {
+            let parameter = parameters.get(i);
+            parameter.is_some_and(|&parameter| is_likely_self_parameter(parameter))
+        };
+        let places: &[usize] = match arguments.len() {
+            2 if is_self(0) => &[0, 1],
+            2 => &[1, 0],
+            _ => &[0],
+        };
+        let mut found = None;
+        for &subject_index in places {
+            let subject = arguments.at(subject_index);
+            let subject_type = self.get_type_at_location(subject);
             if subject_type.is_nil() {
                 continue;
             }
-            let args = omit_arg_at(&call_arguments, subject_index);
-            let mut argument_types: Vec<TypeId> = Vec::with_capacity(args.len());
-            for &arg in &args {
-                argument_types.push(self.get_type_at_location(arg));
-            }
-            let witness = PipeableSignatureWitness {
-                argument_types,
-                subject_type,
-            };
-
-            for &candidate in &candidates {
-                if candidate.is_nil() {
-                    continue;
-                }
-                if resolved_symbol.is_some() {
-                    let candidate_declaration = raw_signature(candidate).declaration();
-                    if candidate_declaration.is_nil() {
-                        continue;
-                    }
-                    let candidate_symbol = self
-                        .checker
-                        .get_symbol_of_declaration(candidate_declaration);
-                    if candidate_symbol.is_nil()
-                        || self
-                            .checker
-                            .get_symbol_if_same_reference(resolved_symbol, candidate_symbol)
-                            .is_nil()
-                    {
-                        continue;
-                    }
-                }
-                if !matches_pipeable_signature(
-                    self.checker,
-                    resolved,
-                    candidate,
-                    subject_index as i32,
-                    Some(&witness),
-                ) {
-                    continue;
-                }
-
-                if let Some(matched) = &matched
-                    && matched.subject_index != subject_index as i32
-                {
-                    let resolved_parameters = resolved.parameters();
-                    if (matched.subject_index as usize) < resolved_parameters.len()
-                        && is_likely_self_parameter(
-                            resolved_parameters[matched.subject_index as usize],
-                        )
-                    {
-                        return Some(matched.clone());
-                    }
-                    return None;
-                }
-                matched = Some(Rc::new(ParsedDataFirstOrLastCall {
-                    node,
-                    callee: node.expression(),
-                    subject: call_arguments[subject_index],
-                    args,
-                    subject_index: subject_index as i32,
-                }));
-                break;
-            }
-        }
-
-        matched
-    }
-}
-
-// Go: typeparser/data_first_signature.go MatchesPipeableSignature
-/// MatchesPipeableSignature reports whether candidate is the pipeable form of
-/// dataFirst with the parameter at subjectIndex moved into a returned unary function.
-/// When witness is nil, parameter types from dataFirst are used for comparison.
-pub fn matches_pipeable_signature(
-    c: &mut Checker,
-    data_first: SignatureId,
-    candidate: SignatureId,
-    subject_index: i32,
-    witness: Option<&PipeableSignatureWitness>,
-) -> bool {
-    if data_first.is_nil() || candidate.is_nil() {
-        return false;
-    }
-    let params = data_first.parameters();
-    if subject_index < 0 || subject_index as usize >= params.len() {
-        return false;
-    }
-
-    let argument_types: Vec<TypeId>;
-    let mut subject_type = TypeId::NIL;
-    if let Some(witness) = witness {
-        argument_types = witness.argument_types.clone();
-        subject_type = witness.subject_type;
-    } else {
-        let mut types = Vec::with_capacity(params.len() - 1);
-        for (i, &param) in params.iter().enumerate() {
-            if i as i32 == subject_index {
-                subject_type = c.get_type_of_symbol_exported(param);
+            let args: Vec<Node> = arguments.iter().filter(|&node| node != subject).collect();
+            let types: Vec<TypeId> = args
+                .iter()
+                .map(|&argument| self.get_type_at_location(argument))
+                .collect();
+            let is_match = candidates.into_iter().any(|candidate| {
+                let is_same_function = symbol.is_nil() || {
+                    let other = self.symbol_of_signature(candidate);
+                    same_symbol_reference(self.checker, symbol, other)
+                };
+                is_same_function
+                    && self.is_piped_form(resolved, candidate, subject_index, &types, subject_type)
+            });
+            if !is_match {
                 continue;
             }
-            types.push(c.get_type_of_symbol_exported(param));
+            if let Some((first, first_index)) = found {
+                return is_self(first_index).then_some(first);
+            }
+            let kind = if subject_index == 0 {
+                TransformationKind::DataFirst
+            } else {
+                TransformationKind::DataLast
+            };
+            found = Some((
+                self.applied(node, kind, node, subject, &args),
+                subject_index,
+            ));
         }
-        argument_types = types;
+        found.map(|(found, _)| found)
     }
 
-    argument_types_match_parameters(c, &argument_types, candidate)
-        && candidate_accepts_subject(c, candidate, subject_type)
-        && pipeable_signature_shapes_match(c, data_first, candidate, subject_index)
-}
+    pub(super) fn symbol_of_signature(&mut self, signature: SignatureId) -> SymbolId {
+        let declaration = raw_signature(signature).declaration();
+        self.checker.get_symbol_of_declaration(declaration)
+    }
 
-// Go: typeparser/data_first_signature.go argumentTypesMatchParameters
-pub fn argument_types_match_parameters(c: &mut Checker, args: &[TypeId], sig: SignatureId) -> bool {
-    if sig.is_nil() || (args.len() as i32) < sig.min_argument_count() {
-        return false;
-    }
-    let params = sig.parameters();
-    if params.is_empty() {
-        return args.is_empty();
-    }
-    if args.len() > params.len() && !sig.has_rest_parameter() {
-        return false;
-    }
-    let has_type_parameters = !sig.type_parameters().is_empty();
-    for (i, &arg_type) in args.iter().enumerate() {
-        let mut param_index = i;
-        if param_index >= params.len() {
-            param_index = params.len() - 1;
-        }
-        let param_type = c.get_type_of_symbol_exported(params[param_index]);
-        if !type_accepts_argument(c, arg_type, param_type)
-            && (!has_type_parameters || !has_compatible_call_shape(c, arg_type, param_type))
+    // Go: typeparser/data_first_signature.go matchesPipeableSignature
+    /// `piped` is the form for `pipe` of `signature`: it takes its parameter at
+    /// `subject_index` last. `types` and `subject` are the types that the two
+    /// must take.
+    pub fn is_piped_form(
+        &mut self,
+        signature: SignatureId,
+        piped: SignatureId,
+        subject_index: usize,
+        types: &[TypeId],
+        subject: TypeId,
+    ) -> bool {
+        if subject_index >= signature.parameters().len()
+            || !accepts_arguments(self.checker, piped, types)
+            || !accepts_subject(self.checker, piped, subject)
         {
             return false;
         }
+        // An index from 2 is the one of the last parameter.
+        let topic = match subject_index {
+            0 => Topic::PipesFirst,
+            1 => Topic::PipesSecond,
+            _ => Topic::PipesLast,
+        };
+        let (signature, piped) = (raw_signature(signature), raw_signature(piped));
+        let same_types = self.kept(LinkKey::new(topic, signature, piped), &mut |tp| {
+            compare_pipeable_signatures(tp.checker, signature, piped, subject_index).into()
+        });
+        same_types != 0
     }
-    true
+}
+
+// Go: typeparser/data_first_signature.go argumentTypesMatchParameters
+fn accepts_arguments(c: &mut Checker, candidate: SignatureId, types: &[TypeId]) -> bool {
+    let parameters = candidate.parameters();
+    if (types.len() as i32) < candidate.min_argument_count() {
+        return false;
+    }
+    let Some(&last) = parameters.last() else {
+        return types.is_empty();
+    };
+    if types.len() > parameters.len() && !candidate.has_rest_parameter() {
+        return false;
+    }
+    let is_generic = !candidate.type_parameters().is_empty();
+    types.iter().enumerate().all(|(i, &t)| {
+        let parameter = parameters.get(i).copied().unwrap_or(last);
+        accepts(c, t, parameter, is_generic)
+    })
 }
 
 // Go: typeparser/data_first_signature.go candidateAcceptsSubject
-pub fn candidate_accepts_subject(
-    c: &mut Checker,
-    candidate: SignatureId,
-    subject_type: TypeId,
-) -> bool {
-    if candidate.is_nil() || subject_type.is_nil() {
+fn accepts_subject(c: &mut Checker, candidate: SignatureId, subject: TypeId) -> bool {
+    let returned = c.get_return_type_of_signature_exported(candidate);
+    if returned.is_nil() {
         return false;
     }
-    let candidate_return = c.get_return_type_of_signature_exported(candidate);
-    if candidate_return.is_nil() {
-        return false;
-    }
-    for returned in c.get_signatures_of_type_exported(candidate_return, SignatureKind::CALL) {
-        if returned.is_nil() || returned.parameters().len() != 1 || returned.has_rest_parameter() {
-            continue;
-        }
-        let parameter_type = c.get_type_of_symbol_exported(returned.parameters()[0]);
-        if type_accepts_argument(c, subject_type, parameter_type)
-            || (!candidate.type_parameters().is_empty() || !returned.type_parameters().is_empty())
-                && has_compatible_call_shape(c, subject_type, parameter_type)
-        {
-            return true;
-        }
-    }
-    false
+    let signatures = c.get_signatures_of_type(returned, SignatureKind::CALL);
+    signatures.into_iter().any(|returned| {
+        let is_generic =
+            !candidate.type_parameters().is_empty() || !returned.type_parameters().is_empty();
+        returned.parameters().len() == 1
+            && !returned.has_rest_parameter()
+            && accepts(c, subject, returned.parameters()[0], is_generic)
+    })
 }
 
-// Go: typeparser/data_first_signature.go hasCompatibleCallShape
-pub fn has_compatible_call_shape(c: &mut Checker, left: TypeId, right: TypeId) -> bool {
-    if left.is_nil() || right.is_nil() {
-        return false;
-    }
-    let left_callable = !c
-        .get_signatures_of_type_exported(left, SignatureKind::CALL)
-        .is_empty();
-    let right_callable = !c
-        .get_signatures_of_type_exported(right, SignatureKind::CALL)
-        .is_empty();
-    left_callable == right_callable
-}
-
-// Go: typeparser/data_first_signature.go typeAcceptsArgument
-pub fn type_accepts_argument(c: &mut Checker, argument: TypeId, parameter: TypeId) -> bool {
+/// Can a parameter take this type? For a generic signature it is enough that
+/// both or none are functions.
+fn accepts(c: &mut Checker, argument: TypeId, parameter: SymbolId, is_generic: bool) -> bool {
+    let parameter = c.get_type_of_symbol_exported(parameter);
     if argument.is_nil() || parameter.is_nil() {
         return false;
     }
+    type_accepts_argument(c, argument, parameter)
+        || is_generic && is_callable_type(c, argument) == is_callable_type(c, parameter)
+}
+
+fn is_callable_type(c: &mut Checker, t: TypeId) -> bool {
+    !c.get_signatures_of_type(t, SignatureKind::CALL).is_empty()
+}
+
+// Go: typeparser/data_first_signature.go typeAcceptsArgument
+fn type_accepts_argument(c: &mut Checker, argument: TypeId, parameter: TypeId) -> bool {
     if parameter.flags().intersects(TypeFlags::TYPE_PARAMETER) {
         let constraint = c.get_constraint_of_type_parameter_exported(parameter);
         return constraint.is_nil() || type_accepts_argument(c, argument, constraint);
@@ -279,71 +178,33 @@ pub fn type_accepts_argument(c: &mut Checker, argument: TypeId, parameter: TypeI
 }
 
 // Go: typeparser/data_first_signature.go sameShallowTypeOrigin
-pub fn same_shallow_type_origin(c: &mut Checker, left: TypeId, right: TypeId) -> bool {
+/// Are both types made from the same declaration?
+fn same_shallow_type_origin(c: &mut Checker, left: TypeId, right: TypeId) -> bool {
     if left == right {
         return true;
     }
-    if left.is_nil() || right.is_nil() {
-        return false;
+    let is_reference = |t: TypeId| t.object_flags().intersects(ObjectFlags::REFERENCE);
+    if is_reference(left) || is_reference(right) {
+        return is_reference(left)
+            && is_reference(right)
+            && (left.target() == right.target()
+                || same_symbol_reference(c, left.target().symbol(), right.target().symbol()));
     }
-
-    let left_object_flags = left.object_flags();
-    let right_object_flags = right.object_flags();
-    if left_object_flags.intersects(ObjectFlags::REFERENCE)
-        || right_object_flags.intersects(ObjectFlags::REFERENCE)
-    {
-        if !left_object_flags.intersects(ObjectFlags::REFERENCE)
-            || !right_object_flags.intersects(ObjectFlags::REFERENCE)
-        {
-            return false;
-        }
-        let left_target = left.target();
-        let right_target = right.target();
-        if left_target == right_target {
-            return true;
-        }
-        return same_symbol_reference(c, left_target.symbol(), right_target.symbol());
+    if left.alias().is_some() || right.alias().is_some() {
+        return same_symbol_reference(c, left.alias().symbol(), right.alias().symbol());
     }
-
-    let left_alias = left.alias();
-    let right_alias = right.alias();
-    if left_alias.is_some() || right_alias.is_some() {
-        return left_alias.is_some()
-            && right_alias.is_some()
-            && same_symbol_reference(c, left_alias.symbol(), right_alias.symbol());
+    if left.symbol().is_some() || right.symbol().is_some() {
+        return same_symbol_reference(c, left.symbol(), right.symbol());
     }
-
-    let left_symbol = left.symbol();
-    let right_symbol = right.symbol();
-    if left_symbol.is_some() || right_symbol.is_some() {
-        return same_symbol_reference(c, left_symbol, right_symbol);
-    }
-
     left.flags() == right.flags() && left.flags().intersects(TypeFlags::SINGLETON)
 }
 
-// Go: typeparser/data_first_signature.go sameSymbolReference
 pub fn same_symbol_reference(c: &mut Checker, left: SymbolId, right: SymbolId) -> bool {
     left.is_some() && right.is_some() && c.get_symbol_if_same_reference(left, right).is_some()
 }
 
 // Go: typeparser/data_first_signature.go isLikelySelfParameter
-pub fn is_likely_self_parameter(sym: SymbolId) -> bool {
-    if sym.is_nil() {
-        return false;
-    }
-    let name = crate::gostd::strings::to_lower(sym.name().as_str());
-    name == "self" || name.starts_with("self") || name == "this"
-}
-
-// Go: typeparser/data_first_signature.go omitArgAt
-pub fn omit_arg_at(nodes: &[Node], index: usize) -> Vec<Node> {
-    let mut result = Vec::with_capacity(nodes.len().saturating_sub(1));
-    for (i, &node) in nodes.iter().enumerate() {
-        if i == index {
-            continue;
-        }
-        result.push(node);
-    }
-    result
+fn is_likely_self_parameter(parameter: SymbolId) -> bool {
+    let name = crate::gostd::strings::to_lower(parameter.name().as_str());
+    name.starts_with("self") || name == "this"
 }
