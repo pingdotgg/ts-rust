@@ -98,9 +98,9 @@ mod region {
     /// starts at the last handle ends in it.
     const GUARD: usize = 16 << 30;
 
-    /// Linux: 1 GiB. The static, non-PIE tsc is below it, and its `brk` heap
-    /// starts at most 32 MiB after it. A 32-bit displacement holds it, so it
-    /// costs no instruction on x86-64.
+    /// Linux: 1 GiB. The static, non-PIE tsc is below it, and nothing uses
+    /// `brk`, which can start up to 1 GiB after it. A 32-bit displacement
+    /// holds it, so it costs no instruction on x86-64.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub const BASE: usize = 1 << 30;
     /// macOS keeps the low 4 GiB for `__PAGEZERO` and the dyld shared cache

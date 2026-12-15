@@ -24,7 +24,7 @@
 //! a system call runs.
 
 // PERF: a big check calls `malloc` and `free` about 100 million times, so
-// their parts are always inlined into them. A granule number has at most 24
+// their parts are always inlined into them. A granule number has at most 25
 // bits. All addresses here are multiples of 16.
 #![allow(
     unsafe_code,
@@ -76,7 +76,7 @@ const SPAN: usize = (16 << 10) >> SHIFT;
 
 /// The size of a bin and how it moves.
 #[derive(Clone, Copy)]
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[allow(dead_code)] // `batch` is only for `Cache`.
 struct Bin {
     /// Bytes of an object.
     size: u16,
@@ -146,7 +146,7 @@ fn address(granule: usize) -> *mut u8 {
 }
 
 /// A free object. It has at least 16 bytes.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[allow(dead_code)] // `batch` is only for `Cache`.
 struct Free {
     next: *mut Free,
     /// In a shared list of full lists: the next full list.
@@ -183,8 +183,8 @@ struct Pages {
     /// Granules in dirty runs, and how many of them start a `purge`.
     unused: usize,
     purge_at: usize,
-    /// Granules in large blocks (in wasm also in spans), and the blocks that
-    /// were ever asked for.
+    /// Granules in large blocks (without `CACHES` also in spans), and the
+    /// blocks that were ever asked for.
     large: usize,
     requests: u64,
 }
@@ -733,7 +733,7 @@ pub struct Stats {
     /// thread counts as used.
     pub bytes: u64,
     /// Objects that were ever asked for. Other threads count the ones since
-    /// their last visit to the shared lists later. 0 in wasm.
+    /// their last visit to the shared lists later. 0 without `CACHES`.
     pub requests: u64,
 }
 
@@ -753,7 +753,7 @@ fn own_stats() -> Stats {
     let mut stats = small::stats();
     PAGES.with(|pages| {
         stats.bytes += (pages.large << SHIFT) as u64;
-        if !cfg!(target_family = "wasm") {
+        if small::CACHES {
             stats.requests += pages.requests;
         }
     });
@@ -766,7 +766,7 @@ fn own_stats() -> Stats {
 fn new_span(index: usize) -> Option<(*mut u8, *mut u8)> {
     let n = bin(index).granules as usize;
     let (start, _) = PAGES.with(|pages| {
-        if cfg!(target_family = "wasm") {
+        if !small::CACHES {
             pages.large += n;
         }
         pages.take(n)
@@ -792,9 +792,17 @@ unsafe fn link(p: *mut u8, size: usize, n: usize) {
     }
 }
 
-#[cfg(target_family = "wasm")]
+// wasm has one thread. On windows-gnu, which is not shipped, std allocates
+// each thread local, so an allocator cannot have one.
+#[cfg(any(
+    target_family = "wasm",
+    all(windows, target_env = "gnu", not(target_abi = "llvm"))
+))]
 mod small {
     use super::{Free, KINDS, LARGE, Shared, Stats, bin, free_large, link, new_span};
+
+    /// Each thread has its own lists.
+    pub const CACHES: bool = false;
 
     /// The free objects of each bin.
     static LISTS: Shared<[*mut Free; KINDS]> = Shared::new([std::ptr::null_mut(); KINDS]);
@@ -845,13 +853,23 @@ mod small {
     pub fn stats() -> Stats {
         Stats::default()
     }
+
+    /// A thread that ends has nothing to give back.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn flush() {}
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(
+    target_family = "wasm",
+    all(windows, target_env = "gnu", not(target_abi = "llvm"))
+)))]
 mod small {
     use super::{BINS, Free, KINDS, LARGE, Shared, Stats, bin, free_large, link, new_span, sys};
     use std::cell::Cell;
     use std::ptr::null_mut;
+
+    /// Each thread has its own lists.
+    pub const CACHES: bool = true;
 
     /// The free objects of one thread.
     ///
@@ -1315,9 +1333,10 @@ mod sys {
 mod sys {
     use super::{GRANULES, SHIFT, address, small};
 
+    /// The object heap and its guard end 64 KiB after 64 GiB.
     #[inline(always)]
     pub const fn base() -> usize {
-        64 << 30
+        72 << 30
     }
 
     pub const ALIGN: usize = (2 << 20) >> SHIFT;
@@ -1384,6 +1403,7 @@ mod sys {
         }
     }
 
+    #[allow(dead_code)] // Only `Cache` needs it.
     pub fn at_thread_end() {
         std::hint::black_box(&END);
     }
@@ -1617,8 +1637,10 @@ mod tests {
         drop(shared);
         small::flush();
         let after = own_stats();
-        assert_eq!(after.bytes, before.bytes);
-        assert!(after.requests > before.requests);
+        if small::CACHES {
+            assert_eq!(after.bytes, before.bytes);
+            assert!(after.requests > before.requests);
+        }
     }
 
     /// Memory of large blocks is used again, also in other sizes: the free
@@ -1627,6 +1649,7 @@ mod tests {
     fn large() {
         let _one = ONE_TEST.lock();
         let mut random = Random(7);
+        let before = PAGES.with(|pages| pages.large);
         let mut round = || {
             let mut blocks = Vec::new();
             for _ in 0..if cfg!(miri) { 50 } else { 2000 } {
@@ -1642,7 +1665,7 @@ mod tests {
         let (first, _) = round();
         for _ in 0..5 {
             let (fresh, large) = round();
-            assert_eq!(large, 0);
+            assert_eq!(large, before);
             assert!(fresh <= first + 16 * 21, "{fresh} {first}");
         }
     }
