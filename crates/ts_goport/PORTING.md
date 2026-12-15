@@ -1008,14 +1008,6 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   keeps it ignored, so a process that tsgo starts gets it ignored too).
   PORT: SIGABRT and SIGTRAP keep their default actions. Other systems keep
   the default actions.
-- A failed exec of `set_malloc_tunables` (a binary that is gone, for
-  example) leaves SIGPIPE with its default action (std `Command` sets it
-  for the new image). tsgo then gives SIGPIPE a handler that does nothing,
-  so a write to a closed pipe or socket gets EPIPE again, as after std's
-  start and as in Go (a write to fd 1 or 2 still ends the run,
-  execute/tsc/stdio.rs `sigpipe`). Before, a second SIGINT or SIGTERM
-  ended such a run by SIGPIPE: `notify_context` writes to its closed
-  self-pipe.
 - The pid 1 of a PID namespace (`docker run` without `--init`, `unshare
   -pf`, `bwrap --as-pid-1`): the kernel drops each signal with the default
   action that such a process gets from its namespace or sends itself. Go
@@ -1385,8 +1377,7 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   gets the stack size of `gostd::stack::max_stack_size`: 1 GiB, the Go
   maximum goroutine stack. A Rust stack does not grow, so it is reserved
   at the start. Under an address space or data limit (`ulimit -v`,
-  `ulimit -d`), the size is 1/64 of the limit and glibc malloc gets one
-  arena (`ThreadBudget::glibc_tunables`), so the threads start and the
+  `ulimit -d`), the size is 1/64 of the limit, so the threads start and the
   heap keeps room. The 1/64 share does not count the threads, so with many
   checkers a run under a low limit can still fail where Go runs (see
   `gostd/stack.rs`).
@@ -1440,39 +1431,16 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   It inherits `release` and adds `lto = "fat"` and `codegen-units = 1`.
   Other crates keep the default release settings. The binaries land in
   `<target>/goport/`, not `<target>/release/`.
-- Allocator: glibc malloc is the default. `bin/goport.rs`
-  `set_malloc_tunables` re-execs once with `GLIBC_TUNABLES` set; `tsgo` and
-  `goport_build` have copies. `top_pad=67108864` makes each thread heap
-  read-write in full when glibc makes it, so THP `always` maps it with
-  2 MiB pages. Without it, glibc before 2.44 (cup2, alvin) grows the heaps
-  in 4 KiB steps and every new page faults. On cup2 the settings cut
-  `tsgo` wall time by 26% to 42% (perf9 round 1). `arena_max` and the
-  parse and bind thread caps come from one budget (`program::ThreadBudget`),
-  which each binary installs at start. `goport` and `tsgo`
-  (`ThreadBudget::one_program`) have one arena for each thread that is
-  alive while the checkers run: 6 in `goport`, 7 in `tsgo` (its signal
-  thread). The parse mallocs most, so it runs at most 5 threads (4 workers
-  and the loading thread), which fit these arenas; with 8 parse threads at
-  16 cores the parse threads shared arena locks. A large program (128 or
-  more root tasks, `program::note_program_load`: hono, zod, effect,
-  elysia) adds up to 3 parse workers at 8 or more cores, and the budget
-  has one spare arena for each (9 in `goport`, 10 in `tsgo`). The bind
-  mallocs little: a large program binds on 8 threads, which share arenas.
-  When the process may run on 16 or more physical cores (the CPUs of
-  `Cpus_allowed_list` with SMT siblings counted once), a large program
-  parses on 16 threads (15 workers) and binds on 16 threads; the arenas do
-  not change.
-  A program that is not large (query) binds on 4 threads when there are
-  spare arenas, so its bind threads take the arenas of the ended parse
-  workers and it makes no more arenas than with 6 or 7 (query at 16
-  threads with 8 bind threads: 10 arenas, +4 MB). `goport_build` (about 20
-  threads per program) and bins that install no budget keep
-  `ThreadBudget::WIDE`: 8 parse and 8 bind threads, 16 arenas in
-  `goport_build`. Each arena in use raises peak RSS. Keep query peak RSS
-  under 1.15 times Go tsgo (119 MB, so 137 MB): at 16 cores `tsgo` has 129
-  to 132 MB (7 parse threads with 10 arenas: 143 MB). jemalloc and
-  mimalloc have the same speed as these settings on cup2 but more RSS
-  (jemalloc query 143 to 153 MB), so the `jemalloc` feature stays off.
+- Allocator: `parts/goport_cell/src/alloc.rs` is the global allocator of the
+  binaries and of the wasm module (see its header). `thp.rs` beside it
+  decides about huge pages on Linux. Each binary calls `alloc::start` first
+  in `main`. The parse and bind threads come from `program::ThreadBudget`,
+  which each binary installs at start: one thread for each core, at most 8
+  (the loading thread included). In `goport` and `tsgo` a large program (128
+  or more root tasks, `program::note_program_load`: hono, zod, effect,
+  elysia) parses and binds on 16 threads when the process may run on 16 or
+  more physical cores (the CPUs of `Cpus_allowed_list` with SMT siblings
+  counted once).
 - PGO: `scripts/build-pgo.sh [out-dir]` does an instrumented build
   (`-Cprofile-generate`), trains on query, hono, zod, effect, elysia and
   about 200 corpus cases (plus `tsgo --noEmit` on the five projects and
@@ -1560,9 +1528,9 @@ Not tested:
 
 ## Style
 
-- No `unsafe`. No new dependencies beyond these: `bumpalo` (the AST arena
-  in `ast/store.rs`) and the optional `tikv-jemallocator` (feature
-  `jemalloc`). Lints are relaxed crate-wide; still write clean Rust.
+- No `unsafe` outside `parts/goport_cell`. No new dependencies beyond
+  `bumpalo` (the AST arena in `ast/store.rs`). Lints are relaxed crate-wide;
+  still write clean Rust.
 - Keep a `// Go: file.go:LINE funcName` comment above each ported function.
 - Use `#[allow]` sparingly; do not add crate attributes.
 

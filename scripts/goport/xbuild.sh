@@ -2,15 +2,13 @@
 # Cross-builds (compiles and links) the release tsgo binary for the targets that Go's npm packages
 # ship, with cargo-zigbuild (zig as the C compiler and linker) through scripts/run-cargo-capped.sh.
 #
-# usage: scripts/goport/xbuild.sh [--out <dir>] [--bin <name>] [--no-default-features] [<target>...]
+# usage: scripts/goport/xbuild.sh [--out <dir>] [--bin <name>] [<target>...]
 #
 #   <target>   Rust target triples. Default: aarch64-unknown-linux-gnu x86_64-unknown-linux-musl
 #              aarch64-unknown-linux-musl aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-gnu
 #   --out      Result dir (default <checkout>/target/goport-xbuild/<short HEAD>). It holds, per target,
 #              <target>/<bin>[.exe], <target>/build.log, and the files COMMIT, SUMMARY.tsv and bins.sha256.
 #   --bin      The bin to build (default tsgo). Repeat it for more bins.
-#   --no-default-features
-#              Build without jemalloc (glibc or system malloc).
 #
 # Each target is one cargo call, so other lanes can take the shared cargo lock between targets. The
 # build uses the default toolchain (--release is not an edit-loop build), --locked, and the checkout's
@@ -29,13 +27,11 @@ DEFAULT_TARGETS=(aarch64-unknown-linux-gnu x86_64-unknown-linux-musl aarch64-unk
 
 out=""
 bins=()
-features=()
 targets=()
 while (($#)); do
   case "$1" in
     --out) out=$2; shift 2 ;;
     --bin) bins+=("$2"); shift 2 ;;
-    --no-default-features) features+=(--no-default-features); shift ;;
     -h | --help) sed -n '2,/^set -uo/p' "$0" | sed '$d'; exit 0 ;;
     -*) echo "xbuild.sh: unknown option $1" >&2; echo "FAIL rc=2"; exit 2 ;;
     *) targets+=("$1"); shift ;;
@@ -70,7 +66,7 @@ for t in "${targets[@]}"; do
   fi
   start=$(date +%s)
   (cd "$CO" && scripts/run-cargo-capped.sh zigbuild --release --locked -p ts_goport "${bin_args[@]}" \
-    "${features[@]}" --target "$t") >"$log" 2>&1
+    --target "$t") >"$log" 2>&1
   rc=$?
   secs=$(($(date +%s) - start))
   if ((rc == 0)); then

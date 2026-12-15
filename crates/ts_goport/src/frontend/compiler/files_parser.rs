@@ -1827,13 +1827,13 @@ pub(crate) fn new_unknown_reference_processing_diagnostic(
 
 /// Number of parse workers next to the loading thread at the start of a
 /// load: the parse threads of a program that is not large
-/// (`ThreadBudget::parse_threads`), less the loading thread.
+/// (`ThreadBudget::threads`), less the loading thread.
 /// `GOPORT_PARSE_THREADS` sets it (0 turns prefetch off).
 pub(crate) fn prefetch_worker_count() -> usize {
     if let Some(count) = parse_threads_from_env() {
         return count;
     }
-    ThreadBudget::current().parse_threads(false) - 1
+    ThreadBudget::current().threads(false) - 1
 }
 
 /// The workers for content-mapped jobs (`PrefetchPool::add_mapped_workers`):
@@ -1847,16 +1847,14 @@ fn mapped_worker_count() -> usize {
 }
 
 /// The parse workers that `FilesParser::parse` adds for a large program
-/// (`note_program_load`), up to `ThreadBudget::parse_large` parse threads.
+/// (`note_program_load`), up to `ThreadBudget::threads` parse threads.
 /// None when `GOPORT_PARSE_THREADS` sets the count.
 fn extra_worker_count(large: bool) -> usize {
     if parse_threads_from_env().is_some() {
         return 0;
     }
     let budget = ThreadBudget::current();
-    budget
-        .parse_threads(large)
-        .saturating_sub(budget.parse_threads(false))
+    budget.threads(large).saturating_sub(budget.threads(false))
 }
 
 /// The parse thread count that `GOPORT_PARSE_THREADS` sets, if any.

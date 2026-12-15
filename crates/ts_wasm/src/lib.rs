@@ -31,6 +31,10 @@ use ts_goport::scanner_util::go_string_from_utf8;
 
 pub mod host;
 
+#[cfg(not(test))]
+#[global_allocator]
+static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
+
 /// Report the diagnostics as JSON in the reply, not as text on stdout.
 pub const FLAG_DIAGNOSTICS_JSON: u32 = 1;
 /// The host file system ignores case (as on macOS and Windows).

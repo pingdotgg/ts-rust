@@ -312,8 +312,8 @@ impl PlainResultTable {
 /// `len` empty slots of a `PlainResultTable`.
 ///
 /// PERF: prefault1. The probe reads a slot before it writes one, and
-/// `vec![0; len]` is calloc, where jemalloc does not write a fresh extent. A
-/// read first maps the huge zero page over its 2 MiB block. On Linux up to
+/// `vec![0; len]` is calloc, which does not write fresh memory. A read first
+/// maps the huge zero page over its 2 MiB block. On Linux up to
 /// 6.12 (6.13: "Do not shatter hugezeropage on wp-fault") the first write
 /// splits it, and each 4 KiB page then takes a copy-on-write fault with a
 /// TLB shootdown to the other checker threads (zod MT: about 3,200 such

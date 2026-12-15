@@ -369,11 +369,8 @@ impl<V> SparseLinkPage<V> {
     }
 
     /// Doubles the capacity of `records`, as `Vec::push` does.
-    // PERF: a new allocation, a copy and a sized free, not the `realloc` of
-    // `Vec::push`. jemalloc's `realloc` (`do_rallocx`) has no thread cache
-    // fast path, and a doubled small block always moves to another size
-    // class (linkgrow1: VS Code st, the `realloc` path was most of the 0.13%
-    // of instructions that record growth took). Same records, same order.
+    // PERF: a new allocation, a copy and a free, not the `realloc` of
+    // `Vec::push`: a doubled small block always moves to another size.
     #[cold]
     #[inline(never)]
     fn grow(&mut self) {
