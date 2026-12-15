@@ -1470,34 +1470,41 @@ pub fn bind_all() {
     let program = prog();
     let tables = held_tables(program);
     tables.bound.get_or_init(|| {
-        let mut early = EARLY_BIND
+        let early = EARLY_BIND
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let unbound: Vec<Node> = program
-            .source_files()
-            .filter(|file| file.file_bind.get().is_none())
-            .map(|file| file.root)
-            .collect();
-        if program.single_threaded() {
-            // Go `core.singleThreadedWorkGroup` runs the queued binds
-            // last-queued-first (core/workgroup.go:67).
-            for &file in unbound.iter().rev() {
-                let _trace = trace_bind_source_file(file);
-                bind_source_file(file);
+        crate::timeline::mark("bind_all");
+        match early {
+            // It has every file of the program.
+            Some(mut early) if early.queue.files.len() == program.source_file_order().len() => {
+                give_private_name_class_ids(&early.finish());
             }
-        } else {
-            crate::timeline::mark("bind_all");
-            early
-                .get_or_insert_with(|| BindThreads::start(&unbound))
-                .finish();
-            crate::timeline::mark("bind joined");
-            // The files that an early bind did not have.
-            for &file in &unbound {
-                bind_source_file(file);
+            early => {
+                let unbound: Vec<Node> = program
+                    .source_files()
+                    .filter(|file| file.file_bind.get().is_none())
+                    .map(|file| file.root)
+                    .collect();
+                if program.single_threaded() {
+                    // Go `core.singleThreadedWorkGroup` runs the queued binds
+                    // last-queued-first (core/workgroup.go:67).
+                    for &file in unbound.iter().rev() {
+                        let _trace = trace_bind_source_file(file);
+                        bind_source_file(file);
+                    }
+                } else {
+                    early
+                        .unwrap_or_else(|| BindThreads::start(&unbound))
+                        .finish();
+                    // The files that an early bind did not have.
+                    for &file in &unbound {
+                        bind_source_file(file);
+                    }
+                }
+                give_private_name_class_ids(&unbound);
             }
         }
-        give_private_name_class_ids(&unbound);
         // Every program file is bound now, by this program or an earlier
         // one (a kept parse): mark the program bound, so its include
         // processor reads the bound CommonJS indicator from here on
@@ -1512,7 +1519,8 @@ pub fn bind_all() {
 /// symbol id (`ast.GetSymbolId`) when it names the first private member.
 /// The port's names hold a class key instead
 /// (`get_symbol_name_for_private_identifier`), so this gives those ids after
-/// the bind of `files`: in Go's `--singleThreaded` bind order,
+/// the bind of `files` (those that have such classes, or all): in Go's
+/// `--singleThreaded` bind order,
 /// last-queued-first (core/workgroup.go:67), and in binder order in each
 /// file (`FileBindData::private_name_classes`). The port always takes this
 /// order, also for a parallel bind. Go's default parallel bind races, so its
@@ -1930,9 +1938,12 @@ impl ThreadBudget {
 
 /// The files of a parallel bind. Each thread takes the next one.
 struct BindQueue {
-    /// The files, largest first, so a large file does not end the bind late.
-    files: Vec<Node>,
+    /// The place of each file in the program, and the file: the largest first,
+    /// so a large file does not end the bind late.
+    files: Vec<(usize, Node)>,
     next: AtomicUsize,
+    /// The files with `private_name_classes`.
+    private_names: Mutex<Vec<(usize, Node)>>,
     /// True when `bind_all` waits: from then on each thread installs the
     /// files that it bound.
     // PERF: the install touches several cache lines of each file. One thread
@@ -1942,13 +1953,15 @@ struct BindQueue {
 
 impl BindQueue {
     fn new(files: &[Node]) -> Self {
-        let mut files: Vec<(usize, Node)> = files
+        let mut files: Vec<(usize, (usize, Node))> = files
             .iter()
-            .map(|&file| (file.go_file().parser_flags.len(), file))
+            .enumerate()
+            .map(|(place, &file)| (file.go_file().parser_flags.len(), (place, file)))
             .collect();
         crate::gostd::slices::stable_sort_by(&mut files, |a, b| b.0.cmp(&a.0));
         BindQueue {
             files: files.into_iter().map(|(_, file)| file).collect(),
+            private_names: Mutex::default(),
             next: AtomicUsize::new(0),
             install: AtomicBool::new(false),
         }
@@ -1958,9 +1971,16 @@ impl BindQueue {
     /// gets.
     fn run(&self) -> Vec<BoundFile> {
         let mut bound = Vec::new();
-        while let Some(&file) = self.files.get(self.next.fetch_add(1, Ordering::Relaxed)) {
+        while let Some(&(place, file)) = self.files.get(self.next.fetch_add(1, Ordering::Relaxed)) {
             let _trace = trace_bind_source_file(file);
-            bound.push(bind_source_file_detached(file));
+            let file_bound = bind_source_file_detached(file);
+            if file_bound.has_private_name_classes() {
+                self.private_names
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((place, file));
+            }
+            bound.push(file_bound);
         }
         if self.install.load(Ordering::Acquire) {
             bound.drain(..).for_each(BoundFile::install);
@@ -2001,8 +2021,8 @@ impl BindThreads {
 
     /// Binds the files that are left on this thread too, and waits until every
     /// file is bound and installed. Raises a panic of a bind thread on this
-    /// thread.
-    fn finish(&mut self) {
+    /// thread. Returns the files with `private_name_classes`, in program order.
+    fn finish(&mut self) -> Vec<Node> {
         self.queue.install.store(true, Ordering::Release);
         // The bind threads do not read the shared state that the program
         // makes on first use (the symlink cache), so this thread builds it
@@ -2028,9 +2048,16 @@ impl BindThreads {
             std::panic::resume_unwind(payload);
         }
         crate::timeline::mark("bind threads end");
-        for file in bound {
-            file.install();
-        }
+        bound.into_iter().for_each(BoundFile::install);
+        let mut files = std::mem::take(
+            &mut *self
+                .queue
+                .private_names
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        crate::gostd::slices::stable_sort_by(&mut files, |a, b| a.0.cmp(&b.0));
+        files.into_iter().map(|(_, file)| file).collect()
     }
 }
 
@@ -5866,7 +5893,7 @@ mod tests {
                 assert!(threads.queue.next.load(Ordering::Relaxed) >= roots.len());
                 assert!(!roots.iter().any(|&root| is_bound(root)));
                 if release {
-                    threads.finish();
+                    let _ = threads.finish();
                 } else {
                     drop(threads);
                 }
