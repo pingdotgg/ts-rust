@@ -15,6 +15,7 @@ use crate::checker::flat_map::{FlatKey, FlatMap};
 use crate::checker::relater_p1::{PlainRelationKey, fold_mul};
 use crate::prelude::*;
 use goport_cell::fact::Fact;
+use goport_cell::heap::NIL;
 use goport_cell::list::Word;
 use goport_cell::map::HMap;
 use goport_cell::shared::{HandleSet, pair};
@@ -136,11 +137,11 @@ impl<K: Key, V: Word> Shared<K, V> {
     #[must_use]
     pub fn get(&self, key: K) -> Option<V> {
         let value = find(&self.entries, key.words());
-        (value != 0).then(|| V::from_bits(value))
+        (value != NIL).then(|| V::from_bits(value))
     }
 
     /// Gives `key` its value when it has none. Returns the value that it then
-    /// has.
+    /// has. A nil value changes nothing: `get` gives `None` for it.
     #[must_use = "the key can have another value"]
     pub fn insert(&self, heap: &Bump, key: K, value: V) -> V {
         V::from_bits(insert(&self.entries, heap, key.words(), value.to_bits()))
@@ -148,7 +149,7 @@ impl<K: Key, V: Word> Shared<K, V> {
 
     /// The place of the value of `key`, for `fact::commit`.
     pub fn fact(&self, heap: &Bump, key: K) -> Fact {
-        entry(&self.entries, heap, key.words(), 0).value()
+        entry(&self.entries, heap, key.words(), NIL).value()
     }
 }
 
@@ -166,9 +167,12 @@ fn find(entries: &HandleSet<Entry>, key: [u64; 2]) -> u32 {
 
 #[inline(never)]
 fn insert(entries: &HandleSet<Entry>, heap: &Bump, key: [u64; 2], value: u32) -> u32 {
+    if value == NIL {
+        return NIL;
+    }
     let fact = entry(entries, heap, key, value).value();
     match fact.published() {
-        0 => fact.publish(value),
+        NIL => fact.publish(value),
         first => first,
     }
 }
