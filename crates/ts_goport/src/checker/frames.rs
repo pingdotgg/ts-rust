@@ -122,28 +122,35 @@ macro_rules! fact_maps {
         }
 
         impl Place {
-            /// The place of the chain in `Frames::heads`.
+            /// A number that stands for the place in the private list. It is
+            /// exact for a place in an object, and 64 bits of a hash for the
+            /// key of a map.
             #[inline(always)]
-            fn head(self) -> usize {
-                let bits = match self {
+            fn code(self) -> u64 {
+                let of = |kind: u64, object: u32| kind << 56 | u64::from(object);
+                match self {
                     Self::Field(fact) => fact.key(),
-                    Self::NodeType(node) | Self::NodeSignature(node) => u64::from(node.bits()),
-                    Self::Members(t)
-                    | Self::DeclaredMembers(t)
-                    | Self::BaseTypes(t)
-                    | Self::ReducedIntersection(t)
-                    | Self::KeyProperty(t) => u64::from(t.bits()),
-                    Self::Instantiation(key) | Self::Related(_, RelationKey::Generic(key)) => {
-                        key.lo
+                    Self::NodeType(node) => of(1, node.bits()),
+                    Self::NodeSignature(node) => of(2, node.bits()),
+                    Self::Members(t) => of(3, t.bits()),
+                    Self::DeclaredMembers(t) => of(4, t.bits()),
+                    Self::BaseTypes(t) => of(5, t.bits()),
+                    Self::ReducedIntersection(t) => of(6, t.bits()),
+                    Self::KeyProperty(t) => of(7, t.bits()),
+                    Self::ContextChecked(node) => of(8, node.bits()),
+                    Self::Instantiation(key) => key.lo,
+                    Self::Related(kind, RelationKey::Plain(key)) => {
+                        key.flat_hash().wrapping_add(kind as u64)
                     }
-                    Self::Related(_, RelationKey::Plain(key)) => key.flat_hash(),
+                    Self::Related(kind, RelationKey::Generic(key)) => {
+                        key.lo.wrapping_add(kind as u64)
+                    }
                     _ => {
                         let mut hasher = rustc_hash::FxHasher::default();
                         self.hash(&mut hasher);
                         hasher.finish()
                     }
-                };
-                (bits.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - HEADS.ilog2())) as usize
+                }
             }
 
             fn store(self, c: &mut Checker, value: u32) {
@@ -406,16 +413,22 @@ impl Slot for Related {
 }
 
 /// The number of chains of private values.
-const HEADS: usize = 1 << 11;
+const CHAINS: usize = 1 << 11;
+
+/// The chain of the place with this code.
+#[inline(always)]
+fn chain(code: u64) -> usize {
+    (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - CHAINS.ilog2())) as usize
+}
 
 /// A value that is not final. A slot has at most one.
 struct Private {
+    /// The code of `place`.
+    code: u64,
     place: Place,
     value: u32,
     /// The next older value of its chain (its number from 1), or 0.
     next: u32,
-    /// The chain.
-    head: u32,
     /// The oldest unfinished state that it depends on.
     low: Time,
     /// It says "this is being computed".
@@ -431,7 +444,7 @@ pub struct Frames {
     /// The private values, oldest first.
     privates: Vec<Private>,
     /// The newest private value of each chain: its number from 1, or 0.
-    heads: Box<[u32; HEADS]>,
+    heads: Box<[u32; CHAINS]>,
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     maps: Maps,
@@ -468,7 +481,7 @@ impl Frames {
             time: if on { 0 } else { FINAL },
             low: Cell::new(FINAL),
             privates: Vec::new(),
-            heads: vec![0; HEADS].try_into().expect("the length is right"),
+            heads: vec![0; CHAINS].try_into().expect("the length is right"),
             contexts: Vec::new(),
             maps: Maps::default(),
         }
@@ -479,33 +492,37 @@ impl Frames {
         self.maps.flow_loop_types.len() + self.privates.len()
     }
 
-    /// The private value of `place` in the chain that starts at `number`.
-    #[inline]
-    fn find(&self, mut number: u32, place: Place) -> Option<usize> {
+    /// The private value of the place with this code.
+    #[inline(always)]
+    fn find(&self, code: u64) -> Option<usize> {
+        let mut number = self.heads[chain(code)];
         while number != 0 {
             let at = number as usize - 1;
-            if self.privates[at].place == place {
+            let private = &self.privates[at];
+            if private.code == code {
                 return Some(at);
             }
-            number = self.privates[at].next;
+            number = private.next;
         }
         None
     }
 
-    /// Sets the private value of `place`. A nil value hides an older one.
-    fn put(&mut self, place: Place, value: u32, low: Time, unfinished: bool) {
-        let head = place.head();
-        if let Some(at) = self.find(self.heads[head], place) {
+    /// Sets the private value of a slot. A nil value hides an older one.
+    #[inline(always)]
+    fn put<S: Slot>(&mut self, slot: S, value: S::Value, low: Time, unfinished: bool) {
+        let (code, value) = (slot.place().code(), value.to_bits());
+        if let Some(at) = self.find(code) {
             let private = &mut self.privates[at];
+            debug_assert_eq!(private.place, slot.place(), "two places have one code");
             private.value = value;
             private.low = low;
             private.unfinished = unfinished;
         } else if value != 0 {
             self.add(Private {
-                place,
+                code,
+                place: slot.place(),
                 value,
                 next: 0,
-                head: head as u32,
                 low,
                 unfinished,
             });
@@ -514,14 +531,14 @@ impl Frames {
 
     fn add(&mut self, mut private: Private) {
         let number = self.privates.len() as u32 + 1;
-        private.next = std::mem::replace(&mut self.heads[private.head as usize], number);
+        private.next = std::mem::replace(&mut self.heads[chain(private.code)], number);
         self.privates.push(private);
     }
 
     /// Takes the newest private value out.
     fn pop(&mut self) -> Private {
         let private = self.privates.pop().expect("there is one");
-        self.heads[private.head as usize] = private.next;
+        self.heads[chain(private.code)] = private.next;
         private
     }
 }
@@ -705,25 +722,15 @@ impl Checker {
         }
     }
 
-    /// PERF: almost all chains are empty, so the place is not made here.
     #[inline(never)]
     fn find_private<S: Slot>(&self, slot: S) -> S::Value {
-        let number = self.frames.heads[slot.place().head()];
-        S::Value::from_bits(if number == 0 {
-            0
-        } else {
-            self.find_private_in(number, slot.place())
-        })
-    }
-
-    #[inline(never)]
-    fn find_private_in(&self, number: u32, place: Place) -> u32 {
-        let Some(at) = self.frames.find(number, place) else {
-            return 0;
+        let Some(at) = self.frames.find(slot.place().code()) else {
+            return S::Value::from_bits(0);
         };
         let private = &self.frames.privates[at];
+        debug_assert_eq!(private.place, slot.place(), "two places have one code");
         self.depends_on(private.low);
-        private.value
+        S::Value::from_bits(private.value)
     }
 
     /// Gives a fact its value.
@@ -733,7 +740,7 @@ impl Checker {
         if self.frames.low.get() == FINAL {
             self.set_final(slot, value);
         } else {
-            self.set_private(slot.place(), value.to_bits());
+            self.set_private(slot, value);
         }
     }
 
@@ -751,15 +758,16 @@ impl Checker {
     }
 
     #[inline(never)]
-    fn set_private(&mut self, place: Place, value: u32) {
+    fn set_private<S: Slot>(&mut self, slot: S, value: S::Value) {
         let low = self.frames.low.get();
-        self.frames.put(place, value, low, false);
+        self.frames.put(slot, value, low, false);
     }
 
     /// The fact is computed again.
     pub(crate) fn forget_private<S: Slot>(&mut self, slot: S) {
         if self.frames.on {
-            self.frames.put(slot.place(), 0, FINAL, false);
+            let nil = S::Value::from_bits(0);
+            self.frames.put(slot, nil, FINAL, false);
         }
     }
 
@@ -769,7 +777,7 @@ impl Checker {
     pub(crate) fn set_unfinished<S: Slot>(&mut self, slot: S, value: S::Value) {
         if self.frames.on {
             let now = self.now();
-            self.frames.put(slot.place(), value.to_bits(), now, true);
+            self.frames.put(slot, value, now, true);
             // So `set` changes the private value, and `end` takes it out. A
             // value that is still unfinished then is lost.
             self.depends_on(now);
