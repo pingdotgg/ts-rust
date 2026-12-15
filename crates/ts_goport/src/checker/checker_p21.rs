@@ -893,31 +893,39 @@ impl Checker {
     ) -> IndexInfoId {
         // PERF: a mapped type over template keys has hundreds of index infos,
         // and asks for each of its keys. Another mapped type over it asks for
-        // the same keys again (Sentry: 7,937 calls, 3,197 distinct).
-        if index_infos.len() <= 8 {
-            return self.find_applicable_index_info_worker(index_infos, key_type);
+        // the same keys again (Sentry: 7,937 calls, 3,197 distinct). A repeat
+        // for such a key only reads the relation cache. It makes a new info
+        // when it finds more than one, so that result is not kept.
+        let ends = if index_infos.len() > 8 && self.tracer.is_none() {
+            self.literal_text_ends(key_type)
+        } else {
+            None
+        };
+        if ends.is_none() {
+            return self.find_applicable_index_info_worker(index_infos, key_type, None);
         }
         let key = (index_infos.bits(), key_type);
         if let Some(&info) = self.applicable_index_infos.get(&key) {
             return info;
         }
-        let info = self.find_applicable_index_info_worker(index_infos, key_type);
-        self.applicable_index_infos.insert(key, info);
+        // Fast mode does not keep the counts of `template_literal_rejects`,
+        // so it tests the text ends here.
+        let ends = ends.filter(|_| crate::fast_mode::enabled());
+        let info = self.find_applicable_index_info_worker(index_infos, key_type, ends);
+        if info.is_nil() || info.key_type() != self.unknown_type {
+            self.applicable_index_infos.insert(key, info);
+        }
         info
     }
 
+    /// `ends` is the `literal_text_ends` of `key_type`, to skip the infos
+    /// that do not have them.
     fn find_applicable_index_info_worker(
         &mut self,
         index_infos: List<IndexInfoId>,
         key_type: TypeId,
+        ends: Option<u64>,
     ) -> IndexInfoId {
-        // PERF: fast mode does not keep the counts of
-        // `template_literal_rejects`, so it tests the text ends here.
-        let ends = if crate::fast_mode::enabled() && self.tracer.is_none() {
-            self.literal_text_ends(key_type)
-        } else {
-            None
-        };
         // Index signatures for type 'string' are considered only when no other index signatures apply.
         let mut string_index_info = IndexInfoId::NIL;
         // PORT: most types have a few index infos, so the lists stay on the

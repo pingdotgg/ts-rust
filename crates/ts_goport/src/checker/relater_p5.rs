@@ -922,7 +922,7 @@ impl Checker {
         );
         if props.len() == 1 {
             let [source_type, target_type] = self.relation_type_names(r, source, target);
-            let prop_name = self.symbol_to_string(unmatched_property);
+            let prop_name = self.relation_symbol_name(r, unmatched_property);
             self.report_error(
                 r,
                 diag::Property_0_is_missing_in_type_1_but_required_in_type_2,
@@ -944,7 +944,7 @@ impl Checker {
             if props.len() > 5 {
                 let names: Vec<String> = props[..4]
                     .iter()
-                    .map(|&p| self.symbol_to_string(p))
+                    .map(|&p| self.relation_symbol_name(r, p))
                     .collect();
                 let prop_names = names.join(", ");
                 self.report_error(
@@ -953,7 +953,10 @@ impl Checker {
                     args![source_type, target_type, prop_names, props.len() - 4],
                 );
             } else {
-                let names: Vec<String> = props.iter().map(|&p| self.symbol_to_string(p)).collect();
+                let names: Vec<String> = props
+                    .iter()
+                    .map(|&p| self.relation_symbol_name(r, p))
+                    .collect();
                 let prop_names = names.join(", ");
                 self.report_error(
                     r,
@@ -1747,6 +1750,27 @@ impl Checker {
 
     /// `get_type_names_for_error_display(source, target)` for the error text
     /// of the relation check `r`. Not in Go.
+    fn relation_type_names(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        source: TypeId,
+        target: TypeId,
+    ) -> [String; 2] {
+        self.relation_text(r, (source.bits(), target.bits()), |c| {
+            c.get_type_names_for_error_display(source, target).into()
+        })
+    }
+
+    /// `symbol_to_string(symbol)` for the same text. Not in Go.
+    fn relation_symbol_name(&mut self, r: &Rc<RefCell<Relater>>, symbol: SymbolId) -> String {
+        let [name, _] = self.relation_text(r, (symbol.bits(), 0), |c| {
+            [c.symbol_to_string(symbol), String::new()]
+        });
+        name
+    }
+
+    /// The text that `print` gives for `key`, two types or a symbol and 0, in
+    /// the relation check `r`. Not in Go.
     // PERF: a check against a large union or intersection reports the same
     // failures again and again, and drops the text when it succeeds later
     // (Excalidraw: 42,755 prints of 97 types were a fifth of the work).
@@ -1758,11 +1782,11 @@ impl Checker {
     // - It ends with the run of `r`. A resolution that is not complete at the
     //   first print started before the run, so it is in the same state at the
     //   repeat. `mark` also moves when a field gets a new value.
-    fn relation_type_names(
+    fn relation_text(
         &mut self,
         r: &Rc<RefCell<Relater>>,
-        source: TypeId,
-        target: TypeId,
+        key: (u32, u32),
+        print: impl FnOnce(&mut Checker) -> [String; 2],
     ) -> [String; 2] {
         let state = |c: &Checker| {
             (
@@ -1774,18 +1798,16 @@ impl Checker {
             )
         };
         let before = state(self);
-        if let Some((mark, names)) = r.borrow().type_names.get(&(source, target))
+        if let Some((mark, text)) = r.borrow().texts.get(&key)
             && *mark == before.0
         {
-            return names.clone();
+            return text.clone();
         }
-        let names: [String; 2] = self.get_type_names_for_error_display(source, target).into();
+        let text = print(self);
         if state(self) == before {
-            let mut rb = r.borrow_mut();
-            rb.type_names
-                .insert((source, target), (before.0, names.clone()));
+            r.borrow_mut().texts.insert(key, (before.0, text.clone()));
         }
-        names
+        text
     }
 
     // Go: checker/relater.go:4784 reportRelationError
