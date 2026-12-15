@@ -18,13 +18,23 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 pub use os::{map, purge, reserve};
 
-/// The end of the range that `reserve` got, or 0. It is the range with the
-/// lowest addresses.
-static RESERVED: AtomicUsize = AtomicUsize::new(0);
+/// The start and the end of the range that `reserve` got.
+static RESERVED: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+
+fn is_reserved(at: usize, len: usize) -> bool {
+    let [start, end] = &RESERVED;
+    start.load(Relaxed) <= at && at + len <= end.load(Relaxed)
+}
+
+fn set_reserved(at: usize, len: usize) {
+    let [start, end] = &RESERVED;
+    start.store(at, Relaxed);
+    end.store(at + len, Relaxed);
+}
 
 #[cfg(unix)]
 mod os {
-    use super::{RESERVED, Relaxed};
+    use super::{is_reserved, set_reserved};
     use std::ops::Range;
 
     const READ_WRITE: libc::c_int = libc::PROT_READ | libc::PROT_WRITE;
@@ -67,7 +77,7 @@ mod os {
     /// multiple of `step` bytes later, but before `end`. Returns the address.
     /// `None` when there is no memory.
     pub fn map(mut at: usize, len: usize, step: usize, end: usize) -> Option<usize> {
-        if at + len <= RESERVED.load(Relaxed) {
+        if is_reserved(at, len) {
             return Some(at);
         }
         while at + len <= end {
@@ -83,7 +93,7 @@ mod os {
     /// nothing can use. When it fails, `map` still works.
     pub fn reserve(at: usize, len: usize, guard: usize) {
         if cfg!(target_vendor = "apple") && map_at(at, len, READ_WRITE) == Some(true) {
-            RESERVED.store(at + len, Relaxed);
+            set_reserved(at, len);
             map_at(at + len, guard, libc::PROT_NONE);
         }
     }
@@ -111,7 +121,7 @@ mod os {
 
     #[cfg(any(target_os = "linux", target_os = "android"))]
     unsafe fn give_back(at: usize, len: usize) -> bool {
-        use std::sync::atomic::AtomicBool;
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
         /// It gave zeros before.
         static WORKS: AtomicBool = AtomicBool::new(false);
         let first = std::ptr::with_exposed_provenance_mut::<u8>(at);
@@ -147,7 +157,7 @@ mod os {
 
 #[cfg(windows)]
 mod os {
-    use super::{RESERVED, Relaxed};
+    use super::{is_reserved, set_reserved};
     use std::ops::Range;
 
     const MEM_COMMIT: u32 = 0x1000;
@@ -174,7 +184,7 @@ mod os {
     /// address. `None` when there is no memory.
     pub fn map(mut at: usize, len: usize, step: usize, end: usize) -> Option<usize> {
         const ERROR_INVALID_ADDRESS: i32 = 487;
-        let kind = if at + len <= RESERVED.load(Relaxed) {
+        let kind = if is_reserved(at, len) {
             MEM_COMMIT
         } else {
             MEM_COMMIT | MEM_RESERVE
@@ -195,7 +205,7 @@ mod os {
     /// nothing can use. When it fails, `map` still works.
     pub fn reserve(at: usize, len: usize, guard: usize) {
         if alloc(at, len + guard, MEM_RESERVE) {
-            RESERVED.store(at + len, Relaxed);
+            set_reserved(at, len);
         }
     }
 

@@ -362,7 +362,7 @@ impl<'a> Parser<'a> {
             equals_greater_than_token,
             body,
         );
-        let result = self.finish_node(arrow, pos);
+        let result = self.finish_node_with_id(arrow, pos);
         self.with_js_doc(result, jsdoc);
         self.check_js_syntax(result);
         result
@@ -550,7 +550,7 @@ impl<'a> Parser<'a> {
             equals_greater_than_token,
             body,
         );
-        let result = self.finish_node(arrow, pos);
+        let result = self.finish_node_with_id(arrow, pos);
         self.with_js_doc(result, jsdoc);
         result
     }
@@ -1839,8 +1839,14 @@ impl<'a> Parser<'a> {
     // Go: parser.go:5447 isStartOfOptionalPropertyOrElementAccessChain
     pub fn is_start_of_optional_property_or_element_access_chain(&mut self) -> bool {
         self.token == SyntaxKind::QuestionDotToken
-            && self
-                .look_ahead(Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template)
+            // PERF: the next byte tells it for a name, `[` and `(`.
+            && match self.scanner.peek()[0] {
+                b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'[' => true,
+                b'(' => false,
+                _ => self.look_ahead(
+                    Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template,
+                ),
+            }
     }
 
     // Go: parser.go:5451 nextTokenIsIdentifierOrKeywordOrOpenBracketOrTemplate
@@ -1897,7 +1903,7 @@ impl<'a> Parser<'a> {
                 );
             }
         }
-        self.finish_node(property_access, pos)
+        self.finish_node_with_id(property_access, pos)
     }
 
     // Go: parser.go:5473 tryReparseOptionalChain
@@ -2006,7 +2012,7 @@ impl<'a> Parser<'a> {
                         NodeFlags::NONE
                     },
                 );
-                let node = self.finish_node(node, pos);
+                let node = self.finish_node_with_id(node, pos);
                 expression = self.check_js_syntax(node);
                 self.unparse_expression_with_type_arguments(inner, type_arguments, expression);
                 continue;

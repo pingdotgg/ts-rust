@@ -521,7 +521,9 @@ impl Checker {
                     is_call_like_or_function_like_expression,
                 );
             }
+            self.forget_settled_signatures();
             let result = f(self);
+            self.forget_settled_signatures();
             for (links_node, resolved_signature) in cached_resolved_signatures {
                 self.link_signature(links_node, resolved_signature);
             }

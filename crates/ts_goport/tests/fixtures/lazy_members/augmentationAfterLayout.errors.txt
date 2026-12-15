@@ -1,0 +1,5 @@
+augmentationAfterLayout.ts(3,45): error TS2687: All declarations of 'changed' must have identical modifiers.
+augmentationAfterLayout.ts(3,45): error TS2717: Subsequent property declarations must have the same type.  Property 'changed' must be of type 'T', but here has type 'T | undefined'.
+augmentationAfterLayout.ts(4,7): error TS2741: Property 'changed' is missing in type '{ looked: string; first: string; }' but required in type 'Foo<string>'.
+foo.d.ts(1,38): error TS2687: All declarations of 'changed' must have identical modifiers.
+second.ts(2,16): error TS2671: Cannot augment module './bar' because it resolves to a non-module entity.

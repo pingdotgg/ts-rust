@@ -38,6 +38,14 @@ go_flags!(CheckFlags, u32 {
     // PORT: not in Go. Property of a union: each object constituent that has
     // it accepts `undefined` (`get_optional_discriminants`).
     ACCEPTS_UNDEFINED = 0x8000000;
+    // Not in Go: what the binder knows of all declarations of a symbol. A symbol
+    // without the bit can still have such declarations only.
+    NO_MODIFIERS = 0x10000000; // no declaration has combined modifier flags or a private name
+    NO_DEPRECATION = 0x20000000; // no declaration has NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG
+    NO_DYNAMIC_MEMBERS = 0x40000000; // no declaration has a member with a dynamic name
+    PLAIN_DECLARATIONS = 0x30000000;
+    MAYBE_MERGED = 0x80000000; // not in Go: a checker merged the symbol into another one
+    NOT_IN_GO = 0xf8000000;
     SYNTHETIC = 6; // CheckFlagsSynthetic
     NON_UNIFORM_AND_LITERAL = 0xc0; // CheckFlagsNonUniformAndLiteral
     PARTIAL = 0x30; // CheckFlagsPartial
@@ -142,6 +150,13 @@ go_flags!(NodeFlags, u32 {
     POSSIBLY_CONTAINS_DEPRECATED_TAG = 0x4000000; // NodeFlagsPossiblyContainsDeprecatedTag
     UNREACHABLE = 0x8000000; // NodeFlagsUnreachable
     REPARSER_TRANSFORMED_LITERAL = 0x10000000; // NodeFlagsReparserTransformedLiteral
+    // PERF (not in Go): parser context of the nodes in a type literal, an interface, a type
+    // alias, a class property, a static block, a computed name or a decorator.
+    IN_TYPE_OR_PROPERTY = 0x20000000;
+    // PERF (not in Go): parser context of the true type of a conditional type and of the type of
+    // a mapped type.
+    IN_TRUE_OR_MAPPED_TYPE = 0x40000000;
+    NOT_IN_GO = 0x60000000;
     BLOCK_SCOPED = 7; // NodeFlagsBlockScoped
     CONSTANT = 6; // NodeFlagsConstant
     AWAIT_USING = 6; // NodeFlagsAwaitUsing

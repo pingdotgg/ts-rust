@@ -341,9 +341,75 @@ pub struct Relation {
     /// Plain keys with an id of 2^28 or more.
     pub plain_wide: FlatMap<PlainRelationKey, RelationComparisonResult>,
     pub generic: FlatMap<CacheHashKey, RelationComparisonResult>,
+    /// The results of a string or template literal type and the template
+    /// literal types of 64 ids, by source id and target id / 64.
+    // PERF: Sentry has 1.4 M failed pairs of this kind, more than half of its
+    // assignable results. Each was a cache miss in `plain`. The templates of
+    // a mapped type have ids side by side.
+    templates: FxHashMap<(u32, u32), TemplateResults>,
+    /// The number of `TemplateResults::failed` bits.
+    failed_templates: usize,
+}
+
+/// A bit for each target.
+#[derive(Clone, Copy, Debug, Default)]
+struct TemplateResults {
+    /// The pair failed with no relater, and `plain` does not have it.
+    failed: u64,
+    /// A relater compared the pair, so `plain` can have it.
+    compared: u64,
+}
+
+fn template_key(source: TypeId, target: TypeId) -> RelationKey {
+    RelationKey::Plain(PlainRelationKey {
+        source: source.id(),
+        target: target.id(),
+        intersection_state: 0,
+    })
 }
 
 impl Relation {
+    #[inline]
+    fn template_results(&mut self, source: TypeId, target: TypeId) -> (&mut TemplateResults, u64) {
+        let word = (source.id(), target.id() / 64);
+        let results = self.templates.entry(word).or_default();
+        (results, 1 << (target.id() % 64))
+    }
+
+    /// Stores that `source` failed against the template literal type
+    /// `target` with no relater. False when the relation has a result.
+    pub fn fail_template(&mut self, source: TypeId, target: TypeId) -> bool {
+        let (results, bit) = self.template_results(source, target);
+        if results.failed & bit != 0 {
+            return false;
+        }
+        if results.compared & bit == 0 {
+            results.failed |= bit;
+            self.failed_templates += 1;
+            return true;
+        }
+        let key = template_key(source, target);
+        let is_new = self.get(key) == RelationComparisonResult::NONE;
+        if is_new {
+            self.set(key, RelationComparisonResult::FAILED);
+        }
+        is_new
+    }
+
+    /// A relater compares this pair now, so its result goes to `plain`.
+    pub fn compare_template(&mut self, source: TypeId, target: TypeId) {
+        let (results, bit) = self.template_results(source, target);
+        results.compared |= bit;
+        if results.failed & bit != 0 {
+            results.failed &= !bit;
+            self.failed_templates -= 1;
+            self.set(
+                template_key(source, target),
+                RelationComparisonResult::FAILED,
+            );
+        }
+    }
+
     // Go: checker/relater.go:102 Relation.get
     #[inline]
     pub fn get(&self, key: RelationKey) -> RelationComparisonResult {
@@ -374,7 +440,8 @@ impl Relation {
 
     // Go: checker/relater.go:113 Relation.size
     pub fn size(&self) -> i32 {
-        (self.plain.used + self.plain_wide.len() + self.generic.len()) as i32
+        (self.plain.used + self.plain_wide.len() + self.generic.len() + self.failed_templates)
+            as i32
     }
 }
 
@@ -1883,10 +1950,9 @@ impl Checker {
     fn is_weak_resolved_object_type(&self, t: TypeId) -> bool {
         t.signatures().is_empty()
             && t.index_infos().is_empty()
-            && t.has_properties()
-            && self
-                .layout_properties(t)
-                .into_iter()
+            && !t.properties().is_empty()
+            && t.properties()
+                .declared()
                 .all(|p| p.flags().intersects(SymbolFlags::OPTIONAL))
     }
 
@@ -1897,8 +1963,8 @@ impl Checker {
         target: TypeId,
         is_comparing_jsx_attributes: bool,
     ) -> bool {
-        for prop in self.get_properties_of_type(source) {
-            if self.is_known_property(target, prop.name(), is_comparing_jsx_attributes) {
+        for name in self.lazy_properties_of_type(source).names() {
+            if self.is_known_property(target, name, is_comparing_jsx_attributes) {
                 return true;
             }
         }
@@ -1935,7 +2001,7 @@ impl Checker {
                 .get_property_of_object_type_key(target_type, TableKey::Name(name))
                 .is_some()
                 || self
-                    .get_applicable_index_info_for_name(target_type, &name)
+                    .get_applicable_index_info_for_name(target_type, name.into())
                     .is_some()
                 || is_late_bound_name(&name)
                     && self

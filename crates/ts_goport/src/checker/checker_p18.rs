@@ -250,9 +250,17 @@ impl Checker {
         symbol: SymbolId,
         resolution_kind: MembersOrExportsResolutionKind,
     ) -> SymbolTable {
+        let is_static = resolution_kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS;
+        // PERF: only a dynamic name can be late-bound, and the binder saw all
+        // names. Then this does not read each member.
+        let has_dynamic_members = !symbol
+            .check_flags()
+            .intersects(CheckFlags::NO_DYNAMIC_MEMBERS);
+        if !is_static && !has_dynamic_members {
+            return self.combine_symbol_tables(symbol.members(), SymbolTable::NIL);
+        }
         let links = self.members_and_exports_links(symbol);
         if links.table(resolution_kind).is_nil() {
-            let is_static = resolution_kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS;
             let mut early_symbols = symbol.exports();
             if !is_static {
                 early_symbols = symbol.members();
@@ -264,7 +272,12 @@ impl Checker {
             self.infer_memo.partial += 1;
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
-            for decl in symbol.declarations() {
+            let declarations = if has_dynamic_members {
+                symbol.declarations()
+            } else {
+                List::NIL
+            };
+            for decl in declarations {
                 for member in get_members_of_declaration(decl) {
                     if is_static == has_static_modifier(member) {
                         if self.has_late_bindable_name(member) {
@@ -529,6 +542,18 @@ impl Checker {
         links.resolved_exports()
     }
 
+    /// True when the exports of the module are known, and none was merged into
+    /// another symbol.
+    pub fn has_only_unmerged_exports(&self, module_symbol: SymbolId) -> bool {
+        let exports = self
+            .find_module_symbol_links(module_symbol)
+            .resolved_exports();
+        exports.is_some()
+            && exports
+                .values()
+                .all(|export| self.get_merged_symbol(export) == export)
+    }
+
     // Go: checker/checker.go:16556 getExportsOfModuleWorker
     pub fn get_exports_of_module_worker(
         &mut self,
@@ -765,7 +790,16 @@ impl Checker {
                     self.symbol_to_string(symbol)
                 );
             }
-            let mut target = self.get_target_of_alias_declaration(node);
+            let effects = self.search_effects();
+            let immediate_target = self.get_target_of_alias_declaration(node);
+            // PERF: Go searches for the target again in getTypeOfAlias and in
+            // getImmediateAliasedSymbol. A search that left nothing behind
+            // gives the same answer again.
+            let repeats = immediate_target.is_some()
+                && effects == self.search_effects()
+                && self.serialization_level == 0
+                && self.globals_complete;
+            let mut target = immediate_target;
             if is_non_local_alias(
                 target,
                 SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
@@ -788,9 +822,17 @@ impl Checker {
                 );
                 let unknown_symbol = self.unknown_symbol;
                 links.set_alias_target(unknown_symbol);
+            } else if repeats {
+                links.set_immediate_target(immediate_target);
+                links.set_search_repeats(true);
             }
         }
         links.alias_target()
+    }
+
+    /// The numbers of symbols, types and errors that a search can change.
+    fn search_effects(&self) -> (u32, u32, i32) {
+        (self.symbol_count, self.type_count, self.diagnostics.count)
     }
 
     // Go: checker/checker.go:16701 resolveIndirectionAlias

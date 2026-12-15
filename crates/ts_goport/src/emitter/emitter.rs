@@ -25,7 +25,7 @@ use crate::frontend::tspath::{
 use crate::printer::EmitResolver;
 use crate::program::EmitHost;
 use crate::sourcemap::generator::{Generator, new_generator};
-use crate::transformers::reference_resolver::new_binder_reference_resolver;
+use crate::transformers::reference_resolver::BinderReferenceResolver;
 use crate::transformers::transformer::{
     EmitResolverReferenceResolver, TransformOptions, TransformReferenceResolver, TransformerBox,
 };
@@ -826,7 +826,7 @@ pub fn get_script_transformers(
     let reference_resolver: Rc<dyn TransformReferenceResolver> = if emit_resolver_references {
         Rc::new(EmitResolverReferenceResolver(emit_resolver.clone()))
     } else {
-        Rc::new(new_binder_reference_resolver(options))
+        Rc::new(BinderReferenceResolver::new(options))
     };
 
     let opts = TransformOptions {

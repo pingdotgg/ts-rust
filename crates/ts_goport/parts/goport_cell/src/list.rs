@@ -355,6 +355,71 @@ pub fn debug_handle(name: &str, bits: u32, f: &mut std::fmt::Formatter<'_>) -> s
     write!(f, "{name}#{bits}")
 }
 
+// ── Column ────────────────────────────────────────────────────────────
+
+/// The elements of a `List`, or the values of a `NameMap` from which nothing
+/// is removed, in order.
+// PERF: a loop over it reads one word for each value, for both.
+#[derive(Clone, Copy)]
+pub struct Column<T> {
+    object: u32,
+    /// The bytes before the first value, and from one value to the next.
+    first: u32,
+    step: u32,
+    len: u32,
+    value: PhantomData<fn() -> T>,
+}
+
+impl<T: Word> Column<T> {
+    #[inline(always)]
+    pub(crate) fn new(object: u32, first: usize, step: usize, len: usize) -> Self {
+        Self {
+            object,
+            first: first as u32,
+            step: step as u32,
+            len: len as u32,
+            value: PhantomData,
+        }
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn len(self) -> usize {
+        self.len as usize
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    /// The handle of the memory of the values.
+    #[inline(always)]
+    #[must_use]
+    pub fn object(self) -> u32 {
+        self.object
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn get(self, i: usize) -> T {
+        assert!(i < self.len(), "no value {i} in a column of {}", self.len);
+        self.load(i)
+    }
+
+    #[inline(always)]
+    fn load(self, i: usize) -> T {
+        let offset = self.first as usize + i * self.step as usize;
+        T::from_bits(raw::load32(self.object, offset))
+    }
+
+    #[inline(always)]
+    pub fn iter(self) -> impl Iterator<Item = T> + Clone {
+        (0..self.len()).map(move |i| self.load(i))
+    }
+}
+
 // ── List ──────────────────────────────────────────────────────────────
 
 /// Go `[]T` that is not written again after it is made, for a `T` that a
@@ -477,6 +542,15 @@ impl<T: Scalar> List<T> {
         }
         raw::store32(h, 0, n as u32);
         Self(h, PhantomData)
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn column(self) -> Column<T>
+    where
+        T: Word,
+    {
+        Column::new(self.0, Self::FIRST, T::SIZE, self.len())
     }
 
     /// The elements. Private, as the slice must not outlive the owner of the
@@ -853,19 +927,26 @@ mod tests {
         let _ = List::new(&heap, &[1u32, 2, 3])[3];
     }
 
+    /// Of 64 MiB, one half keeps its memory (`KEEP` in `heap.rs`), and the
+    /// system gets the other half. Both read as zeros.
     #[test]
     fn a_dropped_owner_gives_its_chunks_back_as_zeros() {
+        const N: u32 = if cfg!(miri) { 10_000 } else { 2_000_000 };
         let _one = crate::heap::ONE_TEST.lock();
         let heap = Bump::new();
-        for i in 0..10_000 {
-            let pair = Pair::alloc(&heap);
-            assert_eq!((pair.flags(), pair.other()), (0, Pair::NIL));
-            pair.set_flags(i + 1);
+        let first = Pair::alloc(&heap);
+        let mut last = first;
+        for i in 0..N {
+            last.set_flags(i + 1);
+            last = Pair::alloc(&heap);
+            assert_eq!((last.flags(), last.other()), (0, Pair::NIL));
         }
-        assert!(heap.bytes() >= 320_000);
+        last.set_flags(1);
+        assert!(heap.bytes() >= 32 * N as usize);
         drop(heap);
+        assert_eq!((first.flags(), last.flags()), (0, 0));
         let again = Bump::new();
-        for _ in 0..10_000 {
+        for _ in 0..N {
             assert_eq!(Pair::alloc(&again).flags(), 0);
         }
     }

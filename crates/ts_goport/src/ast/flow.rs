@@ -6,15 +6,20 @@
 //! |---------------------------------------|-------|------------------|------------|--------------|------------|
 //! | unreachable, start                    | 8     | node             |            |              |            |
 //! | branch label, loop label              | 8     | antecedents      |            |              |            |
-//! | assignment, condition, call, mutation | 16    | node             | antecedent |              |            |
+//! | assignment, call, mutation            | 16    | node             | antecedent | notes        |            |
+//! | condition                             | 24    | node             | antecedent | notes        | checkers   |
 //! | switch clause                         | 24    | switch statement | antecedent | clause start | clause end |
 //! | reduce label                          | 16    | target           | antecedent | antecedents  |            |
 //!
 //! As in Go, a field that the kind does not have reads as nil.
+//!
+//! PERF: Go's checker has maps from a flow node to what it found out about
+//! it. Here a checker sets its own bit (`checker_bit`) in the flow node,
+//! which a walk reads anyway. A bit only saves work: it can get lost when
+//! two threads write the same flow node.
 
-use crate::ast::Node;
-use crate::flags::FlowFlags;
-use goport_cell::heap::{Bump, owner};
+use crate::prelude::*;
+use goport_cell::heap::{Bump, owner, raw};
 use goport_cell::heap_struct;
 use goport_cell::list::{List, Scalar};
 
@@ -32,8 +37,134 @@ const ANTECEDENTS: usize = 4;
 const TARGET: usize = 4;
 const ANTECEDENT: usize = 8;
 const REDUCED: usize = 12;
+const NOTES: usize = 12;
+const CHECKERS: usize = 16;
 const CLAUSE_START: usize = 12;
 const CLAUSE_END: usize = 16;
+
+/// A set of names: one bit for each name. Two names can have the same bit, so
+/// it only tells that a name is not in the set. Bit 0 is for what is no name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NameSet(u32);
+
+impl NameSet {
+    pub const ALL: Self = Self(!0);
+    /// No name.
+    pub const NONE: Self = Self(1);
+
+    #[inline]
+    #[must_use]
+    pub fn with(self, name: Name) -> Self {
+        let hash = name.id().wrapping_mul(0x9e37_79b9);
+        Self(self.0 | 2 << ((u64::from(hash) * 31) >> 32))
+    }
+
+    /// The name of the target `node` of an assignment. `ALL` when Go's
+    /// checker does more with the target than to compare its name.
+    fn of_target(node: Node) -> Self {
+        let name = match node.kind() {
+            // `for (const x in y)` also narrows `y`.
+            SyntaxKind::VariableDeclaration
+                if node.parent().parent().kind() == SyntaxKind::ForInStatement =>
+            {
+                return Self::ALL;
+            }
+            SyntaxKind::VariableDeclaration
+            | SyntaxKind::BindingElement
+            | SyntaxKind::PropertyAccessExpression => node.name(),
+            // Go resolves an identifier.
+            _ => return Self::ALL,
+        };
+        match name.kind() {
+            SyntaxKind::Identifier | SyntaxKind::PrivateIdentifier => {
+                Self(0).with(name.text_name())
+            }
+            _ => Self::ALL,
+        }
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn intersects(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+}
+
+/// The references that a condition can narrow, or that Go does more with than
+/// to compare them (`Checker::passes_condition`). A reference counts with its
+/// root and its first property, so `x.a.b` is `x.a`. Two of them can have the
+/// same bit, so a set only tells that a reference is not in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mentions(u32);
+
+impl Mentions {
+    /// The reference that no condition leaves alone.
+    pub const ALL: Self = Self(!0);
+    /// Every condition has this one: it is only in `ALL`.
+    const SOME: Self = Self(1);
+    /// All accesses: Go resolves the key of an element access.
+    pub const ACCESS: Self = Self(2);
+    /// Go inlines an alias (`const ok = x > 1`) for a constant reference.
+    pub const ALIAS: Self = Self(4);
+
+    #[inline]
+    fn hash(key: u32) -> Self {
+        let hash = u64::from(key.wrapping_mul(0x9e37_79b9));
+        Self(8 << ((hash * 29) >> 32))
+    }
+
+    /// The reference `root`. `this` is the empty name.
+    #[inline]
+    #[must_use]
+    pub fn root(root: Name) -> Self {
+        Self::hash(root.id())
+    }
+
+    /// Every access that starts with `root`.
+    #[inline]
+    #[must_use]
+    pub fn inside(root: Name) -> Self {
+        Self::hash(!root.id())
+    }
+
+    /// Every access that starts with `root.first`.
+    #[inline]
+    #[must_use]
+    pub fn property(root: Name, first: Name) -> Self {
+        Self::hash(root.id().rotate_left(16) ^ first.id())
+    }
+
+    /// Another set for the same references: as the object of a discriminant.
+    /// Go narrows `x` by `x.kind` only when its type is a union.
+    #[inline]
+    #[must_use]
+    pub fn objects(self) -> Self {
+        // Turns the bits of the hash, and keeps the 3 others.
+        Self(self.0 & 7 | (self.0 & !7) << 11 | self.0 >> 18 & !7)
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+}
+
+impl std::ops::BitOr for Mentions {
+    type Output = Self;
+
+    #[inline(always)]
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+/// The bit of the checker with this number (from 1) in the flow nodes: one
+/// that no Go flag has. Later checkers have none.
+#[must_use]
+pub fn checker_bit(number: u32) -> FlowFlags {
+    FlowFlags(FlowFlags::SHARED.0.checked_shl(number).unwrap_or(0))
+}
 
 impl FlowNodeId {
     /// Go `&FlowNode{Flags: flags}` for a kind without an antecedent.
@@ -47,7 +178,16 @@ impl FlowNodeId {
     /// Go `&FlowNode{Flags: flags, Node: node, Antecedent: antecedent}`.
     #[must_use]
     pub fn new_ex(heap: &Bump, flags: FlowFlags, node: Node, antecedent: Self) -> Self {
-        Self::with_bytes(heap, 16, flags, node, antecedent)
+        if flags.intersects(FlowFlags::CONDITION) {
+            let flow = Self::with_bytes(heap, 24, flags, node, antecedent);
+            Scalar::store(flow.bits(), NOTES, Mentions::SOME.0);
+            return flow;
+        }
+        let flow = Self::with_bytes(heap, 16, flags, node, antecedent);
+        if flags.intersects(FlowFlags::ASSIGNMENT) {
+            Scalar::store(flow.bits(), NOTES, NameSet::of_target(node).0);
+        }
+        flow
     }
 
     #[inline]
@@ -95,6 +235,62 @@ impl FlowNodeId {
             return Self::NIL;
         }
         Scalar::load(self.bits(), ANTECEDENT)
+    }
+
+    /// Go `flow.Antecedent` of a kind that has one.
+    // PERF: no second read of the flags.
+    #[inline(always)]
+    #[must_use]
+    pub fn next(self) -> Self {
+        debug_assert!(self.antecedent().is_some(), "no antecedent");
+        Scalar::load(self.bits(), ANTECEDENT)
+    }
+
+    /// The name of the target of the assignment at this flow node.
+    // PERF: a walk passes most assignments without a read of their nodes.
+    #[inline(always)]
+    #[must_use]
+    pub fn assigned_name(self) -> NameSet {
+        debug_assert!(self.flags().intersects(FlowFlags::ASSIGNMENT));
+        NameSet(Scalar::load(self.bits(), NOTES))
+    }
+
+    /// True when the checker with this bit knows that the call at this flow
+    /// node has no effects signature.
+    #[inline(always)]
+    #[must_use]
+    pub fn has_no_effects(self, checker: FlowFlags) -> bool {
+        debug_assert!(self.flags().intersects(FlowFlags::CALL), "not a call");
+        <FlowFlags as Scalar>::load(self.bits(), NOTES).intersects(checker)
+    }
+
+    pub fn set_has_no_effects(self, checker: FlowFlags) {
+        let checkers: FlowFlags = Scalar::load(self.bits(), NOTES);
+        Scalar::store(self.bits(), NOTES, checkers | checker);
+    }
+
+    /// The references of `f` that the condition at this flow node mentions: all
+    /// of them while the checker with this bit has not read the condition.
+    #[inline(always)]
+    #[must_use]
+    pub fn mentions(self, checker: FlowFlags, f: Mentions) -> Mentions {
+        if self.has_mentions(checker) {
+            Mentions(raw::load32(self.bits(), NOTES) & f.0)
+        } else {
+            f
+        }
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn has_mentions(self, checker: FlowFlags) -> bool {
+        debug_assert!(self.flags().intersects(FlowFlags::CONDITION));
+        <FlowFlags as Scalar>::load(self.bits(), CHECKERS).intersects(checker)
+    }
+
+    pub fn set_mentions(self, checker: FlowFlags, mentions: Mentions) {
+        raw::or32(self.bits(), NOTES, mentions.0);
+        raw::or32(self.bits(), CHECKERS, checker.0);
     }
 
     /// Go `flow.Antecedents`: a list in the order of the Go linked list.

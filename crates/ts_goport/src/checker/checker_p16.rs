@@ -128,6 +128,10 @@ impl Checker {
 
     // Go: checker/checker.go:14322 isDeprecatedSymbol
     pub fn is_deprecated_symbol(&mut self, symbol: SymbolId) -> bool {
+        // PERF: nearly all symbols end here.
+        if symbol.check_flags().intersects(CheckFlags::NO_DEPRECATION) {
+            return false;
+        }
         let parent_symbol = self.get_parent_of_symbol(symbol);
         let declarations = symbol.declarations();
         if parent_symbol.is_some() && declarations.len() > 1 {
@@ -595,15 +599,23 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14625 getMergedSymbol
+    // PERF: this runs for each use of a name, and few symbols are merged. The
+    // mark is in the symbol (the nil symbol has none), so most calls ask no
+    // map.
+    #[inline]
     pub fn get_merged_symbol(&self, symbol: SymbolId) -> SymbolId {
-        if symbol.is_some() {
-            if let Some(&merged) = self.merged_symbols.get(&symbol) {
-                if merged.is_some() {
-                    return merged;
-                }
-            }
+        if !symbol.check_flags().intersects(CheckFlags::MAYBE_MERGED) {
+            return symbol;
         }
-        symbol
+        self.merged_symbol_of_marked(symbol)
+    }
+
+    #[inline(never)]
+    fn merged_symbol_of_marked(&self, symbol: SymbolId) -> SymbolId {
+        match self.merged_symbols.get(&symbol) {
+            Some(&merged) if merged.is_some() => merged,
+            _ => symbol,
+        }
     }
 
     // Go: checker/checker.go:14635 getParentOfSymbol
@@ -620,6 +632,7 @@ impl Checker {
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
         self.merged_symbols.insert(source, target);
+        source.mark_merged();
     }
 
     // Go: checker/checker.go:14646 getResolvedTarget (ts#64469)
@@ -1255,11 +1268,7 @@ impl Checker {
                 symbol_from_variable =
                     self.resolve_symbol_ex(symbol_from_variable, dont_resolve_alias);
                 let mut export_container = target_symbol;
-                let has_export_equals = module_symbol.is_some()
-                    && module_symbol
-                        .exports()
-                        .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
-                        .is_some();
+                // Only the binder gives a module its `export=`.
                 if has_export_equals {
                     // For `export =` modules, supplemental type/namespace exports live on the original module symbol.
                     export_container = module_symbol;
@@ -1418,13 +1427,12 @@ impl Checker {
     ) -> SymbolId {
         if symbol.flags().intersects(SymbolFlags::MODULE) {
             let name: TableKey<'a> = name.into();
-            let name_text = name.text();
             let exports = self.get_exports_of_symbol(symbol);
             let export_symbol = exports.get(name);
             let resolved = self.resolve_symbol_ex(export_symbol, dont_resolve_alias);
             let export_star_declaration = self
                 .find_module_symbol_links(symbol)
-                .type_only_export_star(name_text);
+                .type_only_export_star(name);
             self.mark_symbol_of_alias_declaration_if_type_only(specifier, export_star_declaration);
             return resolved;
         }
@@ -1442,16 +1450,6 @@ impl Checker {
         if !(ModuleKind::NODE16 <= self.module_kind && self.module_kind <= ModuleKind::NODE_NEXT) {
             return false;
         }
-        let is_json_module = |module: SymbolId| {
-            let target_file = get_source_file_of_module(module);
-            target_file.is_some()
-                && with_source_file_info(target_file, |info| {
-                    let file_name = info.file_name();
-                    info.script_kind == ScriptKind::JSON
-                        || file_name.ends_with(".d.json.ts")
-                            && tspath_get_declaration_file_extension(file_name) == ".d.json.ts"
-                })
-        };
         // PERF: Go reads the mode of `usage` first. It is a lookup in the program, and few modules are JSON.
         if resolved_module.is_some() && !is_json_module(resolved_module)
             || self.get_emit_syntax_for_module_specifier_expression(usage) != ModuleKind::ES_NEXT
@@ -1685,4 +1683,16 @@ fn tspath_get_base_file_name(path: &str) -> &str {
         Some(i) => &trimmed[i + 1..],
         None => trimmed,
     }
+}
+
+fn is_json_module(module: SymbolId) -> bool {
+    let file = get_source_file_of_module(module);
+    // PERF: the flags of the file answer for all but declaration files.
+    is_in_json_file(file)
+        || file.flags().intersects(NodeFlags::AMBIENT)
+            && with_source_file_info(file, |info| {
+                let name = info.file_name();
+                name.ends_with(".d.json.ts")
+                    && tspath_get_declaration_file_extension(name) == ".d.json.ts"
+            })
 }

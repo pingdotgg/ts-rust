@@ -190,19 +190,20 @@ impl Checker {
         let mut omit_key_type = self.get_union_type(&literal_types);
         let mut spreadable_properties: Vec<SymbolId> = Vec::new();
         let mut unspreadable_to_rest_keys: Vec<TypeId> = Vec::new();
-        for prop in self.get_properties_of_type(source) {
+        let source_properties = self.lazy_properties_of_type(source);
+        for (i, declared) in source_properties.declared().enumerate() {
             let literal_type_from_property = self.get_literal_type_from_property(
-                prop,
+                declared,
                 TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE,
                 false,
             );
             if !self.is_type_assignable_to(literal_type_from_property, omit_key_type)
                 && !self
-                    .get_declaration_modifier_flags_from_symbol(prop)
+                    .get_declaration_modifier_flags_from_symbol(declared)
                     .intersects(ModifierFlags::PRIVATE | ModifierFlags::PROTECTED)
-                && self.is_spreadable_property(prop)
+                && self.is_spreadable_property(declared)
             {
-                spreadable_properties.push(prop);
+                spreadable_properties.push(self.property_at(source_properties, i, declared));
             } else {
                 unspreadable_to_rest_keys.push(literal_type_from_property);
             }
@@ -1452,8 +1453,13 @@ impl Checker {
                 return self.error_type;
             }
             let target_symbol = self.resolve_alias(symbol);
-            let alias_declaration = self.get_declaration_of_alias_symbol(symbol);
-            let export_symbol = self.get_target_of_alias_declaration(alias_declaration);
+            let alias_links = self.alias_symbol_links(symbol);
+            let export_symbol = if alias_links.search_repeats() {
+                alias_links.immediate_target()
+            } else {
+                let alias_declaration = self.get_declaration_of_alias_symbol(symbol);
+                self.get_target_of_alias_declaration(alias_declaration)
+            };
             // It only makes sense to get the type of a value symbol. If the result of resolving
             // the alias is not a value, then it has no type. To get the type associated with a
             // type symbol, call getDeclaredTypeOfSymbol.
