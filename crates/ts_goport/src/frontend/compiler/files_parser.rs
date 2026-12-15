@@ -119,8 +119,6 @@ pub struct ParseTask {
     pub import_helpers_import_specifier: Node,
     pub jsx_runtime_import_specifier: Option<Rc<JsxRuntimeImportSpecifier>>,
 
-    /// The load that a parse worker made, until `take_file` gives the file.
-    worker_load: Option<Box<FileLoad>>,
     /// The hash of the path in lower case (`case_hash`).
     case_hash: u64,
     /// The index of the path in `FilesParser::data`.
@@ -150,10 +148,7 @@ impl ParseTask {
         if let Some(load) = &mut worker_load
             && load.complete
         {
-            loader.count_file(false);
-            self.metadata = std::mem::take(&mut load.meta);
-            self.sub_tasks = std::mem::take(&mut load.sub_tasks);
-            self.worker_load = worker_load;
+            self.take_worker_load(loader, load);
             return;
         }
         let _trace = crate::tracing::get().map(|tr| {
@@ -331,18 +326,18 @@ impl ParseTask {
         self.sub_tasks = to_parse_type_refs;
     }
 
-    /// The end of a load that a parse worker made: this thread takes the
+    /// `load` with the complete load of a parse worker: this thread takes the
     /// file and makes the synthetic imports.
-    // PORT: not in Go. The walk of `get_processed_files` calls it, so the
-    // files get their stores in the order of the walk.
-    fn take_file(&mut self, loader: &FileLoader) {
-        let Some(load) = self.worker_load.take() else {
-            return;
-        };
+    // PORT: not in Go.
+    fn take_worker_load(&mut self, loader: &FileLoader, load: &mut FileLoad) {
+        loader.count_file(false);
+        self.metadata = std::mem::take(&mut load.meta);
         self.file = loader.parse_source_file(self);
         let Some(file) = self.file.clone() else {
             return;
         };
+        self.sub_tasks = std::mem::take(&mut load.sub_tasks);
+        self.resolutions_in_file = std::mem::take(&mut load.resolutions);
         let synthetic = loader.make_synthetic_imports(self, &load.synthetic, &file);
         for sub_task in self.sub_tasks.iter_mut().take(synthetic.len()) {
             if let Some(FileIncludeReason {
@@ -355,7 +350,6 @@ impl ParseTask {
                 data.synthetic = synthetic[synthetic.len() - from_end];
             }
         }
-        self.resolutions_in_file = load.resolutions;
     }
 }
 
@@ -1122,7 +1116,6 @@ impl FilesParser {
                                 .or_default()
                                 .insert(self.parser.tasks[id].normalized_file_path.clone())
                             {
-                                self.parser.tasks[id].take_file(loader);
                                 self.add_duplicate(id);
                             }
                             // Check if it differs only in drive letters its ok to ignore that error:
@@ -1147,8 +1140,6 @@ impl FilesParser {
                         }
                         None => self.seen[data] = Some(id),
                     }
-                    self.parser.tasks[id].take_file(loader);
-
                     if let Some(tasks_seen) = &mut self.tasks_seen_by_name_ignore_case {
                         let path_lower_case = self.parser.tasks[id].path.case_insensitive_key();
                         match tasks_seen.entry(path_lower_case) {
