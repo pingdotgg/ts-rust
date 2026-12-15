@@ -1267,6 +1267,7 @@ impl Checker {
         {
             return self.finish(frame, links.resolved_type(), t);
         }
+        self.drop_result(links.resolved_type());
         self.end(frame);
         if self.has_frames() {
             // Another thread was faster.

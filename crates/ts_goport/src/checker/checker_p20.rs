@@ -1424,6 +1424,7 @@ impl Checker {
             if self.get(links.resolved_type()).is_nil() {
                 return self.finish(frame, links.resolved_type(), t);
             }
+            self.drop_result(links.resolved_type());
             self.end(frame);
         }
         self.get(links.resolved_type())
@@ -1470,6 +1471,7 @@ impl Checker {
                 }
                 return self.finish(frame, links.new_write_type(&self.heap), write_type);
             }
+            self.drop_result(links.write_type());
             self.end(frame);
         }
         self.get(links.write_type())

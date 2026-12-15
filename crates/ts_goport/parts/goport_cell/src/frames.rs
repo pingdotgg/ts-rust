@@ -467,6 +467,17 @@ impl<P: Copy + PartialEq> Frames<P> {
         let _ = self.take(group.older, 0, FINAL);
     }
 
+    /// The caller of the running computation goes on with the result of a
+    /// thread that was faster, which is another one. The computation can have
+    /// read facts of both threads. When it has reported something (`low` is
+    /// then 0), that can be wrong, so the statement is lost.
+    pub fn drop_result(&mut self) {
+        // With `keep` it ends in any case.
+        if self.low() == 0 && self.first_low != 0 {
+            self.lost = true;
+        }
+    }
+
     /// Takes all private values out, when no computation runs. The memos must
     /// be empty, or the caller knows that the values are final.
     pub fn take_all(&mut self) -> Option<Group<P>> {

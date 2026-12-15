@@ -1374,10 +1374,22 @@ impl Checker {
         if known.to_bits() != 0 && !values.has(slot.code()) {
             #[cfg(debug_assertions)]
             self.note_twice(slot.code(), known.to_bits(), value.to_bits(), true);
+            if known.to_bits() != value.to_bits() {
+                self.frames.values.drop_result();
+            }
             return known;
         }
         values.put(slot.code(), slot.place(), value.to_bits());
         value
+    }
+
+    /// The computation of `slot` drops its own result, because the slot has a
+    /// value now.
+    pub(crate) fn drop_result(&mut self, slot: impl Slot) {
+        // Else it is of a computation inside of this one.
+        if self.has_frames() && self.get_final(slot).to_bits() != 0 {
+            self.frames.values.drop_result();
+        }
     }
 
     /// As `set`, for a value that does not depend on what the running

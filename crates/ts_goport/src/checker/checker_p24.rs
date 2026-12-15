@@ -1433,6 +1433,7 @@ impl Checker {
                 );
             }
         }
+        self.drop_result(slot);
         self.end(frame);
         self.get(slot)
     }

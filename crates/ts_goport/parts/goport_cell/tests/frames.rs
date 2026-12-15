@@ -200,6 +200,8 @@ struct Thread<'a> {
     context: Time,
     /// It runs with `keep`, and so does each statement inside of it.
     keep: bool,
+    /// The values whose computation has found an error in the statement.
+    reports: Vec<Thing>,
     /// The number of statements that have seen two values of a fact, in the
     /// outermost one.
     mixed: u32,
@@ -236,6 +238,7 @@ impl Thread<'_> {
         if self.frames.low() != FINAL {
             let known = self.load(place);
             if known.is_some() && !self.frames.has(u64::from(i)) {
+                self.frames.drop_result();
                 return known;
             }
             self.frames.put(u64::from(i), place, value.bits());
@@ -389,6 +392,13 @@ impl Thread<'_> {
             }
         }
         thing.set_parts(List::new(self.heap, &parts));
+        if !self.keep && self.is_mixed(&[thing]) {
+            // A computation that has read facts of two threads can find an
+            // error that is none. An error is for the statement, so the value
+            // is never final.
+            self.frames.depends_on(0);
+            self.reports.push(thing);
+        }
         self.depth -= 1;
         if self.open.remove(&i).is_some_and(|(_, asked)| asked) {
             self.frames.depends_on(0);
@@ -406,6 +416,7 @@ impl Thread<'_> {
     /// it has seen.
     fn statement(&mut self, asks: &[u32]) -> Vec<Thing> {
         let (context, kept, before) = (self.context, self.keep, self.mixed);
+        let outer_reports = std::mem::take(&mut self.reports);
         for round in 0.. {
             self.count.statements += 1;
             // Its values are not final, so only where that can be.
@@ -429,19 +440,22 @@ impl Thread<'_> {
             // A time means nothing after the statement.
             self.lose_memos();
             if good {
-                self.mixed += u32::from(!self.keep && self.is_mixed(&seen));
+                self.reports.extend(&seen);
+                self.mixed += u32::from(!self.keep && self.is_mixed(&self.reports));
+                self.reports = outer_reports;
                 self.context = context;
                 self.keep = kept;
                 return seen;
             }
             // The statements inside run again, too.
             self.mixed = before;
+            self.reports.clear();
         }
         unreachable!()
     }
 
     /// True when there are two objects for one fact in what a statement has
-    /// seen. Its errors are then wrong.
+    /// seen, also in a computation with an error. Its errors are then wrong.
     fn is_mixed(&self, seen: &[Thing]) -> bool {
         let mut facts = HashMap::new();
         let mut done = HashSet::new();
@@ -497,6 +511,7 @@ fn round(threads: u32, facts: usize, cycles: bool, seed: u64) -> Count {
             memo: HashMap::new(),
             context: 0,
             keep: false,
+            reports: Vec::new(),
             mixed: 0,
             depth: 0,
             count: Count::default(),
