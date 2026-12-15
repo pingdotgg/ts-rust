@@ -1243,9 +1243,11 @@ pub fn node_has_name(statement: Node, id_name: &Name) -> bool {
 // Calls `add` with each name for which `node_has_name(statement, name)` is true.
 fn each_name_of(statement: Node, add: &mut dyn FnMut(Name)) {
     let name = statement.name();
-    if is_identifier(name) {
-        add(name.text_name());
-    } else if name.is_nil() && is_variable_statement(statement) {
+    if name.is_some() {
+        if is_identifier(name) {
+            add(name.text_name());
+        }
+    } else if is_variable_statement(statement) {
         for declaration in statement.declaration_list().declarations().nodes() {
             each_name_of(declaration, add);
         }
