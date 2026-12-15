@@ -20,6 +20,7 @@ use goport_cell::heap::NIL;
 use goport_cell::list::Word;
 use goport_cell::map::HMap;
 use goport_cell::shared::{HandleSet, pair};
+use goport_cell::store_only::StoreOnly;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -188,7 +189,7 @@ fn insert(entries: &HandleSet<Entry>, heap: &Bump, key: [u64; 2], value: u32) ->
 pub struct Instantiations {
     /// Empty when `shared` is there.
     own: CacheKeyMap<(TypeId, u8)>,
-    shared: Option<Shared<CacheHashKey, TypeId>>,
+    shared: StoreOnly<Shared<CacheHashKey, TypeId>>,
 }
 
 impl Instantiations {
@@ -197,7 +198,7 @@ impl Instantiations {
     pub fn new(shared: bool) -> Self {
         Self {
             own: CacheKeyMap::default(),
-            shared: shared.then(Shared::new),
+            shared: StoreOnly::new(shared, Shared::new),
         }
     }
 
@@ -217,7 +218,7 @@ impl Instantiations {
         if let Some(&known) = self.own.get(&key) {
             return Some(known);
         }
-        let shared = self.shared.as_ref()?;
+        let shared = self.shared.get()?;
         let entry = find_entry(&shared.entries, key.words());
         let value = entry.value().published();
         (value != NIL).then(|| (TypeId::from_bits(value), entry.depth() as u8))
@@ -226,7 +227,7 @@ impl Instantiations {
     /// `Table::fact`.
     #[must_use]
     pub fn fact(&self, heap: &Bump, key: CacheHashKey, depth: u8) -> Option<Fact> {
-        let shared = self.shared.as_ref()?;
+        let shared = self.shared.get()?;
         let entry = entry(&shared.entries, heap, key.words(), NIL);
         if depth > 0 {
             // Before the value, so who finds that finds this.
@@ -253,7 +254,7 @@ impl Instantiations {
     /// `Table::insert_own`.
     #[inline]
     pub fn insert_own(&mut self, key: CacheHashKey, depth: u8, value: TypeId) {
-        if self.shared.is_none() {
+        if !self.shared.is_some() {
             self.own.insert(key, (value, depth));
         }
     }
@@ -266,16 +267,14 @@ fn find_entry(entries: &HandleSet<Entry>, key: [u64; 2]) -> Entry {
 
 /// The entry of `key`. A new one gets `value`.
 fn entry(entries: &HandleSet<Entry>, heap: &Bump, key: [u64; 2], value: u32) -> Entry {
-    let hash = hash(key);
-    let found = entries.find(hash, |entry| entry.has(key));
-    if found.is_some() {
-        return found;
-    }
-    let new = Entry::alloc(heap);
-    new.set_first(key[0]);
-    new.set_second(key[1]);
-    new.value().init(value);
-    entries.insert(hash, |entry| entry.has(key), new)
+    let make = || {
+        let new = Entry::alloc(heap);
+        new.set_first(key[0]);
+        new.set_second(key[1]);
+        new.value().init(value);
+        new
+    };
+    entries.find_or_make(hash(key), |entry| entry.has(key), make)
 }
 
 // ── The table of a checker ────────────────────────────────────────────
@@ -333,7 +332,7 @@ impl<K: Key + FlatKey, V: Word + Default> Map for FlatMap<K, V> {
 pub struct Table<M: Map> {
     /// Empty when `shared` is there.
     own: M,
-    shared: Option<Shared<M::Key, M::Value>>,
+    shared: StoreOnly<Shared<M::Key, M::Value>>,
 }
 
 /// The table of a checker that works alone.
@@ -341,7 +340,7 @@ impl<M: Map> Default for Table<M> {
     fn default() -> Self {
         Self {
             own: M::default(),
-            shared: None,
+            shared: StoreOnly::default(),
         }
     }
 }
@@ -351,7 +350,7 @@ impl<M: Map> Table<M> {
     pub fn new(shared: bool) -> Self {
         Self {
             own: M::default(),
-            shared: shared.then(Shared::new),
+            shared: StoreOnly::new(shared, Shared::new),
         }
     }
 
@@ -373,7 +372,7 @@ impl<M: Map> Table<M> {
         if let Some(value) = self.own.find(key) {
             return Some(value);
         }
-        self.shared.as_ref()?.get(key)
+        self.shared.get()?.get(key)
     }
 
     /// Gives `key` the value. Returns the value that it then has: in the
@@ -381,7 +380,7 @@ impl<M: Map> Table<M> {
     #[inline]
     #[must_use = "the key can have another value"]
     pub fn insert(&mut self, heap: &Bump, key: M::Key, value: M::Value) -> M::Value {
-        if let Some(shared) = &self.shared {
+        if let Some(shared) = self.shared.get() {
             return shared.insert(heap, key, value);
         }
         self.own.put(key, value);
@@ -402,7 +401,7 @@ impl<M: Map> Table<M> {
     /// must see the table now.
     #[inline]
     pub fn put(&mut self, heap: &Bump, key: M::Key, value: M::Value) {
-        match &self.shared {
+        match self.shared.get() {
             Some(shared) => shared.fact(heap, key).init(value.to_bits()),
             None => {
                 self.own.put(key, value);
@@ -425,7 +424,7 @@ impl<M: Map> Table<M> {
     /// checker has the table.
     #[must_use]
     pub fn fact(&self, heap: &Bump, key: M::Key) -> Option<Fact> {
-        Some(self.shared.as_ref()?.fact(heap, key))
+        Some(self.shared.get()?.fact(heap, key))
     }
 
     /// True for the table of a store.
@@ -452,7 +451,7 @@ pub struct ObjectIds {
     /// The last number with this `offset`.
     last: u32,
     /// The ids that the checkers of a store took.
-    taken: Option<Arc<AtomicU32>>,
+    taken: StoreOnly<Arc<AtomicU32>>,
 }
 
 /// How many ids a checker of a store takes at a time.
@@ -464,7 +463,7 @@ impl ObjectIds {
         Self {
             offset: 0,
             last: if shared { 0 } else { u32::MAX },
-            taken: shared.then(Arc::default),
+            taken: StoreOnly::new(shared, Arc::default),
         }
     }
 
@@ -491,7 +490,7 @@ impl ObjectIds {
     #[inline(never)]
     fn take_block(&mut self, number: u32) {
         // The heap is full long before all ids are used.
-        let taken = self.taken.as_ref().expect("the ids of a store");
+        let taken = self.taken.get().expect("the ids of a store");
         let first = taken.fetch_add(ID_BLOCK, Relaxed) + 1;
         self.offset = first.wrapping_sub(number);
         self.last = number + (ID_BLOCK - 1);
