@@ -10,6 +10,7 @@
 //! live as long as any worker runs.
 
 use crate::checker::checker_p21::AugmentFilters;
+use crate::checker::frames::UnionProperty;
 use crate::checker::member_layout::MemberLayouts;
 use crate::checker::tables::{ObjectIds, Table};
 use crate::prelude::*;
@@ -98,12 +99,18 @@ tables! {
     unique_es_symbol_types: FxHashMap<SymbolId, TypeId>,
     undefined_properties: FxHashMap<SymbolId, SymbolId>,
     substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
+    /// A set: each type has itself as value.
+    marker_types: FxHashMap<TypeId, TypeId>,
     unresolved_symbols: FxHashMap<Name, SymbolId>,
     error_types: CacheKeyMap<TypeId>,
     tuple_types: CacheKeyMap<TypeId>,
     union_types: CacheKeyMap<TypeId>,
-    merged_symbols: FxHashMap<SymbolId, SymbolId>,
     pattern_for_type: FxHashMap<TypeId, Node>,
+    /// Only in fast mode: the signature of the intrinsic JSX elements with
+    /// this JSX namespace and attributes type.
+    jsx_intrinsic_signatures: FxHashMap<JsxIntrinsicKey, SignatureId>,
+    /// `UnionProperty`. Only in a store: else each union has its own caches.
+    union_properties: FxHashMap<UnionProperty, SymbolId>,
 }
 
 impl Checker {

@@ -223,6 +223,13 @@ pub struct AssignmentReducedKey {
     pub id2: TypeId,
 }
 
+/// The key of `Tables::jsx_intrinsic_signatures`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct JsxIntrinsicKey {
+    pub namespace: SymbolId,
+    pub attributes: TypeId,
+}
+
 // DiscriminatedContextualTypeKey
 
 // Go: checker/checker.go:203 DiscriminatedContextualTypeKey
@@ -853,16 +860,12 @@ pub struct Checker {
     /// By the specifier node: the last `location` and its module symbol
     /// (`resolve_external_module_name`).
     pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
-    /// Only in fast mode: the signature of the intrinsic JSX elements with
-    /// this JSX namespace and attributes type.
-    pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
     /// Not in Go: the `resolve_structured_type_members_slow` calls that run
     /// now. Such a type can have an incomplete member table.
     pub members_in_progress: u32,
-    pub marker_types: FxHashSet<TypeId>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
     pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
@@ -1104,10 +1107,8 @@ impl Checker {
             this_expando_kinds: FxHashMap::default(),
             this_expando_locations: FxHashMap::default(),
             resolved_specifiers: FxHashMap::default(),
-            jsx_intrinsic_signatures: FxHashMap::default(),
             applicable_index_infos: FxHashMap::default(),
             members_in_progress: 0,
-            marker_types: FxHashSet::default(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),

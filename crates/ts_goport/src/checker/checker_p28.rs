@@ -1174,16 +1174,21 @@ impl Checker {
                 origin = self.new_union_type(ObjectFlags::NONE, &reduced_types);
             }
         }
-        let object_flags = (if includes.intersects(TypeFlags::NOT_PRIMITIVE_UNION) {
-            ObjectFlags::NONE
-        } else {
-            ObjectFlags::PRIMITIVE_UNION
-        }) | (if includes.intersects(TypeFlags::INTERSECTION) {
-            ObjectFlags::CONTAINS_INTERSECTIONS
-        } else {
-            ObjectFlags::NONE
-        });
+        let object_flags = Self::object_flags_of_union(includes);
         self.get_union_type_from_sorted_list(&type_set, object_flags, alias, origin)
+    }
+
+    /// The hints that a union gets from the kinds of its members.
+    // Go: checker/checker.go:26331, in getUnionTypeWorker
+    fn object_flags_of_union(includes: TypeFlags) -> ObjectFlags {
+        let mut object_flags = ObjectFlags::NONE;
+        if !includes.intersects(TypeFlags::NOT_PRIMITIVE_UNION) {
+            object_flags |= ObjectFlags::PRIMITIVE_UNION;
+        }
+        if includes.intersects(TypeFlags::INTERSECTION) {
+            object_flags |= ObjectFlags::CONTAINS_INTERSECTIONS;
+        }
+        object_flags
     }
 
     // This function assumes the constituent type list is sorted and deduplicated.
@@ -1191,7 +1196,7 @@ impl Checker {
     pub fn get_union_type_from_sorted_list(
         &mut self,
         types: &[TypeId],
-        precomputed_object_flags: ObjectFlags,
+        mut precomputed_object_flags: ObjectFlags,
         alias: TypeAliasId,
         origin: TypeId,
     ) -> TypeId {
@@ -1204,6 +1209,16 @@ impl Checker {
         let key = get_union_key(types, origin, alias);
         if let Some(t) = self.tables.union_types.get(key) {
             return t;
+        }
+        if self.has_frames() {
+            // Go takes the hints from the types before the reductions. So they
+            // depend on the call that makes the union, and in a store that can
+            // be any thread.
+            let mut includes = TypeFlags::NONE;
+            for &t in types {
+                includes |= self.includes_of_union_member(t);
+            }
+            precomputed_object_flags = Self::object_flags_of_union(includes);
         }
         let propagating = self.get_propagating_flags_of_types(types, TypeFlags::NULLABLE);
         let t = self.new_union_type(precomputed_object_flags | propagating, types);
