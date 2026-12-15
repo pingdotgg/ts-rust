@@ -1276,6 +1276,20 @@ impl Checker {
         self.get_declaration_modifier_flags_from_symbol_ex(s, false /*isWrite*/)
     }
 
+    /// The accessibility modifiers of `get_declaration_modifier_flags_from_symbol`.
+    // PERF: Go drops them for a symbol that is not a class member, so the
+    // declaration of such a symbol is not read here (a cache miss).
+    pub fn get_accessibility_from_symbol(&self, s: SymbolId) -> ModifierFlags {
+        let parent = s.parent();
+        if s.value_declaration().is_some()
+            && !s.check_flags().intersects(CheckFlags::SYNTHETIC)
+            && !(parent.is_some() && parent.flags().intersects(SymbolFlags::CLASS))
+        {
+            return ModifierFlags::NONE;
+        }
+        self.get_declaration_modifier_flags_from_symbol(s) & ModifierFlags::ACCESSIBILITY_MODIFIER
+    }
+
     // Go: checker/utilities.go:775 getDeclarationModifierFlagsFromSymbolEx
     pub fn get_declaration_modifier_flags_from_symbol_ex(
         &self,
