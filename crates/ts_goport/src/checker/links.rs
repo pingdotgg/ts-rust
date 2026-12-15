@@ -663,21 +663,25 @@ mod tests {
         let t = |i: usize| TypeId::of(i as u32 + 7);
         for (i, links) in checkers.iter().enumerate() {
             for symbol in [a, b, SymbolId::NIL] {
-                assert!(links.of(&heap, symbol).resolved_type().is_nil());
-                links.of(&heap, symbol).set_resolved_type(t(i));
+                let resolved_type = links.of(&heap, symbol).resolved_type();
+                assert!(resolved_type.published().is_nil());
+                resolved_type.init(t(i));
             }
         }
         for (i, links) in checkers.iter().enumerate() {
             for symbol in [a, b, SymbolId::NIL] {
-                assert_eq!(links.of(&heap, symbol).resolved_type(), t(i));
+                let resolved_type = links.of(&heap, symbol).resolved_type();
+                assert_eq!(resolved_type.published(), t(i));
             }
         }
-        assert_eq!(a.links().resolved_type(), t(0), "the first checker");
+        let first = a.links().resolved_type();
+        assert_eq!(first.published(), t(0), "the first checker");
         // As a new symbol that a third checker made in the memory of `a`.
         a.links().set_state(0);
         Links::default().own(a);
-        assert!(checkers[1].of(&heap, a).resolved_type().is_nil());
-        assert_eq!(checkers[1].of(&heap, b).resolved_type(), t(1));
+        let second = |symbol| checkers[1].of(&heap, symbol).resolved_type().published();
+        assert!(second(a).is_nil());
+        assert_eq!(second(b), t(1));
     }
 
     /// The records of one symbol: each kind has its own, `find` makes none,
@@ -693,14 +697,14 @@ mod tests {
         links.set_name_type(&heap, TypeId::of(7));
         let late: LateBoundLinks = find_or_add(&heap, links);
         late.set_late_symbol(symbol);
-        links.set_write_type(&heap, TypeId::of(8));
+        links.new_write_type(&heap).init(TypeId::of(8));
         assert_eq!(find::<LateBoundLinks>(links.extra()), late);
         assert_eq!(find_or_add::<LateBoundLinks>(&heap, links), late);
         assert_eq!(late.late_symbol(), symbol);
         assert_eq!(
             [
                 links.name_type(),
-                links.write_type(),
+                links.write_type().published(),
                 links.containing_type()
             ],
             [7, 8, 0].map(TypeId::of)
