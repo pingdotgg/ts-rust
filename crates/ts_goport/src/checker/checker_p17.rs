@@ -348,8 +348,10 @@ impl Checker {
         // second call would find the same module, and its errors are not
         // kept (`DiagnosticsCollection::add`). Only from the same place: the
         // resolution mode comes from `location` (`resolve_external_module`).
-        // Only until a merge gives the module another symbol. The kept symbol
-        // is a merged one: `get_merged_symbol` can go one step too far.
+        // Not before all augmentations are merged: `declare module "a.vue"`
+        // changes what `"a.vue"` finds (`pattern_ambient_module_augmentations`).
+        // And only until a later merge. The kept symbol is a merged one:
+        // `get_merged_symbol` can go one step too far.
         let merge_mark = self.merge_mark();
         if import_attributes_type.is_nil()
             && let Some(&(from, module, kept_at)) =
