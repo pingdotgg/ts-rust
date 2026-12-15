@@ -140,10 +140,6 @@ const ORDER_CODES: [i32; 21] = [
 /// files that it checked before.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OrderSigns {
-    /// A base constraint that the depth limit cut
-    /// (`Checker::get_resolved_base_constraint`). The place of the cut
-    /// depends on the type that was asked for first.
-    pub cut_constraint: bool,
     /// The text of a relation error stops at types that are nested too
     /// deeply, or would stop there with other type ids
     /// (`Checker::recursive_type_related_to`). The ids depend on the place
@@ -159,7 +155,6 @@ fn order_can_show(signs: OrderSigns, diagnostics: &[Diagnostic]) -> bool {
     signs.decided
         || diagnostics.iter().any(|diagnostic| {
             ORDER_CODES.contains(&diagnostic.code)
-                || signs.cut_constraint
                 || signs.nested_error && !diagnostic.message_chain().is_empty()
         })
 }

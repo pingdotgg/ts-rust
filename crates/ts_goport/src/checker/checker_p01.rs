@@ -867,9 +867,6 @@ pub struct Checker {
     pub order_signs: crate::program::OrderSigns,
     /// Not in Go. Set once at creation.
     pub shared_rules: SharedRules,
-    /// Fast mode, not in Go: the types whose base constraint depends on a
-    /// cut (`OrderSigns::cut_constraint`).
-    pub cut_constraints: FxHashSet<TypeId>,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
@@ -1100,6 +1097,9 @@ pub struct Checker {
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
     pub type_resolutions: Vec<TypeResolution>,
+    /// Shared rule `depth`: the lowest entry of `type_resolutions` that a
+    /// cycle of base constraints came back to.
+    pub(crate) constraint_cycle: usize,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
     /// Fast mode: the types whose variances the outermost computation of the
@@ -1368,7 +1368,6 @@ impl Checker {
             total_instantiation_count: 0,
             order_signs: Default::default(),
             shared_rules: SharedRules::of_mode(),
-            cut_constraints: FxHashSet::default(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
@@ -1566,6 +1565,7 @@ impl Checker {
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
             type_resolutions: Vec::new(),
+            constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
             variance_group: Vec::new(),

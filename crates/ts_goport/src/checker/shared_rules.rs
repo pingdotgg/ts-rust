@@ -70,6 +70,9 @@ rules! {
     /// `compareSymbols` reads no symbol id, also not the id in the name of a
     /// unique symbol (`Checker::compare_symbol_names`).
     symbol_order,
+    /// The value of a base constraint does not depend on the chain that first
+    /// reached its type (`Checker::base_constraint_in_chain`).
+    depth,
 }
 
 impl SharedRules {
