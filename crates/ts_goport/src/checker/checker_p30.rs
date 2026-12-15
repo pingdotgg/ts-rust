@@ -740,7 +740,7 @@ impl Checker {
         let flags = t.flags();
         (flags.intersects(TypeFlags::OBJECT)
             && !self.is_generic_mapped_type(t)
-            && self.get_properties_of_type(t).is_empty()
+            && self.lazy_properties_of_type(t).is_empty()
             && self.get_index_infos_of_type(t).len() == 1
             && {
                 let string_type = self.string_type;

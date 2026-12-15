@@ -383,6 +383,13 @@ impl SymbolTable {
         self.0.entry_at(i).1
     }
 
+    /// The name of that symbol.
+    #[inline]
+    #[must_use]
+    pub fn name_at(self, i: usize) -> Name {
+        Name(self.0.entry_at(i).0)
+    }
+
     /// The number of entries, with deleted ones. PERF: `len` counts them.
     #[inline(always)]
     #[must_use]

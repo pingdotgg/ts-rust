@@ -28,17 +28,14 @@ const PROPERTIES: usize = 44;
 
 goport_cell::heap_struct! {
     /// The names and places of the members. Nothing in it is of one
-    /// instantiation. No field changes after the layout was made, except
-    /// `properties`, which goes from nil to the list.
+    /// instantiation, and no field changes after the layout was made.
     // Go: checker/types.go MemberLayout (ts#64915)
-    pub struct MemberLayout: (goport_cell::table::BYTES + 12) {
+    pub struct MemberLayout: (goport_cell::table::BYTES + 8) {
         // At 0: `members`.
         /// Where each member comes from: see `INHERITED` and `SELF`.
         origins, set_origins: List<u32> = goport_cell::table::BYTES;
-        /// The symbols of `members`, made on first use.
-        properties, set_properties: List<SymbolId> = goport_cell::table::BYTES + 4;
         /// `Checker::member_layout`.
-        key, set_key: List<u32> = goport_cell::table::BYTES + 8;
+        key, set_key: List<u32> = goport_cell::table::BYTES + 4;
     }
 
     /// The members of one type.
@@ -73,6 +70,58 @@ goport_cell::heap_struct! {
 const INHERITED: u32 = 1 << 31;
 /// The symbol in the layout is the member: the base has no layout.
 const SELF: u32 = u32::MAX;
+
+/// The properties of a type in the order of Go `getPropertiesOfType`. Lazy
+/// ones are made one by one (`Checker::property_at`).
+// Go: checker/checker.go getLayoutPropertiesOfType (ts#64915)
+#[derive(Clone, Copy)]
+pub enum Properties {
+    Made(List<SymbolId>),
+    Lazy(LazyMembers),
+}
+
+impl Properties {
+    #[inline]
+    #[must_use]
+    pub fn len(self) -> usize {
+        match self {
+            Self::Made(list) => list.len(),
+            Self::Lazy(lazy) => lazy.layout().members().slots(),
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+
+    /// Property `i` as declared: for its name, flags and declarations only.
+    #[inline]
+    #[must_use]
+    pub fn declared(self, i: usize) -> SymbolId {
+        match self {
+            Self::Made(list) => list[i],
+            Self::Lazy(lazy) => lazy.layout().members().symbol_at(i),
+        }
+    }
+
+    /// `declared` for all properties.
+    #[inline]
+    pub fn all_declared(self) -> impl Iterator<Item = SymbolId> {
+        (0..self.len()).map(move |i| self.declared(i))
+    }
+
+    /// The names of the properties.
+    // PERF: the table of a layout has them, so this reads no symbol there.
+    #[inline]
+    pub fn names(self) -> impl Iterator<Item = Name> {
+        (0..self.len()).map(move |i| match self {
+            Self::Made(list) => list[i].name(),
+            Self::Lazy(lazy) => lazy.layout().members().name_at(i),
+        })
+    }
+}
 
 /// The members of a base type: its lazy members, or its property list.
 #[derive(Clone, Copy)]
@@ -126,12 +175,16 @@ impl TypeId {
         List::load(self.bits(), PROPERTIES)
     }
 
-    /// Go `len(t.properties) != 0`. Makes no member.
-    // Go: checker/types.go hasProperties (ts#64915)
+    /// Go `t.properties` of a resolved type.
     #[inline]
     #[must_use]
-    pub fn has_properties(self) -> bool {
-        !self.property_list().is_empty() || self.lazy_members().layout().members().slots() != 0
+    pub fn properties(self) -> Properties {
+        let list = self.property_list();
+        if list.is_nil() && self.has_lazy_members() {
+            Properties::Lazy(LazyMembers::load(self.bits(), MEMBERS))
+        } else {
+            Properties::Made(list)
+        }
     }
 
     /// The members as declared, by name: for the names, flags and
@@ -225,23 +278,34 @@ impl Checker {
         t.property_list()
     }
 
-    /// The properties as declared: for the names, flags and declarations
-    /// only. Makes no member.
-    // Go: checker/types.go getLayoutProperties (ts#64915)
+    /// Go `getPropertiesOfType(t)`, for a reader that needs only some of the
+    /// members, or only their names, flags and declarations.
+    // PORT: ts#64915 calls `getPropertiesOfType` with the reduced apparent
+    // type, which reduces it again. That can make new types.
+    // Go: checker/checker.go getLayoutPropertiesOfType (ts#64915)
+    pub fn lazy_properties_of_type(&mut self, t: TypeId) -> Properties {
+        let t = self.get_reduced_apparent_type(t);
+        if t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
+            return Properties::Made(self.get_properties_of_union_or_intersection_type(t));
+        }
+        self.lazy_properties_of_object_type(t)
+    }
+
+    /// Go `getPropertiesOfObjectType(t)`, as `lazy_properties_of_type`.
+    pub fn lazy_properties_of_object_type(&mut self, t: TypeId) -> Properties {
+        if !t.flags().intersects(TypeFlags::OBJECT) {
+            return Properties::Made(List::NIL);
+        }
+        self.resolve_structured_type_members(t).properties()
+    }
+
+    /// Property `i` of `properties`.
     #[inline]
-    #[must_use]
-    pub fn layout_properties(&self, t: TypeId) -> List<SymbolId> {
-        let lazy = t.lazy_members();
-        if lazy.is_nil() {
-            return t.property_list();
+    pub fn property_at(&mut self, properties: Properties, i: usize) -> SymbolId {
+        match properties {
+            Properties::Made(list) => list[i],
+            Properties::Lazy(lazy) => self.lazy_member_at(lazy, i),
         }
-        let layout = lazy.layout();
-        if layout.properties().is_nil() {
-            let members = layout.members();
-            let n = members.slots();
-            layout.set_properties(List::build(&self.heap, n, |i| members.symbol_at(i)));
-        }
-        layout.properties()
     }
 
     /// Member number `i` of the layout.

@@ -934,8 +934,8 @@ impl Checker {
     ) -> bool {
         // Collect declaration counts for each property across all constituent types of the intersection.
         for u in t.types() {
-            for prop in self.get_properties_of_type(u) {
-                *counts.entry(prop.name().id()).or_insert(0) += 1;
+            for name in self.lazy_properties_of_type(u).names() {
+                *counts.entry(name.id()).or_insert(0) += 1;
             }
         }
         // Check if any property appears in more than one constituent type and reduces to 'never'.
@@ -1035,7 +1035,7 @@ impl Checker {
         // `m()` went last, after every property of the class.
         let mut counts: FxIndexMap<u32, (i32, bool, Node)> = FxIndexMap::default();
         for u in t.types() {
-            for prop in self.get_properties_of_type(u) {
+            for prop in self.lazy_properties_of_type(u).all_declared() {
                 match counts.entry(prop.name().id()) {
                     indexmap::map::Entry::Occupied(entry) => {
                         let entry = entry.into_mut();
