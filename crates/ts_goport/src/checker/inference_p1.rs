@@ -2183,8 +2183,10 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) {
+        let mut next = 0;
         for target_prop in self.get_properties_of_object_type(target) {
-            let source_prop = self.get_property_of_type(source, target_prop.name());
+            let source_prop =
+                self.get_property_of_type_in_order(source, target_prop.name(), &mut next);
             // PERF: the skip set is empty outside the language service, and
             // then no declaration is in it, so the scan is skipped.
             if source_prop.is_some()

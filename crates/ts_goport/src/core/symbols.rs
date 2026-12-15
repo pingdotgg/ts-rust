@@ -348,6 +348,13 @@ impl SymbolTable {
         }
     }
 
+    /// `get(name)` in a loop over the names of another table (`NameMap`).
+    #[inline(always)]
+    #[must_use]
+    pub fn get_in_order(self, name: Name, next: &mut u32) -> SymbolId {
+        self.0.get_in_order(name.0, next)
+    }
+
     /// Go `_, ok := table[name]`.
     #[inline]
     #[must_use]

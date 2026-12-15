@@ -1143,15 +1143,24 @@ impl Checker {
     }
 
     // Go: checker/checker.go:22357 getReducedApparentType
+    // PERF (ts#65043): as `get_apparent_type`. An object type is its own
+    // reduced type.
+    #[inline]
     pub fn get_reduced_apparent_type(&mut self, t: TypeId) -> TypeId {
-        // PERF: an object type is its own reduced type. Its apparent type is
-        // itself, or for a mapped type the cached apparent type, read with no
-        // effect (`get_apparent_type`). So these return without the calls
-        // (property lookups in the constituents of large unions).
+        if t.flags().intersects(TypeFlags::OBJECT)
+            && !t.object_flags().intersects(ObjectFlags::MAPPED)
+        {
+            return t;
+        }
+        self.get_reduced_apparent_type_worker(t)
+    }
+
+    #[inline(never)]
+    fn get_reduced_apparent_type_worker(&mut self, t: TypeId) -> TypeId {
+        // PERF: the apparent type of a mapped type is cached, and this reads
+        // it with no effect (`get_apparent_type`). So it returns without the
+        // calls (property lookups in the constituents of large unions).
         if t.flags().intersects(TypeFlags::OBJECT) {
-            if !t.object_flags().intersects(ObjectFlags::MAPPED) {
-                return t;
-            }
             let cached = t.as_mapped_type().resolved_apparent_type();
             if cached.is_some() {
                 return self.get_reduced_type(cached);

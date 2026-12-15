@@ -165,16 +165,20 @@ impl Checker {
         match_discriminant_properties: bool,
         mut props_out: Option<&mut Vec<SymbolId>>,
     ) -> SymbolId {
+        let mut next = 0;
         for target_prop in self.get_properties_of_type(target) {
-            // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
-            if self.is_static_private_identifier_property(target_prop) {
-                continue;
-            }
             if require_optional_properties
                 || !target_prop.flags().intersects(SymbolFlags::OPTIONAL)
                     && !target_prop.check_flags().intersects(CheckFlags::PARTIAL)
             {
-                let source_prop = self.get_property_of_type(source, target_prop.name());
+                // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
+                // PORT: Go tests this before the flags. Neither test has an
+                // effect, and most properties of a JSX target are optional.
+                if self.is_static_private_identifier_property(target_prop) {
+                    continue;
+                }
+                let source_prop =
+                    self.get_property_of_type_in_order(source, target_prop.name(), &mut next);
                 if source_prop.is_nil() {
                     match props_out.as_deref_mut() {
                         None => return target_prop,

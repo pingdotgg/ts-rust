@@ -436,6 +436,36 @@ impl Checker {
         )
     }
 
+    /// `get_property_of_type(t, name)` in a loop over the properties of
+    /// another type. `next` starts at 0 (`SymbolTable::get_in_order`).
+    // PERF: these loops make most property lookups. The two types mostly
+    // have the same names in the same order, or `t` lacks the name: then
+    // this answers without a call.
+    #[inline]
+    pub fn get_property_of_type_in_order(
+        &mut self,
+        t: TypeId,
+        name: Name,
+        next: &mut u32,
+    ) -> SymbolId {
+        if t.flags().intersects(TypeFlags::OBJECT)
+            && t.object_flags() & (ObjectFlags::MAPPED | ObjectFlags::MEMBERS_RESOLVED)
+                == ObjectFlags::MEMBERS_RESOLVED
+        {
+            let prop = t.members().get_in_order(name, next);
+            if prop.is_nil() {
+                if self.augment_lookups_miss(t, &name) {
+                    return SymbolId::NIL;
+                }
+            } else if prop.flags().intersects(SymbolFlags::VALUE)
+                && !t.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
+            {
+                return prop;
+            }
+        }
+        self.get_property_of_type(t, name)
+    }
+
     // Go: checker/checker.go:19335 getPropertyOfTypeEx
     /// Return the symbol for the property with the given name in the given type. Creates synthetic union properties when
     /// necessary, maps primitive types and type parameters are to their apparent types, and augments with properties from
@@ -594,8 +624,8 @@ impl Checker {
     #[inline]
     fn augment_lookups_miss(&mut self, t: TypeId, name: &Name) -> bool {
         let bits = augment_filter_bits(name);
-        match self.augment_filters.all {
-            Some(all) => !augment_filter_has(&all, bits),
+        match &self.augment_filters.all {
+            Some(all) => !augment_filter_has(all, bits),
             None => self.augment_lookups_miss_partial(t, bits),
         }
     }

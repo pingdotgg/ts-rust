@@ -17,17 +17,22 @@ use std::marker::PhantomData;
 pub struct NameMap<V>(u32, PhantomData<fn() -> V>);
 
 // The object: the entries in use, the room for entries, the entries (pairs
-// of name and value) and the index. A removed entry has the value nil.
+// of name and value, one unit each) and the index. A removed entry has the
+// value nil.
 const LEN: usize = 0;
 const CAP: usize = 4;
 const ENTRIES: usize = 8;
-/// Nil while the map has at most `SCAN` entries. Then a table of twice the
+/// In a map with room for more than `SCAN` entries: a table of twice the
 /// room, a power of two, of entry numbers from 1 on, or 0.
 const INDEX: usize = 12;
+/// In a map with less room, at the place of the index: the `bit` of each name.
+const BITS: usize = INDEX;
 const BYTES: usize = 16;
+/// The value of an entry.
+const VALUE: usize = 4;
 
-/// A map with this many entries or fewer has no index: a lookup compares
-/// each name.
+/// A map with room for this many entries or fewer has no index: a lookup
+/// compares each name.
 const SCAN: u32 = 8;
 
 impl<V> Clone for NameMap<V> {
@@ -121,16 +126,32 @@ impl<V: Word> NameMap<V> {
     #[inline]
     #[must_use]
     pub fn get(self, name: Atom) -> V {
-        V::from_bits(match find(self.0, name) {
-            Some(i) => value(self.0, i),
-            None => NIL,
-        })
+        // A nil entry has a nil value.
+        V::from_bits(raw::load32(find(self.0, name), VALUE))
+    }
+
+    /// `get(name)` for a caller that looks up the names of one map in another
+    /// map, one after the other. `next` starts at 0: the place after the last
+    /// hit. Two maps of one shape have each next name there.
+    #[inline(always)]
+    #[must_use]
+    pub fn get_in_order(self, name: Atom, next: &mut u32) -> V {
+        let entries = raw::load32(self.0, ENTRIES);
+        let mut entry = entries + *next;
+        if *next >= raw::load32(self.0, LEN) || raw::load32(entry, 0) != name.bits() {
+            entry = find(self.0, name);
+            if entry == NIL {
+                return V::from_bits(NIL);
+            }
+        }
+        *next = entry - entries + 1;
+        V::from_bits(raw::load32(entry, VALUE))
     }
 
     #[inline]
     #[must_use]
     pub fn contains(self, name: Atom) -> bool {
-        find(self.0, name).is_some_and(|i| value(self.0, i) != NIL)
+        raw::load32(find(self.0, name), VALUE) != NIL
     }
 
     /// The value of the name with this text.
@@ -150,8 +171,9 @@ impl<V: Word> NameMap<V> {
 
     /// Go `delete(m, name)`.
     pub fn remove(self, name: Atom) {
-        if let Some(i) = find(self.0, name) {
-            raw::store32(raw::load32(self.0, ENTRIES), i as usize * 8 + 4, NIL);
+        let entry = find(self.0, name);
+        if entry != NIL {
+            raw::store32(entry, VALUE, NIL);
         }
     }
 
@@ -242,35 +264,54 @@ impl<V: Word> IntoIterator for NameMap<V> {
 // One copy for all value types.
 
 #[inline(always)]
-fn value(map: u32, i: u32) -> u32 {
-    raw::load32(raw::load32(map, ENTRIES), i as usize * 8 + 4)
+fn hash(name: Atom) -> u32 {
+    // The handles of names are 2 or more units apart, and close handles are
+    // common in one map: the multiply spreads them over the high bits.
+    name.bits().wrapping_mul(0x9E37_79B1)
 }
 
 #[inline(always)]
 fn first_slot(name: Atom) -> u32 {
-    // The handles of names are 2 or more units apart, and close handles are
-    // common in one map: the multiply spreads them over the high bits.
-    (name.bits().wrapping_mul(0x9E37_79B1)) >> 7
+    hash(name) >> 7
 }
 
-/// The number of the entry with this name.
+/// The bit of a name in `BITS`.
+#[inline(always)]
+fn bit(name: Atom) -> u32 {
+    1 << (hash(name) >> 27)
+}
+
+/// The entry with this name, or nil.
+// PERF: most lookups are for a name that the map does not have, and most maps
+// are small. The bits of the names answer those without a call.
+#[inline(always)]
+fn find(map: u32, name: Atom) -> u32 {
+    if raw::load32(map, CAP) <= SCAN && raw::load32(map, BITS) & bit(name) == 0 {
+        return NIL;
+    }
+    find_entry(map, name)
+}
+
 #[inline(never)]
-fn find(map: u32, name: Atom) -> Option<u32> {
-    let len = raw::load32(map, LEN);
+fn find_entry(map: u32, name: Atom) -> u32 {
     let entries = raw::load32(map, ENTRIES);
-    if len <= SCAN {
-        return (0..len).find(|&i| raw::load32(entries, i as usize * 8) == name.bits());
+    let cap = raw::load32(map, CAP);
+    if cap <= SCAN {
+        let end = entries + raw::load32(map, LEN);
+        return (entries..end)
+            .find(|&entry| raw::load32(entry, 0) == name.bits())
+            .unwrap_or(NIL);
     }
     let index = raw::load32(map, INDEX);
-    let mask = raw::load32(map, CAP) * 2 - 1;
+    let mask = cap * 2 - 1;
     let mut slot = first_slot(name);
     loop {
         let i = raw::load32(index, (slot & mask) as usize * 4);
         if i == 0 {
-            return None;
+            return NIL;
         }
-        if raw::load32(entries, (i as usize - 1) * 8) == name.bits() {
-            return Some(i - 1);
+        if raw::load32(entries + i - 1, 0) == name.bits() {
+            return entries + i - 1;
         }
         slot += 1;
     }
@@ -279,20 +320,23 @@ fn find(map: u32, name: Atom) -> Option<u32> {
 #[inline(never)]
 fn set(map: u32, heap: &Bump, name: Atom, value: u32) {
     assert!(map != NIL, "assignment to entry in nil map");
-    if let Some(i) = find(map, name) {
-        raw::store32(raw::load32(map, ENTRIES), i as usize * 8 + 4, value);
+    let entry = find(map, name);
+    if entry != NIL {
+        raw::store32(entry, VALUE, value);
         return;
     }
     let len = raw::load32(map, LEN);
     if len == raw::load32(map, CAP) {
         grow(map, heap, len + 1);
     }
-    let entries = raw::load32(map, ENTRIES);
-    raw::store32(entries, len as usize * 8, name.bits());
-    raw::store32(entries, len as usize * 8 + 4, value);
-    let index = raw::load32(map, INDEX);
-    if index != NIL {
-        put(index, raw::load32(map, CAP) * 2 - 1, name, len + 1);
+    let entry = raw::load32(map, ENTRIES) + len;
+    raw::store32(entry, 0, name.bits());
+    raw::store32(entry, VALUE, value);
+    let cap = raw::load32(map, CAP);
+    if cap <= SCAN {
+        raw::store32(map, BITS, raw::load32(map, BITS) | bit(name));
+    } else {
+        put(raw::load32(map, INDEX), cap * 2 - 1, name, len + 1);
     }
     raw::store32(map, LEN, len + 1);
 }

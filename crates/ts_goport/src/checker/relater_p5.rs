@@ -661,6 +661,7 @@ impl Checker {
         // from the target union, across all members
         let properties = self.get_properties_of_type(target);
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
+        let mut next = 0;
         for target_prop in self.exclude_properties(properties, excluded_properties) {
             let name = target_prop.name();
             let target_prop_flags = target_prop.flags();
@@ -668,7 +669,7 @@ impl Checker {
                 && (!numeric_names_only || is_numeric_literal_name(&name) || name == "length")
                 && (!optionals_only || target_prop_flags.intersects(SymbolFlags::OPTIONAL))
             {
-                let source_prop = self.get_property_of_type(source, name);
+                let source_prop = self.get_property_of_type_in_order(source, name, &mut next);
                 if source_prop.is_some() && source_prop != target_prop {
                     let skip_optional = relation == RelationKind::Comparable;
                     let related = self.property_related_to(
