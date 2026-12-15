@@ -196,21 +196,41 @@ pub fn random_split() -> Option<u64> {
 /// The checker count of fast mode without an explicit `--checkers`: at most
 /// one per core (`available_parallelism`, which reads the CPU affinity and
 /// the cgroup quota), at least Go's 4. Go's 4 in `tsc -b`.
-// PERF (sched): measured with 4 to 16 checkers on 16 vCPUs (8 cores). With
-// more than 8, only projects with much source for their declarations get
-// faster: VS Code (20 source nodes for each declaration node), TypeORM (5)
-// and Sentry (4). The T3 apps (1 or less) get up to 30% slower. More than 16
+// PERF (sched): each checker makes its own types of the declarations it uses.
+// With few source nodes for each declaration node that is most of the work,
+// and then a second thread on a core makes the run slower. Measured in ms, 6
+// cores with 12 threads, 4 to 12 checkers: t3-mobile has its best time with 6
+// (392; 8: 426; 12: 481), t3-web too (528; 553; 585), but VS Code (20 source
+// nodes for each declaration node), TypeORM (5) and Sentry (4) with 12. On 16
+// vCPUs that do not show such pairs, the T3 apps want 12 to 16. More than 16
 // was not measured. A program with 50 000 source nodes (trpc) wants 8 too.
 #[must_use]
 pub fn checker_count(size: Size) -> usize {
     if BUILD.load(Ordering::Relaxed) {
         return 4;
     }
-    static CORES: OnceLock<usize> = OnceLock::new();
-    let cores = *CORES.get_or_init(|| std::thread::available_parallelism().map_or(4, Into::into));
-    let useful = 8 + 2 * (size.source_nodes / size.declaration_nodes.max(1));
+    static CORES: OnceLock<(usize, usize)> = OnceLock::new();
+    let (cores, for_repeated_work) = *CORES.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(4, Into::into);
+        let share = if threads_share_cores() {
+            cores / 2
+        } else {
+            cores * 3 / 4
+        };
+        (cores, share)
+    });
+    let useful = for_repeated_work + 4 * (size.source_nodes / size.declaration_nodes.max(1));
     let filled = (size.source_files.div_ceil(32)).max(size.source_nodes / 5000);
     cores.min(16).min(useful).min(filled).max(4)
+}
+
+/// True when two hardware threads share a core.
+fn threads_share_cores() -> bool {
+    #[cfg(target_os = "linux")]
+    if let Ok(active) = std::fs::read_to_string("/sys/devices/system/cpu/smt/active") {
+        return active.trim() == "1";
+    }
+    cfg!(target_arch = "x86_64")
 }
 
 #[cfg(test)]
