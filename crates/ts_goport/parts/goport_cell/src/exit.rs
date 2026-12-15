@@ -61,6 +61,13 @@ pub fn unmap_after_exit() {
     }
 }
 
+/// Whether the kernel has the calls that `unmap_after_exit` needs (Linux 5.9).
+#[must_use]
+pub fn can_unmap_after_exit() -> bool {
+    // SAFETY: a system call on numbers. No file has this number.
+    unsafe { libc::syscall(libc::SYS_close_range, c_uint::MAX, c_uint::MAX, 0) == 0 }
+}
+
 /// Whether process 1 reaps a process that outlives its parent. In a container
 /// it is often an application that does not, and then each such process is a
 /// zombie until the container ends. An init catches SIGCHLD, or blocks it to

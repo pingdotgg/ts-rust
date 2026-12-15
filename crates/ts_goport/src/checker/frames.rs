@@ -92,7 +92,7 @@ pub trait Slot: Copy {
         None
     }
     /// Step 2: what other threads can read before the values of step 1 are
-    /// there. It only stores (`fact::commit`).
+    /// there. It only stores (`fact::commit`): a panic here stops all threads.
     fn fill(self, _: &Checker, _: Self::Value) {}
     /// Step 3, after all values of the group.
     fn complete(self, _: &mut Checker, _: Self::Value) {}
@@ -746,20 +746,21 @@ macro_rules! bit_slots {
             }
             #[inline(always)]
             fn store(self, c: &mut Checker, value: $flags) {
+                debug_assert!(value.intersects($flags::$known) && Self::BITS.contains(value));
                 self.fill(c, value);
             }
-            fn write(self, c: &Checker, _: $flags) -> Option<Write<'static>> {
+            fn write(self, c: &Checker, value: $flags) -> Option<Write<'static>> {
+                debug_assert!(value.intersects($flags::$known) && Self::BITS.contains(value));
                 self.0.make_flags(c);
                 None
             }
             #[inline(always)]
             fn fill(self, c: &Checker, value: $flags) {
-                debug_assert!(value.intersects($flags::$known) && Self::BITS.contains(value));
                 lazy::replaces(self.0.load_flags(c) & Self::BITS, value);
                 self.0.or_flags(c, value);
             }
             fn publish(self, c: &mut Checker, value: $flags) -> Result<$flags, $flags> {
-                self.fill(c, value);
+                self.store(c, value);
                 Ok(value)
             }
             #[inline(always)]
@@ -1412,6 +1413,8 @@ impl Checker {
             place.kind_name(),
         );
         Stats::add_lost(place.kind_name());
+        let changes_stay = self.frames.values.has_changed_older(start);
+        Stats::add(|stats| &stats.older_changes, usize::from(changes_stay));
         Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
         self.lose_memos(start);
     }
@@ -1578,7 +1581,13 @@ impl Checker {
         }
         let mark = self.job.changes();
         for round in 0.. {
-            let statement = self.frames.values.begin_statement(round == 10);
+            // A fault: the values of the other threads must fit together. It
+            // ends with values that can be a mix.
+            let is_last = round == 10;
+            if is_last {
+                self.reach_limit();
+            }
+            let statement = self.frames.values.begin_statement(is_last);
             run(self);
             if self.end_quiet_statement(&statement) || !self.end_statement(statement) {
                 Stats::add_rounds(round);
@@ -1713,6 +1722,32 @@ impl Checker {
     #[inline(always)]
     pub(crate) fn has_frames(&self) -> bool {
         self.frames.values.is_on()
+    }
+
+    /// Before the running computation changes unfinished state that was made at
+    /// `time`, when `FileJob::undo` does not take it back: an inference in the
+    /// context of a call around it, the result of an outer resolution. When the
+    /// computation is lost, the change stays. So its statement runs again.
+    #[inline]
+    pub(crate) fn changes_older(&mut self, time: Time) {
+        if self.shares() {
+            self.frames.values.changes_older(time);
+        }
+    }
+
+    /// The running statement is lost, and it runs again: a comparison has found
+    /// another answer than the one of another thread. So one of the two has
+    /// read values that do not fit together.
+    #[cold]
+    pub(crate) fn lose(&mut self) {
+        if self.has_frames() {
+            debug_assert!(
+                !crate::fast_mode::is_one_thread(),
+                "two answers in one thread"
+            );
+            Stats::add(|stats| &stats.other_answers, 1);
+            self.frames.values.lose();
+        }
     }
 
     /// The running computation has stopped at a limit, or its result is right

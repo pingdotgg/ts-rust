@@ -2,16 +2,6 @@
 
 use crate::ls::prelude::*;
 
-use goport_cell::once::LazyLock;
-
-// Go: ls/api.go:15 ErrNoSourceFile
-pub static ERR_NO_SOURCE_FILE: LazyLock<GoError> =
-    LazyLock::new(|| gostd::errors::new("source file not found"));
-
-// Go: ls/api.go:16 ErrNoTokenAtPosition
-pub static ERR_NO_TOKEN_AT_POSITION: LazyLock<GoError> =
-    LazyLock::new(|| gostd::errors::new("no token found at position"));
-
 impl LanguageService {
     // Go: ls/api.go:33 GetSymbolAtLocation
     pub fn get_symbol_at_location(&self, ctx: &Context, node: Node) -> SymbolId {
