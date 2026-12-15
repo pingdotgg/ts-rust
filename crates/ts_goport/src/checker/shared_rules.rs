@@ -82,13 +82,13 @@ impl SharedRules {
     /// `GOPORT_SHARED_RULES` is for tests: names of rules, or `all`, with
     /// commas between them. With an empty value no rule is on.
     /// `scramble=<seed>` makes each order random that a rule calls arbitrary.
-    pub fn of_mode() -> SharedRules {
+    pub fn of_mode(is_fast: bool) -> SharedRules {
+        if !is_fast && crate::fast_mode::enabled() {
+            // `Checker::as_go`.
+            return SharedRules::default();
+        }
         let names = std::env::var("GOPORT_SHARED_RULES").ok();
-        let mode = if crate::fast_mode::enabled() {
-            "all"
-        } else {
-            ""
-        };
+        let mode = if is_fast { "all" } else { "" };
         SharedRules::named(names.as_deref().unwrap_or(mode))
     }
 

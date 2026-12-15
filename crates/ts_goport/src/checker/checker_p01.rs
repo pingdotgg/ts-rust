@@ -595,6 +595,8 @@ pub struct Fixed {
     pub zero_type: TypeId,
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
+    /// The checker is one of fast mode (`crate::fast_mode`).
+    pub is_fast: bool,
     /// What takes the place of answers that depend on time (`shared_rules`).
     pub shared_rules: SharedRules,
     /// nevfast1: `GOPORT_FAST_NEVER_ORDER=1` (`fast_never_order_from_env`).
@@ -620,7 +622,7 @@ impl std::ops::Deref for Checker {
 
 impl Fixed {
     /// `store`: the checkers share one store of types.
-    fn new(program: &'static GoProgram, files: &[Node], store: bool) -> Self {
+    fn new(program: &'static GoProgram, files: &[Node], store: bool, is_fast: bool) -> Self {
         let compiler_options = &program.options;
         Self {
             program,
@@ -748,7 +750,8 @@ impl Fixed {
             zero_type: TypeId::NIL,
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
-            shared_rules: SharedRules::of_mode(),
+            is_fast,
+            shared_rules: SharedRules::of_mode(is_fast),
             start_type_count: 0,
             import_defaults: Arc::new(if store {
                 PairMap::shared()
@@ -1203,11 +1206,20 @@ impl Checker {
     }
 
     pub fn new(checker_index: usize) -> Checker {
+        let store = crate::program::uses_store();
+        Self::make(checker_index, store, crate::fast_mode::enabled())
+    }
+
+    /// A checker that does what Go does, also in fast mode. It shares nothing.
+    pub fn as_go(checker_index: usize) -> Checker {
+        Self::make(checker_index, false, false)
+    }
+
+    fn make(checker_index: usize, store: bool, is_fast: bool) -> Checker {
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
-        let store = crate::program::uses_store();
-        let fixed = Fixed::new(program, &files, store);
+        let fixed = Fixed::new(program, &files, store, is_fast);
         let mut c = Checker::with_start(checker_index, Start::new(fixed, store));
         // Go: compiler/checkerpool.go:375 makes the tracer when the pool
         // has a tracing session; NewChecker stores it (checker.go:941).

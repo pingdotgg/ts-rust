@@ -282,7 +282,7 @@ impl Checker {
     // that needs the type of a function in it checked the signature. On
     // Excalidraw one such signature was 70% of the work of 16 checkers.
     pub fn is_foreign_file_node(&self, node: Node) -> bool {
-        crate::fast_mode::enabled() && get_source_file_of_node(node) != self.checking_file
+        self.is_fast && get_source_file_of_node(node) != self.checking_file
     }
 
     // Go: checker/checker.go:2299 checkSourceElements
