@@ -275,11 +275,7 @@ impl Checker {
     }
 
     /// Fast mode: true when `node` is not in the file that this checker
-    /// checks now. The caller then leaves a check of `node` that only reports
-    /// errors to `check_deferred_nodes` of that file.
-    // PERF: only the checker of a file reports its errors, but each checker
-    // that needs the type of a function in it checked the signature. On
-    // Excalidraw one such signature was 70% of the work of 16 checkers.
+    /// checks now.
     pub fn is_foreign_file_node(&self, node: Node) -> bool {
         crate::fast_mode::enabled() && get_source_file_of_node(node) != self.checking_file
     }
@@ -297,11 +293,6 @@ impl Checker {
     // Go: checker/checker.go:2308 checkSourceElement
     pub fn check_source_element(&mut self, node: Node) -> bool {
         if node.is_some() {
-            if is_type_node(node) && self.is_foreign_file_node(node) {
-                self.instantiation_count = 0;
-                self.check_node_deferred(node);
-                return false;
-            }
             let save_current_node = self.current_node;
             let save_within_unreachable_code = self.within_unreachable_code;
             self.current_node = node;
@@ -694,8 +685,11 @@ impl Checker {
             SyntaxKind::ObjectLiteralExpression | SyntaxKind::JsxAttributes => {
                 self.check_contextual_deprecations(node);
             }
-            // Fast mode: see `is_foreign_file_node`.
-            kind if is_type_node_kind(kind) => self.check_source_element_worker(node),
+            // Fast mode: the constraints of its type arguments
+            // (`check_type_reference_or_import`).
+            SyntaxKind::TypeReference
+            | SyntaxKind::ExpressionWithTypeArguments
+            | SyntaxKind::ImportType => self.check_type_reference_or_import(node),
             _ => {}
         }
         self.current_node = save_current_node;
