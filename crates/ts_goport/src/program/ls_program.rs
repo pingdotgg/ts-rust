@@ -1067,6 +1067,7 @@ struct PendingSplit {
     files: Arc<Vec<Arc<SourceFile>>>,
     checker_count: usize,
     split: std::thread::JoinHandle<CheckerSplit>,
+    threads: Threads,
 }
 
 thread_local! {
@@ -1127,6 +1128,7 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
         files,
         checker_count,
         split,
+        threads: Threads::default(),
     };
     PENDING_SPLIT.with(|slot| *slot.borrow_mut() = Some(pending));
 }
@@ -1145,7 +1147,7 @@ pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> 
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
     }
-    if crate::fast_mode::shares_files() && (checker_count > 1 || crate::fast_mode::store()) {
+    if crate::fast_mode::shares_files_among(checker_count) {
         let skip_lib_check = program.options().skip_lib_check.is_true();
         return SplitInputs::of(program).fast_split(checker_count, skip_lib_check, |resolved| {
             program.get_source_file_for_resolved_module(resolved)

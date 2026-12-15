@@ -10,7 +10,7 @@ use crate::gostd::chan::{Receiver, sync_channel};
 use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::emitter::{EmitOnly, Emitter, js_emit_needs_checker};
 use crate::frontend::outputpaths::ForceEmitPaths;
@@ -18,6 +18,7 @@ use crate::frontend::tspath::{Path, has_extension, path_is_relative, to_path};
 use crate::printer::emit_context::{ParseEmitNodes, PrintTables};
 use crate::program::EmitHost;
 use crate::sourcemap::generator::RawSourceMap;
+use crate::switch::Threads;
 
 // Go: compiler/program.go:1873 WriteFileData
 #[derive(Clone, Debug, Default)]
@@ -523,8 +524,10 @@ pub fn check_cannot_see_outputs() -> bool {
 /// check, as in Go (`emit_can_start_with_check`). For tests and timing on
 /// one binary. Read once.
 fn early_emit_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("GOPORT_EARLY_EMIT").as_deref() != Ok("0"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_EARLY_EMIT").as_deref() != Some("0")
+    )
 }
 
 /// Go `tr.Push(tracing.PhaseEmit, "emit", nil, true)` at the start of
@@ -712,7 +715,11 @@ fn start_emit_files_with_pool(
         // First, so that the trees that wait take little memory.
         pool.send_first(move || wrap(&|| print.take().expect("a file prints once").run()))
     });
-    Some(PendingPoolEmit { jobs, checker })
+    Some(PendingPoolEmit {
+        jobs,
+        checker,
+        threads: Threads::default(),
+    })
 }
 
 /// wasm has one thread, so no emit pool.
@@ -730,6 +737,7 @@ struct PendingPoolEmit {
     /// The job of each file. `None`: its checker thread makes the job.
     jobs: Vec<Option<EmitPoolJob<EmitResult>>>,
     checker: PendingCheckerJobs<EmitPoolJob<EmitResult>>,
+    threads: Threads,
 }
 
 impl PendingPoolEmit {

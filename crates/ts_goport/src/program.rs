@@ -20,6 +20,7 @@ use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
 use crate::prelude::*;
+use crate::switch::{OfThreads, Threads};
 use std::borrow::Cow;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -31,7 +32,6 @@ use std::{
 };
 
 mod fast_check;
-pub use fast_check::OrderSigns;
 mod go_frontend;
 pub mod ls_program;
 
@@ -182,7 +182,7 @@ struct CheckerPool {
     /// Fast mode: the split for the first check pass, until it starts.
     split: Option<fast_check::Split>,
     /// Fast mode: the first check pass.
-    pass: Option<Arc<fast_check::Pass>>,
+    pass: Option<OfThreads<fast_check::Pass>>,
     /// Fast mode: a checker had a job before the first check pass (the
     /// signatures of an incremental build), so the checkers are not equal.
     worked: bool,
@@ -207,7 +207,7 @@ impl CheckerPool {
     /// at process exit a worker that is still freeing just stops.
     fn shut_down_in_background(self) {
         let threads = self.stop();
-        if threads.is_empty() {
+        if threads.is_empty() || cfg!(target_family = "wasm") {
             return;
         }
         // A thread joins the workers, so each worker stack is freed when the
@@ -410,12 +410,9 @@ fn emit_thread_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    static ENV: OnceLock<Option<usize>> = OnceLock::new();
     let set = match TEST_EMIT_THREADS.load(Ordering::Relaxed) {
-        usize::MAX => *ENV.get_or_init(|| {
-            std::env::var("GOPORT_EMIT_THREADS")
-                .ok()
-                .and_then(|value| value.parse::<usize>().ok())
+        usize::MAX => crate::read_once!(Option<usize>, {
+            crate::switch::var("GOPORT_EMIT_THREADS").and_then(|value| value.parse::<usize>().ok())
         }),
         count => Some(count),
     };
@@ -658,8 +655,10 @@ impl TablesSlot {
 /// keeps its tables, as before lsshells M2a (for A/B runs, and as a field
 /// fallback). Read once.
 fn keep_version_tables() -> bool {
-    static KEEP: OnceLock<bool> = OnceLock::new();
-    *KEEP.get_or_init(|| std::env::var("GOPORT_KEEP_VERSION_TABLES").is_ok_and(|v| v == "1"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_KEEP_VERSION_TABLES").is_some_and(|v| v == "1")
+    )
 }
 
 thread_local! {
@@ -1106,12 +1105,15 @@ pub fn bind_all() {
             .filter(|file| file.file_bind.get().is_none())
             .map(|file| file.root)
             .collect();
-        for file in std::mem::take(&mut *bound_after_parse()) {
-            file.install();
+        if !cfg!(target_family = "wasm") {
+            for file in std::mem::take(&mut *bound_after_parse()) {
+                file.install();
+            }
         }
         let new_files = files.clone();
         files.retain(|&file| !source_file_is_bound(file));
-        if program.single_threaded() {
+        // wasm has one thread.
+        if program.single_threaded() || cfg!(target_family = "wasm") {
             // Go `core.singleThreadedWorkGroup` runs the queued binds
             // last-queued-first (core/workgroup.go:67).
             for &file in files.iter().rev() {
@@ -1181,17 +1183,12 @@ fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
 // first program of the query chain build (`tsc -b`, 445 files, 27 root
 // tasks) bound in 5.6 ms less wall time on 16 bind threads than on 4.
 fn bind_thread_count(files: usize) -> usize {
-    // wasm has one thread.
-    if cfg!(target_family = "wasm") {
-        return 1;
-    }
     #[cfg(test)]
     if let Some(count) = TEST_BIND_THREADS.get() {
         return count;
     }
-    if let Some(count) = std::env::var("GOPORT_BIND_THREADS")
-        .ok()
-        .and_then(|value| value.parse().ok())
+    if let Some(count) =
+        crate::switch::var("GOPORT_BIND_THREADS").and_then(|value| value.parse().ok())
     {
         return count;
     }
@@ -1487,7 +1484,7 @@ impl BindQueue {
 
 /// The threads of a parallel bind (`bind_all`).
 struct BindThreads {
-    queue: Arc<BindQueue>,
+    queue: OfThreads<BindQueue>,
     threads: Vec<std::thread::JoinHandle<Vec<BoundFile>>>,
 }
 
@@ -1499,11 +1496,11 @@ impl BindThreads {
     /// Starts the bind of `files` on `bind_thread_count` threads, less the
     /// thread that calls `finish`.
     fn start(files: &[Node]) -> Self {
-        let queue = Arc::new(BindQueue::new(files));
+        let queue = OfThreads::new(BindQueue::new(files));
         let count = bind_thread_count(files.len()).min(files.len());
         let threads = (1..count)
             .map(|_| {
-                let queue = Arc::clone(&queue);
+                let queue = queue.clone();
                 let seed = WorkerSeed::take_unbuilt();
                 crate::core::GoThread::new()
                     .stack_size(crate::gostd::stack::max_stack_size())
@@ -1565,21 +1562,21 @@ fn bound_after_parse() -> std::sync::MutexGuard<'static, Vec<BoundFile>> {
 
 /// True when this process has no early bind: `GOPORT_EARLY_BIND=0`.
 fn early_bind_is_off() -> bool {
-    std::env::var_os("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
+    crate::switch::var("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
 }
 
 /// Turns `bind_after_parse` on. Call it before the one load of a `tsc`
 /// process with `options`.
 pub(crate) fn start_bind_after_parse(options: &CompilerOptions) {
-    // A trace has the binds that `bind_all` makes. On wasm the stack is
-    // smaller, and `bind_after_parse` cannot catch a panic.
-    let on =
-        !cfg!(target_family = "wasm") && options.generate_trace.is_empty() && !early_bind_is_off();
+    // A trace has the binds that `bind_all` makes.
+    let on = options.generate_trace.is_empty() && !early_bind_is_off();
     BIND_AFTER_PARSE.store(on, Ordering::Relaxed);
 }
 
 pub(crate) fn binds_after_parse() -> bool {
-    BIND_AFTER_PARSE.load(Ordering::Relaxed)
+    // On wasm the stack is smaller, and `bind_after_parse` cannot catch a
+    // panic.
+    !cfg!(target_family = "wasm") && BIND_AFTER_PARSE.load(Ordering::Relaxed)
 }
 
 /// Binds `file`, which this thread just parsed and no other code has seen,
@@ -1627,7 +1624,11 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
 // PERF: the binds run while this thread makes the program state and the
 // syntactic diagnostics.
 pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
-    if single_threaded() || crate::tracing::get().is_some() || early_bind_is_off() {
+    if cfg!(target_family = "wasm")
+        || single_threaded()
+        || crate::tracing::get().is_some()
+        || early_bind_is_off()
+    {
         return;
     }
     let options = &prog().options;
@@ -2651,6 +2652,18 @@ fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode:
     size
 }
 
+/// PORT: not in Go. False when fast mode has nothing to share out: one checker
+/// or one source file. Go has one answer for such a program, so its check
+/// needs no rules (`shared_rules.rs`).
+fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
+    // A test of the store with few threads has the rules too.
+    let tests_store = crate::fast_mode::store() && crate::fast_mode::store_threads().is_some();
+    tests_store
+        || !np.single_threaded()
+            && np.options().checkers != Some(1)
+            && program_size(np).source_files > 1
+}
+
 // Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
 fn checker_count_of(
     single_threaded: bool,
@@ -2740,6 +2753,14 @@ fn restart_checkers() {
     // This waits, so the old checkers do not see the new state.
     pool.expect("checker pool").shut_down();
     with_declaration_diagnostic_cache(FxHashMap::clear);
+}
+
+/// PORT: not in Go. Gives this worker thread a new checker
+/// (`fast_check::Pass::next`). The old one stays in memory, as all checkers of
+/// a one-program process do.
+fn renew_checker(index: usize) {
+    let checker = Box::new(Checker::new(index));
+    std::mem::forget(WORKER_CHECKER.with(|slot| slot.borrow_mut().replace(checker)));
 }
 
 /// Starts `count` checker workers, each on its own thread with its own
@@ -3168,7 +3189,7 @@ fn for_each_checker_group_do(
 // the results are the same as with an immediate wait.
 struct PendingCheckerGroup {
     /// Fast mode: the pass that checks the files, and its check of a file.
-    pass: Option<(Arc<fast_check::Pass>, fast_check::Check)>,
+    pass: Option<(OfThreads<fast_check::Pass>, fast_check::Check)>,
     files: Arc<Vec<Node>>,
     receivers: Vec<JobReceiver<Vec<(usize, Vec<Diagnostic>)>>>,
 }
@@ -3203,10 +3224,10 @@ fn start_checker_group_do(
         && let Some(split) = with_pool(|pool| pool.split.take())
     {
         let store = with_pool(|pool| pool.store);
-        let pass = Arc::new(fast_check::Pass::new(Arc::clone(&files), &split, store));
-        with_pool(|pool| pool.pass = Some(Arc::clone(&pass)));
+        let pass = OfThreads::new(fast_check::Pass::new(Arc::clone(&files), &split, store));
+        with_pool(|pool| pool.pass = Some(pass.clone()));
         for index in 0..count {
-            let pass = Arc::clone(&pass);
+            let pass = pass.clone();
             // The result comes from `Pass::wait`.
             drop(send_thread_job(index, move || pass.run(index, cb)));
         }
@@ -3252,7 +3273,7 @@ fn start_checker_group_do(
 /// (`emitter::program_emit::early_emit_options_allow`): an emit job goes to
 /// the checker of its file when it is sent. Loading thread only.
 pub(crate) fn checkers_share_files() -> bool {
-    crate::fast_mode::shares_files() && !options().no_check.is_true() && checker_count() > 1
+    crate::fast_mode::shares_files_among(checker_count()) && !options().no_check.is_true()
 }
 
 // ---------------------------------------------------------------------------

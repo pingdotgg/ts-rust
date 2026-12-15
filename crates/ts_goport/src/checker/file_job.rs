@@ -118,6 +118,10 @@ impl FileJob {
 impl Checker {
     /// The job of `file` starts.
     pub(crate) fn begin_file(&mut self, file: Node) {
+        #[cfg(debug_assertions)]
+        {
+            self.recheck = super::recheck::Recheck::new();
+        }
         let errors = self.start_errors.iter();
         self.job = FileJob::with_errors(errors.filter(|error| error.file == file));
     }
@@ -131,6 +135,7 @@ impl Checker {
         self.union_calls = Default::default();
         self.infer_memo = Default::default();
         self.resolved_specifiers.clear();
+        self.aliases_in_exports.clear();
         self.applicable_index_infos.clear();
         self.settled_callees = Default::default();
         self.settled_property_types = Default::default();

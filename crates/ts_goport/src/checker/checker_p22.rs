@@ -154,13 +154,19 @@ impl Checker {
         if known.is_some() {
             return known;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let symbol = t.symbol();
         let members = self.get_members_of_symbol(symbol);
+        // A call for `t` inside of the line above can be complete.
+        let inner = self.get(slot);
         let declared = DeclaredMembers::alloc(&self.heap);
-        // A reentrant call sees what is there.
+        // A reentrant call sees what is there. As in Go that is an answer of
+        // the inner call until there is a new one.
         self.set_unfinished(slot, declared);
         declared.set_members(members);
+        declared.set_call_signatures(inner.call_signatures());
+        declared.set_construct_signatures(inner.construct_signatures());
+        declared.set_index_infos(inner.index_infos());
         let call_signatures = self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_CALL));
         declared.set_call_signatures(self.list(&call_signatures));
         let construct_signatures =
@@ -596,13 +602,11 @@ impl Checker {
             TypePredicateId::NIL, /*resolvedTypePredicate*/
             min_argument_count,
         );
-        // The contextual check of a function can still change its signature.
-        // So other threads get the two together.
+        // `assign_contextual_parameter_types` can still write into it, so
+        // until then no other thread gets it.
         if self.has_frames()
-            && (is_function_expression_or_arrow_function(declaration)
-                || is_object_literal_method(declaration))
+            && self.is_context_sensitive_function_or_object_literal_method(declaration)
             && self.get(ContextChecked(declaration)) == NodeCheckFlags::NONE
-            && self.is_context_sensitive(declaration)
         {
             self.never_final();
         }

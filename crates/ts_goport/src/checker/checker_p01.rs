@@ -10,6 +10,7 @@
 
 use crate::checker::checker_p34::SettledAnswers;
 use crate::checker::member_layout::MemberLayouts;
+use crate::checker::shared_rules::SharedRules;
 use crate::checker::tables::ObjectIds;
 use crate::checker::worker::{Start, Tables};
 use crate::diagnostics::Message;
@@ -19,6 +20,7 @@ use crate::prelude::*;
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
 use goport_cell::map::HMap;
+use goport_cell::shared::PairMap;
 use std::sync::{Arc, LazyLock};
 
 // Go: checker/checker.go:53 TypeSystemEntity
@@ -640,12 +642,17 @@ pub struct Fixed {
     pub zero_type: TypeId,
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
-    /// What takes the place of "is this computed yet" (`shared_rules`).
-    pub(crate) shared_rules: crate::checker::shared_rules::SharedRules,
+    /// What takes the place of answers that depend on time (`shared_rules`).
+    pub shared_rules: SharedRules,
     /// nevfast1: `GOPORT_FAST_NEVER_ORDER=1` (`fast_never_order_from_env`).
     /// Not in Go. Set once at creation; on, `some_property_reduces_to_never`
     /// tests the names in the port's faster order.
     pub(crate) fast_never_order: bool,
+    /// The number of types that the start made, 0 before its end.
+    pub(crate) start_type_count: u32,
+    /// Who asked for the type of `import()`, by the type of the module
+    /// (`Checker::ask_import_default`). For all workers.
+    pub(crate) import_defaults: Arc<PairMap>,
     /// The global types and symbols that are looked up later.
     pub(crate) lazy_globals: LazyGlobals,
 }
@@ -788,7 +795,13 @@ impl Fixed {
             zero_type: TypeId::NIL,
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
-            shared_rules: crate::checker::shared_rules::SharedRules::new(store),
+            shared_rules: SharedRules::of_mode(),
+            start_type_count: 0,
+            import_defaults: Arc::new(if store {
+                PairMap::shared()
+            } else {
+                PairMap::private()
+            }),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             lazy_globals: LazyGlobals::NIL,
         }
@@ -835,12 +848,16 @@ pub struct Checker {
     // PORT: Go sets `resolvedSignature`, but other threads can see that.
     pub(super) open_iifes: Vec<(Node, Time)>,
     pub total_instantiation_count: u32,
-    /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
-    /// since the check of the current file started.
-    pub order_signs: crate::program::OrderSigns,
-    /// Fast mode, not in Go: the types whose base constraint depends on a
-    /// cut (`OrderSigns::cut_constraint`).
-    pub cut_constraints: FxHashSet<TypeId>,
+    /// Fast mode (`program/fast_check.rs`), not in Go. True when a limit
+    /// decided a result since the check of the current file started, or would
+    /// in a checker that knew less (`Checker::reach_limit`).
+    pub limit_decides: bool,
+    /// As `limit_decides`: the first file that asked for a value decided a
+    /// result (`Checker::first_decides`).
+    pub first_file_decides: bool,
+    /// Not in Go: the last file that asked for the type of an `import()`, and
+    /// whether it names `default` (`Checker::ask_import_default`).
+    pub names_default: (Node, bool),
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
@@ -852,6 +869,10 @@ pub struct Checker {
     pub empty_anonymous_resolves: u32,
     pub instantiation_count: u32,
     pub instantiation_stack: Vec<TypeId>,
+    /// The greatest length of `instantiation_stack` in the instantiation that
+    /// is evaluated now, as if none was known (`SharedRules::limits`). At
+    /// most 100, Go's limit, and always 100 without that rule.
+    pub deepest_instantiation: usize,
     pub conditional_constraint_depth: u32,
     /// PERF (constvar1, not in Go): see `ConstTypeVariableMemo`.
     pub(crate) const_type_variable_memo: crate::checker::checker_p15::ConstTypeVariableMemo,
@@ -866,9 +887,9 @@ pub struct Checker {
     pub was_canceled: bool,
     pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
-    /// By the specifier node: the last `location` and its module symbol
-    /// (`resolve_external_module_name`).
-    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
+    /// By the specifier node: the last `location`, its module symbol and the
+    /// `merge_version` then (`resolve_external_module_name`).
+    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId, u64)>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
@@ -912,11 +933,16 @@ pub struct Checker {
     pub augment_filters: AugmentFilters,
     pub contextual_binding_patterns: Vec<(Node, Time)>,
     pub type_resolutions: Vec<TypeResolution>,
+    /// Shared rule `depth`: the lowest entry of `type_resolutions` that a
+    /// cycle of base constraints came back to.
+    pub(crate) constraint_cycle: usize,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
     /// Fast mode: the types whose variances the outermost computation of the
     /// stack has found so far (`share_variances`).
     pub variance_group: Vec<SymbolId>,
+    #[cfg(debug_assertions)]
+    pub(crate) recheck: Option<Box<super::recheck::Recheck>>,
     pub call_resolution_stack: Vec<Node>,
     /// Go `*int`; nil is `None`.
     pub apparent_argument_count: Option<i32>,
@@ -962,8 +988,9 @@ pub struct Checker {
     /// The start of the first computation on these stacks.
     pub reverse_mapped_start: Time,
     pub reverse_expanding_flags: ExpandingFlags,
-    /// The start of the outermost base constraint that is computed now.
-    pub constraint_start: Time,
+    /// The number of types that this call of `get_spread_type` or
+    /// `get_rest_type` has made (`MadeFrom::place`).
+    pub(crate) made_types: u32,
     /// PORT: replaces Go `freeRelater`: the relaters by `Relater::number`. The
     /// first `used_relaters` of them are in use.
     pub relaters: Vec<Rc<RefCell<Relater>>>,
@@ -991,6 +1018,10 @@ pub struct Checker {
     /// PERF: not in Go. The `(symbol, enclosing declaration)` calls of
     /// `get_alternative_containing_modules` whose import loop found nothing.
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
+    /// PERF: not in Go. The searches of `get_alias_for_symbol_in_container`:
+    /// for an exports table and a symbol, the `merge_version` from before the
+    /// search and what it found.
+    pub(crate) aliases_in_exports: FxHashMap<(SymbolTable, SymbolId), (u64, SymbolId)>,
     /// Go `memberLayoutCache` (ts#64915).
     pub(crate) member_layouts: MemberLayouts,
     /// By `Properties::id` (`pair_properties`).
@@ -1003,7 +1034,7 @@ pub struct Checker {
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
-    /// `global_spelling_suggestions`).
+    /// `global_spelling_suggestions`, `aliases_in_exports`).
     pub(crate) merge_version: u64,
     /// PERF: not in Go. Set when `merge_symbol` adds
     /// `OPTIONAL` in place to a transient target. The test looks at any
@@ -1102,11 +1133,13 @@ impl Checker {
             found_base_types: Vec::new(),
             open_iifes: Vec::new(),
             total_instantiation_count: 0,
-            order_signs: Default::default(),
-            cut_constraints: FxHashSet::default(),
+            limit_decides: false,
+            first_file_decides: false,
+            names_default: (Node::NIL, false),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
+            deepest_instantiation: 100,
             conditional_constraint_depth: 0,
             const_type_variable_memo: Default::default(),
             inline_level: 0,
@@ -1141,9 +1174,12 @@ impl Checker {
             augment_filters,
             contextual_binding_patterns: Vec::new(),
             type_resolutions: Vec::new(),
+            constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
             variance_group: Vec::new(),
+            #[cfg(debug_assertions)]
+            recheck: None,
             call_resolution_stack: Vec::new(),
             apparent_argument_count: None,
             last_get_combined_node_flags_node: Node::NIL,
@@ -1176,7 +1212,6 @@ impl Checker {
             reverse_mapped_target_stack: Vec::new(),
             reverse_mapped_start: FINAL,
             reverse_expanding_flags: ExpandingFlags::default(),
-            constraint_start: FINAL,
             relaters: Vec::new(),
             used_relaters: 0,
             subtype_relation,
@@ -1199,12 +1234,14 @@ impl Checker {
             member_layouts,
             long_lists: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
+            aliases_in_exports: FxHashMap::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),
             infer_memo: Default::default(),
             merge_version: 0,
             weak_bits_off,
             union_subset_answers: FxHashMap::default(),
+            made_types: 0,
             frames,
             free_property_counts: Vec::new(),
             heap: Bump::new(),
@@ -1491,6 +1528,7 @@ impl Checker {
         .collect();
         c.fixed.typeof_type = c.get_union_type(&typeof_types);
         c.initialize_checker(&files);
+        c.fixed.start_type_count = c.type_count;
         c
     }
 }

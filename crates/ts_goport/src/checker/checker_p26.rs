@@ -3,6 +3,8 @@
 //! type alias references, declared types of symbols, enum member values,
 //! and array/tuple type nodes).
 
+#[cfg(debug_assertions)]
+use crate::checker::recheck::Call;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use goport_cell::atom::Known;
@@ -277,8 +279,7 @@ impl TupleNormalizer {
                         } else {
                             diag::Expression_produces_a_tuple_type_that_is_too_large_to_represent
                         };
-                        let current_node = c.current_node;
-                        c.error(current_node, message, vec![]);
+                        c.error_at_current_node(message, vec![]);
                         return false;
                     }
                     // Spread variadic elements with tuple types into the resulting tuple.
@@ -665,13 +666,19 @@ impl Checker {
                 }
             }
         }
-        let slot = Instantiation(instantiation_key(
+        let key = instantiation_key(
             symbol.bits(),
             get_type_alias_instantiation_key(type_arguments, alias),
-        ));
-        let mut instantiation = self.get(slot);
+        );
+        let slot = Instantiation(key, 0);
+        let mut instantiation = self.known_instantiation(key);
         if instantiation.is_nil() {
-            let frame = self.begin();
+            #[cfg(debug_assertions)]
+            self.note_call(
+                slot,
+                Call::TypeAlias(symbol, type_arguments.to_vec(), alias),
+            );
+            let frame = self.begin_fact(slot);
             // The key does not have the declared type, so the computation
             // itself must read it.
             let t = self.get_declared_type_of_symbol(symbol);
@@ -684,7 +691,9 @@ impl Checker {
                 is_in_js_file(symbol.value_declaration()),
             );
             let mapper = self.new_type_mapper(&type_parameters, &filled);
+            let outer = self.begin_instantiation();
             instantiation = self.instantiate_type_with_alias(t, mapper, alias);
+            let slot = self.end_instantiation(outer, key);
             instantiation = self.finish(frame, slot, instantiation);
         }
         instantiation
@@ -1028,7 +1037,7 @@ impl Checker {
                     // Initialize the instantiation cache for generic type aliases. The declared type corresponds to
                     // an instantiation of the type alias with the type parameters supplied as type arguments.
                     let key = instantiation_key(symbol.bits(), get_type_list_key(&type_parameters));
-                    t = self.set(Instantiation(key), t);
+                    t = self.set(Instantiation(key, 0), t);
                     let type_parameters = self.list(&type_parameters);
                     let _ = self.set(links.type_parameters(), type_parameters);
                 }
@@ -1446,7 +1455,7 @@ impl Checker {
     pub fn get_type_from_type_query_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             // TypeScript 1.0 spec (April 2014): 3.6.3
             // The expression is processed as an identifier expression (section 4.3)
             // or property access expression(section 4.10),
@@ -1464,7 +1473,7 @@ impl Checker {
     pub fn get_type_from_array_or_tuple_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let target = self.get_array_or_tuple_target_type(node);
             let resolved_type;
             if target == self.empty_generic_type {

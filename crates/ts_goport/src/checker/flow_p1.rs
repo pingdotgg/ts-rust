@@ -120,7 +120,6 @@ impl Checker {
         mut flow_node: FlowNodeId,
     ) -> TypeId {
         if self.flow_analysis_disabled {
-            self.never_final();
             return self.error_type;
         }
         let explicit_flow_node = flow_node.is_some();
@@ -348,8 +347,9 @@ impl Checker {
                 vec![("depth", 2000.into())],
             );
         }
+        // The rest of the files of this checker has no flow analysis.
+        self.reach_limit();
         self.flow_analysis_disabled = true;
-        self.never_final();
         self.report_flow_control_error(f.reference);
         FlowType {
             t: self.error_type,

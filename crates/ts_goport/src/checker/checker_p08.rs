@@ -354,7 +354,7 @@ impl Checker {
                             let name = node.property_name_or_name().text().to_string();
                             // PORT: Go adds related info to the diagnostic returned by
                             // `c.error`. Build, annotate, then add (same steps as `c.error`).
-                            let diagnostic = new_diagnostic_for_node(node, message, args![name]);
+                            let diagnostic = new_diagnostic_for_node(node, message, args![&name]);
                             let diagnostic = self.add_type_only_declaration_related_info(
                                 diagnostic,
                                 if is_type { Node::NIL } else { type_only_alias },
@@ -400,7 +400,7 @@ impl Checker {
                                 new_diagnostic_for_node(
                                     node,
                                     diag::X_0_resolves_to_a_type_only_declaration_and_must_be_re_exported_using_a_type_only_re_export_when_1_is_enabled,
-                                    args![name, flag_name],
+                                    args![&name, flag_name],
                                 )
                             };
                             let diagnostic = self.add_type_only_declaration_related_info(
@@ -1574,7 +1574,7 @@ impl Checker {
         }
         let mut t = self.linked_type(node);
         if t.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             // When computing a type that we're going to cache, we need to ignore any ongoing control flow
             // analysis because variables may have transient types in indeterminable states. Moving flowLoopStart
             // to the top of the stack ensures all transient types are computed from a known point.
@@ -1601,7 +1601,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let any_type = self.any_type;
         self.push_contextual_type(node, any_type, false /*isCache*/);
         let t = self.check_expression_ex(node, CheckMode::SKIP_CONTEXT_SENSITIVE);

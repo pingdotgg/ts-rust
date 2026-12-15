@@ -1101,7 +1101,7 @@ impl Checker {
         if resolved.is_some() {
             return resolved;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(Members(t));
         let resolved = self.new_members(t);
         let flags = t.flags();
         let object_flags = t.object_flags();
@@ -1716,6 +1716,7 @@ impl Checker {
             } else {
                 self.set_structured_type_members(t, SymbolTable::NIL, &[sig], &[], &[]);
             }
+            t.set_has_given_members(true);
             t = self.set(sig.isolated_signature_type(), t);
         }
         t

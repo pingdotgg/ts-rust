@@ -262,6 +262,9 @@ pub struct Links {
     node_records: IndexTable<LinkChain>,
     /// Go `symbolContainerLinks`: what the printer of this checker has found.
     containers: FxHashMap<SymbolId, ContainingSymbolLinks>,
+    /// Each symbol whose links the checker has, for `recheck_facts`.
+    #[cfg(debug_assertions)]
+    pub(super) symbols: std::cell::RefCell<Vec<SymbolId>>,
 }
 
 /// The index of `symbol` in `Links::others`. Nil has one too: 0 is no index.
@@ -295,6 +298,8 @@ impl Links {
             node_signatures: index_table(shared),
             node_records: index_table(shared),
             containers: FxHashMap::default(),
+            #[cfg(debug_assertions)]
+            symbols: std::cell::RefCell::default(),
         }
     }
 
@@ -311,6 +316,8 @@ impl Links {
             node_signatures: self.node_signatures.share(),
             node_records: self.node_records.share(),
             containers: FxHashMap::default(),
+            #[cfg(debug_assertions)]
+            symbols: std::cell::RefCell::new(self.symbols.take()),
         }
     }
 
@@ -412,6 +419,8 @@ impl Links {
     #[cold]
     #[inline(never)]
     fn take(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        #[cfg(debug_assertions)]
+        self.note(symbol);
         let state = self.state - HAS_ID;
         let mut owner = symbol.links_state();
         if symbol.is_some() && owner == 0 {
@@ -449,10 +458,19 @@ impl Links {
         links
     }
 
+    #[cfg(debug_assertions)]
+    fn note(&self, symbol: SymbolId) {
+        if super::recheck::settings().is_some() && symbol.is_some() {
+            self.symbols.borrow_mut().push(symbol);
+        }
+    }
+
     /// `symbol` is a new symbol of this checker. PERF: `of` needs no
     /// compare-and-swap for it.
     #[inline]
     fn own(&self, symbol: SymbolId) {
+        #[cfg(debug_assertions)]
+        self.note(symbol);
         symbol.links().state().init(self.state - HAS_ID);
     }
 
@@ -460,6 +478,8 @@ impl Links {
     /// of `ids`.
     #[inline]
     fn own_value(&self, symbol: SymbolId, id: u32) -> ValueSymbolLinks {
+        #[cfg(debug_assertions)]
+        self.note(symbol);
         let links = symbol.links();
         links.set_id(id);
         links.state().init(self.state);

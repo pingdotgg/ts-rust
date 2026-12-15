@@ -33,7 +33,7 @@ use crate::checker::checker_p01::{
     PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
-use crate::checker::tables::Table;
+use crate::checker::tables::{Instantiations, Table};
 use crate::prelude::*;
 use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};
@@ -64,6 +64,11 @@ pub trait Slot: Copy {
     fn publish(self, c: &mut Checker, value: Self::Value) -> Self::Value {
         self.complete(c, value);
         value
+    }
+    /// As `load`, or nil. When another thread commits a value for the slot
+    /// now, this waits for it.
+    fn settled(self, c: &Checker) -> Self::Value {
+        self.load(c).unwrap_or(Self::Value::from_bits(0))
     }
 
     /// The slot, as a value for the private list.
@@ -112,6 +117,9 @@ impl<T: Word> Slot for Fact<T> {
     fn publish(self, _: &mut Checker, value: T) -> T {
         Fact::publish(self, value)
     }
+    fn settled(self, _: &Checker) -> T {
+        self.published()
+    }
     #[inline(always)]
     fn place(self) -> Place {
         Place::Field(self.untyped())
@@ -141,6 +149,23 @@ macro_rules! slot_kinds {
         }
 
         impl Place {
+            #[cfg(debug_assertions)]
+            pub(super) fn kind_name(self) -> &'static str {
+                match self {
+                    Self::Field(_) => "Field",
+                    $(Self::$kind(_) => stringify!($kind),)*
+                }
+            }
+
+            /// `Slot::store`, for `recheck_facts`.
+            #[cfg(debug_assertions)]
+            pub(super) fn store(self, c: &mut Checker, value: u32) {
+                match self {
+                    Self::Field(fact) => fact.init(value),
+                    $(Self::$kind(slot) => slot.store(c, Word::from_bits(value)),)*
+                }
+            }
+
             /// `Slot::load`, or 0.
             fn load(self, c: &Checker) -> u32 {
                 fn from<S: Slot>(slot: S, c: &Checker) -> u32 {
@@ -149,6 +174,14 @@ macro_rules! slot_kinds {
                 match self {
                     Self::Field(fact) => from(fact, c),
                     $(Self::$kind(slot) => from(slot, c),)*
+                }
+            }
+
+            /// `Slot::settled`.
+            fn settled(self, c: &Checker) -> u32 {
+                match self {
+                    Self::Field(fact) => fact.settled(c),
+                    $(Self::$kind(slot) => slot.settled(c).to_bits(),)*
                 }
             }
 
@@ -254,11 +287,6 @@ macro_rules! fact_maps {
 }
 
 fact_maps! {
-    /// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
-    /// `ConditionalRoot.instantiations` of each target, by
-    /// `instantiation_key`.
-    Instantiation(CacheHashKey) -> TypeId, instantiations: CacheKeyMap<TypeId>,
-        |key| hash_code(Kind::Instantiation, key);
     /// Go `cachedTypes`.
     CachedType(CachedTypeKey) -> TypeId, cached_types: FxHashMap<CachedTypeKey, TypeId>,
         |key| object_code(Kind::CachedType, key.type_id.bits()) | (key.kind.0 as u64) << 32;
@@ -395,7 +423,13 @@ impl Slot for Members {
         if commit(&mut [value.claim(self.0)]) {
             self.complete(c, value);
         }
-        // Another thread can be between its two steps.
+        self.settled(c)
+    }
+    fn settled(self, _: &Checker) -> ResolvedMembers {
+        if !self.0.has_claimed_members() {
+            return ResolvedMembers::NIL;
+        }
+        // The other thread can be between its two steps.
         wait_for(|| Some(self.0.known_members()).filter(|members| members.is_some()))
     }
     #[inline(always)]
@@ -405,6 +439,42 @@ impl Slot for Members {
     #[inline(always)]
     fn code(self) -> u64 {
         object_code(Kind::Members, self.0.bits())
+    }
+}
+
+/// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
+/// `ConditionalRoot.instantiations` of each target, by `instantiation_key`.
+/// A write needs the depth of the evaluation too (`Checker::end_instantiation`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Instantiation(pub CacheHashKey, pub u8);
+
+impl Slot for Instantiation {
+    type Value = TypeId;
+    #[inline(always)]
+    fn load(self, c: &Checker) -> Option<TypeId> {
+        Some(c.frames.instantiations.get(self.0)?.0)
+    }
+    #[inline(always)]
+    fn store(self, c: &mut Checker, value: TypeId) {
+        let _ = (c.frames.instantiations).insert(&c.heap, self.0, self.1, value);
+    }
+    fn write(self, c: &Checker, value: TypeId) -> Option<Write<'static>> {
+        let fact = (c.frames.instantiations).fact(&c.heap, self.0, self.1)?;
+        Some(fact.with(value.to_bits()))
+    }
+    fn complete(self, c: &mut Checker, value: TypeId) {
+        (c.frames.instantiations).insert_own(self.0, self.1, value);
+    }
+    fn publish(self, c: &mut Checker, value: TypeId) -> TypeId {
+        (c.frames.instantiations).insert(&c.heap, self.0, self.1, value)
+    }
+    #[inline(always)]
+    fn place(self) -> Place {
+        Place::Instantiation(self)
+    }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        hash_code(Kind::Instantiation, self.0)
     }
 }
 
@@ -658,6 +728,9 @@ macro_rules! node_slots {
             fn publish(self, c: &mut Checker, value: $value) -> $value {
                 c.links.$table.make(&c.heap, self.0.id()).publish(value)
             }
+            fn settled(self, c: &Checker) -> $value {
+                c.links.$table.find(self.0.known_id()).published()
+            }
             #[inline(always)]
             fn place(self) -> Place {
                 Place::$kind(self)
@@ -717,6 +790,7 @@ pub struct Frames {
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     maps: Maps,
+    instantiations: Instantiations,
 }
 
 /// A computation between `begin` and `end`.
@@ -738,6 +812,7 @@ impl Frames {
             values: goport_cell::frames::Frames::new(on),
             contexts: Vec::new(),
             maps: Maps::new(on),
+            instantiations: Instantiations::new(on),
         }
     }
 
@@ -746,6 +821,7 @@ impl Frames {
     pub(super) fn share(&self) -> Self {
         Self {
             maps: self.maps.share(),
+            instantiations: self.instantiations.share(),
             ..Self::new(self.values.is_on())
         }
     }
@@ -783,6 +859,18 @@ impl Checker {
         Frame(())
     }
 
+    /// As `begin`, for a fact whose computation can ask for the same fact again
+    /// and Go has no mark for that. Go computes it once more, and the value of
+    /// the outer computation comes last and stays. So the inner one is a part
+    /// of the outer one.
+    #[inline(always)]
+    pub(crate) fn begin_fact<S: Slot>(&mut self, slot: S) -> Frame {
+        if self.has_frames() {
+            self.frames.values.begin_place(slot.code());
+        }
+        Frame(())
+    }
+
     /// The computation ends with the value of the fact. Gives back the value
     /// that the slot has now, as `set`.
     #[inline(always)]
@@ -799,6 +887,16 @@ impl Checker {
 
     #[inline(never)]
     fn finish_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        if self.low() != FINAL && value.to_bits() != 0 {
+            self.close_inference_contexts(self.frames.values.start());
+            if self.frames.values.end_alone(slot.code()) {
+                let known = self.publish_one(slot, value);
+                if known.to_bits() != value.to_bits() {
+                    self.lose_memos();
+                }
+                return known;
+            }
+        }
         let value = self.set_shared(slot, value);
         if self.end_shared(Some(slot.place())) {
             self.get(slot)
@@ -843,8 +941,47 @@ impl Checker {
         }
         for private in values {
             private.place.complete(self, private.value);
+            #[cfg(debug_assertions)]
+            self.note_final(private.place, private.code, true);
         }
         true
+    }
+
+    /// For `recheck_facts`.
+    #[cfg(debug_assertions)]
+    fn note_final(&mut self, place: Place, code: u64, in_group: bool) {
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_final(place, code, in_group);
+        }
+    }
+
+    /// For `recheck_facts`: `second` is dropped, because the slot has `first`.
+    #[cfg(debug_assertions)]
+    fn note_twice(&mut self, code: u64, first: u32, second: u32, in_group: bool) {
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_twice(code, first, second, in_group);
+        }
+    }
+
+    /// For `recheck_facts`: the arguments of the computation of a slot whose
+    /// key is a hash.
+    #[cfg(debug_assertions)]
+    pub(crate) fn note_call<S: Slot>(&mut self, slot: S, call: super::recheck::Call) {
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_call(slot.code(), call);
+        }
+    }
+
+    /// For `recheck_facts`: a statement whose private values nobody needs.
+    /// No other computation runs.
+    #[cfg(debug_assertions)]
+    pub(super) fn alone<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
+        let statement = self.frames.values.begin_statement(false);
+        let result = compute(self);
+        let _ = self.end_statement(statement);
+        self.frames.drop_private_values();
+        self.lose_memos();
+        result
     }
 
     /// The start of the first checker is over. Each checker of Go has these
@@ -858,11 +995,20 @@ impl Checker {
 
     #[cold]
     fn lose(&mut self, group: Group<Place>, head: Option<Place>) {
+        #[cfg(debug_assertions)]
+        for private in &group.values {
+            let first = private.place.load(self);
+            if first != 0 {
+                self.note_twice(private.code, first, private.value, true);
+            }
+        }
         // Else the caller goes on with the value of the other thread.
         if head.is_none_or(|head| head.load(self) == 0) {
             let known = (group.values.iter()).map(|private| private.place.load(self) != 0);
             let known: Vec<bool> = known.collect();
             self.frames.values.lose(group, &known);
+        } else {
+            self.frames.values.drop_lost(group);
         }
         self.lose_memos();
     }
@@ -910,9 +1056,16 @@ impl Checker {
     /// True when the statement is lost.
     fn end_statement(&mut self, statement: Statement) -> bool {
         self.close_inference_contexts(self.frames.values.start());
-        let lost = match self.frames.values.end_statement(statement) {
+        let mixed = self.frames.values.first_mixed(|place| place.settled(self));
+        let lost = match self.frames.values.end_statement(statement, mixed) {
             Ended::Final => false,
-            Ended::Group(group) => !self.publish(&group.values),
+            Ended::Group(group) => {
+                let lost = !self.publish(&group.values);
+                if lost {
+                    self.frames.values.drop_lost(group);
+                }
+                lost
+            }
             Ended::Lost => true,
         };
         if lost {
@@ -1013,6 +1166,23 @@ impl Checker {
         })
     }
 
+    /// The type of an instantiation, or nil, and the depth of its evaluation.
+    #[inline]
+    pub(super) fn get_with_depth(&self, key: CacheHashKey) -> (TypeId, u8) {
+        match self.frames.instantiations.get(key) {
+            Some(known) if known.0.is_some() => known,
+            _ => {
+                let slot = Instantiation(key, 0);
+                let t = self.get_private(slot);
+                let depth = match self.frames.values.place(slot.code()) {
+                    Some(Place::Instantiation(slot)) if t.is_some() => slot.1,
+                    _ => 0,
+                };
+                (t, depth)
+            }
+        }
+    }
+
     /// Gives a fact its value, and gives back the value that the slot has
     /// now. The caller goes on with that one: in a slot that threads share the
     /// first value stays, and all of them must use the same. With one checker
@@ -1038,6 +1208,8 @@ impl Checker {
         let known = self.get_final(slot);
         let values = &mut self.frames.values;
         if known.to_bits() != 0 && !values.has(slot.code()) {
+            #[cfg(debug_assertions)]
+            self.note_twice(slot.code(), known.to_bits(), value.to_bits(), true);
             return known;
         }
         values.put(slot.code(), slot.place(), value.to_bits());
@@ -1059,12 +1231,19 @@ impl Checker {
 
     #[inline(never)]
     fn publish_one<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        #[cfg(debug_assertions)]
+        if value.to_bits() != 0 {
+            self.note_final(slot.place(), slot.code(), false);
+        }
         // Go computes some facts each time (`check_property_access_...`), so
         // there can be a value for types that were not complete.
         if self.frames.values.may_have(slot.code()) {
             self.frames.values.drop_all(slot.code());
         }
-        slot.publish(self, value)
+        let winner = slot.publish(self, value);
+        #[cfg(debug_assertions)]
+        self.note_twice(slot.code(), winner.to_bits(), value.to_bits(), false);
+        winner
     }
 
     /// The fact has no value again, as when Go sets the slot to nil.

@@ -43,7 +43,7 @@ impl Checker {
     pub fn get_type_from_named_tuple_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let resolved = if node.dot_dot_dot_token().is_some() {
                 self.get_type_from_rest_type_node(node)
             } else {
@@ -107,7 +107,7 @@ impl Checker {
     pub fn get_type_from_union_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -130,7 +130,7 @@ impl Checker {
     pub fn get_type_from_intersection_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -169,7 +169,7 @@ impl Checker {
     pub fn get_type_from_template_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let spans = node.template_spans().nodes();
             let mut texts: Vec<String> = vec![String::new(); spans.len() + 1];
             let mut types: Vec<TypeId> = vec![TypeId::NIL; spans.len()];
@@ -208,7 +208,7 @@ impl Checker {
     pub fn get_type_from_conditional_type_node(&mut self, node: Node) -> TypeId {
         let mut resolved = self.linked_type(node);
         if resolved.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let check_type = self.get_type_from_type_node(node.check_type());
             let alias = self.get_alias_for_type_node(node);
             let mut outer_type_parameters =
@@ -245,7 +245,7 @@ impl Checker {
                     false,            /*forConstraint*/
                 );
                 let key = instantiation_key(root.bits(), key);
-                let _ = self.set(Instantiation(key), resolved);
+                let _ = self.set(Instantiation(key, 0), resolved);
             }
             resolved = self.finish(frame, NodeType(node), resolved);
         }
@@ -270,12 +270,9 @@ impl Checker {
         // cases we increment the tail recursion counter and stop after 1000 iterations.
         loop {
             if tail_count == 1000 {
-                self.never_final();
                 // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
                 self.const_type_variable_memo.mark += 1;
-                let current_node = self.current_node;
-                self.error(
-                    current_node,
+                self.error_at_current_node(
                     diag::Type_instantiation_is_excessively_deep_and_possibly_infinite,
                     args![],
                 );
@@ -689,7 +686,7 @@ impl Checker {
     pub fn get_type_from_infer_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let symbol = self.get_symbol_of_declaration(node.type_parameter());
             let resolved = self.get_declared_type_of_type_parameter(symbol);
             linked = resolved;
@@ -702,7 +699,7 @@ impl Checker {
     pub fn get_type_from_import_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             linked = self.get_type_from_import_type_node_worker(node);
             linked = self.finish(frame, NodeType(node), linked);
         }
@@ -1090,7 +1087,7 @@ impl Checker {
         // TypeParameters() is allTypeParameters without the trailing this type.
         let resolved_type_arguments = self.list(&type_parameters);
         let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
-        let _ = self.set_final(Instantiation(key), t);
+        let _ = self.set_final(Instantiation(key, 0), t);
         type_parameters.push(this_type);
         t.set_this_type(this_type);
         t.set_all_type_parameters(self.list(&type_parameters));
@@ -1433,7 +1430,11 @@ impl Checker {
     /// `new_type` for a type that is allocated: sets the header.
     fn add_type(&mut self, t: TypeId, flags: TypeFlags, object_flags: ObjectFlags) {
         self.type_count += 1;
-        t.set_id(self.type_ids.id(self.type_count));
+        if !self.shared_rules.heights {
+            t.set_number(self.type_ids.id(self.type_count));
+        } else if self.start_type_count == 0 {
+            t.set_number(TypeId::IS_HEIGHT | self.type_count);
+        }
         t.set_flags(flags);
         t.set_object_flags(object_flags.without(
             ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED
@@ -1442,6 +1443,10 @@ impl Checker {
         ));
         if let Some(tracer) = self.tracer {
             tracer.record_type(t);
+        }
+        #[cfg(debug_assertions)]
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_type(t);
         }
     }
 

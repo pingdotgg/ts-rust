@@ -23,8 +23,7 @@ use std::sync::OnceLock;
 // expression, `instantiate_type_with_alias`): with fewer instantiations, a
 // TS2589 that Go reports can go away, and the types after it can change.
 pub fn fast_never_order_from_env() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
+    crate::read_once!(bool, crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
 }
 
 /// Go `temporaryPropertyCounts` (utilities.go:936): the declaration count of
@@ -1421,6 +1420,7 @@ impl Checker {
             let error_node = if node.is_some() {
                 node
             } else {
+                self.reach_limit();
                 self.current_node
             };
             let target_symbol = target.symbol();
@@ -1807,7 +1807,12 @@ impl Checker {
         {
             return t;
         }
-        if self.instantiation_stack.len() == 100 || self.instantiation_count >= 5_000_000 {
+        // PORT: Go tests for a depth of 100 here, which is the greatest
+        // `deepest_instantiation`.
+        if (self.instantiation_stack.len() >= self.deepest_instantiation
+            || self.instantiation_count >= 5_000_000)
+            && !self.instantiate_deeper()
+        {
             return self.instantiation_depth_limit(t);
         }
         let index = self.find_active_mapper(m);
@@ -1893,7 +1898,6 @@ impl Checker {
         // that perpetually generate new type identities, so we stop the recursion here by yielding the error type.
         // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
         self.const_type_variable_memo.mark += 1;
-        self.never_final();
         if let Some(tr) = self.tracer {
             tr.instant(
                 crate::tracing::Phase::CheckTypes,
@@ -1909,22 +1913,18 @@ impl Checker {
             );
         }
         let circular_type_names = self.get_circular_type_names();
-        let current_node = self.current_node;
         if circular_type_names.len() == 1 {
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Instantiations_of_type_0_appear_infinitely_circular,
                 args![circular_type_names[0].clone()],
             );
         } else if circular_type_names.len() > 1 {
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Instantiations_of_the_following_types_appear_infinitely_circular_Colon_0,
                 args![quoted_and_comma_separated(&circular_type_names)],
             );
         } else {
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Type_instantiation_is_excessively_deep_and_possibly_infinite,
                 args![],
             );

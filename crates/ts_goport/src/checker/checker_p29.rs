@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+use crate::checker::recheck::Call;
 use crate::prelude::*;
 
 impl Checker {
@@ -176,6 +178,8 @@ impl Checker {
         let slot = Intersection(get_intersection_key(&type_set, flags, alias));
         let mut result = self.get(slot);
         if result.is_nil() {
+            #[cfg(debug_assertions)]
+            self.note_call(slot, Call::Intersection(types.to_vec(), flags, alias));
             let frame = self.begin();
             if includes.intersects(TypeFlags::UNION) {
                 let reduced = self.intersect_unions_of_primitive_types(&mut type_set);
@@ -250,6 +254,7 @@ impl Checker {
                     // the form X & A & C | X & A & D | X & B & C | X & B & D. If the estimated size of the resulting union type
                     // exceeds 100000 constituents, report an error.
                     if !self.check_cross_product_union(&type_set) {
+                        self.end(frame);
                         return self.error_type;
                     }
                     let constituents = self.get_cross_product_intersections(&type_set, flags);
@@ -1136,7 +1141,6 @@ impl Checker {
     pub fn check_cross_product_union(&mut self, types: &[TypeId]) -> bool {
         let size = self.get_cross_product_union_size(types);
         if size >= 100_000 {
-            self.never_final();
             if let Some(tr) = self.tracer {
                 tr.instant(
                     crate::tracing::Phase::CheckTypes,
@@ -1144,9 +1148,7 @@ impl Checker {
                     vec![("size", size.into())],
                 );
             }
-            let current_node = self.current_node;
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Expression_produces_a_union_type_that_is_too_complex_to_represent,
                 args![],
             );
@@ -1385,7 +1387,7 @@ impl Checker {
     pub fn check_computed_property_name(&mut self, node: Node) -> TypeId {
         let mut resolved_type = self.linked_type(node);
         if resolved_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             self.set_unfinished(NodeType(node), self.circular_constraint_type);
             if is_invalid_computed_property_name(node) {
                 resolved_type = self.error_type;

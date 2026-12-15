@@ -313,6 +313,20 @@ impl ResolvedMembers {
         }
     }
 
+    /// The properties as declared, also when all of them are made
+    /// (`make_all_members`).
+    #[must_use]
+    pub fn layout_properties(self) -> Properties {
+        let lazy = self.lazy_members();
+        if lazy.is_nil() {
+            return self.property_list().into();
+        }
+        Properties {
+            declared: lazy.layout().members().column(),
+            lazy,
+        }
+    }
+
     /// The members as declared, by name: for the names, flags and
     /// declarations only. Makes no member.
     #[inline]
@@ -626,6 +640,8 @@ impl Checker {
                     let bit = 1 << i;
                     if answers.known & bit == 0 {
                         let (shared, known) = self.shares_member(symbol, mapper);
+                        // The last answer can be of a file that has ended.
+                        answers.shared &= !bit;
                         answers.shared |= bit * u32::from(shared);
                         answers.known |= bit * u32::from(known);
                     }

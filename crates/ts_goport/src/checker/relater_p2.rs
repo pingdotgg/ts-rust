@@ -1119,7 +1119,7 @@ impl Checker {
     fn share_variances(&mut self) {
         let mut found = Vec::new();
         for symbol in std::mem::take(&mut self.variance_group) {
-            let variances = self.get(self.variance_links(symbol).variances());
+            let variances = self.get_final(self.find_variance_links(symbol).variances());
             if !variances.is_empty() {
                 found.push((symbol.declarations()[0], variances.to_vec()));
             }

@@ -483,7 +483,7 @@ impl Checker {
                             let error_info = new_diagnostic_for_node(
                                 type_node,
                                 diag::Named_property_0_of_types_1_and_2_are_not_identical,
-                                args![self.symbol_to_string(prop), type_name1, type_name2],
+                                args![self.symbol_to_string(prop), &type_name1, &type_name2],
                             );
                             let t_name = self.type_to_string(t);
                             self.add_diagnostic(new_diagnostic_chain(
@@ -1180,7 +1180,7 @@ impl Checker {
     pub fn check_import_attributes_expression(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let symbol = self.new_symbol(
                 SymbolFlags::OBJECT_LITERAL,
                 INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES,

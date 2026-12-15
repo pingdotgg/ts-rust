@@ -356,6 +356,10 @@ pub struct Relation {
     store: Option<Arc<StoreResults>>,
     /// The results of this checker that `StoreResults::size` does not have.
     new_results: usize,
+    /// For `recheck_facts`: a key that has no result, and the result that it
+    /// gets then.
+    #[cfg(debug_assertions)]
+    pub(super) again: Option<(RelationKey, RelationComparisonResult)>,
 }
 
 /// The plain results that all checkers of a store have together.
@@ -455,6 +459,12 @@ impl Relation {
     // Go: checker/relater.go:102 Relation.get
     #[inline]
     pub fn get(&self, key: RelationKey) -> RelationComparisonResult {
+        #[cfg(debug_assertions)]
+        if let Some((again, result)) = self.again
+            && again == key
+        {
+            return result;
+        }
         match key {
             RelationKey::Plain(key) => self.get_plain(key),
             RelationKey::Generic(key) => self.generic.get(key).unwrap_or_default(),
@@ -484,6 +494,13 @@ impl Relation {
         key: RelationKey,
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
+        #[cfg(debug_assertions)]
+        if let Some((again, first)) = &mut self.again
+            && *again == key
+        {
+            *first = result;
+            return result;
+        }
         match key {
             RelationKey::Plain(key) => self.set_plain(key, result),
             RelationKey::Generic(key) => {
@@ -727,8 +744,9 @@ impl Checker {
             let related = self.related(kind, id);
             if related != RelationComparisonResult::NONE {
                 if self.has_frames() {
-                    // `get_variances_worker` asks here first, and another
-                    // thread that computes the same variances can be faster.
+                    // Go computes the relation of two marker types here, so
+                    // its variances get the flags. Another thread that needs
+                    // the same variances can be faster.
                     self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
                 }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
@@ -1242,6 +1260,7 @@ impl Checker {
                     ],
                 );
             }
+            self.reach_limit();
             if error_node.is_nil() {
                 error_node = self.current_node;
             }
@@ -2199,7 +2218,7 @@ impl Checker {
                     if self.has_matching_recursion_identity(t, identity) {
                         // We only count occurrences with a higher type id than the previous occurrence, since higher
                         // type ids are an indicator of newer instantiations caused by recursion.
-                        let id = t.id();
+                        let id = self.type_height(t);
                         if id >= last_type_id {
                             count += 1;
                             if count >= max_depth {
@@ -2212,6 +2231,156 @@ impl Checker {
             }
         }
         false
+    }
+
+    /// The number of `t` that `isDeeplyNestedType` compares: Go `t.id`, or
+    /// under `SharedRules::heights` the height of `t`.
+    ///
+    /// Go reads a higher id as "a newer instantiation, made by recursion"
+    /// (relater.go:783). The height is one more than the highest part of a
+    /// type. So an instantiation that contains the one before it is always
+    /// higher, and the answer depends only on the types. A type of the start
+    /// keeps its number, and each other type is higher than all of those.
+    /// PERF: made at the first question, because few types get one.
+    #[inline(always)]
+    pub(crate) fn type_height(&self, t: TypeId) -> u32 {
+        let number = t.number();
+        if number != 0 {
+            return number;
+        }
+        self.make_type_height(t)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn make_type_height(&self, t: TypeId) -> u32 {
+        let mut highest = TypeId::IS_HEIGHT | self.start_type_count;
+        self.for_each_part(t, &mut |part| highest = highest.max(self.type_height(part)));
+        t.set_number(highest + 1);
+        highest + 1
+    }
+
+    /// Calls `f` with each part of `t`. A part is a type that the
+    /// constructor of `t` got, so it is older than `t` in each run.
+    pub(crate) fn for_each_part(&self, t: TypeId, f: &mut dyn FnMut(TypeId)) {
+        let mut give = |t: TypeId| {
+            if t.is_some() {
+                f(t);
+            }
+        };
+        match t.kind() {
+            // A fresh literal has its regular type. A regular type has itself.
+            TypeKind::Literal => {
+                if t.regular_type() != t {
+                    give(t.regular_type());
+                }
+            }
+            TypeKind::TypeParameter => {
+                give(t.target());
+                // The first half of the mapper of a fresh type parameter maps
+                // the original to `t`, the second half is the mapper of its
+                // owner.
+                if t.mapper().data() == MapperData::Composite {
+                    Self::for_each_mapper_target(t.mapper().m2(), f);
+                }
+            }
+            TypeKind::Index | TypeKind::StringMapping => give(t.target()),
+            TypeKind::IndexedAccess => {
+                give(t.object_type());
+                give(t.index_type());
+            }
+            TypeKind::Substitution => {
+                give(t.base_type());
+                give(t.constraint());
+            }
+            TypeKind::Conditional => {
+                give(t.check_type());
+                give(t.extends_type());
+                Self::for_each_mapper_target(t.mapper(), f);
+            }
+            TypeKind::Union | TypeKind::Intersection | TypeKind::TemplateLiteral => {
+                t.types().into_iter().for_each(give);
+            }
+            // An object literal is made after the types of its properties.
+            TypeKind::Object if t.has_given_members() => {
+                let given = ResolvedMembers::of(t.bits());
+                for property in given.layout_properties().declared() {
+                    give(self.given_type_of_property(property));
+                }
+                for info in given.index_infos() {
+                    give(info.value_type());
+                }
+                let from = t.made_from();
+                if from.is_some() {
+                    give(from.left());
+                    give(from.right());
+                }
+            }
+            TypeKind::Object | TypeKind::InstantiationExpression | TypeKind::Mapped => {
+                give(t.target());
+                let mapper = t.mapper();
+                if mapper.data() != MapperData::Composite {
+                    Self::for_each_mapper_target(mapper, f);
+                } else if t.kind() == TypeKind::Mapped {
+                    // As for a type parameter: the first half maps the type
+                    // parameter of the mapped type.
+                    Self::for_each_mapper_target(mapper.m2(), f);
+                } else if t
+                    .object_flags()
+                    .intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
+                {
+                    // The second half is the mapper of the first caller
+                    // (checker.go:22900).
+                    Self::for_each_mapper_target(mapper.m1(), f);
+                } else {
+                    Self::for_each_mapper_target(mapper, f);
+                }
+            }
+            TypeKind::ReverseMapped => {
+                give(t.source());
+                give(t.mapped_type());
+                give(t.constraint_type());
+            }
+            TypeKind::EvolvingArray => give(t.element_type()),
+            TypeKind::TypeReference => {
+                give(t.target());
+                if t.node().is_some() {
+                    // The type arguments of a deferred reference are lazy.
+                    Self::for_each_mapper_target(t.mapper(), f);
+                } else {
+                    t.resolved_type_arguments()
+                        .plain()
+                        .into_iter()
+                        .for_each(give);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn for_each_mapper_target(m: MapperId, f: &mut dyn FnMut(TypeId)) {
+        if m.is_nil() {
+            return;
+        }
+        match m.data() {
+            MapperData::Simple | MapperData::ArrayToSingle => {
+                if m.target().is_some() {
+                    f(m.target());
+                }
+            }
+            MapperData::Array => {
+                for t in m.targets() {
+                    if t.is_some() {
+                        f(t);
+                    }
+                }
+            }
+            MapperData::Composite | MapperData::Merged => {
+                Self::for_each_mapper_target(m.m1(), f);
+                Self::for_each_mapper_target(m.m2(), f);
+            }
+            _ => {}
+        }
     }
 
     // PORT: perf. The recursion id kept for each entry of the relater stacks
@@ -2293,7 +2462,7 @@ impl Checker {
                 if matching {
                     // We only count occurrences with a higher type id than the previous occurrence, since higher
                     // type ids are an indicator of newer instantiations caused by recursion.
-                    let id = t.id();
+                    let id = self.type_height(t);
                     if id >= last_type_id {
                         count += 1;
                         if count >= max_depth {
