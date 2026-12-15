@@ -116,7 +116,7 @@ pub fn go_type(shape: &Shape) -> String {
 
 /// Go v2 `omitzero`: `reflect.Value.IsZero`.
 /// PORT: a `Vec` and a map cannot tell nil from empty, so empty is zero.
-fn is_zero(v: &View<'_, Json>) -> bool {
+pub fn is_zero(v: &View<'_, Json>) -> bool {
     match v {
         View::Bool(v) => !v,
         View::Int(v) => *v == 0,

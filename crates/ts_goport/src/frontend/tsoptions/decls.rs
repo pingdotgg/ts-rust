@@ -1,5 +1,4 @@
 use crate::frontend::prelude::*;
-use crate::frontend::tsoptions::option_fields::{OPTION_FIELD_NAMES, option_fields};
 use crate::gostd::strings;
 use goport_cell::once::LazyLock;
 
@@ -1377,19 +1376,13 @@ pub static OPTIONS_FOR_COMPILER: LazyLock<Vec<&'static CommandLineOption>> = Laz
 // PORT: ts#64457 removes this Go function (fed0bf24149f compares each field
 // in options_generated.go). The port keeps it; the results are the same.
 // PORT: Go reads `core.CompilerOptions` fields by reflection. This returns
-// the exported fields in Go declaration order, as (Go field name, value).
-// The Go field index `i` is the index in this list (the unexported
-// `noCopy` field is not in it).
+// the exported fields in Go declaration order, as (JSON name, value), without
+// the unexported `noCopy`. Only the tests use it: see `option_fields`.
 #[must_use]
 pub fn compiler_options_field_values(
     o: &CompilerOptions,
 ) -> Vec<(&'static str, CompilerOptionsValue)> {
-    // A copy, because `option_fields` gives mutable fields.
-    let mut o = o.clone();
-    let fields = OPTION_FIELD_NAMES.iter().zip(option_fields(&mut o));
-    fields
-        .map(|(names, field)| (names.go, field.value()))
-        .collect()
+    option_fields(o).map(|f| (f.name(), f.value())).collect()
 }
 
 // Go: tsoptions/declscompiler.go:1213 optionsHaveChanges
@@ -1410,14 +1403,18 @@ pub fn options_have_changes(
     let (Some(old_options), Some(new_options)) = (old_options, new_options) else {
         return true;
     };
-    let old_options_value = compiler_options_field_values(old_options);
-    for_each_compiler_option_value(new_options, decl_filter, &mut |option, new_value, i| {
-        let old_value = &old_options_value[i].1;
+    let mut fields = option_fields(old_options).zip(option_fields(new_options));
+    fields.any(|(old_field, new_field)| {
+        let option = COMMAND_LINE_COMPILER_OPTIONS_MAP.get(new_field.name());
+        let Some(option) = option.filter(|option| decl_filter(option)) else {
+            return false;
+        };
+        let (old_value, new_value) = (old_field.value(), new_field.value());
         if option.strict_flag {
             let (
                 CompilerOptionsValue::Tristate(old_value),
                 CompilerOptionsValue::Tristate(new_value),
-            ) = (old_value, &new_value)
+            ) = (&old_value, &new_value)
             else {
                 panic!("strict option is not a Tristate");
             };
@@ -1427,29 +1424,8 @@ pub fn options_have_changes(
         if option.allow_js_flag {
             return old_options.get_allow_js() != new_options.get_allow_js();
         }
-        new_value != *old_value
+        new_value != old_value
     })
-}
-
-// Go: tsoptions/declscompiler.go:1234 ForEachCompilerOptionValue
-// PORT: ts#64457 removes this Go function (fed0bf24149f compares each field
-// in options_generated.go). The port keeps it; the results are the same.
-pub fn for_each_compiler_option_value(
-    options: &CompilerOptions,
-    decl_filter: &dyn Fn(&CommandLineOption) -> bool,
-    f: &mut dyn FnMut(&'static CommandLineOption, CompilerOptionsValue, usize) -> bool,
-) -> bool {
-    for (i, (field_name, value)) in compiler_options_field_values(options)
-        .into_iter()
-        .enumerate()
-    {
-        if let Some(option_declaration) = COMMAND_LINE_COMPILER_OPTIONS_MAP.get(field_name) {
-            if decl_filter(option_declaration) && f(option_declaration, value, i) {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 // Go: tsoptions/options_generated.go:368 CompilerOptionsAffectSemanticDiagnostics

@@ -3,8 +3,6 @@
 use crate::frontend::prelude::*;
 use goport_util::json_struct;
 
-use crate::execute::incremental::snapshot_to_build_info::is_zero_compiler_option_value;
-
 // Go: tsoptions/showconfig.go:11 computeFn
 // computeFn wraps a typed getter method so it can be stored in an
 // impliedOption's compute field (which has type func(*core.CompilerOptions) any).
@@ -271,28 +269,6 @@ fn get_name_of_compiler_option_value(
     String::new()
 }
 
-/// Go `reflect.Value.IsZero` on one `core.CompilerOptions` field.
-// PORT: all six Go `[]string` fields and the Go `[]PluginImport` field
-// (ts#64397) are `Option<Vec<_>>` in Rust, and
-// `compiler_options_field_values` lists `None` as an empty list. The shared
-// helper reads `Lib` and `TypeRoots` from the struct; the other five are
-// read here, so a Go non-nil empty slice (for example `"types": []` or
-// `"plugins": []`) is not zero and is shown, as in Go.
-fn is_zero_show_config_field(
-    field_name: &str,
-    value: &CompilerOptionsValue,
-    options: &CompilerOptions,
-) -> bool {
-    match field_name {
-        "CustomConditions" => options.custom_conditions.is_none(),
-        "ModuleSuffixes" => options.module_suffixes.is_none(),
-        "RootDirs" => options.root_dirs.is_none(),
-        "Types" => options.types.is_none(),
-        "Plugins" => options.plugins.is_none(),
-        _ => is_zero_compiler_option_value(field_name, value, options),
-    }
-}
-
 // Go: tsoptions/options_generated.go:1362 serializeCompilerOptions
 // serializeCompilerOptions converts CompilerOptions to an ordered map with
 // string names as keys and serialized values (enums as strings, paths as
@@ -311,14 +287,8 @@ fn serialize_compiler_options(
     let mut result: IndexMap<String, CompilerOptionsValue> = IndexMap::with_capacity(32);
     let config_dir = get_directory_path(config_file_path);
 
-    // PORT: Go reflects over the exported `core.CompilerOptions` fields in
-    // declaration order. `compiler_options_field_values` lists them in the
-    // same order as (Go field name, value). The Go `field.IsExported()` check
-    // has no counterpart: the list holds only exported fields.
-    for (field_name, value) in compiler_options_field_values(options) {
-        // PORT: `CommandLineOptionNameMap.get` falls back to the lowercase
-        // name, like Go `NameMap.Get`.
-        let Some(option_decl) = COMMAND_LINE_COMPILER_OPTIONS_MAP.get(field_name) else {
+    for field in option_fields(options) {
+        let Some(option_decl) = COMMAND_LINE_COMPILER_OPTIONS_MAP.get(field.name()) else {
             continue;
         };
 
@@ -337,11 +307,12 @@ fn serialize_compiler_options(
         }
 
         // Skip zero values (unset options)
-        if is_zero_show_config_field(field_name, &value, options) {
+        if field.is_zero() {
             continue;
         }
 
         let name = option_decl.name;
+        let value = field.value();
 
         if let Some(enum_map) = option_decl.enum_map() {
             // Enum option - convert numeric value to string name

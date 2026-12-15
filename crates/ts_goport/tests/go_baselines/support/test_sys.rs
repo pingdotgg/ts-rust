@@ -259,8 +259,7 @@ impl TestFs {
                 match marshal_build_info(&build_info) {
                     Ok(new_contents) => contents = new_contents,
                     Err(err) => panic!(
-                        "testFs.ReadFile: failed to marshal build info after fixing version: {}",
-                        err.message
+                        "testFs.ReadFile: failed to marshal build info after fixing version: {err}"
                     ),
                 }
             }
@@ -282,8 +281,7 @@ impl TestFs {
                             Ok(new_data) => data = Cow::Owned(new_data),
                             Err(err) => {
                                 return Err(FsError::Other(format!(
-                                    "testFs.WriteFile: failed to marshal build info after fixing version: {}",
-                                    err.message
+                                    "testFs.WriteFile: failed to marshal build info after fixing version: {err}"
                                 )));
                             }
                         }
@@ -301,8 +299,7 @@ impl TestFs {
                     }
                 }
                 Err(err) => panic!(
-                    "testFs.WriteFile: failed to unmarshal build info: - use underlying FS's write method if this is intended use for testcase{}",
-                    err.message
+                    "testFs.WriteFile: failed to unmarshal build info: - use underlying FS's write method if this is intended use for testcase{err}"
                 ),
             }
         }

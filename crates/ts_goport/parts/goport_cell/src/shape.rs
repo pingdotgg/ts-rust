@@ -1447,6 +1447,34 @@ pub fn clone_shaped<F: Format, T: Shaped<F>>(value: &T) -> T {
     }
 }
 
+/// Copies each field of `from` for which `copy` is true to `to`.
+#[allow(unsafe_code)]
+pub fn copy_fields<F: Format, T: Shaped<F>>(
+    to: &mut T,
+    from: &T,
+    mut copy: impl FnMut(&'static Field<F>, Ref<'_, F>) -> bool,
+) {
+    let (View::Struct(from), ViewMut::Struct(mut to)) =
+        (Ref::new(from).view(), Mut::new(to).view())
+    else {
+        unreachable!("a struct has fields");
+    };
+    for (i, (field, value)) in from.fields().enumerate() {
+        if copy(field, value) {
+            let to = to.field(i);
+            let whole = Whole;
+            // SAFETY: both are the same field of a `T`, so `shape` describes
+            // both. The old value is freed and then made again. A panic
+            // between the two stops the process (`Whole`).
+            unsafe {
+                to.shape.drop_at(to.p);
+                to.shape.clone_to(value.p, to.p);
+            }
+            std::mem::forget(whole);
+        }
+    }
+}
+
 // ---- macros ----------------------------------------------------------------
 
 /// Implements [`Shaped`] for a struct. Each field has its text name and its

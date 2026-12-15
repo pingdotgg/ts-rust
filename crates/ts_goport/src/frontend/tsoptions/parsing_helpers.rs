@@ -1,7 +1,7 @@
 use crate::contentmapper::Mapper;
 use crate::frontend::json_ext::JsonValue;
 use crate::frontend::prelude::*;
-use crate::frontend::tsoptions::option_fields::{OPTION_FIELD_NAMES, OptionField, option_fields};
+use crate::frontend::tsoptions::option_fields::{merge_option_fields, parse_option_field};
 
 // Port of tsoptions/parsinghelpers.go.
 //
@@ -375,26 +375,19 @@ fn parse_compiler_options_worker(
         // slashes normalized, not rooted.
         ("mapRoot", _) => all_options.map_root = normalize_slashes(&parse_string(value)),
         ("sourceRoot", _) => all_options.source_root = normalize_slashes(&parse_string(value)),
-        ("moduleDetectionKind", _) => all_options.module_detection.parse_value(value),
+        ("moduleDetectionKind", _) => {
+            return parse_option_field(all_options, "moduleDetection", value);
+        }
         ("plugins", _) => {
             // Effect-TS/tsgo patch 013: parse @effect/language-service plugin configuration.
             all_options.effect =
                 crate::effect::etscore::parse_from_plugins(value).map(std::sync::Arc::new);
             // Native TypeScript does not load plugins; retain them only so tools can report the incompatibility.
             if let CompilerOptionsValue::NilList | CompilerOptionsValue::List(_) = value {
-                all_options.plugins.parse_value(value);
+                parse_option_field(all_options, key, value);
             }
         }
-        _ => {
-            let Some(i) = OPTION_FIELD_NAMES
-                .iter()
-                .position(|names| names.json == key)
-            else {
-                // different than any key above
-                return false;
-            };
-            option_fields(all_options)[i].parse_value(value);
-        }
+        _ => return parse_option_field(all_options, key, value),
     }
     true
 }
@@ -477,10 +470,9 @@ pub fn merge_compiler_options_with_paths<'a>(
 // Fields in the source options will overwrite the corresponding fields in the target options,
 // including when they are explicitly set to null in the raw configuration (if rawSource is provided).
 // PORT: Go loops over the struct fields by reflection. The Rust port loops
-// over `option_fields`, in Go field order. Go `IsZero` is
-// `== Default::default()`. Go `[]string` fields are `Option<Vec<String>>`,
-// so `None` (nil) is zero and `Some(vec![])` (empty non-nil) is not, as in
-// Go. Go `rawSource any` is the map it must
+// over the fields of their table (`merge_option_fields`), in Go field order.
+// Go `[]string` fields are `Option<Vec<String>>`, so `None` (nil) is zero and
+// `Some(vec![])` (empty non-nil) is not, as in Go. Go `rawSource any` is the map it must
 // hold to have an effect, so it is `Option<&IndexMap>`. The Go merge
 // copies the `Paths` pointer, so a later in-place change of `paths` also
 // changes the source options; the Rust clone does not share it.
@@ -493,35 +485,17 @@ pub fn merge_compiler_options<'a>(
         return target_options;
     };
 
-    // Collect explicitly null field names from raw JSON
-    let mut explicit_null_fields: FxHashSet<String> = FxHashSet::default();
-    if let Some(raw_map) = raw_source {
-        // Options are nested under "compilerOptions" in both tsconfig.json and wrapped command line options
-        if let Some(CompilerOptionsValue::Map(compiler_options_map)) =
-            raw_map.get("compilerOptions")
-        {
-            for (key, value) in compiler_options_map {
-                if value.is_nil() {
-                    explicit_null_fields.insert(key.clone());
-                }
-            }
-        }
-    }
-
+    // Options are nested under "compilerOptions" in both tsconfig.json and wrapped command line options
+    let raw_options = match raw_source.and_then(|raw| raw.get("compilerOptions")) {
+        Some(CompilerOptionsValue::Map(options)) => Some(options),
+        _ => None,
+    };
     // Do the merge, handling explicit nulls during the normal merge
-    let mut source_options = source_options.clone();
-    let fields = option_fields(target_options)
-        .into_iter()
-        .zip(option_fields(&mut source_options));
-    for (names, (target, source)) in OPTION_FIELD_NAMES.iter().zip(fields) {
-        // Get the JSON field name for this struct field and check if it's explicitly null
-        if explicit_null_fields.contains(names.json) {
-            target.set_zero();
-        } else {
-            // Normal merge behavior: copy non-zero fields
-            target.merge(source);
-        }
-    }
+    merge_option_fields(target_options, source_options, &|name| {
+        raw_options
+            .and_then(|options| options.get(name))
+            .is_some_and(CompilerOptionsValue::is_nil)
+    });
 
     target_options
 }
