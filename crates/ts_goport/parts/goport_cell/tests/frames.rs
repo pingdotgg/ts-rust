@@ -224,6 +224,10 @@ impl Thread<'_> {
             self.frames.put(u64::from(i), place, value.bits());
             return value;
         }
+        self.publish_one(place, value)
+    }
+
+    fn publish_one(&mut self, place: Place, value: Thing) -> Thing {
         match place {
             Place::Word(slot) => slot.publish_word(value),
             Place::Wide(_) | Place::Table(_) => {
@@ -235,6 +239,14 @@ impl Thread<'_> {
     }
 
     fn finish(&mut self, i: u32, value: Thing) -> Thing {
+        if self.frames.end_alone(u64::from(i)) {
+            self.pause();
+            let known = self.publish_one(self.world.slots[i as usize], value);
+            if known != value {
+                self.lose_memos();
+            }
+            return known;
+        }
         let value = self.set(i, value);
         if !self.end(Some(i)) {
             return value;

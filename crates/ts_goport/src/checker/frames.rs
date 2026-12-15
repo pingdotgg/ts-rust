@@ -828,6 +828,16 @@ impl Checker {
 
     #[inline(never)]
     fn finish_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        if self.low() != FINAL && value.to_bits() != 0 {
+            self.close_inference_contexts(self.frames.values.start());
+            if self.frames.values.end_alone(slot.code()) {
+                let known = self.publish_one(slot, value);
+                if known.to_bits() != value.to_bits() {
+                    self.lose_memos();
+                }
+                return known;
+            }
+        }
         let value = self.set_shared(slot, value);
         if self.end_shared(Some(slot.place())) {
             self.get(slot)
