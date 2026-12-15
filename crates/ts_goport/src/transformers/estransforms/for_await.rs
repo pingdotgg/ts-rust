@@ -2,12 +2,12 @@
 
 use super::async_::is_simple_parameter_list;
 use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{SuperAccessState, TxVisitors, impl_es_transformer};
-use crate::prelude::*;
-use crate::printer::{
-    ADVANCED_ASYNC_SUPER_HELPER, ASYNC_SUPER_HELPER, AutoGenerateOptions, EmitContext, EmitFlags,
-    GeneratedIdentifierFlags,
+use super::utilities::{
+    SuperAccessState, TxVisitors, impl_es_transformer, optimistic_file_level,
+    reserved_in_nested_scopes,
 };
+use crate::prelude::*;
+use crate::printer::{ADVANCED_ASYNC_SUPER_HELPER, ASYNC_SUPER_HELPER, EmitContext, EmitFlags};
 
 // Go: transformers/estransforms/forawait.go:12 forAwaitHierarchyFacts
 /// Facts we track as we traverse the tree
@@ -72,14 +72,6 @@ pub fn new_forawait_transformer(opts: &TransformOptions) -> Option<TransformerBo
     };
     tx.super_access.init_super_access_visitor(&opts.context);
     Some(Box::new(tx))
-}
-
-/// Go `printer.AutoGenerateOptions{Flags: GeneratedIdentifierFlagsReservedInNestedScopes}`.
-fn reserved_in_nested_scopes() -> AutoGenerateOptions {
-    AutoGenerateOptions {
-        flags: GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
-        ..Default::default()
-    }
 }
 
 impl ForawaitTransformer {
@@ -860,10 +852,6 @@ impl ForawaitTransformer {
         let saved_has_super_property_assignment = self.super_access.has_super_property_assignment;
         let saved_super_binding = self.super_access.super_binding;
         let saved_super_index_binding = self.super_access.super_index_binding;
-        let optimistic_file_level = || AutoGenerateOptions {
-            flags: GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
-            ..Default::default()
-        };
         self.super_access.captured_super_properties = Some(IndexSet::new());
         self.super_access.has_super_element_access = false;
         self.super_access.has_super_property_assignment = false;

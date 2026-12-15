@@ -1307,7 +1307,7 @@ impl Printer {
     pub(crate) fn should_emit_token_source_maps(
         &self,
         token: SyntaxKind,
-        pos: i32,
+        _pos: i32,
         context_node: Node,
         flags: TokenEmitFlags,
     ) -> bool {
@@ -1698,11 +1698,9 @@ impl Printer {
         if helper_name.is_nil() {
             let helper_name = self.emit_context.factory.new_unique_name_ex(
                 name,
-                AutoGenerateOptions {
-                    flags: GeneratedIdentifierFlags::FILE_LEVEL
-                        | GeneratedIdentifierFlags::OPTIMISTIC,
-                    ..Default::default()
-                },
+                AutoGenerateOptions::of(
+                    GeneratedIdentifierFlags::FILE_LEVEL | GeneratedIdentifierFlags::OPTIMISTIC,
+                ),
             );
             self.generate_name(helper_name);
             // PORT: Go writes to a nil map would panic; callers only reach

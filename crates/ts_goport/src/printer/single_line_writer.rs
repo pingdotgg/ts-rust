@@ -118,7 +118,7 @@ impl EmitTextWriter for SingleLineStringWriter {
     }
 
     // Go: printer/singlelinestringwriter.go:111 WriteLineForce
-    fn write_line_force(&mut self, force: bool) {
+    fn write_line_force(&mut self, _force: bool) {
         self.last_written = " ".to_string();
         self.builder.push(' ');
     }
@@ -166,7 +166,7 @@ impl EmitTextWriter for SingleLineStringWriter {
     }
 
     // Go: printer/singlelinestringwriter.go:151 WriteSymbol
-    fn write_symbol(&mut self, text: &str, symbol: SymbolId) {
+    fn write_symbol(&mut self, text: &str, _symbol: SymbolId) {
         self.last_written = text.to_string();
         self.builder.push_str(text);
     }

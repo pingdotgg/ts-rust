@@ -13,14 +13,13 @@ use super::class_fields::{
     ClassLexicalEnv, ClassLexicalEnvironment, ClassLexicalEnvironmentRef, PrivateEnvironment,
     PrivateEnvironmentRef, PrivateIdentifierInfo, PrivateIdentifierInfoRef,
     SUBTREE_CONTAINS_LEXICAL_THIS_OR_SUPER, find_computed_property_name_cache_assignment,
-    reserved_in_nested_scopes,
 };
 use super::class_this::is_class_this_assignment_block;
 use super::named_evaluation::{
     class_has_explicitly_assigned_name, is_class_named_evaluation_helper_block,
     transform_named_evaluation,
 };
-use super::utilities::TxVisitors;
+use super::utilities::{TxVisitors, reserved_in_nested_scopes};
 use crate::prelude::*;
 use crate::printer::factory::{NodeFactory, PrivateIdentifierKind};
 use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};

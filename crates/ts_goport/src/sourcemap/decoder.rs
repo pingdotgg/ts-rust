@@ -1,8 +1,6 @@
 //! Port of Go `sourcemap/decoder.go`, plus the Go JSON v2 default decoding
 //! of `RawSourceMap` (Go decodes it by reflection).
 
-use crate::prelude::*;
-
 use crate::frontend::json::{JsonDecoder, JsonError, JsonToken, UnmarshalerFrom};
 use crate::gostd::GoError;
 use crate::sourcemap::generator::{NameIndex, RawSourceMap, SourceIndex};
