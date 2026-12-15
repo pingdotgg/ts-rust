@@ -38,21 +38,15 @@ scripts/goport/npm-test.sh <out>/rs <out>/test-rs
 scripts/goport/perf-npm.sh <label> <out>/test-rs/proj <out>/test-go/proj   # on a quiet host
 ```
 
-A shipped build uses `RELEASE_VERSION=<v> crates/ts_goport/scripts/build-release.sh` (noembed,
-PGO and BOLT) in place of the cargo line.
+A shipped build uses `RELEASE_VERSION=<v> crates/ts_goport/scripts/build-release.sh <out>` (noembed,
+PGO) in place of the cargo line, and `<out>/bin/tsgo`.
 
 ## Linux libc
 
 The platform package has no `libc` field, as Go's has none, so npm installs it on glibc and musl
 systems alike. Go's tsc is static and starts on both. The published `tsc-rs` packages are static
-too: the release workflow builds the Linux tsc as static musl, non-PIE, so it starts on any x64 or
+too: build-release.sh builds the Linux tsc as static musl, non-PIE, so it starts on any x64 or
 arm64 Linux, Alpine included.
-
-build-release.sh is different. Its default is a dynamic glibc build, which needs glibc 2.28 or
-later: on Alpine, or on a distro with an older glibc, it does not start, and the JS launcher fails
-too. `RELEASE_LIBC=musl RELEASE_PIE=0` in front of the build-release.sh line builds the static tsc
-that the release ships. It is 0.5 to 1.9% slower (see the build-release.sh header), which is why
-build-release.sh does not default to it.
 
 ## tsc-rs releases
 
@@ -117,15 +111,11 @@ To make a prerelease the default after a check of `npx tsc-rs@next` on each plat
 `npm dist-tag add tsc-rs@<v> latest`, and the same for `@tsc-rs/typescript` and each platform
 package.
 
-The CI builds (but darwin-x64 and win32-arm64) are PGO builds of the shipped profile (fat LTO):
-`build-pgo.sh` trains each platform's tsc on the set of `scripts/goport/pgo-train.sh`, and the job
-fails unless the PGO tsc gives the same output as a plain build on that set. The Linux x64 PGO tsc
-links `crates/ts_goport/scripts/memfast.c` in place of musl's memcpy, memmove, memcmp, bcmp and
-memchr (`memfast.sh`); the plain build keeps musl's. They have no BOLT: BOLT
-refuses the static Linux bin, macOS has no perf branch sampling for its profile, and BOLT has no PE
-(Windows) support. To make the Linux x64 tsc by hand on zbook, use `RELEASE_FEATURES=noembed
-RELEASE_LIBC=musl RELEASE_PIE=0 crates/ts_goport/scripts/build-release.sh <out>/linux-x64` and pack
-and test it:
+The CI builds are PGO builds of `crates/ts_goport/scripts/build-release.sh`, which trains each platform's tsc on the
+set of `scripts/goport/pgo-train.sh`. The job fails unless this tsc gives the same output as a plain build on that set. The
+Linux x64 tsc links `crates/ts_goport/scripts/memfast.c` in place of musl's memcpy, memmove, memcmp, bcmp and memchr
+(`memfast.sh`); the plain build keeps musl's. To make the Linux x64 tsc by hand, use
+`crates/ts_goport/scripts/build-release.sh <out>/linux-x64` and pack and test it:
 
 ```sh
 GOPORT_PIN=<pin> scripts/goport/npm-pack.sh --name tsc-rs --package-version <v> \

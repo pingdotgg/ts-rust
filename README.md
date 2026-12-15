@@ -413,7 +413,7 @@ CI builds and tests `x86_64-pc-windows-msvc` (the Windows job of
 - Two `fswatch_watcher` tests (`test_subscribe_symlink_create` and `_delete`) make file symlinks,
   which need Developer Mode (Settings, System, For developers) or an elevated shell. Without
   either they fail with OS error 1314.
-- The scripts are bash. The release scripts (`crates/ts_goport/scripts/build-pgo.sh`,
+- The scripts are bash. The release scripts (`crates/ts_goport/scripts/build-release.sh`,
   `copy-libs.sh`, `scripts/goport/pgo-train.sh`) and `scripts/goport/win-go-compare.sh` run in
   Git Bash. The other tools in `scripts/` (the revision pipeline, the gate, `remote.sh`) are for
   the Linux hosts only.

@@ -51,7 +51,7 @@ jobs:
       - id: plan
         env:
           SUITE: ${{ inputs.suite || 'all' }}
-          COMPILER_HASH: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/ts_goport/**', 'scripts/run-cargo-capped.sh', 'scripts/goport/pgo-train.sh', '.github/workflows/bench-apps.yml') }}
+          COMPILER_HASH: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'crates/ts_goport/**', 'scripts/run-cargo-capped.sh', 'scripts/goport/pgo-*', 'scripts/goport/ls_edit_bench.py', '.github/workflows/bench-apps.yml') }}
           INPUTS_HASH: ${{ hashFiles('scripts/bench-apps/setup.sh', 'scripts/bench-apps/t3code.sh') }}
         run: |
           {
@@ -81,7 +81,7 @@ jobs:
       - name: Build tools
         if: steps.compiler.outputs.cache-hit != 'true'
         run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-unknown-linux-musl --component llvm-tools
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-unknown-linux-musl --component llvm-tools,rust-src
       - uses: Swatinem/rust-cache@v2
         if: steps.compiler.outputs.cache-hit != 'true'
         with:
@@ -97,18 +97,13 @@ jobs:
       - name: Build and verify PGO compiler
         if: steps.compiler.outputs.cache-hit != 'true'
         env:
-          PGO_TARGET: x86_64-unknown-linux-musl
-          PGO_LINK: static
-          PGO_BINS: tsgo
-          CARGO_FEATURES: --features noembed
           COMPILER_KEY: ${{ needs.plan.outputs.compiler-key }}
         run: |
-          scripts/goport/pgo-train.sh setup "$RUNNER_TEMP/train"
-          PGO_TRAIN="scripts/goport/pgo-train.sh run $RUNNER_TEMP/train" crates/ts_goport/scripts/build-pgo.sh "$RUNNER_TEMP/pgo"
-          scripts/goport/pgo-train.sh compare "$RUNNER_TEMP/train" "$RUNNER_TEMP/plain/tsc" "$RUNNER_TEMP/pgo/target-use/goport/tsgo"
+          RELEASE_TRAIN="$RUNNER_TEMP/train" crates/ts_goport/scripts/build-release.sh "$RUNNER_TEMP/release"
+          scripts/goport/pgo-train.sh compare "$RUNNER_TEMP/train" "$RUNNER_TEMP/plain/tsc" "$RUNNER_TEMP/release/bin/tsgo"
           mkdir -p "$RUNNER_TEMP/current"
           crates/ts_goport/scripts/copy-libs.sh "$RUNNER_TEMP/current"
-          cp "$RUNNER_TEMP/pgo/target-use/goport/tsgo" "$RUNNER_TEMP/current/tsc"
+          cp "$RUNNER_TEMP/release/bin/tsgo" "$RUNNER_TEMP/current/tsc"
           python3 - <<'PY'
           import json, os, pathlib, subprocess
           out = pathlib.Path(os.environ['RUNNER_TEMP']) / 'current'
@@ -116,7 +111,7 @@ jobs:
                   'source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
                   'compilerTree': subprocess.check_output(['git', 'rev-parse', 'HEAD:crates/ts_goport'], text=True).strip(),
                   'rust': subprocess.check_output(['rustc', '-vV'], text=True),
-                  'build': 'release PGO, static musl, no BOLT'}
+                  'build': 'release PGO, static musl'}
           (out / 'build.json').write_text(json.dumps(data, indent=2) + '\n')
           PY
           (cd "$RUNNER_TEMP/current" && sha256sum tsc lib*.d.ts build.json > SHA256SUMS)
