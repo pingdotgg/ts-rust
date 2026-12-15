@@ -447,14 +447,7 @@ pub fn process_all_program_files(
 
     let mut root_tasks = std::mem::take(&mut loader.root_tasks);
     let mut files_parser = FilesParser::new(max_node_module_js_depth, single_threaded);
-    let only_program = ONLY_PROGRAM.get();
-    if !single_threaded && only_program.is_some_and(|only| only.early_bind) {
-        files_parser.early_bind = crate::program::EarlyBind::new();
-    }
     files_parser.parse(&loader, &mut root_tasks);
-    if let Some(early_bind) = files_parser.early_bind.take() {
-        early_bind.start();
-    }
     if let Some(resolve_ahead) = resolve_ahead
         && let Some(resolver) = loader
             .resolver
@@ -504,7 +497,7 @@ pub fn process_all_program_files(
     // PERF: in a one-program process the loader state (every parse task)
     // lives until the process ends anyway; freeing it is serial work before
     // the bind. Go leaves it to the garbage collector.
-    if only_program.is_some() {
+    if FORGET_LOADER_STATE.with(Cell::get) {
         std::mem::forget((loader, files_parser, root_tasks));
     }
     (processed_files, module_resolution_error)
@@ -517,29 +510,22 @@ fn process_all_program_files_of(opts: ProgramOptions, single_threaded: bool) -> 
     process_all_program_files(config, hosts, factories, single_threaded).0
 }
 
-/// The load of the program of a one-program process (`load_only_program`).
-#[derive(Clone, Copy)]
-pub struct OnlyProgram {
-    /// The files start to bind when they are loaded (`program::EarlyBind`).
-    pub early_bind: bool,
-}
-
 thread_local! {
-    /// Set while `load_only_program` runs.
-    static ONLY_PROGRAM: Cell<Option<OnlyProgram>> = const { Cell::new(None) };
+    /// Set while `with_loader_state_forgotten` runs.
+    static FORGET_LOADER_STATE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Runs `f`, which loads the program of a one-program process. That program is
-/// never freed, so `process_all_program_files` does not free the loader state
-/// (see there).
-pub fn load_only_program<R>(program: OnlyProgram, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<OnlyProgram>);
+/// Runs `f`, in which `process_all_program_files` does not free the loader
+/// state (see there). Only for the program of a one-program process, which
+/// is never freed.
+pub fn with_loader_state_forgotten<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
-            ONLY_PROGRAM.set(self.0);
+            FORGET_LOADER_STATE.with(|forget| forget.set(self.0));
         }
     }
-    let _restore = Restore(ONLY_PROGRAM.replace(Some(program)));
+    let _restore = Restore(FORGET_LOADER_STATE.with(|forget| forget.replace(true)));
     f()
 }
 
