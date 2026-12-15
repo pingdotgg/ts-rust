@@ -568,6 +568,32 @@ type T1 = Derived<string>;
         );
     }
 
+    /// A type with no type arguments and no bases has the declared table, as
+    /// in Go.
+    #[test]
+    fn a_plain_type_shares_the_declared_table() {
+        let text = "interface Plain { (): void; a: number; }\ntype T0 = Plain;\n";
+        with_diagnostics_of_a(&[("a.ts", text.into())], OPTIONS, |c, _, types| {
+            let t = c.resolve_structured_type_members(types[0]);
+            assert!(!t.has_lazy_members());
+            assert!(c.get_members(t) == t.declared_members());
+        });
+    }
+
+    /// The declared table has an entry for the call signatures. A type with
+    /// lazy members has only the named members.
+    #[test]
+    fn a_reserved_name_is_not_a_member() {
+        let text = "interface Call<T> { (): T; a: T; }\ntype T0 = Call<number>;\n";
+        with_diagnostics_of_a(&[("a.ts", text.into())], OPTIONS, |c, _, types| {
+            let t = c.resolve_structured_type_members(types[0]);
+            assert!(t.has_lazy_members());
+            assert_eq!(t.call_signatures().len(), 1);
+            assert!(c.get_member(t, INTERNAL_SYMBOL_NAME_CALL).is_nil());
+            assert_eq!(c.get_members(t).len(), 1);
+        });
+    }
+
     /// `A<number>` is resolved inside its own resolve: the base `C<U["x"]>`
     /// reads `A<number>["x"]`. Go at the pin gives these errors.
     #[test]
