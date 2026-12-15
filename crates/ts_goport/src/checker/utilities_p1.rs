@@ -1170,7 +1170,12 @@ impl Checker {
                 if c != 0 {
                     return c;
                 }
-                self.compare_mapper_parts(t1.mapper(), t2.mapper())
+                let c = self.compare_mapper_parts(t1.mapper(), t2.mapper());
+                if c != 0 {
+                    return c;
+                }
+                // Go instantiates the members of a union in their order.
+                self.compare_types(t1.target(), t2.target())
             }
             _ => 0,
         }
@@ -1255,6 +1260,10 @@ impl Checker {
         }
         let (from1, from2) = (t1.made_from(), t2.made_from());
         if from1.is_some() && from2.is_some() {
+            let c = self.compare_nodes(from1.pattern(), from2.pattern());
+            if c != 0 {
+                return c;
+            }
             let c = from1.place().cmp(&from2.place()) as i32;
             if c != 0 {
                 return c;

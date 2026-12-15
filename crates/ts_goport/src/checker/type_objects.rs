@@ -47,7 +47,7 @@ heap_struct! {
 
 heap_struct! {
     /// PORT: no Go type. From what the checker made an object type.
-    pub struct MadeFrom: (12) {
+    pub struct MadeFrom: (16) {
         /// The left type of a spread, or the type before it was widened,
         /// made regular or lost some members.
         left, set_left: TypeId = 0;
@@ -56,6 +56,9 @@ heap_struct! {
         /// The number of the type among those that one call of
         /// `getSpreadType` or `getRestType` made from unions, or 0.
         place, set_place: u32 = 8;
+        /// The binding pattern whose type this is, or nil. Such a type has no
+        /// symbol.
+        pattern, set_pattern: Node = 12;
     }
 }
 

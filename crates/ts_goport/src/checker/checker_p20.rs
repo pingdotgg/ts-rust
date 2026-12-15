@@ -410,6 +410,10 @@ impl Checker {
             Vec::new()
         };
         let result = self.new_anonymous_type(SymbolId::NIL, members, &[], &[], &index_infos);
+        self.keep_sources(result, TypeId::NIL, TypeId::NIL, 0);
+        if result.made_from().is_some() {
+            result.made_from().set_pattern(pattern);
+        }
         result.set_object_flags(result.object_flags() | object_flags);
         if include_pattern_in_type {
             self.pattern_for_type.insert(result, pattern);
