@@ -1624,9 +1624,8 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         // !!! When truncation tracking is supported, check if the type was truncated
         // and return factory.NewKeywordTypeNode(ast.KindAnyKeyword) instead of the truncated node.
         // PORT: Go `TypeToTypeNodeEx` fills the shared `idToSymbol` map. This
-        // builds the node builder as `type_to_type_node_ex_exported` does and
-        // reads the filled map back from `nb.impl_` (PORTING "Programs and
-        // checkers").
+        // builds the node builder as Go does and reads the filled map back
+        // from `nb.impl_` (PORTING "Programs and checkers").
         let node_builder = self.checker.get_node_builder_ex(Some(id_to_symbol));
         let mut type_node = self.checker.node_builder_type_to_type_node(
             &node_builder,

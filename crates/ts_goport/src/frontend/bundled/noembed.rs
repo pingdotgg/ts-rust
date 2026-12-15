@@ -63,23 +63,6 @@ pub fn is_bundled(_path: &str) -> bool {
     false
 }
 
-/// The base name of lib path `path` (`<lib dir>/lib.dom.d.ts` gives
-/// `lib.dom.d.ts`), where `<lib dir>` is `lib_path()`. `None` for any other
-/// path. The lib parse and bind snapshots find a lib file by this name, and
-/// their keys check its text, so a changed lib file is parsed and bound live.
-// PORT: not in Go.
-#[must_use]
-pub fn bundled_lib_name(path: &str) -> Option<&str> {
-    let dir = lib_dir();
-    let rest = path.strip_prefix(dir)?;
-    let name = if dir.ends_with('/') {
-        rest
-    } else {
-        rest.strip_prefix('/')?
-    };
-    LIB_NAMES.binary_search(&name).is_ok().then_some(name)
-}
-
 /// True when `fs` is Go `sys.FS()` of this thread: `wrap_fs(osvfs_fs())`,
 /// which is `osvfs_fs()` here, with no OS override installed (see embed.rs).
 // PORT: not in Go.
