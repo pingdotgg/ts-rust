@@ -826,6 +826,15 @@ impl FlatKey for TypeId {
     }
 }
 
+/// `Checker::string_literal_types`. The empty name is the empty-slot marker.
+impl FlatKey for Name {
+    #[inline]
+    fn flat_hash(&self) -> u64 {
+        let x = u64::from(self.id()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        x ^ (x >> 32)
+    }
+}
+
 // Checker
 
 // Go: checker/checker.go:588 Checker
@@ -908,7 +917,7 @@ pub struct Checker {
     pub array_variances: List<VarianceFlags>,
     pub globals: SymbolTable,
     pub evaluate: Evaluator,
-    pub string_literal_types: HMap<Name, TypeId>,
+    pub string_literal_types: FlatMap<Name, TypeId>,
     pub number_literal_types: FxHashMap<NumberKey, TypeId>,
     pub nan_type: TypeId,
     pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
@@ -1402,7 +1411,7 @@ impl Checker {
             array_variances: List::NIL,
             globals: SymbolTable::NIL,
             evaluate: nil_evaluator(),
-            string_literal_types: HMap::new(),
+            string_literal_types: FlatMap::default(),
             number_literal_types: FxHashMap::default(),
             nan_type: TypeId::NIL,
             bigint_literal_types: FxHashMap::default(),

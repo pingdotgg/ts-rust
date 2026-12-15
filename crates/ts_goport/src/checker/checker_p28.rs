@@ -472,14 +472,7 @@ impl Checker {
     // Go: checker/checker.go:25893 getStringLiteralType
     pub fn get_string_literal_type(&mut self, value: impl Into<Name>) -> TypeId {
         let value = value.into();
-        // PORT: the map has no key for the empty name, so its type is only in
-        // `empty_string_type`.
-        let known = if value.is_empty() {
-            Some(self.empty_string_type).filter(|t| t.is_some())
-        } else {
-            self.string_literal_types.get(value)
-        };
-        if let Some(t) = known {
+        if let Some(&t) = self.string_literal_types.get(&value) {
             return t;
         }
         let t = self.new_literal_type(
@@ -487,11 +480,7 @@ impl Checker {
             Some(LiteralValue::String(value)),
             TypeId::NIL,
         );
-        if value.is_empty() {
-            self.empty_string_type = t;
-        } else {
-            self.string_literal_types.insert(value, t);
-        }
+        self.string_literal_types.insert(value, t);
         t
     }
 

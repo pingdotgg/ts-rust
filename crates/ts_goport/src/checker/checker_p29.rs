@@ -983,8 +983,9 @@ impl Checker {
     // gave ids to all symbols that the search can meet (see `union_runs`).
     // For a type that is not in the list, Go's search can give a symbol an
     // id, so it runs. A literal or intrinsic type has no symbol to compare.
+    // In a long list the search is the faster way.
     pub fn contains_type(&self, types: &[TypeId], t: TypeId) -> bool {
-        if self.type_order.not_transitive.get() {
+        if types.len() > 1024 || self.type_order.not_transitive.get() {
             return self.search_union_types(types, t).1;
         }
         list_has_type(types, t)
@@ -1001,7 +1002,9 @@ impl Checker {
     // PERF: the lists have one order, so this walks them together.
     pub(crate) fn contains_types(&self, targets: &[TypeId], sources: &[TypeId]) -> bool {
         let mut rest = targets.iter();
-        let in_order = !self.type_order.not_transitive.get();
+        let in_order = !self.type_order.not_transitive.get()
+            // A search is about 256 steps.
+            && sources.len() * 256 >= targets.len();
         let mut sources = sources.iter();
         sources.all(|&t| in_order && rest.any(|&x| x == t) || self.contains_type(targets, t))
     }

@@ -1626,7 +1626,12 @@ pub fn is_numeric_literal_name(name: &str) -> bool {
     // Note that this accepts the values 'Infinity', '-Infinity', and 'NaN', and that this is intentional.
     // This is desired behavior, because when indexing with them as numeric entities, you are indexing
     // with the strings '"Infinity"', '"-Infinity"', and '"NaN"' respectively.
-    crate::jsnum::from_string(name).to_string() == name
+    //
+    // PERF: each number text starts with one of these bytes.
+    matches!(
+        name.as_bytes().first(),
+        Some(b'0'..=b'9' | b'-' | b'I' | b'N')
+    ) && crate::jsnum::from_string(name).to_string() == name
 }
 
 // Go: checker/utilities.go:1045 isThisProperty
