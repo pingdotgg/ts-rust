@@ -1251,6 +1251,9 @@ pub struct Checker {
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
     /// `global_spelling_suggestions`, `aliases_in_exports`).
     pub(crate) merge_version: u64,
+    /// PERF: not in Go. `merge_version` when the globals were complete, or
+    /// `u64::MAX` before that (`names_are_final`).
+    pub(crate) merges_at_start: u64,
     /// PERF: not in Go. Set when `merge_symbol` adds
     /// `OPTIONAL` in place to a transient target. The test looks at any
     /// transient symbol, not only a property, so it can turn the bits off
@@ -1676,6 +1679,7 @@ impl Checker {
             flow_skip: Default::default(),
             infer_memo: Default::default(),
             merge_version: 0,
+            merges_at_start: u64::MAX,
             weak_bits_off: false,
             union_subset_answers: FxHashMap::default(),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),

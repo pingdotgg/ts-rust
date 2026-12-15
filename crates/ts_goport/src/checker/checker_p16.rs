@@ -628,6 +628,13 @@ impl Checker {
         SymbolId::NIL
     }
 
+    /// PERF: not in Go. False while the start of the checker fills the globals,
+    /// and after a later merge: then a name can get another symbol. An answer
+    /// about names is kept and used only while this is true.
+    pub(crate) fn names_are_final(&self) -> bool {
+        self.merge_version == self.merges_at_start
+    }
+
     // Go: checker/checker.go:14642 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
