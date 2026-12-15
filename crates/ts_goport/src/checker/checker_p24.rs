@@ -8,7 +8,7 @@ use smallvec::SmallVec;
 use std::sync::OnceLock;
 
 /// `GOPORT_FAST_NEVER_ORDER`, read once per process. `1` turns on the
-/// faster name order of `some_property_reduces_to_never`
+/// faster form of `some_property_reduces_to_never`
 /// (`some_property_reduces_to_never_fast`), `0` turns it off; else it
 /// follows fast mode (`crate::fast_mode`). `Checker::new` stores it in
 /// `Checker::fast_never_order`. Off by default, so the output, counts
@@ -190,11 +190,30 @@ impl Checker {
         name: TableKey<'_>,
         skip_object_function_property_augment: bool,
     ) -> SymbolId {
-        let cache = self.property_cache_table(t, skip_object_function_property_augment);
-        let prop = cache.get(name);
-        if prop.is_some() {
-            return prop;
+        let u = t.as_union_or_intersection_type();
+        let not_augmented = u.property_cache_without_function_property_augment();
+        // One search of a text key is enough: nothing runs between the reads.
+        let key = name.name();
+        let find = |table: SymbolTable| key.map_or(SymbolId::NIL, |key| table.get(key));
+        if skip_object_function_property_augment {
+            let prop = find(not_augmented);
+            if prop.is_some() {
+                return prop;
+            }
+        } else {
+            let prop = find(u.property_cache());
+            if prop.is_some() {
+                return prop;
+            }
+            // Complete non-augmented properties are also valid for augmented
+            // lookup. Share the entry instead of retaining it in both tables
+            // (ts#64789; Go at the pin fills both).
+            let prop = find(not_augmented);
+            if prop.is_some() && !prop.check_flags().intersects(CheckFlags::PARTIAL) {
+                return prop;
+            }
         }
+        let slots = not_augmented.slots();
         let prop = self.create_union_or_intersection_property(
             t,
             name,
@@ -202,16 +221,22 @@ impl Checker {
         );
         if prop.is_some() {
             let name = table_key_name(name);
-            cache.set(&self.heap, name, prop);
-            // Propagate an entry from the non-augmented cache to the augmented cache unless the property is partial.
-            if skip_object_function_property_augment
-                && !prop.check_flags().intersects(CheckFlags::PARTIAL)
-            {
-                let augmented_cache = self.property_cache_table(t, false);
-                if augmented_cache.get(name).is_nil() {
-                    augmented_cache.set(&self.heap, name, prop);
+            let cache = self.property_cache_table(t, skip_object_function_property_augment);
+            if skip_object_function_property_augment && cache.slots() != slots {
+                // Go at the pin keeps the property of a nested lookup of the
+                // same name for augmented lookups, also when `prop` replaces
+                // it here.
+                let nested = cache.get(name);
+                if nested.is_some()
+                    && nested != prop
+                    && !nested.check_flags().intersects(CheckFlags::PARTIAL)
+                    && u.property_cache().get(name).is_nil()
+                {
+                    self.property_cache_table(t, false)
+                        .set(&self.heap, name, nested);
                 }
             }
+            cache.set(&self.heap, name, prop);
         }
         prop
     }
@@ -255,6 +280,8 @@ impl Checker {
         // live on the stack up to their inline size.
         let mut prop_set: SmallVec<[SymbolId; 8]> = SmallVec::new();
         let mut prop_set_index: FxHashSet<SymbolId> = FxHashSet::default();
+        // Each property found, one time when neighbors have the same.
+        let mut found: SmallVec<[SymbolId; 8]> = SmallVec::new();
         let mut index_types: SmallVec<[TypeId; 4]> = SmallVec::new();
         let is_union = containing_type.flags().intersects(TypeFlags::UNION);
         // Flags we want to propagate to the result if they exist in all source symbols
@@ -269,9 +296,7 @@ impl Checker {
         // PERF: Go `getApplicableIndexInfoForName(t, name)` tests
         // `isLateBoundName(name)` and makes or finds the string literal type
         // of `name` for each constituent that lacks the property. Here the
-        // test is made once, and the type at the first such constituent,
-        // where Go first makes it; later constituents use it.
-        let late_bound_name = is_late_bound_name(name.text());
+        // first such constituent does it, and later constituents use the type.
         let mut name_literal_type = TypeId::NIL;
         for current in containing_type.types() {
             let t = self.get_apparent_type(current);
@@ -282,19 +307,11 @@ impl Checker {
                     skip_object_function_property_augment,
                     false,
                 );
-                let modifiers;
                 if prop.is_some() {
-                    modifiers = self.get_declaration_modifier_flags_from_symbol(prop);
-                    let write_modifiers = self
-                        .get_declaration_modifier_flags_from_symbol_ex(prop, true /*isWrite*/);
-                    let prop_symbol_flags = prop.flags();
-                    if prop_symbol_flags.intersects(SymbolFlags::CLASS_MEMBER) {
-                        if is_union {
-                            optional_flag |= prop_symbol_flags & SymbolFlags::OPTIONAL;
-                        } else {
-                            optional_flag = optional_flag & prop_symbol_flags;
-                        }
+                    if found.last() != Some(&prop) {
+                        found.push(prop);
                     }
+                    let prop_symbol_flags = prop.flags();
                     if single_prop.is_nil() {
                         single_prop = prop;
                         let accessor = prop_symbol_flags & SymbolFlags::ACCESSOR;
@@ -350,42 +367,9 @@ impl Checker {
                                 prop_flags.without(SymbolFlags::ACCESSOR) | SymbolFlags::PROPERTY;
                         }
                     }
-                    if is_union && self.is_readonly_symbol(prop) {
-                        check_flags |= CheckFlags::READONLY;
-                    } else if !is_union && !self.is_readonly_symbol(prop) {
-                        check_flags = check_flags.without(CheckFlags::READONLY);
-                    }
-                    if modifiers.intersects(ModifierFlags::PROTECTED)
-                        && !modifiers.intersects(ModifierFlags::PUBLIC)
-                    {
-                        check_flags |= CheckFlags::CONTAINS_PROTECTED;
-                    } else if modifiers.intersects(ModifierFlags::PRIVATE)
-                        && !modifiers.intersects(ModifierFlags::PUBLIC)
-                    {
-                        check_flags |= CheckFlags::CONTAINS_PRIVATE;
-                    } else {
-                        check_flags |= CheckFlags::CONTAINS_PUBLIC;
-                    }
-                    if write_modifiers.intersects(ModifierFlags::PROTECTED)
-                        && !write_modifiers.intersects(ModifierFlags::PUBLIC)
-                    {
-                        check_flags |= CheckFlags::CONTAINS_WRITE_PROTECTED;
-                    } else if write_modifiers.intersects(ModifierFlags::PRIVATE)
-                        && !write_modifiers.intersects(ModifierFlags::PUBLIC)
-                    {
-                        check_flags |= CheckFlags::CONTAINS_WRITE_PRIVATE;
-                    } else {
-                        check_flags |= CheckFlags::CONTAINS_WRITE_PUBLIC;
-                    }
-                    if modifiers.intersects(ModifierFlags::STATIC) {
-                        check_flags |= CheckFlags::CONTAINS_STATIC;
-                    }
-                    if !self.is_prototype_property(prop) {
-                        synthetic_flag = CheckFlags::SYNTHETIC_PROPERTY;
-                    }
                 } else if is_union {
                     let mut index_info = IndexInfoId::NIL;
-                    if !late_bound_name {
+                    if name_literal_type.is_some() || !is_late_bound_name(name.text()) {
                         if name_literal_type.is_nil() {
                             name_literal_type = self.get_string_literal_type(table_key_name(name));
                         }
@@ -424,33 +408,6 @@ impl Checker {
             // No property was found
             return SymbolId::NIL;
         }
-        if is_union
-            && (!prop_set.is_empty() || check_flags.intersects(CheckFlags::PARTIAL))
-            && check_flags.intersects(
-                CheckFlags::CONTAINS_PRIVATE
-                    | CheckFlags::CONTAINS_PROTECTED
-                    | CheckFlags::CONTAINS_WRITE_PRIVATE
-                    | CheckFlags::CONTAINS_WRITE_PROTECTED,
-            )
-            && !(!prop_set.is_empty() && self.has_common_declaration(&prop_set))
-        {
-            // A property in a union has a private or protected declaration in one constituent, but is missing
-            // or has a different declaration in another constituent. If the private or protected declaration is
-            // for reading, we don't create a property.
-            if check_flags.intersects(CheckFlags::CONTAINS_PRIVATE | CheckFlags::CONTAINS_PROTECTED)
-            {
-                return SymbolId::NIL;
-            }
-            // Otherwise, if the private or protected declaration is for writing, reduce accessibility to that of
-            // the most restricted constituent.
-            if check_flags.intersects(CheckFlags::CONTAINS_WRITE_PRIVATE) {
-                check_flags = check_flags.without(
-                    CheckFlags::CONTAINS_WRITE_PUBLIC | CheckFlags::CONTAINS_WRITE_PROTECTED,
-                );
-            } else if check_flags.intersects(CheckFlags::CONTAINS_WRITE_PROTECTED) {
-                check_flags = check_flags.without(CheckFlags::CONTAINS_WRITE_PUBLIC);
-            }
-        }
         if prop_set.is_empty()
             && !check_flags.intersects(CheckFlags::READ_PARTIAL)
             && index_types.is_empty()
@@ -487,6 +444,82 @@ impl Checker {
             links.set_mapper(single_prop_mapper);
             links.set_write_type(&self.heap, write_type);
             return clone;
+        }
+        // PORT: Go reads the flags of each property in the loop above, and
+        // makes the private test below before the return of a single property.
+        // PERF: most names have a single property, which needs neither.
+        for &prop in &found {
+            let modifiers = self.get_declaration_modifier_flags_from_symbol(prop);
+            let write_modifiers =
+                self.get_declaration_modifier_flags_from_symbol_ex(prop, true /*isWrite*/);
+            let prop_symbol_flags = prop.flags();
+            if prop_symbol_flags.intersects(SymbolFlags::CLASS_MEMBER) {
+                if is_union {
+                    optional_flag |= prop_symbol_flags & SymbolFlags::OPTIONAL;
+                } else {
+                    optional_flag = optional_flag & prop_symbol_flags;
+                }
+            }
+            if is_union && self.is_readonly_symbol(prop) {
+                check_flags |= CheckFlags::READONLY;
+            } else if !is_union && !self.is_readonly_symbol(prop) {
+                check_flags = check_flags.without(CheckFlags::READONLY);
+            }
+            if modifiers.intersects(ModifierFlags::PROTECTED)
+                && !modifiers.intersects(ModifierFlags::PUBLIC)
+            {
+                check_flags |= CheckFlags::CONTAINS_PROTECTED;
+            } else if modifiers.intersects(ModifierFlags::PRIVATE)
+                && !modifiers.intersects(ModifierFlags::PUBLIC)
+            {
+                check_flags |= CheckFlags::CONTAINS_PRIVATE;
+            } else {
+                check_flags |= CheckFlags::CONTAINS_PUBLIC;
+            }
+            if write_modifiers.intersects(ModifierFlags::PROTECTED)
+                && !write_modifiers.intersects(ModifierFlags::PUBLIC)
+            {
+                check_flags |= CheckFlags::CONTAINS_WRITE_PROTECTED;
+            } else if write_modifiers.intersects(ModifierFlags::PRIVATE)
+                && !write_modifiers.intersects(ModifierFlags::PUBLIC)
+            {
+                check_flags |= CheckFlags::CONTAINS_WRITE_PRIVATE;
+            } else {
+                check_flags |= CheckFlags::CONTAINS_WRITE_PUBLIC;
+            }
+            if modifiers.intersects(ModifierFlags::STATIC) {
+                check_flags |= CheckFlags::CONTAINS_STATIC;
+            }
+            if !self.is_prototype_property(prop) {
+                synthetic_flag = CheckFlags::SYNTHETIC_PROPERTY;
+            }
+        }
+        if is_union
+            && (!prop_set.is_empty() || check_flags.intersects(CheckFlags::PARTIAL))
+            && check_flags.intersects(
+                CheckFlags::CONTAINS_PRIVATE
+                    | CheckFlags::CONTAINS_PROTECTED
+                    | CheckFlags::CONTAINS_WRITE_PRIVATE
+                    | CheckFlags::CONTAINS_WRITE_PROTECTED,
+            )
+            && !(!prop_set.is_empty() && self.has_common_declaration(&prop_set))
+        {
+            // A property in a union has a private or protected declaration in one constituent, but is missing
+            // or has a different declaration in another constituent. If the private or protected declaration is
+            // for reading, we don't create a property.
+            if check_flags.intersects(CheckFlags::CONTAINS_PRIVATE | CheckFlags::CONTAINS_PROTECTED)
+            {
+                return SymbolId::NIL;
+            }
+            // Otherwise, if the private or protected declaration is for writing, reduce accessibility to that of
+            // the most restricted constituent.
+            if check_flags.intersects(CheckFlags::CONTAINS_WRITE_PRIVATE) {
+                check_flags = check_flags.without(
+                    CheckFlags::CONTAINS_WRITE_PUBLIC | CheckFlags::CONTAINS_WRITE_PROTECTED,
+                );
+            } else if check_flags.intersects(CheckFlags::CONTAINS_WRITE_PROTECTED) {
+                check_flags = check_flags.without(CheckFlags::CONTAINS_WRITE_PUBLIC);
+            }
         }
         if prop_set.is_empty() {
             prop_set.push(single_prop);
@@ -676,7 +709,20 @@ impl Checker {
      * type itself.
      */
     // Go: checker/checker.go:22191 getApparentType
-    pub fn get_apparent_type(&mut self, mut t: TypeId) -> TypeId {
+    // PERF (ts#65043): an object type that is not mapped is its own apparent
+    // type. This test answers most calls without a call.
+    #[inline]
+    pub fn get_apparent_type(&mut self, t: TypeId) -> TypeId {
+        if t.flags().intersects(TypeFlags::OBJECT)
+            && !t.object_flags().intersects(ObjectFlags::MAPPED)
+        {
+            return t;
+        }
+        self.get_apparent_type_worker(t)
+    }
+
+    #[inline(never)]
+    fn get_apparent_type_worker(&mut self, mut t: TypeId) -> TypeId {
         let original_type = t;
         if t.flags().intersects(TypeFlags::INSTANTIABLE) {
             t = self.get_base_constraint_of_type(t);
@@ -901,7 +947,7 @@ impl Checker {
     // property (a Symbol, and Types and Instantiations when a constituent
     // property type is new), and `--extendedDiagnostics` prints those
     // counts. So the port tests the names in Go's order too.
-    // With `GOPORT_FAST_NEVER_ORDER=1` the port uses its own faster order
+    // With `GOPORT_FAST_NEVER_ORDER=1` the port tests fewer names
     // (`some_property_reduces_to_never_fast`).
     // PERF: the counts are keyed by the name id with FxHash, and each lookup
     // passes the `Name`, so no name text is hashed, compared or copied (Go
@@ -983,60 +1029,37 @@ impl Checker {
         self.free_property_counts.push(counts);
     }
 
-    /// `some_property_reduces_to_never` in a faster order, used when
-    /// `GOPORT_FAST_NEVER_ORDER=1` (`Checker::fast_never_order`). The answer
-    /// is the same. It makes fewer synthetic properties, so the
-    /// `--extendedDiagnostics` Symbols, Types and Instantiations (and the
-    /// `--generateTrace` type ids) can be lower than Go's. Diagnostics and
-    /// emit equal Go, except near the TS2589 limit of 5,000,000
-    /// instantiations: there the lower count can remove a TS2589 that Go
-    /// reports, and change the types after it.
-    // PORT: not in Go. This is the port's order before ts#64521 was ported
-    // (int3 b78f6653b): first the names that are not a public method in
-    // some constituent, then the names that are a public method in every
-    // constituent, each group in the order in which the names are first
-    // seen (constituent order, then property order), and stop at the first
-    // name that reduces to never. A method's type is a function type, never
-    // a literal type, so a method is no discriminant. A method reduces to
-    // never only as a conflicting private member, so a method that can be
-    // private (the `getDeclarationModifierFlagsFromSymbol` test that sets
-    // `CheckFlagsContainsPrivate`) stays in the first group, and a
-    // conflicting private method is found as early as in first-seen order.
-    // A `#private` name sets no such flag and is unique to its class, so it
-    // is no conflicting private member. In first-seen order, the `length`
-    // of a tuple intersection (`[] & [a: A] & ...`) comes after the array
-    // methods: the mongodb test check makes 6.9 times the symbols and takes
-    // 5.7 times as long (Go N' makes as many symbols as first-seen order).
+    /// `some_property_reduces_to_never` with fewer synthetic properties, used
+    /// when `GOPORT_FAST_NEVER_ORDER=1` (`Checker::fast_never_order`). The
+    /// answer is the same. The `--extendedDiagnostics` Symbols, Types and
+    /// Instantiations (and the `--generateTrace` type ids) can be lower than
+    /// Go's. Diagnostics and emit equal Go, except near the TS2589 limit of
+    /// 5,000,000 instantiations: there the lower count can remove a TS2589
+    /// that Go reports, and change the types after it.
+    // PORT: not in Go. A property reduces an intersection to never as a
+    // required property with a literal type in some constituent
+    // (`is_discriminant_with_never_type`), or as a private member with more
+    // than one declaration (`is_conflicting_private_property`). So a name
+    // needs no test when it is a public optional property in each
+    // constituent (the props of React elements), or the same or another
+    // public method in each constituent (a function type is no literal
+    // type). Go makes a synthetic property for each name that two
+    // constituents have: 6.9 times the symbols in the mongodb test check,
+    // whose tuple intersections share the array methods.
     fn some_property_reduces_to_never_fast(&mut self, t: TypeId) -> bool {
-        // PORT: with each count, whether every declaration of the name is a
-        // public method (`is_public_method`), and the value declaration of
-        // the first property of the name.
-        // PERF: a name seen again with that value declaration is not tested
-        // again. That is almost always the same member (an instantiation of
-        // it). It can be another symbol: a union or intersection property of
-        // two or more properties is a property, not a method, with their
-        // value declaration when they have one and the same (Go
-        // `createUnionOrIntersectionProperty`, checker.go:21888 and :22055).
-        // So in `A<string> & T`, where `T extends A<string> | A<number>` and
-        // `A.m` is a public method, the `m` of `T` (a property of its
-        // apparent type `A<string> | A<number>`, checker.go:19254) is
-        // skipped, and `m` stays with the public methods
-        // (`tests::fast_never_order_can_skip_a_union_property`). An
-        // intersection has no union constituent: Go distributes
-        // `A & (A | B)` over the union (checker.go:26577), so that type is
-        // the union `A | (A & B)`. That changes only the order of the tests
-        // below, not the answer: both groups are tested. The tuples of an
-        // intersection share the lib declarations of their array methods,
-        // so this saves a test for each method of each tuple (mongodb test
-        // check: the test cost 6.5% more instructions, 1.6% with the parent
-        // of the first declaration as the key). The key is not the parent:
-        // an instance and a static member of one class have the same
-        // parent, so in `A & typeof A` a `private static m()` after a public
-        // `m()` went last, after every property of the class.
-        let mut counts: FxIndexMap<u32, (i32, bool, Node)> = FxIndexMap::default();
+        // The names that are not public and optional in some constituent: the
+        // number of constituents that have the name, whether each has it as a
+        // public method, and the value declaration of the first property.
+        // PERF: a property with that value declaration is not tested again.
+        // It is an instantiation of the method, or a synthetic property that
+        // has the type of the method in its type.
+        let mut names: FxIndexMap<u32, (i32, bool, Node)> = FxIndexMap::default();
         for u in t.types() {
             for prop in self.get_properties_of_type(u) {
-                match counts.entry(prop.name().id()) {
+                if self.is_public_optional_property(prop) {
+                    continue;
+                }
+                match names.entry(prop.name().id()) {
                     indexmap::map::Entry::Occupied(entry) => {
                         let entry = entry.into_mut();
                         entry.0 += 1;
@@ -1050,37 +1073,52 @@ impl Checker {
                 }
             }
         }
-        for public_methods in [false, true] {
-            for (&id, &(count, all_public_methods, _)) in &counts {
-                if count > 1 && all_public_methods == public_methods {
-                    let prop = self.get_property_of_union_or_intersection_type_key(
-                        t,
-                        TableKey::Name(Name::from_id(id)),
-                        true, /*skipObjectFunctionPropertyAugment*/
-                    );
-                    if prop.is_some() && self.is_never_reduced_property(prop) {
-                        return true;
-                    }
+        if names.is_empty() {
+            return false;
+        }
+        for u in t.types() {
+            for prop in self.get_properties_of_type(u) {
+                if self.is_public_optional_property(prop)
+                    && let Some(entry) = names.get_mut(&prop.name().id())
+                {
+                    entry.0 += 1;
+                    entry.1 = false;
+                }
+            }
+        }
+        for (&id, &(count, public_method, _)) in &names {
+            if count > 1 && !public_method {
+                let prop = self.get_property_of_union_or_intersection_type_key(
+                    t,
+                    TableKey::Name(Name::from_id(id)),
+                    true, /*skipObjectFunctionPropertyAugment*/
+                );
+                if prop.is_some() && self.is_never_reduced_property(prop) {
+                    return true;
                 }
             }
         }
         false
     }
 
-    /// Whether `prop` is a method that cannot be private, for the name order
-    /// of `some_property_reduces_to_never_fast`.
-    // PORT: no Go counterpart. A method is never synthetic, and Go
-    // `getDeclarationModifierFlagsFromSymbol` drops the accessibility
-    // modifiers of a member whose parent is no class, so only a class method
-    // needs the modifier test. A method that is also a property takes the
-    // property's type, so it does not count as a method.
+    /// True for a method that is not a private class member.
     fn is_public_method(&self, prop: SymbolId) -> bool {
         prop.flags() & (SymbolFlags::METHOD | SymbolFlags::PROPERTY) == SymbolFlags::METHOD
-            && !(prop.parent().is_some()
-                && prop.parent().flags().intersects(SymbolFlags::CLASS)
+            && !self.is_private_property(prop)
+    }
+
+    fn is_public_optional_property(&self, prop: SymbolId) -> bool {
+        prop.flags().intersects(SymbolFlags::OPTIONAL) && !self.is_private_property(prop)
+    }
+
+    /// True when `create_union_or_intersection_property` sets
+    /// `CONTAINS_PRIVATE` for `prop`.
+    fn is_private_property(&self, prop: SymbolId) -> bool {
+        prop.check_flags().intersects(CheckFlags::CONTAINS_PRIVATE)
+            || prop.parent().flags().intersects(SymbolFlags::CLASS)
                 && self
                     .get_declaration_modifier_flags_from_symbol(prop)
-                    .intersects(ModifierFlags::PRIVATE))
+                    .intersects(ModifierFlags::PRIVATE)
     }
 
     // Go: checker/checker.go:22341 getReducedUnionType
@@ -1105,15 +1143,24 @@ impl Checker {
     }
 
     // Go: checker/checker.go:22357 getReducedApparentType
+    // PERF (ts#65043): as `get_apparent_type`. An object type is its own
+    // reduced type.
+    #[inline]
     pub fn get_reduced_apparent_type(&mut self, t: TypeId) -> TypeId {
-        // PERF: an object type is its own reduced type. Its apparent type is
-        // itself, or for a mapped type the cached apparent type, read with no
-        // effect (`get_apparent_type`). So these return without the calls
-        // (property lookups in the constituents of large unions).
+        if t.flags().intersects(TypeFlags::OBJECT)
+            && !t.object_flags().intersects(ObjectFlags::MAPPED)
+        {
+            return t;
+        }
+        self.get_reduced_apparent_type_worker(t)
+    }
+
+    #[inline(never)]
+    fn get_reduced_apparent_type_worker(&mut self, t: TypeId) -> TypeId {
+        // PERF: the apparent type of a mapped type is cached, and this reads
+        // it with no effect (`get_apparent_type`). So it returns without the
+        // calls (property lookups in the constituents of large unions).
         if t.flags().intersects(TypeFlags::OBJECT) {
-            if !t.object_flags().intersects(ObjectFlags::MAPPED) {
-                return t;
-            }
             let cached = t.as_mapped_type().resolved_apparent_type();
             if cached.is_some() {
                 return self.get_reduced_type(cached);
@@ -2268,8 +2315,7 @@ type KM = C & D;
     }
 
     /// With `GOPORT_FAST_NEVER_ORDER=1`, `some_property_reduces_to_never`
-    /// tests the public methods last: in `A & B` and in `C & D` `kind` ends
-    /// the test before `m` is tested, so neither property cache has `m`.
+    /// does not test the public methods: neither property cache has `m`.
     #[test]
     fn fast_never_order_tests_public_methods_last() {
         const SOURCE: &str = r#"
@@ -2301,10 +2347,9 @@ type KM = C & D;
     /// method of `A<string>`. The `m` of `T` comes next: the union property
     /// of `A<string> | A<number>`, a property with the same value
     /// declaration (Go `createUnionOrIntersectionProperty`, checker.go:21888
-    /// and :22055). So it is skipped, and `m` stays with the public methods:
-    /// `kind` (`"a" & "a" & "b"` is never) is tested first, though `m` is
-    /// seen first, and the test returns there. The property cache of the
-    /// intersection then has no `m`. Go keeps the order of an intersection
+    /// and :22055). So `m` stays a public method and is not tested: the
+    /// property cache of the intersection has only `kind`
+    /// (`"a" & "a" & "b"` is never). Go keeps the order of an intersection
     /// (`addTypeToIntersection`, checker.go:26792), and distributes an
     /// intersection over a union (checker.go:26577), so
     /// `A<string> & (A<string> | B)` is a union.
@@ -2479,6 +2524,92 @@ type I<T extends A<string> | A<number>> = A<string> & T & { kind: "b" };
             )
         });
         assert_eq!(got, ((true, true), true, 2, true, true, true, true));
+    }
+
+    /// The lookups with and without the `Object` and `Function` members share
+    /// one entry for a complete property (ts#64789
+    /// `TestUnionIntersectionPropertyCacheSharing`).
+    #[test]
+    fn property_cache_shares_complete_entries() {
+        let got = with_alias_types("type T = {};", |c, _| {
+            let mut symbols: Vec<SymbolId> = (0..300)
+                .map(|i| c.new_symbol(SymbolFlags::PROPERTY, i.to_string().as_str()))
+                .collect();
+            symbols.push(c.new_symbol(SymbolFlags::PROPERTY, ""));
+            let members = c.create_symbol_table(&symbols);
+            let object = c.new_anonymous_type(SymbolId::NIL, members, &[], &[], &[]);
+            let mut results = Vec::new();
+            for (intersection, augmented_first) in
+                [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let t = if intersection {
+                    c.new_intersection_type(ObjectFlags::NONE, &[object, object])
+                } else {
+                    c.new_union_type(ObjectFlags::NONE, &[object, object])
+                };
+                let mut found = true;
+                for skip in [!augmented_first, augmented_first, true, false] {
+                    found &= symbols
+                        .iter()
+                        .all(|&s| c.get_union_or_intersection_property(t, s.name(), skip) == s);
+                }
+                let u = t.as_union_or_intersection_type();
+                results.push((
+                    found,
+                    u.property_cache_without_function_property_augment().len(),
+                    u.property_cache().is_nil(),
+                ));
+            }
+            results
+        });
+        let (shared, two) = ((true, 301, true), (true, 301, false));
+        assert_eq!(got, [shared, two, shared, two]);
+    }
+
+    /// A lookup with the `Object` and `Function` members does not take a
+    /// partial entry of the other table, and different entries of the two
+    /// tables stay different (ts#64789
+    /// `TestUnionIntersectionPropertyCacheModes`).
+    #[test]
+    fn property_cache_keeps_partial_entries_apart() {
+        with_alias_types("type T = {};", |c, _| {
+            for t in [
+                c.new_union_type(ObjectFlags::NONE, &[]),
+                c.new_intersection_type(ObjectFlags::NONE, &[]),
+            ] {
+                let nil = SymbolId::NIL;
+                let u = t.as_union_or_intersection_type();
+                for skip in [true, false] {
+                    let missing = c.get_union_or_intersection_property(t, "missing", skip);
+                    assert_eq!(missing, nil);
+                }
+                assert!(u.property_cache().is_nil());
+                assert!(
+                    u.property_cache_without_function_property_augment()
+                        .is_nil()
+                );
+                for (name, flags) in [
+                    ("read", CheckFlags::READ_PARTIAL),
+                    ("write", CheckFlags::WRITE_PARTIAL),
+                    ("other", CheckFlags::NONE),
+                ] {
+                    let first = c.new_symbol_ex(SymbolFlags::PROPERTY, name, flags);
+                    let second = c.new_symbol(SymbolFlags::PROPERTY, name);
+                    let cache = c.property_cache_table(t, true);
+                    cache.set(&c.heap, name, first);
+                    let mut get = |skip| c.get_union_or_intersection_property(t, name, skip);
+                    let is_partial = flags != CheckFlags::NONE;
+                    assert_eq!(get(true), first);
+                    assert_eq!(get(false), if is_partial { nil } else { first });
+                    let read = c.get_property_of_union_or_intersection_type(t, name, true);
+                    assert_eq!(read.is_nil(), flags == CheckFlags::READ_PARTIAL);
+                    let cache = c.property_cache_table(t, false);
+                    cache.set(&c.heap, name, second);
+                    let mut get = |skip| c.get_union_or_intersection_property(t, name, skip);
+                    assert_eq!((get(true), get(false)), (first, second));
+                }
+            }
+        });
     }
 
     /// `get_reduced_apparent_type` returns early for object types (plain,

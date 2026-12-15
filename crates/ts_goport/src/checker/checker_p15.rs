@@ -979,13 +979,26 @@ impl Checker {
 
     // Go: checker/checker.go:13866 isConstContext
     pub fn is_const_context(&mut self, node: Node) -> bool {
+        self.is_const_context_ex(node, &mut None)
+    }
+
+    /// `is_const_context`. When the test needs the contextual type of `node`
+    /// and a second `get_contextual_type` call would do nothing new,
+    /// `contextual_type` gets it.
+    fn is_const_context_ex(&mut self, node: Node, contextual_type: &mut Option<TypeId>) -> bool {
         let parent = node.parent();
         if is_const_assertion(parent) || is_inline_import_attributes(node) {
             return true;
         }
         if self.is_valid_const_assertion_argument(node) {
-            let contextual_type = self.get_contextual_type(node, ContextFlags::NONE);
-            if self.is_const_type_variable(contextual_type, 0) {
+            let count = self.total_instantiation_count;
+            let t = self.get_contextual_type(node, ContextFlags::NONE);
+            // A call that instantiates counts again the next time, and in the
+            // flow analysis of a loop no resolved signature is kept.
+            if count == self.total_instantiation_count && self.flow_loop_stack.is_empty() {
+                *contextual_type = Some(t);
+            }
+            if self.is_const_type_variable(t, 0) {
                 return true;
             }
         }
@@ -1466,12 +1479,15 @@ impl Checker {
         check_mode: CheckMode,
     ) -> TypeId {
         let t = self.check_expression_ex(node, check_mode);
-        if self.is_const_context(node) {
+        let mut contextual_type = None;
+        if self.is_const_context_ex(node, &mut contextual_type) {
             self.get_regular_type_of_literal_type(t)
         } else if checker_is_type_assertion(node) {
             t
         } else {
-            let contextual_type = self.get_contextual_type(node, ContextFlags::NONE);
+            // PERF: the test above mostly made the same call.
+            let contextual_type = contextual_type
+                .unwrap_or_else(|| self.get_contextual_type(node, ContextFlags::NONE));
             let instantiated =
                 self.instantiate_contextual_type(contextual_type, node, ContextFlags::NONE);
             self.get_widened_literal_like_type_for_contextual_type(t, instantiated)
