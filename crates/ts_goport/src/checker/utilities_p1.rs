@@ -495,10 +495,32 @@ impl Checker {
         };
         if keys.iter().all(|key| key.order != NO_SORT_ORDER) {
             self.type_order.merging.set(true);
-            let mut sorted: SmallVec<[_; 32]> = SmallVec::new();
-            if !keys.is_sorted_by(|a, b| compare(a, b).is_lt()) {
-                sorted.extend_from_slice(keys);
-                sorted.sort_unstable_by(compare);
+            let mut sorted: SmallVec<[SymbolSortKey; 32]> = SmallVec::new();
+            let is_less = |a: &SymbolSortKey, b: &SymbolSortKey| compare(a, b).is_lt();
+            let mut middle = 1;
+            while middle < keys.len() && is_less(&keys[middle - 1], &keys[middle]) {
+                middle += 1;
+            }
+            if middle < keys.len() {
+                let (mut a, mut b) = keys.split_at(middle);
+                if b.is_sorted_by(is_less) {
+                    // PERF: a spread type has the members of one side, and
+                    // then those of the other.
+                    while let (&[x, ref rest_a @ ..], &[y, ref rest_b @ ..]) = (a, b) {
+                        if is_less(&y, &x) {
+                            sorted.push(y);
+                            b = rest_b;
+                        } else {
+                            sorted.push(x);
+                            a = rest_a;
+                        }
+                    }
+                    sorted.extend_from_slice(a);
+                    sorted.extend_from_slice(b);
+                } else {
+                    sorted.extend_from_slice(keys);
+                    sorted.sort_unstable_by(compare);
+                }
             }
             self.type_order.merging.set(false);
             if !self.type_order.needs_id.replace(false) {

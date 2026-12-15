@@ -628,7 +628,7 @@ impl Checker {
         );
         result.set_declarations(self.list(&declarations));
         if !has_non_uniform_value_declaration && first_value_declaration.is_some() {
-            result.set_value_declaration(first_value_declaration);
+            result.set_value_declaration(&self.heap, first_value_declaration);
             // Inherit information about parent type.
             let parent = first_value_declaration.symbol().parent();
             result.set_parent(parent);
@@ -721,7 +721,7 @@ impl Checker {
         );
         symbol.set_declarations(source.declarations());
         symbol.set_parent(source.parent());
-        symbol.set_value_declaration(source.value_declaration());
+        symbol.set_value_declaration(&self.heap, source.value_declaration());
         // Go reads the links of `symbol` before those of `source`.
         let links = self.new_value_symbol_links(symbol);
         links.resolved_type().init(t);
@@ -1638,11 +1638,13 @@ impl Checker {
         if has_alias {
             scratch.symbols.retain(|&s| self.symbol_is_value(s));
         }
-        self.sort_named_members(container, &mut scratch);
-        let NamedMembersScratch { symbols, keys, .. } = &mut scratch;
-        symbols.clear();
-        symbols.extend(keys.iter().map(|key| key.symbol));
-        let result = self.list(symbols);
+        if scratch.symbols.len() > 1 {
+            self.sort_named_members(container, &mut scratch);
+            let NamedMembersScratch { symbols, keys, .. } = &mut scratch;
+            symbols.clear();
+            symbols.extend(keys.iter().map(|key| key.symbol));
+        }
+        let result = self.list(&scratch.symbols);
         self.named_members_scratch = scratch;
         result
     }
@@ -1694,6 +1696,18 @@ impl Checker {
         self.sort_symbol_sort_keys(keys);
         self.sort_symbol_sort_keys(other_keys);
         keys.append(other_keys);
+    }
+
+    /// True when the properties of `t` have the order that
+    /// `get_named_members` gives to a type that is no class or interface. So
+    /// this is also the order for a type with the same members.
+    pub(crate) fn has_plain_property_order(&self, t: TypeId) -> bool {
+        t.flags().intersects(TypeFlags::OBJECT)
+            && (t.symbol().is_nil()
+                || !t
+                    .symbol()
+                    .flags()
+                    .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE))
     }
 
     /// `is_declaration_contained_by` with the container's declaration ranges

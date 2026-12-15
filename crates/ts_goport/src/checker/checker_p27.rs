@@ -878,7 +878,7 @@ impl Checker {
             .resolved_type()
             .init(import_meta_type);
         let members = self.create_symbol_table(&[meta_property_symbol]);
-        symbol.set_members(members);
+        symbol.set_members(&self.heap, members);
         self.new_anonymous_type(symbol, members, &[], &[], &[])
     }
 

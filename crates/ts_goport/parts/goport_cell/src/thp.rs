@@ -25,7 +25,8 @@
 //!
 //! With pages of 16 KiB, which arm64 can have, a huge page has 32 MiB. Two of
 //! them are more than all the memory of `tsc --version` or of an idle
-//! language server. There, huge pages start later (`LATER`).
+//! language server. There, huge pages are off before the first use of the
+//! memory (`before_main`) and start later (`LATER`).
 
 #![allow(unsafe_code)]
 
@@ -48,6 +49,23 @@ const LATER_AT: usize = 256 << 20;
 /// The bytes that `grow` saw, with `LATER`.
 static GROWN: AtomicUsize = AtomicUsize::new(0);
 
+/// Called before the first use of the memory: the first byte of each region
+/// would take a huge page.
+pub(crate) fn before_main() {
+    // SAFETY: a plain call.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if page != 4096 && !is_off() {
+        off();
+        MODE.store(LATER, Relaxed);
+    }
+}
+
+/// Whether huge pages are off for this process.
+fn is_off() -> bool {
+    // SAFETY: a plain system call.
+    unsafe { libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) == 1 }
+}
+
 /// Chooses huge pages or pages of 4 KiB for this process (`alloc::start`).
 /// Returns false when the run will have pages of 4 KiB. A file that cannot
 /// be read keeps the choice of the kernel.
@@ -56,8 +74,9 @@ pub(crate) fn start() -> bool {
     if guard.as_ref().is_some_and(|mode| mode == "force") {
         return !off();
     }
-    // SAFETY: a plain system call. The parent can have set the flag.
-    if unsafe { libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) } == 1 {
+    let later = MODE.load(Relaxed);
+    // The parent can have set the flag.
+    if later == 0 && is_off() {
         return false;
     }
     let (mut enabled, mut defrag, mut order) = ([0; 128], [0; 128], [0; 128]);
@@ -77,15 +96,12 @@ pub(crate) fn start() -> bool {
     } else {
         choose(enabled, defrag, order.is_some_and(reported), free)
     };
-    let Some(mut mode) = mode else {
+    let Some(mode) = mode else {
         return !off();
     };
-    // SAFETY: a plain call.
-    if unsafe { libc::sysconf(libc::_SC_PAGESIZE) } != 4096 {
-        off();
-        mode |= LATER;
-    }
-    MODE.store(mode, Relaxed);
+    MODE.store(mode | later, Relaxed);
+    // `started` counts the memory from before `main` again.
+    GROWN.store(0, Relaxed);
     crate::heap::started();
     crate::alloc::started();
     unguarded || selected(enabled) != Some("never") && free >= LIMIT

@@ -346,9 +346,10 @@ impl Checker {
         let members = self.transform_type_of_members(t, &mut |c: &mut Checker, pt: TypeId| {
             c.get_regular_type_of_object_literal(pt)
         });
-        let regular = self.new_anonymous_type(
+        let regular = self.new_anonymous_type_ex(
             t.symbol(),
             members,
+            true, /*in_order*/
             &resolved.call_signatures(),
             &resolved.construct_signatures(),
             &resolved.index_infos(),

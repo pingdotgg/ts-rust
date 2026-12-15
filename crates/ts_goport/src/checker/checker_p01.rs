@@ -1225,7 +1225,7 @@ impl Checker {
             c.new_symbol_ex(SymbolFlags::MODULE, "globalThis", CheckFlags::READONLY);
         let globals = c.globals;
         let global_this_symbol = c.global_this_symbol;
-        global_this_symbol.set_exports(globals);
+        global_this_symbol.set_exports(&c.heap, globals);
         let global_this_name = global_this_symbol.name();
         globals.set(&c.heap, global_this_name, global_this_symbol);
         c.fixed.any_type = c.new_intrinsic_type(TypeFlags::ANY, "any");
