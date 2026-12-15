@@ -1598,7 +1598,8 @@ impl Checker {
     #[inline(never)]
     fn get_resolved_symbol_slow(&mut self, node: Node) -> SymbolId {
         // A name does not depend on what its reader has read before.
-        let frame = self.begin();
+        let slot = NodeSymbol(node);
+        let frame = self.begin_fact(slot);
         let mut symbol = SymbolId::NIL;
         if !node_is_missing(node) {
             // PERF: the resolver builds the Go
@@ -1618,9 +1619,7 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        let resolved = self.link_symbol(node, resolved);
-        self.end(frame);
-        resolved
+        self.finish(frame, slot, resolved)
     }
 
     // Go: checker/checker.go:14171 getResolvedSymbolOrNil
