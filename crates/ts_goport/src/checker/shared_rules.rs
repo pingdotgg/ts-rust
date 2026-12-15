@@ -113,8 +113,10 @@ impl ExpandingFlags {
     /// Not in Go. `SOURCE` or `TARGET` is not set, but would be if the types
     /// had another order (`SharedRules::nesting`) or if the type references
     /// had other first creators (`SharedRules::creators`).
-    pub const UNSURE_SOURCE: ExpandingFlags = ExpandingFlags(4);
-    pub const UNSURE_TARGET: ExpandingFlags = ExpandingFlags(8);
+    fn unsure(self) -> ExpandingFlags {
+        ExpandingFlags(self.0 << 2)
+    }
+
     /// Not in Go. `SOURCE` or `TARGET` is set only because it was unsure for
     /// too many levels (`Checker::nesting`).
     pub const CUT: ExpandingFlags = ExpandingFlags(16);
@@ -369,77 +371,57 @@ impl Checker {
         }
     }
 
-    /// What the last source in `stack` adds to `flags`. `is_nested` is what
-    /// Go `isDeeplyNestedType` says when each type that the check of another
-    /// file made is newer than the one before it.
+    /// What the last type of `stack` adds to `flags`, for `side`: `SOURCE` or
+    /// `TARGET`. `is_nested` is what Go `isDeeplyNestedType` says when each
+    /// type of another file is newer than the one before it.
     #[inline(always)]
-    pub fn nested_source(
+    pub fn nested(
         &mut self,
         flags: ExpandingFlags,
+        side: ExpandingFlags,
         stack: &[TypeId],
         max_depth: usize,
         is_nested: bool,
     ) -> ExpandingFlags {
-        if is_nested && self.file_start == 0 {
-            return ExpandingFlags::SOURCE;
+        if is_nested || self.shared_rules.creators {
+            return self.nested_in_each_order(flags, side, stack, max_depth, is_nested);
         }
-        let known = ExpandingFlags::SOURCE | ExpandingFlags::UNSURE_SOURCE;
-        match self.nesting(flags.intersects(known), stack, max_depth, is_nested) {
-            Nesting::No => ExpandingFlags::NONE,
-            Nesting::Unsure => ExpandingFlags::UNSURE_SOURCE,
-            Nesting::Cut => ExpandingFlags::SOURCE | ExpandingFlags::CUT,
-            Nesting::Yes => ExpandingFlags::SOURCE,
-        }
+        ExpandingFlags::NONE
     }
 
-    /// `nested_source` for the last target in `stack`.
-    #[inline(always)]
-    pub fn nested_target(
+    #[inline(never)]
+    fn nested_in_each_order(
         &mut self,
         flags: ExpandingFlags,
+        side: ExpandingFlags,
         stack: &[TypeId],
         max_depth: usize,
         is_nested: bool,
     ) -> ExpandingFlags {
-        if is_nested && self.file_start == 0 {
-            return ExpandingFlags::TARGET;
-        }
-        let known = ExpandingFlags::TARGET | ExpandingFlags::UNSURE_TARGET;
-        match self.nesting(flags.intersects(known), stack, max_depth, is_nested) {
-            Nesting::No => ExpandingFlags::NONE,
-            Nesting::Unsure => ExpandingFlags::UNSURE_TARGET,
-            Nesting::Cut => ExpandingFlags::TARGET | ExpandingFlags::CUT,
-            Nesting::Yes => ExpandingFlags::TARGET,
-        }
-    }
-
-    #[inline(always)]
-    fn nesting(
-        &mut self,
-        is_flagged: bool,
-        stack: &[TypeId],
-        max_depth: usize,
-        is_nested: bool,
-    ) -> Nesting {
-        if stack.len() < max_depth || !is_nested && !self.shared_rules.creators {
-            return Nesting::No;
+        if stack.len() < max_depth || flags.intersects(side) {
+            return ExpandingFlags::NONE;
         }
         let t = stack[stack.len() - 1];
-        if is_nested {
-            let nesting = self.nesting_in_each_order(t, stack, max_depth);
-            if nesting != Nesting::No {
-                return nesting;
+        let nesting = match is_nested {
+            true if self.file_start == 0 => Nesting::Yes,
+            true => self.nesting(t, stack, max_depth),
+            false => Nesting::No,
+        };
+        match nesting {
+            Nesting::Yes => side,
+            Nesting::Cut => side | ExpandingFlags::CUT,
+            Nesting::Unsure => side.unsure(),
+            // Go keeps only what the first creator of a type reference was
+            // (`FROM_TYPE_NODE`, relater.go:849 and 856).
+            Nesting::No
+                if self.shared_rules.creators
+                    && !flags.intersects(side.unsure())
+                    && self.is_nested_with_other_creators(t, stack, max_depth) =>
+            {
+                side.unsure()
             }
+            Nesting::No => ExpandingFlags::NONE,
         }
-        // Go keeps only what the first creator of a type reference was
-        // (`FROM_TYPE_NODE`, relater.go:849 and 856).
-        if self.shared_rules.creators
-            && !is_flagged
-            && self.is_nested_with_other_creators(t, stack, max_depth)
-        {
-            return Nesting::Unsure;
-        }
-        Nesting::No
     }
 
     /// Go `isDeeplyNestedType` (relater.go:766) for all orders of the types
@@ -449,14 +431,14 @@ impl Checker {
     /// is not older than the one before it. `lowest` is that count in the
     /// order with the fewest, `highest` in the order with the most.
     #[inline(never)]
-    fn nesting_in_each_order(&mut self, t: TypeId, stack: &[TypeId], max_depth: usize) -> Nesting {
+    fn nesting(&mut self, t: TypeId, stack: &[TypeId], max_depth: usize) -> Nesting {
         // How many levels to go on when it is not known. No types of the 11
         // benchmark projects need more.
         const MORE: usize = 6;
         let target = self.get_recursion_identity_target(t);
         if target.flags().intersects(TypeFlags::INTERSECTION) {
             let parts = target.types().into_iter();
-            let nestings = parts.map(|t| self.nesting_in_each_order(t, stack, max_depth));
+            let nestings = parts.map(|t| self.nesting(t, stack, max_depth));
             return nestings.max().unwrap_or(Nesting::No);
         }
         let identity = self.get_recursion_identity_from_target(target);

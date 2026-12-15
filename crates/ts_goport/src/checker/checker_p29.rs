@@ -715,23 +715,27 @@ impl Checker {
             return false;
         }
         let resolved = object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED);
-        let is_empty_literal = symbol.is_some()
-            && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
-            && self.get_members_of_symbol(symbol).is_empty();
-        let empty = resolved && self.is_empty_resolved_type(t) || is_empty_literal;
+        let is_empty_literal = |c: &mut Checker| {
+            symbol.is_some()
+                && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
+                && c.get_members_of_symbol(symbol).is_empty()
+        };
+        if resolved && self.is_empty_resolved_type(t) {
+            // Rule `known`: Go calls a module or a reverse mapped type with no
+            // members empty only after somebody resolved it. An object literal
+            // has its members from the start.
+            if self.shared_rules.known
+                && !object_flags.intersects(ObjectFlags::OBJECT_LITERAL)
+                && self.is_of_other_file(t)
+                && !is_empty_literal(self)
+            {
+                self.first_decides();
+            }
+            return true;
+        }
+        let empty = is_empty_literal(self);
         // The answer can be another one after the members are resolved.
         self.infer_memo.unsettled += u32::from(!resolved && !empty);
-        // Rule `known`: Go calls a module or a reverse mapped type with no
-        // members empty only after somebody resolved it. An object literal has
-        // its members from the start.
-        if empty
-            && !is_empty_literal
-            && self.shared_rules.known
-            && !object_flags.intersects(ObjectFlags::OBJECT_LITERAL)
-            && self.is_of_other_file(t)
-        {
-            self.first_decides();
-        }
         empty
     }
 

@@ -729,8 +729,13 @@ impl Checker {
                         &mut rb.source_ids,
                         3,
                     );
-                    rb.expanding_flags |=
-                        self.nested_source(rb.expanding_flags, &rb.source_stack, 3, is_nested);
+                    rb.expanding_flags |= self.nested(
+                        rb.expanding_flags,
+                        ExpandingFlags::SOURCE,
+                        &rb.source_stack,
+                        3,
+                        is_nested,
+                    );
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
@@ -742,8 +747,13 @@ impl Checker {
                         &mut rb.target_ids,
                         3,
                     );
-                    rb.expanding_flags |=
-                        self.nested_target(rb.expanding_flags, &rb.target_stack, 3, is_nested);
+                    rb.expanding_flags |= self.nested(
+                        rb.expanding_flags,
+                        ExpandingFlags::TARGET,
+                        &rb.target_stack,
+                        3,
+                        is_nested,
+                    );
                 }
             }
             (maybe_start, save_expanding_flags, rb.expanding_flags)

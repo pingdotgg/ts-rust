@@ -1143,11 +1143,21 @@ impl Checker {
             s.target_stack.push_ids(target, ids, first);
         }
         let is_nested = self.is_deeply_nested_inference_top(&n.source_stack, 2);
-        n.expanding_flags |=
-            self.nested_source(n.expanding_flags, &n.source_stack.types, 2, is_nested);
+        n.expanding_flags |= self.nested(
+            n.expanding_flags,
+            ExpandingFlags::SOURCE,
+            &n.source_stack.types,
+            2,
+            is_nested,
+        );
         let is_nested = self.is_deeply_nested_inference_top(&n.target_stack, 2);
-        n.expanding_flags |=
-            self.nested_target(n.expanding_flags, &n.target_stack.types, 2, is_nested);
+        n.expanding_flags |= self.nested(
+            n.expanding_flags,
+            ExpandingFlags::TARGET,
+            &n.target_stack.types,
+            2,
+            is_nested,
+        );
         let expanding_flags = n.expanding_flags;
         if !expanding_flags.contains(ExpandingFlags::BOTH) {
             self.infer_action(n, (key, action));

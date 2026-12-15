@@ -186,10 +186,10 @@ impl Checker {
         let source_stack = self.reverse_mapped_source_stack.clone();
         let is_nested = self.is_deeply_nested_type(source, &source_stack, 2);
         let flags = self.reverse_expanding_flags;
-        let flags = flags | self.nested_source(flags, &source_stack, 2, is_nested);
+        let flags = flags | self.nested(flags, ExpandingFlags::SOURCE, &source_stack, 2, is_nested);
         let target_stack = self.reverse_mapped_target_stack.clone();
         let is_nested = self.is_deeply_nested_type(target, &target_stack, 2);
-        let flags = flags | self.nested_target(flags, &target_stack, 2, is_nested);
+        let flags = flags | self.nested(flags, ExpandingFlags::TARGET, &target_stack, 2, is_nested);
         self.reverse_expanding_flags = flags;
         let mut t = TypeId::NIL;
         // The result stays in the cache, but the types around the first

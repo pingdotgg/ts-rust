@@ -942,11 +942,13 @@ impl Checker {
             return t;
         }
         let known = t.resolved_base_constraint();
+        if known.is_some() && !self.shared_rules.depth {
+            return known;
+        }
         let level = chain.stack.len();
         if known.is_some() {
             let deepest = level + usize::from(t.base_constraint_depth());
-            if !self.shared_rules.depth
-                || level == 0
+            if level == 0
                 || deepest < TESTED_LEVEL
                 || known == self.circular_constraint_type
                 || self.is_of_this_file(t)
