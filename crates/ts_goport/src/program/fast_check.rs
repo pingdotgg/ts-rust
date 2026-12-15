@@ -25,7 +25,9 @@
 //! An error can be in another file than the one that is checked. In Go it shows
 //! when one checker has both files and the file with the error comes later: the
 //! errors of a file are taken right after its check. Here it always shows
-//! then (`Pass::add_later_errors`).
+//! then (`Pass::add_later_errors`). The text can name the file whose check
+//! reports it first. Here that of the file with the error wins, else that of
+//! the first file.
 
 use std::cmp::Reverse;
 use std::collections::VecDeque;
@@ -171,6 +173,7 @@ pub(super) struct Pass {
 
 /// An error that the check of file `by` reported in `file`. The checker does
 /// not report it again.
+#[derive(Clone)]
 struct OtherError {
     file: usize,
     by: usize,
@@ -178,12 +181,16 @@ struct OtherError {
 }
 
 impl OtherError {
-    /// True when the check of file `i` could report the error, but not with
-    /// this checker. In `file` it can have another text there. In a file before
-    /// `file` it shows, but not when a file after it reports it.
+    /// True when the error that the check of file `i` would report can show,
+    /// but this checker does not report it again.
     fn hides(&self, i: usize) -> bool {
-        i == self.file || (i < self.file && self.file < self.by)
+        i == self.file || i < self.file.min(self.by)
     }
+}
+
+/// Is that one error of a file, with one text or with two?
+fn is_same_error(a: &Diagnostic, b: &Diagnostic) -> bool {
+    a.code == b.code && a.loc() == b.loc()
 }
 
 /// The result for a file.
@@ -196,7 +203,7 @@ struct Checked {
 
 impl Checked {
     fn has(&self, error: &Diagnostic) -> bool {
-        self.own.iter().any(|own| equal_diagnostics(own, error))
+        self.own.iter().any(|own| is_same_error(own, error))
     }
 }
 
@@ -231,7 +238,7 @@ struct State {
     /// that the check of the file reports too.
     other_errors: Vec<Vec<OtherError>>,
     /// Those that show: `file` comes after `by`.
-    later_errors: Vec<(usize, Diagnostic)>,
+    later_errors: Vec<OtherError>,
     /// The files of `other_errors` that nobody has started. They go first,
     /// because the result of the file can remove its errors there.
     first: Vec<usize>,
@@ -440,7 +447,7 @@ impl Pass {
                 state.first.push(other.file);
             }
             if other.file > i {
-                state.later_errors.push((other.file, other.error.clone()));
+                state.later_errors.push(other.clone());
                 state.has_errors = true;
             }
             state.other_errors[me].push(other);
@@ -493,27 +500,28 @@ impl Pass {
         let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
         let mut errors = std::mem::take(&mut state.later_errors);
         drop(state);
-        errors.retain(|(file, error)| !results[*file].has(error));
-        self.add_later_errors(&mut results, errors, check);
+        errors.retain(|other| !results[other.file].has(&other.error));
+        stable_sort_by(&mut errors, |a, b| (a.file, a.by).cmp(&(b.file, b.by)));
+        self.add_later_errors(&mut results, &errors, check);
         Some(results.into_iter().map(|r| r.diagnostics).collect())
     }
 
-    /// Adds `errors` to the results of their files. A comment can turn one
-    /// off, so the diagnostics of the file are made again.
-    fn add_later_errors(
-        &self,
-        results: &mut [Checked],
-        mut errors: Vec<(usize, Diagnostic)>,
-        check: Check,
-    ) {
-        stable_sort_by(&mut errors, |a, b| a.0.cmp(&b.0));
-        for errors in errors.chunk_by(|a, b| a.0 == b.0) {
-            let i = errors[0].0;
+    /// Adds `errors`, by file and then by `OtherError::by`, to the results of
+    /// their files. A comment can turn one off, so the diagnostics of the file
+    /// are made again.
+    fn add_later_errors(&self, results: &mut [Checked], errors: &[OtherError], check: Check) {
+        for errors in errors.chunk_by(|a, b| a.file == b.file) {
+            let i = errors[0].file;
             let file = self.files[i];
             let mut all = DiagnosticsCollection::default();
-            let own = std::mem::take(&mut results[i].own).into_iter();
-            for error in own.chain(errors.iter().map(|(_, error)| error.clone())) {
+            for error in std::mem::take(&mut results[i].own) {
                 all.add(error);
+            }
+            for OtherError { by, error, .. } in errors {
+                let mut before = errors.iter().take_while(|other| other.by != *by);
+                if !before.any(|other| is_same_error(&other.error, error)) {
+                    all.add(error.clone());
+                }
             }
             let globals = std::mem::take(&mut results[i].diagnostics).into_iter();
             let mut diagnostics = with_type_checker_for_file(file, move |checker| {
