@@ -487,12 +487,7 @@ impl Checker {
     /// True when `get_property_of_type_in_order` gives a property. It is not
     /// made for this.
     #[inline(always)]
-    pub fn has_property_of_type_in_order(
-        &mut self,
-        t: TypeId,
-        name: Name,
-        next: &mut u32,
-    ) -> bool {
+    pub fn has_property_of_type_in_order(&mut self, t: TypeId, name: Name, next: &mut u32) -> bool {
         self.find_property_in_order(t, name, next, false).is_some()
     }
 

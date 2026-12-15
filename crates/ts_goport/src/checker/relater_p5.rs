@@ -1063,9 +1063,8 @@ impl Checker {
         let source_props = self.lazy_properties_of_object_type(source);
         let target_props = self.lazy_properties_of_object_type(target);
         // Go `excludeProperties`.
-        let is_excluded = |name: Name| {
-            !excluded_properties.is_empty() && excluded_properties.contains(&name)
-        };
+        let is_excluded =
+            |name: Name| !excluded_properties.is_empty() && excluded_properties.contains(&name);
         let count = |props: Properties| {
             if excluded_properties.is_empty() {
                 return props.len();

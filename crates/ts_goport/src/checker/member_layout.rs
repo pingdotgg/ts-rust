@@ -220,7 +220,11 @@ impl TypeId {
     /// new type `t`.
     pub(super) fn share_members(self, other: Self) {
         self.set_has_lazy_members(other.has_lazy_members());
-        SymbolTable::store(self.bits(), MEMBERS, SymbolTable::load(other.bits(), MEMBERS));
+        SymbolTable::store(
+            self.bits(),
+            MEMBERS,
+            SymbolTable::load(other.bits(), MEMBERS),
+        );
         self.set_properties(other.property_list());
     }
 
