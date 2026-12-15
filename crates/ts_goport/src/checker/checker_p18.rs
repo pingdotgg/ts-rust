@@ -395,7 +395,7 @@ impl Checker {
                         } else {
                             d
                         };
-                        self.error(location, diag::Duplicate_identifier_0, args![name]);
+                        self.error(location, diag::Duplicate_identifier_0, args![&name]);
                     }
                     let location = if decl_name.is_some() { decl_name } else { decl };
                     self.error(location, diag::Duplicate_identifier_0, args![name]);
@@ -650,8 +650,8 @@ impl Checker {
                         | SyntaxKind::JsDocImportTag
                 ) {
                     go_panic(format!(
-                        "Unhandled case in Node.ModuleSpecifier: Kind{:?}",
-                        node.kind()
+                        "Unhandled case in Node.ModuleSpecifier: {}",
+                        crate::gostd::debug::kind_string(node.kind())
                     ));
                 }
                 let import_attributes_type =
@@ -691,7 +691,7 @@ impl Checker {
                     let diagnostic = create_diagnostic_for_node(
                         node,
                         diag::Module_0_has_already_exported_a_member_named_1_Consider_explicitly_re_exporting_to_resolve_the_ambiguity,
-                        args![specifier_text, id],
+                        args![&specifier_text, id],
                     );
                     self.add_diagnostic(diagnostic);
                 }
