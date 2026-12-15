@@ -4,6 +4,7 @@
 //! object flags, and the basic type constructors (`newType` ...
 //! `newLiteralType`).
 
+use super::checker_p32::as_strs;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -166,7 +167,7 @@ impl Checker {
                 texts[i + 1] = span.literal().text().to_string();
                 types[i] = self.get_type_from_type_node(span.type_());
             }
-            let resolved = self.get_template_literal_type(&texts, &types);
+            let resolved = self.get_template_literal_type(&as_strs(&texts), &types);
             self.type_node_links.get(node).resolved_type = resolved;
         }
         self.type_node_links.get(node).resolved_type

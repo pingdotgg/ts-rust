@@ -1858,8 +1858,7 @@ impl Checker {
             c.get_union_type(&[c.string_type, c.number_type, c.es_symbol_type]);
         c.number_or_big_int_type = c.get_union_type(&[c.number_type, c.bigint_type]);
         // The `${number}` type
-        c.numeric_string_type =
-            c.get_template_literal_type(&[String::new(), String::new()], &[c.number_type]);
+        c.numeric_string_type = c.get_template_literal_type(&["", ""], &[c.number_type]);
         c.template_constraint_type = c.get_union_type(&[
             c.string_type,
             c.number_type,

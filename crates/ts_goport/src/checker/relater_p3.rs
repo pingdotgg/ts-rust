@@ -1,5 +1,6 @@
 //! Port of typescript-go `checker/relater.go` lines 1827-2795.
 
+use super::checker_p32::as_strs;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -1059,7 +1060,7 @@ impl Checker {
                         match_texts.push(Cow::Borrowed(text.as_str()));
                     }
                     match_texts.push(go_value_from_bytes(&get_source_text(s)[..p]));
-                    c.get_template_literal_type(&match_texts, &source_types[*seg..s])
+                    c.get_template_literal_type(&as_strs(&match_texts), &source_types[*seg..s])
                 };
                 matches.push(match_type);
                 *seg = s;
