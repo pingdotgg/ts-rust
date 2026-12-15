@@ -861,6 +861,8 @@ pub struct Checker {
     pub program: &'static GoProgram,
     pub compiler_options: &'static CompilerOptions,
     pub files: Vec<Node>,
+    /// Not in Go: a file of the program is a JS file.
+    pub has_js_files: bool,
     pub file_index_map: FxHashMap<Node, i32>,
     pub compare_symbols: CompareSymbolsFn,
     pub compare_symbol_chains: CompareSymbolChainsFn,
@@ -1331,6 +1333,7 @@ impl Checker {
             program,
             compiler_options,
             files,
+            has_js_files: false,
             file_index_map,
             compare_symbols: nil_compare_symbols_fn(),
             compare_symbol_chains: nil_compare_symbol_chains_fn(),
