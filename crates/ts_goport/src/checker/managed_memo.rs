@@ -12,8 +12,9 @@
 //! counts. The limits of Go read them, and `--extendedDiagnostics` prints them.
 //! An evaluation is not kept when it did or read something else (`note_other`).
 //!
-//! In a store each checker has a memo of its own. It keeps no evaluation that
-//! read unfinished state.
+//! In a store each checker has a memo of its own. An evaluation opens inference
+//! contexts, so it always reads unfinished state. It is kept when all of that
+//! was its own.
 
 use crate::checker::relater_p1::RelationKind;
 use crate::prelude::*;
@@ -78,13 +79,12 @@ impl Checker {
     }
 
     /// What is not in `work`.
-    fn other_effects(&self) -> (usize, i32, u32, u32, u64) {
+    fn other_effects(&self) -> (usize, i32, u32, u32) {
         (
             self.job.deferred_diagnostic_callbacks.len(),
             self.flow_invocation_count,
             self.infer_memo.checked_expressions,
             self.managed_memo.others.get(),
-            self.unfinished_reads(),
         )
     }
 
@@ -141,11 +141,18 @@ impl Checker {
         }
         let (mut work, others) = (self.work(), self.other_effects());
         let flags = std::mem::take(&mut self.reliability_flags);
+        let frame = self.begin();
         let result = evaluate(self);
+        // The end notes a read when the frame depends on an older one, or when
+        // another thread was the first with one of its values.
+        let reads = self.unfinished_reads();
+        self.end(frame);
+        let is_final = reads == self.unfinished_reads();
         for (n, after) in work.iter_mut().zip(self.work()) {
             *n = after.wrapping_sub(*n);
         }
-        if others == self.other_effects()
+        if is_final
+            && others == self.other_effects()
             && self.reliability_flags == RelationComparisonResult::NONE
         {
             let repeats = last.is_some_and(|last| last.result == result && last.work == work);
