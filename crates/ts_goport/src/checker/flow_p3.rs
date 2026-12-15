@@ -121,8 +121,7 @@ impl Checker {
 
     // Go: checker/flow.go:1933 isExhaustiveSwitchStatement
     pub fn is_exhaustive_switch_statement(&mut self, node: Node) -> bool {
-        // flowskip1 verify: an effect site (flow_skip.rs).
-        self.flow_skip.effects += 1;
+        self.note_flow_effect();
         let links = self.switch_statement_links(node);
         let state = links.exhaustive_state();
         if state == ExhaustiveState::UNKNOWN {
@@ -296,8 +295,7 @@ impl Checker {
         let mut signature = self.find_signature_links(node).effects_signature();
         if signature.is_nil() {
             self.effects_lookups += 1;
-            // flowskip1 verify: an effect site (flow_skip.rs).
-            self.flow_skip.effects += 1;
+            self.note_flow_effect();
             // A call expression parented by an expression statement is a potential assertion. Other call
             // expressions are potential type predicate function calls. In order to avoid triggering
             // circularities in control flow analysis, we use getTypeOfDottedName when resolving the call
@@ -1012,8 +1010,7 @@ impl Checker {
 
     // Go: checker/flow.go:2513 isReachableFlowNode
     pub fn is_reachable_flow_node(&mut self, flow: FlowNodeId) -> bool {
-        // flowskip1 verify: an effect site (flow_skip.rs).
-        self.flow_skip.effects += 1;
+        self.note_flow_effect();
         let result = self.is_reachable_flow_node_worker(
             &mut FlowState::default(),
             flow,
@@ -1251,8 +1248,7 @@ impl Checker {
         let links = self.node_links(parent);
         if !links.flags().intersects(NodeCheckFlags::ASSIGNMENTS_MARKED) {
             links.set_flags(links.flags() | NodeCheckFlags::ASSIGNMENTS_MARKED);
-            // flowskip1 verify: an effect site (flow_skip.rs).
-            self.flow_skip.effects += 1;
+            self.note_flow_effect();
             if !self.has_parent_with_assignments_marked(parent) {
                 self.mark_node_assignments(parent);
             }

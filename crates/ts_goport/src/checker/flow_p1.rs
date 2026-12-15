@@ -58,8 +58,15 @@ pub struct FlowState {
     pub flow_container: Node,
     pub ref_key: CacheHashKey,
     pub depth: i32,
+    /// PORT: not in Go. The loop turns of the walk, or less than 0 when it met
+    /// something about the reference that `flow_skip.rs` does not skip.
+    pub steps: i32,
     pub shared_flow_start: i32,
     pub reduce_labels: Vec<FlowReduceLabelData>,
+}
+
+impl FlowState {
+    pub(crate) const MET: i32 = i32::MIN;
 }
 
 impl Default for FlowState {
@@ -75,6 +82,7 @@ impl Default for FlowState {
             flow_container: Node::NIL,
             ref_key: CacheHashKey::default(),
             depth: 0,
+            steps: 0,
             shared_flow_start: 0,
             reduce_labels: Vec::new(),
         }
@@ -123,19 +131,13 @@ impl Checker {
         // flowskip1: a walk that can only return the declared type and
         // makes nothing is skipped (flow_skip.rs). P1: no explicit flow node.
         // P3: declared == initial, not auto (go-model.md 2.4).
-        let evolved_type = if self.flow_skip.mode != FlowSkipMode::Off
-            && !explicit_flow_node
+        let evolved_type = if !explicit_flow_node
             && (initial_type.is_nil() || initial_type == declared_type)
             && declared_type != self.auto_type
             && declared_type != self.auto_array_type
-            && let Some(nest) =
-                self.flow_skip_test(reference, declared_type, flow_container, flow_node)
+            && self.flow_skip_test(reference, declared_type, flow_container, flow_node)
         {
-            if self.flow_skip.mode == FlowSkipMode::Verify {
-                self.flow_skip_verify(reference, declared_type, flow_container, flow_node, nest)
-            } else {
-                declared_type
-            }
+            declared_type
         } else {
             self.flow_walk(
                 reference,
@@ -197,6 +199,9 @@ impl Checker {
         };
         let evolved_type = self.get_type_at_flow_node(&mut f, flow_node).t;
         self.shared_flows.truncate(f.shared_flow_start as usize);
+        if f.steps >= crate::checker::flow_skip::MIN_STEPS as i32 && evolved_type == declared_type {
+            self.flow_skip_count(flow_node, f.steps as u32);
+        }
         evolved_type
     }
 
@@ -208,14 +213,10 @@ impl Checker {
         }
         f.depth = depth + 1;
         let mut shared_flow = FlowNodeId::NIL;
-        // flowskip1 verify mode: record each loop turn (read once per call;
-        // a nested verify restores the recording before it returns).
-        let recording = self.flow_skip.recording.is_some();
         loop {
-            if recording {
-                let depth = f.depth;
-                self.flow_skip_record(flow, depth);
-            }
+            #[cfg(test)]
+            self.flow_skip_record(flow, f.depth);
+            f.steps += 1;
             let flags = flow.flags();
             if flags.intersects(FlowFlags::SHARED) {
                 // We cache results of flow type resolution for shared nodes that were previously visited in
@@ -241,6 +242,7 @@ impl Checker {
                     flow = flow.next();
                     continue;
                 }
+                f.steps = FlowState::MET;
             } else if flags.intersects(FlowFlags::CALL) {
                 t = self.get_type_at_flow_call(f, flow);
                 if t.is_nil() {
@@ -278,6 +280,7 @@ impl Checker {
                     flow = flow.antecedents()[0];
                     continue;
                 }
+                f.steps = FlowState::MET;
                 t = self.get_type_at_flow_loop_label(f, flow);
             } else if flags.intersects(FlowFlags::ARRAY_MUTATION) {
                 t = self.get_type_at_flow_array_mutation(f, flow);
@@ -286,6 +289,7 @@ impl Checker {
                     continue;
                 }
             } else if flags.intersects(FlowFlags::REDUCE_LABEL) {
+                f.steps = FlowState::MET;
                 f.reduce_labels.push(flow.as_flow_reduce_label_data());
                 t = self.get_type_at_flow_node(f, flow.antecedent());
                 f.reduce_labels.pop();
@@ -581,6 +585,7 @@ impl Checker {
     pub fn get_type_at_flow_call(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
         let signature = self.get_effects_signature_of_flow(flow);
         if signature.is_some() {
+            f.steps = FlowState::MET;
             let predicate = self.get_type_predicate_of_signature(signature);
             if predicate.is_some()
                 && (predicate.kind() == TypePredicateKind::ASSERTS_THIS
@@ -718,6 +723,7 @@ impl Checker {
         if narrowed_type == non_evolving_type {
             return flow_type;
         }
+        f.steps = FlowState::MET;
         self.new_flow_type(narrowed_type, flow_type.incomplete)
     }
 
