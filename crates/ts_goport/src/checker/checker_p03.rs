@@ -1407,10 +1407,7 @@ impl Checker {
             let symbol = self.get_symbol_of_declaration(node);
             let getter = get_declaration_of_kind(symbol, SyntaxKind::GetAccessor);
             let setter = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
-            if getter.is_some()
-                && setter.is_some()
-                && self.first_check(Once::Node, getter)
-            {
+            if getter.is_some() && setter.is_some() && self.first_check(Once::Node, getter) {
                 let getter_flags = getter.modifier_flags();
                 let setter_flags = setter.modifier_flags();
                 if (getter_flags & ModifierFlags::ABSTRACT)
