@@ -1,0 +1,219 @@
+//! What belongs to the check of a file. Not in Go.
+//!
+//! A checker of Go keeps its errors, and its marks for the checks that run
+//! once, for all files that it checks. So what it says about a file can
+//! depend on the files before. In exact mode one `FileJob` does the same for
+//! all files of a checker.
+//!
+//! The workers of one start (`checker/worker.rs`) take the files one by one,
+//! and each file is a job of its own (`begin_file`, `end_file`). The result
+//! is what Go says with one checker for each file:
+//! - the job starts with the errors that the start found in the file;
+//! - an error in another file is dropped. The job of that file finds it, too,
+//!   because a fact with an error is never final (`Checker::add_error`);
+//! - a computation can find work for the job of another file: a node to
+//!   check later (`ForeignNodes`).
+
+use crate::prelude::*;
+use goport_cell::list::Word;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// What the check of a file makes, and what it has checked.
+#[derive(Default)]
+pub struct FileJob {
+    pub diagnostics: DiagnosticsCollection,
+    pub suggestion_diagnostics: DiagnosticsCollection,
+    pub deferred_diagnostic_callbacks: Vec<Rc<dyn Fn(&mut Checker)>>,
+    pub renamed_binding_elements_in_types: Vec<Node>,
+    pub reported_unreachable_nodes: FxIndexSet<Node>,
+    checked: FxIndexSet<(Once, u32)>,
+    /// Go `sourceFileLinks`.
+    files: FxHashMap<Node, SourceFileLinks>,
+    /// How many of the nodes in `ForeignNodes` this job has.
+    taken: usize,
+}
+
+/// A check that runs once for each symbol or node.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) enum Once {
+    /// Go `DeclaredTypeLinks.typeParametersChecked`.
+    TypeParameters,
+    /// Go `DeclaredTypeLinks.indexSignaturesChecked`.
+    IndexSignatures,
+    /// Go `DeclaredTypeLinks.interfaceChecked`.
+    Interface,
+    /// Go `DeclaredTypeLinks.enumChecked`.
+    Enum,
+    /// Go `ModuleSymbolLinks.exportsChecked`.
+    Exports,
+    /// Go `Checker.mergedExportsChecked` (ts#64566).
+    MergedExports,
+    /// Go `Checker.constructorOrFunctionChecked` (ts#64739).
+    FunctionOrConstructor,
+    /// Go `NodeCheckFlagsTypeChecked`, and `Checker.nonExistentProperties`,
+    /// which says the same of the name of a property.
+    Node,
+    /// Go `NodeLinks.hasReportedStatementInAmbientContext`.
+    AmbientStatement,
+}
+
+/// The place in a job where a statement started.
+#[derive(Clone, Copy)]
+#[must_use]
+pub(crate) struct Mark {
+    diagnostics: usize,
+    suggestions: usize,
+    callbacks: usize,
+    renamed: usize,
+    unreachable: usize,
+    checked: usize,
+    unused: usize,
+    helpers: ExternalEmitHelpers,
+}
+
+/// The nodes that a thread found in the files of other jobs, by the index of
+/// the file. The job of the file checks them.
+pub(crate) struct ForeignNodes(Vec<Option<Mutex<FxIndexSet<Node>>>>);
+
+impl ForeignNodes {
+    /// For the program of this thread. A file that is not checked has none.
+    pub fn new(files: impl Iterator<Item = Node>) -> Arc<Self> {
+        let mut nodes = Vec::new();
+        for file in files.filter(|&file| !crate::program::skip_type_checking(file, false)) {
+            let index = file.file_index();
+            if nodes.len() <= index {
+                nodes.resize_with(index + 1, || None);
+            }
+            nodes[index] = Some(Mutex::default());
+        }
+        Arc::new(Self(nodes))
+    }
+
+    fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, FxIndexSet<Node>>> {
+        let nodes = self.0.get(file.file_index())?.as_ref()?;
+        Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl Checker {
+    /// The job of `file` starts.
+    pub(crate) fn begin_file(&mut self, file: Node) {
+        self.job = FileJob::default();
+        let start_errors = Arc::clone(&self.start_errors);
+        for error in start_errors.iter().filter(|error| error.file() == file) {
+            self.job.diagnostics.add(error.clone());
+        }
+    }
+
+    /// The job ends. Nothing that only this job can know stays in the checker.
+    pub(crate) fn end_file(&mut self) {
+        self.job = FileJob::default();
+        self.frames.drop_private_values();
+        // These memos can have types of the private values.
+        self.flow_type_cache.clear();
+        self.union_calls = Default::default();
+        self.infer_memo = Default::default();
+        self.resolved_specifiers.clear();
+        self.applicable_index_infos.clear();
+        self.settled_callees = Default::default();
+        self.settled_property_types = Default::default();
+        self.settled_optional_types = Default::default();
+        self.popped_contextual_info = Default::default();
+    }
+
+    /// True when the job did not run this check of a symbol or node before.
+    pub(crate) fn first_check(&mut self, check: Once, object: impl Word) -> bool {
+        let first = self.job.checked.insert((check, object.to_bits()));
+        if !first {
+            // The check can have given an error, which belongs to each fact
+            // that needs the check (`add_error`).
+            self.never_final();
+        }
+        first
+    }
+
+    /// Go `sourceFileLinks.Get(file)`.
+    pub fn source_file_links(&mut self, file: Node) -> &mut SourceFileLinks {
+        self.job.files.entry(file).or_default()
+    }
+
+    /// Go `sourceFileLinks.TryGet(file)`.
+    #[must_use]
+    pub fn find_source_file_links(&self, file: Node) -> Option<&SourceFileLinks> {
+        self.job.files.get(&file)
+    }
+
+    /// Go `c.diagnostics.Add(diagnostic)`.
+    // The thread that checks the file of the error must find it. So it must
+    // compute the fact itself.
+    pub(crate) fn add_error(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
+        self.never_final();
+        self.job.diagnostics.add(diagnostic)
+    }
+
+    /// Leaves `node` to the job of `file`. False when this checker does it.
+    pub(crate) fn leave_to_job(&self, file: Node, node: Node) -> bool {
+        let Some(foreign) = &self.foreign_nodes else {
+            return false;
+        };
+        if file == self.checking_file {
+            return false;
+        }
+        if let Some(mut nodes) = foreign.of(file) {
+            nodes.insert(node);
+        }
+        true
+    }
+
+    /// Adds the nodes that other threads have left to the job of `file` since
+    /// the last call. False when there is no new one.
+    // A thread adds a node before it publishes the fact that needs the check.
+    // So the job, which has all facts of its statements now, finds each node
+    // that it did not add itself.
+    pub(crate) fn take_foreign_nodes(&mut self, file: Node) -> bool {
+        let Some(foreign) = self.foreign_nodes.clone() else {
+            return false;
+        };
+        let Some(nodes) = foreign.of(file) else {
+            return false;
+        };
+        let taken = std::mem::replace(&mut self.job.taken, nodes.len());
+        let mine = &mut self.source_file_links(file).deferred_nodes;
+        let old = mine.len();
+        mine.extend(nodes.iter().skip(taken));
+        mine.len() > old
+    }
+
+    pub(crate) fn mark_job(&mut self) -> Mark {
+        let file = self.checking_file;
+        let links = self.find_source_file_links(file);
+        let job = &self.job;
+        Mark {
+            diagnostics: job.diagnostics.all().len(),
+            suggestions: job.suggestion_diagnostics.all().len(),
+            callbacks: job.deferred_diagnostic_callbacks.len(),
+            renamed: job.renamed_binding_elements_in_types.len(),
+            unreachable: job.reported_unreachable_nodes.len(),
+            checked: job.checked.len(),
+            unused: links.map_or(0, |links| links.identifier_check_nodes.len()),
+            helpers: links.map_or(ExternalEmitHelpers::default(), |links| {
+                links.requested_external_emit_helpers
+            }),
+        }
+    }
+
+    /// Forgets what the job found since `mark`: the statement runs again.
+    // The deferred nodes are a set, so they can stay.
+    pub(crate) fn undo_job(&mut self, mark: Mark) {
+        let job = &mut self.job;
+        job.diagnostics.truncate(mark.diagnostics);
+        job.suggestion_diagnostics.truncate(mark.suggestions);
+        job.deferred_diagnostic_callbacks.truncate(mark.callbacks);
+        job.renamed_binding_elements_in_types.truncate(mark.renamed);
+        job.reported_unreachable_nodes.truncate(mark.unreachable);
+        job.checked.truncate(mark.checked);
+        let links = self.source_file_links(self.checking_file);
+        links.identifier_check_nodes.truncate(mark.unused);
+        links.requested_external_emit_helpers = mark.helpers;
+    }
+}

@@ -964,12 +964,18 @@ impl Checker {
             return;
         }
         let helpers_module = self.resolve_helpers_module(source_file, location);
+        // The first place that needs a missing helper has the error. So a fact
+        // with a later place is for this job only, too (`Checker::add_error`).
         if helpers_module == self.unknown_symbol {
+            self.never_final();
             return;
         }
-        let requested = self
-            .source_file_links(source_file)
-            .requested_external_emit_helpers;
+        let links = self.source_file_links(source_file);
+        let requested = links.requested_external_emit_helpers;
+        if links.missing_external_emit_helpers.intersects(helpers) {
+            self.never_final();
+        }
+        let errors = self.job.diagnostics.count;
         if !requested.contains(helpers) {
             let unchecked_helpers = helpers.without(requested);
             let mut helper = ExternalEmitHelpers::FIRST_EMIT_HELPER;
@@ -1020,8 +1026,12 @@ impl Checker {
                 helper = ExternalEmitHelpers(helper.0 << 1);
             }
         }
-        self.source_file_links(source_file)
-            .requested_external_emit_helpers |= helpers;
+        let has_errors = self.job.diagnostics.count != errors;
+        let links = self.source_file_links(source_file);
+        links.requested_external_emit_helpers |= helpers;
+        if has_errors {
+            links.missing_external_emit_helpers |= helpers;
+        }
     }
 
     // Go: checker/checker.go:29238 hasSignatureWithArityGreaterThan

@@ -313,18 +313,14 @@ impl Checker {
     pub fn check_grammar_statement_in_ambient_context(&mut self, node: Node) -> bool {
         if node.flags().intersects(NodeFlags::AMBIENT) {
             // Find containing block which is either Block, ModuleBlock, SourceFile
-            let has_reported = self
-                .find_node_links(node)
-                .has_reported_statement_in_ambient_context();
-            if !has_reported && (is_function_like(node.parent()) || is_accessor(node.parent())) {
-                let reported = self.grammar_error_on_first_token(
+            if (is_function_like(node.parent()) || is_accessor(node.parent()))
+                && self.first_check(Once::AmbientStatement, node)
+            {
+                return self.grammar_error_on_first_token(
                     node,
                     diag::An_implementation_cannot_be_declared_in_ambient_contexts,
                     args![],
                 );
-                self.node_links(node)
-                    .set_has_reported_statement_in_ambient_context(reported);
-                return reported;
             }
 
             // We are either parented by another statement, or some sort of block.
@@ -338,18 +334,15 @@ impl Checker {
                 || parent.kind() == SyntaxKind::SourceFile
             {
                 // Check if the containing block ever report this error
-                if !self
-                    .find_node_links(parent)
-                    .has_reported_statement_in_ambient_context()
-                {
-                    let reported = self.grammar_error_on_first_token(
+                // PORT: Go keeps only a report that was made. The file has
+                // parse errors when none is made, so the next one is not
+                // made either.
+                if self.first_check(Once::AmbientStatement, parent) {
+                    return self.grammar_error_on_first_token(
                         node,
                         diag::Statements_are_not_allowed_in_ambient_contexts,
                         args![],
                     );
-                    self.node_links(parent)
-                        .set_has_reported_statement_in_ambient_context(reported);
-                    return reported;
                 }
             } else {
                 // We must be parented by a statement.  If so, there's no need
