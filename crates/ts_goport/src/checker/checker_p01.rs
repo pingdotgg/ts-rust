@@ -893,7 +893,7 @@ pub struct Checker {
     /// PERF (not in Go): see `union_runs`.
     pub(crate) type_order: crate::checker::union_runs::TypeOrder,
     /// The errors, and what is checked.
-    pub(crate) job: FileJob,
+    pub job: FileJob,
     /// What the start of this checker found, for the jobs of the files.
     pub(crate) start_errors: Arc<Vec<Diagnostic>>,
     /// Not nil when other checkers check the other files with the same types.
