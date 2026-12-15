@@ -3,7 +3,8 @@
 use crate::prelude::*;
 
 #[cfg(not(target_family = "wasm"))]
-use std::sync::{Arc, LazyLock, PoisonError, RwLock};
+use goport_cell::once::LazyLock;
+use std::sync::{Arc, PoisonError, RwLock};
 
 #[cfg(not(target_family = "wasm"))]
 use crate::gostd::regexp;

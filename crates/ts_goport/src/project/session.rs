@@ -27,8 +27,9 @@
 use crate::project::prelude::*;
 
 use crate::contentmapper;
+use goport_cell::once::OnceLock;
 use std::cell::Cell;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 // Go: project/session.go:36 UpdateReason
@@ -56,8 +57,8 @@ impl UpdateReason {
 
 // Go: project/session.go:39 ErrNoProjectForUnknownScriptKind (tsgo#4712)
 // ErrNoProjectForUnknownScriptKind identifies requests for otherwise unsupported files.
-pub static ERR_NO_PROJECT_FOR_UNKNOWN_SCRIPT_KIND: std::sync::LazyLock<GoError> =
-    std::sync::LazyLock::new(|| gostd::errors::new("no project for unknown script kind"));
+pub static ERR_NO_PROJECT_FOR_UNKNOWN_SCRIPT_KIND: goport_cell::once::LazyLock<GoError> =
+    goport_cell::once::LazyLock::new(|| gostd::errors::new("no project for unknown script kind"));
 
 // Go: project/session.go:57 ContentMapperContributions (tsgo#4712)
 // PORT: Go `[]*contentmapper.Mapper` is `Vec<Rc<Mapper>>`.
@@ -4006,7 +4007,7 @@ mod tests {
         file_event: bool,
     ) -> std::thread::JoinHandle<(Duration, bool)> {
         let preempt = preempt.clone();
-        let (queued_tx, queued_rx) = std::sync::mpsc::channel();
+        let (queued_tx, queued_rx) = goport_cell::channel::channel();
         let reader = std::thread::spawn(move || {
             let mut start = None;
             let queued = preempt.on_message(file_event, &NOP, || {

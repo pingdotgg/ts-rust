@@ -4,7 +4,7 @@
 //! (syscall/exec_linux.go forkAndExecInChild1; `spawn` here).
 
 #[cfg(unix)]
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 
 /// The open-file limit at start, when `raise_open_file_limit` raised it.
 #[cfg(unix)]

@@ -15,10 +15,10 @@
 
 use crate::heap::raw;
 use crate::list::Word;
+use hashbrown::hash_map::Entry;
+use rustc_hash::FxHashMap;
 use std::cell::Cell;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
-use std::hash::{BuildHasher, Hash};
+use std::hash::Hash;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -108,43 +108,65 @@ pub fn store<T: Word>(h: u32, offset: usize, value: T) {
     raw::store32(h, offset, value.to_bits());
 }
 
-/// A map from a key to a lazy value.
-#[derive(Clone)]
-pub struct Cache<K, V, S>(HashMap<K, V, S>);
-
-impl<K, V, S: Default> Default for Cache<K, V, S> {
-    fn default() -> Self {
-        Self(HashMap::default())
-    }
+/// A map whose entries can be lazy values (`Cache`).
+pub trait Table {
+    type Key;
+    type Value;
+    /// Gives `key` a value. True when it takes the place of another one.
+    fn put(&mut self, key: Self::Key, value: Self::Value) -> bool;
+    /// Removes `key`. True when it had a value.
+    fn take(&mut self, key: &Self::Key) -> bool;
 }
 
-impl<K, V, S> Deref for Cache<K, V, S> {
-    type Target = HashMap<K, V, S>;
-    #[inline(always)]
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
+impl<K: Eq + Hash, V: PartialEq> Table for FxHashMap<K, V> {
+    type Key = K;
+    type Value = V;
 
-impl<K: Eq + Hash, V: PartialEq, S: BuildHasher> Cache<K, V, S> {
     #[inline]
-    pub fn insert(&mut self, key: K, value: V) {
-        touch();
-        match self.0.entry(key) {
+    fn put(&mut self, key: K, value: V) -> bool {
+        match self.entry(key) {
             Entry::Vacant(entry) => {
                 entry.insert(value);
+                false
             }
             Entry::Occupied(mut entry) => {
-                if *entry.get() != value {
+                let replaces = *entry.get() != value;
+                if replaces {
                     entry.insert(value);
-                    change();
                 }
+                replaces
             }
         }
     }
 
-    pub fn remove(&mut self, key: &K) {
-        if self.0.remove(key).is_some() {
+    fn take(&mut self, key: &K) -> bool {
+        self.remove(key).is_some()
+    }
+}
+
+/// A map from a key to a lazy value. `M` is the map.
+#[derive(Clone, Default)]
+pub struct Cache<M>(M);
+
+impl<M> Deref for Cache<M> {
+    type Target = M;
+    #[inline(always)]
+    fn deref(&self) -> &M {
+        &self.0
+    }
+}
+
+impl<M: Table> Cache<M> {
+    #[inline]
+    pub fn insert(&mut self, key: M::Key, value: M::Value) {
+        touch();
+        if self.0.put(key, value) {
+            change();
+        }
+    }
+
+    pub fn remove(&mut self, key: &M::Key) {
+        if self.0.take(key) {
             change();
         }
     }
@@ -164,7 +186,7 @@ mod tests {
     #[test]
     fn a_missing_value_and_a_write_are_touches_and_only_a_new_value_is_a_change() {
         let links = Links::alloc(&Bump::new());
-        let mut cache = Cache::<u32, u32, std::hash::RandomState>::default();
+        let mut cache = Cache::<FxHashMap<u32, u32>>::default();
         // Other tests of this process can change a value too.
         let changed = |f: &mut dyn FnMut()| {
             let before = changes();

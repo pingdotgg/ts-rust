@@ -14,10 +14,10 @@
 
 use crate::core::{go_after_recover, go_recover, go_wait_group_goroutine};
 use crate::frontend::json_ext::{AnyValue, JsonValue};
-use crate::gostd::chan::{self, RecvTimeoutError, SyncSender};
 use crate::gostd::{Context, GoError, context, errors};
 use crate::ipc::{self, ERR_CONN_CLOSED, Message};
 use crate::jsonrpc;
+use goport_cell::channel::{self as chan, RecvTimeoutError, SyncSender};
 use rustc_hash::FxHashMap;
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -110,7 +110,7 @@ impl MuxConn {
         let reader = conn.clone();
         std::thread::Builder::new()
             .name("content mapper reader".to_string())
-            .spawn(move || {
+            .spawn(crate::core::thread_main(move || {
                 // Go does not recover a panic in `Run`, so it ends the
                 // process. Here the calls end with `terminal`, and the
                 // loading thread's call panics with the payload
@@ -119,7 +119,7 @@ impl MuxConn {
                     *lock(&reader.read_panic) = Some(payload);
                     reader.close_pending_calls(None);
                 }
-            })
+            }))
             .expect("start the content mapper reader thread");
         conn
     }
@@ -147,7 +147,7 @@ impl MuxConn {
                 // panics again with it): `go_wait_group_goroutine` ends it
                 // for a Go panic, and `go_crash` for any other.
                 let conn = self.clone();
-                std::thread::spawn(move || {
+                std::thread::spawn(crate::core::thread_main(move || {
                     let handled = catch_unwind(AssertUnwindSafe(|| {
                         go_wait_group_goroutine(|| conn.handle_request(&msg))
                     }));
@@ -156,7 +156,7 @@ impl MuxConn {
                         Ok(Err(err)) => conn.record_request_error(err),
                         Err(payload) => crate::execute::tsc::go_crash(payload),
                     }
-                });
+                }));
             } else if msg.is_notification() {
                 let _ = self.handler.handle_notification(
                     &context::background(),

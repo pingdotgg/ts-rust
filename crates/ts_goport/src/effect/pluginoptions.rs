@@ -6,7 +6,7 @@ use crate::effect::etscore::{
 };
 use crate::frontend::tspath::path::get_directory_path;
 use crate::frontend::vfs::vfsmatch::{Usage, new_spec_matcher};
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 
 // Go: pluginoptions ResolveEffectPluginOptionsForSourceFile
 #[must_use]
