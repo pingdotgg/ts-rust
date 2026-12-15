@@ -15,8 +15,6 @@ const FAST_VARS: &[&str] = &[
     "GOPORT_FAST",
     "GOPORT_FAST_NEVER_ORDER",
     "GOPORT_FAST_SPLIT",
-    "GOPORT_FAST_SPLIT_DEP",
-    "GOPORT_FAST_STEAL",
 ];
 
 /// Writes `files` to a new scratch dir and returns it.
@@ -113,9 +111,10 @@ fn project_201() -> Vec<(String, String)> {
 /// The default path: Go's 4 checkers on 201 source files, and the same
 /// `Symbols` count as with the fast parts set off. `--fast` and
 /// `GOPORT_FAST=1` start one checker per core, up to 16 and at most one per
-/// 32 source files (7), but never fewer than 4. At 4 checkers, `--fast`
-/// gives the same `Symbols`. Each checker makes its own symbols, so only
-/// runs with the same count compare `Symbols`.
+/// 32 source files (7), but never fewer than 4. Each checker makes its own
+/// symbols, and the checkers of fast mode share out the files while they
+/// check, so `Symbols` changes from run to run there. Only the runs without
+/// fast mode compare it.
 #[test]
 fn fast_mode_is_off_by_default() {
     let dir = scratch("off", &project_201());
@@ -130,14 +129,11 @@ fn fast_mode_is_off_by_default() {
     assert_eq!(run("parts-off", &[], PARTS_OFF), (4, symbols));
 
     let cores = std::thread::available_parallelism().map_or(4, usize::from);
-    let fast = run("flag", &["--fast"], &[]);
     // At most 16 and 7 (201 files / 32), at least 4.
-    assert_eq!(fast.0, cores.clamp(4, 7));
-    assert_eq!(run("env", &[], &[("GOPORT_FAST", "1")]), fast);
-    assert_eq!(
-        run("flag-4", &["--fast", "--checkers", "4"], &[]),
-        (4, symbols)
-    );
+    let fast = cores.clamp(4, 7);
+    assert_eq!(run("flag", &["--fast"], &[]).0, fast);
+    assert_eq!(run("env", &[], &[("GOPORT_FAST", "1")]).0, fast);
+    assert_eq!(run("flag-4", &["--fast", "--checkers", "4"], &[]).0, 4);
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -207,12 +203,10 @@ fn split_go(checkers: usize) -> String {
 /// each of 3 runs, for each other N from 2 to 7. The `--checkers 1` run
 /// shows that the port's output also depends on the split.
 ///
-/// `skipLibCheck` keeps the lib files out of the check work, so the
-/// work-stealing pass (`GOPORT_FAST_STEAL=1`, not deterministic) would move
-/// some of these files to another checker. tsgo gets no `GOPORT_FAST_STEAL`
-/// of the caller (`run_bin`), so the result does not depend on it. Only the
-/// last run sets it, without `--fast`: the steal pass is part of fast mode,
-/// so the default keeps Go's split.
+/// The checkers of `--fast` share out the files while they check, so the
+/// files of each checker change from run to run. The TS5114 errors make
+/// `--fast` check again with Go's split. `GOPORT_FAST_SPLIT=random:<seed>`
+/// starts from a random split. Without `--fast` it does nothing.
 #[test]
 fn same_output_on_every_run() {
     let mut files = vec![("deep.ts".to_string(), format!("{REC_TS}\n"))];
@@ -245,7 +239,11 @@ fn same_output_on_every_run() {
             check(&["--fast", "--checkers", &count], checkers, &label);
         }
     }
-    let steal = [("GOPORT_FAST_STEAL", "1")];
-    check_with(&[], &steal, 4, "GOPORT_FAST_STEAL=1 without --fast");
+    for seed in ["1", "2", "3", "4", "5"] {
+        let split = format!("random:{seed}");
+        let vars = [("GOPORT_FAST_SPLIT", split.as_str())];
+        check_with(&["--fast"], &vars, 4, &format!("--fast, {split}"));
+        check_with(&[], &vars, 4, &format!("{split} without --fast"));
+    }
     fs::remove_dir_all(&dir).unwrap();
 }

@@ -893,6 +893,7 @@ fn run_job(job: &Arc<Job>) {
     resolver.caches.shared = Some(SharedResolutionLink {
         cache: job.answers.clone(),
         publish: true,
+        by_root: false,
     });
     let current = Cell::new(None);
     let _ = crate::core::go_recover(|| {
@@ -1013,15 +1014,29 @@ impl KeptPackageJsons {
 /// (`AheadCall::Shared`), which the answers of the job share: the loader
 /// checks it once per load. The host's snapshot keeps the lookups after the
 /// load (`AheadLookups`).
-#[derive(Default)]
 struct WorkerStats {
-    file_exists: [Mutex<FxHashMap<String, bool>>; STAT_SHARDS],
+    file_exists: StatShards<bool>,
     /// The answer, and its call when the name is its path (`AheadCall`).
-    directory_exists: [Mutex<FxHashMap<String, (bool, Option<Arc<AheadCall>>)>>; STAT_SHARDS],
-    realpath: [Mutex<FxHashMap<String, (String, Arc<AheadCall>)>>; STAT_SHARDS],
+    directory_exists: StatShards<(bool, Option<Arc<AheadCall>>)>,
+    realpath: StatShards<(String, Arc<AheadCall>)>,
 }
 
 const STAT_SHARDS: usize = 16;
+type StatShards<V> = [Mutex<FxHashMap<String, V>>; STAT_SHARDS];
+
+impl Default for WorkerStats {
+    // SIZE: loops. `derive(Default)` writes the code of each shard.
+    fn default() -> Self {
+        fn shards<V>() -> StatShards<V> {
+            std::array::from_fn(|_| Mutex::default())
+        }
+        Self {
+            file_exists: shards(),
+            directory_exists: shards(),
+            realpath: shards(),
+        }
+    }
+}
 
 impl WorkerStats {
     /// `closed` is the job's flag (`Job::closed`): a closed job stores no
@@ -1050,7 +1065,7 @@ impl WorkerStats {
 
     /// Takes and frees each shard lock once (`Workers::end`).
     fn wait_for_stores(&self) {
-        fn each<V>(shards: &[Mutex<FxHashMap<String, V>>; STAT_SHARDS]) {
+        fn each<V>(shards: &StatShards<V>) {
             for shard in shards {
                 drop(shard.lock());
             }
@@ -1091,7 +1106,7 @@ impl AheadLookups for WorkerStats {
 
 /// The locked shard of `path`.
 fn lock_shard<'s, V>(
-    shards: &'s [Mutex<FxHashMap<String, V>>; STAT_SHARDS],
+    shards: &'s StatShards<V>,
     path: &str,
 ) -> std::sync::MutexGuard<'s, FxHashMap<String, V>> {
     use std::hash::BuildHasher;
@@ -1107,7 +1122,7 @@ fn lock_shard<'s, V>(
 /// job's lookups as answers of its load, and an answer that a worker gets
 /// after the load is not one of them.
 fn cached<V: Clone>(
-    shards: &[Mutex<FxHashMap<String, V>>; STAT_SHARDS],
+    shards: &StatShards<V>,
     closed: &AtomicBool,
     path: &str,
     load: impl FnOnce() -> V,

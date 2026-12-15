@@ -2,7 +2,7 @@
 //! type constructors, literal types, widening helpers, `mapType` and union
 //! type construction and reduction.
 
-use crate::checker::relater_p3::TemplateLiteralEnds;
+use crate::checker::relater_p3::{TemplateLiteralEnds, text_ends};
 use crate::checker::union_runs::INCLUDES_FRESH_LITERAL;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
@@ -295,11 +295,20 @@ impl Checker {
         );
         t.set_texts(self.list(texts));
         t.set_types(self.list(types));
-        t.set_go_plain(
-            !texts
-                .iter()
-                .any(|text| crate::scanner_util::contains_go_string_marker(text)),
-        );
+        let plain = !texts
+            .iter()
+            .any(|text| crate::scanner_util::contains_go_string_marker(text));
+        t.set_go_plain(plain);
+        if plain {
+            let start = texts[0].as_str().as_bytes();
+            let end = texts[texts.len() - 1].as_str().as_bytes();
+            t.set_text_ends(text_ends(start, end));
+            let ones = [0xff; 4];
+            t.set_text_ends_mask(text_ends(
+                &ones[..start.len().min(4)],
+                &ones[..end.len().min(4)],
+            ));
+        }
         t
     }
 
@@ -1536,7 +1545,9 @@ impl Checker {
                         | TypeFlags::INTERSECTION
                         | TypeFlags::INSTANTIABLE_NON_PRIMITIVE,
                 ) {
-                    for p in self.get_properties_of_type(source) {
+                    let properties = self.lazy_properties_of_type(source);
+                    for (i, declared) in properties.declared().enumerate() {
+                        let p = self.property_at(properties, i, declared);
                         let prop_type = self.get_type_of_symbol(p);
                         if self.is_unit_type(prop_type) {
                             key_property = p;

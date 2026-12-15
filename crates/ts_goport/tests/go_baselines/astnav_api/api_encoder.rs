@@ -54,7 +54,7 @@ fn parse(name: &str, code: &str, kind: ScriptKind) -> Arc<SourceFile> {
     parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: name.to_string(),
-            path: Path(name.to_string()),
+            path: Path::from(name),
             ..Default::default()
         },
         FileText::Shared(code.into()),
@@ -584,7 +584,7 @@ fn test_decode_source_file_rejects_invalid_file_name() {
     let file = parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: "/Test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         "",

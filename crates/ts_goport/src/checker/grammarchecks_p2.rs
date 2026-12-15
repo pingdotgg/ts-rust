@@ -1118,13 +1118,11 @@ impl Checker {
             return self.grammar_error_on_node(exclamation_token, message, args![]);
         }
 
-        if get_emit_module_format_of_file(get_source_file_of_node(node)) < ModuleKind::SYSTEM
-            && !node
-                .parent()
-                .parent()
-                .flags()
-                .intersects(NodeFlags::AMBIENT)
-            && has_syntactic_modifier(node.parent().parent(), ModifierFlags::EXPORT)
+        // PERF: Go reads the module format first. It is a lookup in the program.
+        let statement = node.parent().parent();
+        if !statement.flags().intersects(NodeFlags::AMBIENT)
+            && has_syntactic_modifier(statement, ModifierFlags::EXPORT)
+            && get_emit_module_format_of_file(get_source_file_of_node(node)) < ModuleKind::SYSTEM
         {
             self.check_grammar_for_es_module_marker_in_binding_name(node.name());
         }

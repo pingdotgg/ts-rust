@@ -189,7 +189,7 @@ impl RepopulateDiagnosticKind {
 /// recompute a diagnostic chain entry during incremental builds when the
 /// program state may have changed.
 /// PORT: Go `core.ResolutionMode` is an alias of `core.ModuleKind`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RepopulateDiagnosticInfo {
     pub kind: RepopulateDiagnosticKind,
     pub module_reference: String,
@@ -758,6 +758,11 @@ pub struct DiagnosticsCollection {
 }
 
 impl DiagnosticsCollection {
+    /// The stored diagnostics, in the order of their `add`.
+    pub fn all(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
     // Go: ast/diagnostic.go:269 Add
     // #4825: returns the stored diagnostic: an equal one that is already
     // stored, or `diagnostic`.

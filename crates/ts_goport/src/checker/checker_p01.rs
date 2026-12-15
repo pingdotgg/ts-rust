@@ -876,6 +876,12 @@ pub struct Checker {
     /// type. Only the node builder fills it.
     pub object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
     pub total_instantiation_count: u32,
+    /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
+    /// since the check of the current file started.
+    pub order_signs: crate::program::OrderSigns,
+    /// Fast mode, not in Go: the types whose base constraint depends on a
+    /// cut (`OrderSigns::cut_constraint`).
+    pub cut_constraints: FxHashSet<TypeId>,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
     /// mapped types) that ended with an empty resolved type. Go's
@@ -893,6 +899,8 @@ pub struct Checker {
     pub inline_level: i32,
     pub serialization_level: i32,
     pub current_node: Node,
+    /// The file that `check_source_file` checks now, or nil. Not in Go.
+    pub checking_file: Node,
     pub variance_type_parameter: TypeId,
     pub language_version: ScriptTarget,
     pub module_kind: ModuleKind,
@@ -934,6 +942,18 @@ pub struct Checker {
     pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
     pub assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>,
     pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
+    /// By the specifier node: the last `location` and its module symbol
+    /// (`resolve_external_module_name`).
+    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
+    /// Only in fast mode: the signature of the intrinsic JSX elements with
+    /// this JSX namespace and attributes type.
+    pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
+    /// Not in Go: the results of `find_applicable_index_info` for the long
+    /// lists, by the list and the key type.
+    pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
+    /// Not in Go: the `resolve_structured_type_members_slow` calls that run
+    /// now. Such a type can have an incomplete member table.
+    pub members_in_progress: u32,
     pub instantiation_expression_types: FxHashMap<InstantiationExpressionKey, TypeId>,
     pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
     pub reverse_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
@@ -1215,6 +1235,7 @@ pub struct Checker {
     pub(crate) matching_reference_memo: crate::checker::flow_p2::MatchingReferenceMemo,
     /// flowskip1: the index and state of the flow walk skip (flow_skip.rs).
     pub flow_skip: crate::checker::flow_skip::FlowSkip,
+    pub infer_memo: crate::checker::infer_memo::InferMemo,
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
@@ -1321,6 +1342,8 @@ impl Checker {
             constituent_maps: FxHashMap::default(),
             object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
+            order_signs: Default::default(),
+            cut_constraints: FxHashSet::default(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
@@ -1329,6 +1352,7 @@ impl Checker {
             inline_level: 0,
             serialization_level: 0,
             current_node: Node::NIL,
+            checking_file: Node::NIL,
             variance_type_parameter: TypeId::NIL,
             language_version: compiler_options.get_emit_script_target(),
             module_kind: compiler_options.get_emit_module_kind(),
@@ -1381,6 +1405,10 @@ impl Checker {
             narrowed_types: FxHashMap::default(),
             assignment_reduced_types: FxHashMap::default(),
             discriminated_contextual_types: FxHashMap::default(),
+            resolved_specifiers: FxHashMap::default(),
+            jsx_intrinsic_signatures: FxHashMap::default(),
+            applicable_index_infos: FxHashMap::default(),
+            members_in_progress: 0,
             instantiation_expression_types: FxHashMap::default(),
             substitution_types: FxHashMap::default(),
             reverse_mapped_cache: FxHashMap::default(),
@@ -1625,6 +1653,7 @@ impl Checker {
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),
+            infer_memo: Default::default(),
             merge_version: 0,
             weak_bits_off: false,
             union_subset_answers: FxHashMap::default(),
@@ -1789,8 +1818,7 @@ impl Checker {
             c.get_union_type(&[c.string_type, c.number_type, c.es_symbol_type]);
         c.number_or_big_int_type = c.get_union_type(&[c.number_type, c.bigint_type]);
         // The `${number}` type
-        c.numeric_string_type =
-            c.get_template_literal_type(&[String::new(), String::new()], &[c.number_type]);
+        c.numeric_string_type = c.get_template_literal_type(&["", ""], &[c.number_type]);
         c.template_constraint_type = c.get_union_type(&[
             c.string_type,
             c.number_type,

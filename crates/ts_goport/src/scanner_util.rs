@@ -13,6 +13,7 @@
 //! the surrogate helpers take `u32` code points.
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::sync::LazyLock;
 
 use crate::frontend::scanner::scanner_ls::get_scanner_for_source_file;
@@ -598,61 +599,95 @@ fn get_spelling_suggestion_unexported<T: Clone + Default, S: AsRef<str>>(
     mut compare: impl FnMut(&T, &T) -> i32,
     max_candidates: i32,
 ) -> T {
-    let rune_name: Vec<char> = go_runes(name);
-    let maximum_length_difference = 2i64.max((rune_name.len() as f64 * 0.34) as i64);
-    let mut best_distance = (rune_name.len() as f64 * 0.4).floor() + 0.9; // If the best result is worse than this, don't bother.
-    let mut best_candidate = T::default();
-    let mut has_best = false;
+    let mut search = SpellingSearch::new(name);
+    let mut best_candidate = None;
     let mut checked_candidates = 0;
-    // PERF: one rune buffer and one Levenshtein buffer pair for the whole
-    // call, as Go's `levenshteinBuffersPool`, not 3 `Vec`s per candidate.
-    let mut candidate_runes: Vec<char> = Vec::new();
-    let mut buffers = LevenshteinBuffers::default();
     for candidate in candidates {
         checked_candidates += 1;
         if max_candidates > 0 && checked_candidates > max_candidates {
             return T::default();
         }
-        let candidate_name = get_name(&candidate);
-        let candidate_name: &str = candidate_name.as_ref();
-        // PORT: Go compares the candidate byte length with the name rune count.
-        let candidate_len = go_len(candidate_name);
-        let max_len = candidate_len.max(rune_name.len()) as i64;
-        let min_len = candidate_len.min(rune_name.len()) as i64;
-        if !candidate_name.is_empty() && max_len - min_len <= maximum_length_difference {
-            if candidate_name == name {
-                continue;
-            }
-            candidate_runes.clear();
-            if contains_go_string_marker(candidate_name) {
-                candidate_runes.extend(go_runes(candidate_name));
-            } else {
-                candidate_runes.extend(candidate_name.chars());
-            }
-            // Only consider candidates less than 3 characters long when they differ by case.
-            // Otherwise, don't bother, since a user would usually notice differences of a 2-character name.
-            if candidate_len < 3
-                && !equal_fold_runes(candidate_runes.iter().copied(), rune_name.iter().copied())
-            {
-                continue;
-            }
-            let distance =
-                levenshtein_with_max(&mut buffers, &rune_name, &candidate_runes, best_distance);
-            if distance < 0.0 {
-                continue;
-            }
-            debug_assert!(distance <= best_distance); // Else `levenshteinWithMax` should return undefined
-            if distance < best_distance {
-                best_distance = distance;
-                best_candidate = candidate;
-                has_best = true;
-            } else if !has_best || compare(&candidate, &best_candidate) < 0 {
-                best_candidate = candidate;
-                has_best = true;
-            }
+        let is_best = match search.check(get_name(&candidate).as_ref()) {
+            Some(Ordering::Less) => true,
+            Some(_) => best_candidate
+                .as_ref()
+                .is_none_or(|best| compare(&candidate, best) < 0),
+            None => false,
+        };
+        if is_best {
+            best_candidate = Some(candidate);
         }
     }
-    best_candidate
+    best_candidate.unwrap_or_default()
+}
+
+/// The part of Go `getSpellingSuggestion` that looks only at names, so all
+/// candidate types share it.
+struct SpellingSearch<'a> {
+    name: &'a str,
+    rune_name: Vec<char>,
+    maximum_length_difference: i64,
+    best_distance: f64,
+    // PERF: one rune buffer and one Levenshtein buffer pair for the whole
+    // call, as Go's `levenshteinBuffersPool`, not 3 `Vec`s per candidate.
+    candidate_runes: Vec<char>,
+    buffers: LevenshteinBuffers,
+}
+
+impl<'a> SpellingSearch<'a> {
+    fn new(name: &'a str) -> Self {
+        let rune_name: Vec<char> = go_runes(name);
+        Self {
+            name,
+            maximum_length_difference: 2i64.max((rune_name.len() as f64 * 0.34) as i64),
+            best_distance: (rune_name.len() as f64 * 0.4).floor() + 0.9, // If the best result is worse than this, don't bother.
+            rune_name,
+            candidate_runes: Vec::new(),
+            buffers: LevenshteinBuffers::default(),
+        }
+    }
+
+    /// Compares a candidate with the best distance: `Less` makes it the new
+    /// best one, `Equal` is as good. `None` when it is no suggestion.
+    fn check(&mut self, candidate_name: &str) -> Option<Ordering> {
+        // PORT: Go compares the candidate byte length with the name rune count.
+        let candidate_len = go_len(candidate_name);
+        let max_len = candidate_len.max(self.rune_name.len()) as i64;
+        let min_len = candidate_len.min(self.rune_name.len()) as i64;
+        if candidate_name.is_empty()
+            || max_len - min_len > self.maximum_length_difference
+            || candidate_name == self.name
+        {
+            return None;
+        }
+        self.candidate_runes.clear();
+        if contains_go_string_marker(candidate_name) {
+            self.candidate_runes.extend(go_runes(candidate_name));
+        } else {
+            self.candidate_runes.extend(candidate_name.chars());
+        }
+        // Only consider candidates less than 3 characters long when they differ by case.
+        // Otherwise, don't bother, since a user would usually notice differences of a 2-character name.
+        let (candidate, name) = (self.candidate_runes.iter(), self.rune_name.iter());
+        if candidate_len < 3 && !equal_fold_runes(candidate.copied(), name.copied()) {
+            return None;
+        }
+        let distance = levenshtein_with_max(
+            &mut self.buffers,
+            &self.rune_name,
+            &self.candidate_runes,
+            self.best_distance,
+        );
+        if distance < 0.0 {
+            return None;
+        }
+        debug_assert!(distance <= self.best_distance); // Else `levenshteinWithMax` should return undefined
+        if distance < self.best_distance {
+            self.best_distance = distance;
+            return Some(Ordering::Less);
+        }
+        Some(Ordering::Equal)
+    }
 }
 
 // Go: core/core.go:635 GetSpellingSuggestionForStrings
@@ -2475,7 +2510,7 @@ mod position_panic_tests {
         let file = parse_source_file(
             &SourceFileParseOptions {
                 file_name: "/a.ts".to_string(),
-                path: Path("/a.ts".to_string()),
+                path: Path::from("/a.ts"),
                 ..Default::default()
             },
             text,

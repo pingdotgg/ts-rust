@@ -28,12 +28,12 @@ type Aliases = FxHashMap<Path, Rc<RefCell<RealpathAliasSet>>>;
 type Overlays = IndexMap<Path, Rc<Overlay>>;
 
 fn p(s: &str) -> Path {
-    Path(s.to_string())
+    Path::from(s.to_string())
 }
 
 // Go: snapshotfs_test.go:18 toPath
 fn to_path() -> Rc<dyn Fn(&str) -> Path> {
-    Rc::new(|file_name: &str| Path(file_name.to_string()))
+    Rc::new(|file_name: &str| Path::from(file_name.to_string()))
 }
 
 fn text_fs(entries: &[(&str, &str)], case_sensitive: bool) -> Rc<dyn Fs> {

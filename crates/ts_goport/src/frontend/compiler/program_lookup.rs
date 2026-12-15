@@ -895,9 +895,12 @@ impl NewProgram {
         self.common_source_directory
             .get_or_init(|| {
                 let files = || -> Vec<String> {
+                    // `check` only reads the files outside of the root.
+                    // Without a root, this list has every source file.
                     self.processed_files
-                        .files
+                        .outside_root
                         .iter()
+                        .filter_map(|path| self.processed_files.files_by_path.get(path))
                         .filter(|file| {
                             // #4699: Go `sourceFileMayBeEmitted(file, p, false
                             // /*forceDtsEmit*/, false /*forceJsEmit*/)`.
@@ -1114,7 +1117,7 @@ impl NewProgram {
                 self.include_processor.late_processing_diagnostics.borrow_mut().push(Rc::new(ProcessingDiagnostic {
                     kind: ProcessingDiagnosticKind::EXPLAINING_FILE_INCLUDE,
                     data: ProcessingDiagnosticData::IncludeExplaining(IncludeExplainingDiagnostic {
-                        file: Path(absolute_source_file_path),
+                        file: Path::from(absolute_source_file_path),
                         diagnostic_reason: None,
                         message: diag::File_0_is_not_under_rootDir_1_rootDir_is_expected_to_contain_all_source_files,
                         args: vec![file.clone(), root_directory.to_string()],

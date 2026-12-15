@@ -170,6 +170,7 @@ kind_fields! {
     /// PERF: no Go field. The OR of the flags of all members and of the
     /// members of nested unions and intersections. Set with the types.
     member_mask, set_member_mask: TypeFlags = 60;
+    /// Augmented entries, except complete ones already in the non-augmented cache.
     property_cache, set_property_cache: SymbolTable = 64;
     property_cache_without_function_property_augment,
     set_property_cache_without_function_property_augment: SymbolTable = 68;
@@ -211,6 +212,10 @@ kind_fields! {
     // Go: checker/types.go:1443 TemplateLiteralType
     /// Always one element longer than types.
     texts, set_texts: List<Name> = 32;
+    /// PERF: no Go field. `text_ends` of the first and the last text, and a
+    /// mask of its bytes that are in the texts.
+    text_ends, set_text_ends: u64 = 40;
+    text_ends_mask, set_text_ends_mask: u64 = 48;
 
     // Go: checker/types.go:1459 SubstitutionType
     base_type, set_base_type: TypeId = 24;
@@ -258,6 +263,11 @@ heap_bits! {
     key_property_known, set_key_property_known = 12;
     /// PORT: the type has `LazyMembers` (`member_layout.rs`).
     has_lazy_members, set_has_lazy_members = 13;
+    /// PERF: no Go field. An inference walk to this type was long
+    /// (`infer_memo.rs`).
+    long_inference, set_long_inference = 14;
+    /// Mapped: `is_generic_mapped_type` is known to be false (fast mode).
+    known_not_generic, set_known_not_generic = 15;
 }
 
 /// The Go struct that a type's data is.
@@ -303,7 +313,7 @@ impl TypeKind {
         (Self::TypeParameter, 48, "TypeParameter"),
         (Self::Index, 40, "IndexType"),
         (Self::IndexedAccess, 40, "IndexedAccessType"),
-        (Self::TemplateLiteral, 40, "TemplateLiteralType"),
+        (Self::TemplateLiteral, 56, "TemplateLiteralType"),
         (Self::StringMapping, 32, "StringMappingType"),
         (Self::Substitution, 40, "SubstitutionType"),
         (Self::Conditional, 72, "ConditionalType"),

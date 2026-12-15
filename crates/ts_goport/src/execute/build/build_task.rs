@@ -427,6 +427,11 @@ impl<T: Send + 'static> Drop for DropInBackground<T> {
 /// here when that thread cannot start. A value still queued at exit is not
 /// freed.
 pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
+    drop_box_in_background(Box::new(value));
+}
+
+/// `drop_in_background` with one copy for all types.
+fn drop_box_in_background(value: Box<dyn Send>) {
     // wasm32-wasip1 has no threads, so the thread cannot start. Saying so
     // leaves the thread out of the wasm module.
     if cfg!(target_family = "wasm") {
@@ -448,7 +453,6 @@ pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
             .ok()
             .map(|_| Mutex::new(send))
     });
-    let value: Garbage = Box::new(value);
     let unsent = match queue {
         Some(send) => send
             .lock()
@@ -2551,11 +2555,8 @@ mod tests {
     // Go: build/buildtask_contentmapper_test.go:11 TestIsContentMapperSupplementalBuildInfoPath (tsgo#4712)
     #[test]
     fn test_is_content_mapper_supplemental_build_info_path() {
-        let roots = [
-            Path("/src/app.vue".to_string()),
-            Path("/src/index.ts".to_string()),
-        ];
-        let path = |text: &str| Path(text.to_string());
+        let roots = [Path::from("/src/app.vue"), Path::from("/src/index.ts")];
+        let path = |text: &str| Path::from(text.to_string());
 
         assert!(is_content_mapper_supplemental_build_info_path(
             &path("/src/app.vue.0.ts"),

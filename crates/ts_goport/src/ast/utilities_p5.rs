@@ -202,7 +202,7 @@ pub struct HasFileNameImpl {
 pub fn new_has_file_name(file_name: &str, path: &str) -> HasFileNameImpl {
     HasFileNameImpl {
         file_name: file_name.to_string(),
-        path: crate::frontend::tspath::Path(path.to_string()),
+        path: crate::frontend::tspath::Path::from(path),
     }
 }
 

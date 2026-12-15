@@ -1307,12 +1307,20 @@ pub trait ParseConfigHost {
         options: Option<&CompilerOptions>,
         extra_extensions: &[String],
     ) -> (Vec<String>, i32) {
+        let fs = self.fs();
+        let single_threaded = options.is_some_and(|options| options.single_threaded.is_true());
+        let threads = if single_threaded || !crate::frontend::bundled::is_wrapped_os_fs(&fs) {
+            1
+        } else {
+            crate::program::ThreadBudget::current().threads(false)
+        };
         get_file_names_from_config_specs(
             config_file_specs,
             base_path,
             options,
-            &*self.fs(),
+            &*fs,
             extra_extensions,
+            threads,
         )
     }
 }
@@ -1663,13 +1671,10 @@ pub fn get_default_compiler_options(config_file_name: &str) -> CompilerOptions {
     let mut options = CompilerOptions::default();
     if !config_file_name.is_empty() && get_base_file_name(config_file_name) == "jsconfig.json" {
         let depth = 2;
-        options = CompilerOptions {
-            allow_js: Tristate::True,
-            max_node_module_js_depth: Some(depth),
-            skip_lib_check: Tristate::True,
-            no_emit: Tristate::True,
-            ..Default::default()
-        };
+        options.allow_js = Tristate::True;
+        options.max_node_module_js_depth = Some(depth);
+        options.skip_lib_check = Tristate::True;
+        options.no_emit = Tristate::True;
     }
     options
 }

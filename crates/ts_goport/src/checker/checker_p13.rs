@@ -825,12 +825,13 @@ impl Checker {
         let apparent_type = self.get_apparent_type(containing_type);
         let container = apparent_type.symbol();
         if container.is_some() {
-            let feature_map = get_feature_map();
-            if let Some(type_features) = feature_map.get(container.name().as_str()) {
-                for entry in type_features.iter() {
-                    if entry.props.iter().any(|p| *p == missing_property) {
-                        return entry.lib.to_string();
-                    }
+            for entry in get_feature_map_entries(container.name().as_str()) {
+                if entry
+                    .props
+                    .split_whitespace()
+                    .any(|p| p == missing_property)
+                {
+                    return entry.lib.to_string();
                 }
             }
         }
@@ -1027,17 +1028,21 @@ impl Checker {
         right: Node,
     ) {
         let value_declaration = prop.value_declaration();
-        if value_declaration.is_nil()
-            || with_source_file_info(get_source_file_of_node(node), |info| {
-                info.is_declaration_file
-            })
-        {
+        if value_declaration.is_nil() {
             return;
         }
+        // PERF: Go tests this first. It is a lookup in the program, and most nodes do not pass the
+        // test before it.
+        let in_declaration_file = || {
+            with_source_file_info(get_source_file_of_node(node), |info| {
+                info.is_declaration_file
+            })
+        };
         let mut diagnostic: Option<Diagnostic> = None;
         if self.is_in_property_initializer_or_class_static_block(
             node, false, /*ignoreArrowFunctions*/
-        ) && !self.is_optional_property_declaration(value_declaration)
+        ) && !in_declaration_file()
+            && !self.is_optional_property_declaration(value_declaration)
             && !(is_access_expression(node) && is_access_expression(node.expression()))
             && !self.is_block_scoped_name_declared_before_use(value_declaration, right)
             && !(is_method_declaration(value_declaration)
@@ -1055,6 +1060,7 @@ impl Checker {
         } else if is_class_declaration(value_declaration)
             && !is_type_reference_node(node.parent())
             && !value_declaration.flags().intersects(NodeFlags::AMBIENT)
+            && !in_declaration_file()
             && !self.is_block_scoped_name_declared_before_use(value_declaration, right)
         {
             diagnostic = Some(new_diagnostic_for_node(

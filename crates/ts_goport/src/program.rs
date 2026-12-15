@@ -17,7 +17,7 @@
 
 use crate::execute::tsc::compile::CompileTimes;
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
-use crate::frontend::tspath;
+use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
 use crate::prelude::*;
 use std::borrow::Cow;
@@ -30,6 +30,8 @@ use std::{
     sync::{Condvar, MutexGuard},
 };
 
+mod fast_check;
+pub use fast_check::OrderSigns;
 mod go_frontend;
 pub mod ls_program;
 
@@ -173,6 +175,10 @@ struct CheckerPool {
     /// checkers. wasm has none.
     #[cfg(not(target_family = "wasm"))]
     emit: Option<EmitPool>,
+    /// Fast mode: the split for the first check pass, until it starts.
+    split: Option<fast_check::Split>,
+    /// Fast mode: the first check pass.
+    pass: Option<Arc<fast_check::Pass>>,
 }
 
 impl CheckerPool {
@@ -221,6 +227,7 @@ impl CheckerPool {
             workers,
             mut threads,
             emit,
+            ..
         } = self;
         // A pool that only ends with the process forgets its checkers and
         // synthetic nodes (see `create_checkers`);
@@ -550,14 +557,13 @@ pub(crate) struct VersionTables {
     /// of a frontend program are in `go`.
     _kept_files: Vec<Arc<SourceFile>>,
     /// Checker index for each file index (Go `fileAssociations`). Set when
-    /// the checker pool is made. Only the work-stealing check pass of fast
-    /// mode changes an entry (`StealQueues`); Go never does.
+    /// the checker pool is made. Only the check pass of fast mode
+    /// (`fast_check`) and `restart_checkers` change an entry; Go never does.
     file_associations: OnceLock<Vec<AtomicUsize>>,
-    /// fastmode1: set by the first check pass of the pool, which is the
-    /// only one that steals (`start_stealing_group_do`). Not in Go.
-    steal_pass_done: AtomicBool,
     /// Go `Program.declarationDiagnosticCache`.
     declaration_diagnostic_cache: Mutex<FxHashMap<Node, Vec<Diagnostic>>>,
+    /// Fast mode: see `with_shared_variances`. Not in Go.
+    shared_variances: Mutex<FxHashMap<Node, Vec<crate::flags::VarianceFlags>>>,
     /// The file system answers of Go `p.Host().FS()`, a `cachedvfs.FS`
     /// (compiler/host.go:52), that worker threads read
     /// (`go_frontend::file_exists`). Only its `file_exists` part is used.
@@ -594,8 +600,8 @@ impl VersionTables {
             source_files,
             _kept_files: Vec::new(),
             file_associations: OnceLock::new(),
-            steal_pass_done: AtomicBool::new(false),
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
+            shared_variances: Mutex::default(),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
             go: None,
@@ -659,19 +665,33 @@ fn with_tables<R>(f: impl FnOnce(&VersionTables) -> R) -> R {
         TablesSlot::Leaked(tables) => return f(tables),
         TablesSlot::Version(slot) => slot,
     };
+    let (mut f, mut result) = (Some(f), None);
+    with_version_tables(program.id, slot, &mut |tables| {
+        result = f.take().map(|f| f(tables));
+    });
+    result.expect("the function ran")
+}
+
+/// `with_tables` for a program version, one copy for all functions.
+#[inline(never)]
+fn with_version_tables(
+    id: u32,
+    slot: &Mutex<Option<Arc<VersionTables>>>,
+    f: &mut dyn FnMut(&VersionTables),
+) {
     TABLES.with(|cache| {
         if let Ok(cached) = cache.try_borrow()
-            && let Some((id, tables)) = &*cached
-            && *id == program.id
+            && let Some((cached_id, tables)) = &*cached
+            && *cached_id == id
         {
             return f(tables);
         }
-        let tables = slot_tables(program.id, slot);
+        let tables = slot_tables(id, slot);
         if let Ok(mut cached) = cache.try_borrow_mut() {
-            *cached = Some((program.id, Arc::clone(&tables)));
+            *cached = Some((id, Arc::clone(&tables)));
         }
-        f(&tables)
-    })
+        f(&tables);
+    });
 }
 
 /// The tables in `slot` of program version `id`. Panics when the version
@@ -1130,14 +1150,14 @@ fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
         tr.push(
             crate::tracing::Phase::Bind,
             "bindSourceFile",
-            vec![("path", source_file_info(file).path().to_string().into())],
+            vec![("path", source_file_info(file).path().into())],
             true,
         )
     })
 }
 
 /// Number of bind threads for `files` files to bind:
-/// `ThreadBudget::threads` of the last program load on this thread
+/// `ThreadBudget::bind_threads` of the last program load on this thread
 /// (`note_program_load`). On `WIDE_CORES` physical cores (`wide_cores`), a
 /// load with at least `WIDE_BIND_FILES` files to bind binds as a large load.
 /// `GOPORT_BIND_THREADS` sets it (below 2 binds serially).
@@ -1160,7 +1180,7 @@ fn bind_thread_count(files: usize) -> usize {
         return count;
     }
     let large = LARGE_LOAD.get() || files >= WIDE_BIND_FILES && wide_cores();
-    ThreadBudget::current().threads(large)
+    ThreadBudget::current().bind_threads(large)
 }
 
 #[cfg(test)]
@@ -1183,8 +1203,8 @@ const WIDE_BIND_FILES: usize = 300;
 // PERF (perf9 round 3, effect R3-E1): root tasks are query 27, hono 190,
 // elysia 241, zod 324 and effect 459. At 16 threads, 7 parse workers
 // parsed effect 12 ms and zod 9 ms faster than 4, and hono in the same
-// time. A load that is not large parses on up to 8 threads too
-// (`ThreadBudget::threads`).
+// time. A load that is not large parses on up to 12 threads
+// (`ThreadBudget::ONE_PROGRAM`).
 const LARGE_LOAD_ROOT_TASKS: usize = 128;
 
 thread_local! {
@@ -1195,7 +1215,7 @@ thread_local! {
 
 /// Records whether a program load on this thread with `root_tasks` root
 /// tasks is large, and returns it. A large load can get more parse and bind
-/// threads (`ThreadBudget::threads`). Call it when the load starts.
+/// threads (`ThreadBudget`). Call it when the load starts.
 pub(crate) fn note_program_load(root_tasks: usize) -> bool {
     let large = root_tasks >= LARGE_LOAD_ROOT_TASKS;
     LARGE_LOAD.set(large);
@@ -1230,6 +1250,9 @@ where
     if REFUSE_HELPER_THREADS.get() {
         return None;
     }
+    // SIZE: in a box, so all helpers with one result type share the thread
+    // start of std (about 1 KB).
+    let f: Box<dyn FnOnce() -> T + Send + 'scope> = Box::new(f);
     std::thread::Builder::new()
         .name(name.to_string())
         .spawn_scoped(scope, f)
@@ -1329,21 +1352,26 @@ fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
 /// a program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThreadBudget {
+    /// The parse threads of a load on enough cores.
+    parse: usize,
     /// When the process may run on `WIDE_CORES` physical cores
     /// (`wide_cores`), a large load (`note_program_load`) parses and binds
-    /// on `WIDE_CORES` threads instead of `LOAD_THREADS`.
+    /// on `WIDE_CORES` threads instead of `parse` and `BIND_THREADS`.
     widen: bool,
 }
 
 static THREAD_BUDGET: OnceLock<ThreadBudget> = OnceLock::new();
 
-/// The parse and bind threads of a load on enough cores.
-const LOAD_THREADS: usize = 8;
+/// The bind threads of a program on enough cores.
+const BIND_THREADS: usize = 8;
 
 impl ThreadBudget {
     /// A process that loads several programs at once (`goport_build`: about
     /// 20 threads per program), and a process that installs no budget.
-    pub const WIDE: ThreadBudget = ThreadBudget { widen: false };
+    pub const WIDE: ThreadBudget = ThreadBudget {
+        parse: 8,
+        widen: false,
+    };
 
     /// A process that loads one program (`tsgo`, `goport`).
     // PERF (perf10 fix #4, effect-highcore.md section 8, env runs on dbook,
@@ -1358,19 +1386,35 @@ impl ThreadBudget {
     // [-3.21, -2.07] and emit -2.47 [-2.94, -2.08], at 16 and 32 threads
     // -2.4 to -2.7 ms, peak RSS -1.5 MiB. 15 workers and 16 bind threads
     // were slower there than 7 and 8 (-1.6 against -2.6 ms).
+    // PERF (load): since then the loading thread only joins the files that
+    // the workers loaded (`FilesParser`), so 11 workers parse. On 16 cores
+    // this is 3 ms faster than 7 for packages/server of tRPC, and as fast
+    // for its smaller packages.
     // PERF (progstart1): the physical cores are read at the first large
-    // load (`threads`), not here at process start: on 16 CPUs or more that
+    // load (`limit`), not here at process start: on 16 CPUs or more that
     // is one sysfs file per core, which `tsgo --version` and small projects
     // do not need.
-    pub const ONE_PROGRAM: ThreadBudget = ThreadBudget { widen: true };
+    pub const ONE_PROGRAM: ThreadBudget = ThreadBudget {
+        parse: 12,
+        widen: true,
+    };
 
-    /// The threads that parse a program (the loading thread included), or
-    /// bind it: one per core, up to the limit.
+    /// The threads that load a program, the loading thread included: one
+    /// per core, up to the limit.
     pub fn threads(self, large: bool) -> usize {
+        self.limit(large, self.parse)
+    }
+
+    /// The threads that bind a program: one per core, up to the limit.
+    fn bind_threads(self, large: bool) -> usize {
+        self.limit(large, BIND_THREADS)
+    }
+
+    fn limit(self, large: bool, count: usize) -> usize {
         available_cores().min(if large && self.widen && wide_cores() {
             WIDE_CORES
         } else {
-            LOAD_THREADS
+            count
         })
     }
 
@@ -1391,6 +1435,12 @@ struct BindQueue {
     /// The files, largest first, so a large file does not end the bind late.
     files: Vec<Node>,
     next: AtomicUsize,
+    /// True when `bind_all` waits: from then on each thread installs the
+    /// files that it bound.
+    // PERF: the install touches several cache lines of each file. With the
+    // old AST, one thread needed 7 ms for the 11,000 files of VS Code, after
+    // the bind.
+    install: AtomicBool,
 }
 
 impl BindQueue {
@@ -1400,15 +1450,20 @@ impl BindQueue {
         BindQueue {
             files,
             next: AtomicUsize::new(0),
+            install: AtomicBool::new(false),
         }
     }
 
-    /// Binds files until none is left. The caller installs them.
+    /// Binds files until none is left. The caller installs those that it
+    /// gets.
     fn run(&self) -> Vec<BoundFile> {
         let mut bound = Vec::new();
         while let Some(&file) = self.files.get(self.next.fetch_add(1, Ordering::Relaxed)) {
             let _trace = trace_bind_source_file(file);
             bound.push(bind_source_file_detached(file));
+        }
+        if self.install.load(Ordering::Acquire) {
+            bound.drain(..).for_each(BoundFile::install);
         }
         bound
     }
@@ -1445,10 +1500,11 @@ impl BindThreads {
         BindThreads { queue, threads }
     }
 
-    /// Binds the files that are left on this thread too, waits for the
-    /// threads and installs every file. Raises a panic of a bind thread on
-    /// this thread.
+    /// Binds the files that are left on this thread too, and waits until every
+    /// file is bound and installed. Raises a panic of a bind thread on this
+    /// thread.
     fn finish(&mut self) {
+        self.queue.install.store(true, Ordering::Release);
         // The bind threads do not read the shared state that the program
         // makes on first use (the symlink cache), so this thread builds it
         // while they bind. A later seed (the checker pool) finds it built.
@@ -1480,9 +1536,10 @@ impl BindThreads {
 
 /// Starts the parallel bind of `program_files`, the files of a one-program
 /// `tsc` process, when they are loaded (`go_frontend::build_program`, after
-/// `set_prog`). `bind_all` waits for it and installs the files. Off with
-/// `--singleThreaded`, with tracing, with fewer than 2 bind threads, with
-/// `GOPORT_EARLY_BIND=0` and when a file has a syntactic diagnostic.
+/// `set_prog`). `bind_all` waits for it, and only then the files get their
+/// output. Off with `--singleThreaded`, with tracing, with fewer than 2 bind
+/// threads, with `GOPORT_EARLY_BIND=0` and when a file has a syntactic
+/// diagnostic.
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
 // made (program.go:600 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
@@ -1674,7 +1731,7 @@ pub fn uses_uri_style_node_core_modules() -> Tristate {
 // Go: compiler/program.go:215 GetProjectReferenceFromSource
 // PORT: the Go frontend program has the port.
 pub fn get_project_reference_from_source(
-    path: &str,
+    path: &Path,
 ) -> Option<Arc<SourceOutputAndProjectReference>> {
     // Go: ls/autoimport/aliasresolver.go:209 GetProjectReferenceFromSource (unimplemented)
     alias_resolver_unimplemented();
@@ -1682,7 +1739,7 @@ pub fn get_project_reference_from_source(
 }
 
 // Go: compiler/program.go:220 IsSourceFromProjectReference
-pub fn is_source_from_project_reference(path: &str) -> bool {
+pub fn is_source_from_project_reference(path: &Path) -> bool {
     // Go: ls/autoimport/aliasresolver.go:239 IsSourceFromProjectReference (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.is_source_from_project_reference(path))
@@ -1691,7 +1748,7 @@ pub fn is_source_from_project_reference(path: &str) -> bool {
 // Go: compiler/program.go:224 GetProjectReferenceFromOutputDts
 // PORT: see `get_project_reference_from_source`.
 pub fn get_project_reference_from_output_dts(
-    path: &str,
+    path: &Path,
 ) -> Option<Arc<SourceOutputAndProjectReference>> {
     // Go: ls/autoimport/aliasresolver.go:204 GetProjectReferenceFromOutputDts (unimplemented)
     alias_resolver_unimplemented();
@@ -2091,7 +2148,7 @@ pub fn get_resolved_module_from_module_specifier(
 }
 
 // Go: compiler/program.go:1776 GetSourceFileMetaData
-pub fn get_source_file_meta_data(path: &str) -> SourceFileMetaData {
+pub fn get_source_file_meta_data(path: &Path) -> SourceFileMetaData {
     // Go: ls/autoimport/aliasresolver.go:155 GetSourceFileMetaData (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_source_file_meta_data(path).clone())
@@ -2162,7 +2219,7 @@ pub fn get_default_resolution_mode_for_file(source_file: Node) -> ResolutionMode
 
 // Go: compiler/program.go:1817 IsSourceFileDefaultLibrary
 // Go: ls/autoimport/aliasresolver.go:234 IsSourceFileDefaultLibrary (false)
-pub fn is_source_file_default_library(path: &str) -> bool {
+pub fn is_source_file_default_library(path: &Path) -> bool {
     with_tables(|tables| {
         let go = tables.go.as_ref();
         go.is_some_and(|go| go.is_source_file_default_library(path))
@@ -2317,11 +2374,11 @@ pub fn get_source_file(file_name: &str) -> Node {
         get_current_directory(),
         use_case_sensitive_file_names(),
     );
-    get_source_file_by_path(path.as_str())
+    get_source_file_by_path(&path)
 }
 
 // Go: compiler/program.go:2130 GetSourceFileByPath
-pub fn get_source_file_by_path(path: &str) -> Node {
+pub fn get_source_file_by_path(path: &Path) -> Node {
     with_go(|go| go.get_source_file_by_path(path))
 }
 
@@ -2338,10 +2395,10 @@ pub fn get_source_file_for_resolved_module(resolved: &ResolvedModule) -> Node {
 }
 
 // Go: compiler/program.go:199 GetRedirectTargets
-pub fn get_redirect_targets(path: &crate::frontend::tspath::Path) -> Vec<String> {
+pub fn get_redirect_targets(path: &Path) -> Vec<String> {
     // Go: ls/autoimport/aliasresolver.go:219 GetRedirectTargets (unimplemented)
     alias_resolver_unimplemented();
-    with_go(|go| go.get_redirect_targets(&path.0))
+    with_go(|go| go.get_redirect_targets(path))
 }
 
 // Go: compiler/program.go:276 GetSourceFileFromReference
@@ -2377,7 +2434,7 @@ pub fn get_output_paths_for_source_file(
 // Go: compiler/fileloader.go:853 jsxRuntimeImportSpecifier (the value the loader records)
 // PORT: the Go frontend loader records the value and its synthetic import
 // (Go `createSyntheticImport`).
-pub fn get_jsx_runtime_import_specifier(path: &str) -> (String, Node) {
+pub fn get_jsx_runtime_import_specifier(path: &Path) -> (String, Node) {
     // Go: ls/autoimport/aliasresolver.go:189 GetJSXRuntimeImportSpecifier
     // (no specifier, ts#64417)
     if state().alias_resolver {
@@ -2388,7 +2445,7 @@ pub fn get_jsx_runtime_import_specifier(path: &str) -> (String, Node) {
 
 // Go: compiler/program.go:2248 GetImportHelpersImportSpecifier
 // PORT: the Go frontend loader records the synthetic imports.
-pub fn get_import_helpers_import_specifier(path: &str) -> Node {
+pub fn get_import_helpers_import_specifier(path: &Path) -> Node {
     // Go: ls/autoimport/aliasresolver.go:184 GetImportHelpersImportSpecifier (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_import_helpers_import_specifier(path))
@@ -2500,25 +2557,50 @@ pub fn spawn_seeded_thread<R: Send + 'static>(
         })
 }
 
-// Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
 fn checker_count() -> usize {
     let program = prog();
     let files = held_tables(program).source_files.len();
+    let np = go_frontend_program();
+    checker_count_of(
+        program.single_threaded(),
+        program.options.checkers,
+        files,
+        || {
+            np.as_deref()
+                .map_or_else(crate::fast_mode::Size::default, program_size)
+        },
+    )
+}
+
+/// What the checker count of fast mode depends on.
+fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode::Size {
+    let mut size = crate::fast_mode::Size::default();
+    for file in np.files.iter() {
+        if file.is_declaration_file {
+            size.declaration_nodes += file.node_count;
+        } else {
+            size.source_files += 1;
+            size.source_nodes += file.node_count;
+        }
+    }
+    size
+}
+
+// Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
+fn checker_count_of(
+    single_threaded: bool,
+    checkers: Option<i64>,
+    files: usize,
+    size: impl FnOnce() -> crate::fast_mode::Size,
+) -> usize {
     let mut checker_count: i64 = 4;
-    if program.single_threaded() {
+    if single_threaded {
         checker_count = 1;
-    } else if let Some(count) = program.options.checkers {
-        checker_count = i64::from(count);
+    } else if let Some(count) = checkers {
+        checker_count = count;
     } else if crate::fast_mode::enabled() {
-        // PORT: not in Go (fastmode1): fast mode's count, from the files
-        // that are not declaration files.
-        let source_files = go_frontend_program().map_or(files, |np| {
-            np.files
-                .iter()
-                .filter(|file| !file.is_declaration_file)
-                .count()
-        });
-        checker_count = crate::fast_mode::checker_count(source_files) as i64;
+        // PORT: not in Go (fastmode1): fast mode's count.
+        checker_count = crate::fast_mode::checker_count(size()) as i64;
     }
     checker_count.min(files as i64).min(256).max(1) as usize
 }
@@ -2527,14 +2609,15 @@ fn checker_count() -> usize {
 // PORT: binding runs first on this thread, so no worker binds and every
 // worker starts from the same bound program and thread-local state.
 // The file associations (#4313) come from the Go frontend program
-// (`ls_program::take_checker_associations`, which a thread may have made
-// ahead). An alias resolver program has no frontend, so it keeps the
-// round-robin order; Go gives it no checker pool.
+// (`ls_program::take_checker_split`, which a thread may have made ahead).
+// An alias resolver program has no frontend, so it keeps the round-robin
+// order; Go gives it no checker pool.
 // Go makes the checkers (checkerpool.go:370), then the associations
 // (:383). PERF: the checker threads make their checkers while this thread
 // makes the associations. A checker reads them only in a job, and the jobs
 // come after this returns. Making the associations reads the program and
 // changes no state that the threads copied (`WorkerSeed`).
+// PORT: `restart_checkers` (not in Go) makes a second pool of the program.
 fn create_checkers() -> CheckerPool {
     bind_all();
     // Go builds the include processor diagnostics at their first read, and
@@ -2545,70 +2628,36 @@ fn create_checkers() -> CheckerPool {
         go_frontend::fill_include_diagnostics(&np);
     }
     let count = checker_count();
-    let pool = start_checkers(count);
+    let mut pool = start_checkers(count);
     let tables = held_tables(prog());
     let associations = match go_frontend_program() {
-        // PORT: not in Go (fastmode2 experiment, `GOPORT_FAST_SPLIT=cost`).
-        Some(np) if count > 1 && crate::fast_mode::cost_split_enabled() => {
-            fast_cost_split(&np, count)
+        Some(np) => {
+            let (associations, split) = ls_program::take_checker_split(&np, count);
+            pool.split = split;
+            associations
         }
-        Some(np) => ls_program::take_checker_associations(&np, count),
         None => (0..tables.source_files.len()).map(|i| i % count).collect(),
     };
-    let mut file_associations: Vec<AtomicUsize> = Vec::new();
-    file_associations.resize_with(tables.file_id_limit(), AtomicUsize::default);
+    let file_associations = tables.file_associations.get_or_init(|| {
+        let mut checkers = Vec::new();
+        checkers.resize_with(tables.file_id_limit(), AtomicUsize::default);
+        checkers
+    });
     for (file, checker) in tables.source_files.iter().zip(associations) {
-        file_associations[file.file_index()] = AtomicUsize::new(checker);
+        file_associations[file.file_index()].store(checker, Ordering::Relaxed);
     }
-    assert!(
-        tables.file_associations.set(file_associations).is_ok(),
-        "checker pool made twice"
-    );
     pool
 }
 
-/// fastmode2: `crate::fast_mode::cost_split` for the files of `np`, in file
-/// order. A file's cost is Go's base weight of the split, 0 when the check
-/// skips it; its imports are its resolved imports that are program files. Not
-/// in Go.
-fn fast_cost_split(np: &crate::frontend::compiler::NewProgram, count: usize) -> Vec<usize> {
-    let positions: FxHashMap<usize, usize> = np
-        .files
-        .iter()
-        .enumerate()
-        .map(|(i, file)| (file.id(), i))
-        .collect();
-    let mut weights = Vec::with_capacity(np.files.len());
-    let mut costs = Vec::with_capacity(np.files.len());
-    let mut imports = Vec::with_capacity(np.files.len());
-    for (position, file) in np.files.iter().enumerate() {
-        let weight = steal_file_weight(file.root);
-        weights.push(weight);
-        costs.push(if skip_type_checking(file.root, false) {
-            0
-        } else {
-            weight
-        });
-        let mut targets: Vec<usize> = np
-            .processed_files
-            .resolved_modules
-            .get(file.path())
-            .into_iter()
-            .flat_map(|resolved_modules| resolved_modules.values())
-            .filter(|resolved| resolved.is_resolved())
-            .filter_map(|resolved| {
-                let target = np.get_source_file_for_resolved_module(resolved)?;
-                positions
-                    .get(&target.id())
-                    .copied()
-                    .filter(|&target| target != position)
-            })
-            .collect();
-        crate::gostd::slices::stable_sort_by(&mut targets, Ord::cmp);
-        targets.dedup();
-        imports.push(targets);
-    }
-    crate::fast_mode::cost_split(&costs, &weights, &imports, count)
+/// PORT: not in Go. Ends the checkers of the current program and makes new
+/// ones, which check with Go's default split (`fast_mode::check_as_go`).
+fn restart_checkers() {
+    crate::fast_mode::check_as_go();
+    let id = prog().id;
+    let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));
+    // This waits, so the old checkers do not see the new state.
+    pool.expect("checker pool").shut_down();
+    with_declaration_diagnostic_cache(FxHashMap::clear);
 }
 
 /// Starts `count` checker workers, each on its own thread with its own
@@ -2650,6 +2699,8 @@ fn start_checkers(count: usize) -> CheckerPool {
         workers,
         threads,
         emit: None,
+        split: None,
+        pass: None,
     }
 }
 
@@ -2659,6 +2710,8 @@ fn start_checkers(count: usize) -> CheckerPool {
 fn start_checkers(count: usize) -> CheckerPool {
     CheckerPool {
         checkers: (0..count).map(|_| InlineChecker::Unmade).collect(),
+        split: None,
+        pass: None,
     }
 }
 
@@ -2766,11 +2819,17 @@ pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize 
 /// it has none (`create_checkers`).
 fn with_pool<R>(f: impl FnOnce(&mut CheckerPool) -> R) -> R {
     let id = prog().id;
+    make_pool(id);
+    POOLS.with(|pools| f(pools.borrow_mut().get_mut(&id).expect("checker pool")))
+}
+
+/// Makes the checker pool of program `id`, the current one, when it has none.
+#[inline(never)]
+fn make_pool(id: u32) {
     if !POOLS.with(|pools| pools.borrow().contains_key(&id)) {
         let pool = create_checkers();
         POOLS.with(|pools| pools.borrow_mut().insert(id, pool));
     }
-    POOLS.with(|pools| f(pools.borrow_mut().get_mut(&id).expect("checker pool")))
 }
 
 /// Starts `f` with checker `index` on its thread and returns where the
@@ -2960,7 +3019,13 @@ pub fn for_each_checker_parallel<R: Send + 'static>(cb: fn(usize, &mut Checker) 
 
 // Go: compiler/checkerpool.go:464 GetGlobalDiagnostics
 fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
-    let receivers = (0..checker_count())
+    // PORT: fast mode. The checkers of a new pool are all equal, so one
+    // answers for all, and the check starts before the others are ready.
+    let (is_new, pass) = with_pool(|pool| (pool.split.is_some(), pool.pass.clone()));
+    if let Some(pass) = pass {
+        return sort_and_deduplicate_diagnostics(pass.globals());
+    }
+    let receivers = (0..if is_new { 1 } else { checker_count() })
         .map(|index| send_job(index, |checker| checker.get_global_diagnostics()))
         .collect();
     sort_and_deduplicate_diagnostics(wait_jobs(receivers).into_iter().flatten().collect())
@@ -2982,6 +3047,8 @@ fn for_each_checker_group_do(
 // results later. Jobs for one checker run in the order they are sent, so
 // the results are the same as with an immediate wait.
 struct PendingCheckerGroup {
+    /// Fast mode: the pass that checks the files, and its check of a file.
+    pass: Option<(Arc<fast_check::Pass>, fast_check::Check)>,
     files: Arc<Vec<Node>>,
     receivers: Vec<JobReceiver<Vec<(usize, Vec<Diagnostic>)>>>,
 }
@@ -2990,6 +3057,12 @@ impl PendingCheckerGroup {
     /// Waits for every checker and returns the results of `cb` by file
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
+        if let Some((pass, cb)) = self.pass {
+            return pass.wait().unwrap_or_else(|| {
+                restart_checkers();
+                for_each_checker_group_do(&self.files, cb)
+            });
+        }
         let mut diagnostics = vec![Vec::new(); self.files.len()];
         for (i, result) in wait_jobs(self.receivers).into_iter().flatten() {
             diagnostics[i] = result;
@@ -3006,10 +3079,21 @@ fn start_checker_group_do(
 ) -> PendingCheckerGroup {
     let count = checker_count();
     let files: Arc<Vec<Node>> = Arc::new(files.to_vec());
-    if stealing_check()
-        && let Some(queues) = StealQueues::first_pass(&files, count)
+    if !cfg!(target_family = "wasm")
+        && let Some(split) = with_pool(|pool| pool.split.take())
     {
-        return start_stealing_group_do(files, cb, queues);
+        let pass = Arc::new(fast_check::Pass::new(Arc::clone(&files), &split));
+        with_pool(|pool| pool.pass = Some(Arc::clone(&pass)));
+        for index in 0..count {
+            let pass = Arc::clone(&pass);
+            // The result comes from `Pass::wait`.
+            drop(send_thread_job(index, move || pass.run(index, cb)));
+        }
+        return PendingCheckerGroup {
+            pass: Some((pass, cb)),
+            files,
+            receivers: Vec::new(),
+        };
     }
     let receivers = (0..count)
         .map(|checker_index| {
@@ -3035,133 +3119,19 @@ fn start_checker_group_do(
             })
         })
         .collect();
-    PendingCheckerGroup { files, receivers }
+    PendingCheckerGroup {
+        pass: None,
+        files,
+        receivers,
+    }
 }
 
-/// True when the first check pass of the current program steals
-/// (`StealQueues`): fast mode with `GOPORT_FAST_STEAL=1`
-/// (`crate::fast_mode::steal`), more than one checker, and not `--noCheck`
-/// (that pass checks nothing). The early emit waits for the check then
+/// True when the check moves files between the checkers of the current
+/// program (`fast_check`). The early emit waits for the check then
 /// (`emitter::program_emit::early_emit_options_allow`): an emit job goes to
-/// the checker of its file when it is sent, and a stolen file moves to
-/// another checker. Loading thread only.
-pub(crate) fn stealing_check() -> bool {
-    crate::fast_mode::steal()
-        && !cfg!(target_family = "wasm")
-        && !options().no_check.is_true()
-        && checker_count() > 1
-}
-
-/// fastmode1: the queues of the work-stealing check pass of fast mode
-/// (`crate::fast_mode::steal`). Not in Go: Go checks each file on the
-/// checker of its static split, so a checker that ends early waits.
-// PERF (fastmode1, tsrs model): each checker starts with the files that
-// Go's split gives it, in the given order, and then takes the last file of
-// the queue with the most weight left. The stolen file moves to the taker
-// (`file_associations`), so its later work (emit, declaration diagnostics)
-// runs on the checker that has its types. Which checker checks a file then
-// depends on thread timing, and so can the output where Go's output depends
-// on the split. At 16 checkers on a 16 vCPU testbox, stealing took VS Code
-// from 2.61 to 2.20 s and Sentry from 2.68 to 2.28 s. The tsrs order (heavy
-// files first in each queue) gave the same times (fastmode1 ab2).
-struct StealQueues(Mutex<StealState>);
-
-struct StealState {
-    /// Positions in the pass's `files`, by checker, in the given order.
-    queues: Vec<std::collections::VecDeque<usize>>,
-    /// The weight of each queue.
-    left: Vec<u64>,
-    /// The weight of each file, by position.
-    weights: Vec<u64>,
-}
-
-impl StealQueues {
-    /// The queues of the first check pass of the current program's pool, or
-    /// None for any later pass: those keep the files where the first pass
-    /// put them.
-    fn first_pass(files: &[Node], count: usize) -> Option<Arc<Self>> {
-        // Makes the pool (and its split) when there is none yet.
-        let _ = checker_index_for_file(*files.first()?);
-        if with_tables(|tables| tables.steal_pass_done.swap(true, Ordering::Relaxed)) {
-            return None;
-        }
-        let mut queues = vec![std::collections::VecDeque::new(); count];
-        let mut left = vec![0; count];
-        let mut weights = Vec::with_capacity(files.len());
-        for (i, &file) in files.iter().enumerate() {
-            let checker = checker_index_for_file(file);
-            let weight = if skip_type_checking(file, false) {
-                0
-            } else {
-                steal_file_weight(file)
-            };
-            queues[checker].push_back(i);
-            left[checker] += weight;
-            weights.push(weight);
-        }
-        Some(Arc::new(StealQueues(Mutex::new(StealState {
-            queues,
-            left,
-            weights,
-        }))))
-    }
-
-    /// The position of the next file for checker `me`: the first of its own
-    /// queue, else the last of the queue with the most weight left, which
-    /// then moves to `me`. None when every queue is empty.
-    fn next(&self, me: usize, files: &[Node]) -> Option<usize> {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let state = &mut *state;
-        if let Some(i) = state.queues[me].pop_front() {
-            state.left[me] -= state.weights[i];
-            return Some(i);
-        }
-        let from = (0..state.queues.len())
-            .filter(|&q| !state.queues[q].is_empty())
-            .max_by_key(|&q| (state.left[q], std::cmp::Reverse(q)))?;
-        let i = state.queues[from].pop_back()?;
-        state.left[from] -= state.weights[i];
-        with_tables(|tables| {
-            tables
-                .file_associations
-                .get()
-                .expect("checker pool not made")[files[i].file_index()]
-            .store(me, Ordering::Relaxed);
-        });
-        Some(i)
-    }
-}
-
-/// The weight of `file` in fast mode (`StealQueues`, `fast_cost_split`): Go's
-/// base weight of the split, its node count plus a part of its text length.
-fn steal_file_weight(file: Node) -> u64 {
-    let file = source_file(file);
-    ls_program::get_checker_association_base_weight(file.node_count as i64, file.text.len() as i64)
-        as u64
-}
-
-/// `start_checker_group_do` with `StealQueues`: each checker takes files
-/// from the queues until all are empty.
-fn start_stealing_group_do(
-    files: Arc<Vec<Node>>,
-    cb: fn(&mut Checker, Node) -> Vec<Diagnostic>,
-    queues: Arc<StealQueues>,
-) -> PendingCheckerGroup {
-    let count = checker_count();
-    let receivers = (0..count)
-        .map(|me| {
-            let files = Arc::clone(&files);
-            let queues = Arc::clone(&queues);
-            send_job(me, move |checker| {
-                let mut results = Vec::new();
-                while let Some(i) = queues.next(me, &files) {
-                    results.push((i, cb(checker, files[i])));
-                }
-                results
-            })
-        })
-        .collect();
-    PendingCheckerGroup { files, receivers }
+/// the checker of its file when it is sent. Loading thread only.
+pub(crate) fn checkers_share_files() -> bool {
+    crate::fast_mode::shares_files() && !options().no_check.is_true() && checker_count() > 1
 }
 
 // ---------------------------------------------------------------------------
@@ -3544,6 +3514,20 @@ fn get_declaration_diagnostics_for_file(source_file: Node) -> Vec<Diagnostic> {
     // Go `LoadOrStore`: keep the first stored value.
     with_declaration_diagnostic_cache(|cache| {
         cache.entry(source_file).or_insert(diagnostics).clone()
+    })
+}
+
+/// Fast mode: the variances of the generic types of the current program that
+/// a checker computed (`get_variances_worker`), by the first declaration of
+/// the type. Not in Go.
+pub(crate) fn with_shared_variances<R>(
+    f: impl FnOnce(&mut FxHashMap<Node, Vec<crate::flags::VarianceFlags>>) -> R,
+) -> R {
+    with_tables(|tables| {
+        f(&mut tables
+            .shared_variances
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner))
     })
 }
 
@@ -4019,6 +4003,8 @@ fn get_suggestion_diagnostics_with_checker(
     file_checker: &mut Checker,
     source_file: Node,
 ) -> Vec<Diagnostic> {
+    // `Checker::check_unmatched_js_doc_parameters` makes no suggestions there.
+    assert!(is_multi_program(), "suggestions in a one-program process");
     if skip_type_checking(source_file, false) {
         return Vec::new();
     }
@@ -4908,12 +4894,14 @@ mod tests {
     }
 
     // followups61 round 2 (R211 reviewer item b, skeptic): more failed binds
-    // of one program, one after the other. Each `bind_all` keeps what the
-    // threads bound before, and the last one binds the rest.
+    // of one program, one after the other, and a last one that binds the rest.
+    // With two threads, a failed `bind_all` can keep the files that the other
+    // thread bound, so the same file fails each time.
     #[test]
     fn a_bind_chain_link_whose_bind_failed_leaves_the_binders_once() {
         let _guard = crate::binder::TEST_PANIC_BINDS.lock().unwrap();
-        assert_eq!(failed_binds("goport-bind-chain-failed", 2, &[3, 2, 1]), 3);
+        assert_eq!(failed_binds("goport-bind-chain-failed", 1, &[3, 2, 1]), 3);
+        assert_eq!(failed_binds("goport-bind-chain-failed", 2, &[3, 3, 3]), 3);
     }
 
     // bindgap1: the threads of an early bind (`start_early_bind`) bind every
