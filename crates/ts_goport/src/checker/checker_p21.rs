@@ -110,15 +110,13 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19139 getEffectivePropertyNameForPropertyNameNode
-    // PERF: a name read from the tree is borrowed (`property_name_text`), so
-    // most calls make no String.
     pub fn get_effective_property_name_for_property_name_node(
         &mut self,
         node: Node,
     ) -> (Cow<'static, str>, bool) {
-        let name = property_name_text(node);
+        let name = get_property_name_for_property_name_node(node);
         if name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
-            return (name, true);
+            return (Cow::Borrowed(name), true);
         } else if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
             let links = self.computed_name_links.get(node);
@@ -435,7 +433,7 @@ impl Checker {
     /// name: a name of property to look up in a given type
     // PORT: `name` is a `&str` or a `Name` (`TableKey`). With a `Name`, the
     // members lookup compares ids instead of hashing and comparing text.
-    // PERF (sentdisc1): the key goes to the body by its variant, as a
+    // PERF: the key goes to the body by its variant, as a
     // `Name` or a `&str` in registers. Rust passes a `TableKey` (16 bytes)
     // by pointer: the caller wrote it with two 8-byte stores just before
     // the call, and the body read it back at once with one 16-byte load,
@@ -483,12 +481,7 @@ impl Checker {
             // ready lazy member table takes that path out of line
             // (lazy_members.rs); any other type is resolved here, as before.
             let Some(resolved) = self.resolve_structured_type_members_unless_lazy(t) else {
-                let lazy = crate::checker::lazy_members::opaque(
-                    Self::get_property_of_unresolved_object_type_lazy
-                        as fn(&mut Self, TypeId, TableKey<'a>, bool, bool) -> SymbolId,
-                );
-                return lazy(
-                    self,
+                return self.get_property_of_unresolved_object_type_lazy(
                     t,
                     name,
                     skip_object_function_property_augment,
@@ -520,7 +513,7 @@ impl Checker {
             if skip_object_function_property_augment {
                 return SymbolId::NIL;
             }
-            // PERF (propfilt1): Go next reads the signatures of `t` and
+            // PERF: Go next reads the signatures of `t` and
             // looks the name up in the function type and in Object
             // (checker.go:19326-19341, getPropertyOfObjectType at :21807).
             // When those types are resolved, each lookup is one map read,
@@ -772,14 +765,10 @@ impl Checker {
         t: TypeId,
         kind: SignatureKind,
     ) -> Span<SignatureId> {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::lazy_signatures_of_structured_type
-                    as fn(&mut Self, TypeId, SignatureKind) -> Option<Span<SignatureId>>,
-            );
-            if let Some(signatures) = lazy(self, t, kind) {
-                return signatures;
-            }
+        if self.lazy_members
+            && let Some(signatures) = self.lazy_signatures_of_structured_type(t, kind)
+        {
+            return signatures;
         }
         let resolved = self.resolve_structured_type_members(t);
         Self::signatures_of_resolved(resolved, kind)
@@ -816,14 +805,10 @@ impl Checker {
     /// resolved: its lazy member table, else its resolved members.
     #[inline(never)]
     fn get_index_infos_of_unresolved_structured_type(&mut self, t: TypeId) -> List<IndexInfoId> {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::lazy_index_infos_of_structured_type
-                    as fn(&mut Self, TypeId) -> Option<List<IndexInfoId>>,
-            );
-            if let Some(index_infos) = lazy(self, t) {
-                return index_infos;
-            }
+        if self.lazy_members
+            && let Some(index_infos) = self.lazy_index_infos_of_structured_type(t)
+        {
+            return index_infos;
         }
         self.resolve_structured_type_members(t).index_infos()
     }
@@ -973,11 +958,7 @@ impl Checker {
 
     #[inline(never)]
     fn resolve_structured_type_members_unless_lazy_slow(&mut self, t: TypeId) -> Option<TypeId> {
-        if self.lazy_members
-            && crate::checker::lazy_members::opaque(
-                Self::has_ready_lazy_member_table as fn(&mut Self, TypeId) -> bool,
-            )(self, t)
-        {
+        if self.lazy_members && self.has_ready_lazy_member_table(t) {
             return None;
         }
         // The first read can prepare the table, and the prepare step can
@@ -1033,11 +1014,7 @@ impl Checker {
     // Go: checker/checker.go:19534 resolveTypeReferenceMembers
     pub fn resolve_type_reference_members(&mut self, t: TypeId) {
         // Go (#64475): a ready lazy member table gives the full table.
-        if self.lazy_members
-            && crate::checker::lazy_members::opaque(
-                Self::resolve_type_reference_members_lazy as fn(&mut Self, TypeId) -> bool,
-            )(self, t)
-        {
+        if self.lazy_members && self.resolve_type_reference_members_lazy(t) {
             return;
         }
         let source = t.target();
@@ -1550,11 +1527,7 @@ impl Checker {
         allow_members: bool,
     ) -> SignatureId {
         if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::get_single_signature_lazy
-                    as fn(&mut Self, TypeId, SignatureKind, bool) -> SignatureId,
-            );
-            return lazy(self, t, kind, allow_members);
+            return self.get_single_signature_lazy(t, kind, allow_members);
         }
         let resolved = self.resolve_structured_type_members(t);
         Self::single_signature_of_resolved(resolved, kind, allow_members)
@@ -1875,7 +1848,7 @@ impl Checker {
     }
 }
 
-/// PERF (propfilt1): 256-bit filters of the member names of the 4 types
+/// PERF: 256-bit filters of the member names of the 4 types
 /// that `get_property_of_type_ex` falls back to, 2 bits for each name
 /// (`augment_filter_bits`). No Go counterpart.
 #[derive(Clone, Copy, Default)]
@@ -2622,7 +2595,6 @@ declare const p2: {{ b: number }};
         assert_eq!(of[AUGMENT_OBJECT], globals[AUGMENT_OBJECT]);
     }
 
-    /// Skeptic program e25 (propfilt1-skeptic-c, R183 reviewer item 3).
     /// The merge of `./x` resolves Object (its `export=` reads
     /// `p.toString`), the merge of `./g` (`export = globalThis`) adds
     /// `late1` and `late2` to the members of Object in place, and the merge

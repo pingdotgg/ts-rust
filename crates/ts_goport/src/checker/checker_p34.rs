@@ -527,10 +527,7 @@ impl Checker {
     #[inline(never)]
     fn is_function_object_type_of_unresolved(&mut self, t: TypeId) -> bool {
         if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::is_function_object_type_lazy as fn(&mut Self, TypeId) -> bool,
-            );
-            return lazy(self, t);
+            return self.is_function_object_type_lazy(t);
         }
         self.resolve_structured_type_members(t);
         self.is_function_object_type_of_resolved(t)

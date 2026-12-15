@@ -105,7 +105,7 @@ pub fn analyze_effect_succeed_with_void(
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }

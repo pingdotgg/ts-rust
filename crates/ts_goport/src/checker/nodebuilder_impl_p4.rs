@@ -11,8 +11,8 @@ use crate::printer::{EmitContext, EmitFlags};
 // PORT: private accessors for NodeBuilderImpl fields. They keep the field
 // shapes (owned by U11) in one place. `nb_ctx` clones the context handle out,
 // for a caller that keeps it across a Checker call. The field readers borrow
-// `b`, then `b.ctx`, in one expression (Go `b.ctx.<field>`; nbctx1: no `Rc`
-// clone).
+// `b`, then `b.ctx`, in one expression (Go `b.ctx.<field>`), with no `Rc`
+// clone.
 fn nb_ctx(b: &Rc<RefCell<NodeBuilderImpl>>) -> Rc<RefCell<NodeBuilderContext>> {
     b.borrow().ctx.clone()
 }
@@ -213,8 +213,7 @@ impl Checker {
             // node (`deep_clone_node` above), so an open print call keeps its
             // nodes (`PrintScope` in printer_impl.rs). A nil key is never
             // read, and a key that the call made (a fake scope) dies with it.
-            if enclosing_declaration.is_some()
-                && !crate::ast::is_print_node(enclosing_declaration)
+            if enclosing_declaration.is_some() && !crate::ast::is_print_node(enclosing_declaration)
             {
                 crate::ast::pin_print_scope();
             }

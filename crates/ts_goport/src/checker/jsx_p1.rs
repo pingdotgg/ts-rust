@@ -302,7 +302,7 @@ impl Checker {
             if attributes_type.is_nil() || self.is_type_any(attributes_type) {
                 return TypeId::NIL;
             }
-            // PERF (jsxname1): the attribute's `Name` (`text_name`), so the
+            // PERF: the attribute's `Name` (`text_name`), so the
             // property lookups compare name ids.
             return self.get_type_of_property_of_contextual_type(
                 attributes_type,
@@ -394,7 +394,7 @@ impl Checker {
             }
         }
         let jsx_namespace = self.get_jsx_namespace_at(node);
-        // PERF (jsxname1): the children name is interned once, so each member
+        // PERF: the children name is interned once, so each member
         // compares name ids, and the lookups below take each symbol's `Name`.
         let jsx_children_property_name = self.get_jsx_element_children_property_name(jsx_namespace);
         let mut discriminant_properties: Vec<Node> = Vec::new();

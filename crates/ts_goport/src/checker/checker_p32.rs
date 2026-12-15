@@ -251,10 +251,10 @@ impl Checker {
         // new type. The texts, the key and the created type are the same.
         let mut new_types: SmallVec<[TypeId; 4]> = SmallVec::new();
         let mut ends: SmallVec<[usize; 5]> = SmallVec::new();
-        // PERF (tcsplit1): reserve the texts and the direct string literal
+        // PERF: reserve the texts and the direct string literal
         // spans once, so a long joined text is not copied as it grows. The
         // reserve stops at the length limit: past it the type is an error.
-        // PERF (perffu1): a span type with one of these flags is not a
+        // PERF: a span type with one of these flags is not a
         // literal, a template, a generic index type or a placeholder, so
         // `add_spans` returns `string` there. Then only the first text,
         // which is written before the spans, is reserved.
@@ -363,7 +363,7 @@ impl Checker {
         // PORT: Go joins the texts by bytes. `go_value` gives the port form
         // of the joined Go bytes (see `scanner_util::GO_STRING_MARKER`).
         if new_types.is_empty() {
-            // PERF (tcsplit1): without a marker, `go_value` and
+            // PERF: without a marker, `go_value` and
             // `combine_surrogate_pairs_cow` return `buf` as is, so one scan
             // is enough.
             if !crate::scanner_util::contains_go_string_marker(&buf) {

@@ -71,7 +71,7 @@ pub fn analyze_service_not_as_class(
     let mut matches: Vec<ServiceNotAsClassMatch> = Vec::new();
 
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 

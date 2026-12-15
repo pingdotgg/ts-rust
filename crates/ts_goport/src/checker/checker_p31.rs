@@ -654,10 +654,8 @@ impl Checker {
     }
 
     // Go: checker/checker.go:29027 markPropertyAliasReferenced
-    // PERF: Go tests `isPartOfImportEqualsModuleReference` (a walk to the root)
-    // before the `left` test. Both only read the tree and return with no effect,
-    // so the cheap `left` test goes first: `this.x` and the outer accesses of
-    // `a.b.c` skip the walk.
+    // PERF: Go tests `isPartOfImportEqualsModuleReference` first, which walks to
+    // the root. The tests of `left` have no effect and are cheap, so they go first.
     pub fn mark_property_alias_referenced(
         &mut self,
         location: Node, /*PropertyAccessExpression | QualifiedName*/
@@ -670,6 +668,15 @@ impl Checker {
             location.left()
         };
         if is_this_identifier(left) || !is_identifier(left) {
+            return;
+        }
+        // With a type of `left` and its resolved symbol, all this can do is to mark that symbol,
+        // and only an alias can be marked.
+        let resolved = self.symbol_node_links.get(left).resolved_symbol;
+        if parent_type.is_some()
+            && resolved.is_some()
+            && !is_non_local_alias(resolved, SymbolFlags::VALUE)
+        {
             return;
         }
         if is_part_of_import_equals_module_reference(location) {
@@ -1239,14 +1246,16 @@ impl Checker {
                 // An alias resolving to a const enum cannot be elided if (1) 'isolatedModules' is enabled
                 // (because the const enum value will not be inlined), or if (2) the alias is an export
                 // of a const enum declaration that will be preserved.
-                if self.compiler_options.get_isolated_modules()
-                    || self.compiler_options.should_preserve_const_enums()
-                        && is_export_or_export_expression(location)
-                    || {
-                        let export_symbol =
-                            self.get_export_symbol_of_value_symbol_if_exported(target);
-                        !self.is_const_enum_or_const_enum_only_module(export_symbol)
-                    }
+                // PERF: A marked alias needs no test: they have no effect, and one walks to the root.
+                if !self.alias_symbol_links.get(symbol).referenced
+                    && (self.compiler_options.get_isolated_modules()
+                        || self.compiler_options.should_preserve_const_enums()
+                            && is_export_or_export_expression(location)
+                        || {
+                            let export_symbol =
+                                self.get_export_symbol_of_value_symbol_if_exported(target);
+                            !self.is_const_enum_or_const_enum_only_module(export_symbol)
+                        })
                 {
                     self.mark_alias_symbol_as_referenced(symbol);
                 }

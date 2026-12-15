@@ -777,7 +777,7 @@ mod tests {
     }
 
     // Go `printpanics` prints the oldest panic first. The text is Go's
-    // stderr (go1.27.1, followups41) for a deferred function that recovers
+    // stderr (go1.27.1) for a deferred function that recovers
     // "first" and calls a function whose deferred function recovers
     // "second" and panics again.
     #[test]

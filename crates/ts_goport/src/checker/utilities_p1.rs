@@ -72,19 +72,8 @@ pub fn has_readonly_modifier(node: Node) -> bool {
 impl Checker {
     // Go: checker/utilities.go:72 isStaticPrivateIdentifierProperty
     pub fn is_static_private_identifier_property(&self, s: SymbolId) -> bool {
-        // PERF: the binder names the symbol of a private-identifier class
-        // element `INTERNAL_SYMBOL_NAME_PREFIX` + "#..." (or
-        // `INTERNAL_SYMBOL_NAME_MISSING` outside a class, or "default" when
-        // the element has a `default` modifier, see `declare_symbol_ex`).
-        // Checker copies (instantiated, transient, merged, union and spread
-        // properties) keep the name of a symbol that has that value
-        // declaration. Any other name gives false without a declaration load.
-        if !s.name().is_internal() && !s.name().is_default_symbol_name() {
-            return false;
-        }
         let value_declaration = s.value_declaration();
-        value_declaration.is_some()
-            && is_private_identifier_class_element_declaration(value_declaration)
+        is_private_identifier_class_element_declaration(value_declaration)
             && is_static(value_declaration)
     }
 }
@@ -713,7 +702,7 @@ pub(crate) struct SymbolSortKey {
     ///
     /// Equal orders (same declaration, same position, or names with the
     /// same prefix) fall through to the full comparator.
-    // PERF (sortmisc1): on elysia-eden 86% of the `get_named_members`
+    // PERF: on elysia-eden 86% of the `get_named_members`
     // comparisons (1.59 M of 1.85 M; Go makes 1.59 M of 1.99 M) are of two
     // symbols without a declaration (mapped type members), which the full
     // comparator orders by name text. The prefix decides all of them there.
@@ -1350,7 +1339,7 @@ impl Checker {
         }
     }
 
-    /// `sort_union_types` for lists over `KEYED_SORT_MAX` (bigsort1). These
+    /// `sort_union_types` for lists over `KEYED_SORT_MAX`. These
     /// lists repeat their types (eslint-plugin-svelte: 1.6 M entries, 56 k
     /// types) and are mostly intersections whose keys tie. So the sort moves
     /// `u32` slots into a table with one entry per distinct type: the same
@@ -1415,7 +1404,7 @@ impl Checker {
     /// comparisons in Go's order. On eslint-plugin-svelte (sources of
     /// 43,000 to 56,000 types in unions of about the same size) the entries
     /// decide 93% of the comparisons.
-    // PERF (unionsub1): for long searches only; making the entries costs
+    // PERF: for long searches only; making the entries costs
     // about one comparison per type.
     pub(crate) fn contains_types_by_entries(&self, targets: &[TypeId], sources: &[TypeId]) -> bool {
         let table: Vec<LargeSortEntry> =
@@ -1462,7 +1451,7 @@ impl Checker {
     /// Go `slices.BinarySearchFunc(types, t, CompareTypes)`: the index where
     /// `t` is or would be, and whether it is there. This is Go's search, not
     /// Rust's `binary_search_by`, which looks at other elements: it made 4%
-    /// more comparisons on realworld repos (unionsort1), and a comparison can
+    /// more comparisons on realworld repos, and a comparison can
     /// assign lazy symbol ids. No keys: one search reads too few elements.
     // Go: slices/sort.go:152 BinarySearchFunc
     pub(crate) fn search_union_types(&self, types: &[TypeId], t: TypeId) -> (usize, bool) {
@@ -2435,7 +2424,7 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
         });
     }
 
-    /// `contains_types_by_entries` (unionsub1) gives Go's answer: each
+    /// `contains_types_by_entries` gives Go's answer: each
     /// source searched with `compare_types` in Go's order of the targets,
     /// up to the first miss. The types are those of
     /// `large_union_sort_matches_go`; the targets lack some of them.

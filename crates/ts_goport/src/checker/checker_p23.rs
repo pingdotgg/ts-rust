@@ -428,8 +428,7 @@ impl Checker {
             }
         }
         d.set_index_infos(self.list(&index_infos));
-        // memberflags1: code runs between these writes, so each one
-        // clears the weak bit.
+        // Code runs between these writes, so each one clears the weak bit.
         d.clear_weak_bits();
         // We resolve the members before computing the signatures because a signature may use
         // typeof with a qualified name expression that circularly references the type we are

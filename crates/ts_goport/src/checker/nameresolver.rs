@@ -89,6 +89,71 @@ impl NameResolverHost for Checker {
 const NAME_CONST: Known = Known::new("const");
 const NAME_ARGUMENTS: Known = Known::new("arguments");
 
+/// The kinds that most steps of `resolve` pass: nodes with no locals and with
+/// no case in the loop.
+static PASSED: [bool; 512] = {
+    let kinds = [
+        SyntaxKind::Identifier,
+        SyntaxKind::QualifiedName,
+        SyntaxKind::PropertySignature,
+        SyntaxKind::TypeReference,
+        SyntaxKind::TypeLiteral,
+        SyntaxKind::ArrayType,
+        SyntaxKind::TupleType,
+        SyntaxKind::UnionType,
+        SyntaxKind::IntersectionType,
+        SyntaxKind::ParenthesizedType,
+        SyntaxKind::IndexedAccessType,
+        SyntaxKind::TypeOperator,
+        SyntaxKind::ArrayLiteralExpression,
+        SyntaxKind::ObjectLiteralExpression,
+        SyntaxKind::PropertyAccessExpression,
+        SyntaxKind::ElementAccessExpression,
+        SyntaxKind::CallExpression,
+        SyntaxKind::NewExpression,
+        SyntaxKind::ParenthesizedExpression,
+        SyntaxKind::TypeOfExpression,
+        SyntaxKind::AwaitExpression,
+        SyntaxKind::PrefixUnaryExpression,
+        SyntaxKind::PostfixUnaryExpression,
+        SyntaxKind::BinaryExpression,
+        SyntaxKind::ConditionalExpression,
+        SyntaxKind::TemplateExpression,
+        SyntaxKind::TemplateSpan,
+        SyntaxKind::YieldExpression,
+        SyntaxKind::SpreadElement,
+        SyntaxKind::NonNullExpression,
+        SyntaxKind::VariableStatement,
+        SyntaxKind::VariableDeclarationList,
+        SyntaxKind::VariableDeclaration,
+        SyntaxKind::ExpressionStatement,
+        SyntaxKind::IfStatement,
+        SyntaxKind::WhileStatement,
+        SyntaxKind::ReturnStatement,
+        SyntaxKind::SwitchStatement,
+        SyntaxKind::ThrowStatement,
+        SyntaxKind::TryStatement,
+        SyntaxKind::CaseClause,
+        SyntaxKind::PropertyAssignment,
+        SyntaxKind::ShorthandPropertyAssignment,
+        SyntaxKind::SpreadAssignment,
+        SyntaxKind::JsxElement,
+        SyntaxKind::JsxSelfClosingElement,
+        SyntaxKind::JsxOpeningElement,
+        SyntaxKind::JsxFragment,
+        SyntaxKind::JsxAttributes,
+        SyntaxKind::JsxAttribute,
+        SyntaxKind::JsxExpression,
+    ];
+    let mut table = [false; 512];
+    let mut i = 0;
+    while i < kinds.len() {
+        table[kinds[i].0 as usize] = true;
+        i += 1;
+    }
+    table
+};
+
 /// Go `binder.NameResolver`. The checker builds one with
 /// `create_name_resolver` / `create_name_resolver_for_suggestion` and calls
 /// `resolve(c, ...)` on it. The binder reference resolver builds one with no
@@ -135,6 +200,11 @@ impl NameResolver {
         let original_location = location; // needed for did-you-mean error reporting, which gathers candidates starting from the original location
         let name_is_const = name == NAME_CONST;
         'loop_: while location.is_some() {
+            if PASSED[location.kind().0 as usize] {
+                last_location = location;
+                location = location.parent();
+                continue;
+            }
             if name_is_const && is_const_assertion(location) {
                 // `const` in an `as const` has no symbol, but issues no error because there is no *actual* lookup of the type
                 // (it refers to the constant type of the expression instead)

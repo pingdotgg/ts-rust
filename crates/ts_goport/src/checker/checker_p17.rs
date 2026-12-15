@@ -1322,7 +1322,7 @@ impl Checker {
     //
     // Resolves the given external module symbol, possibly removing call and construct signatures or creating a
     // wrapper module with a synthetic default.
-    // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per module
+    // SIZE: out of line. PGO put a copy in a hot caller; it runs once per module
     // reference.
     #[inline(never)]
     pub fn resolve_es_module_symbol(
@@ -2087,7 +2087,11 @@ mod core_p17 {
     // Go: core/nodemodules.go NodeCoreModules
     // PORT: Go builds a map once (each unprefixed name plus its "node:" form,
     // plus the exclusively prefixed names). This checks membership directly.
+    // Most names are relative paths, and no module name starts with a dot.
     pub fn is_node_core_module(name: &str) -> bool {
+        if name.starts_with('.') {
+            return false;
+        }
         let unprefixed = name.strip_prefix("node:").unwrap_or(name);
         UNPREFIXED_NODE_CORE_MODULES.contains(&unprefixed)
             || EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES.contains(&name)

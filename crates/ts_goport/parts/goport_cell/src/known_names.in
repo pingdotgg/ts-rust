@@ -120,4 +120,9 @@
     "LibraryManagedAttributes",
     "children",
     "Fragment",
+    "Object",
+    "Promise",
+    "WeakMap",
+    "WeakSet",
+    "Reflect",
 ]

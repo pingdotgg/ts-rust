@@ -958,7 +958,7 @@ impl Checker {
             }
             // Remove the target type from the slice.
             // PORT: Go borrows a temporary type set here. A stack `TypeSet`
-            // measured slower than this `Vec` on most perf cells (typeset1).
+            // measured slower than this `Vec` on most perf cells.
             let mut filtered = Vec::with_capacity(types.len() - 1);
             filtered.extend_from_slice(&types[..i]);
             filtered.extend_from_slice(&types[i + 1..]);

@@ -492,7 +492,7 @@ impl Checker {
             // id (Go's does too, checker.go:22170), so that read gives no
             // id, and the write type does not read `clone`. Go's order needs
             // a second read of the links here, which cost zod 0.012% more
-            // --singleThreaded instructions (followups76).
+            // --singleThreaded instructions.
             let write_type = self.get_write_type_of_symbol(single_prop);
             let links = self.value_symbol_links.get_by_id(clone);
             links.containing_type = containing_type;
@@ -712,6 +712,9 @@ impl Checker {
                 original_type,
                 false, /*needsApparentType*/
             );
+        } else if flags.intersects(TypeFlags::OBJECT) {
+            // PERF: the most frequent type, and no test below is true for it.
+            return t;
         } else if flags.intersects(TypeFlags::INTERSECTION) {
             return self.get_apparent_type_of_intersection_type(t, original_type);
         } else if flags.intersects(TypeFlags::STRING_LIKE) {
@@ -1118,7 +1121,7 @@ impl Checker {
                 return self.get_reduced_type(cached);
             }
         }
-        // PERF (sentdisc1): an intersection whose never test is done and
+        // PERF: an intersection whose never test is done and
         // false is its own reduced type, and its apparent type is its cached
         // one (an intersection is not instantiable, so getApparentType reads
         // getApparentTypeOfIntersectionType). Both reads change no state, so
@@ -1751,7 +1754,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:22597 instantiateType
-    // PERF (instfast1): a copy of `instantiate_type_with_alias` with no
+    // PERF: a copy of `instantiate_type_with_alias` with no
     // alias (all but a few hundred calls on T3 server), so it has no alias
     // tests.
     #[inline(never)]
@@ -1814,7 +1817,7 @@ impl Checker {
             b.write_alias(alias);
             b.hash()
         });
-        // PERF (instfast1): a mapper that was not active got a new cache at
+        // PERF: a mapper that was not active got a new cache at
         // the top, and the caches past the active length are always empty
         // (`pop_active_mapper`), so Go's lookup in it always misses and is
         // skipped. Only an active mapper's cache gets the result.
@@ -1838,7 +1841,7 @@ impl Checker {
         self.total_instantiation_count += 1;
         self.instantiation_count += 1;
         self.instantiation_stack.push(t);
-        // PERF (instfast1): a type parameter (about 43% of the misses on T3
+        // PERF: a type parameter (about 43% of the misses on T3
         // server) is the first case of `instantiate_type_worker`, done here
         // without its frame. The alias is not used there either.
         let result = if is_type_parameter {

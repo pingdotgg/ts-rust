@@ -1,7 +1,7 @@
-//! Shared handles and stores for the Go port. Read `PORTING.md` first.
+//! Shared types and the link stores of the Go port. Read `PORTING.md` first.
 //!
-//! Every Go pointer to a shared object becomes a `Copy` handle. Handle value
-//! zero is Go `nil`, so Go `x == nil` ports to `x.is_nil()`.
+//! A Go pointer to a shared object is a `Copy` handle here. Handle value
+//! zero is Go `nil`, so Go `x == nil` is `x.is_nil()`.
 
 use indexmap::IndexMap;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -15,45 +15,26 @@ pub type FxIndexSet<K> = indexmap::IndexSet<K, FxBuildHasher>;
 
 use crate::flags::{CheckFlags, FlowFlags, NodeFlags, SymbolFlags};
 
-macro_rules! handle {
-    ($(#[$meta:meta])* $name:ident) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Debug)]
-        pub struct $name(pub u32);
+/// Go `*InferenceContext`: an index into `Checker::inference_contexts`. The
+/// list has a dummy entry at index 0, which is Go `nil`.
+#[derive(Clone, Copy, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Debug)]
+pub struct InferenceContextId(pub u32);
 
-        impl $name {
-            /// Go `nil`.
-            pub const NIL: Self = Self(0);
+impl InferenceContextId {
+    pub const NIL: Self = Self(0);
 
-            #[must_use]
-            pub const fn is_nil(self) -> bool {
-                self.0 == 0
-            }
+    pub const fn is_nil(self) -> bool {
+        self.0 == 0
+    }
 
-            #[must_use]
-            pub const fn is_some(self) -> bool {
-                self.0 != 0
-            }
+    pub const fn is_some(self) -> bool {
+        self.0 != 0
+    }
 
-            /// Arena index. Arenas keep a dummy entry at index 0.
-            #[must_use]
-            pub const fn index(self) -> usize {
-                self.0 as usize
-            }
-
-            /// Returns `None` for nil.
-            #[must_use]
-            pub const fn get(self) -> Option<Self> {
-                if self.0 == 0 { None } else { Some(self) }
-            }
-        }
-    };
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
 }
-
-handle!(
-    /// Go `*InferenceContext`: an index into `Checker::inference_contexts`.
-    InferenceContextId
-);
 
 pub use crate::ast::node::Node;
 
@@ -535,10 +516,7 @@ impl<K: LinkKey, V: Default, P: LinkPage<V>> LinkStore<K, V, P> {
     #[inline(always)]
     fn far_lookup(&self, index: usize) -> Option<&P> {
         let (block, index) = far_slot(self.flat_ids, index);
-        self.far
-            .get(block)?
-            .get(index / LINK_PAGE_SIZE)?
-            .as_deref()
+        self.far.get(block)?.get(index / LINK_PAGE_SIZE)?.as_deref()
     }
 
     /// `page_mut` of a key past the flat table.

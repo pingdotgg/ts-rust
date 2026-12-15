@@ -31,7 +31,7 @@ fn run_abort_controller_in_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnost
     let mut diags = Vec::new();
     let source_file = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(source_file).nodes() {
         visit(ctx, abort_controller_symbol, &mut diags, n);
     }

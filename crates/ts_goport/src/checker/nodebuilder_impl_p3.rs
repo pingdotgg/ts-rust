@@ -18,7 +18,7 @@ use crate::pseudochecker::{self, PseudoChecker, PseudoTypeKind};
 /// Runs `f` with a shared borrow of `b.ctx` (Go `b.ctx.<field>`).
 ///
 /// `f` runs while `b` and `b.ctx` are borrowed, with no `Rc` clone of the
-/// context (nbctx1). So `f` must only read context fields: it must not use
+/// context. So `f` must only read context fields: it must not use
 /// `b`, the Checker or the tracker.
 pub(super) fn nb_ctx<R>(
     b: &Rc<RefCell<NodeBuilderImpl>>,

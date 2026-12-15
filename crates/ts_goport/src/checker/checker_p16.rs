@@ -314,7 +314,7 @@ impl Checker {
             {
                 merged_flags = merged_flags.without(SymbolFlags::CONST_ENUM_ONLY_MODULE);
             }
-            // memberflags1: an in-place merge (a transient target: the
+            // An in-place merge (a transient target: the
             // global and module augmentation merges of `initialize_checker`,
             // and `combine_symbol_tables` at check time) can make a property
             // in a resolved `properties` list optional, and then a stored
@@ -1215,7 +1215,7 @@ impl Checker {
             return SymbolId::NIL;
         }
         let name_text = name.text();
-        // PERF (jsxname1): the export lookups below take the name's `Name`
+        // PERF: the export lookups below take the name's `Name`
         // (`text_name`), so they compare name ids.
         let name_key = name.text_name();
         let target_symbol =
@@ -1304,12 +1304,12 @@ impl Checker {
                     }
                 }
                 if is_import_or_export_specifier(specifier)
+                    && name_text != INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
                     && self.is_only_importable_as_default(
                         module_specifier,
                         module_symbol,
                         import_attributes_type,
                     )
-                    && name_text != INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
                 {
                     let module_kind_string = self.module_kind.string();
                     self.error(
@@ -1440,29 +1440,34 @@ impl Checker {
         import_attributes_type: TypeId,
     ) -> bool {
         // In Node.js, JSON modules don't get named exports
-        if ModuleKind::NODE16 <= self.module_kind && self.module_kind <= ModuleKind::NODE_NEXT {
-            let usage_mode = self.get_emit_syntax_for_module_specifier_expression(usage);
-            if usage_mode == ModuleKind::ES_NEXT {
-                if resolved_module.is_nil() {
-                    resolved_module = self.resolve_external_module_name(
-                        usage,
-                        usage,
-                        true, /*ignoreErrors*/
-                        import_attributes_type,
-                    );
-                }
-                let mut target_file = Node::NIL;
-                if resolved_module.is_some() {
-                    target_file = get_source_file_of_module(resolved_module);
-                }
-                return target_file.is_some()
-                    && (is_json_source_file(target_file)
-                        || tspath_get_declaration_file_extension(source_file_file_name(
-                            target_file,
-                        )) == ".d.json.ts");
-            }
+        if !(ModuleKind::NODE16 <= self.module_kind && self.module_kind <= ModuleKind::NODE_NEXT) {
+            return false;
         }
-        false
+        let is_json_module = |module: SymbolId| {
+            let target_file = get_source_file_of_module(module);
+            target_file.is_some()
+                && with_source_file_info(target_file, |info| {
+                    let file_name = info.file_name();
+                    info.script_kind == ScriptKind::JSON
+                        || file_name.ends_with(".d.json.ts")
+                            && tspath_get_declaration_file_extension(file_name) == ".d.json.ts"
+                })
+        };
+        // PERF: Go reads the mode of `usage` first. It is a lookup in the program, and few modules are JSON.
+        if resolved_module.is_some() && !is_json_module(resolved_module)
+            || self.get_emit_syntax_for_module_specifier_expression(usage) != ModuleKind::ES_NEXT
+        {
+            return false;
+        }
+        if resolved_module.is_nil() {
+            resolved_module = self.resolve_external_module_name(
+                usage,
+                usage,
+                true, /*ignoreErrors*/
+                import_attributes_type,
+            );
+        }
+        resolved_module.is_some() && is_json_module(resolved_module)
     }
 
     // Go: checker/checker.go:15117 canHaveSyntheticDefault

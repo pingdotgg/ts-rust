@@ -1070,7 +1070,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:5523 checkImportBinding
-    // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per import
+    // SIZE: out of line. PGO put a copy in a hot caller; it runs once per import
     // binding.
     #[inline(never)]
     pub fn check_import_binding(&mut self, node: Node) {

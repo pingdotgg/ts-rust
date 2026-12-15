@@ -190,7 +190,7 @@ impl Checker {
 
     // Go: checker/mapper.go:50 (*TypeMapper).Map
     // Dispatches to the Go `Map` method of each mapper kind.
-    // PERF (instfast1): the simple and array mappers (about 60% of the calls
+    // PERF: the simple and array mappers (about 60% of the calls
     // on T3 server) map here. Each other kind is a tail call with the
     // mapper's fields, so this function saves no registers and no kind
     // reads its mapper twice.
