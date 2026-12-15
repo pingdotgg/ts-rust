@@ -1760,8 +1760,13 @@ impl Checker {
     // Go: checker/checker.go:14247 produceDeferredDiagnostics
     pub fn produce_deferred_diagnostics(&mut self) {
         let callbacks = self.job.deferred_diagnostic_callbacks.clone();
+        let known = callbacks.len();
         for cb in callbacks {
             self.run_statement(|c| cb(c));
+        }
+        // The errors that these callbacks added are lost, as in Go.
+        if self.job.deferred_diagnostic_callbacks.len() > known {
+            self.cycle_decides();
         }
         self.job.deferred_diagnostic_callbacks = Vec::new();
     }
