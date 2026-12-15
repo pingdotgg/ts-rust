@@ -38,6 +38,8 @@ Modes (Go's flags, our flags): default, single (--singleThreaded), two (--checke
 --fast) and split (the same with GOPORT_FAST_SPLIT=random:N, which gives the files to the checkers in a random order).
 `--modes order` runs only Go: with the files of the program in their order and in the reverse order. Its report is the list
 of the error codes that depend on the order of the files, and so on the checker that a fast mode gives a file to.
+`--modes again,build` runs each compiler two times in one directory: `tsc -p .` with --incremental, or `tsc -b .`. Between
+the two runs the program gets its second state: files `x.ts (then)`, and options in `tsconfig.json (then)`.
 
 Results: diffs.jsonl has one line for each difference. raw/<id>.ts is the program and small/<id>.ts the program after the
 reduction, both as one file in the format of TypeScript's test cases (// @option: value, // @filename: name) with the mode
@@ -2019,7 +2021,10 @@ def option_value(name, value):
 
 # mode: (flags of Go, flags of ours)
 MODES = {"default": ([], []), "single": (["--singleThreaded"], ["--singleThreaded"]), "two": (["--checkers", "2"], ["--checkers", "2"]),
-         "fast": ([], ["--fast"]), "split": ([], ["--fast"]), "order": (["--singleThreaded"], ["--singleThreaded"])}
+         "fast": ([], ["--fast"]), "split": ([], ["--fast"]), "order": (["--singleThreaded"], ["--singleThreaded"]),
+         "again": ([], []), "build": (["-b", "."], ["-b", "."])}
+OTHER_MODES = ("order", "again", "build")  # only with --modes
+THEN, GONE = " (then)", "// (gone)"  # the name of a file of the second state, the text of a file that is not in it
 GO_LIMIT, OUR_LIMIT = 20, 60  # seconds
 
 
@@ -2061,6 +2066,8 @@ class Lab:
         self.dir.mkdir()
         made = set()
         for name, text in {**program.files, "tsconfig.json": program.config()}.items():
+            if name.endswith(THEN):
+                continue
             path = self.dir / name
             if path.parent not in made:
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -2070,13 +2077,13 @@ class Lab:
             (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
             os.symlink(os.path.relpath(target, posixpath.dirname(name)), self.dir / name)
 
-    def tsc(self, which, args, env=None, limit=OUR_LIMIT):
-        """Runs a tsc in the directory of the last `write`, and takes the files that it wrote away."""
+    def tsc(self, which, args, env=None, limit=OUR_LIMIT, keep=False):
+        """Runs a tsc in the directory of the last `write`, and takes the files that it wrote away (or leaves them: `keep`)."""
         for fd in self.outs:
             os.ftruncate(fd, 0)
             os.lseek(fd, 0, 0)
         a, start = Answer(), time.monotonic()
-        p = subprocess.Popen([self.bins[which], "-p", ".", *args], cwd=self.dir, stdin=subprocess.DEVNULL, stdout=self.outs[0],
+        p = subprocess.Popen([self.bins[which], *(args if "-b" in args else ["-p", ".", *args])], cwd=self.dir, stdin=subprocess.DEVNULL, stdout=self.outs[0],
                              stderr=self.outs[1], env={**self.env, **(env or {})}, start_new_session=True)
         pidfd = os.pidfd_open(p.pid)
         late = not select.select([pidfd], [], [], limit)[0]
@@ -2096,7 +2103,8 @@ class Lab:
             for d, _, names in os.walk(out):
                 for n in names:
                     a.files[os.path.relpath(f"{d}/{n}", self.dir)] = PRIVATE.sub(b"n", Path(d, n).read_bytes())
-            shutil.rmtree(out)
+            if not keep:
+                shutil.rmtree(out)
         a.state = "ok"
         if late:
             a.state = "hang"
@@ -2116,9 +2124,41 @@ class Lab:
             answer = self.tsc("go", [*more, *flags], env, GO_LIMIT)
             config.write_text(program.config())
             return answer
+        if mode in ("again", "build"):
+            return self.twice(which, program, [*flags, *more], env, limit or (GO_LIMIT if which == "go" else OUR_LIMIT))
         if mode == "split" and which != "go":
             env = {"GOPORT_FAST_SPLIT": f"random:{seed}", **(env or {})}
         return self.tsc(which, [*more, *flags], env, limit or (GO_LIMIT if which == "go" else OUR_LIMIT))
+
+    def twice(self, which, program, args, env, limit):
+        """Two runs in one directory. Between them the files of the second state are written."""
+        a = self.tsc(which, args, env, limit, keep=True)
+        old = {n: t for n, t in program.files.items() if not n.endswith(THEN)}
+        new = {n.removesuffix(THEN): t for n, t in program.files.items() if n.endswith(THEN)}
+        options = {**program.options, **json.loads(new.pop("tsconfig.json", "{}"))}
+        roots = program.root_files() + [n for n in new if n not in old and re.search(r"\.[cm]?[jt]sx?$", n)]
+        state = Program({n: t for n, t in {**old, **new}.items() if t != GONE}, {k: v for k, v in options.items() if v is not None}, roots)
+        old["tsconfig.json"], new["tsconfig.json"] = program.config(), state.config()
+
+        def put(texts):
+            for n, t in texts.items():
+                if t == GONE:
+                    (self.dir / n).unlink(missing_ok=True)
+                elif not (self.dir / n).is_file() or (self.dir / n).read_bytes() != encode(t):  # the time of an equal file stays
+                    (self.dir / n).parent.mkdir(parents=True, exist_ok=True)
+                    (self.dir / n).write_bytes(encode(t))
+        if a.state != "ok":
+            shutil.rmtree(self.dir / "out", ignore_errors=True)
+            return a
+        put(new)
+        b = self.tsc(which, args, env, limit)
+        put({n: old.get(n, GONE) for n in new})
+        b.out, b.err = f"{a.out}\nthen:\n{b.out}", a.err + b.err
+        b.files = {**{"first/" + n: t for n, t in a.files.items()}, **b.files}
+        b.cpu, b.wall = a.cpu + b.cpu, a.wall + b.wall
+        if b.state == "ok":
+            b.code += 10 * a.code
+        return b
 
     def causes(self, program, mode, seed, go, keys, all_=False, times=None):
         """The switches of the probe binary that make the difference go away (the first one, or `all_`)."""
@@ -2372,7 +2412,7 @@ class Reducer:
         bare = re.sub(r"\n\s*\n+", "\n", re.sub(r"^\s*//[^\n]*\n|/\*.*?\*/", "", text, flags=re.S | re.M))
         if bare != text and self.put(name, bare):
             text = bare
-        if not re.search(r"\.[cm]?[jt]sx?$", name):
+        if not re.search(r"\.[cm]?[jt]sx?$", name.removesuffix(THEN)):
             return
         # Statements, then the elements of each bracket from the outside to the inside.
         done = -2
@@ -2419,7 +2459,7 @@ class Fuzz:
     def __init__(self, args, pool, lab, out):
         self.args, self.pool, self.lab, self.out = args, pool, lab, out
         self.stats, self.codes, self.stops, self.block = collections.Counter(), collections.Counter(), collections.Counter(), None
-        self.modes = args.modes.split(",") if args.modes else [m for m in MODES if m != "order"]
+        self.modes = args.modes.split(",") if args.modes else [m for m in MODES if m not in OTHER_MODES]
 
     # Blocks
 
@@ -2504,8 +2544,39 @@ class Fuzz:
         return {at[0] for at, _ in diagnostics(go.out)[0]}
 
     def a_mode(self, rng):
-        table = [("default", 5), ("fast", 4), ("split", 3), ("single", 3), ("two", 2)]
+        table = [("default", 5), ("fast", 4), ("split", 3), ("single", 3), ("two", 2), ("again", 5), ("build", 4)]
         return weighted(rng, [(m, w) for m, w in table if m in self.modes] or [(self.modes[0], 1)])
+
+    def then(self, rng, program, mode):
+        """The program with a second state (see `Lab.twice`): changed, new and removed files, and another option."""
+        files, o = dict(program.files), dict(program.options)
+        if mode == "again" or rng.random() < 0.5:
+            o["incremental"] = True
+        if mode == "build":
+            o["outDir"] = "out"  # it always writes a build info
+        code = [n for n in files if re.search(r"\.[cm]?[jt]sx?$", n)]
+        for n in rng.sample(code, min(len(code), rng.choice([1, 1, 2, 3]))) if rng.random() < 0.9 else ():
+            t, r = files[n], rng.random()
+            if r < 0.08:
+                t = GONE
+            elif r < 0.25:
+                t += "\nexport const then1 = 1;\n"
+            elif r < 0.35:
+                t += "\nlet then2: string = 1;\n"
+            elif r < 0.45:
+                t = "\n" + t  # only the positions change
+            else:
+                t = change(rng, t, self.pool, rng.choice([1, 1, 2]), JS_CHANGES if re.search(r"\.[cm]?jsx?$", n) else CHANGES)
+            if t != files[n]:
+                files[n + THEN] = t
+        if rng.random() < 0.08 and code:
+            files["then.ts" + THEN] = f'import * as z from "./{re.sub(r"(?:[.]d)?[.][cm]?[jt]sx?$", "", choose(rng, code))}";\nexport const then3 = z;\n'
+        if rng.random() < 0.3:
+            k, v = choose(rng, [(k, v) for k in ("strict", "noImplicitAny", "noEmit", "declaration", "noCheck", "skipLibCheck", "sourceMap",
+                                                 "noUnusedLocals", "removeComments", "declarationMap", "emitDeclarationOnly", "composite",
+                                                 "noEmitOnError", "allowJs", "checkJs") for v in (True, False)] + [("target", choose(rng, TARGETS))] * 3)
+            files["tsconfig.json" + THEN] = json.dumps({k: None if o.get(k) == v else v})
+        return program.but(files=files, options=o)
 
     def semantic(self, rng, files, options, what="check"):
         if self.modes == ["order"]:  # only modules: the merge of global names has the order of the files too
@@ -2523,7 +2594,10 @@ class Fuzz:
                 args = ["--generateTrace", "out/trace"]
         if rng.random() < 0.15:
             args = [*args, "--pretty"]
-        return self.compare(rng, Program(files, options, args=args), mode, what)
+        program = Program(files, options, args=args)
+        if mode in ("again", "build"):
+            program = self.then(rng, program.but(args=choose(rng, [[], ["--listEmittedFiles"], ["--listEmittedFiles"], ["--extendedDiagnostics"]])), mode)
+        return self.compare(rng, program, mode, what)
 
     def block_case(self, rng):
         """Single cases (or two in one program) with their own files and options."""
@@ -2648,6 +2722,8 @@ class Fuzz:
             if rng.random() < 0.3:  # only a part of the files are roots
                 roots = [n for n in files if re.search(r"\.[cm]?[jt]sx?$", n) and "node_modules" not in n and rng.random() < 0.5]
             program = Program(files, options, roots or None, args, p.links)
+            if mode in ("again", "build"):
+                program = self.then(rng, program, mode)
             if program.root_files():
                 self.compare(rng, program, mode, "project")
 
@@ -2992,7 +3068,7 @@ def cmd_check(args):
         lab = Lab(base / "w", make_bins(args, base))
         for f, program, mode, seed in programs_of(args.files):
             shown = set()
-            for m in args.mode.split(",") if args.mode else dict.fromkeys([mode, *(m for m in MODES if m != "order")]):
+            for m in args.mode.split(",") if args.mode else dict.fromkeys([mode, *(m for m in MODES if m not in OTHER_MODES)]):
                 lab.write(program)
                 go = lab.ask("go", program, m)
                 rows = {w: compare(go, lab.ask(w, program, m, seed)) for w in ("ours", "main") if w in lab.bins}
