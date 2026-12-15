@@ -27,8 +27,9 @@
 // The small wrappers of the shared code: see `IndexMap::find`.
 #![allow(clippy::inline_always)]
 
+use crate::alloc::{free_now, give_back};
 use rustc_hash::FxBuildHasher;
-use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
+use std::alloc::{Layout, alloc, handle_alloc_error, realloc};
 use std::borrow::Borrow;
 use std::fmt;
 use std::hash::{BuildHasher, Hash};
@@ -141,11 +142,12 @@ impl Core {
         let slots = (need as usize * 4).div_ceil(3).next_power_of_two();
         if slots > self.slots.len() {
             let old = std::mem::replace(&mut self.slots, vec![0; slots.max(8)]);
-            for s in old {
+            for &s in &old {
                 if s != 0 {
                     self.put(s);
                 }
             }
+            give_back(old);
         }
     }
 
@@ -171,7 +173,11 @@ impl Core {
         let old = Self::array(self.cap, elem);
         if old.size() != 0 {
             // SAFETY: as in `set_cap`.
-            unsafe { dealloc(self.ptr.as_ptr(), old) }
+            unsafe { free_now(self.ptr.as_ptr(), old) }
+        }
+        if cfg!(target_family = "wasm") {
+            // Elsewhere they drop with the map.
+            give_back(std::mem::take(&mut self.slots));
         }
         self.cap = 0;
     }
@@ -538,7 +544,7 @@ impl<K, V> IndexMap<K, V> {
     /// The entries as a `Vec`.
     fn into_entries(self) -> Vec<(K, V)> {
         let mut map = ManuallyDrop::new(self);
-        drop(std::mem::take(&mut map.core.slots));
+        give_back(std::mem::take(&mut map.core.slots));
         // SAFETY: the array is from the global allocator with the layout of
         // `cap` entries, and the map does not drop it.
         #[allow(unsafe_code)]

@@ -646,11 +646,44 @@ unsafe impl GlobalAlloc for Alloc {
     }
 }
 
-/// Drops a list and frees its memory now.
+/// `Alloc` in which a drop frees nothing: the allocator of the wasm module that
+/// npm/wasm ships.
 ///
-/// A plain drop does the same, but not in the wasm module, where a drop frees
-/// nothing (`Alloc::dealloc`). There, use this for a list that is large or
-/// that each project of a build makes.
+/// Each run of `tsc` has its own instance of the module, and all its memory
+/// goes away with it. So all code that only frees goes out of the module (with
+/// scripts/wasm/std.patch, 8% of it). What a run must have back earlier goes
+/// through `give_back` or `Slots`, and a list that grows frees its old block.
+pub struct KeepAlloc;
+
+// SAFETY: as `Alloc`. `dealloc` does not have to free.
+unsafe impl GlobalAlloc for KeepAlloc {
+    #[inline(always)]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: as this function.
+        unsafe { Alloc.alloc(layout) }
+    }
+
+    #[inline(always)]
+    unsafe fn dealloc(&self, _: *mut u8, _: Layout) {}
+
+    #[inline(always)]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: as this function.
+        unsafe { Alloc.alloc_zeroed(layout) }
+    }
+
+    #[inline(always)]
+    unsafe fn realloc(&self, p: *mut u8, layout: Layout, new: usize) -> *mut u8 {
+        // SAFETY: as this function.
+        unsafe { Alloc.realloc(p, layout, new) }
+    }
+}
+
+/// Drops the elements of a list and frees its memory now.
+///
+/// A plain drop does the same, but not in the wasm module (`KeepAlloc`). Use
+/// this for a list that is large, or that each project of a build makes. For a
+/// `String`: `into_bytes`.
 #[inline]
 pub fn give_back<T>(list: Vec<T>) {
     #[cfg(target_family = "wasm")]
@@ -658,36 +691,31 @@ pub fn give_back<T>(list: Vec<T>) {
         let mut list = std::mem::ManuallyDrop::new(list);
         list.clear();
         let block = list.spare_capacity_mut();
-        let layout = Layout::for_value(block);
-        if layout.size() != 0 {
-            // SAFETY: this is the whole block of the list, and nothing uses
-            // the list again.
-            unsafe { free_now(block.as_mut_ptr().cast(), layout) };
+        if size_of_val(block) != 0 {
+            // SAFETY: this is the block of the list, and nothing uses the
+            // list again.
+            unsafe { free_now(block.as_mut_ptr().cast(), Layout::for_value(block)) };
         }
     }
     #[cfg(not(target_family = "wasm"))]
     drop(list);
 }
 
-/// Frees a block of the global allocator now, also in the wasm module.
+/// Frees a block of the global allocator now, also of `KeepAlloc`.
 ///
 /// # Safety
 ///
 /// As `GlobalAlloc::dealloc`.
-#[cfg(not(target_pointer_width = "64"))]
+#[inline(always)]
 pub(crate) unsafe fn free_now(p: *mut u8, layout: Layout) {
-    #[cfg(target_family = "wasm")]
-    {
-        let kind = kind(granule_of(p)).load(Relaxed) as usize;
-        // A block of another allocator has no kind. The tests of `ts_wasm`
-        // have one that counts.
-        if kind != 0 {
-            // SAFETY: as this function.
-            return unsafe { small::free(p, kind) };
-        }
+    if cfg!(target_family = "wasm") {
+        // SAFETY: as this function. The block is from `Alloc`, which is the
+        // allocator of each wasm program.
+        unsafe { free(p) }
+    } else {
+        // SAFETY: as this function.
+        unsafe { std::alloc::dealloc(p, layout) }
     }
-    // SAFETY: as this function.
-    unsafe { std::alloc::dealloc(p, layout) }
 }
 
 /// The same allocator for the C library of a static binary. Without these

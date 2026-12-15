@@ -548,6 +548,16 @@ impl<T> ChunkedArena<T> {
     }
 }
 
+/// The chunks are large, so they go back also in the wasm module.
+#[cfg(target_family = "wasm")]
+impl<T> Drop for ChunkedArena<T> {
+    fn drop(&mut self) {
+        for chunk in std::mem::take(&mut self.chunks) {
+            goport_cell::alloc::give_back(chunk);
+        }
+    }
+}
+
 impl<T> std::ops::Index<usize> for ChunkedArena<T> {
     type Output = T;
 

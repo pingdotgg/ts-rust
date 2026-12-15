@@ -32,6 +32,7 @@ pub mod once;
 pub mod record;
 pub mod shape;
 pub mod shared;
+pub mod slots;
 pub mod sorted_map;
 #[cfg(all(target_pointer_width = "64", not(miri)))]
 mod sys;

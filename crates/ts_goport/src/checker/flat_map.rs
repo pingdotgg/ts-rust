@@ -20,6 +20,7 @@
 
 use goport_cell::lazy;
 use goport_cell::list::Word;
+use goport_cell::slots::Slots;
 
 /// A key for `FlatMap`. `flat_hash` must be well mixed in its low bits,
 /// because the table index is `flat_hash() & (capacity - 1)`.
@@ -56,7 +57,7 @@ const fn max_used(slots: usize) -> usize {
 #[derive(Clone, Debug, Default)]
 pub struct FlatMap<K, V> {
     /// Empty (no allocation) until the first insert; else a power of two.
-    slots: Box<[(K, V)]>,
+    slots: Slots<(K, V)>,
     /// Keys in `slots`. The side slot is not counted.
     used: usize,
     /// Value of the key that equals `K::default()`.
@@ -263,8 +264,8 @@ fn slots_for(n: usize) -> usize {
     (n * 4).div_ceil(3).next_power_of_two()
 }
 
-fn empty_slots<K: FlatKey, V: Copy + Default>(len: usize) -> Box<[(K, V)]> {
-    vec![(K::default(), V::default()); len].into_boxed_slice()
+fn empty_slots<K: FlatKey, V: Copy + Default>(len: usize) -> Slots<(K, V)> {
+    vec![(K::default(), V::default()); len].into()
 }
 
 /// A `FlatMap` for a cache that is emptied often. Each slot keeps the
@@ -274,7 +275,7 @@ fn empty_slots<K: FlatKey, V: Copy + Default>(len: usize) -> Box<[(K, V)]> {
 /// `InferenceState::visited` wrote 454 slots for 5 keys on average.
 pub struct ClearMap<K, V> {
     /// Empty until the first insert; else a power of two.
-    slots: Box<[ClearSlot<K, V>]>,
+    slots: Slots<ClearSlot<K, V>>,
     /// Keys of the current generation.
     used: usize,
     /// Never 0: new slots have generation 0, so they are empty.
@@ -291,7 +292,7 @@ struct ClearSlot<K, V> {
 impl<K, V> Default for ClearMap<K, V> {
     fn default() -> Self {
         Self {
-            slots: Box::default(),
+            slots: Slots::default(),
             used: 0,
             generation: 1,
         }
@@ -366,7 +367,7 @@ impl<K: FlatKey, V: Copy + Default> ClearMap<K, V> {
     #[cold]
     fn grow(&mut self) {
         let len = (self.slots.len() * 2).max(MIN_SLOTS);
-        let new = vec![ClearSlot::default(); len].into_boxed_slice();
+        let new = vec![ClearSlot::default(); len].into();
         let old = std::mem::replace(&mut self.slots, new);
         for slot in &*old {
             if slot.generation == self.generation {

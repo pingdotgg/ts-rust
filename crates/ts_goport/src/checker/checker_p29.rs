@@ -511,9 +511,7 @@ impl Checker {
         let mut result: Vec<TypeId> = Vec::new();
         for &u in &union_types {
             for t in u.types() {
-                let (new_checked, inserted) = self.insert_type(&checked, t);
-                checked = new_checked;
-                if inserted {
+                if self.insert_type(&mut checked, t) {
                     if self.each_union_contains(&union_types, t) {
                         // undefinedType/missingType are always sorted first so we leverage that here
                         if t == self.undefined_type
@@ -529,7 +527,7 @@ impl Checker {
                             result[0] = self.missing_type;
                             continue;
                         }
-                        result = self.insert_type(&result, t).0;
+                        self.insert_type(&mut result, t);
                     }
                 }
             }
@@ -1024,16 +1022,13 @@ impl Checker {
     }
 
     // Go: checker/checker.go:27226 insertType
-    // PORT: Go returns the (possibly grown) slice; Rust returns a new Vec.
-    pub fn insert_type(&self, types: &[TypeId], t: TypeId) -> (Vec<TypeId>, bool) {
-        match self.search_union_types(types, t) {
-            (i, false) => {
-                let mut result = types.to_vec();
-                result.insert(i, t);
-                (result, true)
-            }
-            (_, true) => (types.to_vec(), false),
+    // PORT: Go returns the (possibly grown) slice.
+    pub fn insert_type(&self, types: &mut Vec<TypeId>, t: TypeId) -> bool {
+        let (i, found) = self.search_union_types(types, t);
+        if !found {
+            types.insert(i, t);
         }
+        !found
     }
 
     // Go: checker/checker.go:27233 countTypes

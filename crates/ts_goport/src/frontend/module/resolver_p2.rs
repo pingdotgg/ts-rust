@@ -27,6 +27,7 @@
 //! `modulespecifiers.ProcessEntrypointEnding` (language service) use them.
 
 use crate::frontend::prelude::*;
+use goport_cell::alloc::give_back;
 use std::borrow::Cow;
 
 /// Go `if r.tracer != nil { r.tracer.write(diag, args...) }`.
@@ -772,6 +773,7 @@ impl ResolutionState<'_> {
     ) -> Option<Resolved> {
         let file_name = format!("{extensionless}{extension}");
         let (path, ok) = self.try_file(&file_name);
+        give_back(file_name.into_bytes());
         if ok {
             return Some(Resolved {
                 path,
@@ -797,7 +799,13 @@ impl ResolutionState<'_> {
             .unwrap_or_default()
             .is_empty()
         {
-            return (file_name.to_string(), self.try_file_lookup(file_name));
+            // Go returns the name also when there is no such file. No caller
+            // reads it then.
+            return if self.try_file_lookup(file_name) {
+                (file_name.to_string(), true)
+            } else {
+                (String::new(), false)
+            };
         }
 
         let ext = try_get_extension_from_path(file_name);
@@ -813,7 +821,7 @@ impl ResolutionState<'_> {
                 return (path, true);
             }
         }
-        (file_name.to_string(), false)
+        (String::new(), false)
     }
 
     // Go: module/resolver.go:1810 tryFileLookup

@@ -16,6 +16,7 @@ use goport_cell::heap::Bump;
 use goport_cell::list::List;
 use goport_cell::map::{HMap, HSet};
 use goport_cell::once::LazyLock;
+use goport_cell::slots::Slots;
 
 // Go: checker/checker.go:53 TypeSystemEntity
 // PORT: Go `TypeSystemEntity any`. The Go callers of `pushTypeResolution`
@@ -326,9 +327,9 @@ pub struct FlowLoopInfo {
 #[derive(Clone)]
 pub struct InferenceContext {
     /// Inferences made for each type parameter
-    // PERF: a boxed slice, 8 bytes less than a `Vec`. The list
-    // never changes its length after the context is made.
-    pub inferences: Box<[InferenceInfo]>,
+    // PERF: `Slots`, 8 bytes less than a `Vec`. The list never changes its
+    // length after the context is made.
+    pub inferences: Slots<InferenceInfo>,
     /// Generic signature for which inferences are made (if any)
     pub signature: SignatureId,
     /// Inference flags
@@ -404,7 +405,7 @@ impl InferenceContext {
 impl Default for InferenceContext {
     fn default() -> Self {
         InferenceContext {
-            inferences: Box::default(),
+            inferences: Slots::default(),
             signature: SignatureId::NIL,
             flags: InferenceFlags::NONE,
             compare_types: nil_type_comparer(),
@@ -1262,6 +1263,25 @@ impl Checker {
     pub fn inference_context_mut(&mut self, c: InferenceContextId) -> &mut InferenceContext {
         debug_assert!(c.is_some(), "nil inference context dereference");
         &mut self.inference_contexts[c.index()]
+    }
+
+    /// Frees the large tables that a drop of the checker leaves in the wasm
+    /// module: those in an `Rc` or a `Box`, whose drop does nothing there
+    /// (scripts/wasm/std.patch).
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn free_shared_tables(&mut self) {
+        for relation in [
+            &self.subtype_relation,
+            &self.strict_subtype_relation,
+            &self.assignable_relation,
+            &self.comparable_relation,
+            &self.identity_relation,
+        ] {
+            relation.take();
+        }
+        if let Some(containers) = self.external_module_containers.take() {
+            drop(*containers);
+        }
     }
 }
 
