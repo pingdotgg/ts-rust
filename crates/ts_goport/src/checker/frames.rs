@@ -816,6 +816,12 @@ impl Checker {
                 shared.flow = FlowNodeId::NIL;
             }
         }
+        // The types on the stack stay: computations that still run made them.
+        self.popped_contextual_info = Default::default();
+        for info in &mut self.contextual_infos {
+            info.is_const_context = None;
+            info.apparent_type = TypeId::NIL;
+        }
     }
 
     /// Runs a statement: code of which only its errors are used. What it has
