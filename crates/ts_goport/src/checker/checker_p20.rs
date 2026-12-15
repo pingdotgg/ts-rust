@@ -1125,11 +1125,13 @@ impl Checker {
             let widened = self.get_widened_property(prop, context.clone());
             members.set(&self.heap, prop.name(), widened);
         }
+        let mut in_order = true;
         if let Some(ctx) = &context {
             for prop in self.get_properties_of_context(ctx) {
                 if members.get(prop.name()).is_nil() {
                     let undefined_property = self.get_undefined_property(prop);
                     members.set(&self.heap, prop.name(), undefined_property);
+                    in_order = false;
                 }
             }
         }
@@ -1145,7 +1147,8 @@ impl Checker {
                 &info.components(),
             ));
         }
-        let result = self.new_anonymous_type(t.symbol(), members, &[], &[], &widened_infos);
+        let result =
+            self.new_anonymous_type_ex(t.symbol(), members, in_order, &[], &[], &widened_infos);
         // Retain js literal flag through widening
         let retained =
             t.object_flags() & (ObjectFlags::JS_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE);

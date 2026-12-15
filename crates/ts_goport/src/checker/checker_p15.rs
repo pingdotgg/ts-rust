@@ -13,6 +13,9 @@ struct ObjectLiteralBuildState {
     in_destructuring_pattern: bool,
     properties_table: SymbolTable,
     properties_array: Vec<SymbolId>,
+    /// A name in `properties_table` is reserved: the name of a member is
+    /// missing, or an accessor has a computed one.
+    has_reserved_name: bool,
     object_flags: ObjectFlags,
     pattern_with_computed_properties: bool,
     has_computed_string_property: bool,
@@ -200,6 +203,7 @@ impl Checker {
             in_destructuring_pattern,
             properties_table,
             properties_array: Vec::new(),
+            has_reserved_name: false,
             object_flags: ObjectFlags::FRESH_LITERAL,
             pattern_with_computed_properties: false,
             has_computed_string_property: false,
@@ -402,7 +406,10 @@ impl Checker {
                     }
                 }
             } else {
-                st.properties_table.set(&self.heap, member.name(), member);
+                let name = member.name();
+                st.has_reserved_name |=
+                    name == INTERNAL_SYMBOL_NAME_MISSING || name == INTERNAL_SYMBOL_NAME_COMPUTED;
+                st.properties_table.set(&self.heap, name, member);
             }
             st.properties_array.push(member);
         }
@@ -472,8 +479,19 @@ impl Checker {
             );
             index_infos.push(info);
         }
-        let result =
-            self.new_anonymous_type(node.symbol(), st.properties_table, &[], &[], &index_infos);
+        // Each member has its own entry, in the order of the literal. In a JS
+        // file a member can have another declaration.
+        let in_order = st.properties_table.slots() == st.properties_array.len()
+            && !st.has_reserved_name
+            && !is_in_js_file(node);
+        let result = self.new_anonymous_type_ex(
+            node.symbol(),
+            st.properties_table,
+            in_order,
+            &[],
+            &[],
+            &index_infos,
+        );
         result.set_object_flags(
             result.object_flags()
                 | st.object_flags
@@ -647,6 +665,8 @@ impl Checker {
         } else {
             self.get_union_index_infos(&[left, right])
         };
+        // The members of one side only stay in their order.
+        let mut in_order = true;
         for right_prop in self.get_properties_of_type(right) {
             if self
                 .get_declaration_modifier_flags_from_symbol(right_prop)
@@ -659,6 +679,10 @@ impl Checker {
             }
         }
 
+        let of_right = members.slots();
+        if of_right != 0 {
+            in_order = self.has_plain_property_order(right);
+        }
         for left_prop in self.get_properties_of_type(left) {
             let left_name = left_prop.name();
             if skipped_private_members.contains(&left_name)
@@ -702,6 +726,7 @@ impl Checker {
                     let name_type = self.value_symbol_links(left_prop).name_type();
                     links.set_name_type(&self.heap, name_type);
                     members.set(&self.heap, left_name, result);
+                    in_order = false;
                 }
             } else {
                 let spread_symbol = self.get_spread_symbol(left_prop, readonly);
@@ -713,7 +738,11 @@ impl Checker {
             let info = self.get_index_info_with_readonly(info, readonly);
             spread_index_infos.push(info);
         }
-        let spread = self.new_anonymous_type(symbol, members, &[], &[], &spread_index_infos);
+        if members.slots() != of_right {
+            in_order = of_right == 0 && self.has_plain_property_order(left);
+        }
+        let spread =
+            self.new_anonymous_type_ex(symbol, members, in_order, &[], &[], &spread_index_infos);
         spread.set_object_flags(
             spread.object_flags()
                 | ObjectFlags::OBJECT_LITERAL
