@@ -7,10 +7,12 @@
 //! Run it under Miri after a change of the shared code:
 //! `cargo +nightly miri test -p goport_cell --lib`.
 
+use crate::index_map::IndexMap;
 use hashbrown::hash_map::Entry;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 use std::fmt::Debug;
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 /// `key` and `value` can put a copy of the `Rc` in the element: it counts the
@@ -87,4 +89,28 @@ fn shared_map_is_equal_to_typed_map() {
     );
     compare(1, |_, _| (), |count, _| count.clone());
     compare(1, |_, _| (), |_, _| ());
+}
+
+/// The shared code gets the key and the value of `insert` as pointers. It must
+/// drop them when the hash function panics.
+#[test]
+fn a_panic_in_a_hash_drops_the_key_and_the_value() {
+    #[derive(PartialEq, Eq)]
+    struct Key(Rc<()>);
+    impl Hash for Key {
+        fn hash<H: Hasher>(&self, _: &mut H) {
+            panic!("a test panic");
+        }
+    }
+    let inserts: [fn(Key, Rc<()>); 2] = [
+        |key, value| drop(FxHashMap::default().insert(key, value)),
+        |key, value| drop(IndexMap::default().insert(key, value)),
+    ];
+    let count = Rc::new(());
+    for insert in inserts {
+        let (key, value) = (Key(count.clone()), count.clone());
+        let panics = AssertUnwindSafe(|| insert(key, value));
+        assert!(catch_unwind(panics).is_err());
+        assert_eq!(Rc::strong_count(&count), 1);
+    }
 }

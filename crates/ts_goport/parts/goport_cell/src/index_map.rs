@@ -7,8 +7,8 @@
 //! know an entry by an `Elem`: its size, the offsets of its key and value and
 //! its drop function. There are three layers:
 //! - the methods of `Core` are not generic: one copy in the program,
-//! - `find`, `find_or_add` and `insert` are generic over the key and the
-//!   query: one copy for each key type,
+//! - `find` and `insert` are generic over the key and the query: one copy for
+//!   each key type,
 //! - the methods of `IndexMap` turn the pointers back into references.
 //!
 //! The entries are an array in insertion order, so no table detail reaches
@@ -16,9 +16,8 @@
 //! of two with linear probing and at most 3/4 load. A slot has 32 bits of the
 //! hash, so the table can move an entry without its key.
 //!
-//! A map stays whole after a panic in code of a key or a value, but some values
-//! leak. A panic in the hash or equality function leaks the key and the value of
-//! `insert`. A panic in a drop leaks the entries after it.
+//! A map stays whole after a panic in code of a key or a value. But a panic in a
+//! drop leaks the entries after it, as in a map of `std`.
 //!
 //! The hash is always Fx (`rustc_hash`).
 
@@ -366,19 +365,19 @@ where
     ptr::null_mut()
 }
 
-/// The value of `key` and `true`, or the place for it in a new entry at the end
-/// and `false`: the caller must write that entry at once.
+/// Drops a key and a value that are in no map. `Elem` drops only whole entries, so
+/// this makes a map of one entry.
+#[cold]
+#[inline(never)]
 #[allow(unsafe_code)]
-unsafe fn find_or_add<K: Hash + Eq>(core: &mut Core, key: &K, elem: &Elem) -> (*mut u8, bool) {
-    let hash = hash_key(key);
-    // SAFETY: the contract of the callers.
+unsafe fn drop_parts(key: *const u8, key_size: usize, value: *const u8, size: usize, elem: &Elem) {
+    let mut one = Core::new();
+    // SAFETY: `add` makes the entry, and it is written before the drop.
     unsafe {
-        let ptr = find_hash::<K, K>(core, hash, key, elem);
-        if ptr.is_null() {
-            (core.add(hash, elem).add(elem.value as usize), false)
-        } else {
-            (ptr, true)
-        }
+        let entry = one.add(0, elem);
+        ptr::copy_nonoverlapping(key, entry.add(elem.key as usize), key_size);
+        ptr::copy_nonoverlapping(value, entry.add(elem.value as usize), size);
+        one.drop_all(elem);
     }
 }
 
@@ -393,18 +392,29 @@ unsafe fn insert<K: Hash + Eq>(
     value_size: usize,
     elem: &Elem,
 ) -> bool {
+    /// Runs its function when a panic ends the scope.
+    struct OnPanic<F: Fn()>(F);
+    impl<F: Fn()> Drop for OnPanic<F> {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
     // SAFETY: the contract of this function. The places are in an entry.
     unsafe {
-        let (place, found) = find_or_add(core, &*key, elem);
-        if found {
+        // The hash or equality function of the key can panic.
+        let guard = OnPanic(|| drop_parts(key.cast(), size_of::<K>(), value, value_size, elem));
+        let hash = hash_key(&*key);
+        let place = find_hash::<K, K>(core, hash, &*key, elem);
+        std::mem::forget(guard);
+        if place.is_null() {
+            let entry = core.add(hash, elem);
+            ptr::copy_nonoverlapping(value, entry.add(elem.value as usize), value_size);
+            entry.add(elem.key as usize).cast::<K>().write(key.read());
+        } else {
             ptr::swap_nonoverlapping(place, value, value_size);
             key.drop_in_place();
-        } else {
-            ptr::copy_nonoverlapping(value, place, value_size);
-            let entry = place.sub(elem.value as usize);
-            entry.add(elem.key as usize).cast::<K>().write(key.read());
         }
-        found
+        !place.is_null()
     }
 }
 

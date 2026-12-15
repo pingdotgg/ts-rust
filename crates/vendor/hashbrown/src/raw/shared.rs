@@ -37,6 +37,14 @@ pub(super) struct Elem {
     drop: Option<unsafe fn(*mut u8)>,
 }
 
+/// What the shared code must know, with `Elem`, about the key and the value of an element.
+struct Pair {
+    key_size: usize,
+    /// The offset of the value.
+    value: usize,
+    value_size: usize,
+}
+
 /// The hash of the key at the pointer.
 type HashFn = unsafe fn(*const u8) -> u64;
 /// Whether the query at the first pointer is equal to the key at the second one.
@@ -137,14 +145,31 @@ impl RawTableInner {
         }
     }
 
-    /// Writes a value to its place. When there is an old one, it goes to `value`.
-    unsafe fn put_value(place: *mut u8, value: *mut u8, size: usize, found: bool) {
+    /// Puts a key and a value in the table. When the table has the key, the old value is now at
+    /// `value`, and the result is null. Else the result is the place of the key: the caller must
+    /// write it at once. A panic in `hash` or `eq` drops the key and the value.
+    #[inline(never)]
+    unsafe fn insert_elem(
+        &mut self,
+        key: *const u8,
+        value: *mut u8,
+        pair: &Pair,
+        hash: HashFn,
+        eq: EqFn,
+        elem: &Elem,
+    ) -> *mut u8 {
         unsafe {
+            let parts = guard((), |()| drop_parts(key, value, pair, elem));
+            let query = (&raw const key).cast();
+            let (ptr, found) = self.find_or_take(hash(key), query, eq, hash, elem);
+            mem::forget(parts);
+            let place = ptr.add(pair.value);
             if found {
-                ptr::swap_nonoverlapping(place, value, size);
-            } else {
-                ptr::copy_nonoverlapping(value, place, size);
+                ptr::swap_nonoverlapping(place, value, pair.value_size);
+                return ptr::null_mut();
             }
+            ptr::copy_nonoverlapping(value, place, pair.value_size);
+            ptr.add(elem.key)
         }
     }
 
@@ -224,6 +249,20 @@ impl RawTableInner {
     }
 }
 
+/// Drops a key and a value that are in no table. `Elem` drops only whole elements, so this makes a
+/// table of one element.
+#[cold]
+#[inline(never)]
+unsafe fn drop_parts(key: *const u8, value: *const u8, pair: &Pair, elem: &Elem) {
+    unsafe {
+        let mut one = RawTableInner::with_capacity(&Shared, elem.layout, 1);
+        let ptr = one.take(0, elem.layout.size);
+        ptr::copy_nonoverlapping(key, ptr.add(elem.key), pair.key_size);
+        ptr::copy_nonoverlapping(value, ptr.add(pair.value), pair.value_size);
+        one.drop_elems(elem);
+    }
+}
+
 /// The hasher of a shared map. It has no state (`HashMap::SHARED`), so each address is right.
 #[inline]
 unsafe fn hasher<'a, S>() -> &'a S {
@@ -282,13 +321,11 @@ where
 
 /// Puts a key and a value in the table. `true` when the table had the key: it keeps its own key, and
 /// the old value is now at `value`. The caller must not drop the key, nor the value after `false`.
-/// `offset` and `size` are those of the value.
 unsafe fn insert_key<K, S>(
     table: &mut RawTableInner,
     key: *mut K,
     value: *mut u8,
-    offset: usize,
-    size: usize,
+    pair: &Pair,
     elem: &Elem,
 ) -> bool
 where
@@ -296,14 +333,14 @@ where
     S: BuildHasher,
 {
     unsafe {
-        let (ptr, found) = find_or_take_key::<K, S>(table, &*key, elem);
-        RawTableInner::put_value(ptr.add(offset), value, size, found);
-        if found {
+        let (hash, eq) = (rehash::<K, S>, equal::<K, K>);
+        let place = table.insert_elem(key.cast(), value, pair, hash, eq, elem);
+        if place.is_null() {
             key.drop_in_place();
         } else {
-            ptr.add(elem.key).cast::<K>().write(key.read());
+            place.cast::<K>().write(key.read());
         }
-        found
+        place.is_null()
     }
 }
 
@@ -342,6 +379,11 @@ where
 /// for each value type would be larger than its body.
 impl<K, V, A: Allocator> RawTable<(K, V), A> {
     const ELEM: &'static Elem = &Elem::new::<(K, V)>(offset_of!((K, V), 0));
+    const PAIR: &'static Pair = &Pair {
+        key_size: size_of::<K>(),
+        value: offset_of!((K, V), 1),
+        value_size: size_of::<V>(),
+    };
 
     /// The element of a key.
     #[inline(always)]
@@ -371,8 +413,8 @@ impl<K, V, A: Allocator> RawTable<(K, V), A> {
         K: Hash + Eq,
         S: BuildHasher,
     {
-        if size_of::<(K, V)>() <= 16 && !<(K, V)>::NEEDS_DROP {
-            // The hot maps have such elements. A typed write is faster, and not larger.
+        if size_of::<(K, V)>() <= 32 && !<(K, V)>::NEEDS_DROP {
+            // The hot maps have such elements. A typed write is faster, and a panic leaks nothing.
             return unsafe {
                 let (ptr, found) = find_or_take_key::<K, S>(&mut self.table, &key, Self::ELEM);
                 let ptr = ptr.cast::<(K, V)>();
@@ -390,8 +432,7 @@ impl<K, V, A: Allocator> RawTable<(K, V), A> {
                 &mut self.table,
                 &raw mut *key,
                 value.as_mut_ptr().cast(),
-                offset_of!((K, V), 1),
-                size_of::<V>(),
+                Self::PAIR,
                 Self::ELEM,
             )
             .then(|| value.assume_init())
