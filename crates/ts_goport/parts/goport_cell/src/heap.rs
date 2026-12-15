@@ -451,8 +451,32 @@ fn take_pages(n: u32) -> u32 {
             fail("the program needs more than 32 GiB of compiler heap");
         }
         region::commit(region::base() + page as usize * PAGE, n as usize * PAGE);
+        let step = (page + n - 1) / STEP;
+        if page <= step * STEP {
+            ask_huge_pages(step..step + 1);
+        }
         page * PAGE_UNITS
     }
+}
+
+/// The region asks for huge pages in steps of this many pages.
+#[cfg(target_pointer_width = "64")]
+const STEP: u32 = (32 << 20) / PAGE as u32;
+
+#[cfg(target_pointer_width = "64")]
+fn ask_huge_pages(steps: std::ops::Range<u32>) {
+    let bytes = |steps: u32| (steps * STEP) as usize * PAGE;
+    crate::thp::grow(
+        std::ptr::with_exposed_provenance_mut(region::base() + bytes(steps.start)),
+        bytes(steps.len() as u32),
+    );
+}
+
+/// `thp::start` made its choice: asks for the part that is in use already.
+#[cfg(target_os = "linux")]
+pub(crate) fn started() {
+    #[cfg(target_pointer_width = "64")]
+    ask_huge_pages(0..NEXT_PAGE.load(Ordering::Relaxed).div_ceil(STEP));
 }
 
 // ── Field access ──────────────────────────────────────────────────────
