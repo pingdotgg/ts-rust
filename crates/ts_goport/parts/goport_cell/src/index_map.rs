@@ -985,6 +985,16 @@ impl<K> IndexSet<K> {
     }
 
     #[inline]
+    pub fn capacity(&self) -> usize {
+        self.map.capacity()
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        self.map.clear();
+    }
+
+    #[inline]
     pub fn iter(&self) -> SetIter<'_, K> {
         self.map.keys()
     }
