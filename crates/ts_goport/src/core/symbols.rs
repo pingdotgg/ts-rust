@@ -524,10 +524,11 @@ const LINKS: usize = 24;
 
 heap_struct! {
     // Go: ast/symbol.go:10 Symbol
-    /// Go `*ast.Symbol`. Other checkers read a symbol that a binder made, so a
-    /// checker writes only its id and its links: the first checker that needs
-    /// links takes the place in the symbol (`links_state`), and only this
-    /// checker reads and writes it then.
+    /// Go `*ast.Symbol`. All checkers read a symbol that a binder made, so a
+    /// checker writes only three things to it. The id and the mark of a merge
+    /// (`mark_merged`) are for all. The links are for the first checker that
+    /// needs them: it takes the place in the symbol (`links_state`), and only
+    /// this checker reads and writes it then.
     pub struct SymbolId: (48) [
         /// The Go id (`ast::get_symbol_id`), or 0 before the first use.
         go_id, publish_go_id: u32 = LINKS;
@@ -535,7 +536,8 @@ heap_struct! {
         links_state, publish_links_state: u32 = LINKS + 4;
     ] {
         flags, set_flags: SymbolFlags = 0;
-        /// Non-zero only in transient symbols created by Checker.
+        /// Go: non-zero only in transient symbols created by Checker. All
+        /// symbols can have the marks of `CheckFlags::NOT_IN_GO`.
         check_flags, set_check_flags: CheckFlags = 4;
         name, set_name: Name = 8;
         declarations, store_declarations: List<Node> = 12;
