@@ -611,6 +611,7 @@ impl Checker {
         result
             .as_type_parameter()
             .set_constraint(no_constraint_type);
+        result.set_is_restrictive(true);
         self.cached_types.insert(key, result);
         result
     }
@@ -1397,7 +1398,9 @@ impl Checker {
     /// `new_type` for a type that is allocated: sets the header.
     fn add_type(&mut self, t: TypeId, flags: TypeFlags, object_flags: ObjectFlags) {
         self.type_count += 1;
-        t.set_id(self.type_count);
+        if !self.shared_rules.heights || self.start_type_count == 0 {
+            t.set_id(self.type_count);
+        }
         t.set_flags(flags);
         t.set_object_flags(object_flags.without(
             ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED

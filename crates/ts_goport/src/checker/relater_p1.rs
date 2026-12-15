@@ -1964,7 +1964,7 @@ impl Checker {
                     if self.has_matching_recursion_identity(t, identity) {
                         // We only count occurrences with a higher type id than the previous occurrence, since higher
                         // type ids are an indicator of newer instantiations caused by recursion.
-                        let id = t.id();
+                        let id = self.type_height(t);
                         if id >= last_type_id {
                             count += 1;
                             if count >= max_depth {
@@ -1977,6 +1977,109 @@ impl Checker {
             }
         }
         false
+    }
+
+    /// The number of `t` that `isDeeplyNestedType` compares: Go `t.id`, or
+    /// under `SharedRules::heights` the height of `t`.
+    ///
+    /// Go reads a higher id as "a newer instantiation, made by recursion"
+    /// (relater.go:783). The height is one more than the highest part of a
+    /// type. So an instantiation that contains the one before it is always
+    /// higher, and the answer depends only on the types. A type of the start
+    /// keeps its number, and each other type is higher than all of those.
+    /// PERF: made at the first question, because few types get one.
+    #[inline(always)]
+    pub(crate) fn type_height(&self, t: TypeId) -> u32 {
+        let height = t.id();
+        if height != 0 {
+            return height;
+        }
+        self.make_type_height(t)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn make_type_height(&self, t: TypeId) -> u32 {
+        let height = self.highest_part(t).max(self.start_type_count) + 1;
+        t.set_id(height);
+        height
+    }
+
+    /// The height of the highest part of `t`. A part is a type that the
+    /// constructor of `t` got: it is older than `t`, and no part changes.
+    fn highest_part(&self, t: TypeId) -> u32 {
+        let highest = |types: &[TypeId]| types.iter().map(|&t| self.type_height(t)).max();
+        let of = |t: TypeId| if t.is_nil() { 0 } else { self.type_height(t) };
+        match t.kind() {
+            // A fresh literal has its regular type. A regular type has itself.
+            TypeKind::Literal if t.regular_type() != t => of(t.regular_type()),
+            // The first half of the mapper of a fresh type parameter maps the
+            // original to `t`, the second half is the mapper of its owner.
+            TypeKind::TypeParameter if t.mapper().data() == MapperData::Composite => {
+                of(t.target()).max(self.mapper_height(t.mapper().m2()))
+            }
+            TypeKind::TypeParameter | TypeKind::Index | TypeKind::StringMapping => of(t.target()),
+            TypeKind::IndexedAccess => of(t.object_type()).max(of(t.index_type())),
+            TypeKind::Substitution => of(t.base_type()).max(of(t.constraint())),
+            TypeKind::Conditional => of(t.check_type())
+                .max(of(t.extends_type()))
+                .max(self.mapper_height(t.mapper())),
+            TypeKind::Union | TypeKind::Intersection | TypeKind::TemplateLiteral => {
+                highest(&t.types()).unwrap_or(0)
+            }
+            // As for a type parameter: the first half maps the type parameter
+            // of the mapped type.
+            TypeKind::Mapped if t.mapper().data() == MapperData::Composite => {
+                of(t.target()).max(self.mapper_height(t.mapper().m2()))
+            }
+            // The second half is the mapper of the first caller
+            // (checker.go:22900).
+            TypeKind::Object
+                if t.object_flags()
+                    .intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
+                    && t.mapper().data() == MapperData::Composite =>
+            {
+                of(t.target()).max(self.mapper_height(t.mapper().m1()))
+            }
+            TypeKind::Object | TypeKind::InstantiationExpression | TypeKind::Mapped => {
+                of(t.target()).max(self.mapper_height(t.mapper()))
+            }
+            TypeKind::ReverseMapped => of(t.source())
+                .max(of(t.mapped_type()))
+                .max(of(t.constraint_type())),
+            TypeKind::EvolvingArray => of(t.element_type()),
+            // The type arguments of a deferred reference are lazy.
+            TypeKind::TypeReference if t.node().is_some() => {
+                of(t.target()).max(self.mapper_height(t.mapper()))
+            }
+            TypeKind::TypeReference => {
+                of(t.target()).max(highest(&t.resolved_type_arguments()).unwrap_or(0))
+            }
+            _ => 0,
+        }
+    }
+
+    /// The height of the highest target of a mapper.
+    fn mapper_height(&self, m: MapperId) -> u32 {
+        match m.data() {
+            MapperData::Simple | MapperData::ArrayToSingle => self.type_height(m.target()),
+            MapperData::Array => {
+                let targets = m.targets();
+                targets
+                    .iter()
+                    .map(|&t| self.type_height(t))
+                    .max()
+                    .unwrap_or(0)
+            }
+            MapperData::Merged | MapperData::Composite => {
+                self.mapper_height(m.m1()).max(self.mapper_height(m.m2()))
+            }
+            // These have no list of targets.
+            MapperData::Base
+            | MapperData::Deferred
+            | MapperData::Function
+            | MapperData::Inference => 0,
+        }
     }
 
     // PORT: perf. The recursion id kept for each entry of the relater stacks
@@ -2058,7 +2161,7 @@ impl Checker {
                 if matching {
                     // We only count occurrences with a higher type id than the previous occurrence, since higher
                     // type ids are an indicator of newer instantiations caused by recursion.
-                    let id = t.id();
+                    let id = self.type_height(t);
                     if id >= last_type_id {
                         count += 1;
                         if count >= max_depth {

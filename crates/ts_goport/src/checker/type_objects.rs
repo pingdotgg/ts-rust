@@ -258,6 +258,12 @@ heap_bits! {
     key_property_known, set_key_property_known = 12;
     /// PORT: the type has `LazyMembers` (`member_layout.rs`).
     has_lazy_members, set_has_lazy_members = 13;
+    /// PORT: no Go field. The constructor of the object type set its members,
+    /// so they are not lazy (`compare_type_structure`).
+    has_given_members, set_has_given_members = 14;
+    /// PORT: no Go field. TypeParameter: from `getRestrictiveTypeParameter`
+    /// (`compare_type_structure`).
+    is_restrictive, set_is_restrictive = 15;
 }
 
 /// The Go struct that a type's data is.

@@ -1170,6 +1170,7 @@ impl Checker {
                 result.set_object_flags(result.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
                 result.set_members(self.get_members(t));
                 result.set_properties(self.get_properties(t));
+                result.set_has_given_members(true);
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::INTERSECTION) {

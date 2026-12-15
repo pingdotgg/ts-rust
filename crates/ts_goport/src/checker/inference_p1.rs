@@ -1240,13 +1240,14 @@ impl Checker {
             if matching {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
                 // type ids are an indicator of newer instantiations caused by recursion.
-                if t.id() >= last_type_id {
+                let id = self.type_height(t);
+                if id >= last_type_id {
                     count += 1;
                     if count >= max_depth {
                         return true;
                     }
                 }
-                last_type_id = t.id();
+                last_type_id = id;
             }
         }
         false
@@ -1270,6 +1271,8 @@ impl Checker {
     // valid while the entry is on the stack.
     #[inline]
     pub fn inference_stack_ids(&self, t: TypeId, out: &mut Vec<RecursionKey>) -> StackIds {
+        // `InferenceStack::push` compares the number of `t`.
+        self.type_height(t);
         if !t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED)
             && !t
                 .flags()

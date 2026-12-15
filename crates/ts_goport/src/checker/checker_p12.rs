@@ -753,6 +753,7 @@ impl Checker {
                     &t.index_infos(),
                 );
                 result.set_node(state.node);
+                result.set_has_given_members(true);
                 return result;
             }
         } else if flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE) {

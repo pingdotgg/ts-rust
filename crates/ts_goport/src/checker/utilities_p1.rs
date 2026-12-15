@@ -546,6 +546,30 @@ impl Checker {
 
     // Go: checker/utilities.go:366 compareSymbolsWorker
     pub fn compare_symbols_worker(&self, s1: SymbolId, s2: SymbolId) -> i32 {
+        let r = self.compare_symbols_by_declaration(s1, s2);
+        if r != 0 || s1 == s2 {
+            return r;
+        }
+        // Fall back to symbol IDs. This is a last resort that should happen only when symbols have
+        // no declaration and duplicate names.
+        if self.shared_rules.symbol_order {
+            // Such symbols have one text, so their order cannot be seen.
+            let place = |s: SymbolId| self.shared_rules.place(s.bits());
+            return place(s1).cmp(&place(s2)) as i32;
+        }
+        // PERF: a run merge must not give an id (see `union_runs`).
+        if self.type_order.merging.get() && (s1.go_id() == 0 || s2.go_id() == 0) {
+            self.type_order.needs_id.set(true);
+            return 1;
+        }
+        let id1 = get_symbol_id(s1);
+        let id2 = get_symbol_id(s2);
+        id1.cmp(&id2) as i32
+    }
+
+    /// `compare_symbols_worker` without its last step: 0 also for two
+    /// symbols that have one declaration, or none, and one name.
+    fn compare_symbols_by_declaration(&self, s1: SymbolId, s2: SymbolId) -> i32 {
         if s1 == s2 {
             return 0;
         }
@@ -565,20 +589,41 @@ impl Checker {
         } else if !s2.declarations().is_empty() {
             return 1;
         }
-        let r = compare_strings(&s1.name(), &s2.name());
+        let (name1, name2) = (s1.name(), s2.name());
+        if self.shared_rules.symbol_order && name1 != name2 && name1.is_internal() {
+            return self.compare_internal_names(s1, s2);
+        }
+        compare_strings(&name1, &name2)
+    }
+
+    /// Go `strings.Compare` of two names (utilities.go:384), without the
+    /// symbol ids in them. The name of a member with a unique symbol as its
+    /// name is `__@<name>@<id>` (checker.go:23519). When all before the id
+    /// is equal, Go compares the digits of the ids. Here the two unique
+    /// symbols are compared, by their declarations.
+    fn compare_internal_names(&self, s1: SymbolId, s2: SymbolId) -> i32 {
+        let unique_symbol = |s: SymbolId| {
+            let t = self.value_symbol_links_without_id(s).name_type();
+            if t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
+                t.symbol()
+            } else {
+                SymbolId::NIL
+            }
+        };
+        let (name1, name2) = (s1.name(), s2.name());
+        let (unique1, unique2) = (unique_symbol(s1), unique_symbol(s2));
+        if unique1.is_nil() || unique2.is_nil() {
+            return compare_strings(&name1, &name2);
+        }
+        let before_id = |name: Name| {
+            let name = name.as_str();
+            &name[..=name.rfind('@').unwrap_or(0)]
+        };
+        let r = compare_strings(before_id(name1), before_id(name2));
         if r != 0 {
             return r;
         }
-        // Fall back to symbol IDs. This is a last resort that should happen only when symbols have
-        // no declaration and duplicate names.
-        // PERF: a run merge must not give an id (see `union_runs`).
-        if self.type_order.merging.get() && (s1.go_id() == 0 || s2.go_id() == 0) {
-            self.type_order.needs_id.set(true);
-            return 1;
-        }
-        let id1 = get_symbol_id(s1);
-        let id2 = get_symbol_id(s2);
-        id1.cmp(&id2) as i32
+        self.compare_symbols_worker(unique1, unique2)
     }
 
     // Go: checker/utilities.go:393 compareNodes
@@ -769,7 +814,7 @@ impl Checker {
                         self.type_order.not_transitive.set(true);
                     }
                 }
-                let c = self.compare_symbols_worker(t1.symbol(), t2.symbol());
+                let c = self.compare_symbols_of_types(t1.symbol(), t2.symbol());
                 if c != 0 {
                     return c;
                 }
@@ -901,7 +946,7 @@ impl Checker {
             .intersects(TypeFlags::ENUM | TypeFlags::ENUM_LITERAL | TypeFlags::UNIQUE_ES_SYMBOL)
         {
             // Enum members are ordered by their symbol (and thus their declaration order).
-            let c = self.compare_symbols_worker(t1.symbol(), t2.symbol());
+            let c = self.compare_symbols_of_types(t1.symbol(), t2.symbol());
             if c != 0 {
                 return c;
             }
@@ -934,7 +979,7 @@ impl Checker {
                 return -1;
             }
         } else if t1.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-            let c = self.compare_symbols_worker(t1.symbol(), t2.symbol());
+            let c = self.compare_symbols_of_types(t1.symbol(), t2.symbol());
             if c != 0 {
                 return c;
             }
@@ -1019,9 +1064,276 @@ impl Checker {
             }
         }
         // Fall back to type IDs. This results in type creation order for built-in types.
+        if self.shared_rules.type_order || self.shared_rules.heights {
+            return self.compare_type_structure(t1, t2);
+        }
         clamp_compare(i64::from(t1.id()) - i64::from(t2.id()))
     }
+
+    /// Go `t1.checker.compareSymbols` in `CompareTypes`. Under
+    /// `SharedRules::type_order` two symbols with one declaration and one
+    /// name are equal here, so that the structure of the types decides.
+    fn compare_symbols_of_types(&self, s1: SymbolId, s2: SymbolId) -> i32 {
+        if self.shared_rules.type_order {
+            self.compare_symbols_by_declaration(s1, s2)
+        } else {
+            self.compare_symbols_worker(s1, s2)
+        }
+    }
+
+    /// The last step of `compare_types` when types have no creation numbers.
+    /// Go: checker/utilities.go:625 `t1.id - t2.id`
+    ///
+    /// Two different types come here only when all that Go compares is equal.
+    /// It reads only what the constructor of a type has set. A lazy value is
+    /// not there at each time, so with it the order could change, and the
+    /// binary search in unions needs one order. Types that are equal here
+    /// also print the same text. So their order is not in the output, and
+    /// their places decide it.
+    #[cold]
+    #[inline(never)]
+    fn compare_type_structure(&self, t1: TypeId, t2: TypeId) -> i32 {
+        // Each run makes the types of the start in Go's order, before all
+        // others.
+        let start = |t: TypeId| {
+            if t.id() != 0 && t.id() <= self.start_type_count || self.start_type_count == 0 {
+                t.id()
+            } else {
+                u32::MAX
+            }
+        };
+        let mut c = start(t1).cmp(&start(t2)) as i32;
+        if c == 0 && self.shared_rules.type_order {
+            c = self.compare_given_parts(t1, t2);
+        }
+        if c != 0 {
+            return c;
+        }
+        let place = |t: TypeId| self.shared_rules.place(t.bits());
+        place(t1).cmp(&place(t2)) as i32
+    }
+
+    /// The parts of two types that their constructors set and that Go
+    /// `CompareTypes` does not read.
+    fn compare_given_parts(&self, t1: TypeId, t2: TypeId) -> i32 {
+        if t1.kind() != t2.kind() {
+            return t1.kind() as i32 - t2.kind() as i32;
+        }
+        match t1.kind() {
+            // Go makes a fresh literal after its regular type, and from it.
+            TypeKind::Literal => {
+                let is_fresh = |t: TypeId| t.regular_type() != t;
+                is_fresh(t1).cmp(&is_fresh(t2)) as i32
+            }
+            TypeKind::TypeParameter => self.compare_type_parameters(t1, t2),
+            TypeKind::IndexedAccess => t1.access_flags().0.cmp(&t2.access_flags().0) as i32,
+            TypeKind::Conditional => {
+                let c = self.compare_types(t1.check_type(), t2.check_type());
+                if c != 0 {
+                    return c;
+                }
+                let c = self.compare_types(t1.extends_type(), t2.extends_type());
+                if c != 0 {
+                    return c;
+                }
+                self.compare_mapper_parts(t1.combined_mapper(), t2.combined_mapper())
+            }
+            TypeKind::EvolvingArray => self.compare_types(t1.element_type(), t2.element_type()),
+            kind if kind.is_object() => {
+                let given = |t: TypeId| i32::from(t.has_given_members());
+                let mut c = given(t1) - given(t2);
+                if c == 0 && t1.has_given_members() {
+                    c = self.compare_given_members(t1, t2);
+                }
+                if c == 0 {
+                    c = self.compare_mapper_parts(t1.mapper(), t2.mapper());
+                }
+                if c == 0 {
+                    let flags = |t: TypeId| (t.object_flags() & GIVEN_OBJECT_FLAGS).0;
+                    c = flags(t1).cmp(&flags(t2)) as i32;
+                }
+                c
+            }
+            _ => 0,
+        }
+    }
+
+    /// Type parameters with one symbol: the declared one, then its copies.
+    fn compare_type_parameters(&self, t1: TypeId, t2: TypeId) -> i32 {
+        let order = |t: TypeId| (t.is_distributed(), t.is_restrictive(), t.target().is_some());
+        let c = order(t1).cmp(&order(t2)) as i32;
+        if c != 0 {
+            return c;
+        }
+        let c = self.compare_types(t1.target(), t2.target());
+        if c != 0 {
+            return c;
+        }
+        if t1.is_distributed() {
+            return self.compare_types(t1.constraint(), t2.constraint());
+        }
+        // The first half of the mapper maps to the type parameter itself.
+        let outer = |t: TypeId| {
+            if t.mapper().data() == MapperData::Composite {
+                t.mapper().m2()
+            } else {
+                MapperId::NIL
+            }
+        };
+        self.compare_mapper_parts(outer(t1), outer(t2))
+    }
+
+    /// `compare_type_mappers`, and also the mappers that it takes as equal.
+    fn compare_mapper_parts(&self, m1: MapperId, m2: MapperId) -> i32 {
+        if m1 == m2 {
+            return 0;
+        }
+        if m1.data() != m2.data() {
+            return m1.data() as i32 - m2.data() as i32;
+        }
+        match m1.data() {
+            MapperData::Composite | MapperData::Merged => {
+                let c = self.compare_mapper_parts(m1.m1(), m2.m1());
+                if c != 0 {
+                    return c;
+                }
+                self.compare_mapper_parts(m1.m2(), m2.m2())
+            }
+            MapperData::ArrayToSingle => {
+                let c = self.compare_type_lists(&m1.sources(), &m2.sources());
+                if c != 0 {
+                    return c;
+                }
+                self.compare_types(m1.target(), m2.target())
+            }
+            _ => self.compare_type_mappers(m1, m2),
+        }
+    }
+
+    /// The members of two types that got them from their constructors.
+    fn compare_given_members(&self, t1: TypeId, t2: TypeId) -> i32 {
+        let (p1, p2) = (self.layout_properties(t1), self.layout_properties(t2));
+        let c = p1.len().cmp(&p2.len()) as i32;
+        if c != 0 {
+            return c;
+        }
+        for (s1, s2) in p1.into_iter().zip(p2) {
+            let c = self.compare_given_properties(s1, s2);
+            if c != 0 {
+                return c;
+            }
+        }
+        let c = t1.call_signature_count() - t2.call_signature_count();
+        if c != 0 {
+            return c;
+        }
+        let c = self.compare_signature_lists(&t1.signatures(), &t2.signatures());
+        if c != 0 {
+            return c;
+        }
+        let (i1, i2) = (t1.index_infos(), t2.index_infos());
+        let c = i1.len().cmp(&i2.len()) as i32;
+        if c != 0 {
+            return c;
+        }
+        for (i1, i2) in i1.into_iter().zip(i2) {
+            let c = self.compare_types(i1.key_type(), i2.key_type());
+            if c != 0 {
+                return c;
+            }
+            let c = self.compare_types(i1.value_type(), i2.value_type());
+            if c != 0 {
+                return c;
+            }
+        }
+        0
+    }
+
+    fn compare_given_properties(&self, s1: SymbolId, s2: SymbolId) -> i32 {
+        if s1 == s2 {
+            return 0;
+        }
+        let c = self.compare_symbols_by_declaration(s1, s2);
+        if c != 0 {
+            return c;
+        }
+        let c = s1.flags().0.cmp(&s2.flags().0) as i32;
+        if c != 0 {
+            return c;
+        }
+        let c = s1.check_flags().0.cmp(&s2.check_flags().0) as i32;
+        if c != 0 {
+            return c;
+        }
+        let lazy = CheckFlags::INSTANTIATED
+            | CheckFlags::MAPPED
+            | CheckFlags::REVERSE_MAPPED
+            | CheckFlags::DEFERRED_TYPE
+            | CheckFlags::LATE;
+        let links = |s: SymbolId| self.value_symbol_links_without_id(s);
+        if s1.flags().intersects(SymbolFlags::TRANSIENT) && !s1.check_flags().intersects(lazy) {
+            return self.compare_types(links(s1).resolved_type(), links(s2).resolved_type());
+        }
+        let c = self.compare_symbols_by_declaration(links(s1).target(), links(s2).target());
+        if c != 0 {
+            return c;
+        }
+        self.compare_mapper_parts(links(s1).mapper(), links(s2).mapper())
+    }
+
+    fn compare_signature_lists(&self, s1: &[SignatureId], s2: &[SignatureId]) -> i32 {
+        let c = s1.len().cmp(&s2.len()) as i32;
+        if c != 0 {
+            return c;
+        }
+        for (&s1, &s2) in s1.iter().zip(s2) {
+            let c = self.compare_signature_parts(s1, s2);
+            if c != 0 {
+                return c;
+            }
+        }
+        0
+    }
+
+    fn compare_signature_parts(&self, s1: SignatureId, s2: SignatureId) -> i32 {
+        if s1 == s2 {
+            return 0;
+        }
+        if s1.is_nil() || s2.is_nil() {
+            return if s1.is_nil() { -1 } else { 1 };
+        }
+        let c = self.compare_nodes(s1.declaration(), s2.declaration());
+        if c != 0 {
+            return c;
+        }
+        let c = s1.flags().0.cmp(&s2.flags().0) as i32;
+        if c != 0 {
+            return c;
+        }
+        let c = self.compare_signature_parts(s1.target(), s2.target());
+        if c != 0 {
+            return c;
+        }
+        let c = self.compare_mapper_parts(s1.mapper(), s2.mapper());
+        if c != 0 {
+            return c;
+        }
+        self.compare_signature_lists(&s1.composite().signatures(), &s2.composite().signatures())
+    }
 }
+
+/// The object flags that the constructor of an object type sets and that no
+/// lazy step changes.
+const GIVEN_OBJECT_FLAGS: ObjectFlags = ObjectFlags(
+    ObjectFlags::OBJECT_LITERAL.0
+        | ObjectFlags::ARRAY_LITERAL.0
+        | ObjectFlags::FRESH_LITERAL.0
+        | ObjectFlags::JSX_ATTRIBUTES.0
+        | ObjectFlags::INSTANTIATED.0
+        | ObjectFlags::CONTAINS_SPREAD.0
+        | ObjectFlags::OBJECT_REST_TYPE.0
+        | ObjectFlags::PROPAGATING_FLAGS.0,
+);
 
 /// The first 8 Go bytes of `s` as a big-endian number, in an order that
 /// never contradicts Go `strings.Compare`. ASCII bytes are their own Go
@@ -1146,7 +1458,11 @@ impl Checker {
         }
         // Keep distinct same-named declarations together before comparing alias arguments or structure.
         // PORT: Go `t1.checker.compareSymbols` is always the worker (see `compare_types`).
-        self.compare_symbols_worker(s1, s2)
+        let c = self.compare_symbols_of_types(s1, s2);
+        if c != 0 {
+            return c;
+        }
+        self.compare_type_lists(&t1.alias().type_arguments(), &t2.alias().type_arguments())
     }
 }
 

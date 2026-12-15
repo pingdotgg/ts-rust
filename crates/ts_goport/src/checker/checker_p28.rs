@@ -65,6 +65,7 @@ impl Checker {
             construct_signatures,
             index_infos,
         );
+        t.set_has_given_members(true);
         t
     }
 
@@ -994,7 +995,9 @@ impl Checker {
                 || types[1].flags().intersects(TypeFlags::UNION))
         {
             let (mut id1, mut id2) = (types[0], types[1]);
-            if id1.id() > id2.id() {
+            // Go swaps by id. The two only have to come in one order in each
+            // call.
+            if id1.bits() > id2.bits() {
                 std::mem::swap(&mut id1, &mut id2);
             }
             let key = UnionOfUnionKey {
