@@ -1328,7 +1328,7 @@ pub trait ParseConfigHost {
         let threads = if single_threaded || !crate::frontend::bundled::is_wrapped_os_fs(&fs) {
             1
         } else {
-            crate::program::ThreadBudget::current().parse_threads(false)
+            crate::program::ThreadBudget::current().threads(false)
         };
         get_file_names_from_config_specs(
             config_file_specs,

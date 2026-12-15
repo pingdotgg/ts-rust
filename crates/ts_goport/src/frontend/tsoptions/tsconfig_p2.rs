@@ -2043,7 +2043,7 @@ pub(crate) fn get_file_names_from_config_specs(
             &supported_extensions
         };
         let flat_extensions: Vec<String> = extensions.iter().flatten().cloned().collect();
-        let files = if threads > 1 {
+        let files = if !cfg!(target_family = "wasm") && threads > 1 {
             read_os_directory(
                 host,
                 &base_path,
