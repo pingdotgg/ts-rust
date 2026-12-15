@@ -669,8 +669,7 @@ impl Checker {
         // The list of the members keeps the order of this file.
         self.leaves_order.set(true);
         let (symbol1, symbol2) = (type1.symbol(), type2.symbol());
-        self.import_decides(type1);
-        self.import_decides(type2);
+        self.symbol_order_decides([type1, type2]);
         if self.is_of_this_file(type1) && self.is_of_this_file(type2) {
             return type1.number().cmp(&type2.number()) as i32;
         }

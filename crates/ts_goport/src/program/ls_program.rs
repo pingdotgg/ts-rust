@@ -1035,6 +1035,7 @@ impl SplitInputs {
     fn fast_split(
         &self,
         checker_count: usize,
+        go_checker_count: usize,
         skip_lib_check: bool,
         redirect: impl Fn(&ResolvedModule) -> Option<Arc<SourceFile>>,
     ) -> CheckerSplit {
@@ -1052,7 +1053,9 @@ impl SplitInputs {
             .unzip();
         let weights = get_checker_association_weights(&base_weights, &import_counts);
         let weights = weights.into_iter().map(|weight| weight as u64).collect();
-        let split = Split::new(weights, &self.imports(redirect), checker_count);
+        let go_checkers = self.associations(go_checker_count, &redirect);
+        let imports = self.imports(redirect);
+        let split = Split::new(weights, &imports, go_checkers, checker_count);
         (split.checkers(), Some(split))
     }
 }
@@ -1112,12 +1115,14 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
     let files = Arc::clone(&inputs.files);
     let shares_files = crate::fast_mode::shares_files();
     let skip_lib_check = program.options().skip_lib_check.is_true();
+    let go_checker_count = super::go_checker_count(program);
     // With no thread, the pool makes the split.
     let Ok(split) = std::thread::Builder::new()
         .name("goport-split".to_string())
         .spawn(move || {
             if shares_files {
-                return inputs.fast_split(checker_count, skip_lib_check, |_| None);
+                return inputs
+                    .fast_split(checker_count, go_checker_count, skip_lib_check, |_| None);
             }
             (inputs.associations(checker_count, |_| None), None)
         })
@@ -1149,9 +1154,14 @@ pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> 
     }
     if crate::fast_mode::shares_files() && checker_count > 1 {
         let skip_lib_check = program.options().skip_lib_check.is_true();
-        return SplitInputs::of(program).fast_split(checker_count, skip_lib_check, |resolved| {
-            program.get_source_file_for_resolved_module(resolved)
-        });
+        let go_checker_count = super::go_checker_count(program);
+        let inputs = SplitInputs::of(program);
+        return inputs.fast_split(
+            checker_count,
+            go_checker_count,
+            skip_lib_check,
+            |resolved| program.get_source_file_for_resolved_module(resolved),
+        );
     }
     (get_checker_associations(program, checker_count), None)
 }

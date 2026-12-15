@@ -12,7 +12,8 @@
 //! only this file, or of this file after its imports:
 //! - What the check of this file made or asked for is as in that check
 //!   (`Checker::is_of_this_file`), when no import can have made it before. In
-//!   Go an import is checked before its importer (`Checker::import_with`).
+//!   Go a checker checks an import before its importer, when it has both
+//!   (`Checker::import_with`).
 //! - Where something of another file decides, that is a sign
 //!   (`Checker::first_decides`). A new checker checks the imports that decide,
 //!   and then the file again. A limit is a sign for the whole program
@@ -630,26 +631,31 @@ impl Checker {
         }
     }
 
-    /// The import that can have made `t` first, or nil. In Go it is checked
-    /// before its importer, in the same checker, so `t` has its order.
-    ///
-    /// Only a file that comes after the declarations of all names in `t` can
-    /// make `t`. So it is the last file that declares one of them, and there is
-    /// none when that is the file in check.
+    /// The import that can have made `t` first, or nil. When one checker of Go
+    /// has both files, it checks the import before the importer, so `t` has
+    /// the order of the import.
     fn import_with(&self, t: TypeId) -> Node {
+        let import = self.last_import_of(t);
+        if import.is_some() && same_checker_in_go(import, self.file_in_check) {
+            import
+        } else {
+            Node::NIL
+        }
+    }
+
+    /// The last import with a declaration of a name in `t`, or nil. Only a file
+    /// that comes after the declarations of all names in `t` can make `t`. So
+    /// there is none when this file has one of them.
+    fn last_import_of(&self, t: TypeId) -> Node {
         if self.checks_again || t.number() <= self.start_type_count {
             return Node::NIL;
         }
         let mut last = Node::NIL;
         self.last_file_of(t, &mut last, &mut 200);
-        if last.is_some()
+        let is_before = last.is_some()
             && self.file_in_check.is_some()
-            && self.compare_nodes(last, self.file_in_check) < 0
-        {
-            last
-        } else {
-            Node::NIL
-        }
+            && self.compare_nodes(last, self.file_in_check) < 0;
+        if is_before { last } else { Node::NIL }
     }
 
     /// Sets `last` to the last checked file with a declaration of a name in `t`.
@@ -678,6 +684,20 @@ impl Checker {
     pub fn import_decides(&self, t: TypeId) {
         if self.import_with(t).is_some() {
             self.order_decides(&[&[t]]);
+        }
+    }
+
+    /// `first_decides` when an import can have asked for one of these unique
+    /// symbols. Go counts the symbols of all checkers together
+    /// (`GetSymbolId`), so another checker can have the import.
+    pub fn symbol_order_decides(&self, types: [TypeId; 2]) {
+        let imports = types.map(|t| self.last_import_of(t));
+        let mut imports = imports.into_iter().filter(|import| import.is_some());
+        if !self.first_file_decides.get() {
+            self.deciding_imports.borrow_mut().extend(imports.clone());
+        }
+        if imports.next().is_some() {
+            self.first_decides();
         }
     }
 

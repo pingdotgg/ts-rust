@@ -28,6 +28,8 @@ pub(super) struct Split {
     kept: Vec<usize>,
     /// The work of each program file.
     weights: Vec<u64>,
+    /// The checker of each program file in Go (`same_checker_in_go`).
+    pub(super) go_checkers: Vec<usize>,
     threads: Threads,
 }
 
@@ -40,7 +42,12 @@ impl Split {
     // files of a program come after their imports, so neighbours have much in
     // common: on 11 projects this order needs as many instructions as groups
     // by directory or by import, and t3-server 17% fewer.
-    pub(super) fn new(weights: Vec<u64>, imports: &[Vec<usize>], count: usize) -> Split {
+    pub(super) fn new(
+        weights: Vec<u64>,
+        imports: &[Vec<usize>],
+        go_checkers: Vec<usize>,
+        count: usize,
+    ) -> Split {
         let mut queues = vec![Vec::new(); count];
         let mut kept = vec![0; count];
         if let Some(seed) = crate::fast_mode::random_split() {
@@ -54,6 +61,7 @@ impl Split {
                 queues,
                 kept,
                 weights,
+                go_checkers,
                 threads: Threads::default(),
             };
         }
@@ -107,6 +115,7 @@ impl Split {
             queues,
             kept,
             weights,
+            go_checkers,
             threads: Threads::default(),
         }
     }
