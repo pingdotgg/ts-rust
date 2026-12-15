@@ -8,6 +8,7 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
+use crate::checker::checker_p34::SettledAnswers;
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -1109,12 +1110,23 @@ pub struct Checker {
     pub antecedent_types: Vec<TypeId>,
     pub flow_analysis_disabled: bool,
     pub flow_invocation_count: i32,
+    /// The count at the start of the `get_type_of_expression` that runs now, or -1.
+    pub flow_count_reader: i32,
     pub flow_type_cache: FxHashMap<Node, TypeId>,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
     pub flow_node_reachable: FxHashMap<FlowNodeId, bool>,
     pub flow_node_post_super: FxHashMap<FlowNodeId, bool>,
     pub renamed_binding_elements_in_types: Vec<Node>,
+    /// PERF, not in Go: the type of a callee, and whether its check can start
+    /// a flow analysis (see `Checker::check_callee`).
+    pub(crate) settled_callees: SettledAnswers<(TypeId, bool)>,
+    /// PERF, not in Go: the type of a property (type, name) of a contextual type.
+    pub(crate) settled_property_types: SettledAnswers<TypeId>,
+    /// PERF, not in Go: the union of a type and `undefined`.
+    pub(crate) settled_optional_types: SettledAnswers<TypeId>,
+    /// PERF, not in Go: the number of contextual types that were asked for.
+    pub(crate) contextual_type_reads: u64,
     pub contextual_infos: Vec<ContextualInfo>,
     /// PERF, not in Go: the cached entry that the last change of
     /// `contextual_infos` popped, or the zero value.
@@ -1538,12 +1550,17 @@ impl Checker {
             antecedent_types: Vec::new(),
             flow_analysis_disabled: false,
             flow_invocation_count: 0,
+            flow_count_reader: -1,
             flow_type_cache: FxHashMap::default(),
             last_flow_node: FlowNodeId::NIL,
             last_flow_node_reachable: false,
             flow_node_reachable: FxHashMap::default(),
             flow_node_post_super: FxHashMap::default(),
             renamed_binding_elements_in_types: Vec::new(),
+            settled_callees: Default::default(),
+            settled_property_types: Default::default(),
+            settled_optional_types: Default::default(),
+            contextual_type_reads: 0,
             contextual_infos: Vec::new(),
             popped_contextual_info: ContextualInfo::default(),
             inference_context_infos: Vec::new(),

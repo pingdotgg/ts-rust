@@ -21,6 +21,11 @@ impl Checker {
         let object_literal = element.parent();
         let t = self.get_apparent_type_of_contextual_type(object_literal, context_flags);
         if t.is_some() {
+            // PERF: the symbol of this element has the same name, and no name type.
+            if is_identifier(element.name()) {
+                let name = element.name().text_name();
+                return self.get_type_of_property_of_contextual_type(t, name);
+            }
             if self.has_bindable_name(element) {
                 // For a (non-symbol) computed property, there is no reason to look up the name
                 // in the type. It will just be "__computed", which does not appear in any
@@ -992,6 +997,29 @@ impl Checker {
         name_type: TypeId,
     ) -> TypeId {
         let key: TableKey<'a> = name.into();
+        let name = match key {
+            TableKey::Name(name) if name_type.is_nil() => name,
+            _ => return self.get_type_of_property_of_contextual_type_worker(t, key, name_type),
+        };
+        // PERF: many literals have the same contextual type.
+        let settled_key = (t.bits(), name.0.bits());
+        if let Some(prop_type) = self.settled_property_types.get(settled_key) {
+            return prop_type;
+        }
+        let effects = self.effects();
+        let prop_type = self.get_type_of_property_of_contextual_type_worker(t, key, name_type);
+        if self.effects() == effects {
+            self.settled_property_types.put(settled_key, prop_type);
+        }
+        prop_type
+    }
+
+    fn get_type_of_property_of_contextual_type_worker(
+        &mut self,
+        t: TypeId,
+        key: TableKey<'_>,
+        name_type: TypeId,
+    ) -> TypeId {
         self.map_type_ex(
             t,
             &mut |c: &mut Checker, t: TypeId| -> TypeId {
@@ -1220,6 +1248,7 @@ impl Checker {
         node: Node,
         context_flags: ContextFlags,
     ) -> TypeId {
+        self.contextual_type_reads += 1;
         let Some(index) = self
             .cached_contextual_info(node)
             .filter(|_| context_flags == ContextFlags::NONE)

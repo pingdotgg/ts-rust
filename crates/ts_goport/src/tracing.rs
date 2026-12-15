@@ -704,9 +704,10 @@ impl Tracing {
 /// A trace event that has begun. It ends when it drops (Go calls the
 /// function that `Push` returns).
 ///
-/// PORT: the state is boxed so an `Option<Pop>` is one word on the stack of
-/// the recursive checker functions that hold one.
+/// PORT: the state is boxed so a `Pop` is one word on the stack of the
+/// recursive checker functions that hold one. The default is no event.
 #[must_use = "the trace event ends when this value drops; bind it to a named variable"]
+#[derive(Default)]
 pub struct Pop(Option<Box<PopState>>);
 
 struct PopState {

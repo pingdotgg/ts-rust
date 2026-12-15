@@ -25,6 +25,44 @@ const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::UNION)
     .union(TypeFlags::INTERSECTION);
 
+/// See `Checker::effects`.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Effects {
+    made: [u32; 4],
+    reported: [i32; 3],
+    pub flow_invocations: i32,
+    unsettled_reads: u64,
+}
+
+/// PERF, not in Go: a small table of answers that another evaluation gives
+/// again, with no effect (see `Checker::effects`). An answer takes the slot of
+/// its hash.
+pub(crate) struct SettledAnswers<T>([((u32, u32), T); 256]);
+
+impl<T: Copy + Default> Default for SettledAnswers<T> {
+    fn default() -> Self {
+        Self([Default::default(); 256])
+    }
+}
+
+impl<T: Copy> SettledAnswers<T> {
+    #[inline]
+    fn slot((a, b): (u32, u32)) -> usize {
+        (a.wrapping_add(b.rotate_left(16)).wrapping_mul(0x9E37_79B1) >> 24) as usize
+    }
+
+    #[inline]
+    pub fn get(&self, key: (u32, u32)) -> Option<T> {
+        let (kept, answer) = self.0[Self::slot(key)];
+        (kept == key).then_some(answer)
+    }
+
+    #[inline]
+    pub fn put(&mut self, key: (u32, u32), answer: T) {
+        self.0[Self::slot(key)] = (key, answer);
+    }
+}
+
 impl Checker {
     // Go: checker/checker.go:31499 instantiateInstantiableTypes
     pub fn instantiate_instantiable_types(&mut self, t: TypeId, mapper: MapperId) -> TypeId {
@@ -81,24 +119,28 @@ impl Checker {
         };
     }
 
-    /// PERF, not in Go: what an evaluation can make, count or fail to cache.
-    /// When this is equal before and after an evaluation, the evaluation read
-    /// only settled data: with the same contextual types and inference
-    /// contexts on the stacks, the next one gives the same answer and has no
-    /// effect. So it does not have to run.
+    /// PERF, not in Go: what an evaluation can make, report or count. When
+    /// this is equal before and after an evaluation, the evaluation read only
+    /// settled data: with the same contextual types and inference contexts on
+    /// the stacks, the next one gives the same answer and has no effect. So
+    /// it does not have to run.
     #[inline]
-    pub(crate) fn effects(&self) -> ([u32; 5], u64) {
-        (
-            [
+    pub(crate) fn effects(&self) -> Effects {
+        Effects {
+            made: [
                 self.type_count,
                 self.symbol_count,
                 self.signature_count,
                 self.total_instantiation_count,
-                self.flow_invocation_count as u32,
             ],
-            // A type resolution that found a circularity moves this mark.
-            self.const_type_variable_memo.mark,
-        )
+            reported: [
+                self.diagnostics.count,
+                self.suggestion_diagnostics.count,
+                self.deferred_diagnostic_callbacks.len() as i32,
+            ],
+            flow_invocations: self.flow_invocation_count,
+            unsettled_reads: self.const_type_variable_memo.mark,
+        }
     }
 
     /// PERF, not in Go: the index of the cached entry of `node`, when the

@@ -1059,8 +1059,17 @@ impl Checker {
             }
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
                 let expr = skip_parentheses(node.expression());
-                let mut symbol = SymbolId::NIL;
-                if is_entity_name_expression(expr) {
+                // PERF: a name that was resolved as a value resolves to the same symbol here.
+                let mut symbol = if is_identifier(expr) {
+                    self.linked_symbol(expr)
+                } else {
+                    SymbolId::NIL
+                };
+                if symbol.flags().intersects(SymbolFlags::VALUE)
+                    && !symbol.flags().intersects(SymbolFlags::ALIAS)
+                {
+                    symbol = self.get_merged_symbol(symbol);
+                } else if is_entity_name_expression(expr) {
                     symbol = self.resolve_entity_name(
                         expr,
                         SymbolFlags::VALUE,
@@ -1280,11 +1289,13 @@ impl Checker {
                             .intersects(NodeFlags::CONSTANT)
                         || is_parameter_declaration(root_declaration)
                     {
-                        if !self
+                        let is_in_check = self
                             .find_node_links(parent)
                             .flags()
-                            .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER)
-                        {
+                            .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER);
+                        // Another check can narrow here (see `Checker::effects`).
+                        self.const_type_variable_memo.mark += u64::from(is_in_check);
+                        if !is_in_check {
                             self.add_node_check_flags(parent, NodeCheckFlags::IN_CHECK_IDENTIFIER);
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
@@ -1525,6 +1536,12 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
+        self.get_resolved_symbol_slow(node)
+    }
+
+    // PERF: out of line, so the cached hit needs no stack frame.
+    #[inline(never)]
+    fn get_resolved_symbol_slow(&mut self, node: Node) -> SymbolId {
         let mut symbol = SymbolId::NIL;
         if !node_is_missing(node) {
             // PERF: the resolver builds the Go
@@ -1744,8 +1761,8 @@ impl Checker {
 /// filled. Of those fields, the base constraint of a conditional type keeps
 /// its first value; the conditions below keep the others:
 /// - `mark` did not move during the first walk. It moves when
-///   `push_type_resolution` fails (a field read gave a value that is not
-///   cached), when `get_actual_type_variable` makes an indexed access again
+///   `find_resolution_cycle_start_index` finds a cycle (a field read can give
+///   a value that is not cached), when `get_actual_type_variable` makes an indexed access again
 ///   (that call can read lazy state that has no guard), and at the
 ///   instantiation limits. An answer is stored only when `mark` did not move.
 /// - No later write replaced a non-nil value of a field that a walk reads:
@@ -1764,7 +1781,9 @@ pub(crate) struct ConstTypeVariableMemo {
     /// entry counts too), plus the entries that the growth copied in. The
     /// table grows when this reaches its length.
     added: usize,
-    /// Moves at each event that makes a walk in progress unsafe to store.
+    /// Moves at each event that makes a walk in progress unsafe to store:
+    /// an answer that another evaluation can give in another way (see also
+    /// `Checker::effects`).
     pub(crate) mark: u64,
 }
 

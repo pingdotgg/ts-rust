@@ -668,6 +668,7 @@ impl Checker {
      * @returns the contextual type of an expression.
      */
     pub fn get_contextual_type(&mut self, node: Node, context_flags: ContextFlags) -> TypeId {
+        self.contextual_type_reads += 1;
         if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return TypeId::NIL;
@@ -1467,6 +1468,8 @@ impl Checker {
         // that could cause infinite recursion. Instead, return anySignature.
         let signature;
         if self.linked_signature(call_target) == self.resolving_signature {
+            // Another evaluation can get the resolved one (see `Checker::effects`).
+            self.const_type_variable_memo.mark += 1;
             signature = self.resolving_signature;
         } else {
             signature = self.get_resolved_signature(call_target, None, CheckMode::NORMAL);
