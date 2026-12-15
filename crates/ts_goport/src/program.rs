@@ -1090,28 +1090,33 @@ pub fn bind_all() {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let unbound: Vec<Node> = program
+        let mut files: Vec<Node> = program
             .source_files()
             .filter(|file| file.file_bind.get().is_none())
             .map(|file| file.root)
             .collect();
+        for file in std::mem::take(&mut *bound_after_parse()) {
+            file.install();
+        }
+        let new_files = files.clone();
+        files.retain(|&file| !source_file_is_bound(file));
         if program.single_threaded() {
             // Go `core.singleThreadedWorkGroup` runs the queued binds
             // last-queued-first (core/workgroup.go:67).
-            for &file in unbound.iter().rev() {
+            for &file in files.iter().rev() {
                 let _trace = trace_bind_source_file(file);
                 bind_source_file(file);
             }
         } else {
             early
-                .get_or_insert_with(|| BindThreads::start(&unbound))
+                .get_or_insert_with(|| BindThreads::start(&files))
                 .finish();
             // The files that an early bind did not have.
-            for &file in &unbound {
+            for &file in &files {
                 bind_source_file(file);
             }
         }
-        give_private_name_class_ids(&unbound);
+        give_private_name_class_ids(&new_files);
         // Every program file is bound now, by this program or an earlier
         // one (a kept parse): mark the program bound, so its include
         // processor reads the bound CommonJS indicator from here on
@@ -1501,11 +1506,63 @@ impl BindThreads {
     }
 }
 
+/// True for the load of a one-program `tsc` process: a file is bound right
+/// after its parse (`bind_after_parse`).
+static BIND_AFTER_PARSE: AtomicBool = AtomicBool::new(false);
+
+/// The files that `bind_after_parse` bound. `bind_all` installs them.
+static BOUND_AFTER_PARSE: Mutex<Vec<BoundFile>> = Mutex::new(Vec::new());
+
+fn bound_after_parse() -> std::sync::MutexGuard<'static, Vec<BoundFile>> {
+    BOUND_AFTER_PARSE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// True when this process has no early bind: `GOPORT_EARLY_BIND=0`.
+fn early_bind_is_off() -> bool {
+    std::env::var_os("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
+}
+
+/// Turns `bind_after_parse` on. Call it before the one load of a `tsc`
+/// process with `options`.
+pub(crate) fn start_bind_after_parse(options: &CompilerOptions) {
+    // A trace has the binds that `bind_all` makes.
+    let on = options.generate_trace.is_empty() && !early_bind_is_off();
+    BIND_AFTER_PARSE.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn binds_after_parse() -> bool {
+    BIND_AFTER_PARSE.load(Ordering::Relaxed)
+}
+
+/// Binds `file` on the thread that just parsed it, when `binds_after_parse`.
+// PERF: the nodes are still in the cache of this core. At the end of the
+// load each one is a cache miss (VS Code, one thread: 4% of all cycles).
+// PORT: not in Go. `start_early_bind` says why the output is the same. A deep
+// file can overflow the stack, and Go does not bind it when another file has
+// a syntax error. A level of nesting has at least one byte of text and the
+// binder takes less than 320 bytes of stack for it, so a longer file waits.
+pub(crate) fn bind_after_parse(file: &SourceFile) {
+    if !binds_after_parse()
+        || !file.diagnostics.is_empty()
+        || !file.js_diagnostics.is_empty()
+        || file.text.len() > crate::gostd::stack::max_stack_size() / 320
+    {
+        return;
+    }
+    // After a panic, `bind_all` binds the file again, and that one prints.
+    if let Ok(bound) = crate::core::go_recover(|| bind_source_file_detached(file.root)) {
+        bound_after_parse().push(bound);
+    }
+}
+
 /// Starts the parallel bind of `program_files`, the files of a one-program
 /// `tsc` process, when they are loaded (`go_frontend::build_program`, after
-/// `set_prog`). `bind_all` waits for it and installs the files. Off with
-/// `--singleThreaded`, with tracing, with fewer than 2 bind threads, with
-/// `GOPORT_EARLY_BIND=0` and when a file has a syntactic diagnostic.
+/// `set_prog`), less those of `bind_after_parse`. `bind_all` waits for it and
+/// installs the files. Off with `--singleThreaded`, with tracing, with fewer
+/// than 2 bind threads, with `GOPORT_EARLY_BIND=0` and when a file has a
+/// syntactic diagnostic.
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
 // made (program.go:600 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
@@ -1523,19 +1580,17 @@ impl BindThreads {
 // PERF: the binds run while this thread makes the program state and the
 // syntactic diagnostics.
 pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
-    if single_threaded()
-        || crate::tracing::get().is_some()
-        || std::env::var_os("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
-    {
+    if single_threaded() || crate::tracing::get().is_some() || early_bind_is_off() {
         return;
     }
     let options = &prog().options;
+    let bound: FxHashSet<Node> = bound_after_parse().iter().map(BoundFile::root).collect();
     let mut files: Vec<Node> = Vec::with_capacity(program_files.len());
     for file in program_files {
         if has_syntactic_diagnostics(file, options) {
             return;
         }
-        if file.file_bind.get().is_none() {
+        if file.file_bind.get().is_none() && !bound.contains(&file.root) {
             files.push(file.root);
         }
     }

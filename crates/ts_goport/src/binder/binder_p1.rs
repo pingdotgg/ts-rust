@@ -91,6 +91,11 @@ pub struct BoundFile {
 }
 
 impl BoundFile {
+    /// The SourceFile node.
+    pub fn root(&self) -> Node {
+        self.file.as_ref().map_or(Node::NIL, |file| file.root)
+    }
+
     /// Gives the output to the file. Panics when the file is bound.
     pub fn install(self) {
         let file = self.file.clone().expect("the output is not taken");

@@ -1964,13 +1964,31 @@ struct PrefetchResult {
     /// The file text as the worker's OS file system read it.
     text: FileText,
     /// The parse of `text`. `None`: it panicked.
-    parse: Option<ParsedFile>,
+    parse: Option<WorkerParse>,
     /// The metadata that the worker found before the parse and parsed
     /// with, when the loader takes worker answers (`take_prefetched_meta`).
     meta: Option<WorkerMeta>,
     /// For a content-mapped file: the worker's transform result, whose
     /// virtual text `parse` parsed (`take_prefetched_mapped`).
     mapped: Option<MappedPrefetch>,
+}
+
+/// The parse of a worker.
+enum WorkerParse {
+    /// Freed when no loader takes it.
+    New(ParsedFile),
+    /// The worker binds the file next (`program::bind_after_parse`).
+    Registered(Arc<SourceFile>),
+}
+
+impl std::ops::Deref for WorkerParse {
+    type Target = SourceFileInfo;
+    fn deref(&self) -> &SourceFileInfo {
+        match self {
+            WorkerParse::New(parse) => &parse.info,
+            WorkerParse::Registered(file) => &file.info,
+        }
+    }
 }
 
 /// The transform result of a content-mapped job (`prefetch_mapped`).
@@ -4080,15 +4098,19 @@ fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
                     result.meta = meta.clone();
                 }
                 let parse = result.as_ref().and_then(|result| result.parse.as_ref());
-                let refs = parse.map(|parse| FileRefs::of(&parse.info));
+                let refs = parse.map(|parse| FileRefs::of(parse));
                 let synthetic = match (parse, &meta, &resolver, prep_config) {
                     (Some(parse), Some(_), Some(resolver), Some(config)) => {
-                        Some(resolver.synthetic_imports(config, &job.opts.path, &parse.info))
+                        Some(resolver.synthetic_imports(config, &job.opts.path, parse))
                     }
                     _ => None,
                 };
                 (result, refs, synthetic)
             }
+        };
+        let to_bind = match result.as_ref().and_then(|result| result.parse.as_ref()) {
+            Some(WorkerParse::Registered(file)) => Some(Arc::clone(file)),
+            _ => None,
         };
         running.finish(result);
         #[cfg(test)]
@@ -4107,6 +4129,10 @@ fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
                 resolver = None;
                 resolver_failed = true;
             }
+        }
+        // Other workers have the files that this one references now.
+        if let Some(file) = to_bind {
+            crate::program::bind_after_parse(&file);
         }
         // A job with no references (an unread file) is busy time too.
         if let Some(started) = started {
@@ -5396,7 +5422,12 @@ fn prefetch_parse(
     // A parse that panics panics on the loader too.
     let parse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _freeable = job.freeable.then(crate::ast::enter_freeable_parse);
-        parse_file(opts, text.clone(), job.script_kind)
+        let parse = parse_file(opts, text.clone(), job.script_kind);
+        if crate::program::binds_after_parse() && !job.freeable {
+            WorkerParse::Registered(parse.register())
+        } else {
+            WorkerParse::New(parse)
+        }
     }));
     Some(PrefetchResult {
         text,
@@ -5440,7 +5471,7 @@ fn prefetch_mapped(
             // (`contentmapper::parse_result`).
             let virtual_text = FileText::new(result.text.clone(), false);
             let parse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                parse_file(&opts, virtual_text, script_kind)
+                WorkerParse::New(parse_file(&opts, virtual_text, script_kind))
             }));
             parse.ok()
         }
@@ -5520,24 +5551,30 @@ pub(crate) fn take_prefetched_mapped(
         unusable();
         return None;
     }
-    let parse = parse
-        .zip(result.as_ref().ok())
-        .and_then(|(mut parse, result)| {
-            let mut want = opts.clone();
-            if crate::contentmapper::is_module_virtual_extension(&result.virtual_extension) {
-                want.external_module_indicator_options.force = true;
-            }
-            if !parse.info.is_parse_with(&want) {
-                unusable();
-                return None;
-            }
-            shared.count(|c| c.taken += 1);
-            parse.info.parse_options = want;
-            Some(parse)
-        });
+    let parse = parse.zip(result.as_ref().ok()).and_then(|(parse, result)| {
+        let WorkerParse::New(mut parse) = parse else {
+            return None;
+        };
+        let mut want = opts.clone();
+        if crate::contentmapper::is_module_virtual_extension(&result.virtual_extension) {
+            want.external_module_indicator_options.force = true;
+        }
+        if !parse.info.is_parse_with(&want) {
+            unusable();
+            return None;
+        }
+        shared.count(|c| c.taken += 1);
+        parse.info.parse_options = want;
+        Some(parse)
+    });
     #[cfg(test)]
     lock(&MAPPED_TAKEN).push((opts.file_name.clone(), parse.is_some()));
     Some(PrefetchedTransform { result, parse })
+}
+
+/// True while a loader with parse workers runs on this thread.
+pub(super) fn has_parse_workers() -> bool {
+    PREFETCH.with(|p| p.borrow().is_some())
 }
 
 /// What the loader can take from the parse workers for the file of
@@ -5615,15 +5652,18 @@ pub fn take_prefetched(
         unusable();
         return Prefetched::Nothing;
     }
-    let Some(mut parse) =
-        parse.filter(|parse| job.script_kind == script_kind && parse.info.is_parse_with(opts))
-    else {
-        unusable();
-        return Prefetched::Text(worker_text);
+    let file = match parse.filter(|_| job.script_kind == script_kind) {
+        Some(WorkerParse::New(mut parse)) if parse.info.is_parse_with(opts) => {
+            parse.info.parse_options = opts.clone();
+            parse.register()
+        }
+        Some(WorkerParse::Registered(file)) if file.parse_options == *opts => file,
+        _ => {
+            unusable();
+            return Prefetched::Text(worker_text);
+        }
     };
     shared.count(|c| c.taken += 1);
-    parse.info.parse_options = opts.clone();
-    let file = parse.register();
     TAKEN.with(|taken| *taken.borrow_mut() = Some((job, file.root)));
     Prefetched::Parse(file)
 }

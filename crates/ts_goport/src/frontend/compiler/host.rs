@@ -373,7 +373,13 @@ impl CompilerHost for CompilerHostImpl {
             }
         };
         let _freeable = freeable.then(crate::ast::enter_freeable_parse);
-        Some(parse_source_file(opts, text, script_kind))
+        let file = parse_source_file(opts, text, script_kind);
+        // With parse workers, the bind threads do it: the workers wait for
+        // what this thread finds next.
+        if !super::files_parser::has_parse_workers() {
+            crate::program::bind_after_parse(&file);
+        }
+        Some(file)
     }
 
     // Go: host.go:91 (*compilerHost).GetContentMappedSourceFiles (tsgo#4712)
