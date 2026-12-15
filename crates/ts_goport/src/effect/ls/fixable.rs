@@ -20,13 +20,8 @@ use crate::prelude::*;
 // Go: fixable/fixable.go:14 Fixable
 /// Fixable defines a code fix provider for a set of diagnostic codes.
 /// This is analogous to how Rule defines a diagnostic provider.
+// PORT: no field for Go `Name` and `Description`: nothing in tsgo reads them.
 pub struct Fixable {
-    /// Name is the unique identifier for this fixable (e.g., "effectDisable", "floatingEffectYield").
-    pub name: &'static str,
-
-    /// Description explains what this fixable does (used in documentation/tooling).
-    pub description: &'static str,
-
     /// ErrorCodes is the set of diagnostic codes this fixable handles.
     /// A fixable can handle multiple related error codes.
     pub error_codes: &'static [i32],

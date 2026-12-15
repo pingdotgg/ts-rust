@@ -8,8 +8,9 @@
 use crate::api::prelude::*;
 
 use crate::api::proto::ERR_INVALID_REQUEST;
-use crate::frontend::json::{JsonError, MarshalerTo, json_marshal};
+use crate::frontend::json::{JsonError, json_marshal};
 use crate::frontend::json_ext::{AnyValue, JsonValue};
+use crate::frontend::json_shape::{Custom, Json};
 use crate::gostd::{GoError, errors};
 use crate::ipc::{ConnReader, ConnWriter, Message, Protocol, ReadWriteCloser};
 use crate::jsonrpc;
@@ -121,7 +122,7 @@ impl Protocol for MessagePackProtocol {
         &mut self,
         id: Option<&jsonrpc::ID>,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         let _ = id;
         // For msgpack protocol, requests from server are "Call" type
@@ -143,7 +144,7 @@ impl Protocol for MessagePackProtocol {
     fn write_notification(
         &mut self,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         // Msgpack protocol doesn't distinguish notifications from calls
         self.write_request(None, method, params)
@@ -154,7 +155,7 @@ impl Protocol for MessagePackProtocol {
     fn write_response(
         &mut self,
         id: Option<&jsonrpc::ID>,
-        result: Option<Box<dyn AnyValue>>,
+        result: Option<AnyValue>,
     ) -> Result<(), GoError> {
         let mut method = String::new();
         if let Some(id) = id {
@@ -168,10 +169,7 @@ impl Protocol for MessagePackProtocol {
         // PERF: (apiperf2) the bytes are written in place, as Go's
         // `[]byte(raw)` does. A copy of an encoded source file was a
         // 2 MB copy per createSourceFile answer of a 256 KB file.
-        if let Some(raw) = result
-            .as_deref()
-            .and_then(|r| r.downcast_ref::<RawBinary>())
-        {
+        if let Some(raw) = result.as_ref().and_then(|r| r.downcast_ref::<RawBinary>()) {
             payload = &raw.0;
         } else {
             // PORT: the text is in the port form; the connection gets its
@@ -382,10 +380,12 @@ fn write_all<W: Write>(w: &mut W, data: &[u8]) -> Result<(), GoError> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RawBinary(pub Vec<u8>);
 
-// Go v2 marshal of a `[]byte` type: a base64 (standard encoding) string.
-// Only reached when a RawBinary result goes through the JSON-RPC protocol.
-impl MarshalerTo for RawBinary {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for RawBinary {
+    const NAME: &'static str = "api.RawBinary";
+
+    // Go v2 marshal of a `[]byte` type: a base64 (standard encoding) string.
+    // Only reached when a RawBinary result goes through the JSON-RPC protocol.
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         const ALPHABET: &[u8; 64] =
             b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         enc.push('"');
@@ -411,6 +411,7 @@ impl MarshalerTo for RawBinary {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, RawBinary);
 
 #[cfg(test)]
 mod tests {

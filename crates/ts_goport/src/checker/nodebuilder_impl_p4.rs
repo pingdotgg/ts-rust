@@ -9,10 +9,10 @@ use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags};
 
 // PORT: private accessors for NodeBuilderImpl fields. They keep the field
-// shapes (owned by U11) in one place. `nb_ctx` clones the context handle out,
+// shapes in one place. `nb_ctx` clones the context handle out,
 // for a caller that keeps it across a Checker call. The field readers borrow
-// `b`, then `b.ctx`, in one expression (Go `b.ctx.<field>`; nbctx1: no `Rc`
-// clone).
+// `b`, then `b.ctx`, in one expression (Go `b.ctx.<field>`), with no `Rc`
+// clone.
 fn nb_ctx(b: &Rc<RefCell<NodeBuilderImpl>>) -> Rc<RefCell<NodeBuilderContext>> {
     b.borrow().ctx.clone()
 }
@@ -114,17 +114,12 @@ impl Checker {
                 c.enclosing_declaration,
             )
         };
-        if can_use_cache
-            && enclosing_declaration.is_some()
-            && b.borrow().links.has(enclosing_declaration)
-        {
+        if can_use_cache && enclosing_declaration.is_some() {
             let cached_result = b
-                .borrow_mut()
+                .borrow()
                 .links
-                .get(enclosing_declaration)
-                .serialized_types
-                .get(&key)
-                .cloned();
+                .get(&enclosing_declaration)
+                .and_then(|links| links.serialized_types.get(&key).cloned());
             if let Some(cached_result) = cached_result {
                 // TODO:: check if we instead store late painted statements associated with this?
                 let tracker = nb_tracker(b);
@@ -213,15 +208,15 @@ impl Checker {
             // node (`deep_clone_node` above), so an open print call keeps its
             // nodes (`PrintScope` in printer_impl.rs). A nil key is never
             // read, and a key that the call made (a fake scope) dies with it.
-            if enclosing_declaration.is_some()
-                && !crate::ast::synthetic::is_print_node(enclosing_declaration)
+            if enclosing_declaration.is_some() && !crate::ast::is_print_node(enclosing_declaration)
             {
-                crate::ast::synthetic::pin_print_scope();
+                crate::ast::pin_print_scope();
             }
             // PORT: Go creates the map when nil; the Rust map always exists.
             b.borrow_mut()
                 .links
-                .get(enclosing_declaration)
+                .entry(enclosing_declaration)
+                .or_default()
                 .serialized_types
                 .insert(
                     key,
@@ -415,7 +410,7 @@ impl Checker {
             expanding_enum = true;
         }
         if t_flags.intersects(TypeFlags::STRING_LITERAL) {
-            let value = self.get_string_literal_value_ref(t);
+            let value = self.get_string_literal_value(t);
             // PORT: Go `len` counts Go bytes (see `scanner_util::go_len`).
             nb_add_length(b, go_len(value) as i32 + 2);
             let lit = self.nb_new_string_literal(b, value);
@@ -594,7 +589,7 @@ impl Checker {
             if t_flags.intersects(TypeFlags::TYPE_PARAMETER)
                 && ctx.borrow().infer_type_parameters.contains(&t)
             {
-                nb_add_length(b, go_len(&symbol_name(t_symbol)) as i32 + 6);
+                nb_add_length(b, go_len(symbol_name(t_symbol)) as i32 + 6);
                 let mut constraint_node = Node::NIL;
                 let constraint = self.get_constraint_of_type_parameter(t);
                 if constraint.is_some() {
@@ -640,7 +635,7 @@ impl Checker {
                     "super-"
                 })
                 .to_string()
-                    + &symbol_name(variance_symbol)
+                    + symbol_name(variance_symbol)
             } else {
                 "?".to_string()
             };
@@ -876,7 +871,7 @@ impl Checker {
             }
 
             let mut params = self.get_type_parameters_of_class_or_interface(b, target_symbol);
-            let target_mapper = self.value_symbol_links.get_by_id(next_symbol).mapper;
+            let target_mapper = self.value_symbol_links(next_symbol).mapper();
             if target_mapper.is_some() {
                 params = params
                     .into_iter()

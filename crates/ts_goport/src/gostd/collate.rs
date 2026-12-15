@@ -9,20 +9,18 @@
 //! Unicode 17.0.0): no output depends on it.
 //!
 //! PORT: Go's `tables.go` (CLDR 23, 95 locales) is dumped as little-endian
-//! binary files in `data/` (`collate_main_*.bin`, 1.25 MB) by
-//! `target/continuation-r97-goport/complete/gen/collate/gen.sh`
-//! (zz_dump_test.go in a copy of x/text v0.38.0; the data is the same in
-//! v0.42.0). The small tables
+//! binary files in `data/` (`collate_main_*.bin`, 1.25 MB) by a test in a
+//! copy of x/text v0.38.0 (the data is the same in v0.42.0). The small tables
 //! (`availableLocales`, `locales`, `varTop`) are at the end of this file.
 //! Do not edit the data by hand. `norm` is `gostd::norm` and the Go
-//! `unicode` tables are `gostd::unicode_tables`.
+//! `unicode` tables are in `gostd::unicode`.
 //!
 //! PORT: Go keeps verbatim `[]byte` and `string` copies of the lookup, scan
 //! and append functions. Rust has one `&[u8]` version; a `&str` is passed as
 //! its bytes.
 
 use crate::gostd::norm::{self, U16s, U32s};
-use crate::gostd::unicode_tables::{self, RangeTable};
+use crate::gostd::unicode;
 use crate::locale::language::{self, ComposePart, Confidence, Tag};
 use crate::prelude::*;
 use std::sync::LazyLock;
@@ -1942,32 +1940,7 @@ fn utf8_decode_rune(s: &[u8]) -> (u32, usize) {
 
 /// Go `unicode.In(r, unicode.Nd)` (go1.27.1, Unicode 17.0.0).
 fn unicode_is_nd(r: u32) -> bool {
-    unicode_is(&unicode_tables::ND, r)
-}
-
-// Go: unicode/letter.go:163 Is
-/// Is reports whether the rune is in the specified table of ranges.
-/// PORT: Go's linear and binary searches (`is16`, `is32`) give the same
-/// answer as this scan.
-fn unicode_is(range_tab: &RangeTable, r: u32) -> bool {
-    let r16 = range_tab.r16;
-    if let Some(&(_, hi, _)) = r16.last()
-        && r <= u32::from(hi)
-    {
-        return r16.iter().any(|&(lo, hi, stride)| {
-            let (lo, hi, stride) = (u32::from(lo), u32::from(hi), u32::from(stride));
-            lo <= r && r <= hi && (stride == 1 || (r - lo) % stride == 0)
-        });
-    }
-    let r32 = range_tab.r32;
-    if let Some(&(lo, _, _)) = r32.first()
-        && r >= lo
-    {
-        return r32.iter().any(|&(lo, hi, stride)| {
-            lo <= r && r <= hi && (stride == 1 || (r - lo) % stride == 0)
-        });
-    }
-    false
+    char::from_u32(r).is_some_and(unicode::is_digit)
 }
 
 // ---------------------------------------------------------------------------

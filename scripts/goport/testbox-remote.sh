@@ -170,9 +170,7 @@ case $cmd in
       [[ -f $bin && -x $bin ]] || die "not an executable file: $bin"
       echo "no build: $bin, sha256 $(sha256sum < "$bin" | cut -d' ' -f1)" > "$run/build.log"
     else
-      # What the bytes depend on. jemalloc's configure takes LG_VADDR from the CPU's virtual address bits (cpuid
-      # 0x80000008), so a 57-bit host builds another tsgo from the same tree (npbuild1: c428ad2d2 gives
-      # 6a4e7a3a7784 with LG_VADDR 57 and 54433ccd1aa8 with 48).
+      # What the bytes can depend on.
       {
         echo "tree $(git rev-parse HEAD), $(git status --porcelain --untracked-files=no | wc -l) modified tracked files"
         echo "$(rustc -V); cpu family $(awk '/^cpu family/ {print $4; exit}' /proc/cpuinfo) model $(awk '/^model\t/ {print $3; exit}' /proc/cpuinfo),$(grep -m1 'address sizes' /proc/cpuinfo | cut -d: -f2)"

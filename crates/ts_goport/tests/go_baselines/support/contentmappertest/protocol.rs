@@ -3,7 +3,7 @@
 use super::prelude::*;
 
 /// Go `(any, error)` of `ipc.Handler.HandleRequest`.
-pub type HandlerResult = Result<Option<Box<dyn AnyValue>>, GoError>;
+pub type HandlerResult = Result<Option<AnyValue>, GoError>;
 
 /// A test mapper: the Go `ipc.Handler` values of this package.
 ///
@@ -44,8 +44,8 @@ impl ipc::Handler for ServerHandler {
 }
 
 /// Go `return result, nil`.
-pub fn reply(result: impl AnyValue) -> HandlerResult {
-    Ok(Some(Box::new(result)))
+pub fn reply(result: impl Shaped<Json> + Send + 'static) -> HandlerResult {
+    Ok(Some(AnyValue::new(result)))
 }
 
 /// Go `var p T; json.Unmarshal(params, &p)`.

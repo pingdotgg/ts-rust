@@ -467,15 +467,16 @@ impl<T: Scalar> List<T> {
     /// writes in place when there is room.
     ///
     /// Only for a list that every `push` made and that nothing else holds:
-    /// its room is the next power of two of its length, and a copy of the
-    /// handle would see the new element.
+    /// its room is 1, 3, 7, 15, ..., and a copy of the handle would see the
+    /// new element.
     #[must_use]
     pub fn push(self, heap: &Bump, item: T) -> Self {
         let n = self.len();
         let mut list = self;
-        if n.is_power_of_two() || n == 0 {
+        // An empty list of `push` (`clear`) has room.
+        if (n + 1).is_power_of_two() && (n > 0 || self.0 <= heap::EMPTY) {
             list = Self(
-                heap.alloc_bytes(Self::FIRST + (n * 2).max(1) * T::SIZE),
+                heap.alloc_bytes(Self::FIRST + (n * 2 + 1) * T::SIZE),
                 PhantomData,
             );
             for (i, &old) in self.iter().enumerate() {
@@ -485,6 +486,14 @@ impl<T: Scalar> List<T> {
         T::store(list.0, Self::FIRST + n * T::SIZE, item);
         raw::store32(list.0, 0, n as u32 + 1);
         list
+    }
+
+    /// Go `s = s[:0]` for a list that `push` made and that nothing else
+    /// holds: the next `push` uses its room.
+    pub fn clear(self) {
+        if !self.is_empty() {
+            raw::store32(self.0, 0, 0);
+        }
     }
 
     /// Go `s[:]`.
@@ -591,6 +600,84 @@ impl<'a, T: Scalar> IntoIterator for &'a Span<T> {
     #[inline(always)]
     fn into_iter(self) -> Self::IntoIter {
         self.slice().iter()
+    }
+}
+
+// ── Slots ─────────────────────────────────────────────────────────────
+
+/// Go `make([]T, n)` whose elements are written later, each one once, from
+/// nil to its value. 4 bytes, and in memory a `List` of the same elements.
+/// It gives no slice, as a slice of memory that changes is not sound.
+#[repr(transparent)]
+pub struct Slots<T>(List<T>);
+
+impl<T> Clone for Slots<T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for Slots<T> {}
+impl<T: 'static> Word for Slots<T> {
+    #[inline(always)]
+    fn to_bits(self) -> u32 {
+        self.0.0
+    }
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        Self(List::from_bits(bits))
+    }
+}
+impl<T: 'static> Scalar for Slots<T> {
+    const SIZE: usize = 4;
+    #[inline(always)]
+    fn load(h: u32, offset: usize) -> Self {
+        Self(List::load(h, offset))
+    }
+    #[inline(always)]
+    fn store(h: u32, offset: usize, value: Self) {
+        List::store(h, offset, value.0);
+    }
+}
+
+impl<T: Word + Scalar> Slots<T> {
+    /// `n` nil elements.
+    #[must_use]
+    pub fn new(heap: &Bump, n: usize) -> Self {
+        Self(List::build(heap, n, |_| T::from_bits(heap::NIL)))
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn is_nil(self) -> bool {
+        self.0.is_nil()
+    }
+    #[inline(always)]
+    #[must_use]
+    pub const fn is_some(self) -> bool {
+        self.0.is_some()
+    }
+
+    /// The element, or nil when it is not set.
+    #[inline(always)]
+    #[must_use]
+    pub fn get(self, i: usize) -> T {
+        debug_assert!(i < self.0.len(), "no slot {i} in {}", self.0.len());
+        T::load(self.0.0, List::<T>::FIRST + i * T::SIZE)
+    }
+
+    /// Sets an element that is nil.
+    #[inline]
+    pub fn set(self, i: usize, value: T) {
+        debug_assert!(self.get(i).to_bits() == heap::NIL, "slot {i} is set");
+        T::store(self.0.0, List::<T>::FIRST + i * T::SIZE, value);
+    }
+
+    /// The elements as a list. Only when each one is set.
+    #[must_use]
+    pub fn as_list(self) -> List<T> {
+        debug_assert!((0..self.0.len()).all(|i| self.get(i).to_bits() != heap::NIL));
+        self.0
     }
 }
 
@@ -719,6 +806,11 @@ mod tests {
             big.iter().map(|p| u64::from(p.bits())).sum::<u64>(),
             99_999 * 50_000
         );
+        let slots = Slots::new(&heap, 2);
+        slots.set(1, a);
+        assert_eq!((slots.get(0), slots.get(1)), (Pair::NIL, a));
+        slots.set(0, b);
+        assert_eq!(slots.as_list()[..], [b, a]);
     }
 
     #[test]
@@ -731,15 +823,13 @@ mod tests {
     #[test]
     fn a_dropped_owner_gives_its_chunks_back_as_zeros() {
         let heap = Bump::new();
-        let mut last = Pair::NIL;
         for i in 0..10_000 {
-            last = Pair::alloc(&heap);
-            assert_eq!((last.flags(), last.other()), (0, Pair::NIL));
-            last.set_flags(i + 1);
+            let pair = Pair::alloc(&heap);
+            assert_eq!((pair.flags(), pair.other()), (0, Pair::NIL));
+            pair.set_flags(i + 1);
         }
         assert!(heap.bytes() >= 320_000);
         drop(heap);
-        assert_eq!(last.flags(), 0);
         let again = Bump::new();
         for _ in 0..10_000 {
             assert_eq!(Pair::alloc(&again).flags(), 0);

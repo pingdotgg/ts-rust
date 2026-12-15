@@ -4,159 +4,10 @@
 //! Hosted tags find a host node and add their children to it. Unhosted tags
 //! add new statements to the reparse list.
 //!
-//! PORT: Go writes node fields in place (`node.AsX().Field = v`,
-//! `AsMutable().SetType(..)`). Here each write clones the node data, changes
-//! the field and calls `replace_node_data` (see `mutate`). Go list appends
-//! (`list.Nodes = append(list.Nodes, n)`) make a new list with the same
-//! `Loc`, because Rust lists cannot change.
-//!
-//! PORT: Go `p.nodeSliceArena` only saves allocations. Here each call uses a
-//! new `Vec`.
+//! PORT: Go list appends (`list.Nodes = append(list.Nodes, n)`) make a new
+//! list with the same `Loc`: a list cannot grow.
 
-use crate::astdata::BoxedData as D;
 use crate::frontend::prelude::*;
-
-/// Go `node.AsX().Field = v`: clones the data of `n`, lets `f` change it and
-/// stores it back. The ids and lists that `f` stores come from the `node_*`
-/// value helpers of `ast::synthetic` for `n` (`node_child_id`,
-/// `node_list_value`, ...), not from the parser's factory: they must be in
-/// the space and owner of `n`, as its new data is (astshrink2).
-fn mutate(n: Node, f: impl FnOnce(&mut D)) {
-    let mut data = with_ast_data(n, |d| d.to_boxed());
-    f(&mut data);
-    replace_node_data(n, data);
-}
-
-/// Runs `$body` with `$d` bound to the data of a function-like node (Go
-/// `FunctionLikeData()`). `$index_body` is for IndexSignatureDeclaration,
-/// whose `type_` field is required in astdata. Other kinds panic, like a Go
-/// nil `FunctionLikeData()` dereference.
-macro_rules! with_function_like_data {
-    ($data:expr, $d:ident => $body:expr, index $i:ident => $index_body:expr) => {
-        match $data {
-            D::ArrowFunction($d) => $body,
-            D::CallSignatureDeclaration($d) => $body,
-            D::ConstructSignatureDeclaration($d) => $body,
-            D::ConstructorDeclaration($d) => $body,
-            D::ConstructorTypeNode($d) => $body,
-            D::FunctionDeclaration($d) => $body,
-            D::FunctionExpression($d) => $body,
-            D::FunctionTypeNode($d) => $body,
-            D::GetAccessorDeclaration($d) => $body,
-            D::JsDocSignature($d) => $body,
-            D::MethodDeclaration($d) => $body,
-            D::MethodSignatureDeclaration($d) => $body,
-            D::SetAccessorDeclaration($d) => $body,
-            D::IndexSignatureDeclaration($i) => $index_body,
-            other => panic!(
-                "node data is not function-like: {}",
-                other.view().schema_name()
-            ),
-        }
-    };
-}
-
-// Go: ast/ast.go:663 (m *MutableNode) SetType
-// PORT: only the kinds that the reparser writes. Go panics on other kinds.
-fn set_type(n: Node, t: Node) {
-    let id = node_opt_child_id(n, t);
-    mutate(n, |data| match data {
-        D::VariableDeclaration(d) => d.type_ = id,
-        D::ParameterDeclaration(d) => d.type_ = id,
-        D::PropertyDeclaration(d) => d.type_ = id,
-        D::PropertyAssignment(d) => d.type_ = id,
-        D::ShorthandPropertyAssignment(d) => d.type_ = id,
-        D::ExportAssignment(d) => d.type_ = id,
-        D::BinaryExpression(d) => d.type_ = id,
-        D::GetAccessorDeclaration(d) => d.type_ = id,
-        other => panic!(
-            "Unhandled case in mutableNode.SetType: {}",
-            other.view().schema_name()
-        ),
-    });
-}
-
-// Go: ast/ast.go:373 (m *MutableNode) SetExpression
-// PORT: only the kinds that the reparser writes.
-fn set_expression(n: Node, expr: Node) {
-    let id = node_child_id(n, expr);
-    mutate(n, |data| match data {
-        D::ReturnStatement(d) => d.expression = Some(id),
-        D::ParenthesizedExpression(d) => d.expression = id,
-        D::ExportAssignment(d) => d.expression = id,
-        other => panic!(
-            "Unhandled case in mutableNode.SetExpression: {}",
-            other.view().schema_name()
-        ),
-    });
-}
-
-// Go: ast/ast.go:751 (m *MutableNode) SetInitializer
-// PORT: only the kinds that the reparser writes.
-fn set_initializer(n: Node, initializer: Node) {
-    let id = node_child_id(n, initializer);
-    mutate(n, |data| match data {
-        D::VariableDeclaration(d) => d.initializer = Some(id),
-        D::PropertyDeclaration(d) => d.initializer = Some(id),
-        D::PropertyAssignment(d) => d.initializer = id,
-        _ => panic!("Unhandled case in mutableNode.SetInitializer"),
-    });
-}
-
-// Go: ast/ast_generated.go:11904 (n *MutableNode) SetModifiers
-// PORT: only the kinds that the reparser writes.
-fn set_modifiers(n: Node, modifiers: ModifierList) {
-    let mods = node_modifiers_value(n, modifiers);
-    mutate(n, |data| match data {
-        D::PropertyDeclaration(d) => d.modifiers = mods,
-        D::MethodDeclaration(d) => d.modifiers = mods,
-        D::ConstructorDeclaration(d) => d.modifiers = mods,
-        D::GetAccessorDeclaration(d) => d.modifiers = mods,
-        D::SetAccessorDeclaration(d) => d.modifiers = mods,
-        D::BinaryExpression(d) => d.modifiers = mods,
-        other => panic!(
-            "Unhandled case in setModifiers: {}",
-            other.view().schema_name()
-        ),
-    });
-}
-
-/// Go `fun.FunctionLikeData().TypeParameters = list`.
-fn set_function_type_parameters(fun: Node, list: NodeList) {
-    let v = node_list_value(fun, list);
-    mutate(
-        fun,
-        |data| with_function_like_data!(data, d => d.type_parameters = v, index d => d.type_parameters = v),
-    );
-}
-
-/// Go `fun.FunctionLikeData().Parameters = list`.
-fn set_function_parameters(fun: Node, list: NodeList) {
-    let v = node_req_list_value(fun, list);
-    mutate(
-        fun,
-        |data| with_function_like_data!(data, d => d.parameters = v, index d => d.parameters = v),
-    );
-}
-
-/// Go `fun.FunctionLikeData().Type = t`.
-fn set_function_type(fun: Node, t: Node) {
-    let v = node_opt_child_id(fun, t);
-    let required = node_child_id(fun, t);
-    mutate(
-        fun,
-        |data| with_function_like_data!(data, d => d.type_ = v, index d => d.type_ = required),
-    );
-}
-
-/// Go `fun.FunctionLikeData().FullSignature = t`.
-fn set_function_full_signature(fun: Node, t: Node) {
-    let v = node_opt_child_id(fun, t);
-    mutate(
-        fun,
-        |data| with_function_like_data!(data, d => d.full_signature = v, index d => d.full_signature = v),
-    );
-}
 
 impl<'a> Parser<'a> {
     // Go: parser/reparser.go:13 finishReparsedNode
@@ -261,12 +112,7 @@ impl<'a> Parser<'a> {
                 );
                 let type_parameters =
                     self.gather_type_parameters(js_doc, true /*typedefOrCallback*/);
-                let tp = node_list_value(type_alias, type_parameters);
-                mutate(type_alias, |data| {
-                    if let D::TypeAliasDeclaration(d) = data {
-                        d.type_parameters = tp;
-                    }
-                });
+                type_alias.set_type_parameter_list(type_parameters);
                 let t = match type_expression.kind() {
                     SyntaxKind::JsDocTypeExpression => {
                         self.add_deep_clone_reparse(type_expression.type_())
@@ -278,16 +124,11 @@ impl<'a> Parser<'a> {
                         "typedef tag type expression should be a name reference or a type expression{kind:?}"
                     ),
                 };
-                let t = node_child_id(type_alias, t);
-                mutate(type_alias, |data| {
-                    if let D::TypeAliasDeclaration(d) = data {
-                        d.type_ = t;
-                    }
-                });
+                type_alias.set_type(t);
                 self.finish_reparsed_node(type_alias, tag);
                 self.jsdoc_infos.push(JsDocInfo {
                     parent: type_alias,
-                    js_docs: vec![js_doc],
+                    js_docs: self.factory.new_node_slice(&[js_doc]),
                 });
                 set_node_flags(type_alias, type_alias.flags() | NodeFlags::HAS_JS_DOC);
                 let result =
@@ -323,16 +164,11 @@ impl<'a> Parser<'a> {
                 );
                 let type_parameters =
                     self.gather_type_parameters(js_doc, true /*typedefOrCallback*/);
-                let tp = node_list_value(type_alias, type_parameters);
-                mutate(type_alias, |data| {
-                    if let D::TypeAliasDeclaration(d) = data {
-                        d.type_parameters = tp;
-                    }
-                });
+                type_alias.set_type_parameter_list(type_parameters);
                 self.finish_reparsed_node(type_alias, tag);
                 self.jsdoc_infos.push(JsDocInfo {
                     parent: type_alias,
-                    js_docs: vec![js_doc],
+                    js_docs: self.factory.new_node_slice(&[js_doc]),
                 });
                 set_node_flags(type_alias, type_alias.flags() | NodeFlags::HAS_JS_DOC);
                 let result =
@@ -344,11 +180,7 @@ impl<'a> Parser<'a> {
                     return;
                 }
                 let import_clause = self.add_deep_clone_reparse(tag.import_clause());
-                mutate(import_clause, |data| {
-                    if let D::ImportClause(d) = data {
-                        d.phase_modifier = Some(SyntaxKind::TypeKeyword);
-                    }
-                });
+                import_clause.set_phase_modifier(SyntaxKind::TypeKeyword);
                 let modifiers = self.factory.deep_clone_reparse_modifiers(tag.modifiers());
                 let module_specifier = self.add_deep_clone_reparse(tag.module_specifier());
                 let attributes = self.add_deep_clone_reparse(tag.attributes());
@@ -442,7 +274,7 @@ impl<'a> Parser<'a> {
         if tag.kind() != SyntaxKind::JsDocCallbackTag {
             let type_parameters =
                 self.gather_type_parameters(js_doc, false /*typedefOrCallback*/);
-            set_function_type_parameters(signature, type_parameters);
+            signature.set_type_parameter_list(type_parameters);
         }
         let mut parameters: Vec<Node> = Vec::new();
         for (pi, param) in js_signature.parameters().iter().enumerate() {
@@ -461,7 +293,7 @@ impl<'a> Parser<'a> {
                 );
                 if param.type_expression().is_some() {
                     let t = self.add_deep_clone_reparse(param.type_expression().type_());
-                    set_type(parameter, t);
+                    parameter.set_type(t);
                 }
             } else if param.kind() == SyntaxKind::JsDocParameterTag
                 || param.kind() == SyntaxKind::JsDocPropertyTag
@@ -529,11 +361,11 @@ impl<'a> Parser<'a> {
             self.reparse_js_doc_comment(parameter, param);
         }
         let parameter_list = self.new_node_list(js_signature.parameter_list().loc(), &parameters);
-        set_function_parameters(signature, parameter_list);
+        signature.set_parameter_list(parameter_list);
 
         if js_signature.type_().is_some() && js_signature.type_().type_expression().is_some() {
             let t = self.add_deep_clone_reparse(js_signature.type_().type_expression().type_());
-            set_function_type(signature, t);
+            signature.set_type(t);
         }
         let loc = if tag.kind() == SyntaxKind::JsDocOverloadTag {
             tag.tag_name()
@@ -582,12 +414,7 @@ impl<'a> Parser<'a> {
                 if prop.type_expression().is_some() {
                     let property_type =
                         self.reparse_js_doc_type_literal(prop.type_expression().type_());
-                    let id = node_child_id(property, property_type);
-                    mutate(property, |data| {
-                        if let D::PropertySignatureDeclaration(d) = data {
-                            d.type_ = id;
-                        }
-                    });
+                    property.set_type(property_type);
                 }
                 self.finish_reparsed_node(property, prop);
                 properties.push(property);
@@ -620,7 +447,7 @@ impl<'a> Parser<'a> {
             set_node_parent(prop_js_doc, node);
             self.jsdoc_infos.push(JsDocInfo {
                 parent: node,
-                js_docs: vec![prop_js_doc],
+                js_docs: self.factory.new_node_slice(&[prop_js_doc]),
             });
             set_node_flags(node, node.flags() | NodeFlags::HAS_JS_DOC);
         }
@@ -692,7 +519,7 @@ impl<'a> Parser<'a> {
                                 if declaration.type_().is_nil() && tag.type_expression().is_some() {
                                     let t =
                                         self.add_deep_clone_reparse(tag.type_expression().type_());
-                                    set_type(declaration, t);
+                                    declaration.set_type(t);
                                     self.finish_mutated_node(declaration);
                                     return;
                                 }
@@ -707,7 +534,7 @@ impl<'a> Parser<'a> {
                     | SyntaxKind::GetAccessor => {
                         if parent.type_().is_nil() && tag.type_expression().is_some() {
                             let t = self.add_deep_clone_reparse(tag.type_expression().type_());
-                            set_type(parent, t);
+                            parent.set_type(t);
                             self.finish_mutated_node(parent);
                             return;
                         }
@@ -715,7 +542,7 @@ impl<'a> Parser<'a> {
                     SyntaxKind::Parameter => {
                         if parent.type_().is_nil() && tag.type_expression().is_some() {
                             let t = self.reparse_js_doc_type_literal(tag.type_expression().type_());
-                            set_type(parent, t);
+                            parent.set_type(t);
                             self.finish_mutated_node(parent);
                             return;
                         }
@@ -726,7 +553,7 @@ impl<'a> Parser<'a> {
                             let kind = get_assignment_declaration_kind(bin);
                             if kind != JSDeclarationKind::NONE && tag.type_expression().is_some() {
                                 let t = self.add_deep_clone_reparse(tag.type_expression().type_());
-                                set_type(bin, t);
+                                bin.set_type(t);
                                 self.finish_mutated_node(bin);
                                 return;
                             }
@@ -740,7 +567,7 @@ impl<'a> Parser<'a> {
                                 parent.expression(),
                                 true, /*isAssertion*/
                             );
-                            set_expression(parent, cast);
+                            parent.set_expression(cast);
                             self.finish_mutated_node(parent);
                             return;
                         }
@@ -757,7 +584,7 @@ impl<'a> Parser<'a> {
                         && tag.type_expression().is_some()
                     {
                         let t = self.add_deep_clone_reparse(tag.type_expression().type_());
-                        set_function_full_signature(fun, t);
+                        fun.set_full_signature(t);
                         self.finish_mutated_node(fun);
                     }
                 }
@@ -775,7 +602,7 @@ impl<'a> Parser<'a> {
                                     declaration.initializer(),
                                     false, /*isAssertion*/
                                 );
-                                set_initializer(declaration, cast);
+                                declaration.set_initializer(cast);
                                 self.finish_mutated_node(declaration);
                                 break;
                             }
@@ -789,7 +616,7 @@ impl<'a> Parser<'a> {
                         let t = self.add_deep_clone_reparse(tag.type_expression().type_());
                         let cast =
                             self.make_new_cast(t, parent.initializer(), false /*isAssertion*/);
-                        set_initializer(parent, cast);
+                        parent.set_initializer(cast);
                         self.finish_mutated_node(parent);
                     }
                 }
@@ -798,12 +625,7 @@ impl<'a> Parser<'a> {
                     if initializer.is_some() && tag.type_expression().is_some() {
                         let t = self.add_deep_clone_reparse(tag.type_expression().type_());
                         let cast = self.make_new_cast(t, initializer, false /*isAssertion*/);
-                        let id = node_opt_child_id(parent, cast);
-                        mutate(parent, |data| {
-                            if let D::ShorthandPropertyAssignment(d) = data {
-                                d.object_assignment_initializer = id;
-                            }
-                        });
+                        parent.set_object_assignment_initializer(cast);
                         self.finish_mutated_node(parent);
                     }
                 }
@@ -814,7 +636,7 @@ impl<'a> Parser<'a> {
                         let t = self.add_deep_clone_reparse(tag.type_expression().type_());
                         let cast =
                             self.make_new_cast(t, parent.expression(), false /*isAssertion*/);
-                        set_expression(parent, cast);
+                        parent.set_expression(cast);
                         self.finish_mutated_node(parent);
                     }
                 }
@@ -826,12 +648,7 @@ impl<'a> Parser<'a> {
                             let t = self.add_deep_clone_reparse(tag.type_expression().type_());
                             let cast =
                                 self.make_new_cast(t, bin.right(), false /*isAssertion*/);
-                            let id = node_child_id(bin, cast);
-                            mutate(bin, |data| {
-                                if let D::BinaryExpression(d) = data {
-                                    d.right = id;
-                                }
-                            });
+                            bin.set_right(cast);
                             self.finish_mutated_node(bin);
                         }
                     }
@@ -844,7 +661,7 @@ impl<'a> Parser<'a> {
                     if fun.type_parameter_list().is_nil() && fun.full_signature().is_nil() {
                         let type_parameters =
                             self.gather_type_parameters(js_doc, false /*typedefOrCallback*/);
-                        set_function_type_parameters(fun, type_parameters);
+                        fun.set_type_parameter_list(type_parameters);
                         self.finish_mutated_node(fun);
                     }
                 } else if parent.kind() == SyntaxKind::ClassDeclaration
@@ -854,12 +671,7 @@ impl<'a> Parser<'a> {
                     if parent.type_parameter_list().is_nil() {
                         let type_parameters =
                             self.gather_type_parameters(js_doc, false /*typedefOrCallback*/);
-                        let v = node_list_value(parent, type_parameters);
-                        mutate(parent, |data| match data {
-                            D::ClassDeclaration(d) => d.type_parameters = v,
-                            D::ClassExpression(d) => d.type_parameters = v,
-                            _ => unreachable!(),
-                        });
+                        parent.set_type_parameter_list(type_parameters);
                         self.finish_mutated_node(parent);
                     }
                 }
@@ -870,30 +682,18 @@ impl<'a> Parser<'a> {
                     let parameter_tag = tag;
                     let param = find_matching_parameter(fun, parameter_tag, js_doc);
                     if param.is_some() {
-                        let mut new_type = None;
                         if param.type_().is_nil() && parameter_tag.type_expression().is_some() {
                             let t = self.reparse_js_doc_type_literal(
                                 parameter_tag.type_expression().type_(),
                             );
-                            new_type = Some(node_opt_child_id(param, t));
+                            param.set_type(t);
                         }
-                        let mut new_question = None;
                         if param.question_token().is_nil() {
                             let question = self.make_question_if_optional(parameter_tag);
                             if question.is_some() {
-                                new_question = Some(node_opt_child_id(param, question));
+                                param.set_question_token(question);
                             }
                         }
-                        mutate(param, |data| {
-                            if let D::ParameterDeclaration(d) = data {
-                                if let Some(t) = new_type {
-                                    d.type_ = t;
-                                }
-                                if let Some(q) = new_question {
-                                    d.question_token = q;
-                                }
-                            }
-                        });
                         self.finish_mutated_node(param);
                     }
                 }
@@ -917,7 +717,7 @@ impl<'a> Parser<'a> {
                         );
                         if tag.type_expression().is_some() {
                             let t = self.add_deep_clone_reparse(tag.type_expression().type_());
-                            set_type(this_param, t);
+                            this_param.set_type(t);
                         }
                         self.finish_reparsed_node(this_param, tag.tag_name());
 
@@ -926,7 +726,7 @@ impl<'a> Parser<'a> {
                         new_params.extend(params.iter());
 
                         let list = self.new_node_list(fun.parameter_list().loc(), &new_params);
-                        set_function_parameters(fun, list);
+                        fun.set_parameter_list(list);
                         self.finish_mutated_node(fun);
                     }
                 }
@@ -939,7 +739,7 @@ impl<'a> Parser<'a> {
                     && tag.type_expression().is_some()
                 {
                     let t = self.add_deep_clone_reparse(tag.type_expression().type_());
-                    set_function_type(fun, t);
+                    fun.set_type(t);
                     self.finish_mutated_node(fun);
                 }
             }
@@ -982,19 +782,15 @@ impl<'a> Parser<'a> {
                         let modifier = self.factory.new_modifier(keyword);
                         set_node_loc(modifier, tag.loc());
                         set_node_flags(modifier, self.context_flags | NodeFlags::REPARSED);
-                        let nodes: Vec<Node>;
-                        let loc;
-                        if parent.modifiers().is_nil() {
-                            nodes = vec![modifier];
-                            loc = tag.loc();
+                        let mut nodes = parent.modifier_nodes().to_vec();
+                        nodes.push(modifier);
+                        let loc = if parent.modifiers().is_nil() {
+                            tag.loc()
                         } else {
-                            let mut v = parent.modifier_nodes().to_vec();
-                            v.push(modifier);
-                            nodes = v;
-                            loc = parent.modifiers().loc();
-                        }
+                            parent.modifiers().loc()
+                        };
                         let list = self.new_modifier_list(loc, &nodes);
-                        set_modifiers(parent, list);
+                        parent.set_modifiers(list);
                         self.finish_mutated_node(parent);
                     }
                     _ => {}
@@ -1013,17 +809,11 @@ impl<'a> Parser<'a> {
                             .find(|node| node.token() == SyntaxKind::ImplementsKeyword)
                             .unwrap_or(Node::NIL);
                         if implements_clause.is_some() {
-                            // PORT: Go appends to `Types.Nodes` in place. Here a new list with the same Loc.
                             let old_types = implements_clause.types();
                             let mut types = old_types.nodes().to_vec();
                             types.push(self.add_deep_clone_reparse(class_name));
                             let list = self.factory.new_node_list_with_loc(&types, old_types.loc());
-                            let v = node_req_list_value(implements_clause, list);
-                            mutate(implements_clause, |data| {
-                                if let D::HeritageClause(d) = data {
-                                    d.types = v;
-                                }
-                            });
+                            implements_clause.set_types(list);
                             self.finish_mutated_node(implements_clause);
                             return;
                         }
@@ -1039,18 +829,12 @@ impl<'a> Parser<'a> {
                     let new_heritage_clauses = if heritage_clauses.is_nil() {
                         self.new_node_list(class_name.loc(), &[heritage_clause])
                     } else {
-                        // PORT: Go appends to `HeritageClauses.Nodes` in place. Here a new list with the same Loc.
                         let mut clauses = heritage_clauses.nodes().to_vec();
                         clauses.push(heritage_clause);
                         self.factory
                             .new_node_list_with_loc(&clauses, heritage_clauses.loc())
                     };
-                    let v = node_list_value(class, new_heritage_clauses);
-                    mutate(class, |data| match data {
-                        D::ClassDeclaration(d) => d.heritage_clauses = v,
-                        D::ClassExpression(d) => d.heritage_clauses = v,
-                        _ => unreachable!(),
-                    });
+                    class.set_heritage_clauses(new_heritage_clauses);
                     self.finish_mutated_node(parent);
                 }
             }
@@ -1091,12 +875,7 @@ impl<'a> Parser<'a> {
             type_arguments.push(self.add_deep_clone_reparse(type_argument));
         }
         let list = self.new_node_list(source.loc(), &type_arguments);
-        let v = node_list_value(target, list);
-        mutate(target, |data| {
-            if let D::ExpressionWithTypeArguments(d) = data {
-                d.type_arguments = v;
-            }
-        });
+        target.set_type_argument_list(list);
         self.finish_mutated_node(target);
     }
 
@@ -1263,58 +1042,5 @@ fn get_class_like_data(parent: Node) -> Node {
     match parent.kind() {
         SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => parent,
         _ => Node::NIL,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ast::synthetic::{free_synthetic_nodes, free_synthetic_owner, open_synthetic_owner};
-    use crate::core::{GoProgram, enter_program, next_program_id};
-
-    // A data write (`mutate`) on a synthetic node puts the lists of its new
-    // values in the owner of the node, with its new data, not in the current
-    // owner: a base node changed while a program version is current keeps
-    // them after that version is freed. It is the astshrink2 shape of
-    // `set_node_modifiers`; the reparser writes store nodes today, so no run
-    // reaches it.
-    #[test]
-    fn data_writes_put_their_lists_in_the_node_owner() {
-        std::thread::spawn(|| {
-            let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
-                id: next_program_id(),
-                options: Box::leak(Box::default()),
-                state: std::sync::OnceLock::new(),
-            }));
-            let f = NodeFactory::new();
-            let a = f.new_identifier("a");
-            let export = f.new_modifier(SyntaxKind::ExportKeyword);
-            let fun = f.new_function_type_node(NodeList::NIL, f.new_node_list(&[]), Node::NIL);
-            let bin = f.new_binary_expression(
-                ModifierList::NIL,
-                f.new_identifier("x"),
-                Node::NIL,
-                f.new_token(SyntaxKind::EqualsToken),
-                f.new_identifier("y"),
-            );
-            let (parameters, type_parameters) = (f.new_node_list(&[a]), f.new_node_list(&[a]));
-            let modifiers = f.new_modifier_list(&[export]);
-
-            open_synthetic_owner(program.id);
-            {
-                let _program = enter_program(Some(program));
-                set_function_parameters(fun, parameters);
-                set_function_type_parameters(fun, type_parameters);
-                set_modifiers(bin, modifiers);
-            }
-            free_synthetic_owner(program.id);
-
-            assert_eq!(fun.parameter_list().nodes().to_vec(), vec![a]);
-            assert_eq!(fun.type_parameter_list().nodes().to_vec(), vec![a]);
-            assert_eq!(bin.modifiers().nodes().to_vec(), vec![export]);
-            free_synthetic_nodes();
-        })
-        .join()
-        .expect("test thread panicked");
     }
 }

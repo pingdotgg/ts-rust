@@ -9,10 +9,7 @@ use crate::prelude::*;
 // SchemaSync discourages synchronous Schema decoding and encoding in any context.
 pub static SCHEMA_SYNC: Rule = Rule {
     name: "schemaSync",
-    group: "effectNative",
-    description: "Suggests Effect-based Schema decoding and encoding instead of synchronous methods",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377130],
     run: run_schema_sync,
 };
@@ -68,7 +65,7 @@ fn run_schema_sync(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, methods, n);
     }

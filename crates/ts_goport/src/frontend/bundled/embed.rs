@@ -227,14 +227,9 @@ fn new_file_info(name: &str, mode: FileMode, size: i64) -> FileInfo {
 #[cfg(not(target_family = "wasm"))]
 fn embedded_contents(rest: &str) -> Option<&'static str> {
     static MAP: OnceLock<FxHashMap<&'static str, &'static str>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        EMBEDDED_CONTENTS
-            .iter()
-            .copied()
-            .collect()
-    })
-    .get(rest)
-    .copied()
+    MAP.get_or_init(|| EMBEDDED_CONTENTS.iter().copied().collect())
+        .get(rest)
+        .copied()
 }
 
 // Go: embed_generated.go:244 embeddedContents
@@ -293,18 +288,6 @@ fn packed_lib_index(rest: &str) -> Option<usize> {
 // wasm: `PACKED_LIBS`, the path and size of each lib in `libs.lzma` order.
 #[cfg(target_family = "wasm")]
 include!(concat!(env!("OUT_DIR"), "/libs.rs"));
-
-/// wasm: the text that `parts/goport_util/build.rs` packed (an `.lzma`
-/// stream): the diagnostic message texts.
-#[cfg(target_family = "wasm")]
-pub(crate) fn unpack(packed: &[u8]) -> String {
-    use std::io::Read;
-    let mut text = Vec::new();
-    lzma_rust2::LzmaReader::new_mem_limit(packed, u32::MAX, None)
-        .and_then(|mut reader| reader.read_to_end(&mut text))
-        .expect("build.rs packs the text");
-    String::from_utf8(text).expect("a packed text is UTF-8")
-}
 
 /// One `EMBEDDED_CONTENTS` entry (see `bundled_lib!`).
 #[cfg(not(target_family = "wasm"))]

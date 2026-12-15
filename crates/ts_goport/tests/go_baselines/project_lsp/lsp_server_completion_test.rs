@@ -20,12 +20,12 @@ use super::projecttestutil::files;
 pub(super) fn init_completion_client(cwd: &str, entries: &[(&str, &str)]) -> LspClient {
     let on_server_request: lsptestutil::ServerRequestHandler = Arc::new(|req| {
         if req.method == lsproto::Method::WORKSPACE_CONFIGURATION {
-            return Some(result_response(req, Box::new(vec![LspAny::Null])));
+            return Some(result_response(req, vec![LspAny::Null]));
         }
         if req.method == lsproto::Method::CLIENT_REGISTER_CAPABILITY
             || req.method == lsproto::Method::CLIENT_UNREGISTER_CAPABILITY
         {
-            return Some(result_response(req, Box::new(lsproto::Null)));
+            return Some(result_response(req, lsproto::Null));
         }
         None
     });

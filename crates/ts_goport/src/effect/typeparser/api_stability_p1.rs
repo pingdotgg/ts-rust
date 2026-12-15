@@ -614,7 +614,7 @@ pub struct ApiStabilityMaterializationReadKey {
 /// `node.Pos()`. The flag is only read together with the JSDoc tag parse of
 /// the same node, so a scan hit without a parsed tag gives "" in both.
 pub fn possibly_contains_stability_tag(node: Node) -> bool {
-    if node.parser_flags(NodeFlags::HAS_JS_DOC).is_empty() {
+    if !node.flags().intersects(NodeFlags::HAS_JS_DOC) {
         return false;
     }
     let file = get_source_file_of_node(node);
@@ -645,8 +645,7 @@ pub fn possibly_contains_stability_tag(node: Node) -> bool {
 }
 
 /// Go `scanJSDocCommentForTags` for the `stability` tag only (patch 031).
-fn js_doc_comment_has_stability_tag(comment_text: &str) -> bool {
-    let mut comment_text = comment_text;
+fn js_doc_comment_has_stability_tag(mut comment_text: &str) -> bool {
     loop {
         let Some(i) = memchr::memchr(b'@', comment_text.as_bytes()) else {
             return false;
@@ -759,7 +758,7 @@ pub fn internal_tag_of_declaration(declaration: Node) -> bool {
         nodes.push(parent.parent());
     }
     for node in nodes {
-        if node.parser_flags(NodeFlags::HAS_JS_DOC).is_empty() {
+        if !node.flags().intersects(NodeFlags::HAS_JS_DOC) {
             continue;
         }
         for doc in node.js_doc(Node::NIL) {
@@ -870,9 +869,8 @@ pub fn api_stability_rank(stability: &str) -> ApiStabilityLevel {
 /// a fixed hop count, so long re-export chains keep their inherited stability.
 pub fn declared_stability_of_symbol_chain(
     c: &mut Checker,
-    symbol: SymbolId,
+    mut symbol: SymbolId,
 ) -> ApiStabilityDeclaration {
-    let mut symbol = symbol;
     let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
     while symbol.is_some() {
         if seen.contains(&symbol) {
@@ -1254,26 +1252,6 @@ impl ApiStabilityAnalysis {
             ..Default::default()
         }
     }
-}
-
-// Go: typeparser/api_stability.go apiStabilityUsedOf
-/// apiStabilityUsedOf converts a stored symbol surface into the public result
-/// for a symbol-rooted query, excluding the root symbol's own finding. It is the
-/// settlement-test entry point; the session accessors build the richer own-tag
-/// identity, which also excludes a root's tagged signature declaration.
-pub fn api_stability_used_of(
-    c: &Checker,
-    surface: &ApiStabilitySurface,
-    owner: SymbolId,
-) -> ApiStabilityUsed {
-    api_stability_used_of_own(
-        c,
-        surface,
-        ApiStabilityOwnTag {
-            symbol: owner,
-            ..Default::default()
-        },
-    )
 }
 
 // Go: typeparser/api_stability.go apiStabilityUsedOfOwn

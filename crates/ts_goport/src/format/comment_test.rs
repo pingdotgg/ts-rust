@@ -49,9 +49,7 @@ fn test_comment_formatting_format_comment_issue_reproduction() {
 
     // Apply formatting once
     let edits = format_document(&ctx, source_file);
-    // PORT: the formatted text is leaked, so the parse keeps it as a static
-    // `FileText`.
-    let first_formatted: &'static str = apply_bulk_edits(original_text, &edits).leak();
+    let first_formatted = apply_bulk_edits(original_text, &edits);
 
     // Check that the asterisk is not corrupted
     assert!(
@@ -71,13 +69,13 @@ fn test_comment_formatting_format_comment_issue_reproduction() {
             path: Path("/test.ts".to_string()),
             ..Default::default()
         },
-        first_formatted,
+        FileText::new(first_formatted.clone(), /*freeable*/ false),
         ScriptKind::TS,
     )
     .root;
 
     let edits2 = format_document(&ctx, source_file2);
-    let second_formatted = apply_bulk_edits(first_formatted, &edits2);
+    let second_formatted = apply_bulk_edits(&first_formatted, &edits2);
 
     // Check that second formatting doesn't introduce corruption
     assert!(

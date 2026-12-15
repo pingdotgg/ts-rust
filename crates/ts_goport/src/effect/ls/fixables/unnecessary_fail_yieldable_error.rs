@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/unnecessary_fail_yieldable_error.go:12 UnnecessaryFailYieldableErrorFix
 pub static UNNECESSARY_FAIL_YIELDABLE_ERROR_FIX: Fixable = Fixable {
-    name: "unnecessaryFailYieldableError",
-    description: "Replace yield* Effect.fail with yield*",
-    // Go: tsdiag.This_yield_Asterisk_Effect_fail_passes_a_yieldable_error_value_yield_Asterisk_represents_that_value_directly_without_wrapping_it_in_Effect_fail_effect_unnecessaryFailYieldableError
     error_codes: &[377019],
     fix_ids: &["unnecessaryFailYieldableError_fix"],
     run: run_unnecessary_fail_yieldable_error_fix,

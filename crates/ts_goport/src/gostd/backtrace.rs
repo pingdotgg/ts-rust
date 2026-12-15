@@ -161,7 +161,7 @@ fn macho_uuid(head: &[u8]) -> Option<String> {
     let mut at = 32usize;
     for _ in 0..commands {
         if u32::from_le_bytes(le(head, at)?) == LC_UUID {
-            let uuid = hex(head.get(at + 8..at + 24)?).to_uppercase();
+            let uuid = hex(head.get(at + 8..at + 24)?).to_ascii_uppercase();
             let (a, rest) = uuid.split_at(8);
             let (b, rest) = rest.split_at(4);
             let (c, rest) = rest.split_at(4);

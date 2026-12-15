@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/all_of_map_to_for_each.go:12 AllOfMapToForEachFix
 pub static ALL_OF_MAP_TO_FOR_EACH_FIX: Fixable = Fixable {
-    name: "allOfMapToForEach",
-    description: "Replace Effect.all over Array#map with Effect.forEach",
-    // Go: tsdiag.Effect_forEach_expresses_this_effectful_array_mapping_more_directly_than_Effect_all_over_Array_map_effect_allOfMapToForEach
     error_codes: &[377113],
     fix_ids: &["allOfMapToForEach_fix"],
     run: run_all_of_map_to_for_each_fix,

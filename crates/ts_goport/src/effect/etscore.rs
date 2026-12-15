@@ -3,6 +3,7 @@
 //! line mode flag.
 
 use crate::frontend::tsoptions::command_line_option::CompilerOptionsValue;
+use crate::gostd::strings;
 use indexmap::IndexMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -31,7 +32,7 @@ impl Severity {
     // Go: etscore/severity.go ParseSeverity
     #[must_use]
     pub fn parse(s: &str) -> Severity {
-        match s.trim().to_lowercase().as_str() {
+        match strings::to_lower(s.trim()).as_str() {
             "off" => Severity::Off,
             "warning" | "warn" => Severity::Warning,
             "error" => Severity::Error,
@@ -272,11 +273,6 @@ impl EffectPluginOptions {
     pub fn get_namespace_import_packages(&self) -> Vec<String> {
         normalize_package_list(&self.namespace_import_packages)
     }
-
-    #[must_use]
-    pub fn get_barrel_import_packages(&self) -> Vec<String> {
-        normalize_package_list(&self.barrel_import_packages)
-    }
 }
 
 impl ResolvedEffectPluginOptions {
@@ -340,7 +336,7 @@ pub fn default_key_patterns() -> Vec<KeyPattern> {
 // Go: etscore/options.go normalizePackageName
 #[must_use]
 pub fn normalize_package_name(name: &str) -> String {
-    name.trim().to_lowercase()
+    strings::to_lower(name.trim())
 }
 
 // Go: etscore/options.go normalizePackageList
@@ -522,7 +518,7 @@ fn parse_plugin(plugin: Getter<'_>) -> Option<EffectPluginOptions> {
         result.import_aliases = aliases;
     }
     if let Some(s) = get("topLevelNamedReexports").and_then(as_str) {
-        match s.to_lowercase().as_str() {
+        match strings::to_lower(s).as_str() {
             "ignore" => result.top_level_named_reexports = TopLevelNamedReexportsMode::Ignore,
             "follow" => result.top_level_named_reexports = TopLevelNamedReexportsMode::Follow,
             _ => {}
@@ -1168,7 +1164,7 @@ mod tests {
         assert_eq!(EffectPluginOptions::from_value(&value), Some(options));
     }
 
-    /// R190 reviewer item 5. A pointer to a nil list (an override `[]` cloned
+    /// A pointer to a nil list (an override `[]` cloned
     /// through `extends`, or an override `keyPatterns` with no pattern) is
     /// written as `[]` and read back as a pointer to an empty list, so it is
     /// not equal after the build info round trip (Go `reflect.DeepEqual`, patch

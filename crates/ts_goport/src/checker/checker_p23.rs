@@ -277,10 +277,9 @@ impl Checker {
     pub fn instantiate_signature_ex(
         &mut self,
         sig: SignatureId,
-        m: MapperId,
+        mut m: MapperId,
         erase_type_parameters: bool,
     ) -> SignatureId {
-        let mut m = m;
         let type_parameters = sig.type_parameters();
         let mut fresh_type_parameters = List::NIL;
         if !type_parameters.is_empty() && !erase_type_parameters {
@@ -419,7 +418,7 @@ impl Checker {
             if symbol.flags().intersects(SymbolFlags::ENUM) {
                 let declared_type = self.get_declared_type_of_symbol(symbol);
                 if declared_type.flags().intersects(TypeFlags::ENUM)
-                    || d.properties().into_iter().any(|prop| {
+                    || self.get_properties(d).into_iter().any(|prop| {
                         let prop_type = self.get_type_of_symbol(prop);
                         prop_type.flags().intersects(TypeFlags::NUMBER_LIKE)
                     })
@@ -429,8 +428,7 @@ impl Checker {
             }
         }
         d.set_index_infos(self.list(&index_infos));
-        // memberflags1: code runs between these writes, so each one
-        // clears the weak bit.
+        // Code runs between these writes, so each one clears the weak bit.
         d.clear_weak_bits();
         // We resolve the members before computing the signatures because a signature may use
         // typeof with a qualified name expression that circularly references the type we are
@@ -476,73 +474,63 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:21185 instantiateSymbolTable
-    pub fn instantiate_symbol_table(&mut self, symbols: SymbolTable, m: MapperId) -> SymbolTable {
-        if symbols.is_empty() {
-            return SymbolTable::NIL;
-        }
-        let result = SymbolTable::with_capacity(&self.heap, symbols.len());
-        for (id, symbol) in symbols {
-            if self.is_named_member(symbol, &id) {
-                let instantiated = self.instantiate_symbol(symbol, m);
-                result.set(&self.heap, id, instantiated);
-            }
-        }
-        result
-    }
-
     // Go: checker/checker.go:21198 instantiateSymbol
     pub fn instantiate_symbol(&mut self, symbol: SymbolId, m: MapperId) -> SymbolId {
-        if symbol.is_nil() {
-            return SymbolId::NIL;
-        }
-        let mut symbol = symbol;
-        let mut m = m;
-        let (links_resolved_type, links_write_type, links_target, links_mapper, links_name_type) = {
-            let links = self.value_symbol_links.get_by_id(symbol);
-            (
-                links.resolved_type,
-                links.write_type,
-                links.target,
-                links.mapper,
-                links.name_type,
-            )
-        };
-        if m.is_some() && m.maps_this_only() && self.is_thisless(symbol) {
+        if symbol.is_nil() || self.is_unaffected_by_instantiation(symbol, m) {
             return symbol;
+        }
+        let id = self.take_symbol_id();
+        self.new_instantiated_symbol(symbol, m, id)
+    }
+
+    /// The first part of Go `instantiateSymbol`: it returns the symbol itself.
+    /// The answer can change when the type of the symbol is resolved.
+    #[inline]
+    pub(crate) fn is_unaffected_by_instantiation(&mut self, symbol: SymbolId, m: MapperId) -> bool {
+        let links = self.value_symbol_links(symbol);
+        let resolved_type = links.resolved_type();
+        if m.is_some() && m.maps_this_only() && self.is_thisless(symbol) {
+            return true;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
-        if links_resolved_type.is_some() && !self.could_contain_type_variables(links_resolved_type)
-        {
+        if resolved_type.is_some() && !self.could_contain_type_variables(resolved_type) {
             if !symbol.flags().intersects(SymbolFlags::SET_ACCESSOR) {
-                return symbol;
+                return true;
             }
             // If we're a setter, check writeType.
-            if links_write_type.is_some() && !self.could_contain_type_variables(links_write_type) {
-                return symbol;
+            let write_type = links.write_type();
+            if write_type.is_some() && !self.could_contain_type_variables(write_type) {
+                return true;
             }
         }
+        false
+    }
+
+    /// The second part of Go `instantiateSymbol`. `id` is from
+    /// `take_symbol_id`.
+    pub(crate) fn new_instantiated_symbol(
+        &mut self,
+        symbol: SymbolId,
+        m: MapperId,
+        id: u32,
+    ) -> SymbolId {
+        let mut symbol = symbol;
+        let mut m = m;
+        let links = self.value_symbol_links(symbol);
         if symbol.check_flags().intersects(CheckFlags::INSTANTIATED) {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
             // type mappers. This ensures that original type identities are properly preserved and that aliases
             // always reference a non-aliases.
-            symbol = links_target;
-            m = self.combine_type_mappers(links_mapper, m);
+            symbol = links.target();
+            m = self.combine_type_mappers(links.mapper(), m);
         }
         // Create a new transient symbol that shares the underlying data with the original symbol.
         let result = self.instantiated_symbol_of(symbol);
-        // PERF: Go `Get` and then sets three fields. `result` is new, so its
-        // record is added once with every field set.
-        self.value_symbol_links.insert_new_by_id(
-            result,
-            ValueSymbolLinks {
-                target: symbol,
-                mapper: m,
-                name_type: links_name_type,
-                ..ValueSymbolLinks::default()
-            },
-        );
+        let result_links = self.new_value_symbol_links_with_id(result, id);
+        result_links.set_target(symbol);
+        result_links.set_mapper(m);
+        result_links.set_name_type(&self.heap, links.name_type());
         result
     }
 
@@ -588,8 +576,7 @@ impl Checker {
     /// reads the same as the shared data because no Go setter writes these
     /// fields of a symbol after it can be instantiated: every setter writes a
     /// symbol that its own function made, or a merge or late-bind target before
-    /// its members are resolved (the #64691 setter audit, bump E lane L3
-    /// report).
+    /// its members are resolved.
     pub(crate) fn instantiated_symbol_of(&mut self, s: SymbolId) -> SymbolId {
         let kept = CheckFlags::READONLY
             | CheckFlags::LATE
@@ -793,16 +780,11 @@ impl Checker {
                         // property symbol's name type be the union of those enum member types.
                         let existing_prop = members.get(prop_name);
                         if existing_prop.is_some() {
-                            let existing_name_type =
-                                c.value_symbol_links.get_by_id(existing_prop).name_type;
-                            let name_type_union =
-                                c.get_union_type(&[existing_name_type, prop_name_type]);
-                            c.value_symbol_links.get_by_id(existing_prop).name_type =
-                                name_type_union;
-                            let existing_key_type =
-                                c.mapped_symbol_links.get(existing_prop).key_type;
-                            let key_type_union = c.get_union_type(&[existing_key_type, key_type]);
-                            c.mapped_symbol_links.get(existing_prop).key_type = key_type_union;
+                            let links = c.value_symbol_links(existing_prop);
+                            let name_type = c.get_union_type(&[links.name_type(), prop_name_type]);
+                            links.set_name_type(&c.heap, name_type);
+                            let links = c.mapped_symbol_links(existing_prop);
+                            links.set_key_type(c.get_union_type(&[links.key_type(), key_type]));
                         } else {
                             let mut modifiers_prop = SymbolId::NIL;
                             if c.is_type_usable_as_property_name(key_type) {
@@ -852,25 +834,12 @@ impl Checker {
                                         CheckFlags::NONE
                                     },
                             );
-                            // PERF: Go `Get` and then sets the fields. `prop`
-                            // is new, so each record is added once with its
-                            // fields set. A nil `modifiers_prop` is the
-                            // default (nil) origin.
-                            c.value_symbol_links.insert_new_by_id(
-                                prop,
-                                ValueSymbolLinks {
-                                    containing_type: t,
-                                    name_type: prop_name_type,
-                                    ..ValueSymbolLinks::default()
-                                },
-                            );
-                            c.mapped_symbol_links.insert_new(
-                                prop,
-                                MappedSymbolLinks {
-                                    key_type,
-                                    synthetic_origin: modifiers_prop,
-                                },
-                            );
+                            c.new_value_symbol_links(prop);
+                            let links = c.mapped_symbol_links(prop);
+                            links.set_containing_type(t);
+                            links.set_name_type(prop_name_type);
+                            links.set_key_type(key_type);
+                            links.set_synthetic_origin(modifiers_prop);
                             if modifiers_prop.is_some() && should_link_prop_declarations {
                                 prop.set_declarations(modifiers_prop.declarations());
                             }
@@ -939,13 +908,9 @@ impl Checker {
 
     // Go: checker/checker.go:21425 getTypeOfMappedSymbol
     pub fn get_type_of_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type
-            .is_nil()
-        {
-            let mapped_type = self.value_symbol_links.get_by_id(symbol).containing_type;
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_nil() {
+            let mapped_type = links.containing_type();
             let pushed = self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,
@@ -970,7 +935,7 @@ impl Checker {
                 });
             let mapped_type_mapper = mapped_type.as_mapped_type().mapper();
             let type_parameter = self.get_type_parameter_from_mapped_type(mapped_type);
-            let key_type = self.mapped_symbol_links.get(symbol).key_type;
+            let key_type = self.find_mapped_symbol_links(symbol).key_type();
             let mapper = self.append_type_mapping(mapped_type_mapper, type_parameter, key_type);
             let mut prop_type = self.instantiate_type(template_type, mapper);
             // When creating an optional property in strictNullChecks mode, if 'undefined' isn't assignable to the
@@ -985,15 +950,13 @@ impl Checker {
                 prop_type = self.remove_missing_or_undefined_type(prop_type);
             }
             if self.pop_type_resolution() {
-                let links = self.value_symbol_links.get_by_id(symbol);
-                if links.resolved_type.is_nil() {
-                    links.resolved_type = prop_type;
+                if links.resolved_type().is_nil() {
+                    links.set_resolved_type(prop_type);
                 }
             } else {
                 let error_type = self.error_type;
-                let links = self.value_symbol_links.get_by_id(symbol);
-                if links.resolved_type.is_nil() {
-                    links.resolved_type = error_type;
+                if links.resolved_type().is_nil() {
+                    links.set_resolved_type(error_type);
                 }
                 let current_node = self.current_node;
                 let symbol_string = self.symbol_to_string(symbol);
@@ -1005,7 +968,7 @@ impl Checker {
                 );
             }
         }
-        self.value_symbol_links.get_by_id(symbol).resolved_type
+        links.resolved_type()
     }
 
     // Return the lower bound of the key type in a mapped type. Intuitively, the lower
@@ -1447,9 +1410,8 @@ impl Checker {
             } else {
                 combined_param_type
             };
-            self.value_symbol_links
-                .get_by_id(param_symbol)
-                .resolved_type = resolved_type;
+            self.value_symbol_links(param_symbol)
+                .set_resolved_type(resolved_type);
             params[i as usize] = param_symbol;
         }
         if needs_extra_rest_element {
@@ -1459,17 +1421,13 @@ impl Checker {
                 CheckFlags::REST_PARAMETER,
             );
             // Go `links := c.valueSymbolLinks.Get(restParamSymbol)` gives the id here.
-            self.value_symbol_links.get_by_id(rest_param_symbol);
+            let links = self.value_symbol_links(rest_param_symbol);
             let type_at_position = self.get_type_at_position(shorter, longest_count);
             let mut resolved_type = self.create_array_type(type_at_position);
-            self.value_symbol_links
-                .get_by_id(rest_param_symbol)
-                .resolved_type = resolved_type;
+            links.set_resolved_type(resolved_type);
             if shorter == right {
                 resolved_type = self.instantiate_type(resolved_type, mapper);
-                self.value_symbol_links
-                    .get_by_id(rest_param_symbol)
-                    .resolved_type = resolved_type;
+                links.set_resolved_type(resolved_type);
             }
             params[longest_count as usize] = rest_param_symbol;
         }
@@ -1560,10 +1518,9 @@ impl Checker {
     // Go: checker/checker.go:21776 appendSignatures
     pub fn append_signatures(
         &mut self,
-        signatures: Vec<SignatureId>,
+        mut signatures: Vec<SignatureId>,
         new_signatures: &[SignatureId],
     ) -> Vec<SignatureId> {
-        let mut signatures = signatures;
         for &sig in new_signatures {
             let should_append = signatures.is_empty()
                 || signatures.iter().all(|&s| {
@@ -1588,11 +1545,10 @@ impl Checker {
     // Go: checker/checker.go:21787 appendIndexInfo
     pub fn append_index_info(
         &mut self,
-        index_infos: Vec<IndexInfoId>,
+        mut index_infos: Vec<IndexInfoId>,
         new_info: IndexInfoId,
         union: bool,
     ) -> Vec<IndexInfoId> {
-        let mut index_infos = index_infos;
         for i in 0..index_infos.len() {
             let info = index_infos[i];
             if info.key_type() == new_info.key_type() {

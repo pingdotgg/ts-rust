@@ -5,15 +5,16 @@
 //! runes with `utf8.DecodeRuneInString`, which gives U+FFFD for an invalid
 //! byte. Over a `&str` that case only happens where Go slices bytes inside a
 //! rune (`HasPrefix`, `HasSuffix`), so those compare byte slices with
-//! `equal_fold` below.
+//! `strings::equal_fold`.
 
 use crate::frontend::prelude::*;
+use crate::gostd::{strings, unicode};
 
 // Go: stringutil/compare.go:9 EquateStringCaseInsensitive
 pub fn equate_string_case_insensitive(a: &str, b: &str) -> bool {
     // !!!
     // return a == b || strings.ToUpper(a) == strings.ToUpper(b)
-    equal_fold(a.as_bytes(), b.as_bytes())
+    strings::equal_fold(a.as_bytes(), b.as_bytes())
 }
 
 // Go: stringutil/compare.go:15 EquateStringCaseSensitive
@@ -58,8 +59,8 @@ pub fn compare_strings_case_insensitive(a: &str, b: &str) -> Comparison {
         if sb == 0 {
             return COMPARISON_GREATER_THAN;
         }
-        let lca = unicode_to_lower(ca);
-        let lcb = unicode_to_lower(cb);
+        let lca = unicode::to_lower(ca);
+        let lcb = unicode::to_lower(cb);
         if lca != lcb {
             if lca < lcb {
                 return COMPARISON_LESS_THAN;
@@ -94,7 +95,7 @@ pub fn has_prefix(s: &str, prefix: &str, case_sensitive: bool) -> bool {
         return false;
     }
     // PORT: Go `s[0:len(prefix)]` can end inside a rune; compare bytes.
-    equal_fold(&s.as_bytes()[0..prefix.len()], prefix.as_bytes())
+    strings::equal_fold(&s.as_bytes()[0..prefix.len()], prefix.as_bytes())
 }
 
 // Go: stringutil/compare.go:84 HasSuffix
@@ -106,7 +107,7 @@ pub fn has_suffix(s: &str, suffix: &str, case_sensitive: bool) -> bool {
         return false;
     }
     // PORT: Go `s[len(s)-len(suffix):]` can start inside a rune; compare bytes.
-    equal_fold(&s.as_bytes()[s.len() - suffix.len()..], suffix.as_bytes())
+    strings::equal_fold(&s.as_bytes()[s.len() - suffix.len()..], suffix.as_bytes())
 }
 
 // Go: stringutil/compare.go:94 HasPrefixAndSuffixWithoutOverlap
@@ -148,8 +149,8 @@ pub fn compare_strings_case_insensitive_eslint_compatible(a: &str, b: &str) -> C
     if a == b {
         return COMPARISON_EQUAL;
     }
-    let a = strings_to_lower(a);
-    let b = strings_to_lower(b);
+    let a = strings::to_lower(a);
+    let b = strings::to_lower(b);
     compare_strings_case_sensitive(&a, &b)
 }
 
@@ -173,7 +174,7 @@ pub fn truncate_by_runes(str: &str, max_length: i32) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Go standard library helpers (`unicode`, `unicode/utf8`, `strings`).
+// Go standard library helper (`unicode/utf8`).
 // ---------------------------------------------------------------------------
 
 /// Go `utf8.DecodeRuneInString` on a valid `&str`: `(RuneError, 0)` when empty.
@@ -182,95 +183,4 @@ fn decode_rune_in_string(s: &str) -> (char, usize) {
         Some(c) => (c, c.len_utf8()),
         None => (char::REPLACEMENT_CHARACTER, 0),
     }
-}
-
-/// Go `utf8.DecodeRune` on bytes. An invalid or truncated sequence gives
-/// U+FFFD with width 1, like Go. `s` is not empty at the call sites.
-fn decode_rune_bytes(s: &[u8]) -> (char, usize) {
-    let head = &s[..s.len().min(4)];
-    let valid = match std::str::from_utf8(head) {
-        Ok(v) => v,
-        // `valid_up_to` marks the valid UTF-8 prefix.
-        Err(e) => std::str::from_utf8(&head[..e.valid_up_to()]).unwrap_or(""),
-    };
-    match valid.chars().next() {
-        Some(c) => (c, c.len_utf8()),
-        None => (char::REPLACEMENT_CHARACTER, 1),
-    }
-}
-
-/// Go `unicode.ToLower` (simple case mapping).
-// PORT: Rust `char::to_lowercase` gives the full mapping. The only rune with
-// a multi-rune full lowercase is U+0130, whose first rune ('i') is also the
-// Go simple lowercase. So the first rune is the Go result.
-fn unicode_to_lower(c: char) -> char {
-    c.to_lowercase().next().unwrap_or(c)
-}
-
-/// Go `unicode.ToUpper` (simple case mapping). A multi-rune full uppercase
-/// has no simple mapping, so the rune stays the same.
-fn unicode_to_upper(c: char) -> char {
-    let mut u = c.to_uppercase();
-    match (u.next(), u.next()) {
-        (Some(single), None) => single,
-        _ => c,
-    }
-}
-
-/// Go `strings.ToLower`: `unicode.ToLower` on each rune.
-// PORT: not `str::to_lowercase`, which maps a final sigma to U+03C2 and
-// U+0130 to two runes. Go maps each rune on its own.
-fn strings_to_lower(s: &str) -> String {
-    s.chars().map(unicode_to_lower).collect()
-}
-
-/// Simple case fold key. Two runes are in the same Go `unicode.SimpleFold`
-/// orbit when their keys are equal.
-// PORT: the same approach as the tspath and vfsmatch private helpers. The
-// key is lower(upper(c)) with simple mappings. U+0131 (dotless i) has only a
-// Turkic fold entry, so its orbit is itself, like Go. Rust and Go can use
-// different Unicode versions; this matters only for runes added between
-// those versions.
-fn simple_fold_key(c: char) -> char {
-    if c == '\u{0131}' {
-        return c;
-    }
-    let u = unicode_to_upper(c);
-    let mut l = u.to_lowercase();
-    match (l.next(), l.next()) {
-        (Some(single), None) => single,
-        _ => u,
-    }
-}
-
-/// Go `strings.EqualFold` on byte strings.
-// PORT: runes are decoded like Go (see `decode_rune_bytes`). Each rune pair
-// must be equal, ASCII case equal, or in the same simple fold orbit (see
-// `simple_fold_key`), as in the Go loop over `unicode.SimpleFold`.
-fn equal_fold(s: &[u8], t: &[u8]) -> bool {
-    let (mut i, mut j) = (0usize, 0usize);
-    while i < s.len() && j < t.len() {
-        let (sr, sn) = decode_rune_bytes(&s[i..]);
-        let (tr, tn) = decode_rune_bytes(&t[j..]);
-        i += sn;
-        j += tn;
-        if sr == tr {
-            continue;
-        }
-        // Make sr < tr to simplify what follows.
-        let (sr, tr) = if tr < sr { (tr, sr) } else { (sr, tr) };
-        if (tr as u32) < 0x80 {
-            // ASCII only, sr/tr must be upper/lower case
-            if sr.is_ascii_uppercase() && tr as u32 == sr as u32 + ('a' as u32 - 'A' as u32) {
-                continue;
-            }
-            return false;
-        }
-        // General case.
-        if simple_fold_key(sr) == simple_fold_key(tr) {
-            continue;
-        }
-        return false;
-    }
-    i == s.len() && j == t.len()
 }

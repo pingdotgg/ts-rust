@@ -2,7 +2,6 @@
 
 use super::contract::{TransformOptions, TransformerBox};
 use super::utilities::{TxVisitors, impl_es_transformer};
-use crate::ast::visitor::syntax_list_children;
 use crate::prelude::*;
 use crate::printer::{EmitContext, EmitFlags};
 use crate::transformers::destructuring::{
@@ -325,8 +324,8 @@ impl ObjectRestSpreadTransformer {
         let mut suffix: Vec<Node> = Vec::new();
         if is_block(body) {
             let mut custom = false;
-            let body_statements = body.statements().to_vec();
-            for (i, &statement) in body_statements.iter().enumerate() {
+            let body_statements = body.statements();
+            for (i, statement) in body_statements.iter().enumerate() {
                 if !custom && is_prologue_directive(statement) {
                     prefix.push(statement);
                 } else if ec
@@ -386,7 +385,7 @@ impl ObjectRestSpreadTransformer {
         let ec = &self.emit_context;
         let f = ec.factory();
         let decls = if declarations.kind() == SyntaxKind::SyntaxList {
-            syntax_list_children(declarations)
+            declarations.syntax_children().to_vec()
         } else {
             vec![declarations]
         };
@@ -529,7 +528,7 @@ impl ObjectRestSpreadTransformer {
             let mut block = self.visit_node(node.block());
             if visited_bindings.is_some() {
                 let decls = if visited_bindings.kind() == SyntaxKind::SyntaxList {
-                    syntax_list_children(visited_bindings)
+                    visited_bindings.syntax_children().to_vec()
                 } else {
                     vec![visited_bindings]
                 };
@@ -759,10 +758,9 @@ impl ObjectRestSpreadTransformer {
         }
         let ec = self.ec();
         let f = ec.factory();
-        let elements = list.nodes().to_vec();
         let mut chunk_object: Vec<Node> = Vec::new();
         let mut objects: Vec<Node> = Vec::with_capacity(1);
-        for e in elements {
+        for e in list.nodes() {
             if e.kind() == SyntaxKind::SpreadAssignment {
                 if !chunk_object.is_empty() {
                     objects.push(

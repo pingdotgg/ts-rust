@@ -9,7 +9,6 @@
 //!   (`checker_count`). An explicit `--checkers N` or `--singleThreaded`
 //!   still wins, and `tsc -b` keeps Go's 4 (it can check several projects
 //!   at once);
-//! - lazy member tables (`GOPORT_LAZY_MEMBERS`, `checker/lazy_members.rs`);
 //! - the fast name order of `some_property_reduces_to_never`
 //!   (`GOPORT_FAST_NEVER_ORDER`, `checker/checker_p24.rs`);
 //! - the checks of a node that report only errors (type arguments against
@@ -19,31 +18,27 @@
 //! - the checkers of a program share the variances of its generic types
 //!   (`program::with_shared_variances`);
 //! - a template literal type that the text ends reject adds nothing to Go's
-//!   relation and instantiation counts (`Checker::template_literal_rejects`);
-//! - one jemalloc arena per checker (`jemalloc_layout::ArenaClaims`).
+//!   relation and instantiation counts (`Checker::template_literal_rejects`).
 //!
 //! `GOPORT_FAST_SPLIT=cost` (an experiment, off by default) replaces Go's
 //! split with `cost_split`.
 //!
-//! Each part also has its own switch: `GOPORT_LAZY_MEMBERS=0`,
-//! `GOPORT_FAST_NEVER_ORDER=0` and `GOPORT_FAST_ARENAS=0` turn that part off
-//! in fast mode, and `=1` turns the first two on without it.
+//! The last part also has its own switch: `GOPORT_FAST_NEVER_ORDER=0` turns it
+//! off in fast mode, and `=1` turns it on without fast mode.
 //!
 //! Fast mode is deterministic: each file goes to the checker of Go's split
 //! for the chosen count (or of the cost split with `GOPORT_FAST_SPLIT=cost`,
 //! which can differ from Go's output), so the output is the same on every run
 //! and, with Go's split, equals Go's `--checkers N` for that N, except where
-//! lazy members or the never order change the work. `GOPORT_FAST_STEAL=1` opts in to a work-stealing
-//! check pass (`steal`), which is faster on some projects but not
-//! deterministic.
+//! the never order changes the work. `GOPORT_FAST_STEAL=1` opts in to a
+//! work-stealing check pass (`steal`), which is faster on some projects but
+//! not deterministic.
 //!
 //! The default (no flag, no variable) does none of this, so its output,
 //! counts included, stays Go's. Fast mode changes the counts, and it can
 //! change the output where Go's output depends on the checker count (as Go
-//! with more checkers), where a stolen file changes which files share a
-//! checker (from run to run), and where lazy members change the work (see
-//! the lane reports, `target/continuation-r97-goport/fastmode1` and
-//! `fastmode2`).
+//! with more checkers) and where a stolen file changes which files share a
+//! checker (from run to run).
 
 use std::cmp::Reverse;
 use std::sync::OnceLock;
@@ -98,7 +93,7 @@ pub fn take_flag(args: &mut [String]) {
 /// option takes no value that starts with "-"). So the other arguments
 /// parse as in Go, and only Go's unknown option error for `--fast` goes.
 /// Not in a response file (`@file`): Go reads it as an unknown option.
-// PORT: not in Go (followups49). The walk is Go's `parseStrings` with the
+// PORT: not in Go. The walk is Go's `parseStrings` with the
 // port's `parse_option_value` on a scratch parser, so each option takes
 // the arguments it takes in Go.
 fn blank_flags(args: &mut [String], build: bool) -> bool {
@@ -180,12 +175,6 @@ pub fn part(name: &str) -> bool {
 pub fn steal() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| enabled() && std::env::var("GOPORT_FAST_STEAL").as_deref() == Ok("1"))
-}
-
-/// One jemalloc arena per checker (`GOPORT_FAST_ARENAS`). Read once.
-pub fn own_arenas() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| enabled() && part("GOPORT_FAST_ARENAS"))
 }
 
 /// The checker count of fast mode for a program with `source_files` files
@@ -313,7 +302,7 @@ mod tests {
     }
 
     /// `--fast` is taken where Go's parser reads an option name, and kept
-    /// where an option takes it as its value (followups49: each case gives
+    /// where an option takes it as its value (each case gives
     /// Go's output at fed0bf24149f with the taken `--fast` as "").
     #[test]
     fn take_flag_reads_the_command_line_as_go() {

@@ -11,9 +11,6 @@ use crate::scanner_util::get_token_pos_of_node;
 
 // Go: fixables/run_of_exit_to_run_exit.go:15 RunOfExitToRunExitFix
 pub static RUN_OF_EXIT_TO_RUN_EXIT_FIX: Fixable = Fixable {
-    name: "runOfExitToRunExit",
-    description: "Replace with the dedicated Effect Exit runner",
-    // Go: tsdiag.Effect_0_of_Effect_exit_re_implements_Effect_1_Use_the_dedicated_Exit_runner_directly_effect_runOfExitToRunExit
     error_codes: &[377123],
     fix_ids: &["runOfExitToRunExit_fix"],
     run: run_run_of_exit_to_run_exit_fix,

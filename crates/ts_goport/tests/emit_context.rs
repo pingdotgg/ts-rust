@@ -10,9 +10,9 @@
 //! - the type node of a typed variable name (typeeraser.go:192): the d.ts
 //!   repeats the comment after the type.
 //!
-//! The port runs the two parts in two emitters on the emit pool (split
-//! files) and with the d.ts twins. There the d.ts part imports the JS
-//! part's emit nodes of parse-tree nodes before its transforms
+//! The port runs the JS part of a file on the emit pool when it needs no
+//! checker (split files). There the d.ts part imports the JS part's emit
+//! nodes of parse-tree nodes before its transforms
 //! (`EmitContext::export_parse_emit_nodes`). An emit with no JS transforms
 //! (`--emitDeclarationOnly`, a d.ts that is pending alone in an incremental
 //! emit, the API with only the d.ts) has no such data, as in Go.
@@ -24,8 +24,9 @@
 //! - `legacy-param` and `deco-legacy` are the emit2 skeptic's probes
 //!   `c-legacy-param` and `s-deco-legacy`.
 //! - In `legacy`, `es`, `legacy-param` and `deco-legacy` the JS part of
-//!   each file needs the checker (import elision), so with the twins on the
-//!   checker runs both transforms and its twin prints them.
+//!   each file needs the checker (import elision), so the checker thread runs
+//!   both transforms and the emit pool prints them. `legacy-param` has one
+//!   file: its checker thread prints it too.
 //! - In `legacy-vms` and `es-vms` (`verbatimModuleSyntax`) the JS part of
 //!   each file runs on the emit pool and the d.ts part on the checker.
 //!   `js-split` has both: `a.js` (allowJs, isolatedModules, `@type` tags on
@@ -43,13 +44,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ts_goport::core::enter_program;
 use ts_goport::emitter::program_emit::{
-    DtsTwinMode, EmitOptions, WriteFile, WriteFileData, emit, js_twin_print_count,
-    set_dts_twin_mode,
+    EmitOptions, WriteFile, WriteFileData, emit, emit_pool_counts,
 };
 use ts_goport::options::{CompilerOptions, Tristate};
-use ts_goport::program::{
-    emit_pool_job_count, format_diagnostic, release_program, try_load_version,
-};
+use ts_goport::program::{format_diagnostic, release_program, set_emit_threads, try_load_version};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/emit_context");
 
@@ -59,45 +57,46 @@ struct Project {
     name: &'static str,
     /// A JS part runs on the emit pool, apart from its d.ts part.
     split: bool,
-    /// A JS part runs on the checker, and its twin prints it.
-    twin: bool,
+    /// The JS transforms of a file run on its checker thread, and the pool
+    /// prints it. An emit of one such file does not use the pool.
+    checker: bool,
 }
 
 const PROJECTS: [Project; 7] = [
     Project {
         name: "legacy-param",
         split: false,
-        twin: true,
+        checker: false,
     },
     Project {
         name: "deco-legacy",
         split: false,
-        twin: true,
+        checker: true,
     },
     Project {
         name: "legacy",
         split: false,
-        twin: true,
+        checker: true,
     },
     Project {
         name: "legacy-vms",
         split: true,
-        twin: false,
+        checker: false,
     },
     Project {
         name: "es",
         split: false,
-        twin: true,
+        checker: true,
     },
     Project {
         name: "es-vms",
         split: true,
-        twin: false,
+        checker: false,
     },
     Project {
         name: "js-split",
         split: true,
-        twin: true,
+        checker: true,
     },
 ];
 
@@ -111,52 +110,53 @@ enum Kind {
 /// One in-process emit setup.
 struct Mode {
     name: &'static str,
-    twins: DtsTwinMode,
+    /// `set_emit_threads`
+    threads: Option<usize>,
     edit: fn(&mut CompilerOptions),
     kind: Kind,
-    /// The JS parts can run on the emit pool and the twins.
+    /// The emit pool runs or prints the JS parts.
     pool: bool,
 }
 
 const MODES: [Mode; 6] = [
     Mode {
-        name: "pool, twins on",
-        twins: DtsTwinMode::On,
+        name: "the emit pool",
+        threads: None,
         edit: |_| {},
         kind: Kind::All,
         pool: true,
     },
     Mode {
-        name: "pool, twins off",
-        twins: DtsTwinMode::Off,
+        name: "an emit pool of 1 thread",
+        threads: Some(1),
         edit: |_| {},
         kind: Kind::All,
         pool: true,
     },
     Mode {
-        name: "pool, twin check",
-        twins: DtsTwinMode::Check,
+        name: "no emit pool",
+        threads: Some(0),
         edit: |_| {},
         kind: Kind::All,
-        pool: true,
+        pool: false,
     },
     Mode {
         name: "--checkers 1",
-        twins: DtsTwinMode::On,
+        threads: None,
         edit: |options| options.checkers = Some(1),
         kind: Kind::All,
         pool: true,
     },
     Mode {
-        name: "--singleThreaded (one emitter per file)",
-        twins: DtsTwinMode::On,
+        name: "--singleThreaded",
+        threads: None,
         edit: |options| options.single_threaded = Tristate::True,
         kind: Kind::All,
         pool: false,
     },
     Mode {
         name: "--emitDeclarationOnly",
-        twins: DtsTwinMode::On,
+        threads: None,
         edit: |options| options.emit_declaration_only = Tristate::True,
         kind: Kind::Dts,
         pool: false,
@@ -168,20 +168,24 @@ fn emit_matches_go_in_every_mode() {
     for project in &PROJECTS {
         for mode in &MODES {
             let what = format!("{} with {}", project.name, mode.name);
-            set_dts_twin_mode(Some(mode.twins));
-            let js_prints = js_twin_print_count();
+            set_emit_threads(mode.threads);
+            let before = emit_pool_counts();
             let run = emit_project(project.name, mode.edit);
-            let js_prints = js_twin_print_count() - js_prints;
-            set_dts_twin_mode(None);
+            let counts = emit_pool_counts();
+            set_emit_threads(None);
 
             assert_eq!(run.diagnostics, Vec::<String>::new(), "{what}: diagnostics");
             assert_files(&run.files, &expected(project.name, mode.kind), &what);
-            if mode.pool && project.split {
-                assert!(run.pool_jobs > 0, "{what}: the emit pool got no job");
-            }
-            if mode.pool && project.twin && mode.twins != DtsTwinMode::Off {
-                assert!(js_prints > 0, "{what}: the twins printed no JS part");
-            }
+            assert_eq!(
+                counts.transforms > before.transforms,
+                mode.pool && project.split,
+                "{what}: JS parts on the emit pool"
+            );
+            assert_eq!(
+                counts.js_prints > before.js_prints,
+                mode.pool && project.checker,
+                "{what}: JS prints on the emit pool for the checker threads"
+            );
         }
     }
 }
@@ -324,7 +328,6 @@ struct Run {
     /// The written text by path relative to the project's `out` dir.
     files: BTreeMap<String, String>,
     diagnostics: Vec<String>,
-    pool_jobs: usize,
 }
 
 /// Loads the project `name` with `edit` applied to its options, emits it
@@ -356,7 +359,6 @@ fn emit_project(name: &str, edit: fn(&mut CompilerOptions)) -> Run {
         Run {
             files: std::mem::take(&mut *writes.lock().expect("writes lock")),
             diagnostics: result.diagnostics.iter().map(format_diagnostic).collect(),
-            pool_jobs: emit_pool_job_count(),
         }
     };
     release_program(program);

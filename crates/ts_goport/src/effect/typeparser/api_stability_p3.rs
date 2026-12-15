@@ -352,8 +352,8 @@ impl ApiStabilityAnalysis {
         tp: &mut TypeParser<'_>,
         surface: &mut ApiStabilitySurface,
         declaration: Node,
-        key_type: TypeId,
-        value_type: TypeId,
+        mut key_type: TypeId,
+        mut value_type: TypeId,
         subst: &ApiStabilitySubstitution,
         owner: SymbolId,
     ) {
@@ -366,7 +366,6 @@ impl ApiStabilityAnalysis {
         if declaration.kind() != SyntaxKind::IndexSignature {
             return;
         }
-        let mut key_type = key_type;
         for parameter in declaration.parameters() {
             if parameter.is_nil() || parameter.kind() != SyntaxKind::Parameter {
                 continue;
@@ -383,7 +382,6 @@ impl ApiStabilityAnalysis {
                 surface.block();
             }
         }
-        let mut value_type = value_type;
         let value_node = declaration.type_();
         if value_type.is_nil() {
             value_type = self.represented_type_from_node(tp, value_node, subst);
@@ -1373,7 +1371,7 @@ impl ApiStabilityAnalysis {
         &mut self,
         tp: &mut TypeParser<'_>,
         subst: &ApiStabilitySubstitution,
-        t: TypeId,
+        mut t: TypeId,
     ) -> (TypeId, ApiStabilitySubstitution, bool) {
         if t.is_nil() || !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return (TypeId::NIL, subst.clone(), false);
@@ -1381,7 +1379,6 @@ impl ApiStabilityAnalysis {
         // A distributive conditional check is the distributed clone of its declared
         // type parameter; its constraint points back at the declaration binder. All
         // frames map the declared binder, so match through it.
-        let mut t = t;
         let normalized = checker_integration::get_non_distributed_type_parameter(tp.checker, t);
         if normalized.is_some() && normalized != t {
             t = normalized;
@@ -3061,7 +3058,7 @@ impl ApiStabilityAnalysis {
         symbol.declarations().iter().any(|&declaration| {
             let source_file = get_source_file_of_node(declaration);
             source_file.is_nil()
-                || !is_source_file_default_library(&source_file_info(source_file).path)
+                || !is_source_file_default_library(&source_file_info(source_file).path())
         })
     }
 

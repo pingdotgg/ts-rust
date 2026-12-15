@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/acquire_release_disposable.go:12 AcquireReleaseDisposableFix
 pub static ACQUIRE_RELEASE_DISPOSABLE_FIX: Fixable = Fixable {
-    name: "acquireReleaseDisposable",
-    description: "Replace Effect.acquireRelease with Effect.acquireDisposable",
-    // Go: tsdiag.Effect_acquireDisposable_expresses_this_disposable_resource_acquisition_more_directly_than_Effect_acquireRelease_with_a_manual_disposal_finalizer_effect_acquireReleaseDisposable
     error_codes: &[377119],
     fix_ids: &["acquireReleaseDisposable_fix"],
     run: run_acquire_release_disposable_fix,

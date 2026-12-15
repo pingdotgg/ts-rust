@@ -12,26 +12,22 @@ use crate::prelude::*;
 /// This ensures that consumers loading the canonical declaration also include the supplemental types.
 pub struct SupplementalReferencesTransformer {
     host: Rc<dyn DeclarationEmitHost>,
-    supplemental_files: Vec<Node>,
+    supplemental_files: &'static [Node],
     declaration_file_path: String,
     force_declaration_paths: bool,
 }
 
 // Go: transformers/declarations/supplementalreferences.go:19 NewSupplementalReferencesTransformer
-// PORT: Go takes the source file and reads `sourceFile.SupplementalSourceFiles()`.
-// The emitter holds the source file as a node, and the content mapper info is
-// on the parsed file, so the caller passes the supplemental files (their
-// `SourceFile` nodes, in Go order) instead of the source file.
 #[must_use]
 pub fn new_supplemental_references_transformer(
     host: Rc<dyn DeclarationEmitHost>,
-    supplemental_files: Vec<Node>,
+    source_file: Node,
     declaration_file_path: &str,
     force_declaration_paths: bool,
 ) -> SupplementalReferencesTransformer {
     SupplementalReferencesTransformer {
         host,
-        supplemental_files,
+        supplemental_files: source_file_supplemental_source_files(source_file),
         declaration_file_path: declaration_file_path.to_string(),
         force_declaration_paths,
     }
@@ -44,7 +40,7 @@ impl SupplementalReferencesTransformer {
     // happens only when a reference is added, so a file with no emitted
     // supplemental files (every file without a content mapper) is not touched.
     pub fn transform_source_file(&self, source_file: Node) -> Node {
-        for &supplemental in &self.supplemental_files {
+        for &supplemental in self.supplemental_files {
             if !self
                 .host
                 .source_file_may_be_emitted(supplemental, self.force_declaration_paths)
@@ -69,7 +65,7 @@ impl SupplementalReferencesTransformer {
                 );
             };
             let file_name = tspath::ensure_path_is_non_module_name(&relative_path);
-            update_synthetic_source_file(source_file, |d| {
+            update_source_file_info(source_file, |d| {
                 d.referenced_files.push(FileReference {
                     range: TextRange::new(-1, -1),
                     file_name,

@@ -5,8 +5,8 @@
 //! - Go `int` is 64-bit. The decoder reads offsets and node indices from
 //!   untrusted `uint32` fields, so Go `int` is `i64` here and keeps Go's range
 //!   checks (`readLE32` returns 0 out of range; a bad index panics in both).
-//! - Nodes are made by a factory `NodeFactory` (synthetic arena), as Go makes
-//!   them with `ast.NewNodeFactory`.
+//! - Go `nodeArena` and `allocNodeSlice` batch-allocate the node slices. Here
+//!   each slice is its own `Vec`.
 
 use crate::api::encoder::prelude::*;
 
@@ -16,8 +16,6 @@ use crate::gostd::errors;
 
 // Go: api/encoder/decoder.go:14 astDecoder
 /// astDecoder reconstructs real *ast.Node objects from binary-encoded data.
-// PORT: Go `nodeArena` batch-allocates the `[]*ast.Node` slices of
-// NodeLists. There is no arena here; each slice is its own `Vec`.
 pub struct AstDecoder<'d> {
     pub raw: &'d [u8],
     pub str_table: u32,
@@ -43,7 +41,7 @@ pub fn decode_source_file(data: &[u8]) -> Result<Node, GoError> {
         return Err(errors::errorf(
             format!(
                 "expected SourceFile root, got {}",
-                go_kind_string(node.kind() as i16)
+                go_kind_string(node.kind().0 as i16)
             ),
             Vec::new(),
         ));
@@ -124,14 +122,6 @@ pub fn new_ast_decoder(data: &[u8]) -> Result<AstDecoder<'_>, GoError> {
 }
 
 impl AstDecoder<'_> {
-    // Go: api/encoder/decoder.go:100 (*astDecoder).allocNodeSlice
-    /// allocNodeSlice returns a zero-length slice with the given capacity, backed by
-    /// the pre-allocated nodeArena. This avoids a heap allocation per NodeList.
-    // PORT: no arena (see `AstDecoder`); a new empty `Vec` with that capacity.
-    pub fn alloc_node_slice(&self, capacity: i64) -> Vec<Node> {
-        Vec::with_capacity(capacity as usize)
-    }
-
     // Go: api/encoder/decoder.go:107 (*astDecoder).nodeField
     /// nodeField reads a uint32 field from node i at the given field offset.
     pub fn node_field(&self, i: i64, field: usize) -> u32 {
@@ -189,44 +179,29 @@ impl AstDecoder<'_> {
 
         self.nodes = vec![Node::NIL; self.node_count as usize];
         self.node_lists = vec![NodeList::NIL; self.node_count as usize];
-        // Pre-allocate arena for NodeList child slices. Each node can appear as a
-        // child at most once, so nodeCount is an upper bound on total child pointers.
-        // PORT: no arena (see `AstDecoder`).
 
         // Process bottom-up so children exist before parents.
-        let mut i = self.node_count - 1;
-        while i >= 1 {
+        for i in (1..self.node_count).rev() {
             let kind = self.node_field(i, NODE_OFFSET_KIND);
             let pos = self.node_field(i, NODE_OFFSET_POS);
             let end = self.node_field(i, NODE_OFFSET_END);
             let data = self.node_field(i, NODE_OFFSET_DATA);
+            let loc = TextRange::new(pos as i32, end as i32);
             let child_indices = self.collect_children(i);
 
             if kind == SYNTAX_KIND_NODE_LIST {
-                let mut child_nodes = self.alloc_node_slice(child_indices.len() as i64);
-                for &ci in &child_indices {
-                    if self.nodes[ci as usize].is_some() {
-                        child_nodes.push(self.nodes[ci as usize]);
-                    }
-                }
-                // PORT: Go sets `nl.Loc` after `NewNodeList`. A factory list
-                // fixes its Loc when it is made.
-                let nl = self
-                    .factory
-                    .new_node_list_with_loc(&child_nodes, TextRange::new(pos as i32, end as i32));
-                self.node_lists[i as usize] = nl;
+                let child_nodes: Vec<Node> = child_indices
+                    .iter()
+                    .map(|&ci| self.nodes[ci as usize])
+                    .filter(|node| node.is_some())
+                    .collect();
+                self.node_lists[i as usize] =
+                    self.factory.new_node_list_with_loc(&child_nodes, loc);
                 self.child_buf = child_indices;
-                i -= 1;
                 continue;
             }
 
-            // PORT: Go `ast.Kind(kind)` turns any uint32 into the int16 Kind. A
-            // value that is no SyntaxKind reaches the default arm of the Go
-            // switch; `create_node_for_invalid_kind` returns that arm's result.
-            let result = match SyntaxKind::try_from(kind as u16) {
-                Ok(k) => self.create_node(k, data, &child_indices),
-                Err(()) => self.create_node_for_invalid_kind(kind as i16, data, &child_indices),
-            };
+            let result = self.create_node(SyntaxKind(kind as u16), data, &child_indices);
             self.child_buf = child_indices;
             let node = match result {
                 Ok(node) => node,
@@ -241,16 +216,16 @@ impl AstDecoder<'_> {
                     ));
                 }
             };
-            set_node_loc(node, TextRange::new(pos as i32, end as i32));
-            set_node_flags(node, NodeFlags(self.node_field(i, NODE_OFFSET_FLAGS)));
+            let flags = NodeFlags(self.node_field(i, NODE_OFFSET_FLAGS));
+            set_node_loc(node, loc);
+            set_node_flags(node, flags);
             // ts#64320
-            if kind == SyntaxKind::SourceFile as u32 {
-                let is_declaration_file =
-                    NodeFlags(self.node_field(i, NODE_OFFSET_FLAGS)).intersects(NodeFlags::AMBIENT);
-                update_synthetic_source_file(node, |d| d.is_declaration_file = is_declaration_file);
+            if kind == u32::from(SyntaxKind::SourceFile.0) {
+                update_source_file_info(node, |source_file| {
+                    source_file.is_declaration_file = flags.intersects(NodeFlags::AMBIENT);
+                });
             }
             self.nodes[i as usize] = node;
-            i -= 1;
         }
 
         Ok(self.nodes[1])
@@ -263,10 +238,8 @@ impl AstDecoder<'_> {
         if nl.is_nil() {
             return ModifierList::NIL;
         }
-        // PORT: Go sets `ml.Loc = nl.Loc` after `NewModifierList`. A factory
-        // list fixes its Loc when it is made.
         self.factory
-            .new_modifier_list_with_loc(&nl.nodes().to_vec(), nl.loc())
+            .new_modifier_list_with_loc(&nl.nodes(), nl.loc())
     }
 }
 
@@ -341,45 +314,8 @@ impl AstDecoder<'_> {
 
         match data_type {
             NODE_DATA_TYPE_STRING => self.create_string_node(kind, data, common_data),
-            NODE_DATA_TYPE_EXTENDED_DATA => {
-                self.create_extended_node(kind, data, child_indices, common_data)
-            }
+            NODE_DATA_TYPE_EXTENDED_DATA => self.create_extended_node(kind, data, child_indices),
             _ => self.create_children_node(kind, data, child_indices, common_data),
-        }
-    }
-
-    /// Go `createNode` for a raw kind that is no SyntaxKind: the default arm
-    /// of the Go switch that `createNode` picks by data type.
-    // PORT: see `decode`. `go_kind_string` prints Go's "Kind(N)".
-    fn create_node_for_invalid_kind(
-        &self,
-        kind: i16,
-        data: u32,
-        child_indices: &[i64],
-    ) -> Result<Node, GoError> {
-        let data_type = data & NODE_DATA_TYPE_MASK;
-        match data_type {
-            NODE_DATA_TYPE_STRING => {
-                // Go `createStringNode` reads the string before its switch.
-                let str_idx = data & NODE_DATA_STRING_INDEX_MASK;
-                let _text = self.get_string(str_idx);
-                Err(errors::errorf(
-                    format!("unknown string node kind {}", go_kind_string(kind)),
-                    Vec::new(),
-                ))
-            }
-            NODE_DATA_TYPE_EXTENDED_DATA => Err(errors::errorf(
-                format!("unknown extended data node kind {}", go_kind_string(kind)),
-                Vec::new(),
-            )),
-            _ => Err(errors::errorf(
-                format!(
-                    "unhandled node kind {} with {} children",
-                    go_kind_string(kind),
-                    child_indices.len()
-                ),
-                Vec::new(),
-            )),
         }
     }
 
@@ -388,7 +324,6 @@ impl AstDecoder<'_> {
         &self,
         data: u32,
         child_indices: &[i64],
-        _common_data: u8,
     ) -> Result<Node, GoError> {
         let ext_off = self.ext_data as i64 + (data & NODE_DATA_STRING_INDEX_MASK) as i64;
 
@@ -445,76 +380,16 @@ impl AstDecoder<'_> {
         if end_of_file.is_nil() {
             end_of_file = self.factory.new_token(SyntaxKind::EndOfFile);
         }
-        // PORT: Go `NewSourceFile(opts, text, ...)`. The factory SourceFile
-        // keeps only `FileName` and `Path` of `opts` (see
-        // `NodeFactory::new_source_file`), and it takes a `&'static str` file
-        // name. Go keeps both alive with the node; here they leak (the text
-        // as a static `FileText`).
-        let file_name: &'static str = Box::leak(opts.file_name.clone().into_boxed_str());
-        let text: &'static str = Box::leak(text.into_boxed_str());
+        let text = FileText::new(text, /*freeable*/ true);
         let node = self
             .factory
-            .new_source_file(file_name, &opts.path.0, text, stmts, end_of_file);
+            .new_source_file(&opts, text, stmts, end_of_file);
         // ts#64320
-        update_synthetic_source_file(node, |source_file| {
+        update_source_file_info(node, |source_file| {
             source_file.language_variant = language_variant;
             source_file.script_kind = script_kind;
         });
         Ok(node)
-    }
-
-    // Go: api/encoder/decoder.go:293 (*astDecoder).decodeExtendedData_TemplateHead
-    pub fn decode_extended_data_template_head(
-        &self,
-        data: u32,
-        _child_indices: &[i64],
-        _common_data: u8,
-    ) -> Result<Node, GoError> {
-        let ext_off = self.ext_data as i64 + (data & NODE_DATA_STRING_INDEX_MASK) as i64;
-        let text_idx = read_le32(self.raw, ext_off);
-        let raw_text_idx = read_le32(self.raw, ext_off + 4);
-        let flags = read_le32(self.raw, ext_off + 8);
-        Ok(self.factory.new_template_head(
-            self.get_string(text_idx),
-            self.get_string(raw_text_idx),
-            TokenFlags(flags as i32),
-        ))
-    }
-
-    // Go: api/encoder/decoder.go:301 (*astDecoder).decodeExtendedData_TemplateMiddle
-    pub fn decode_extended_data_template_middle(
-        &self,
-        data: u32,
-        _child_indices: &[i64],
-        _common_data: u8,
-    ) -> Result<Node, GoError> {
-        let ext_off = self.ext_data as i64 + (data & NODE_DATA_STRING_INDEX_MASK) as i64;
-        let text_idx = read_le32(self.raw, ext_off);
-        let raw_text_idx = read_le32(self.raw, ext_off + 4);
-        let flags = read_le32(self.raw, ext_off + 8);
-        Ok(self.factory.new_template_middle(
-            self.get_string(text_idx),
-            self.get_string(raw_text_idx),
-            TokenFlags(flags as i32),
-        ))
-    }
-
-    // Go: api/encoder/decoder.go:309 (*astDecoder).decodeExtendedData_TemplateTail
-    pub fn decode_extended_data_template_tail(
-        &self,
-        data: u32,
-        _child_indices: &[i64],
-        _common_data: u8,
-    ) -> Result<Node, GoError> {
-        let ext_off = self.ext_data as i64 + (data & NODE_DATA_STRING_INDEX_MASK) as i64;
-        let text_idx = read_le32(self.raw, ext_off);
-        let raw_text_idx = read_le32(self.raw, ext_off + 4);
-        let flags = read_le32(self.raw, ext_off + 8);
-        Ok(self.factory.new_template_tail(
-            self.get_string(text_idx),
-            self.get_string(raw_text_idx),
-            TokenFlags(flags as i32),
-        ))
     }
 
     // Go: api/encoder/decoder.go:317 (*astDecoder).singleChild
@@ -535,102 +410,12 @@ impl AstDecoder<'_> {
 }
 
 // Go: api/encoder/decoder.go:343 readLE32
-fn read_le32(data: &[u8], offset: i64) -> u32 {
+pub(super) fn read_le32(data: &[u8], offset: i64) -> u32 {
     if offset < 0 || offset + 4 > data.len() as i64 {
         return 0;
     }
     let o = offset as usize;
     u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]])
-}
-
-// Hand-written commonData decoding functions. Each extracts the original values
-// from the 6-bit commonData that were packed by the corresponding
-// getNodeCommonData_* function.
-
-// Go: api/encoder/decoder.go:354 decodeNodeCommonData_SyntheticExpression
-// PORT: Go returns `(any, bool)`; the `any` is the checker type, `TypeId` here.
-pub fn decode_node_common_data_synthetic_expression(_common_data: u8) -> (TypeId, bool) {
-    panic!("SyntheticExpression should never be decoded")
-}
-
-// Hand-written extended data decoding functions for literal nodes.
-
-impl AstDecoder<'_> {
-    // Go: api/encoder/decoder.go:348 (*astDecoder).decodeExtendedData_StringLiteral
-    pub fn decode_extended_data_string_literal(
-        &self,
-        data: u32,
-        _child_indices: &[i64],
-        _common_data: u8,
-    ) -> Result<Node, GoError> {
-        let ext_off = self.ext_data as i64 + (data & NODE_DATA_STRING_INDEX_MASK) as i64;
-        let text_idx = read_le32(self.raw, ext_off);
-        let flags = read_le32(self.raw, ext_off + 4);
-        Ok(self
-            .factory
-            .new_string_literal(self.get_string(text_idx), TokenFlags(flags as i32)))
-    }
-
-    // Go: api/encoder/decoder.go:355 (*astDecoder).decodeExtendedData_NumericLiteral
-    pub fn decode_extended_data_numeric_literal(
-        &self,
-        data: u32,
-        _child_indices: &[i64],
-        _common_data: u8,
-    ) -> Result<Node, GoError> {
-        let ext_off = self.ext_data as i64 + (data & NODE_DATA_STRING_INDEX_MASK) as i64;
-        let text_idx = read_le32(self.raw, ext_off);
-        let flags = read_le32(self.raw, ext_off + 4);
-        Ok(self
-            .factory
-            .new_numeric_literal(self.get_string(text_idx), TokenFlags(flags as i32)))
-    }
-
-    // Go: api/encoder/decoder.go:362 (*astDecoder).decodeExtendedData_BigIntLiteral
-    pub fn decode_extended_data_big_int_literal(
-        &self,
-        data: u32,
-        _child_indices: &[i64],
-        _common_data: u8,
-    ) -> Result<Node, GoError> {
-        let ext_off = self.ext_data as i64 + (data & NODE_DATA_STRING_INDEX_MASK) as i64;
-        let text_idx = read_le32(self.raw, ext_off);
-        let flags = read_le32(self.raw, ext_off + 4);
-        Ok(self
-            .factory
-            .new_big_int_literal(self.get_string(text_idx), TokenFlags(flags as i32)))
-    }
-
-    // Go: api/encoder/decoder.go:369 (*astDecoder).decodeExtendedData_RegularExpressionLiteral
-    pub fn decode_extended_data_regular_expression_literal(
-        &self,
-        data: u32,
-        _child_indices: &[i64],
-        _common_data: u8,
-    ) -> Result<Node, GoError> {
-        let ext_off = self.ext_data as i64 + (data & NODE_DATA_STRING_INDEX_MASK) as i64;
-        let text_idx = read_le32(self.raw, ext_off);
-        let flags = read_le32(self.raw, ext_off + 4);
-        Ok(self
-            .factory
-            .new_regular_expression_literal(self.get_string(text_idx), TokenFlags(flags as i32)))
-    }
-
-    // Go: api/encoder/decoder.go:376 (*astDecoder).decodeExtendedData_NoSubstitutionTemplateLiteral
-    pub fn decode_extended_data_no_substitution_template_literal(
-        &self,
-        data: u32,
-        _child_indices: &[i64],
-        _common_data: u8,
-    ) -> Result<Node, GoError> {
-        let ext_off = self.ext_data as i64 + (data & NODE_DATA_STRING_INDEX_MASK) as i64;
-        let text_idx = read_le32(self.raw, ext_off);
-        let flags = read_le32(self.raw, ext_off + 4);
-        Ok(self.factory.new_no_substitution_template_literal(
-            self.get_string(text_idx),
-            TokenFlags(flags as i32),
-        ))
-    }
 }
 
 #[cfg(test)]
@@ -639,7 +424,6 @@ mod tests {
     use crate::flags::ScriptKind;
     use crate::frontend::parser;
     use crate::scanner_util::go_string_from_bytes;
-    use std::rc::Rc;
 
     // Go `%q` of a bad source file name quotes its bytes (decoder.go:271,
     // wrapped at :172). The encoder writes the Go bytes of the name
@@ -649,7 +433,7 @@ mod tests {
     fn a_bad_file_name_is_quoted_from_its_go_bytes() {
         let go_name: &[u8] = b"/x\xff\xef\xb7\x90\xef\xb7\x90.ts";
         let name = go_string_from_bytes(go_name.to_vec());
-        let file = Rc::new(parser::parse_source_file(
+        let file = parser::parse_source_file(
             &SourceFileParseOptions {
                 file_name: name.clone(),
                 path: Path(name),
@@ -657,8 +441,7 @@ mod tests {
             },
             "let x = 1;",
             ScriptKind::TS,
-        ));
-        crate::program::note_parsed_source_file(&file);
+        );
         let (mut buf, _) = crate::api::encoder::encode_source_file(file.root).expect("encode");
         let at = buf
             .windows(go_name.len())

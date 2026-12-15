@@ -187,7 +187,7 @@ impl Checker {
         }
         // Resolve the declared type of the symbol. This resolves type parameters for the type alias so that we can check arity.
         self.get_declared_type_of_symbol(symbol);
-        if self.type_alias_links.get(symbol).type_parameters.len() as i32 != arity {
+        if self.find_type_alias_links(symbol).type_parameters().len() as i32 != arity {
             if report_errors {
                 let decl = symbol
                     .declarations()
@@ -212,7 +212,7 @@ impl Checker {
             panic!("Attempted to fetch type alias parameters for non-type-alias symbol");
         }
         self.get_declared_type_of_symbol(symbol);
-        self.type_alias_links.get(symbol).type_parameters
+        self.find_type_alias_links(symbol).type_parameters()
     }
 
     // Go: checker/checker.go:1246 getGlobalType
@@ -279,7 +279,7 @@ impl Checker {
     // PORT: the nil-able Go `*diagnostics.Message` is `Option<&'static Message>`.
     pub fn get_global_symbol(
         &mut self,
-        name: &str,
+        name: impl Into<Name>,
         meaning: SymbolFlags,
         diagnostic: Option<&'static Message>,
     ) -> SymbolId {
@@ -288,7 +288,7 @@ impl Checker {
         resolve_name(
             self,
             Node::NIL,
-            name,
+            name.into(),
             meaning,
             diagnostic.map(NameNotFound::Message),
             false, /*isUse*/
@@ -423,7 +423,7 @@ impl Checker {
                         )
                     }));
             }
-            augmentations.push(source_file_info(file).module_augmentations.clone());
+            augmentations.push(source_file_info(file).module_augmentations.to_vec());
             if file.symbol().is_some() {
                 // Merge in UMD exports with first-in-wins semantics (see #9771)
                 for (name, symbol) in file_bind_data(file).global_exports.iter() {
@@ -451,30 +451,25 @@ impl Checker {
         self.add_undefined_to_globals_or_error_on_redeclaration();
         let undefined_symbol = self.undefined_symbol;
         let undefined_widening_type = self.undefined_widening_type;
-        self.value_symbol_links
-            .get_by_id(undefined_symbol)
-            .resolved_type = undefined_widening_type;
+        self.value_symbol_links(undefined_symbol)
+            .set_resolved_type(undefined_widening_type);
         // Go reads the links of `argumentsSymbol` (which gives it its id)
         // before it gets `IArguments` (checker.go:1382): Go makes the calls
         // of an assignment in lexical order, so the left side comes first.
         let arguments_symbol = self.arguments_symbol;
-        self.value_symbol_links.get_by_id(arguments_symbol);
+        let arguments_links = self.value_symbol_links(arguments_symbol);
         let iarguments_type =
             self.get_global_type("IArguments", 0 /*arity*/, true /*reportErrors*/);
-        self.value_symbol_links
-            .get_by_id(arguments_symbol)
-            .resolved_type = iarguments_type;
+        arguments_links.set_resolved_type(iarguments_type);
         let unknown_symbol = self.unknown_symbol;
         let error_type = self.error_type;
-        self.value_symbol_links
-            .get_by_id(unknown_symbol)
-            .resolved_type = error_type;
+        self.value_symbol_links(unknown_symbol)
+            .set_resolved_type(error_type);
         let global_this_symbol = self.global_this_symbol;
         let global_this_object_type =
             self.new_object_type(ObjectFlags::ANONYMOUS, global_this_symbol);
-        self.value_symbol_links
-            .get_by_id(global_this_symbol)
-            .resolved_type = global_this_object_type;
+        self.value_symbol_links(global_this_symbol)
+            .set_resolved_type(global_this_object_type);
         // Initialize special types
         self.global_array_type =
             self.get_global_type("Array", 1 /*arity*/, true /*reportErrors*/);
@@ -526,7 +521,7 @@ impl Checker {
             for &augmentation in list {
                 if !is_global_scope_augmentation(augmentation.parent()) {
                     self.merge_module_augmentation(augmentation);
-                    // PERF (propfilt1): the merge can add names to the
+                    // PERF: the merge can add names to the
                     // members of Object or Function in place.
                     self.rebuild_augment_filters();
                 }
@@ -756,11 +751,9 @@ impl Checker {
              -> Diagnostic { c.error(location, message, args) },
         );
         let lookup: NameResolverLookupFn = Rc::new(
-            |c: &mut Checker,
-             symbols: SymbolTable,
-             key: TableKey<'_>,
-             meaning: SymbolFlags|
-             -> SymbolId { c.get_symbol_key(symbols, key, meaning) },
+            |c: &mut Checker, symbols: SymbolTable, name: Name, meaning: SymbolFlags| -> SymbolId {
+                c.get_symbol(symbols, name, meaning)
+            },
         );
         let symbol_referenced: NameResolverSymbolReferencedFn =
             Rc::new(|c: &mut Checker, symbol: SymbolId, meaning: SymbolFlags| {
@@ -778,7 +771,7 @@ impl Checker {
             Rc::new(
                 |c: &mut Checker,
                  error_location: Node,
-                 name: &str,
+                 name: Name,
                  property_with_invalid_initializer: Node,
                  result: SymbolId|
                  -> bool {
@@ -793,7 +786,7 @@ impl Checker {
         let on_failed_to_resolve_symbol: NameResolverOnFailedToResolveSymbolFn = Rc::new(
             |c: &mut Checker,
              error_location: Node,
-             name: &str,
+             name: Name,
              meaning: SymbolFlags,
              name_not_found_message: &'static Message| {
                 c.on_failed_to_resolve_symbol(error_location, name, meaning, name_not_found_message)
@@ -848,12 +841,8 @@ impl Checker {
              -> Diagnostic { c.error(location, message, args) },
         );
         let lookup: NameResolverLookupFn = Rc::new(
-            |c: &mut Checker,
-             symbols: SymbolTable,
-             key: TableKey<'_>,
-             meaning: SymbolFlags|
-             -> SymbolId {
-                c.get_suggestion_for_symbol_name_lookup(symbols, key, meaning)
+            |c: &mut Checker, symbols: SymbolTable, name: Name, meaning: SymbolFlags| -> SymbolId {
+                c.get_suggestion_for_symbol_name_lookup(symbols, name, meaning)
             },
         );
         let symbol_referenced: NameResolverSymbolReferencedFn =
@@ -887,17 +876,19 @@ impl Checker {
 
     // Go: checker/checker.go:1566 symbolReferenced
     pub fn symbol_referenced(&mut self, symbol: SymbolId, meaning: SymbolFlags) {
-        self.symbol_reference_links.get(symbol).reference_kinds |= meaning;
+        self.add_reference_kinds(symbol, meaning);
     }
 
     // Go: checker/checker.go:1570 getRequiresScopeChangeCache
     pub fn get_requires_scope_change_cache(&mut self, node: Node) -> Tristate {
-        self.node_links.get(node).declaration_requires_scope_change
+        self.find_node_links(node)
+            .declaration_requires_scope_change()
     }
 
     // Go: checker/checker.go:1574 setRequiresScopeChangeCache
     pub fn set_requires_scope_change_cache(&mut self, node: Node, value: Tristate) {
-        self.node_links.get(node).declaration_requires_scope_change = value;
+        self.node_links(node)
+            .set_declaration_requires_scope_change(value);
     }
 
     // Go: checker/checker.go:1581 checkAndReportErrorForInvalidInitializer
@@ -907,7 +898,7 @@ impl Checker {
     pub fn check_and_report_error_for_invalid_initializer(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         property_with_invalid_initializer: Node,
         result: SymbolId,
     ) -> bool {
@@ -921,8 +912,7 @@ impl Checker {
             // We have a match, but the reference occurred within a property initializer and the identifier also binds
             // to a local variable in the constructor where the code will be emitted. Note that this is actually allowed
             // with emitStandardClassFields because the scope semantics are different.
-            let prop = property_with_invalid_initializer;
-            let prop_type = prop.type_();
+            let prop_type = property_with_invalid_initializer.type_();
             let message = if error_location.is_some()
                 && prop_type.is_some()
                 && prop_type.loc().contains_inclusive(error_location.pos())
@@ -934,7 +924,10 @@ impl Checker {
             self.error(
                 error_location,
                 message,
-                args![declaration_name_to_string(prop.name()), name],
+                args![
+                    declaration_name_to_string(property_with_invalid_initializer.name()),
+                    name
+                ],
             );
             return true;
         }
@@ -945,10 +938,10 @@ impl Checker {
     pub fn check_and_report_error_for_missing_prefix(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
     ) -> bool {
         if !is_identifier(error_location)
-            || error_location.text() != name
+            || !error_location.text_is(&name)
             || is_type_reference_identifier(error_location)
             || is_in_type_query(error_location)
         {
@@ -1002,7 +995,7 @@ impl Checker {
     pub fn on_failed_to_resolve_symbol(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         meaning: SymbolFlags,
         name_not_found_message: &'static Message,
     ) {
@@ -1042,12 +1035,12 @@ impl Checker {
         let mut declaration_name = name.to_string();
         if error_location.is_some()
             && is_identifier(error_location)
-            && error_location.text() == name
+            && error_location.text_is(&name)
         {
             declaration_name = declaration_name_to_string(error_location); // use escape sequences from original file
         }
         // Report missing lib first
-        let suggested_lib = self.get_suggested_lib_for_non_existent_name(name);
+        let suggested_lib = self.get_suggested_lib_for_non_existent_name(&name);
         if !suggested_lib.is_empty() {
             self.error(
                 error_location,
@@ -1106,7 +1099,7 @@ impl Checker {
     pub fn check_and_report_error_for_using_type_as_namespace(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         meaning: SymbolFlags,
     ) -> bool {
         if meaning == SymbolFlags::NAMESPACE {
@@ -1155,9 +1148,9 @@ impl Checker {
     pub fn check_and_report_error_for_exporting_primitive_type(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
     ) -> bool {
-        if is_primitive_type_name(name)
+        if is_primitive_type_name(&name)
             && error_location.parent().kind() == SyntaxKind::ExportSpecifier
         {
             self.error(
@@ -1181,7 +1174,7 @@ impl Checker {
     pub fn check_and_report_error_for_using_namespace_as_type_or_value(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         meaning: SymbolFlags,
     ) -> bool {
         if meaning.intersects(SymbolFlags::VALUE.without(SymbolFlags::TYPE)) {
@@ -1236,11 +1229,11 @@ impl Checker {
     pub fn check_and_report_error_for_using_type_as_value(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         meaning: SymbolFlags,
     ) -> bool {
         if meaning.intersects(SymbolFlags::VALUE) {
-            if is_primitive_type_name(name) {
+            if is_primitive_type_name(&name) {
                 let grandparent = error_location.parent().parent();
                 if grandparent.is_some()
                     && grandparent.parent().is_some()
@@ -1301,7 +1294,7 @@ impl Checker {
                     if is_export_assignment_expression_name(error_location) {
                         return true;
                     }
-                    if is_es2015_or_later_constructor_name(name) {
+                    if is_es2015_or_later_constructor_name(&name) {
                         self.error(
                             error_location,
                             diag::X_0_only_refers_to_a_type_but_is_being_used_as_a_value_here_Do_you_need_to_change_your_target_library_Try_changing_the_lib_compiler_option_to_es2015_or_later,
@@ -1335,8 +1328,7 @@ pub fn is_es2015_or_later_constructor_name(s: &str) -> bool {
 
 impl Checker {
     // Go: checker/checker.go:1775 maybeMappedType
-    pub fn maybe_mapped_type(&mut self, node: Node, symbol: SymbolId) -> bool {
-        let mut node = node;
+    pub fn maybe_mapped_type(&mut self, mut node: Node, symbol: SymbolId) -> bool {
         loop {
             node = node.parent();
             if !(is_computed_property_name(node) || is_property_signature_declaration(node)) {
@@ -1359,7 +1351,7 @@ impl Checker {
     pub fn check_and_report_error_for_using_value_as_type(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         meaning: SymbolFlags,
     ) -> bool {
         if meaning.intersects(SymbolFlags::TYPE.without(SymbolFlags::NAMESPACE)) {
@@ -1399,7 +1391,7 @@ impl Checker {
     pub fn get_suggested_symbol_for_nonexistent_symbol(
         &mut self,
         location: Node,
-        outer_name: &str,
+        outer_name: Name,
         meaning: SymbolFlags,
     ) -> SymbolId {
         let resolve_name_for_symbol_suggestion = self.resolve_name_for_symbol_suggestion.clone();
@@ -1439,8 +1431,6 @@ impl Checker {
     }
 
     // Go: checker/checker.go:1842 getSuggestionForSymbolNameLookup
-    // PORT: the name is a `TableKey` because this is a `NameResolver` lookup
-    // callback (see `NameResolverLookupFn`).
     // PERF: the globals table gives the same suggestion for the same name and
     // meaning while its names and the flags and declarations of its symbols
     // stay the same, so the result is kept in `global_spelling_suggestions`
@@ -1469,8 +1459,7 @@ impl Checker {
     //   checker.go:8621) sets it, and the outer one (checker.go:16692 to
     //   16695) writes it again, so a kept entry can have seen `unknown`
     //   where a late member is now. Both are Property-like value symbols,
-    //   so no meaning that a name lookup asks for tells them apart (spell1
-    //   skeptic case c17 matches Go).
+    //   so no meaning that a name lookup asks for tells them apart.
     // The primitive type alias symbols are made on each call, as before, so a
     // hit makes the same symbols as a miss.
     // A project where a test runner's types are missing asks this for
@@ -1478,19 +1467,15 @@ impl Checker {
     pub fn get_suggestion_for_symbol_name_lookup(
         &mut self,
         symbols: SymbolTable,
-        name: TableKey<'_>,
+        name: Name,
         meaning: SymbolFlags,
     ) -> SymbolId {
-        let symbol = self.get_symbol_key(symbols, name, meaning);
+        let symbol = self.get_symbol(symbols, name, meaning);
         if symbol.is_some() {
             return symbol;
         }
-        let memo_key = match name {
-            TableKey::Name(name) if symbols == self.globals && self.globals_complete => {
-                Some((name.id(), meaning))
-            }
-            _ => None,
-        };
+        let memo_key =
+            (symbols == self.globals && self.globals_complete).then(|| (name.id(), meaning));
         let merge_version = self.merge_version;
         let memo = memo_key.and_then(|key| match self.global_spelling_suggestions.get(&key) {
             Some(&(version, memo)) if version == merge_version => Some(memo),
@@ -1515,7 +1500,7 @@ impl Checker {
         }
         let mut alias_in_progress = false;
         let named = self.get_spelling_candidate_names(&candidates, meaning, &mut alias_in_progress);
-        let best = self.pick_spelling_suggestion(name.text(), named);
+        let best = self.pick_spelling_suggestion(&name, named);
         if let Some(key) = memo_key
             && !alias_in_progress
         {
@@ -1703,25 +1688,33 @@ impl Checker {
             }
         }
         // If we're in a parameter initializer or binding name, we can't reference the values of the parameter whose initializer we're within or parameters to the right
-        let assoc = associated_declaration_for_containing_initializer_or_binding_name;
-        if assoc.is_some()
+        if associated_declaration_for_containing_initializer_or_binding_name.is_some()
             && !within_deferred_context
             && (meaning & SymbolFlags::VALUE) == SymbolFlags::VALUE
         {
             let late_bound = self.get_late_bound_symbol(result);
             let candidate = self.get_merged_symbol(late_bound);
-            let root = get_root_declaration(assoc);
+            let root = get_root_declaration(
+                associated_declaration_for_containing_initializer_or_binding_name,
+            );
             // A parameter initializer or binding pattern initializer within a parameter cannot refer to itself
-            if candidate == self.get_symbol_of_declaration(assoc) {
+            if candidate
+                == self.get_symbol_of_declaration(
+                    associated_declaration_for_containing_initializer_or_binding_name,
+                )
+            {
                 self.error(
                     error_location,
                     diag::Parameter_0_cannot_reference_itself,
-                    args![declaration_name_to_string(assoc.name())],
+                    args![declaration_name_to_string(
+                        associated_declaration_for_containing_initializer_or_binding_name.name()
+                    )],
                 );
             } else {
                 let candidate_value_declaration = candidate.value_declaration();
                 if candidate_value_declaration.is_some()
-                    && candidate_value_declaration.pos() > assoc.pos()
+                    && candidate_value_declaration.pos()
+                        > associated_declaration_for_containing_initializer_or_binding_name.pos()
                     && root.parent().locals().is_some()
                     && self.get_symbol(root.parent().locals(), candidate.name(), meaning)
                         == candidate
@@ -1730,7 +1723,10 @@ impl Checker {
                         error_location,
                         diag::Parameter_0_cannot_reference_identifier_1_declared_after_it,
                         args![
-                            declaration_name_to_string(assoc.name()),
+                            declaration_name_to_string(
+                                associated_declaration_for_containing_initializer_or_binding_name
+                                    .name()
+                            ),
                             declaration_name_to_string(error_location)
                         ],
                     );

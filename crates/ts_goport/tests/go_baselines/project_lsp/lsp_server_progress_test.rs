@@ -26,7 +26,7 @@ child_test! {
                 || req.method == lsproto::Method::CLIENT_UNREGISTER_CAPABILITY
                 || req.method == lsproto::Method::WINDOW_WORK_DONE_PROGRESS_CREATE
             {
-                return Some(result_response(req, Box::new(lsproto::Null)));
+                return Some(result_response(req, lsproto::Null));
             }
             None
         });

@@ -93,7 +93,7 @@ impl Checker {
                 if result {
                     let type_argument = type_arguments.as_ref().unwrap()[i];
                     let instantiated = self.instantiate_type(constraint, mapper);
-                    let error_node = element_or_nil_p04(&node.type_arguments().to_vec(), i);
+                    let error_node = element_or_nil_p04(&node.type_arguments(), i);
                     result = self.check_type_assignable_to(
                         type_argument,
                         instantiated,
@@ -558,8 +558,9 @@ impl Checker {
         self.check_source_element(type_parameter_declaration_node);
         let symbol = self.get_symbol_of_declaration(type_parameter_declaration_node);
         if symbol.declarations().len() > 1 {
-            if !self.declared_type_links.get(symbol).type_parameters_checked {
-                self.declared_type_links.get(symbol).type_parameters_checked = true;
+            let links = self.declared_type_links(symbol);
+            if !links.type_parameters_checked() {
+                links.set_type_parameters_checked(true);
                 let type_parameter = self.get_declared_type_of_type_parameter(symbol);
                 let declarations = self.get_declarations_of_kind(symbol, SyntaxKind::TypeParameter);
                 if !self.are_type_parameters_identical(
@@ -598,9 +599,8 @@ impl Checker {
         self.check_source_element(node.argument());
         let attributes = node.attributes();
         if attributes.is_some() {
-            let import_attributes = attributes;
-            self.check_grammar_import_attribute_values(import_attributes);
-            self.get_resolution_mode_override(import_attributes, true /*reportErrors*/);
+            self.check_grammar_import_attribute_values(attributes);
+            self.get_resolution_mode_override(attributes, true /*reportErrors*/);
         }
         self.check_type_reference_or_import(node);
         self.check_import_attributes(node);

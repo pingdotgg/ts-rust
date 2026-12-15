@@ -23,15 +23,10 @@ pub fn get_all_rules() -> Vec<RuleSpec> {
     // fixed token lists are static data in Go's order; the token ranges that
     // Go computes from allTokens are made below, and the result is the same
     // []ruleSpec.
-    let mut all_tokens: Vec<SyntaxKind> = Vec::with_capacity(
-        (SyntaxKind::LAST_TOKEN as usize) - (SyntaxKind::FIRST_TOKEN as usize) + 1,
-    );
-    for token in (SyntaxKind::FIRST_TOKEN as u16)..=(SyntaxKind::LAST_TOKEN as u16) {
-        let token = SyntaxKind::try_from(token).expect("token kinds are contiguous");
-        if token != SyntaxKind::EndOfFile {
-            all_tokens.push(token);
-        }
-    }
+    let all_tokens: Vec<SyntaxKind> = (SyntaxKind::FIRST_TOKEN.0..=SyntaxKind::LAST_TOKEN.0)
+        .map(SyntaxKind)
+        .filter(|&token| token != SyntaxKind::EndOfFile)
+        .collect();
 
     let any_token_except = |tokens: &[SyntaxKind]| -> TokenRange {
         let mut new_tokens: Vec<SyntaxKind> = Vec::with_capacity(all_tokens.len());
@@ -1792,10 +1787,6 @@ pub fn token_range_from_ex(prefix: &[SyntaxKind], tokens: &[SyntaxKind]) -> Toke
 
 // Go: format/rules.go:443 tokenRangeFromRange
 pub fn token_range_from_range(start: SyntaxKind, end: SyntaxKind) -> TokenRange {
-    let mut tokens: Vec<SyntaxKind> = Vec::with_capacity((end as usize) - (start as usize) + 1);
-    for token in (start as u16)..=(end as u16) {
-        tokens.push(SyntaxKind::try_from(token).expect("token kinds are contiguous"));
-    }
-
+    let tokens: Vec<SyntaxKind> = (start.0..=end.0).map(SyntaxKind).collect();
     token_range_from(&tokens)
 }

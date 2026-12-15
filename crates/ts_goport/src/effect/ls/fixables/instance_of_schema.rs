@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/instance_of_schema.go:13 InstanceOfSchemaFix
 pub static INSTANCE_OF_SCHEMA_FIX: Fixable = Fixable {
-    name: "instanceOfSchema",
-    description: "Replace with Schema.is",
-    // Go: tsdiag.This_code_uses_instanceof_with_an_Effect_Schema_type_Schema_is_is_the_schema_aware_runtime_check_for_this_case_effect_instanceOfSchema
     error_codes: &[377042],
     fix_ids: &["instanceOfSchema_fix"],
     run: run_instance_of_schema_fix,

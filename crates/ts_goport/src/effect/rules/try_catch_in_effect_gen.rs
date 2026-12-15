@@ -10,10 +10,7 @@ use crate::prelude::*;
 // and suggests using Effect's error handling mechanisms instead.
 pub static TRY_CATCH_IN_EFFECT_GEN: Rule = Rule {
     name: "tryCatchInEffectGen",
-    group: "antipattern",
-    description: "Discourages try/catch in Effect generators in favor of Effect error handling",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377012],
     run: run_try_catch_in_effect_gen,
 };
@@ -21,8 +18,7 @@ pub static TRY_CATCH_IN_EFFECT_GEN: Rule = Rule {
 fn run_try_catch_in_effect_gen(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
     fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, n: Node) {
         if n.kind() == SyntaxKind::TryStatement {
-            let try_stmt = n;
-            if try_stmt.catch_clause().is_some() {
+            if n.catch_clause().is_some() {
                 if let Some(d) = check_try_catch_scope(ctx, n) {
                     diags.push(d);
                 }
@@ -33,7 +29,7 @@ fn run_try_catch_in_effect_gen(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
     let mut diags = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, n);
     }

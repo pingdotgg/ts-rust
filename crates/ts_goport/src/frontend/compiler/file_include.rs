@@ -103,7 +103,7 @@ pub struct ReferencedFileData {
 // PORT: `node` is `Node::NIL` for the Go nil. `ref_` is `None` for the Go nil.
 #[derive(Clone)]
 pub struct ReferenceFileLocation {
-    pub file: Rc<ParsedSourceFile>,
+    pub file: Arc<SourceFile>,
     pub node: Node,
     pub ref_: Option<FileReference>,
     pub package_id: PackageId,
@@ -222,10 +222,10 @@ impl FileIncludeReason {
                     specifier = file.imports[ref_.index as usize];
                 } else {
                     let mut aug_index = file.imports.len() as i32;
-                    for imp in &file.module_augmentations {
+                    for imp in file.module_augmentations {
                         if imp.kind() == SyntaxKind::StringLiteral {
                             if aug_index == ref_.index {
-                                specifier = *imp;
+                                specifier = imp;
                                 break;
                             }
                             aug_index += 1;

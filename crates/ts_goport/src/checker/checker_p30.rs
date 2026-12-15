@@ -81,7 +81,7 @@ impl Checker {
                         return TypeId::NIL;
                     }
                     if access_flags.intersects(AccessFlags::CACHE_SYMBOL) {
-                        self.symbol_node_links.get(access_node).resolved_symbol = prop;
+                        self.link_symbol(access_node, prop);
                     }
                     if self.is_this_property_access_in_constructor(access_expression, prop) {
                         return self.auto_type;
@@ -276,7 +276,7 @@ impl Checker {
                         ));
                         return self.undefined_type;
                     } else if index_flags.intersects(TypeFlags::NUMBER | TypeFlags::STRING) {
-                        let properties = object_type.as_structured_type().properties();
+                        let properties = self.get_properties(object_type);
                         let mut types: Vec<TypeId> = Vec::with_capacity(properties.len() + 1);
                         for prop in properties {
                             types.push(self.get_type_of_symbol(prop));
@@ -535,9 +535,9 @@ impl Checker {
             .into_iter()
             .filter(|t| t.flags().intersects(TypeFlags::STRING_LITERAL));
         get_spelling_suggestion_with_max_candidate_count(
-            self.get_string_literal_value_ref(source),
+            self.get_string_literal_value(source),
             candidates,
-            |&t: &TypeId| self.get_string_literal_value_ref(t),
+            |&t: &TypeId| self.get_string_literal_value(t),
             |&a: &TypeId, &b: &TypeId| self.compare_types(a, b),
             1000,
         )
@@ -658,7 +658,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:27933 isThisPropertyAccessInConstructor
-    // PERF: chkA. Go compares `GetThisContainer(node)`, which is never nil,
+    // PERF: Go compares `GetThisContainer(node)`, which is never nil,
     // with the constructor. With no constructor the answer is false, so the
     // walk (it only reads the tree) is not made.
     pub fn is_this_property_access_in_constructor(&mut self, node: Node, prop: SymbolId) -> bool {
@@ -714,7 +714,7 @@ impl Checker {
             return self.get_property_name_from_type(index_type);
         }
         if access_node.is_some() && is_property_name(access_node) {
-            return get_property_name_for_property_name_node(access_node);
+            return get_property_name_for_property_name_node(access_node).to_string();
         }
         INTERNAL_SYMBOL_NAME_MISSING.to_string()
     }
@@ -738,15 +738,6 @@ impl Checker {
     // Go: checker/checker.go:27970 isStringIndexSignatureOnlyTypeWorker
     pub fn is_string_index_signature_only_type_worker(&mut self, t: TypeId) -> bool {
         let flags = t.flags();
-        // With the switch on, the Go body of #64475 (lazy_members.rs) for
-        // every object type: Go drops the apparent type here.
-        if self.lazy_members && flags.intersects(TypeFlags::OBJECT) {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::is_string_index_signature_only_object_type_lazy
-                    as fn(&mut Self, TypeId) -> bool,
-            );
-            return lazy(self, t);
-        }
         (flags.intersects(TypeFlags::OBJECT)
             && !self.is_generic_mapped_type(t)
             && self.get_properties_of_type(t).is_empty()
@@ -866,7 +857,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28041 getBaseConstraintOfType
-    // PERF: chkfacts1. Inline: a resolved constraint is read here, as Go
+    // PERF: Inline: a resolved constraint is read here, as Go
     // `getResolvedBaseConstraint` returns it first, with no call. The rest is
     // `get_base_constraint_of_type_slow`.
     #[inline]
@@ -1120,7 +1111,7 @@ impl Checker {
     // Return true if type might be of the given kind. A union or intersection type might be of a given
     // kind if at least one constituent type is of the given kind.
     // Go: checker/checker.go:28211 maybeTypeOfKind
-    // PERF: memberflags1. Go's walk over the members of a union or
+    // PERF: Go's walk over the members of a union or
     // intersection (and into nested ones) is a test of the member mask that
     // the constructor stored (`member_mask`): the walk is true exactly
     // when some member's flags, or a nested member's, intersect `kind`. The
@@ -1319,86 +1310,9 @@ impl Checker {
         }
         let mut target = prop;
         if prop.check_flags().intersects(CheckFlags::INSTANTIATED) {
-            target = self.value_symbol_links.get_by_id(prop).target;
+            target = self.value_symbol_links(prop).target();
         }
-        self.symbol_reference_links.get(target).reference_kinds |= SymbolFlags::ALL;
-    }
-
-    // Go: checker/checker.go:28337 expandSignatureParametersWithTupleMembers
-    // PORT: restType is a *TypeReference in Go; it is passed as its TypeId.
-    pub fn expand_signature_parameters_with_tuple_members(
-        &mut self,
-        signature: SignatureId,
-        rest_type: TypeId,
-        rest_index: i32,
-        rest_symbol: SymbolId,
-    ) -> Vec<SymbolId> {
-        let element_types = self.get_type_arguments(rest_type);
-        let element_infos = rest_type.target_tuple_type().element_infos();
-        let associated_names =
-            self.get_uniq_associated_names_from_tuple_type(rest_type, rest_symbol);
-        let mut expanded: Vec<SymbolId> =
-            Vec::with_capacity(rest_index as usize + element_types.len());
-        expanded.extend_from_slice(&signature.parameters()[..rest_index as usize]);
-        for (i, t) in element_types.into_iter().enumerate() {
-            let flags = element_infos[i].flags();
-            let mut check_flags = CheckFlags::NONE;
-            if flags.intersects(ElementFlags::VARIABLE) {
-                check_flags = CheckFlags::REST_PARAMETER;
-            } else if flags.intersects(ElementFlags::OPTIONAL) {
-                check_flags = CheckFlags::OPTIONAL_PARAMETER;
-            }
-            let symbol = self.new_symbol_ex(
-                SymbolFlags::FUNCTION_SCOPED_VARIABLE,
-                &associated_names[i],
-                check_flags,
-            );
-            let resolved_type = if flags.intersects(ElementFlags::REST) {
-                self.create_array_type(t)
-            } else {
-                t
-            };
-            self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
-            expanded.push(symbol);
-        }
-        expanded
-    }
-
-    // Go: checker/checker.go:28363 getUniqAssociatedNamesFromTupleType
-    // PORT: t is a *TypeReference in Go; it is passed as its TypeId.
-    pub fn get_uniq_associated_names_from_tuple_type(
-        &mut self,
-        t: TypeId,
-        rest_symbol: SymbolId,
-    ) -> Vec<String> {
-        let element_infos = t.target_tuple_type().element_infos();
-        let mut names: Vec<String> = vec![String::new(); element_infos.len()];
-        let mut counters: FxHashMap<String, i32> = FxHashMap::default();
-        for (i, info) in element_infos.into_iter().enumerate() {
-            names[i] = self.get_tuple_element_label(info, rest_symbol, i as i32);
-            // count duplicates using negative values
-            *counters.entry(names[i].clone()).or_insert(0) -= 1;
-        }
-        for i in 0..names.len() {
-            let name = names[i].clone();
-            if counters.get(&name).copied().unwrap_or(0) == -1 {
-                continue;
-            }
-            loop {
-                let counter = counters.entry(name.clone()).or_insert(0);
-                if *counter < 0 {
-                    // switch to a positive suffix counter
-                    *counter = 0;
-                }
-                *counter += 1;
-                let candidate_name = format!("{}_{}", name, *counter);
-                if counters.get(&candidate_name).copied().unwrap_or(0) == 0 {
-                    names[i] = candidate_name;
-                    break;
-                }
-            }
-        }
-        names
+        self.add_reference_kinds(target, SymbolFlags::ALL);
     }
 }
 
@@ -1417,36 +1331,41 @@ pub fn is_rest_parameter(param: Node) -> bool {
 pub fn get_name_from_index_info(info: IndexInfoId) -> String {
     let declaration = info.declaration();
     if declaration.is_some() {
-        return declaration_name_to_string(declaration.parameters().to_vec()[0].name());
+        return declaration_name_to_string(declaration.parameters()[0].name());
     }
     "x".to_string()
 }
 
 impl Checker {
     // Go: checker/checker.go:28408 isUnknownLikeUnionType
+    #[inline]
     pub fn is_unknown_like_union_type(&mut self, t: TypeId) -> bool {
-        if self.strict_null_checks && t.flags().intersects(TypeFlags::UNION) {
-            if !t
-                .object_flags()
-                .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED)
-            {
-                t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED);
-                let types = t.types();
-                if types.len() >= 3
-                    && types[0].flags().intersects(TypeFlags::UNDEFINED)
-                    && types[1].flags().intersects(TypeFlags::NULL)
-                    && types
-                        .into_iter()
-                        .any(|t| self.is_empty_anonymous_object_type(t))
-                {
-                    t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION);
-                }
-            }
-            return t
-                .object_flags()
-                .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION);
+        if !t.flags().intersects(TypeFlags::UNION) || !self.strict_null_checks {
+            return false;
         }
-        false
+        if !t
+            .object_flags()
+            .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED)
+        {
+            self.compute_is_unknown_like_union_type(t);
+        }
+        t.object_flags()
+            .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION)
+    }
+
+    #[inline(never)]
+    fn compute_is_unknown_like_union_type(&mut self, t: TypeId) {
+        t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED);
+        let types = t.types();
+        if types.len() >= 3
+            && types[0].flags().intersects(TypeFlags::UNDEFINED)
+            && types[1].flags().intersects(TypeFlags::NULL)
+            && types
+                .into_iter()
+                .any(|t| self.is_empty_anonymous_object_type(t))
+        {
+            t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION);
+        }
     }
 
     // Return true the given type is a primitive union type where no two literal type constituents are
@@ -1500,8 +1419,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28459 containsUndefinedType
-    pub fn contains_undefined_type(&self, t: TypeId) -> bool {
-        let mut t = t;
+    pub fn contains_undefined_type(&self, mut t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::UNION) {
             t = t.types()[0];
         }
@@ -1518,7 +1436,30 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28470 getNormalizedType
+    // PERF: split in two. This part has no call for a type with one form.
+    #[inline]
     pub fn get_normalized_type(&mut self, t: TypeId, writing: bool) -> TypeId {
+        let flags = t.flags();
+        let object_flags = t.object_flags();
+        let one_form = if flags.intersects(TypeFlags::UNION) {
+            !object_flags.intersects(ObjectFlags::CONTAINS_INTERSECTIONS)
+        } else {
+            !flags.intersects(
+                TypeFlags::FRESHABLE
+                    | TypeFlags::INTERSECTION
+                    | TypeFlags::SUBSTITUTION
+                    | TypeFlags::SIMPLIFIABLE,
+            ) && !object_flags.intersects(ObjectFlags::REFERENCE)
+        };
+        if one_form {
+            return t;
+        }
+        self.normalize_type(t, writing)
+    }
+
+    /// The loop of `get_normalized_type`.
+    #[inline(never)]
+    fn normalize_type(&mut self, t: TypeId, writing: bool) -> TypeId {
         let mut t = t;
         loop {
             let n: TypeId;

@@ -2,10 +2,10 @@
 //! `<buildinfo>.readable.baseline.txt` text.
 //!
 //! PORT: Go marshals the readable structs through JSON v2 reflection and
-//! `MarshalJSON` methods. Here each struct implements `MarshalerTo` by hand
+//! `MarshalJSON` methods. Here each struct implements `Custom` by hand
 //! in Go field order, with Go `omitzero` (a Go `[]T` field is
 //! `Option<Vec<T>>`: nil is omitted, an empty slice is `[]`). The
-//! `original` values use the production `MarshalerTo` impls of the build
+//! `original` values use the production JSON forms of the build
 //! info types. The Go `UnmarshalJSON` methods are not ported; no test reads
 //! a readable build info back.
 
@@ -13,10 +13,11 @@ use indexmap::IndexMap;
 use ts_goport::execute::incremental::build_info::{
     BuildInfo, BuildInfoDiagnostic, BuildInfoDiagnosticsOfFile, BuildInfoEmitSignature,
     BuildInfoFileId, BuildInfoFileIdListId, BuildInfoFileInfo, BuildInfoFilePendingEmit,
-    BuildInfoRepopulateInfo, BuildInfoRoot, marshal_any,
+    BuildInfoRepopulateInfo, BuildInfoRoot,
 };
 use ts_goport::execute::incremental::hash::{FileEmitKind, get_file_emit_kind};
-use ts_goport::frontend::json::{JsonError, MarshalerTo, json_marshal_indent};
+use ts_goport::frontend::json::{JsonError, MarshalerTo, append_json_quote, json_marshal_indent};
+use ts_goport::frontend::json_shape::{Custom, Json};
 use ts_goport::scanner_util::go_len;
 
 /// Writes the members of a Go struct in field order, with `omitzero`.
@@ -56,7 +57,7 @@ impl<'e> ObjectWriter<'e> {
 
     fn string_omitzero(&mut self, name: &str, v: &str) -> Result<(), JsonError> {
         if !v.is_empty() {
-            v.marshal_json_to(self.name(name))?;
+            append_json_quote(self.name(name), v);
         }
         Ok(())
     }
@@ -72,7 +73,7 @@ impl<'e> ObjectWriter<'e> {
         Ok(())
     }
 
-    fn value<T: MarshalerTo + ?Sized>(&mut self, name: &str, v: &T) -> Result<(), JsonError> {
+    fn value<T: MarshalerTo>(&mut self, name: &str, v: &T) -> Result<(), JsonError> {
         v.marshal_json_to(self.name(name))
     }
 
@@ -113,8 +114,9 @@ struct ReadableBuildInfo<'a> {
     semantic_errors: bool,
 }
 
-impl MarshalerTo for ReadableBuildInfo<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for ReadableBuildInfo<'_> {
+    const NAME: &'static str = "ReadableBuildInfo";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let mut w = ObjectWriter::new(enc);
         w.string_omitzero("version", &self.version)?;
         w.bool_omitzero("errors", self.errors);
@@ -135,7 +137,7 @@ impl MarshalerTo for ReadableBuildInfo<'_> {
                 }
                 k.marshal_json_to(enc)?;
                 enc.push(':');
-                marshal_any(enc, v)?;
+                v.marshal_json_to(enc)?;
             }
             enc.push('}');
         }
@@ -175,6 +177,7 @@ impl MarshalerTo for ReadableBuildInfo<'_> {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} ReadableBuildInfo<'a>);
 
 // Go: tsctests/readablebuildinfo.go:45 readableBuildInfoRoot
 struct ReadableBuildInfoRoot<'a> {
@@ -182,8 +185,9 @@ struct ReadableBuildInfoRoot<'a> {
     original: &'a BuildInfoRoot,
 }
 
-impl MarshalerTo for ReadableBuildInfoRoot<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for ReadableBuildInfoRoot<'_> {
+    const NAME: &'static str = "ReadableBuildInfoRoot";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let mut w = ObjectWriter::new(enc);
         // Go `Files []string` with omitzero: `setRoot` always sets a non-nil slice.
         w.value("files", &self.files)?;
@@ -192,6 +196,7 @@ impl MarshalerTo for ReadableBuildInfoRoot<'_> {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} ReadableBuildInfoRoot<'a>);
 
 // Go: tsctests/readablebuildinfo.go:50 readableBuildInfoFileInfo
 struct ReadableBuildInfoFileInfo<'a> {
@@ -203,8 +208,9 @@ struct ReadableBuildInfoFileInfo<'a> {
     original: Option<&'a BuildInfoFileInfo>, // Original file path, if available
 }
 
-impl MarshalerTo for ReadableBuildInfoFileInfo<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for ReadableBuildInfoFileInfo<'_> {
+    const NAME: &'static str = "ReadableBuildInfoFileInfo";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let mut w = ObjectWriter::new(enc);
         w.string_omitzero("fileName", &self.file_name)?;
         w.string_omitzero("version", &self.version)?;
@@ -218,6 +224,7 @@ impl MarshalerTo for ReadableBuildInfoFileInfo<'_> {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} ReadableBuildInfoFileInfo<'a>);
 
 // Go: tsctests/readablebuildinfo.go:59 readableBuildInfoDiagnostic
 struct ReadableBuildInfoDiagnostic {
@@ -238,8 +245,9 @@ struct ReadableBuildInfoDiagnostic {
     repopulate_info: Option<ReadableBuildInfoRepopulateInfo>,
 }
 
-impl MarshalerTo for ReadableBuildInfoDiagnostic {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for ReadableBuildInfoDiagnostic {
+    const NAME: &'static str = "ReadableBuildInfoDiagnostic";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let mut w = ObjectWriter::new(enc);
         w.string_omitzero("file", &self.file)?;
         w.bool_omitzero("noFile", self.no_file);
@@ -261,6 +269,7 @@ impl MarshalerTo for ReadableBuildInfoDiagnostic {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only ReadableBuildInfoDiagnostic);
 
 // Go: tsctests/readablebuildinfo.go:77 readableBuildInfoRepopulateInfo
 struct ReadableBuildInfoRepopulateInfo {
@@ -270,8 +279,9 @@ struct ReadableBuildInfoRepopulateInfo {
     package_name: String,
 }
 
-impl MarshalerTo for ReadableBuildInfoRepopulateInfo {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for ReadableBuildInfoRepopulateInfo {
+    const NAME: &'static str = "ReadableBuildInfoRepopulateInfo";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let mut w = ObjectWriter::new(enc);
         w.name("kind").push_str(&self.kind.to_string());
         w.string_omitzero("moduleReference", &self.module_reference)?;
@@ -281,6 +291,7 @@ impl MarshalerTo for ReadableBuildInfoRepopulateInfo {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only ReadableBuildInfoRepopulateInfo);
 
 // Go: tsctests/readablebuildinfo.go:84 readableBuildInfoDiagnosticsOfFile
 struct ReadableBuildInfoDiagnosticsOfFile {
@@ -288,9 +299,10 @@ struct ReadableBuildInfoDiagnosticsOfFile {
     diagnostics: Option<Vec<ReadableBuildInfoDiagnostic>>,
 }
 
-impl MarshalerTo for ReadableBuildInfoDiagnosticsOfFile {
+impl Custom<Json> for ReadableBuildInfoDiagnosticsOfFile {
+    const NAME: &'static str = "ReadableBuildInfoDiagnosticsOfFile";
     // Go: tsctests/readablebuildinfo.go:78 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         enc.push('[');
         self.file.marshal_json_to(enc)?;
         enc.push(',');
@@ -303,6 +315,7 @@ impl MarshalerTo for ReadableBuildInfoDiagnosticsOfFile {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only ReadableBuildInfoDiagnosticsOfFile);
 
 // Go: tsctests/readablebuildinfo.go:119 readableBuildInfoSemanticDiagnostic
 struct ReadableBuildInfoSemanticDiagnostic {
@@ -310,9 +323,10 @@ struct ReadableBuildInfoSemanticDiagnostic {
     diagnostics: Option<ReadableBuildInfoDiagnosticsOfFile>, // Diagnostics for file
 }
 
-impl MarshalerTo for ReadableBuildInfoSemanticDiagnostic {
+impl Custom<Json> for ReadableBuildInfoSemanticDiagnostic {
+    const NAME: &'static str = "ReadableBuildInfoSemanticDiagnostic";
     // Go: tsctests/readablebuildinfo.go:113 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         if !self.file.is_empty() {
             return self.file.marshal_json_to(enc);
         }
@@ -326,6 +340,7 @@ impl MarshalerTo for ReadableBuildInfoSemanticDiagnostic {
         }
     }
 }
+goport_cell::shape_custom!(Json, text_only ReadableBuildInfoSemanticDiagnostic);
 
 // Go: tsctests/readablebuildinfo.go:149 readableBuildInfoFilePendingEmit
 struct ReadableBuildInfoFilePendingEmit<'a> {
@@ -334,9 +349,10 @@ struct ReadableBuildInfoFilePendingEmit<'a> {
     original: &'a BuildInfoFilePendingEmit,
 }
 
-impl MarshalerTo for ReadableBuildInfoFilePendingEmit<'_> {
+impl Custom<Json> for ReadableBuildInfoFilePendingEmit<'_> {
+    const NAME: &'static str = "ReadableBuildInfoFilePendingEmit";
     // Go: tsctests/readablebuildinfo.go:144 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         enc.push('[');
         self.file.marshal_json_to(enc)?;
         enc.push(',');
@@ -347,6 +363,7 @@ impl MarshalerTo for ReadableBuildInfoFilePendingEmit<'_> {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} ReadableBuildInfoFilePendingEmit<'a>);
 
 // Go: tsctests/readablebuildinfo.go:189 readableBuildInfoEmitSignature
 struct ReadableBuildInfoEmitSignature<'a> {
@@ -357,8 +374,9 @@ struct ReadableBuildInfoEmitSignature<'a> {
     original: &'a BuildInfoEmitSignature,
 }
 
-impl MarshalerTo for ReadableBuildInfoEmitSignature<'_> {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for ReadableBuildInfoEmitSignature<'_> {
+    const NAME: &'static str = "ReadableBuildInfoEmitSignature";
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let mut w = ObjectWriter::new(enc);
         w.string_omitzero("file", &self.file)?;
         w.string_omitzero("signature", &self.signature)?;
@@ -369,6 +387,7 @@ impl MarshalerTo for ReadableBuildInfoEmitSignature<'_> {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only {'a} ReadableBuildInfoEmitSignature<'a>);
 
 // Go: tsctests/readablebuildinfo.go:197 readableBuildInfoResolvedRoot
 struct ReadableBuildInfoResolvedRoot {
@@ -376,9 +395,10 @@ struct ReadableBuildInfoResolvedRoot {
     root: String,
 }
 
-impl MarshalerTo for ReadableBuildInfoResolvedRoot {
+impl Custom<Json> for ReadableBuildInfoResolvedRoot {
+    const NAME: &'static str = "ReadableBuildInfoResolvedRoot";
     // Go: tsctests/readablebuildinfo.go:191 MarshalJSON
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         enc.push('[');
         self.resolved.marshal_json_to(enc)?;
         enc.push(',');
@@ -387,6 +407,7 @@ impl MarshalerTo for ReadableBuildInfoResolvedRoot {
         Ok(())
     }
 }
+goport_cell::shape_custom!(Json, text_only ReadableBuildInfoResolvedRoot);
 
 // Go: tsctests/readablebuildinfo.go:218 toReadableBuildInfo
 /// The readable build info text: Go `json.MarshalIndent(readable, "", "  ")`.

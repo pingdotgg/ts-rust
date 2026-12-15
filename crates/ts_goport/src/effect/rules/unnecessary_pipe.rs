@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// arguments and suggests removing the unnecessary pipe wrapper.
 pub static UNNECESSARY_PIPE: Rule = Rule {
     name: "unnecessaryPipe",
-    group: "style",
-    description: "Removes pipe calls with no arguments",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377013],
     run: run_unnecessary_pipe,
 };
@@ -65,7 +62,7 @@ pub fn analyze_unnecessary_pipe(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Unnece
 
     let mut matches = Vec::new();
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }

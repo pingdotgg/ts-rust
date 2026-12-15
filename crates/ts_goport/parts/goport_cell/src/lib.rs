@@ -14,11 +14,25 @@
 // of `.text`; this cell with a byte state compared with 2 (`movzx`, `cmp`) by
 // 2 bytes, +71 KB.
 
+pub mod alloc;
 pub mod atom;
 pub mod heap;
+pub mod ids;
+pub mod index;
 pub mod list;
 pub mod map;
+pub mod shape;
 pub mod table;
+#[cfg(target_os = "linux")]
+mod thp;
+/// Only Linux has settings for huge pages.
+#[cfg(not(target_os = "linux"))]
+mod thp {
+    pub(crate) fn start() -> bool {
+        true
+    }
+    pub(crate) fn grow(_: *mut u8, _: usize) {}
+}
 
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;

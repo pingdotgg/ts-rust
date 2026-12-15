@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/extends_native_error.go ExtendsNativeError
 pub static EXTENDS_NATIVE_ERROR: Rule = Rule {
     name: "extendsNativeError",
-    group: "effectNative",
-    description: "Warns when a class directly extends the native Error class",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377055],
     run: run_extends_native_error,
 };
@@ -54,7 +51,7 @@ pub fn analyze_extends_native_error(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 

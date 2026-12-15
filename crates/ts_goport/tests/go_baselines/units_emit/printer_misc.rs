@@ -7,12 +7,10 @@
 //! TestEscapeJsxAttributeString (`escape_non_ascii_string` and
 //! `escape_jsx_attribute_string` are `pub(crate)`).
 
-use super::childprog::in_child;
-use super::emittestutil::check_emit;
-use super::parsetestutil::{mark_synthetic_recursive, parse_type_script_published};
+use super::emittestutil::{check_emit, new_source_file};
+use super::parsetestutil::{mark_synthetic_recursive, parse_type_script};
 use super::{Subtests, assert_equal, must, nil};
 use ts_goport::prelude::*;
-use ts_goport::printer::CommentRange;
 use ts_goport::transformers::tstransforms::type_eraser::new_type_eraser_transformer;
 
 /// Go TestEscapeString rows: (s, quoteChar, expected).
@@ -121,10 +119,8 @@ fn test_is_recognized_triple_slash_comment() {
 fn test_name_generation() {
     let ec = new_emit_context();
     let f = ec.factory();
-    let file = f.new_source_file(
-        "/file.ts",
-        "/file.ts",
-        "",
+    let file = new_source_file(
+        f,
         f.new_node_list(&[
             f.new_variable_statement(
                 nil(),
@@ -188,54 +184,31 @@ fn strip_non_null(emit_context: &Rc<EmitContext>, file: Node) -> Node {
 }
 
 // Go: printer/printer_test.go:2466 TestNoTrailingCommaAfterTransform
-// PORT: this test and the two below run in a child process, because the
-// printer needs the parsed file published (see
-// `parse_type_script_published`).
 #[test]
 fn test_no_trailing_comma_after_transform() {
-    in_child(
-        module_path!(),
-        "test_no_trailing_comma_after_transform",
-        || {
-            let file = parse_type_script_published("[a!]", false /*jsx*/);
-            let emit_context = new_emit_context();
-            let file = strip_non_null(&emit_context, file);
+    let file = parse_type_script("[a!]", false /*jsx*/);
+    let emit_context = new_emit_context();
+    let file = strip_non_null(&emit_context, file);
 
-            must(check_emit(Some(emit_context), file, "[a];"));
-        },
-    );
+    must(check_emit(Some(emit_context), file, "[a];"));
 }
 
 // Go: printer/printer_test.go:2487 TestTrailingCommaAfterTransform
 #[test]
 fn test_trailing_comma_after_transform() {
-    in_child(
-        module_path!(),
-        "test_trailing_comma_after_transform",
-        || {
-            let file = parse_type_script_published("[a!,]", false /*jsx*/);
-            let emit_context = new_emit_context();
-            let file = strip_non_null(&emit_context, file);
+    let file = parse_type_script("[a!,]", false /*jsx*/);
+    let emit_context = new_emit_context();
+    let file = strip_non_null(&emit_context, file);
 
-            must(check_emit(Some(emit_context), file, "[a,];"));
-        },
-    );
+    must(check_emit(Some(emit_context), file, "[a,];"));
 }
 
 // Go: printer/printer_test.go:2508 TestPartiallyEmittedExpression
 #[test]
 fn test_partially_emitted_expression() {
-    in_child(
-        module_path!(),
-        "test_partially_emitted_expression",
-        partially_emitted_expression,
-    );
-}
-
-fn partially_emitted_expression() {
     let compiler_options: &'static CompilerOptions = Box::leak(Box::default());
 
-    let file = parse_type_script_published(
+    let file = parse_type_script(
         "return ((container.parent
     .left as PropertyAccessExpression)
     .expression as PropertyAccessExpression)
@@ -261,18 +234,8 @@ fn partially_emitted_expression() {
 }
 
 // Go: printer/printer_test.go:2595 TestOmitTrailingSemicolon
-// PORT: runs in a child process, because the printer needs the parsed
-// files published (see `parse_type_script_published`).
 #[test]
 fn test_omit_trailing_semicolon() {
-    in_child(
-        module_path!(),
-        "test_omit_trailing_semicolon",
-        omit_trailing_semicolon,
-    );
-}
-
-fn omit_trailing_semicolon() {
     let factory = NodeFactory::new_with_hooks(NodeFactoryHooks::default());
     let method_signature = factory.new_method_signature_declaration(
         nil(), /*modifiers*/
@@ -282,7 +245,7 @@ fn omit_trailing_semicolon() {
         factory.new_node_list(&[]),
         factory.new_keyword_type_node(SyntaxKind::VoidKeyword),
     );
-    let file = parse_type_script_published("interface I {}", false /*jsx*/);
+    let file = parse_type_script("interface I {}", false /*jsx*/);
 
     let mut default_printer = new_printer(
         PrinterOptions {
@@ -307,7 +270,7 @@ fn omit_trailing_semicolon() {
     let got = omit_printer.emit(method_signature, file);
     assert_eq!(got, "m(): void", "omit Emit()");
 
-    let for_file = parse_type_script_published("for (;;) {}", false /*jsx*/);
+    let for_file = parse_type_script("for (;;) {}", false /*jsx*/);
     let text = omit_printer.emit_source_file_exported(for_file);
     let got = text.strip_suffix('\n').unwrap_or(&text);
     assert_eq!(got, "for (;;) { }", "omit EmitSourceFile(for)");

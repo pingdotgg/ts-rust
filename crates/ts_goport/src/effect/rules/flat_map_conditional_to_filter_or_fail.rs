@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/flat_map_conditional_to_filter_or_fail.go FlatMapConditionalToFilterOrFail
 pub static FLAT_MAP_CONDITIONAL_TO_FILTER_OR_FAIL: Rule = Rule {
     name: "flatMapConditionalToFilterOrFail",
-    group: "style",
-    description: "Suggests Effect.filterOrFail or Effect.filterOrElse when Effect.flatMap conditionally passes its input through with Effect.succeed",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377120],
     run: run_flat_map_conditional_to_filter_or_fail,
 };
@@ -95,10 +92,9 @@ pub fn analyze_flat_map_conditional_to_filter_or_fail(
             {
                 continue;
             }
-            let declaration = parameter;
-            if declaration.is_nil()
-                || declaration.dot_dot_dot_token().is_some()
-                || declaration.initializer().is_some()
+            if parameter.is_nil()
+                || parameter.dot_dot_dot_token().is_some()
+                || parameter.initializer().is_some()
             {
                 continue;
             }
@@ -159,13 +155,11 @@ fn is_identity_succeed(
     expression: Node,
     parameter_symbol: SymbolId,
 ) -> bool {
-    let expression = skip_parentheses(expression);
-    if expression.is_nil() || expression.kind() != SyntaxKind::CallExpression {
+    let call = skip_parentheses(expression);
+    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
         return false;
     }
-    let call = expression;
-    if call.is_nil()
-        || call.expression().is_nil()
+    if call.expression().is_nil()
         || call.argument_list().is_nil()
         || call.arguments().len() != 1
         || call.type_argument_list().is_some() && !call.type_arguments().is_empty()
@@ -187,13 +181,11 @@ fn is_identity_succeed(
 
 // Go: rules/flat_map_conditional_to_filter_or_fail.go effectFailArgument
 fn effect_fail_argument(tp: &mut TypeParser<'_>, expression: Node) -> Node {
-    let expression = skip_parentheses(expression);
-    if expression.is_nil() || expression.kind() != SyntaxKind::CallExpression {
+    let call = skip_parentheses(expression);
+    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
         return Node::NIL;
     }
-    let call = expression;
-    if call.is_nil()
-        || call.expression().is_nil()
+    if call.expression().is_nil()
         || call.argument_list().is_nil()
         || call.arguments().len() != 1
         || call.type_argument_list().is_some() && !call.type_arguments().is_empty()

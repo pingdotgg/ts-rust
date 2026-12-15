@@ -469,7 +469,7 @@ pub type ImplementationResponse = LocationOrLocationsOrDefinitionLinksOrNull;
 pub const TEXT_DOCUMENT_IMPLEMENTATION_INFO: RequestInfo<
     ImplementationParams,
     ImplementationResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_IMPLEMENTATION);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_IMPLEMENTATION);
 
 // Response type for `textDocument/typeDefinition`
 pub type TypeDefinitionResponse = LocationOrLocationsOrDefinitionLinksOrNull;
@@ -478,21 +478,21 @@ pub type TypeDefinitionResponse = LocationOrLocationsOrDefinitionLinksOrNull;
 pub const TEXT_DOCUMENT_TYPE_DEFINITION_INFO: RequestInfo<
     TypeDefinitionParams,
     TypeDefinitionResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_TYPE_DEFINITION);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_TYPE_DEFINITION);
 
 // Response type for `workspace/workspaceFolders`
 pub type WorkspaceFoldersResponse = WorkspaceFoldersOrNull;
 
 // Type mapping info for `workspace/workspaceFolders`
 pub const WORKSPACE_WORKSPACE_FOLDERS_INFO: RequestInfo<NoParams, WorkspaceFoldersResponse> =
-    RequestInfo::new(Method::WORKSPACE_WORKSPACE_FOLDERS);
+    RequestInfo::new(&Method::WORKSPACE_WORKSPACE_FOLDERS);
 
 // Response type for `workspace/configuration`
 pub type ConfigurationResponse = Vec<LspAny>;
 
 // Type mapping info for `workspace/configuration`
 pub const WORKSPACE_CONFIGURATION_INFO: RequestInfo<ConfigurationParams, ConfigurationResponse> =
-    RequestInfo::new(Method::WORKSPACE_CONFIGURATION);
+    RequestInfo::new(&Method::WORKSPACE_CONFIGURATION);
 
 // Response type for `textDocument/documentColor`
 pub type DocumentColorResponse = Vec<ColorInformation>;
@@ -501,7 +501,7 @@ pub type DocumentColorResponse = Vec<ColorInformation>;
 pub const TEXT_DOCUMENT_DOCUMENT_COLOR_INFO: RequestInfo<
     DocumentColorParams,
     DocumentColorResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_DOCUMENT_COLOR);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_DOCUMENT_COLOR);
 
 // Response type for `textDocument/colorPresentation`
 pub type ColorPresentationResponse = Vec<ColorPresentation>;
@@ -510,28 +510,28 @@ pub type ColorPresentationResponse = Vec<ColorPresentation>;
 pub const TEXT_DOCUMENT_COLOR_PRESENTATION_INFO: RequestInfo<
     ColorPresentationParams,
     ColorPresentationResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_COLOR_PRESENTATION);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_COLOR_PRESENTATION);
 
 // Response type for `textDocument/foldingRange`
 pub type FoldingRangeResponse = FoldingRangesOrNull;
 
 // Type mapping info for `textDocument/foldingRange`
 pub const TEXT_DOCUMENT_FOLDING_RANGE_INFO: RequestInfo<FoldingRangeParams, FoldingRangeResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_FOLDING_RANGE);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_FOLDING_RANGE);
 
 // Response type for `workspace/foldingRange/refresh`
 pub type FoldingRangeRefreshResponse = Null;
 
 // Type mapping info for `workspace/foldingRange/refresh`
 pub const WORKSPACE_FOLDING_RANGE_REFRESH_INFO: RequestInfo<NoParams, FoldingRangeRefreshResponse> =
-    RequestInfo::new(Method::WORKSPACE_FOLDING_RANGE_REFRESH);
+    RequestInfo::new(&Method::WORKSPACE_FOLDING_RANGE_REFRESH);
 
 // Response type for `textDocument/declaration`
 pub type DeclarationResponse = LocationOrLocationsOrDeclarationLinksOrNull;
 
 // Type mapping info for `textDocument/declaration`
 pub const TEXT_DOCUMENT_DECLARATION_INFO: RequestInfo<DeclarationParams, DeclarationResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_DECLARATION);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_DECLARATION);
 
 // Response type for `textDocument/selectionRange`
 pub type SelectionRangeResponse = SelectionRangesOrNull;
@@ -540,7 +540,7 @@ pub type SelectionRangeResponse = SelectionRangesOrNull;
 pub const TEXT_DOCUMENT_SELECTION_RANGE_INFO: RequestInfo<
     SelectionRangeParams,
     SelectionRangeResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_SELECTION_RANGE);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_SELECTION_RANGE);
 
 // Response type for `window/workDoneProgress/create`
 pub type WorkDoneProgressCreateResponse = Null;
@@ -549,7 +549,7 @@ pub type WorkDoneProgressCreateResponse = Null;
 pub const WINDOW_WORK_DONE_PROGRESS_CREATE_INFO: RequestInfo<
     WorkDoneProgressCreateParams,
     WorkDoneProgressCreateResponse,
-> = RequestInfo::new(Method::WINDOW_WORK_DONE_PROGRESS_CREATE);
+> = RequestInfo::new(&Method::WINDOW_WORK_DONE_PROGRESS_CREATE);
 
 // Response type for `textDocument/prepareCallHierarchy`
 pub type CallHierarchyPrepareResponse = CallHierarchyItemsOrNull;
@@ -558,7 +558,7 @@ pub type CallHierarchyPrepareResponse = CallHierarchyItemsOrNull;
 pub const TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY_INFO: RequestInfo<
     CallHierarchyPrepareParams,
     CallHierarchyPrepareResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY);
 
 // Response type for `callHierarchy/incomingCalls`
 pub type CallHierarchyIncomingCallsResponse = CallHierarchyIncomingCallsOrNull;
@@ -567,7 +567,7 @@ pub type CallHierarchyIncomingCallsResponse = CallHierarchyIncomingCallsOrNull;
 pub const CALL_HIERARCHY_INCOMING_CALLS_INFO: RequestInfo<
     CallHierarchyIncomingCallsParams,
     CallHierarchyIncomingCallsResponse,
-> = RequestInfo::new(Method::CALL_HIERARCHY_INCOMING_CALLS);
+> = RequestInfo::new(&Method::CALL_HIERARCHY_INCOMING_CALLS);
 
 // Response type for `callHierarchy/outgoingCalls`
 pub type CallHierarchyOutgoingCallsResponse = CallHierarchyOutgoingCallsOrNull;
@@ -576,7 +576,7 @@ pub type CallHierarchyOutgoingCallsResponse = CallHierarchyOutgoingCallsOrNull;
 pub const CALL_HIERARCHY_OUTGOING_CALLS_INFO: RequestInfo<
     CallHierarchyOutgoingCallsParams,
     CallHierarchyOutgoingCallsResponse,
-> = RequestInfo::new(Method::CALL_HIERARCHY_OUTGOING_CALLS);
+> = RequestInfo::new(&Method::CALL_HIERARCHY_OUTGOING_CALLS);
 
 // Response type for `textDocument/semanticTokens/full`
 pub type SemanticTokensResponse = SemanticTokensOrNull;
@@ -585,7 +585,7 @@ pub type SemanticTokensResponse = SemanticTokensOrNull;
 pub const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_INFO: RequestInfo<
     SemanticTokensParams,
     SemanticTokensResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL);
 
 // Response type for `textDocument/semanticTokens/full/delta`
 pub type SemanticTokensDeltaResponse = SemanticTokensOrSemanticTokensDeltaOrNull;
@@ -594,7 +594,7 @@ pub type SemanticTokensDeltaResponse = SemanticTokensOrSemanticTokensDeltaOrNull
 pub const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_DELTA_INFO: RequestInfo<
     SemanticTokensDeltaParams,
     SemanticTokensDeltaResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_DELTA);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_DELTA);
 
 // Response type for `textDocument/semanticTokens/range`
 pub type SemanticTokensRangeResponse = SemanticTokensOrNull;
@@ -603,7 +603,7 @@ pub type SemanticTokensRangeResponse = SemanticTokensOrNull;
 pub const TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE_INFO: RequestInfo<
     SemanticTokensRangeParams,
     SemanticTokensRangeResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE);
 
 // Response type for `workspace/semanticTokens/refresh`
 pub type SemanticTokensRefreshResponse = Null;
@@ -612,14 +612,14 @@ pub type SemanticTokensRefreshResponse = Null;
 pub const WORKSPACE_SEMANTIC_TOKENS_REFRESH_INFO: RequestInfo<
     NoParams,
     SemanticTokensRefreshResponse,
-> = RequestInfo::new(Method::WORKSPACE_SEMANTIC_TOKENS_REFRESH);
+> = RequestInfo::new(&Method::WORKSPACE_SEMANTIC_TOKENS_REFRESH);
 
 // Response type for `window/showDocument`
 pub type ShowDocumentResponse = Option<ShowDocumentResult>;
 
 // Type mapping info for `window/showDocument`
 pub const WINDOW_SHOW_DOCUMENT_INFO: RequestInfo<ShowDocumentParams, ShowDocumentResponse> =
-    RequestInfo::new(Method::WINDOW_SHOW_DOCUMENT);
+    RequestInfo::new(&Method::WINDOW_SHOW_DOCUMENT);
 
 // Response type for `textDocument/linkedEditingRange`
 pub type LinkedEditingRangeResponse = LinkedEditingRangesOrNull;
@@ -628,7 +628,7 @@ pub type LinkedEditingRangeResponse = LinkedEditingRangesOrNull;
 pub const TEXT_DOCUMENT_LINKED_EDITING_RANGE_INFO: RequestInfo<
     LinkedEditingRangeParams,
     LinkedEditingRangeResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE);
 
 // Response type for `workspace/willCreateFiles`
 pub type WillCreateFilesResponse = WorkspaceEditOrNull;
@@ -637,7 +637,7 @@ pub type WillCreateFilesResponse = WorkspaceEditOrNull;
 pub const WORKSPACE_WILL_CREATE_FILES_INFO: RequestInfo<
     CreateFilesParams,
     WillCreateFilesResponse,
-> = RequestInfo::new(Method::WORKSPACE_WILL_CREATE_FILES);
+> = RequestInfo::new(&Method::WORKSPACE_WILL_CREATE_FILES);
 
 // Response type for `workspace/willRenameFiles`
 pub type WillRenameFilesResponse = WorkspaceEditOrNull;
@@ -646,7 +646,7 @@ pub type WillRenameFilesResponse = WorkspaceEditOrNull;
 pub const WORKSPACE_WILL_RENAME_FILES_INFO: RequestInfo<
     RenameFilesParams,
     WillRenameFilesResponse,
-> = RequestInfo::new(Method::WORKSPACE_WILL_RENAME_FILES);
+> = RequestInfo::new(&Method::WORKSPACE_WILL_RENAME_FILES);
 
 // Response type for `workspace/willDeleteFiles`
 pub type WillDeleteFilesResponse = WorkspaceEditOrNull;
@@ -655,14 +655,14 @@ pub type WillDeleteFilesResponse = WorkspaceEditOrNull;
 pub const WORKSPACE_WILL_DELETE_FILES_INFO: RequestInfo<
     DeleteFilesParams,
     WillDeleteFilesResponse,
-> = RequestInfo::new(Method::WORKSPACE_WILL_DELETE_FILES);
+> = RequestInfo::new(&Method::WORKSPACE_WILL_DELETE_FILES);
 
 // Response type for `textDocument/moniker`
 pub type MonikerResponse = MonikersOrNull;
 
 // Type mapping info for `textDocument/moniker`
 pub const TEXT_DOCUMENT_MONIKER_INFO: RequestInfo<MonikerParams, MonikerResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_MONIKER);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_MONIKER);
 
 // Response type for `textDocument/prepareTypeHierarchy`
 pub type TypeHierarchyPrepareResponse = TypeHierarchyItemsOrNull;
@@ -671,7 +671,7 @@ pub type TypeHierarchyPrepareResponse = TypeHierarchyItemsOrNull;
 pub const TEXT_DOCUMENT_PREPARE_TYPE_HIERARCHY_INFO: RequestInfo<
     TypeHierarchyPrepareParams,
     TypeHierarchyPrepareResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_PREPARE_TYPE_HIERARCHY);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_PREPARE_TYPE_HIERARCHY);
 
 // Response type for `typeHierarchy/supertypes`
 pub type TypeHierarchySupertypesResponse = TypeHierarchyItemsOrNull;
@@ -680,7 +680,7 @@ pub type TypeHierarchySupertypesResponse = TypeHierarchyItemsOrNull;
 pub const TYPE_HIERARCHY_SUPERTYPES_INFO: RequestInfo<
     TypeHierarchySupertypesParams,
     TypeHierarchySupertypesResponse,
-> = RequestInfo::new(Method::TYPE_HIERARCHY_SUPERTYPES);
+> = RequestInfo::new(&Method::TYPE_HIERARCHY_SUPERTYPES);
 
 // Response type for `typeHierarchy/subtypes`
 pub type TypeHierarchySubtypesResponse = TypeHierarchyItemsOrNull;
@@ -689,42 +689,42 @@ pub type TypeHierarchySubtypesResponse = TypeHierarchyItemsOrNull;
 pub const TYPE_HIERARCHY_SUBTYPES_INFO: RequestInfo<
     TypeHierarchySubtypesParams,
     TypeHierarchySubtypesResponse,
-> = RequestInfo::new(Method::TYPE_HIERARCHY_SUBTYPES);
+> = RequestInfo::new(&Method::TYPE_HIERARCHY_SUBTYPES);
 
 // Response type for `textDocument/inlineValue`
 pub type InlineValueResponse = InlineValuesOrNull;
 
 // Type mapping info for `textDocument/inlineValue`
 pub const TEXT_DOCUMENT_INLINE_VALUE_INFO: RequestInfo<InlineValueParams, InlineValueResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_INLINE_VALUE);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_INLINE_VALUE);
 
 // Response type for `workspace/inlineValue/refresh`
 pub type InlineValueRefreshResponse = Null;
 
 // Type mapping info for `workspace/inlineValue/refresh`
 pub const WORKSPACE_INLINE_VALUE_REFRESH_INFO: RequestInfo<NoParams, InlineValueRefreshResponse> =
-    RequestInfo::new(Method::WORKSPACE_INLINE_VALUE_REFRESH);
+    RequestInfo::new(&Method::WORKSPACE_INLINE_VALUE_REFRESH);
 
 // Response type for `textDocument/inlayHint`
 pub type InlayHintResponse = InlayHintsOrNull;
 
 // Type mapping info for `textDocument/inlayHint`
 pub const TEXT_DOCUMENT_INLAY_HINT_INFO: RequestInfo<InlayHintParams, InlayHintResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_INLAY_HINT);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_INLAY_HINT);
 
 // Response type for `inlayHint/resolve`
 pub type InlayHintResolveResponse = Option<InlayHint>;
 
 // Type mapping info for `inlayHint/resolve`
 pub const INLAY_HINT_RESOLVE_INFO: RequestInfo<InlayHint, InlayHintResolveResponse> =
-    RequestInfo::new(Method::INLAY_HINT_RESOLVE);
+    RequestInfo::new(&Method::INLAY_HINT_RESOLVE);
 
 // Response type for `workspace/inlayHint/refresh`
 pub type InlayHintRefreshResponse = Null;
 
 // Type mapping info for `workspace/inlayHint/refresh`
 pub const WORKSPACE_INLAY_HINT_REFRESH_INFO: RequestInfo<NoParams, InlayHintRefreshResponse> =
-    RequestInfo::new(Method::WORKSPACE_INLAY_HINT_REFRESH);
+    RequestInfo::new(&Method::WORKSPACE_INLAY_HINT_REFRESH);
 
 // Response type for `textDocument/diagnostic`
 pub type DocumentDiagnosticResponse =
@@ -734,7 +734,7 @@ pub type DocumentDiagnosticResponse =
 pub const TEXT_DOCUMENT_DIAGNOSTIC_INFO: RequestInfo<
     DocumentDiagnosticParams,
     DocumentDiagnosticResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_DIAGNOSTIC);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_DIAGNOSTIC);
 
 // Response type for `workspace/diagnostic`
 pub type WorkspaceDiagnosticResponse = Option<WorkspaceDiagnosticReport>;
@@ -743,14 +743,14 @@ pub type WorkspaceDiagnosticResponse = Option<WorkspaceDiagnosticReport>;
 pub const WORKSPACE_DIAGNOSTIC_INFO: RequestInfo<
     WorkspaceDiagnosticParams,
     WorkspaceDiagnosticResponse,
-> = RequestInfo::new(Method::WORKSPACE_DIAGNOSTIC);
+> = RequestInfo::new(&Method::WORKSPACE_DIAGNOSTIC);
 
 // Response type for `workspace/diagnostic/refresh`
 pub type DiagnosticRefreshResponse = Null;
 
 // Type mapping info for `workspace/diagnostic/refresh`
 pub const WORKSPACE_DIAGNOSTIC_REFRESH_INFO: RequestInfo<NoParams, DiagnosticRefreshResponse> =
-    RequestInfo::new(Method::WORKSPACE_DIAGNOSTIC_REFRESH);
+    RequestInfo::new(&Method::WORKSPACE_DIAGNOSTIC_REFRESH);
 
 // Response type for `textDocument/inlineCompletion`
 pub type InlineCompletionResponse = InlineCompletionListOrItemsOrNull;
@@ -759,7 +759,7 @@ pub type InlineCompletionResponse = InlineCompletionListOrItemsOrNull;
 pub const TEXT_DOCUMENT_INLINE_COMPLETION_INFO: RequestInfo<
     InlineCompletionParams,
     InlineCompletionResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_INLINE_COMPLETION);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_INLINE_COMPLETION);
 
 // Response type for `workspace/textDocumentContent`
 pub type TextDocumentContentResponse = Option<TextDocumentContentResult>;
@@ -768,7 +768,7 @@ pub type TextDocumentContentResponse = Option<TextDocumentContentResult>;
 pub const WORKSPACE_TEXT_DOCUMENT_CONTENT_INFO: RequestInfo<
     TextDocumentContentParams,
     TextDocumentContentResponse,
-> = RequestInfo::new(Method::WORKSPACE_TEXT_DOCUMENT_CONTENT);
+> = RequestInfo::new(&Method::WORKSPACE_TEXT_DOCUMENT_CONTENT);
 
 // Response type for `workspace/textDocumentContent/refresh`
 pub type TextDocumentContentRefreshResponse = Null;
@@ -777,14 +777,14 @@ pub type TextDocumentContentRefreshResponse = Null;
 pub const WORKSPACE_TEXT_DOCUMENT_CONTENT_REFRESH_INFO: RequestInfo<
     TextDocumentContentRefreshParams,
     TextDocumentContentRefreshResponse,
-> = RequestInfo::new(Method::WORKSPACE_TEXT_DOCUMENT_CONTENT_REFRESH);
+> = RequestInfo::new(&Method::WORKSPACE_TEXT_DOCUMENT_CONTENT_REFRESH);
 
 // Response type for `client/registerCapability`
 pub type RegistrationResponse = Null;
 
 // Type mapping info for `client/registerCapability`
 pub const CLIENT_REGISTER_CAPABILITY_INFO: RequestInfo<RegistrationParams, RegistrationResponse> =
-    RequestInfo::new(Method::CLIENT_REGISTER_CAPABILITY);
+    RequestInfo::new(&Method::CLIENT_REGISTER_CAPABILITY);
 
 // Response type for `client/unregisterCapability`
 pub type UnregistrationResponse = Null;
@@ -793,21 +793,21 @@ pub type UnregistrationResponse = Null;
 pub const CLIENT_UNREGISTER_CAPABILITY_INFO: RequestInfo<
     UnregistrationParams,
     UnregistrationResponse,
-> = RequestInfo::new(Method::CLIENT_UNREGISTER_CAPABILITY);
+> = RequestInfo::new(&Method::CLIENT_UNREGISTER_CAPABILITY);
 
 // Response type for `initialize`
 pub type InitializeResponse = Option<InitializeResult>;
 
 // Type mapping info for `initialize`
 pub const INITIALIZE_INFO: RequestInfo<InitializeParams, InitializeResponse> =
-    RequestInfo::new(Method::INITIALIZE);
+    RequestInfo::new(&Method::INITIALIZE);
 
 // Response type for `shutdown`
 pub type ShutdownResponse = Null;
 
 // Type mapping info for `shutdown`
 pub const SHUTDOWN_INFO: RequestInfo<NoParams, ShutdownResponse> =
-    RequestInfo::new(Method::SHUTDOWN);
+    RequestInfo::new(&Method::SHUTDOWN);
 
 // Response type for `window/showMessageRequest`
 pub type ShowMessageResponse = MessageActionItemOrNull;
@@ -816,7 +816,7 @@ pub type ShowMessageResponse = MessageActionItemOrNull;
 pub const WINDOW_SHOW_MESSAGE_REQUEST_INFO: RequestInfo<
     ShowMessageRequestParams,
     ShowMessageResponse,
-> = RequestInfo::new(Method::WINDOW_SHOW_MESSAGE_REQUEST);
+> = RequestInfo::new(&Method::WINDOW_SHOW_MESSAGE_REQUEST);
 
 // Response type for `textDocument/willSaveWaitUntil`
 pub type WillSaveTextDocumentWaitUntilResponse = TextEditsOrNull;
@@ -825,28 +825,28 @@ pub type WillSaveTextDocumentWaitUntilResponse = TextEditsOrNull;
 pub const TEXT_DOCUMENT_WILL_SAVE_WAIT_UNTIL_INFO: RequestInfo<
     WillSaveTextDocumentParams,
     WillSaveTextDocumentWaitUntilResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_WILL_SAVE_WAIT_UNTIL);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_WILL_SAVE_WAIT_UNTIL);
 
 // Response type for `textDocument/completion`
 pub type CompletionResponse = CompletionItemsOrListOrNull;
 
 // Type mapping info for `textDocument/completion`
 pub const TEXT_DOCUMENT_COMPLETION_INFO: RequestInfo<CompletionParams, CompletionResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_COMPLETION);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_COMPLETION);
 
 // Response type for `completionItem/resolve`
 pub type CompletionResolveResponse = Option<CompletionItem>;
 
 // Type mapping info for `completionItem/resolve`
 pub const COMPLETION_ITEM_RESOLVE_INFO: RequestInfo<CompletionItem, CompletionResolveResponse> =
-    RequestInfo::new(Method::COMPLETION_ITEM_RESOLVE);
+    RequestInfo::new(&Method::COMPLETION_ITEM_RESOLVE);
 
 // Response type for `textDocument/hover`
 pub type HoverResponse = HoverOrNull;
 
 // Type mapping info for `textDocument/hover`
 pub const TEXT_DOCUMENT_HOVER_INFO: RequestInfo<HoverParams, HoverResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_HOVER);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_HOVER);
 
 // Response type for `textDocument/signatureHelp`
 pub type SignatureHelpResponse = SignatureHelpOrNull;
@@ -855,21 +855,21 @@ pub type SignatureHelpResponse = SignatureHelpOrNull;
 pub const TEXT_DOCUMENT_SIGNATURE_HELP_INFO: RequestInfo<
     SignatureHelpParams,
     SignatureHelpResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_SIGNATURE_HELP);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_SIGNATURE_HELP);
 
 // Response type for `textDocument/definition`
 pub type DefinitionResponse = LocationOrLocationsOrDefinitionLinksOrNull;
 
 // Type mapping info for `textDocument/definition`
 pub const TEXT_DOCUMENT_DEFINITION_INFO: RequestInfo<DefinitionParams, DefinitionResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_DEFINITION);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_DEFINITION);
 
 // Response type for `textDocument/references`
 pub type ReferencesResponse = LocationsOrNull;
 
 // Type mapping info for `textDocument/references`
 pub const TEXT_DOCUMENT_REFERENCES_INFO: RequestInfo<ReferenceParams, ReferencesResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_REFERENCES);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_REFERENCES);
 
 // Response type for `textDocument/documentHighlight`
 pub type DocumentHighlightResponse = DocumentHighlightsOrNull;
@@ -878,7 +878,7 @@ pub type DocumentHighlightResponse = DocumentHighlightsOrNull;
 pub const TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT_INFO: RequestInfo<
     DocumentHighlightParams,
     DocumentHighlightResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT);
 
 // Response type for `textDocument/documentSymbol`
 pub type DocumentSymbolResponse = SymbolInformationsOrDocumentSymbolsOrNull;
@@ -887,28 +887,28 @@ pub type DocumentSymbolResponse = SymbolInformationsOrDocumentSymbolsOrNull;
 pub const TEXT_DOCUMENT_DOCUMENT_SYMBOL_INFO: RequestInfo<
     DocumentSymbolParams,
     DocumentSymbolResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL);
 
 // Response type for `textDocument/codeAction`
 pub type CodeActionResponse = CommandOrCodeActionArrayOrNull;
 
 // Type mapping info for `textDocument/codeAction`
 pub const TEXT_DOCUMENT_CODE_ACTION_INFO: RequestInfo<CodeActionParams, CodeActionResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_CODE_ACTION);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_CODE_ACTION);
 
 // Response type for `codeAction/resolve`
 pub type CodeActionResolveResponse = Option<CodeAction>;
 
 // Type mapping info for `codeAction/resolve`
 pub const CODE_ACTION_RESOLVE_INFO: RequestInfo<CodeAction, CodeActionResolveResponse> =
-    RequestInfo::new(Method::CODE_ACTION_RESOLVE);
+    RequestInfo::new(&Method::CODE_ACTION_RESOLVE);
 
 // Response type for `workspace/symbol`
 pub type WorkspaceSymbolResponse = SymbolInformationsOrWorkspaceSymbolsOrNull;
 
 // Type mapping info for `workspace/symbol`
 pub const WORKSPACE_SYMBOL_INFO: RequestInfo<WorkspaceSymbolParams, WorkspaceSymbolResponse> =
-    RequestInfo::new(Method::WORKSPACE_SYMBOL);
+    RequestInfo::new(&Method::WORKSPACE_SYMBOL);
 
 // Response type for `workspaceSymbol/resolve`
 pub type WorkspaceSymbolResolveResponse = Option<WorkspaceSymbol>;
@@ -917,42 +917,42 @@ pub type WorkspaceSymbolResolveResponse = Option<WorkspaceSymbol>;
 pub const WORKSPACE_SYMBOL_RESOLVE_INFO: RequestInfo<
     WorkspaceSymbol,
     WorkspaceSymbolResolveResponse,
-> = RequestInfo::new(Method::WORKSPACE_SYMBOL_RESOLVE);
+> = RequestInfo::new(&Method::WORKSPACE_SYMBOL_RESOLVE);
 
 // Response type for `textDocument/codeLens`
 pub type CodeLensResponse = CodeLensesOrNull;
 
 // Type mapping info for `textDocument/codeLens`
 pub const TEXT_DOCUMENT_CODE_LENS_INFO: RequestInfo<CodeLensParams, CodeLensResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_CODE_LENS);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_CODE_LENS);
 
 // Response type for `codeLens/resolve`
 pub type CodeLensResolveResponse = Option<CodeLens>;
 
 // Type mapping info for `codeLens/resolve`
 pub const CODE_LENS_RESOLVE_INFO: RequestInfo<CodeLens, CodeLensResolveResponse> =
-    RequestInfo::new(Method::CODE_LENS_RESOLVE);
+    RequestInfo::new(&Method::CODE_LENS_RESOLVE);
 
 // Response type for `workspace/codeLens/refresh`
 pub type CodeLensRefreshResponse = Null;
 
 // Type mapping info for `workspace/codeLens/refresh`
 pub const WORKSPACE_CODE_LENS_REFRESH_INFO: RequestInfo<NoParams, CodeLensRefreshResponse> =
-    RequestInfo::new(Method::WORKSPACE_CODE_LENS_REFRESH);
+    RequestInfo::new(&Method::WORKSPACE_CODE_LENS_REFRESH);
 
 // Response type for `textDocument/documentLink`
 pub type DocumentLinkResponse = DocumentLinksOrNull;
 
 // Type mapping info for `textDocument/documentLink`
 pub const TEXT_DOCUMENT_DOCUMENT_LINK_INFO: RequestInfo<DocumentLinkParams, DocumentLinkResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_DOCUMENT_LINK);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_DOCUMENT_LINK);
 
 // Response type for `documentLink/resolve`
 pub type DocumentLinkResolveResponse = Option<DocumentLink>;
 
 // Type mapping info for `documentLink/resolve`
 pub const DOCUMENT_LINK_RESOLVE_INFO: RequestInfo<DocumentLink, DocumentLinkResolveResponse> =
-    RequestInfo::new(Method::DOCUMENT_LINK_RESOLVE);
+    RequestInfo::new(&Method::DOCUMENT_LINK_RESOLVE);
 
 // Response type for `textDocument/formatting`
 pub type DocumentFormattingResponse = TextEditsOrNull;
@@ -961,7 +961,7 @@ pub type DocumentFormattingResponse = TextEditsOrNull;
 pub const TEXT_DOCUMENT_FORMATTING_INFO: RequestInfo<
     DocumentFormattingParams,
     DocumentFormattingResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_FORMATTING);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_FORMATTING);
 
 // Response type for `textDocument/rangeFormatting`
 pub type DocumentRangeFormattingResponse = TextEditsOrNull;
@@ -970,7 +970,7 @@ pub type DocumentRangeFormattingResponse = TextEditsOrNull;
 pub const TEXT_DOCUMENT_RANGE_FORMATTING_INFO: RequestInfo<
     DocumentRangeFormattingParams,
     DocumentRangeFormattingResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_RANGE_FORMATTING);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_RANGE_FORMATTING);
 
 // Response type for `textDocument/rangesFormatting`
 pub type DocumentRangesFormattingResponse = TextEditsOrNull;
@@ -979,7 +979,7 @@ pub type DocumentRangesFormattingResponse = TextEditsOrNull;
 pub const TEXT_DOCUMENT_RANGES_FORMATTING_INFO: RequestInfo<
     DocumentRangesFormattingParams,
     DocumentRangesFormattingResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_RANGES_FORMATTING);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_RANGES_FORMATTING);
 
 // Response type for `textDocument/onTypeFormatting`
 pub type DocumentOnTypeFormattingResponse = TextEditsOrNull;
@@ -988,14 +988,14 @@ pub type DocumentOnTypeFormattingResponse = TextEditsOrNull;
 pub const TEXT_DOCUMENT_ON_TYPE_FORMATTING_INFO: RequestInfo<
     DocumentOnTypeFormattingParams,
     DocumentOnTypeFormattingResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING);
 
 // Response type for `textDocument/rename`
 pub type RenameResponse = WorkspaceEditOrNull;
 
 // Type mapping info for `textDocument/rename`
 pub const TEXT_DOCUMENT_RENAME_INFO: RequestInfo<RenameParams, RenameResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_RENAME);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_RENAME);
 
 // Response type for `textDocument/prepareRename`
 pub type PrepareRenameResponse =
@@ -1005,7 +1005,7 @@ pub type PrepareRenameResponse =
 pub const TEXT_DOCUMENT_PREPARE_RENAME_INFO: RequestInfo<
     PrepareRenameParams,
     PrepareRenameResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_PREPARE_RENAME);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_PREPARE_RENAME);
 
 // Response type for `workspace/executeCommand`
 pub type ExecuteCommandResponse = LSPAnyOrNull;
@@ -1014,7 +1014,7 @@ pub type ExecuteCommandResponse = LSPAnyOrNull;
 pub const WORKSPACE_EXECUTE_COMMAND_INFO: RequestInfo<
     ExecuteCommandParams,
     ExecuteCommandResponse,
-> = RequestInfo::new(Method::WORKSPACE_EXECUTE_COMMAND);
+> = RequestInfo::new(&Method::WORKSPACE_EXECUTE_COMMAND);
 
 // Response type for `workspace/applyEdit`
 pub type ApplyWorkspaceEditResponse = Option<ApplyWorkspaceEditResult>;
@@ -1023,42 +1023,42 @@ pub type ApplyWorkspaceEditResponse = Option<ApplyWorkspaceEditResult>;
 pub const WORKSPACE_APPLY_EDIT_INFO: RequestInfo<
     ApplyWorkspaceEditParams,
     ApplyWorkspaceEditResponse,
-> = RequestInfo::new(Method::WORKSPACE_APPLY_EDIT);
+> = RequestInfo::new(&Method::WORKSPACE_APPLY_EDIT);
 
 // Response type for `custom/runGC`
 pub type RunGCResponse = Null;
 
 // Type mapping info for `custom/runGC`
 pub const CUSTOM_RUN_GC_INFO: RequestInfo<NoParams, RunGCResponse> =
-    RequestInfo::new(Method::CUSTOM_RUN_GC);
+    RequestInfo::new(&Method::CUSTOM_RUN_GC);
 
 // Response type for `custom/saveHeapProfile`
 pub type SaveHeapProfileResponse = Option<ProfileResult>;
 
 // Type mapping info for `custom/saveHeapProfile`
 pub const CUSTOM_SAVE_HEAP_PROFILE_INFO: RequestInfo<ProfileParams, SaveHeapProfileResponse> =
-    RequestInfo::new(Method::CUSTOM_SAVE_HEAP_PROFILE);
+    RequestInfo::new(&Method::CUSTOM_SAVE_HEAP_PROFILE);
 
 // Response type for `custom/saveAllocProfile`
 pub type SaveAllocProfileResponse = Option<ProfileResult>;
 
 // Type mapping info for `custom/saveAllocProfile`
 pub const CUSTOM_SAVE_ALLOC_PROFILE_INFO: RequestInfo<ProfileParams, SaveAllocProfileResponse> =
-    RequestInfo::new(Method::CUSTOM_SAVE_ALLOC_PROFILE);
+    RequestInfo::new(&Method::CUSTOM_SAVE_ALLOC_PROFILE);
 
 // Response type for `custom/startCPUProfile`
 pub type StartCPUProfileResponse = Null;
 
 // Type mapping info for `custom/startCPUProfile`
 pub const CUSTOM_START_CPU_PROFILE_INFO: RequestInfo<ProfileParams, StartCPUProfileResponse> =
-    RequestInfo::new(Method::CUSTOM_START_CPU_PROFILE);
+    RequestInfo::new(&Method::CUSTOM_START_CPU_PROFILE);
 
 // Response type for `custom/stopCPUProfile`
 pub type StopCPUProfileResponse = Option<ProfileResult>;
 
 // Type mapping info for `custom/stopCPUProfile`
 pub const CUSTOM_STOP_CPU_PROFILE_INFO: RequestInfo<NoParams, StopCPUProfileResponse> =
-    RequestInfo::new(Method::CUSTOM_STOP_CPU_PROFILE);
+    RequestInfo::new(&Method::CUSTOM_STOP_CPU_PROFILE);
 
 // Response type for `custom/initializeAPISession`
 pub type CustomInitializeAPISessionResponse = Option<InitializeAPISessionResult>;
@@ -1067,14 +1067,14 @@ pub type CustomInitializeAPISessionResponse = Option<InitializeAPISessionResult>
 pub const CUSTOM_INITIALIZE_API_SESSION_INFO: RequestInfo<
     InitializeAPISessionParams,
     CustomInitializeAPISessionResponse,
-> = RequestInfo::new(Method::CUSTOM_INITIALIZE_API_SESSION);
+> = RequestInfo::new(&Method::CUSTOM_INITIALIZE_API_SESSION);
 
 // Response type for `custom/projectInfo`
 pub type CustomProjectInfoResponse = Option<ProjectInfoResult>;
 
 // Type mapping info for `custom/projectInfo`
 pub const CUSTOM_PROJECT_INFO_INFO: RequestInfo<ProjectInfoParams, CustomProjectInfoResponse> =
-    RequestInfo::new(Method::CUSTOM_PROJECT_INFO);
+    RequestInfo::new(&Method::CUSTOM_PROJECT_INFO);
 
 // Response type for `custom/setContentMapperContributions`
 pub type CustomSetContentMapperContributionsResponse = Null;
@@ -1083,7 +1083,7 @@ pub type CustomSetContentMapperContributionsResponse = Null;
 pub const CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS_INFO: RequestInfo<
     SetContentMapperContributionsParams,
     CustomSetContentMapperContributionsResponse,
-> = RequestInfo::new(Method::CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS);
+> = RequestInfo::new(&Method::CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS);
 
 // Response type for `custom/textDocument/sourceDefinition`
 pub type CustomTextDocumentSourceDefinitionResponse =
@@ -1093,7 +1093,7 @@ pub type CustomTextDocumentSourceDefinitionResponse =
 pub const CUSTOM_TEXT_DOCUMENT_SOURCE_DEFINITION_INFO: RequestInfo<
     TextDocumentPositionParams,
     CustomTextDocumentSourceDefinitionResponse,
-> = RequestInfo::new(Method::CUSTOM_TEXT_DOCUMENT_SOURCE_DEFINITION);
+> = RequestInfo::new(&Method::CUSTOM_TEXT_DOCUMENT_SOURCE_DEFINITION);
 
 // Response type for `custom/textDocument/multiDocumentHighlight`
 pub type CustomMultiDocumentHighlightResponse = MultiDocumentHighlightsOrNull;
@@ -1102,7 +1102,7 @@ pub type CustomMultiDocumentHighlightResponse = MultiDocumentHighlightsOrNull;
 pub const CUSTOM_TEXT_DOCUMENT_MULTI_DOCUMENT_HIGHLIGHT_INFO: RequestInfo<
     MultiDocumentHighlightParams,
     CustomMultiDocumentHighlightResponse,
-> = RequestInfo::new(Method::CUSTOM_TEXT_DOCUMENT_MULTI_DOCUMENT_HIGHLIGHT);
+> = RequestInfo::new(&Method::CUSTOM_TEXT_DOCUMENT_MULTI_DOCUMENT_HIGHLIGHT);
 
 // Response type for `textDocument/_vs_onAutoInsert`
 pub type VSOnAutoInsertResponse = VSOnAutoInsertResponseItemOrNull;
@@ -1111,105 +1111,106 @@ pub type VSOnAutoInsertResponse = VSOnAutoInsertResponseItemOrNull;
 pub const TEXT_DOCUMENT_VS_ON_AUTO_INSERT_INFO: RequestInfo<
     VSOnAutoInsertParams,
     VSOnAutoInsertResponse,
-> = RequestInfo::new(Method::TEXT_DOCUMENT_VS_ON_AUTO_INSERT);
+> = RequestInfo::new(&Method::TEXT_DOCUMENT_VS_ON_AUTO_INSERT);
 
 // Response type for `textDocument/_vs_references`
 pub type VSReferencesResponse = VSReferenceItemsOrNull;
 
 // Type mapping info for `textDocument/_vs_references`
 pub const TEXT_DOCUMENT_VS_REFERENCES_INFO: RequestInfo<ReferenceParams, VSReferencesResponse> =
-    RequestInfo::new(Method::TEXT_DOCUMENT_VS_REFERENCES);
+    RequestInfo::new(&Method::TEXT_DOCUMENT_VS_REFERENCES);
 
 // Type mapping info for `workspace/didChangeWorkspaceFolders`
 pub const WORKSPACE_DID_CHANGE_WORKSPACE_FOLDERS_INFO: NotificationInfo<
     DidChangeWorkspaceFoldersParams,
-> = NotificationInfo::new(Method::WORKSPACE_DID_CHANGE_WORKSPACE_FOLDERS);
+> = NotificationInfo::new(&Method::WORKSPACE_DID_CHANGE_WORKSPACE_FOLDERS);
 
 // Type mapping info for `window/workDoneProgress/cancel`
 pub const WINDOW_WORK_DONE_PROGRESS_CANCEL_INFO: NotificationInfo<WorkDoneProgressCancelParams> =
-    NotificationInfo::new(Method::WINDOW_WORK_DONE_PROGRESS_CANCEL);
+    NotificationInfo::new(&Method::WINDOW_WORK_DONE_PROGRESS_CANCEL);
 
 // Type mapping info for `workspace/didCreateFiles`
 pub const WORKSPACE_DID_CREATE_FILES_INFO: NotificationInfo<CreateFilesParams> =
-    NotificationInfo::new(Method::WORKSPACE_DID_CREATE_FILES);
+    NotificationInfo::new(&Method::WORKSPACE_DID_CREATE_FILES);
 
 // Type mapping info for `workspace/didRenameFiles`
 pub const WORKSPACE_DID_RENAME_FILES_INFO: NotificationInfo<RenameFilesParams> =
-    NotificationInfo::new(Method::WORKSPACE_DID_RENAME_FILES);
+    NotificationInfo::new(&Method::WORKSPACE_DID_RENAME_FILES);
 
 // Type mapping info for `workspace/didDeleteFiles`
 pub const WORKSPACE_DID_DELETE_FILES_INFO: NotificationInfo<DeleteFilesParams> =
-    NotificationInfo::new(Method::WORKSPACE_DID_DELETE_FILES);
+    NotificationInfo::new(&Method::WORKSPACE_DID_DELETE_FILES);
 
 // Type mapping info for `initialized`
 pub const INITIALIZED_INFO: NotificationInfo<InitializedParams> =
-    NotificationInfo::new(Method::INITIALIZED);
+    NotificationInfo::new(&Method::INITIALIZED);
 
 // Type mapping info for `exit`
-pub const EXIT_INFO: NotificationInfo<NoParams> = NotificationInfo::new(Method::EXIT);
+pub const EXIT_INFO: NotificationInfo<NoParams> = NotificationInfo::new(&Method::EXIT);
 
 // Type mapping info for `workspace/didChangeConfiguration`
 pub const WORKSPACE_DID_CHANGE_CONFIGURATION_INFO: NotificationInfo<DidChangeConfigurationParams> =
-    NotificationInfo::new(Method::WORKSPACE_DID_CHANGE_CONFIGURATION);
+    NotificationInfo::new(&Method::WORKSPACE_DID_CHANGE_CONFIGURATION);
 
 // Type mapping info for `window/showMessage`
 pub const WINDOW_SHOW_MESSAGE_INFO: NotificationInfo<ShowMessageParams> =
-    NotificationInfo::new(Method::WINDOW_SHOW_MESSAGE);
+    NotificationInfo::new(&Method::WINDOW_SHOW_MESSAGE);
 
 // Type mapping info for `window/logMessage`
 pub const WINDOW_LOG_MESSAGE_INFO: NotificationInfo<LogMessageParams> =
-    NotificationInfo::new(Method::WINDOW_LOG_MESSAGE);
+    NotificationInfo::new(&Method::WINDOW_LOG_MESSAGE);
 
 // Type mapping info for `telemetry/event`
 pub const TELEMETRY_EVENT_INFO: NotificationInfo<TelemetryEvent> =
-    NotificationInfo::new(Method::TELEMETRY_EVENT);
+    NotificationInfo::new(&Method::TELEMETRY_EVENT);
 
 // Type mapping info for `textDocument/didOpen`
 pub const TEXT_DOCUMENT_DID_OPEN_INFO: NotificationInfo<DidOpenTextDocumentParams> =
-    NotificationInfo::new(Method::TEXT_DOCUMENT_DID_OPEN);
+    NotificationInfo::new(&Method::TEXT_DOCUMENT_DID_OPEN);
 
 // Type mapping info for `textDocument/didChange`
 pub const TEXT_DOCUMENT_DID_CHANGE_INFO: NotificationInfo<DidChangeTextDocumentParams> =
-    NotificationInfo::new(Method::TEXT_DOCUMENT_DID_CHANGE);
+    NotificationInfo::new(&Method::TEXT_DOCUMENT_DID_CHANGE);
 
 // Type mapping info for `textDocument/didClose`
 pub const TEXT_DOCUMENT_DID_CLOSE_INFO: NotificationInfo<DidCloseTextDocumentParams> =
-    NotificationInfo::new(Method::TEXT_DOCUMENT_DID_CLOSE);
+    NotificationInfo::new(&Method::TEXT_DOCUMENT_DID_CLOSE);
 
 // Type mapping info for `textDocument/didSave`
 pub const TEXT_DOCUMENT_DID_SAVE_INFO: NotificationInfo<DidSaveTextDocumentParams> =
-    NotificationInfo::new(Method::TEXT_DOCUMENT_DID_SAVE);
+    NotificationInfo::new(&Method::TEXT_DOCUMENT_DID_SAVE);
 
 // Type mapping info for `textDocument/willSave`
 pub const TEXT_DOCUMENT_WILL_SAVE_INFO: NotificationInfo<WillSaveTextDocumentParams> =
-    NotificationInfo::new(Method::TEXT_DOCUMENT_WILL_SAVE);
+    NotificationInfo::new(&Method::TEXT_DOCUMENT_WILL_SAVE);
 
 // Type mapping info for `workspace/didChangeWatchedFiles`
 pub const WORKSPACE_DID_CHANGE_WATCHED_FILES_INFO: NotificationInfo<DidChangeWatchedFilesParams> =
-    NotificationInfo::new(Method::WORKSPACE_DID_CHANGE_WATCHED_FILES);
+    NotificationInfo::new(&Method::WORKSPACE_DID_CHANGE_WATCHED_FILES);
 
 // Type mapping info for `textDocument/publishDiagnostics`
 pub const TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS_INFO: NotificationInfo<PublishDiagnosticsParams> =
-    NotificationInfo::new(Method::TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS);
+    NotificationInfo::new(&Method::TEXT_DOCUMENT_PUBLISH_DIAGNOSTICS);
 
 // Type mapping info for `$/setTrace`
 pub const SET_TRACE_INFO: NotificationInfo<SetTraceParams> =
-    NotificationInfo::new(Method::SET_TRACE);
+    NotificationInfo::new(&Method::SET_TRACE);
 
 // Type mapping info for `$/logTrace`
 pub const LOG_TRACE_INFO: NotificationInfo<LogTraceParams> =
-    NotificationInfo::new(Method::LOG_TRACE);
+    NotificationInfo::new(&Method::LOG_TRACE);
 
 // Type mapping info for `$/cancelRequest`
 pub const CANCEL_REQUEST_INFO: NotificationInfo<CancelParams> =
-    NotificationInfo::new(Method::CANCEL_REQUEST);
+    NotificationInfo::new(&Method::CANCEL_REQUEST);
 
 // Type mapping info for `$/progress`
-pub const PROGRESS_INFO: NotificationInfo<ProgressParams> = NotificationInfo::new(Method::PROGRESS);
+pub const PROGRESS_INFO: NotificationInfo<ProgressParams> =
+    NotificationInfo::new(&Method::PROGRESS);
 
 // Type mapping info for `custom/setLogVerbosity`
 pub const CUSTOM_SET_LOG_VERBOSITY_INFO: NotificationInfo<SetLogVerbosityParams> =
-    NotificationInfo::new(Method::CUSTOM_SET_LOG_VERBOSITY);
+    NotificationInfo::new(&Method::CUSTOM_SET_LOG_VERBOSITY);
 
 // Type aliases
 

@@ -188,8 +188,8 @@ pub struct NodeBuilderImpl {
     pub pc: PseudoChecker,
 
     // cache
-    pub links: LinkStore<Node, Box<NodeBuilderLinks>>,
-    pub symbol_links: LinkStore<SymbolId, Box<NodeBuilderSymbolLinks>>,
+    pub links: FxHashMap<Node, NodeBuilderLinks>,
+    pub symbol_links: FxHashMap<SymbolId, NodeBuilderSymbolLinks>,
 
     // state
     pub ctx: Rc<RefCell<NodeBuilderContext>>,
@@ -223,8 +223,8 @@ pub fn new_node_builder_impl(
     NodeBuilderImpl {
         e,
         pc: new_pseudo_checker(ch.strict_null_checks, ch.exact_optional_property_types),
-        links: LinkStore::default(),
-        symbol_links: LinkStore::default(),
+        links: FxHashMap::default(),
+        symbol_links: FxHashMap::default(),
         ctx: nil_context(ch.program),
         id_to_symbol,
     }
@@ -233,7 +233,7 @@ pub fn new_node_builder_impl(
 // PORT: private accessors. `p1_ctx` clones the context handle out, for a
 // caller that keeps it across a Checker or tracker call. A reader of one
 // field (Go `b.ctx.<field>`) borrows `b`, then `b.ctx`, in one expression and
-// drops both borrows at its end (nbctx1: no `Rc` clone).
+// drops both borrows at its end, with no `Rc` clone.
 fn p1_ctx(b: &Rc<RefCell<NodeBuilderImpl>>) -> Rc<RefCell<NodeBuilderContext>> {
     b.borrow().ctx.clone()
 }
@@ -327,7 +327,7 @@ fn is_default_binding_context(location: Node) -> bool {
 impl Checker {
     // Go: checker/nodebuilderimpl.go:135 saveRestoreFlags
     // PORT: the restore closure keeps its own handle to the context.
-    // PERF: printfast1. The closure is returned by value, not boxed: each
+    // PERF: The closure is returned by value, not boxed: each
     // caller calls it once in the same function.
     pub fn save_restore_flags(
         &mut self,
@@ -827,10 +827,7 @@ impl Checker {
         }
         self.get_type_from_type_node(node);
         // call to ensure symbol is resolved
-        let Some(links) = self.symbol_node_links.try_get(node) else {
-            return SymbolId::NIL;
-        };
-        links.resolved_symbol
+        self.linked_symbol(node)
     }
 
     // Go: checker/nodebuilderimpl.go:525 existingTypeNodeIsNotReferenceOrIsReferenceWithCompatibleTypeArgumentCount
@@ -919,9 +916,10 @@ impl Checker {
                 .insert(t, t);
             return t;
         }
+        let members = self.get_members(t);
         let type_copy = self.new_anonymous_type(
             t.symbol(),
-            t.members(),
+            members,
             &t.call_signatures(),
             &construct_signatures,
             &t.index_infos(),
@@ -953,22 +951,20 @@ impl Checker {
                     return name;
                 }
             }
-            if self.value_symbol_links.has_by_id(symbol) {
-                let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
-                if name_type.is_some()
-                    && name_type
-                        .flags()
-                        .intersects(TypeFlags::ENUM_LITERAL | TypeFlags::UNIQUE_ES_SYMBOL)
-                {
-                    let name_type_symbol = name_type.symbol();
-                    let old_enclosing = b.borrow().ctx.borrow().enclosing_declaration;
-                    b.borrow().ctx.borrow_mut().enclosing_declaration =
-                        name_type_symbol.value_declaration();
-                    let expression = self.symbol_to_expression_worker(b, name_type_symbol, meaning);
-                    let result = p1_e(b).factory().new_computed_property_name(expression);
-                    b.borrow().ctx.borrow_mut().enclosing_declaration = old_enclosing;
-                    return result;
-                }
+            let name_type = self.value_symbol_links(symbol).name_type();
+            if name_type.is_some()
+                && name_type
+                    .flags()
+                    .intersects(TypeFlags::ENUM_LITERAL | TypeFlags::UNIQUE_ES_SYMBOL)
+            {
+                let name_type_symbol = name_type.symbol();
+                let old_enclosing = b.borrow().ctx.borrow().enclosing_declaration;
+                b.borrow().ctx.borrow_mut().enclosing_declaration =
+                    name_type_symbol.value_declaration();
+                let expression = self.symbol_to_expression_worker(b, name_type_symbol, meaning);
+                let result = p1_e(b).factory().new_computed_property_name(expression);
+                b.borrow().ctx.borrow_mut().enclosing_declaration = old_enclosing;
+                return result;
             }
         }
         self.symbol_to_expression(b, symbol, meaning)
@@ -1485,37 +1481,35 @@ impl Checker {
         b: &Rc<RefCell<NodeBuilderImpl>>,
         symbol: SymbolId,
     ) -> String {
-        if self.value_symbol_links.has_by_id(symbol) {
-            let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
-            if name_type.is_nil() {
-                return String::new();
+        let name_type = self.value_symbol_links(symbol).name_type();
+        if name_type.is_nil() {
+            return String::new();
+        }
+        let name_type_flags = name_type.flags();
+        if name_type_flags.intersects(TypeFlags::STRING_OR_NUMBER_LITERAL) {
+            let value = name_type.as_literal_type().literal_value();
+            let name = match &value {
+                Some(LiteralValue::String(v)) => v.to_string(),
+                Some(LiteralValue::Number(v)) => v.to_string(),
+                _ => String::new(),
+            };
+            if !is_identifier_text(&name, LanguageVariant::STANDARD)
+                && !is_numeric_literal_name(&name)
+            {
+                // PORT: Go `valueToString(nil)` panics; `expect` does the same.
+                return value_to_string(value.as_ref().expect("literal type has no value"));
             }
-            let name_type_flags = name_type.flags();
-            if name_type_flags.intersects(TypeFlags::STRING_OR_NUMBER_LITERAL) {
-                let value = name_type.as_literal_type().literal_value();
-                let name = match &value {
-                    Some(LiteralValue::String(v)) => v.to_string(),
-                    Some(LiteralValue::Number(v)) => v.to_string(),
-                    _ => String::new(),
-                };
-                if !is_identifier_text(&name, LanguageVariant::STANDARD)
-                    && !is_numeric_literal_name(&name)
-                {
-                    // PORT: Go `valueToString(nil)` panics; `expect` does the same.
-                    return value_to_string(value.as_ref().expect("literal type has no value"));
-                }
-                if is_numeric_literal_name(&name) && name.starts_with('-') {
-                    return format!("[{name}]");
-                }
-                return name;
+            if is_numeric_literal_name(&name) && name.starts_with('-') {
+                return format!("[{name}]");
             }
-            if name_type_flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
-                // PORT: Go reads `AsUniqueESSymbolType().symbol`, which is the
-                // type's symbol. The Rust UniqueESSymbolType data has no copy.
-                let unique_symbol = name_type.symbol();
-                let text = self.get_name_of_symbol_as_written(b, unique_symbol);
-                return format!("[{text}]");
-            }
+            return name;
+        }
+        if name_type_flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
+            // PORT: Go reads `AsUniqueESSymbolType().symbol`, which is the
+            // type's symbol. The Rust UniqueESSymbolType data has no copy.
+            let unique_symbol = name_type.symbol();
+            let text = self.get_name_of_symbol_as_written(b, unique_symbol);
+            return format!("[{text}]");
         }
         String::new()
     }
@@ -1534,7 +1528,7 @@ impl Checker {
         mut symbol: SymbolId,
     ) -> String {
         // Go keys the map by `ast.GetSymbolId(symbol)`, which gives the symbol
-        // its id (`ValueSymbolLinkStore`).
+        // its id.
         get_symbol_id(symbol);
         if let Some(&result) = b
             .borrow()
@@ -1578,17 +1572,15 @@ impl Checker {
                 if is_computed_property_name(name)
                     && !symbol.check_flags().intersects(CheckFlags::LATE)
                 {
-                    if self.value_symbol_links.has_by_id(symbol) {
-                        let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
-                        if name_type.is_some()
-                            && name_type
-                                .flags()
-                                .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL)
-                        {
-                            let result = self.get_name_of_symbol_from_name_type(b, symbol);
-                            if !result.is_empty() {
-                                return result;
-                            }
+                    let name_type = self.value_symbol_links(symbol).name_type();
+                    if name_type.is_some()
+                        && name_type
+                            .flags()
+                            .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL)
+                    {
+                        let result = self.get_name_of_symbol_from_name_type(b, symbol);
+                        if !result.is_empty() {
+                            return result;
                         }
                     }
                 }

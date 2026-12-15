@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 // Atomic ids
 
-// PORT: `nextNodeId` and `nextNodeBlockId` have no port (`get_node_id`).
+// PORT: `Node::id` gives the node ids of Go `GetNodeId` (`get_node_id`). All
+// callers use the id as a key; no id is printed. The one Go id that is in a
+// symbol name is `next_pattern_id`.
 /// The last id of `next_pattern_id`.
 static LAST_PATTERN_ID: AtomicU32 = AtomicU32::new(0);
 static NEXT_SYMBOL_ID: AtomicU32 = AtomicU32::new(0);
@@ -23,17 +25,6 @@ const BLOCK_ID_SIZE: u32 = 256;
 /// `SymbolId::go_id` holds the block id `BLOCK_ID_OFFSET + n` as
 /// `BLOCK_ID | n`.
 const BLOCK_ID: u32 = 1 << 31;
-
-// Go: ast/utilities.go:24 GetNodeId
-// PORT: Go gives a node its id, from a process counter, at the first call.
-// The handle of a node is already unique in the process (the id of a file
-// version is never used again), so it is the id here. All callers use the
-// id as a key; no id is printed. The one Go id that is in a symbol name is
-// `next_pattern_id`.
-#[inline]
-pub fn get_node_id(node: Node) -> u64 {
-    node.0
-}
 
 /// The id in the name of the symbol of an ambient module with a pattern and
 /// import attributes (binder.go:314), where Go writes `GetNodeId` of the
@@ -56,13 +47,17 @@ pub fn get_symbol_id(symbol: SymbolId) -> u64 {
 fn symbol_id_or(symbol: SymbolId, give: impl FnOnce() -> u32) -> u64 {
     let mut id = symbol.go_id();
     if id == 0 {
+        if symbol.is_nil() {
+            // Go loads `symbol.id`.
+            crate::core::go_nil_dereference_at(0x8);
+        }
         id = symbol.publish_go_id(give());
     }
     u64::from(id & !BLOCK_ID) + u64::from(id >> 31) * BLOCK_ID_OFFSET
 }
 
 // Go: ast/utilities.go:74 SymbolIdGenerator
-/// The block ids of one link store (`checker::ValueSymbolLinkStore`). It
+/// The block ids of one checker (`Checker::value_symbol_links`). It
 /// takes a block of `BLOCK_ID_SIZE` ids when it has given the last one, and
 /// gives them in order. The rest of a block is lost with the store, as in
 /// Go.
@@ -79,15 +74,19 @@ impl SymbolIdGenerator {
     /// The id of `symbol`: a block id of this generator when it has no id.
     /// A symbol with an id (global or block) keeps it, and takes nothing.
     pub fn get_symbol_id(&self, symbol: SymbolId) -> u64 {
-        symbol_id_or(symbol, || {
-            let mut next = self.next.get();
-            if next == self.end.get() {
-                next = NEXT_SYMBOL_BLOCK_ID.fetch_add(BLOCK_ID_SIZE, Ordering::Relaxed);
-                self.end.set(next + BLOCK_ID_SIZE);
-            }
-            self.next.set(next + 1);
-            BLOCK_ID | next
-        })
+        symbol_id_or(symbol, || self.next_id())
+    }
+
+    /// The next block id, as `SymbolId::go_id` holds it.
+    #[inline]
+    pub(crate) fn next_id(&self) -> u32 {
+        let mut next = self.next.get();
+        if next == self.end.get() {
+            next = NEXT_SYMBOL_BLOCK_ID.fetch_add(BLOCK_ID_SIZE, Ordering::Relaxed);
+            self.end.set(next + BLOCK_ID_SIZE);
+        }
+        self.next.set(next + 1);
+        BLOCK_ID | next
     }
 }
 
@@ -117,13 +116,10 @@ pub fn get_exports(heap: &Bump, symbol: SymbolId) -> SymbolTable {
 
 // Determines if a node is missing (either `nil` or empty)
 // Go: ast/utilities.go:115 NodeIsMissing
-// PERF: noderef1 G1. The loc and the kind are read through one view
-// (`NodeRef`).
 pub fn node_is_missing(node: Node) -> bool {
     if node.is_nil() {
         return true;
     }
-    let node = NodeRef::new(node);
     let loc = node.loc();
     loc.pos() == loc.end() && loc.pos() >= 0 && node.kind() != SyntaxKind::EndOfFile
 }
@@ -151,22 +147,6 @@ pub fn position_is_synthesized(pos: i32) -> bool {
     pos < 0
 }
 
-// Go: ast/utilities.go:138 FindLastVisibleNode
-pub fn find_last_visible_node(nodes: &[Node]) -> Node {
-    let mut from_end = 1usize;
-    while from_end <= nodes.len()
-        && nodes[nodes.len() - from_end]
-            .flags()
-            .intersects(NodeFlags::REPARSED)
-    {
-        from_end += 1;
-    }
-    if from_end <= nodes.len() {
-        return nodes[nodes.len() - from_end];
-    }
-    Node::NIL
-}
-
 // Go: ast/utilities.go:149 NodeKindIs
 pub fn node_kind_is(node: Node, kinds: &[SyntaxKind]) -> bool {
     kinds.contains(&node.kind())
@@ -184,87 +164,7 @@ pub fn is_modifier_like(node: Node) -> bool {
 
 // Go: ast/utilities.go:161 IsCompoundAssignment
 pub fn is_compound_assignment(token: SyntaxKind) -> bool {
-    (token as u16) >= (SyntaxKind::FIRST_COMPOUND_ASSIGNMENT as u16)
-        && (token as u16) <= (SyntaxKind::LAST_COMPOUND_ASSIGNMENT as u16)
-}
-
-/// The fields of a BinaryExpression, read once: Go `node.AsBinaryExpression()`
-/// and its fields, plus `OperatorToken.Kind`. The binder reads them through
-/// this view (`Binder::binary_view`) in `bind` and passes it on.
-// PERF: binderview1 (cliperf1 rank 4a). Each accessor read (`left`,
-// `operator_token`, `right`, `type_`) looks the node up again: about 45
-// instructions and 2 file block lookups, and the binder made about 7
-// `operator_token` reads per BinaryExpression. A view loads the node data
-// once and resolves the child ids with no lookup (`FrozenIds`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BinaryView {
-    pub left: Node,
-    pub operator_token: Node,
-    /// Go `OperatorToken.Kind`.
-    pub operator: SyntaxKind,
-    pub right: Node,
-    pub type_: Node,
-}
-
-impl BinaryView {
-    /// The view of BinaryExpression `node`. `ids` is `frozen_store_ids` of
-    /// the file of `node` (a caller that reads many nodes of one file reads
-    /// it once). A node with no published data (synthetic, unpublished or
-    /// of a freeable file version), or no `ids`, reads each field with its
-    /// accessor. Panics as the accessors do when `node` is no
-    /// BinaryExpression.
-    #[inline]
-    #[must_use]
-    pub fn with_ids(node: Node, ids: Option<FrozenIds>) -> Self {
-        let view = match (frozen_store_ast_node(node), ids) {
-            (Some(crate::astdata::NodeData::BinaryExpression(d)), Some(ids)) => {
-                let operator_token = ids.node(d.operator_token);
-                BinaryView {
-                    left: ids.node(d.left),
-                    operator_token,
-                    operator: operator_token.kind(),
-                    right: ids.node(d.right),
-                    type_: d.type_.map_or(Node::NIL, |id| ids.node(id)),
-                }
-            }
-            _ => Self::read(node),
-        };
-        debug_assert_eq!(view, Self::read(node), "binary view of {node:?}");
-        view
-    }
-
-    /// `with_ids` with the ids of the file of `node`.
-    #[inline]
-    #[must_use]
-    pub fn new(node: Node) -> Self {
-        Self::with_ids(node, frozen_store_ids(node.file_index()))
-    }
-
-    /// The view from the field accessors.
-    #[cold]
-    #[inline(never)]
-    fn read(node: Node) -> Self {
-        let operator_token = node.operator_token();
-        BinaryView {
-            left: node.left(),
-            operator_token,
-            operator: operator_token.kind(),
-            right: node.right(),
-            type_: node.type_(),
-        }
-    }
-
-    /// `is_destructuring_assignment` of the node of this view. An object or
-    /// array literal is a left-hand side expression kind, so the kind test
-    /// of `left` also gives Go `IsLeftHandSideExpression(Left)`.
-    #[must_use]
-    pub fn is_destructuring_assignment(&self) -> bool {
-        self.operator == SyntaxKind::EqualsToken
-            && matches!(
-                self.left.kind(),
-                SyntaxKind::ObjectLiteralExpression | SyntaxKind::ArrayLiteralExpression
-            )
-    }
+    token >= SyntaxKind::FIRST_COMPOUND_ASSIGNMENT && token <= SyntaxKind::LAST_COMPOUND_ASSIGNMENT
 }
 
 // Go: ast/utilities.go:165 IsAssignmentExpression
@@ -279,8 +179,7 @@ pub fn is_assignment_expression(node: Node, exclude_compound_assignment: bool) -
 }
 
 // Go: ast/utilities.go:174 GetRightMostAssignedExpression
-pub fn get_right_most_assigned_expression(node: Node) -> Node {
-    let mut node = node;
+pub fn get_right_most_assigned_expression(mut node: Node) -> Node {
     while is_assignment_expression(node, false /*excludeCompoundAssignment*/) {
         node = node.right();
     }
@@ -295,17 +194,6 @@ pub fn is_destructuring_assignment(node: Node) -> bool {
             || kind == SyntaxKind::ArrayLiteralExpression;
     }
     false
-}
-
-// Go: ast/utilities.go:189 IsObjectBindingOrAssignmentElement
-pub fn is_object_binding_or_assignment_element(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::BindingElement
-            | SyntaxKind::PropertyAssignment
-            | SyntaxKind::ShorthandPropertyAssignment
-            | SyntaxKind::SpreadAssignment
-    )
 }
 
 // Go: ast/utilities.go:200 IsArrayBindingOrAssignmentElement
@@ -325,7 +213,6 @@ pub fn is_array_binding_or_assignment_element(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:215 IsBindingPattern
-// PERF: noderef1 G3. One kind read, inline.
 #[inline]
 pub fn is_binding_pattern(node: Node) -> bool {
     matches!(
@@ -352,14 +239,10 @@ pub fn is_assignment_target(node: Node) -> bool {
 // Returns the BinaryExpression, PrefixUnaryExpression, PostfixUnaryExpression, or ForInOrOfStatement that references
 // the given node as an assignment target
 // Go: ast/utilities.go:233 GetAssignmentTarget
-// PERF: U4 (CH7). A step inside a published store reads the parent and its
-// kind with one store lookup (`frozen_store_parent_kind`).
-// PERF: deferbody1. Most calls end at the first step, at a parent kind that
-// the walk does not handle (a call, a property access, a statement). That
-// step is inline at the caller; the walk is out of line.
 #[inline(always)]
 pub fn get_assignment_target(node: Node) -> Node {
-    let (parent, parent_kind) = assignment_target_parent(node);
+    let parent = node.parent();
+    let parent_kind = parent.kind();
     match parent_kind {
         SyntaxKind::BinaryExpression
         | SyntaxKind::PrefixUnaryExpression
@@ -377,31 +260,10 @@ pub fn get_assignment_target(node: Node) -> Node {
     }
 }
 
-/// Go `node.Parent` and `node.Parent.Kind`: one store lookup for a parent in
-/// the same published store (`frozen_store_parent_kind`).
-#[inline(always)]
-fn assignment_target_parent(node: Node) -> (Node, SyntaxKind) {
-    match frozen_store_parent_kind(node) {
-        Some(parent_and_kind) => parent_and_kind,
-        None => node_parent_and_kind_slow(node),
-    }
-}
-
-/// `node.Parent` and its kind, read one by one: a parent in another store,
-/// a nil parent (its kind read panics, as Go does) or a node that is not in
-/// a published store.
-#[cold]
-#[inline(never)]
-fn node_parent_and_kind_slow(node: Node) -> (Node, SyntaxKind) {
-    let parent = node.parent();
-    (parent, parent.kind())
-}
-
 /// The walk of `get_assignment_target` from `node`, whose parent `parent`
 /// of kind `parent_kind` the caller has read.
 #[inline(never)]
-fn get_assignment_target_from(node: Node, parent: Node, parent_kind: SyntaxKind) -> Node {
-    let mut node = node;
+fn get_assignment_target_from(mut node: Node, parent: Node, parent_kind: SyntaxKind) -> Node {
     let (mut parent, mut parent_kind) = (parent, parent_kind);
     loop {
         match parent_kind {
@@ -456,7 +318,8 @@ fn get_assignment_target_from(node: Node, parent: Node, parent_kind: SyntaxKind)
             }
             _ => return Node::NIL,
         }
-        (parent, parent_kind) = assignment_target_parent(node);
+        parent = node.parent();
+        parent_kind = parent.kind();
     }
 }
 
@@ -483,8 +346,7 @@ pub fn is_logical_or_coalescing_assignment_expression(expr: Node) -> bool {
 }
 
 // Go: ast/utilities.go:293 IsLogicalExpression
-pub fn is_logical_expression(node: Node) -> bool {
-    let mut node = node;
+pub fn is_logical_expression(mut node: Node) -> bool {
     loop {
         if node.kind() == SyntaxKind::ParenthesizedExpression {
             node = node.expression();
@@ -520,7 +382,6 @@ pub fn is_member_name(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:324 IsEntityName
-// PERF: noderef1 G3. One kind read, inline.
 #[inline]
 pub fn is_entity_name(node: Node) -> bool {
     matches!(
@@ -592,7 +453,6 @@ pub fn is_string_literal_like(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:380 IsStringOrNumericLiteralLike
-// PERF: binderview1. The kind is read once (see `is_access_expression`).
 pub fn is_string_or_numeric_literal_like(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -614,20 +474,14 @@ pub fn is_signed_numeric_literal(node: Node) -> bool {
 
 // Determines if a node is part of an OptionalChain
 // Go: ast/utilities.go:393 IsOptionalChain
-// PERF: U4 (CH7). The kind test comes first (both tests are pure, so the
-// result is the same) and `OPTIONAL_CHAIN` is a parser bit
-// (`Node::parser_flags`), so most nodes load neither their flags nor their
-// binder data.
-// PERF: noderef1 G2. The kind and the flags through one view (`NodeRef`).
 pub fn is_optional_chain(node: Node) -> bool {
-    let node = NodeRef::new(node);
     matches!(
         node.kind(),
         SyntaxKind::PropertyAccessExpression
             | SyntaxKind::ElementAccessExpression
             | SyntaxKind::CallExpression
             | SyntaxKind::NonNullExpression
-    ) && !node.parser_flags(NodeFlags::OPTIONAL_CHAIN).is_empty()
+    ) && node.flags().intersects(NodeFlags::OPTIONAL_CHAIN)
 }
 
 // Go: ast/utilities.go:406 getQuestionDotToken
@@ -718,9 +572,6 @@ fn is_left_hand_side_expression_kind(kind: SyntaxKind) -> bool {
 
 // Determines whether a node is a LeftHandSideExpression based only on its kind.
 // Go: ast/utilities.go:460 IsLeftHandSideExpression
-// PERF: binderview1. The kind is read once. Only a PartiallyEmittedExpression
-// is an outer expression of `OEK_PARTIALLY_EMITTED_EXPRESSIONS`, so any other
-// node is its own `SkipPartiallyEmittedExpressions`.
 pub fn is_left_hand_side_expression(node: Node) -> bool {
     let kind = node.kind();
     if kind != SyntaxKind::PartiallyEmittedExpression {
@@ -741,12 +592,6 @@ fn is_unary_expression_kind(kind: SyntaxKind) -> bool {
         | SyntaxKind::TypeAssertionExpression => true,
         _ => is_left_hand_side_expression_kind(kind),
     }
-}
-
-// Determines whether a node is a UnaryExpression based only on its kind.
-// Go: ast/utilities.go:479 IsUnaryExpression
-pub fn is_unary_expression(node: Node) -> bool {
-    is_unary_expression_kind(skip_partially_emitted_expressions(node).kind())
 }
 
 // Go: ast/utilities.go:483 isExpressionKind
@@ -800,8 +645,6 @@ pub fn is_iteration_statement(node: Node, look_in_labeled_statements: bool) -> b
 
 // Determines if a node is a property or element access expression
 // Go: ast/utilities.go:528 IsAccessExpression
-// PERF: binderview1. The kind is read once: a kind read is a store lookup
-// that the compiler does not merge with a second one.
 pub fn is_access_expression(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -809,73 +652,19 @@ pub fn is_access_expression(node: Node) -> bool {
     )
 }
 
-/// A fixed set of `SyntaxKind`s, one bit per kind, built at compile time.
-// PERF: the hot kind tests below (`is_statement`, `is_function_like`,
-// `is_private_identifier_class_element_declaration`) are one table load and
-// one bit test, not a chain of compares. The answers are the same as the Go
-// `switch` statements, whose kind lists are kept here in Go order.
-#[derive(Clone, Copy)]
-struct KindSet([u64; 8]);
-
-// `KindSet::contains` masks the word index with `& 7`, so 8 words (512 bits)
-// must cover every kind. The mask removes the bounds check.
-const _: () = assert!(SyntaxKind::COUNT <= 512);
-
-impl KindSet {
-    const fn of(kinds: &[SyntaxKind]) -> Self {
-        Self::EMPTY.with(kinds)
-    }
-
-    const EMPTY: Self = Self([0; 8]);
-
-    /// This set plus `kinds`.
-    const fn with(mut self, kinds: &[SyntaxKind]) -> Self {
-        let mut i = 0;
-        while i < kinds.len() {
-            let k = kinds[i] as usize;
-            self.0[k >> 6] |= 1 << (k & 63);
-            i += 1;
-        }
-        self
-    }
-
-    #[inline]
-    const fn contains(&self, kind: SyntaxKind) -> bool {
-        let k = kind as usize;
-        self.0[(k >> 6) & 7] & (1 << (k & 63)) != 0
-    }
-}
-
-// The kinds of Go `isFunctionLikeDeclarationKind` (ast/utilities.go:483).
-const FUNCTION_LIKE_DECLARATION_KIND_LIST: &[SyntaxKind] = &[
-    SyntaxKind::FunctionDeclaration,
-    SyntaxKind::MethodDeclaration,
-    SyntaxKind::Constructor,
-    SyntaxKind::GetAccessor,
-    SyntaxKind::SetAccessor,
-    SyntaxKind::FunctionExpression,
-    SyntaxKind::ArrowFunction,
-];
-
-static FUNCTION_LIKE_DECLARATION_KINDS: KindSet = KindSet::of(FUNCTION_LIKE_DECLARATION_KIND_LIST);
-
-// The kinds of Go `IsFunctionLikeKind` (ast/utilities.go:503): these kinds,
-// then the function-like declaration kinds.
-static FUNCTION_LIKE_KINDS: KindSet = KindSet::of(&[
-    SyntaxKind::MethodSignature,
-    SyntaxKind::CallSignature,
-    SyntaxKind::JsDocSignature,
-    SyntaxKind::ConstructSignature,
-    SyntaxKind::IndexSignature,
-    SyntaxKind::FunctionType,
-    SyntaxKind::ConstructorType,
-])
-.with(FUNCTION_LIKE_DECLARATION_KIND_LIST);
-
 // Go: ast/utilities.go:532 isFunctionLikeDeclarationKind
 #[inline]
 pub fn is_function_like_declaration_kind(kind: SyntaxKind) -> bool {
-    FUNCTION_LIKE_DECLARATION_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::FunctionDeclaration
+            | SyntaxKind::MethodDeclaration
+            | SyntaxKind::Constructor
+            | SyntaxKind::GetAccessor
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::FunctionExpression
+            | SyntaxKind::ArrowFunction
+    )
 }
 
 // Determines if a node is function-like (but is not a signature declaration)
@@ -888,7 +677,16 @@ pub fn is_function_like_declaration(node: Node) -> bool {
 // Go: ast/utilities.go:552 IsFunctionLikeKind
 #[inline]
 pub fn is_function_like_kind(kind: SyntaxKind) -> bool {
-    FUNCTION_LIKE_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::MethodSignature
+            | SyntaxKind::CallSignature
+            | SyntaxKind::JsDocSignature
+            | SyntaxKind::ConstructSignature
+            | SyntaxKind::IndexSignature
+            | SyntaxKind::FunctionType
+            | SyntaxKind::ConstructorType
+    ) || is_function_like_declaration_kind(kind)
 }
 
 // Determines if a node is function- or signature-like.
@@ -944,20 +742,10 @@ pub fn is_method_or_accessor(node: Node) -> bool {
     )
 }
 
-// The kinds of `IsPropertyDeclaration || IsMethodOrAccessor` in Go
-// `IsPrivateIdentifierClassElementDeclaration` (ast/utilities.go:562).
-static PRIVATE_IDENTIFIER_CLASS_ELEMENT_KINDS: KindSet = KindSet::of(&[
-    SyntaxKind::PropertyDeclaration,
-    SyntaxKind::MethodDeclaration,
-    SyntaxKind::GetAccessor,
-    SyntaxKind::SetAccessor,
-]);
-
 // Go: ast/utilities.go:611 IsPrivateIdentifierClassElementDeclaration
 #[inline]
 pub fn is_private_identifier_class_element_declaration(node: Node) -> bool {
-    // PERF: one kind lookup for `IsPropertyDeclaration || IsMethodOrAccessor`.
-    PRIVATE_IDENTIFIER_CLASS_ELEMENT_KINDS.contains(node.kind())
+    (is_property_declaration(node) || is_method_or_accessor(node))
         && is_private_identifier(node.name())
 }
 
@@ -1035,30 +823,26 @@ pub fn is_jsx_attribute_like(node: Node) -> bool {
     is_jsx_attribute(node) || is_jsx_spread_attribute(node)
 }
 
-// The kinds of Go `isDeclarationStatementKind` (ast/utilities.go:628).
-const DECLARATION_STATEMENT_KIND_LIST: &[SyntaxKind] = &[
-    SyntaxKind::FunctionDeclaration,
-    SyntaxKind::MissingDeclaration,
-    SyntaxKind::ClassDeclaration,
-    SyntaxKind::InterfaceDeclaration,
-    SyntaxKind::TypeAliasDeclaration,
-    SyntaxKind::JsTypeAliasDeclaration,
-    SyntaxKind::EnumDeclaration,
-    SyntaxKind::ModuleDeclaration,
-    SyntaxKind::ImportDeclaration,
-    SyntaxKind::JsImportDeclaration,
-    SyntaxKind::ImportEqualsDeclaration,
-    SyntaxKind::ExportDeclaration,
-    SyntaxKind::ExportAssignment,
-    SyntaxKind::NamespaceExportDeclaration,
-];
-
-static DECLARATION_STATEMENT_KINDS: KindSet = KindSet::of(DECLARATION_STATEMENT_KIND_LIST);
-
 // Go: ast/utilities.go:677 isDeclarationStatementKind
 #[inline]
 fn is_declaration_statement_kind(kind: SyntaxKind) -> bool {
-    DECLARATION_STATEMENT_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::FunctionDeclaration
+            | SyntaxKind::MissingDeclaration
+            | SyntaxKind::ClassDeclaration
+            | SyntaxKind::InterfaceDeclaration
+            | SyntaxKind::TypeAliasDeclaration
+            | SyntaxKind::JsTypeAliasDeclaration
+            | SyntaxKind::EnumDeclaration
+            | SyntaxKind::ModuleDeclaration
+            | SyntaxKind::ImportDeclaration
+            | SyntaxKind::JsImportDeclaration
+            | SyntaxKind::ImportEqualsDeclaration
+            | SyntaxKind::ExportDeclaration
+            | SyntaxKind::ExportAssignment
+            | SyntaxKind::NamespaceExportDeclaration
+    )
 }
 
 // Determines whether a node is a DeclarationStatement. Ideally this does not use Parent pointers, but it may use them
@@ -1070,40 +854,31 @@ pub fn is_declaration_statement(node: Node) -> bool {
     is_declaration_statement_kind(node.kind())
 }
 
-// The kinds of Go `isStatementKindButNotDeclarationKind` (ast/utilities.go:657).
-const STATEMENT_BUT_NOT_DECLARATION_KIND_LIST: &[SyntaxKind] = &[
-    SyntaxKind::BreakStatement,
-    SyntaxKind::ContinueStatement,
-    SyntaxKind::DebuggerStatement,
-    SyntaxKind::DoStatement,
-    SyntaxKind::ExpressionStatement,
-    SyntaxKind::EmptyStatement,
-    SyntaxKind::ForInStatement,
-    SyntaxKind::ForOfStatement,
-    SyntaxKind::ForStatement,
-    SyntaxKind::IfStatement,
-    SyntaxKind::LabeledStatement,
-    SyntaxKind::ReturnStatement,
-    SyntaxKind::SwitchStatement,
-    SyntaxKind::ThrowStatement,
-    SyntaxKind::TryStatement,
-    SyntaxKind::VariableStatement,
-    SyntaxKind::WhileStatement,
-    SyntaxKind::WithStatement,
-    SyntaxKind::NotEmittedStatement,
-];
-
-static STATEMENT_BUT_NOT_DECLARATION_KINDS: KindSet =
-    KindSet::of(STATEMENT_BUT_NOT_DECLARATION_KIND_LIST);
-
-// The two statement kind lists together, for `is_statement`.
-static STATEMENT_KINDS: KindSet =
-    KindSet::of(STATEMENT_BUT_NOT_DECLARATION_KIND_LIST).with(DECLARATION_STATEMENT_KIND_LIST);
-
 // Go: ast/utilities.go:706 isStatementKindButNotDeclarationKind
 #[inline]
 fn is_statement_kind_but_not_declaration_kind(kind: SyntaxKind) -> bool {
-    STATEMENT_BUT_NOT_DECLARATION_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::BreakStatement
+            | SyntaxKind::ContinueStatement
+            | SyntaxKind::DebuggerStatement
+            | SyntaxKind::DoStatement
+            | SyntaxKind::ExpressionStatement
+            | SyntaxKind::EmptyStatement
+            | SyntaxKind::ForInStatement
+            | SyntaxKind::ForOfStatement
+            | SyntaxKind::ForStatement
+            | SyntaxKind::IfStatement
+            | SyntaxKind::LabeledStatement
+            | SyntaxKind::ReturnStatement
+            | SyntaxKind::SwitchStatement
+            | SyntaxKind::ThrowStatement
+            | SyntaxKind::TryStatement
+            | SyntaxKind::VariableStatement
+            | SyntaxKind::WhileStatement
+            | SyntaxKind::WithStatement
+            | SyntaxKind::NotEmittedStatement
+    )
 }
 
 // Determines whether a node is a Statement that is not also a Declaration. Ideally this does not use Parent pointers,
@@ -1122,25 +897,16 @@ pub fn is_statement_but_not_declaration(node: Node) -> bool {
 // Go: ast/utilities.go:744 IsStatement
 #[inline]
 pub fn is_statement(node: Node) -> bool {
-    is_statement_ref(NodeRef::new(node))
-}
-
-/// `is_statement` on the view of the node.
-// PERF: one lookup for `isStatementKindButNotDeclarationKind(kind) ||
-// isDeclarationStatementKind(kind)`. Neither list holds `Block`. noderef1
-// G2: the Block test reads the parent through the view (`NodeRef`).
-#[inline]
-pub fn is_statement_ref(node: NodeRef) -> bool {
     let kind = node.kind();
-    STATEMENT_KINDS.contains(kind) || kind == SyntaxKind::Block && is_block_statement_ref(node)
+    is_statement_kind_but_not_declaration_kind(kind)
+        || is_declaration_statement_kind(kind)
+        || is_block_statement(node)
 }
 
 // Determines whether a node is a BlockStatement. If parents are available, this ensures the Block is
 // not part of a `try` statement, `catch` clause, or the Block-like body of a function
 // Go: ast/utilities.go:751 isBlockStatement
-// PERF: noderef1 G2. The node and its parent are read through one view
-// (`NodeRef`): one registry lookup, where the Go reads made eight.
-fn is_block_statement_ref(node: NodeRef) -> bool {
+fn is_block_statement(node: Node) -> bool {
     if node.kind() != SyntaxKind::Block {
         return false;
     }
@@ -1159,12 +925,10 @@ fn is_block_statement_ref(node: NodeRef) -> bool {
 
 // Determines whether a node is the Block-like body of a function by walking the parent of the node
 // Go: ast/utilities.go:762 IsFunctionBlock
-// PERF: noderef1 G2. One view (`NodeRef`) for the node and its parent.
 pub fn is_function_block(node: Node) -> bool {
     if node.is_nil() {
         return false;
     }
-    let node = NodeRef::new(node);
     node.kind() == SyntaxKind::Block && {
         let parent = node.parent();
         parent.is_some() && is_function_like_kind(parent.kind())
@@ -1172,10 +936,8 @@ pub fn is_function_block(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:766 IsBlockOrCatchScoped
-// PERF: lsshells M3 repair. `BLOCK_SCOPED` has no binder bit, so the walk
-// reads no binder data (`get_combined_parser_flags`).
 pub fn is_block_or_catch_scoped(declaration: Node) -> bool {
-    !get_combined_parser_flags(declaration, NodeFlags::BLOCK_SCOPED).is_empty()
+    get_combined_node_flags(declaration).intersects(NodeFlags::BLOCK_SCOPED)
         || is_catch_clause_variable_declaration_or_binding_element(declaration)
 }
 
@@ -1209,8 +971,7 @@ pub fn is_type_node_kind(kind: SyntaxKind) -> bool {
         | SyntaxKind::JsDocVariadicType => return true,
         _ => {}
     }
-    (kind as u16) >= (SyntaxKind::FIRST_TYPE_NODE as u16)
-        && (kind as u16) <= (SyntaxKind::LAST_TYPE_NODE as u16)
+    kind >= SyntaxKind::FIRST_TYPE_NODE && kind <= SyntaxKind::LAST_TYPE_NODE
 }
 
 // Go: ast/utilities.go:800 IsTypeNode
@@ -1220,8 +981,7 @@ pub fn is_type_node(node: Node) -> bool {
 
 // Go: ast/utilities.go:804 IsJSDocKind
 pub fn is_js_doc_kind(kind: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_JS_DOC_NODE as u16) <= (kind as u16)
-        && (kind as u16) <= (SyntaxKind::LAST_JS_DOC_NODE as u16)
+    SyntaxKind::FIRST_JS_DOC_NODE <= kind && kind <= SyntaxKind::LAST_JS_DOC_NODE
 }
 
 // Go: ast/utilities.go:808 IsJSDocTypeAssertion
@@ -1286,9 +1046,6 @@ pub fn is_outer_expression(node: Node, kinds: OuterExpressionKinds) -> bool {
         SyntaxKind::PartiallyEmittedExpression => {
             return kinds.intersects(OuterExpressionKinds::OEK_PARTIALLY_EMITTED_EXPRESSIONS);
         }
-        // PERF: binderview1. With neither the assignment nor the comma bit in
-        // `kinds` the answer is false for every operator, so the operator
-        // token is not read (`skip_partially_emitted_expressions`).
         SyntaxKind::BinaryExpression
             if kinds.intersects(
                 OuterExpressionKinds::OEK_ASSIGNMENTS | OuterExpressionKinds::OEK_COMMA,
@@ -1311,8 +1068,7 @@ pub fn is_outer_expression(node: Node, kinds: OuterExpressionKinds) -> bool {
 
 // Descends into an expression, skipping past "outer expressions" of the provided kinds
 // Go: ast/utilities.go:866 SkipOuterExpressions
-pub fn skip_outer_expressions(node: Node, kinds: OuterExpressionKinds) -> Node {
-    let mut node = node;
+pub fn skip_outer_expressions(mut node: Node, kinds: OuterExpressionKinds) -> Node {
     while is_outer_expression(node, kinds) {
         if is_binary_expression(node) {
             node = node.right();
@@ -1330,8 +1086,7 @@ pub fn skip_parentheses(node: Node) -> Node {
 }
 
 // Go: ast/utilities.go:882 SkipTypeParentheses
-pub fn skip_type_parentheses(node: Node) -> Node {
-    let mut node = node;
+pub fn skip_type_parentheses(mut node: Node) -> Node {
     while is_parenthesized_type_node(node) {
         node = node.type_();
     }
@@ -1348,8 +1103,7 @@ pub fn skip_partially_emitted_expressions(node: Node) -> Node {
 
 // Walks up the parents of a parenthesized expression to find the containing node
 // Go: ast/utilities.go:894 WalkUpParenthesizedExpressions
-pub fn walk_up_parenthesized_expressions(node: Node) -> Node {
-    let mut node = node;
+pub fn walk_up_parenthesized_expressions(mut node: Node) -> Node {
     while node.is_some() && node.kind() == SyntaxKind::ParenthesizedExpression {
         node = node.parent();
     }
@@ -1358,8 +1112,7 @@ pub fn walk_up_parenthesized_expressions(node: Node) -> Node {
 
 // Walks up the parents of a parenthesized type to find the containing node
 // Go: ast/utilities.go:902 WalkUpParenthesizedTypes
-pub fn walk_up_parenthesized_types(node: Node) -> Node {
-    let mut node = node;
+pub fn walk_up_parenthesized_types(mut node: Node) -> Node {
     while node.is_some() && node.kind() == SyntaxKind::ParenthesizedType {
         node = node.parent();
     }
@@ -1368,61 +1121,32 @@ pub fn walk_up_parenthesized_types(node: Node) -> Node {
 
 // Walks up the parents of a node to find the containing SourceFile
 // Go: ast/utilities.go:910 GetSourceFileOfNode
-// PORT: a frozen store node whose parent walk ends at its store root gets
-// that root in O(1) (`ast::store::frozen_source_file_of_node`). Other nodes
-// (synthetic nodes, nodes before the freeze) walk the parents like Go.
+// PERF: no walk for a node of a static file: it is in the memory of the file.
 pub fn get_source_file_of_node(node: Node) -> Node {
-    if let Some(root) = frozen_source_file_of_node(node) {
-        debug_assert_eq!(root, walk_to_source_file(node));
-        return root;
+    if let Some(file) = static_go_file(node.file_index()) {
+        debug_assert_eq!(walk_to_source_file(node), file.root);
+        return file.root;
     }
     walk_to_source_file(node)
 }
 
 /// The Go `GetSourceFileOfNode` parent walk.
-// PERF: noderef1 G2. Through views (`NodeRef`): no registry lookup for a
-// parent in the same store.
-fn walk_to_source_file(node: Node) -> Node {
-    let mut node = NodeRef::new(node);
+fn walk_to_source_file(mut node: Node) -> Node {
     while node.is_some() {
         if node.kind() == SyntaxKind::SourceFile {
-            return node.node();
+            return node;
         }
         node = node.parent();
     }
     Node::NIL
 }
 
-// Go: ast/utilities.go:926 newParentInChildrenSetter
-// PORT: Go keeps `parent` in a closure state and recurses through
-// `node.ForEachChild(state.visit)`. Rust carries the same state in a
-// struct. Go pools the closure with `sync.Pool`; that is only an
-// allocation cache, so it is not ported.
-struct ParentInChildrenSetter {
-    parent: Node,
-}
-
-impl ParentInChildrenSetter {
-    fn visit(&mut self, node: Node) -> bool {
-        if self.parent.is_some() {
-            crate::ast::synthetic::set_node_parent(node, self.parent);
-        }
-        let save_parent = self.parent;
-        self.parent = node;
-        node.for_each_child(|child| self.visit(child));
-        self.parent = save_parent;
-        false
-    }
-}
-
-fn new_parent_in_children_setter() -> ParentInChildrenSetter {
-    ParentInChildrenSetter { parent: Node::NIL }
-}
-
 // Go: ast/utilities.go:948 SetParentInChildren
 pub fn set_parent_in_children(node: Node) {
-    let mut f = new_parent_in_children_setter();
-    f.visit(node);
+    node.each_child(|child| {
+        child.set_parent(node);
+        set_parent_in_children(child);
+    });
 }
 
 #[cfg(test)]
@@ -1445,66 +1169,87 @@ mod symbol_id_tests {
         assert_eq!(ids.get_symbol_id(named), id);
         assert_eq!(ids.get_symbol_id(symbol()), block + 1);
     }
-}
 
-#[cfg(test)]
-mod binary_view_tests {
-    use super::*;
-
-    /// binderview1: a `BinaryView` holds what the field accessors read:
-    /// before the publish (the accessor path), after it in an alias-free
-    /// store (`FrozenIds::Direct`) and in a store with an alias slot (a
-    /// synthetic right operand, `FrozenIds::Records`), and with no ids. Its
-    /// build takes the store build lock (`crate::test_lock`).
+    /// The symbols that checkers make have ids of their own. A binder symbol
+    /// has one id in all checkers.
     #[test]
-    fn binary_view_reads_what_the_accessors_read() {
-        let plain = new_file_store("/binaryview/a.ts", "x = y;");
-        let aliased = new_file_store("/binaryview/b.ts", "x + s;");
-        let make = |file: usize, operator: SyntaxKind, right: Node| {
-            let f = NodeFactory::for_file(file);
-            let left = f.new_identifier("x");
-            let operator_token = f.new_token(operator);
-            f.new_binary_expression(ModifierList::NIL, left, Node::NIL, operator_token, right)
+    fn checker_symbols_have_ids_of_their_own() {
+        let binder = Bump::new();
+        let shared = SymbolId::new(&binder, SymbolFlags::NONE, "shared");
+        let checker = || {
+            let heap = Bump::new();
+            let own = SymbolId::new(&heap, SymbolFlags::NONE, "own");
+            (get_symbol_id(own), get_symbol_id(shared))
         };
-        let a = make(
-            plain,
-            SyntaxKind::EqualsToken,
-            NodeFactory::for_file(plain).new_identifier("y"),
-        );
-        let b = make(
-            aliased,
-            SyntaxKind::PlusToken,
-            NodeFactory::new().new_identifier("s"),
-        );
-        let check = |when: &str| {
-            for n in [a, b] {
-                let operator_token = n.operator_token();
-                let read = BinaryView {
-                    left: n.left(),
-                    operator_token,
-                    operator: operator_token.kind(),
-                    right: n.right(),
-                    type_: n.type_(),
-                };
-                assert_eq!(BinaryView::new(n), read, "{when}");
-                assert_eq!(BinaryView::with_ids(n, None), read, "{when}");
-            }
+        let [(first, id), (second, same_id)] = std::thread::scope(|s| {
+            [s.spawn(checker), s.spawn(checker)].map(|t| t.join().expect("a checker"))
+        });
+        assert!(first != second && first != id && second != id && id == same_id);
+    }
+
+    /// Each generator starts a block of its own, also on another thread, and
+    /// a thread reads the ids that another one gave.
+    #[test]
+    fn block_ids_come_with_the_block_counter() {
+        let heap = Bump::new();
+        let [a, b] = ["a", "b"].map(|name| SymbolId::new(&heap, SymbolFlags::NONE, name));
+        let id = SymbolIdGenerator::default().get_symbol_id(a);
+        let worker = || {
+            assert_eq!(get_symbol_id(a), id);
+            SymbolIdGenerator::default().get_symbol_id(b)
         };
-        check("built");
-        freeze_file_store(plain);
-        freeze_file_store(aliased);
-        crate::program::publish_parsed_files("/");
-        assert!(frozen_store_ast_node(a).is_some(), "a is published");
-        assert!(matches!(
-            frozen_store_ids(plain),
-            Some(FrozenIds::Direct { .. })
-        ));
-        assert!(matches!(
-            frozen_store_ids(aliased),
-            Some(FrozenIds::Records { .. })
-        ));
-        check("published");
-        assert_eq!(BinaryView::new(a).operator, SyntaxKind::EqualsToken);
-        assert_eq!(BinaryView::new(b).operator, SyntaxKind::PlusToken);
+        let other = std::thread::scope(|s| s.spawn(worker).join().expect("a worker"));
+        assert_eq!(get_symbol_id(b), other);
+        assert_ne!(id, other);
+        for id in [id, other] {
+            assert_eq!((id - BLOCK_ID_OFFSET) % u64::from(BLOCK_ID_SIZE), 0);
+        }
+    }
+
+    /// Threads that give the same symbols an id at the same time read the
+    /// same ids, and each id has one symbol.
+    #[test]
+    fn carried_ids_take_the_first_id_and_stay_unique() {
+        let heap = Bump::new();
+        let symbols: Vec<_> = (0..2000)
+            .map(|_| SymbolId::new(&heap, SymbolFlags::NONE, "x"))
+            .collect();
+        let global = || symbols.iter().map(|&s| get_symbol_id(s)).collect();
+        let block = || {
+            let ids = SymbolIdGenerator::default();
+            symbols.iter().map(|&s| ids.get_symbol_id(s)).collect()
+        };
+        let threads: [Vec<u64>; 4] = std::thread::scope(|s| {
+            [
+                s.spawn(global),
+                s.spawn(block),
+                s.spawn(global),
+                s.spawn(block),
+            ]
+            .map(|t| t.join().expect("a worker"))
+        });
+        assert!(threads.iter().all(|ids| *ids == threads[0]));
+        let unique: FxHashSet<u64> = threads[0].iter().copied().collect();
+        assert_eq!(unique.len(), symbols.len());
+    }
+
+    /// A generator gives the ids of its block in order, then those of a new
+    /// block. A symbol that has an id takes none.
+    #[test]
+    fn counted_block_ids_are_the_same_ids() {
+        let heap = Bump::new();
+        let symbol = || SymbolId::new(&heap, SymbolFlags::NONE, "x");
+        let ids = SymbolIdGenerator::default();
+        let given: Vec<u64> = (0..300)
+            .map(|_| {
+                let global = symbol();
+                assert_eq!(get_symbol_id(global), ids.get_symbol_id(global));
+                ids.get_symbol_id(symbol())
+            })
+            .collect();
+        for block in given.chunks(BLOCK_ID_SIZE as usize) {
+            assert_eq!((block[0] - BLOCK_ID_OFFSET) % u64::from(BLOCK_ID_SIZE), 0);
+            assert!(block.windows(2).all(|pair| pair[1] == pair[0] + 1));
+        }
     }
 }

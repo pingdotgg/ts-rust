@@ -17,10 +17,8 @@
     non_snake_case
 )]
 
-// jemalloc does not build for wasm (see Cargo.toml).
-#[cfg(all(feature = "jemalloc", target_family = "wasm"))]
-compile_error!("build goport_core for wasm without its jemalloc feature, as crates/ts_wasm does");
-
+/// The global allocator of the binaries.
+pub use goport_cell::alloc;
 pub mod ast;
 pub use goport_util::astdata;
 pub mod baseline;
@@ -41,8 +39,6 @@ pub mod execute;
 /// The opt-in fast mode (`--fast`, `GOPORT_FAST=1`). Not in Go.
 pub mod fast_mode;
 pub mod flags;
-/// The leaked bump arena of a thread (AST and checker arenas).
-pub mod leak_arena;
 /// `go_enum!` and `go_flags!` (`#[macro_export]` in goport_util).
 mod flags_macros {
     pub(crate) use goport_util::{go_enum, go_flags};
@@ -50,14 +46,11 @@ mod flags_macros {
 pub mod frontend;
 // Go `internal/ipc` (tsgo#4712).
 pub mod ipc;
-// The jemalloc arena layout at start: Linux only (THP).
-#[cfg(all(feature = "jemalloc", target_os = "linux"))]
-pub mod jemalloc_layout;
 pub use goport_util::jsnum;
 pub use goport_util::locale;
 pub mod modulespecifiers;
 pub mod options;
-// The JSON form of `core.CompilerOptions` (moved out of `api` in bump B wave 3).
+// The JSON form of `core.CompilerOptions`.
 pub mod options_json;
 pub mod pprof;
 pub mod prelude;
@@ -67,10 +60,6 @@ pub mod pseudochecker;
 pub mod scanner_util;
 pub mod sourcemap;
 pub mod spanmap;
-/// Test builds only: one test thread at a time builds node stores.
-#[cfg(test)]
-mod test_lock;
-pub mod thp_guard;
 pub mod tracing;
 pub mod transformers;
 pub mod transpile;

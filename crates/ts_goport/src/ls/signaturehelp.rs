@@ -907,11 +907,6 @@ impl LanguageService {
                 // Use a temporary writer for p.Write since the printer calls Clear() on its writer
                 let temp_dpw = new_display_parts_writer(vs_capability);
                 p.write_exported(param_node, source_file, temp_dpw.clone(), None);
-                // PORT: Go N' (ts#64649) calls `emitContext.Factory.ReleaseArenas()` here (signaturehelp.go:573).
-                // It only lets the GC take nodes that nothing reaches. Here these nodes
-                // belong to the program version of the request and go with it
-                // (`ast::synthetic` owners); only the checker's to-string builder frees
-                // its nodes per call (`PrintScope` in checker/printer_impl.rs).
                 let param_label = temp_dpw.borrow().string();
                 param_dpw.borrow_mut().write_from(&temp_dpw.borrow());
 
@@ -1028,11 +1023,6 @@ impl LanguageService {
                 // Use a temporary writer for p.Write since the printer calls Clear() on its writer
                 let temp_dpw = new_display_parts_writer(vs_capability);
                 p.write_exported(param_node, source_file, temp_dpw.clone(), None);
-                // PORT: Go N' (ts#64649) calls `emitContext.Factory.ReleaseArenas()` here (signaturehelp.go:652).
-                // It only lets the GC take nodes that nothing reaches. Here these nodes
-                // belong to the program version of the request and go with it
-                // (`ast::synthetic` owners); only the checker's to-string builder frees
-                // its nodes per call (`PrintScope` in checker/printer_impl.rs).
                 let param_label = temp_dpw.borrow().string();
                 param_dpw.borrow_mut().write_from(&temp_dpw.borrow());
 
@@ -1137,11 +1127,6 @@ impl LanguageService {
         doc_format: &lsproto::MarkupKind,
     ) -> SignatureHelpParameter {
         // ts#64649: the caller's node builder.
-        // PORT: Go N' (ts#64649) calls `emitContext.Factory.ReleaseArenas()` in a defer (signaturehelp.go:700).
-        // It only lets the GC take nodes that nothing reaches. Here these nodes
-        // belong to the program version of the request and go with it
-        // (`ast::synthetic` owners); only the checker's to-string builder frees
-        // its nodes per call (`PrintScope` in checker/printer_impl.rs).
         let parameter_node = c.node_builder_symbol_to_parameter_declaration(
             builder,
             parameter,
@@ -1165,11 +1150,6 @@ pub fn create_signature_help_parameter_for_type_parameter(
     p: &mut Printer,
 ) -> SignatureHelpParameter {
     // ts#64649: the caller's node builder.
-    // PORT: Go N' (ts#64649) calls `emitContext.Factory.ReleaseArenas()` in a defer (signaturehelp.go:706).
-    // It only lets the GC take nodes that nothing reaches. Here these nodes
-    // belong to the program version of the request and go with it
-    // (`ast::synthetic` owners); only the checker's to-string builder frees
-    // its nodes per call (`PrintScope` in checker/printer_impl.rs).
     let type_parameter_node = c.node_builder_type_parameter_to_declaration(
         builder,
         t,
@@ -1535,8 +1515,7 @@ pub fn get_immediately_containing_argument_info(
     } else if is_template_head(node)
         && parent.parent().kind() == SyntaxKind::TaggedTemplateExpression
     {
-        let template_expression = parent;
-        let tag_expression = template_expression.parent();
+        let tag_expression = parent.parent();
 
         let mut argument_index = 1;
         if is_inside_template_literal(node, position, source_file) {
@@ -1544,7 +1523,6 @@ pub fn get_immediately_containing_argument_info(
         }
         return get_argument_list_info_for_template(tag_expression, argument_index, source_file);
     } else if is_template_span(parent) && is_tagged_template_expression(parent.parent().parent()) {
-        let template_span = parent;
         let tag_expression = parent.parent().parent();
 
         // If we're just after a template tail, don't show signature help.
@@ -1552,10 +1530,7 @@ pub fn get_immediately_containing_argument_info(
             return None;
         }
 
-        let span_index = index_of_node(
-            template_span.parent().template_spans().nodes(),
-            template_span,
-        );
+        let span_index = index_of_node(parent.parent().template_spans().nodes(), parent);
         let argument_index =
             get_argument_index_for_template_piece(span_index, node, position, source_file);
 
@@ -1878,17 +1853,15 @@ pub fn get_argument_or_parameter_list_and_index(
 // Go: ls/signaturehelp.go:1251 getChildListThatStartsWithOpenerToken
 pub fn get_child_list_that_starts_with_opener_token(parent: Node, opener_token: Node) -> NodeList {
     if is_call_expression(parent) {
-        let parent_call_expression = parent;
         if opener_token.kind() == SyntaxKind::LessThanToken {
-            return parent_call_expression.type_argument_list();
+            return parent.type_argument_list();
         }
-        return parent_call_expression.argument_list();
+        return parent.argument_list();
     } else if is_new_expression(parent) {
-        let parent_new_expression = parent;
         if opener_token.kind() == SyntaxKind::LessThanToken {
-            return parent_new_expression.type_argument_list();
+            return parent.type_argument_list();
         }
-        return parent_new_expression.argument_list();
+        return parent.argument_list();
     }
     NodeList::NIL
 }

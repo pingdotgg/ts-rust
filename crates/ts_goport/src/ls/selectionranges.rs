@@ -110,14 +110,13 @@ fn get_selection_children(factory: &NodeFactory, node: Node, source_file: Node) 
         return children;
     }
 
-    let mapped_type = node;
     let children = &children[1..children.len() - 1];
 
     // Group `-/+readonly` and `-/+?`.
     let grouped_with_plus_minus_tokens = group_children(factory, children, |child| {
-        child == mapped_type.readonly_token()
+        child == node.readonly_token()
             || child.kind() == SyntaxKind::ReadonlyKeyword
-            || child == mapped_type.question_token()
+            || child == node.question_token()
             || child.kind() == SyntaxKind::QuestionToken
     });
 
@@ -345,8 +344,7 @@ fn get_smart_selection_range(
         // Skip lone variable declarations
         if parent.is_some() && is_variable_declaration(node) && is_variable_declaration_list(parent)
         {
-            let decl = parent;
-            if decl.is_some() && decl.declarations().nodes().len() == 1 {
+            if parent.is_some() && parent.declarations().nodes().len() == 1 {
                 return true;
             }
         }
@@ -366,18 +364,13 @@ fn get_smart_selection_range(
         let next: Cell<Node> = Cell::new(Node::NIL);
         let parent = current;
 
-        let visit = |node: Node| -> Node {
+        let visit = |node: Node| {
             if node.is_some() && next.get().is_nil() {
-                let mut found_comment: Option<CommentRange> = None;
+                let text = source_file_text(source_file);
                 // PORT: Go reads only the first item of the lazy iterator.
-                for comment in get_trailing_comment_ranges(
-                    &factory,
-                    &source_file_text(source_file),
-                    node.end(),
-                ) {
-                    found_comment = Some(comment);
-                    break;
-                }
+                let found_comment = get_trailing_comment_ranges(&factory, &text, node.end())
+                    .into_iter()
+                    .next();
                 if let Some(found_comment) = found_comment {
                     if found_comment.kind == SyntaxKind::SingleLineCommentTrivia {
                         push_selection_comment_range(found_comment.pos(), found_comment.end());
@@ -399,17 +392,13 @@ fn get_smart_selection_range(
 
                     // Synthesize a stop for '${ ... }' since '${' and '}' actually belong to siblings.
                     if is_template_span(parent) {
-                        let template_span = parent;
-                        if template_span.literal().is_some() {
+                        if parent.literal().is_some() {
                             // Start from just before the '${' and end after the '}'
                             // The '${' is 2 characters before the expression start
                             let span_start = node.pos() - 2;
                             // The '}' is the first character of the template literal (middle or tail)
-                            let span_end = astnav::get_start_of_node(
-                                template_span.literal(),
-                                source_file,
-                                false,
-                            ) + 1;
+                            let span_end =
+                                astnav::get_start_of_node(parent.literal(), source_file, false) + 1;
                             // Validate the positions are reasonable
                             let text = source_file_text(source_file);
                             if span_start >= 0
@@ -476,24 +465,23 @@ fn get_smart_selection_range(
                     next.set(node);
                 }
             }
-            node
         };
 
-        let visit_nodes = |nodes: NodeList, v: &mut NodeVisitor<'_, ()>| -> NodeList {
-            if nodes.is_some() && !nodes.nodes().is_empty() {
+        let visit_nodes = |nodes: NodeSlice| {
+            if let (Some(first), Some(last)) = (nodes.first(), nodes.last()) {
                 let should_skip_list = parent.is_some()
                     && (is_variable_declaration_list(parent) || is_template_expression(parent));
 
                 if !should_skip_list {
-                    let start = astnav::get_start_of_node(nodes.nodes().get(0), source_file, false);
-                    let end = nodes.nodes().get(nodes.nodes().len() - 1).end();
+                    let start = astnav::get_start_of_node(first, source_file, false);
+                    let end = last.end();
 
                     if start <= pos && pos < end {
                         push_selection_range(start, end);
                     }
                 }
             }
-            v.visit_nodes(nodes)
+            nodes.iter().for_each(visit);
         };
 
         // Visit JSDoc nodes first if they exist
@@ -501,17 +489,15 @@ fn get_smart_selection_range(
             visit(jsdoc);
         }
 
-        let mut temp_visitor = new_node_visitor(
-            |node: Node, _v: &mut NodeVisitor<'_, ()>| -> Node { visit(node) },
-            None,
-            NodeVisitorHooks {
-                visit_nodes: Some(Rc::new(visit_nodes)),
-                ..Default::default()
-            },
-            (),
-        );
-
-        current.visit_each_child(&mut temp_visitor);
+        // PORT: Go `current.VisitEachChild` with a visitor of these two.
+        for field in current.child_fields() {
+            match field {
+                ChildField::Node(node) | ChildField::FullSignature(node) => visit(node),
+                ChildField::List(list) => visit_nodes(list.nodes()),
+                ChildField::Modifiers(modifiers) => modifiers.nodes().iter().for_each(visit),
+                ChildField::Slice(nodes) => nodes.iter().for_each(visit),
+            }
+        }
         current = next.get();
     }
     ranges.borrow().build(root)

@@ -12,10 +12,7 @@ use crate::prelude::*;
 // Go: rules/prefer_unsafe_constructor.go PreferUnsafeConstructor
 pub static PREFER_UNSAFE_CONSTRUCTOR: Rule = Rule {
     name: "preferUnsafeConstructor",
-    group: "antipattern",
-    description: "Suggests replacing Effect.runSync of a pure effect constructor with the synchronous *Unsafe variant exported by the same module",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377109],
     run: run_prefer_unsafe_constructor,
 };
@@ -89,7 +86,7 @@ pub fn analyze_prefer_unsafe_constructor(
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }
@@ -105,21 +102,19 @@ fn analyze_prefer_unsafe_constructor_node(
     sf: Node,
     node: Node,
 ) -> Option<PreferUnsafeConstructorMatch> {
-    let call = node;
-    if call.argument_list().is_nil() || call.arguments().len() != 1 {
+    if node.argument_list().is_nil() || node.arguments().len() != 1 {
         return None;
     }
-    if !tp.is_node_reference_to_effect_module_api(call.expression(), member!("runSync")) {
+    if !tp.is_node_reference_to_effect_module_api(node.expression(), member!("runSync")) {
         return None;
     }
 
     // The argument must itself be a direct constructor call, not a variable or composed effect.
-    let inner = skip_parentheses(call.arguments().get(0));
+    let inner = skip_parentheses(node.arguments().get(0));
     if inner.is_nil() || inner.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let inner_call = inner;
-    let inner_callee = inner_call.expression();
+    let inner_callee = inner.expression();
 
     let name_node = match inner_callee.kind() {
         SyntaxKind::Identifier => inner_callee,
@@ -131,8 +126,8 @@ fn analyze_prefer_unsafe_constructor_node(
     }
 
     // Spread arguments make the argument list impossible to validate statically.
-    if inner_call.argument_list().is_some() {
-        for arg in inner_call.arguments().iter() {
+    if inner.argument_list().is_some() {
+        for arg in inner.arguments().iter() {
             if arg.kind() == SyntaxKind::SpreadElement {
                 return None;
             }
@@ -200,7 +195,7 @@ fn analyze_prefer_unsafe_constructor_node(
         if sibling.is_nil() {
             continue;
         }
-        if !unsafe_sibling_matches_call(tp, inner_call, sibling, eff.a) {
+        if !unsafe_sibling_matches_call(tp, inner, sibling, eff.a) {
             continue;
         }
 
@@ -222,7 +217,7 @@ fn analyze_prefer_unsafe_constructor_node(
             source_file: sf,
             location: get_error_range_for_node(sf, node),
             outer_call: node,
-            outer_callee: call.expression(),
+            outer_callee: node.expression(),
             inner_call: inner,
             inner_callee,
             inner_callee_name: name_node,
@@ -254,11 +249,7 @@ fn unsafe_sibling_matches_call(
         return false;
     }
 
-    let mut args: Vec<Node> = Vec::new();
-    if inner_call.argument_list().is_some() {
-        args = inner_call.arguments().to_vec();
-    }
-
+    let args = inner_call.arguments();
     for sig in tp
         .checker
         .get_signatures_of_type_exported(sibling_type, SignatureKind::CALL)

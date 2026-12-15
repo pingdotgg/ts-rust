@@ -24,15 +24,23 @@ pub use util::*;
 /// It does not include the crate prelude: that one exports `Diagnostic`,
 /// `FormattingOptions` and `Message`, and lsproto defines the same names.
 pub mod prelude {
+    pub(super) use super::lsp::json_type;
     pub use super::{baseproto::*, jsonrpc::*, lsp::*, lsp_generated::*, util::*};
     pub use crate::frontend::json::{
         JsonDecoder, JsonError, JsonOption, JsonToken, MarshalerTo, UnmarshalerFrom, json_marshal,
-        json_new_decoder, json_unmarshal, json_unmarshal_decode,
+        json_new_decoder, json_unmarshal, json_unmarshal_decode, json_unmarshal_dyn,
     };
     pub use crate::frontend::json_ext::{self, *};
+    pub use crate::frontend::json_shape::{
+        self, Case, Custom, Json, Keys, NO_NULL, OMIT_ZERO, REQUIRED, Rules, SKIP, Tag, Union,
+        go_map,
+    };
+    pub use crate::frontend::json_union::{err_missing, err_not_object};
     pub use crate::frontend::tspath;
     pub use crate::gostd::{self, Context, GoError};
     pub use crate::unported;
+    pub use goport_cell::shape::{Mut, Ref, View, ViewMut};
+    pub use goport_util::json_struct;
     pub use indexmap::IndexMap;
     pub use rustc_hash::FxHashMap;
     pub use std::borrow::Cow;

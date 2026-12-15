@@ -162,13 +162,13 @@ pub fn compare_pattern_keys(a: &str, b: &str) -> i32 {
 // Returns a DiagnosticMessage if we won't include a resolved module due to its extension.
 // The DiagnosticMessage's parameters are the imported module name, and the filename it resolved to.
 // This returns a diagnostic even if the module will be an untyped module.
-// PORT: Go `*ast.SourceFile` is the loader's `ParsedSourceFile`. The only
+// PORT: Go `*ast.SourceFile` is the loader's `SourceFile`. The only
 // caller runs during program construction, before `source_file_info` exists.
 #[must_use]
 pub fn get_resolution_diagnostic(
     options: &CompilerOptions,
     resolved_module: &ResolvedModule,
-    file: &ParsedSourceFile,
+    file: &SourceFile,
 ) -> Option<&'static Message> {
     let need_jsx = || -> Option<&'static Message> {
         if options.jsx != JsxEmit::NONE {

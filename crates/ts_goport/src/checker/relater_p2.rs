@@ -256,7 +256,7 @@ impl Checker {
         if !t.flags().intersects(TypeFlags::OBJECT)
             || object_flags != ObjectFlags::MEMBERS_RESOLVED
             || self.members_in_progress != 0
-            || t.as_structured_type().members().len() >= count
+            || t.layout_members().len() >= count
         {
             return None;
         }
@@ -815,7 +815,7 @@ impl Checker {
 
     // Go: checker/relater.go:1325 getAliasVariances
     pub fn get_alias_variances(&mut self, symbol: SymbolId) -> List<VarianceFlags> {
-        let type_parameters = self.type_alias_links.get(symbol).type_parameters;
+        let type_parameters = self.find_type_alias_links(symbol).type_parameters();
         self.get_variances_worker(symbol, &type_parameters)
     }
 
@@ -830,6 +830,7 @@ impl Checker {
         symbol: SymbolId,
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
+        let links = self.variance_links(symbol);
         // PERF: in fast mode a checker takes the variances that another checker
         // of the program computed. They are the same in each checker: Go
         // restarts a circular computation from its smallest symbol for that
@@ -837,15 +838,15 @@ impl Checker {
         let shared = crate::fast_mode::enabled()
             && self.tracer.is_none()
             && !symbol.declarations().is_empty();
-        if shared && self.variance_links.get(symbol).variances.is_nil() {
+        if shared && links.variances().is_nil() {
             let declaration = symbol.declarations()[0];
             let variances =
                 crate::program::with_shared_variances(|all| all.get(&declaration).cloned());
             if let Some(variances) = variances {
-                self.variance_links.get(symbol).variances = self.list_non_nil(&variances);
+                links.set_variances(self.list_non_nil(&variances));
             }
         }
-        if self.variance_links.get(symbol).variances.is_nil() {
+        if links.variances().is_nil() {
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
             let mut trace = self.tracer.map(|tr| {
@@ -880,8 +881,8 @@ impl Checker {
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
-                if self.variance_links.get(symbol).variances.is_nil() {
-                    self.variance_links.get(symbol).variances = self.list_non_nil(&[]);
+                if links.variances().is_nil() {
+                    links.set_variances(self.list_non_nil(&[]));
                 }
             } else {
                 let save_resolution_start = self.resolution_start;
@@ -954,14 +955,14 @@ impl Checker {
                     }
                     // If variance computation was restarted due to a circularity we may have already
                     // computed variances for this generic type. If so, we exit early.
-                    if !self.variance_links.get(symbol).variances.is_empty() {
+                    if !links.variances().is_empty() {
                         break;
                     }
                     variances[i] = variance;
                 }
                 // Store the results unless a restarted computation has already stored them.
-                if self.variance_links.get(symbol).variances.is_empty() {
-                    self.variance_links.get(symbol).variances = self.list_non_nil(&variances);
+                if links.variances().is_empty() {
+                    links.set_variances(self.list_non_nil(&variances));
                     if shared {
                         let declaration = symbol.declarations()[0];
                         crate::program::with_shared_variances(|all| {
@@ -975,18 +976,13 @@ impl Checker {
                 }
             }
             if let Some(args) = trace.as_mut().and_then(crate::tracing::Pop::args_mut) {
-                let formatted: Vec<String> = self
-                    .variance_links
-                    .get(symbol)
-                    .variances
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect();
+                let formatted: Vec<String> =
+                    links.variances().iter().map(ToString::to_string).collect();
                 args.push(("variances", formatted.into()));
             }
             drop(trace);
         }
-        self.variance_links.get(symbol).variances
+        links.variances()
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
@@ -1011,7 +1007,7 @@ impl Checker {
         }
         let result: TypeId;
         if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-            let type_parameters = self.type_alias_links.get(symbol).type_parameters;
+            let type_parameters = self.find_type_alias_links(symbol).type_parameters();
             let type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.get_type_alias_instantiation(symbol, &type_arguments, TypeAliasId::NIL);
         } else {

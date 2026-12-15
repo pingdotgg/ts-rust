@@ -314,18 +314,16 @@ impl Checker {
         if node.flags().intersects(NodeFlags::AMBIENT) {
             // Find containing block which is either Block, ModuleBlock, SourceFile
             let has_reported = self
-                .node_links
-                .get(node)
-                .has_reported_statement_in_ambient_context;
+                .find_node_links(node)
+                .has_reported_statement_in_ambient_context();
             if !has_reported && (is_function_like(node.parent()) || is_accessor(node.parent())) {
                 let reported = self.grammar_error_on_first_token(
                     node,
                     diag::An_implementation_cannot_be_declared_in_ambient_contexts,
                     args![],
                 );
-                self.node_links
-                    .get(node)
-                    .has_reported_statement_in_ambient_context = reported;
+                self.node_links(node)
+                    .set_has_reported_statement_in_ambient_context(reported);
                 return reported;
             }
 
@@ -341,18 +339,16 @@ impl Checker {
             {
                 // Check if the containing block ever report this error
                 if !self
-                    .node_links
-                    .get(parent)
-                    .has_reported_statement_in_ambient_context
+                    .find_node_links(parent)
+                    .has_reported_statement_in_ambient_context()
                 {
                     let reported = self.grammar_error_on_first_token(
                         node,
                         diag::Statements_are_not_allowed_in_ambient_contexts,
                         args![],
                     );
-                    self.node_links
-                        .get(parent)
-                        .has_reported_statement_in_ambient_context = reported;
+                    self.node_links(parent)
+                        .set_has_reported_statement_in_ambient_context(reported);
                     return reported;
                 }
             } else {
@@ -467,7 +463,7 @@ impl Checker {
                     );
                 }
                 // ts#63915, Go N' grammarchecks.go:2119
-                if module_kind_supports_deferred_imports(self.module_kind) {
+                if self.module_kind.supports_deferred_imports() {
                     return false;
                 }
                 return self.grammar_error_on_node(
@@ -492,7 +488,7 @@ impl Checker {
                         args![],
                     );
                 }
-                if module_kind_supports_source_phase_imports(self.module_kind) {
+                if self.module_kind.supports_source_phase_imports() {
                     let module_specifier = get_module_specifier_from_node(node.parent());
                     if self.get_emit_syntax_for_module_specifier_expression(module_specifier)
                         == ModuleKind::COMMON_JS
@@ -555,7 +551,7 @@ impl Checker {
 
         // ts#63915, Go N' grammarchecks.go:2181
         if is_import_source_meta_property(node.expression()) {
-            if !module_kind_supports_source_phase_imports(self.module_kind) {
+            if !self.module_kind.supports_source_phase_imports() {
                 return self.grammar_error_on_node(
                     node,
                     diag::Source_phase_imports_are_only_supported_when_the_module_option_is_set_to_esnext_nodenext_or_preserve,
@@ -563,7 +559,7 @@ impl Checker {
                 );
             }
         } else if is_import_defer_meta_property(node.expression()) {
-            if !module_kind_supports_deferred_imports(self.module_kind) {
+            if !self.module_kind.supports_deferred_imports() {
                 return self.grammar_error_on_node(
                     node,
                     diag::Deferred_imports_are_only_supported_when_the_module_flag_is_set_to_esnext_or_preserve,
@@ -642,20 +638,4 @@ impl Checker {
         }
         false
     }
-}
-
-// Go: core/compileroptions.go:217 ModuleKind.SupportsDeferredImports (ts#63915)
-// PORT: Go's method is in `core`; the port of `core/compileroptions.go`
-// (`src/options.rs`) belongs to the program lane. This local copy is used
-// until that lane adds the method.
-fn module_kind_supports_deferred_imports(module_kind: ModuleKind) -> bool {
-    module_kind == ModuleKind::ES_NEXT || module_kind == ModuleKind::PRESERVE
-}
-
-// Go: core/compileroptions.go:221 ModuleKind.SupportsSourcePhaseImports (ts#63915)
-// PORT: see `module_kind_supports_deferred_imports`.
-fn module_kind_supports_source_phase_imports(module_kind: ModuleKind) -> bool {
-    module_kind == ModuleKind::ES_NEXT
-        || module_kind == ModuleKind::NODE_NEXT
-        || module_kind == ModuleKind::PRESERVE
 }

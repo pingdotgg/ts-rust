@@ -8,9 +8,6 @@ use crate::prelude::*;
 // Go: fixables/missing_return_yield_star.go:14 MissingReturnYieldStarFix
 /// MissingReturnYieldStarFix adds "return" before a yield* expression in Effect.gen when needed.
 pub static MISSING_RETURN_YIELD_STAR_FIX: Fixable = Fixable {
-    name: "missingReturnYieldStar",
-    description: "Add return before yield* for never-success Effect yields",
-    // Go: tsdiag.This_Effect_never_succeeds_using_return_yield_Asterisk_preserves_a_definitive_generator_exit_point_for_type_narrowing_and_tooling_support_effect_missingReturnYieldStar
     error_codes: &[377006],
     fix_ids: &["missingReturnYieldStar_fix"],
     run: run_missing_return_yield_star_fix,

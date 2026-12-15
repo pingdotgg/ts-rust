@@ -252,11 +252,11 @@ impl InferenceVisitedMap {
 
 /// PORT: perf. Not in Go. A `RecursionId` as one word, so the inference
 /// stacks store and compare ids with plain 8-byte moves. 0 is `None`. A node
-/// handle has nonzero low 32 bits, so it is its own key. A symbol or type
-/// goes in the high 32 bits with zero low bits: a symbol as its handle, a
-/// type as its handle with bit 31 set. One that does not fit (a node with
-/// zero low bits, a nil symbol, or a handle of 2^31 or more) has no key, and
-/// the entry is stored as an entry with unknown ids (`inference_stack_ids`).
+/// is its handle, in the low 32 bits. A symbol or type goes in the high 32
+/// bits with zero low bits: a symbol as its handle, a type as its handle with
+/// bit 31 set. One that does not fit (nil, or a symbol or type handle of 2^31
+/// or more) has no key, and the entry is stored as an entry with unknown ids
+/// (`inference_stack_ids`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RecursionKey(u64);
 
@@ -268,7 +268,7 @@ impl RecursionKey {
     #[must_use]
     pub fn new(id: Option<RecursionId>) -> Self {
         match id {
-            Some(RecursionId::Node(n)) if n.0 as u32 != 0 => Self(n.0),
+            Some(RecursionId::Node(n)) => Self(u64::from(n.bits())),
             Some(RecursionId::Symbol(s)) if s.bits() != 0 && s.bits() < Self::TYPE_BIT => {
                 Self(u64::from(s.bits()) << 32)
             }
@@ -285,7 +285,7 @@ impl From<RecursionKey> for Option<RecursionId> {
     fn from(key: RecursionKey) -> Self {
         let high = (key.0 >> 32) as u32;
         if key.0 as u32 != 0 {
-            Some(RecursionId::Node(Node(key.0)))
+            Some(RecursionId::Node(Node::of(key.0 as u32)))
         } else if high == 0 {
             None
         } else if high & RecursionKey::TYPE_BIT != 0 {
@@ -299,9 +299,8 @@ impl From<RecursionKey> for Option<RecursionId> {
 }
 
 impl FlatKey for RecursionKey {
-    // The murmur3 finalizer: node keys differ in both halves and symbol and
-    // type keys only in the high half, so both halves are mixed into the
-    // low bits.
+    // The murmur3 finalizer: node keys differ in the low half and symbol and
+    // type keys in the high half, so both halves are mixed into the low bits.
     #[inline]
     fn flat_hash(&self) -> u64 {
         let mut x = self.0;
@@ -940,7 +939,7 @@ impl Checker {
         let target_arguments = target.alias().type_arguments();
         // Source and target are types originating in the same generic type alias declaration.
         // Simply infer from source type arguments to target type arguments, with defaults applied.
-        let params = self.type_alias_links.get(symbol).type_parameters;
+        let params = self.find_type_alias_links(symbol).type_parameters();
         let node_is_in_js_file = is_in_js_file(symbol.value_declaration());
         // PERF: when no argument is missing and the alias is not in a
         // JS file, Go fillMissingTypeArguments returns its input and
@@ -1372,10 +1371,10 @@ impl Checker {
             // when inferring from string[] | string[][] to T[] | T[][], the inference of string we make from
             // relating string[][] to T[][] is of higher quality than the inference of string[] we make relating
             // string[][] to T[].
-            // PORT: Go `slices.SortFunc` is `gostd::slices::sort_func_hot` (Go
-            // pdqsort; a hot site), so the comparisons, and the type arguments
-            // that `get_type_depth` resolves, come in Go's order.
-            crate::gostd::slices::sort_func_hot(
+            // PORT: Go `slices.SortFunc` is `gostd::slices::sort_func` (Go
+            // pdqsort), so the comparisons, and the type arguments that
+            // `get_type_depth` resolves, come in Go's order.
+            crate::gostd::slices::sort_func(
                 &mut matched_targets[..],
                 |&t1: &TypeId, &t2: &TypeId| self.compare_types_and_depth(t1, t2),
             );
@@ -1782,7 +1781,7 @@ impl Checker {
                                     } else if left_flags.intersects(TypeFlags::STRING_LITERAL) {
                                         left
                                     } else if right_flags.intersects(TypeFlags::STRING_LITERAL)
-                                        && c.get_string_literal_value_ref(right) == str
+                                        && c.get_string_literal_value(right) == str
                                     {
                                         right
                                     } else if left_flags.intersects(TypeFlags::NUMBER) {
@@ -2627,9 +2626,9 @@ mod tests {
     #[test]
     fn recursion_key_round_trip() {
         let ids = [
-            RecursionId::Node(Node(1)),
-            RecursionId::Node(Node((7 << 32) | 3)),
-            RecursionId::Node(Node((0xffff_fffe << 32) | 0xffff_ffff)),
+            RecursionId::Node(Node::of(1)),
+            RecursionId::Node(Node::of(0x7fff_ffff)),
+            RecursionId::Node(Node::of(0xffff_ffff)),
             RecursionId::Symbol(SymbolId::of(1)),
             RecursionId::Symbol(SymbolId::of(0x7fff_ffff)),
             RecursionId::Type(TypeId::of(0)),
@@ -2646,7 +2645,7 @@ mod tests {
         }
         for id in [
             None,
-            Some(RecursionId::Node(Node(5 << 32))),
+            Some(RecursionId::Node(Node::NIL)),
             Some(RecursionId::Symbol(SymbolId::of(0))),
             Some(RecursionId::Symbol(SymbolId::of(0x8000_0000))),
             Some(RecursionId::Type(TypeId::of(0x8000_0000))),
@@ -2682,7 +2681,7 @@ mod tests {
     fn stack_answer_matches_scan() {
         let keys = [
             RecursionKey::NONE,
-            RecursionKey::new(Some(RecursionId::Node(Node((1 << 32) | 9)))),
+            RecursionKey::new(Some(RecursionId::Node(Node::of(9)))),
             RecursionKey::new(Some(RecursionId::Symbol(SymbolId::of(9)))),
             RecursionKey::new(Some(RecursionId::Type(TypeId::of(9)))),
             RecursionKey::new(Some(RecursionId::Type(TypeId::of(10)))),

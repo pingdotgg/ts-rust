@@ -51,39 +51,36 @@ impl TypeParser<'_> {
                         continue;
                     }
 
-                    let ewta = element;
-                    if ewta.is_nil() || ewta.expression().is_nil() {
+                    if element.is_nil() || element.expression().is_nil() {
                         continue;
                     }
 
-                    let outer_call_node = ewta.expression();
+                    let outer_call_node = element.expression();
                     if !is_call_expression(outer_call_node) {
                         continue;
                     }
-                    let outer_call = outer_call_node;
-                    if outer_call.is_nil() {
+                    if outer_call_node.is_nil() {
                         continue;
                     }
 
-                    let inner_call_node = outer_call.expression();
+                    let inner_call_node = outer_call_node.expression();
                     if inner_call_node.is_nil() || !is_call_expression(inner_call_node) {
                         continue;
                     }
-                    let inner_call = inner_call_node;
-                    if inner_call.is_nil() {
+                    if inner_call_node.is_nil() {
                         continue;
                     }
 
-                    let inner_type_arguments = inner_call.type_argument_list();
+                    let inner_type_arguments = inner_call_node.type_argument_list();
                     if inner_type_arguments.is_nil() || inner_type_arguments.nodes().is_empty() {
                         continue;
                     }
 
-                    if inner_call.expression().is_nil() {
+                    if inner_call_node.expression().is_nil() {
                         continue;
                     }
                     if !self.is_node_reference_to_effect_sql_model_module_api(
-                        inner_call.expression(),
+                        inner_call_node.expression(),
                         member!("Class"),
                     ) {
                         continue;

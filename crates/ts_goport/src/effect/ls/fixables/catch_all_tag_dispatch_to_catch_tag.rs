@@ -12,9 +12,6 @@ use crate::prelude::*;
 
 // Go: fixables/catch_all_tag_dispatch_to_catch_tag.go:14 CatchAllTagDispatchToCatchTagFix
 pub static CATCH_ALL_TAG_DISPATCH_TO_CATCH_TAG_FIX: Fixable = Fixable {
-    name: "catchAllTagDispatchToCatchTag",
-    description: "Replace hand-rolled tagged error dispatch with Effect.catchTag or Effect.catchTags",
-    // Go: tsdiag.Branching_on_0_tag_inside_Effect_1_hand_rolls_tagged_error_dispatch_use_Effect_catchTag_or_Effect_catchTags_which_re_fail_unmatched_errors_automatically_effect_catchAllTagDispatchToCatchTag
     error_codes: &[377122],
     fix_ids: &["catchAllTagDispatchToCatchTag_fix"],
     run: run_catch_all_tag_dispatch_to_catch_tag_fix,

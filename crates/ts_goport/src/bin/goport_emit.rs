@@ -72,11 +72,8 @@ const UNPORTED_PREFIX: &str = "unported Go code";
 
 const USAGE: &str = "usage: goport_emit -p <tsconfig.json | project dir> --outDir <dir> [--writeRoot <dir>] [tsc options]";
 
-/// The opt-in `jemalloc` feature makes jemalloc the global allocator
-/// (see `goport.rs` `set_malloc_tunables`).
-#[cfg(all(feature = "jemalloc", not(windows)))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
 fn main() {
     // Go: `System.SinceStart` counts from the process start.

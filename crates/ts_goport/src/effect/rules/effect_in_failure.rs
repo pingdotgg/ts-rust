@@ -12,16 +12,13 @@ use crate::prelude::*;
 // Go: rules/effect_in_failure.go EffectInFailure
 pub static EFFECT_IN_FAILURE: Rule = Rule {
     name: "effectInFailure",
-    group: "antipattern",
-    description: "Warns when an Effect is used inside an Effect failure channel",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377054],
     run: run_effect_in_failure,
 };
 
 // Go: rules/effect_in_failure.go stackEntry (local type of the Run closure)
-// PERF: the node is a node order index (effperf4).
+// PERF: the node is a node order index.
 struct StackEntry {
     index: u32,
     visited: bool,
@@ -35,7 +32,7 @@ fn run_effect_in_failure(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
     // shouldSkipBecauseChildMatched mechanism can suppress
     // redundant diagnostics on parent nodes.
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = ctx.tp.node_order(ctx.source_file);
     let mut stack = vec![StackEntry {
         index: 0,

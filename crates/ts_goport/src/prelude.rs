@@ -24,6 +24,7 @@ pub use indexmap::{IndexMap, IndexSet};
 pub use rustc_hash::{FxHashMap, FxHashSet};
 pub use std::cell::RefCell;
 pub use std::rc::Rc;
+pub use std::sync::Arc;
 
 // Names that more than one glob above exports. Pick one explicitly so the
 // globs are not ambiguous.

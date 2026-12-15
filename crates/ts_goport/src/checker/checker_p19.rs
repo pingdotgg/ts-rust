@@ -72,12 +72,12 @@ impl Checker {
             let name = self.get_property_name_from_binding_element(e);
             let symbol = self.new_symbol(SymbolFlags::PROPERTY | SymbolFlags::OPTIONAL, &name);
             // Go reads the links (and gives the id) before the right side.
-            self.value_symbol_links.get_by_id(symbol);
+            let links = self.value_symbol_links(symbol);
             let resolved_type = self.get_type_from_binding_element(
                 e, false, /*includePatternInType*/
                 true,  /*reportErrors*/
             );
-            self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
+            links.set_resolved_type(resolved_type);
             members.set(&self.heap, symbol.name(), symbol);
         }
         let index_infos = self.get_index_infos_of_type(t);
@@ -174,18 +174,12 @@ impl Checker {
 
     // Go: checker/checker.go:17313 getTypeOfFuncClassEnumModule
     pub fn get_type_of_func_class_enum_module(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type
-            .is_nil()
-        {
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_nil() {
             let t = self.get_type_of_func_class_enum_module_worker(symbol);
-            // PORT: Go assigns through the links pointer taken before the
-            // worker call; re-fetch the record here.
-            self.value_symbol_links.get_by_id(symbol).resolved_type = t;
+            links.set_resolved_type(t);
         }
-        self.value_symbol_links.get_by_id(symbol).resolved_type
+        links.resolved_type()
     }
 
     // Go: checker/checker.go:17321 getTypeOfFuncClassEnumModuleWorker
@@ -198,7 +192,8 @@ impl Checker {
         } else if flags.intersects(SymbolFlags::VALUE_MODULE)
             && value_declaration.is_some()
             && is_source_file(value_declaration)
-            && with_source_file_info(value_declaration, |info| info.common_js_module_indicator)
+            && source_file(value_declaration)
+                .common_js_module_indicator()
                 .is_some()
         {
             let resolved_module =
@@ -399,31 +394,21 @@ impl Checker {
     ///
     /// PORT: memo, no Go counterpart. The test reads only the AST of the
     /// symbol's `value_declaration`, which does not change once the symbol is
-    /// a signature parameter, so it runs once per symbol and the result is in
-    /// `ValueSymbolLinks::optional_parameter`. The record is the one
-    /// `get_type_of_symbol` has just read. When it has no record (a symbol
-    /// with an error type), the test runs with no memo, so no record is added
-    /// that `value_symbol_links.has` could see. Go reads no links here, so
-    /// the read gives no symbol id (`try_get_without_id`).
+    /// a signature parameter, so it runs once per symbol
+    /// (`optional_parameter`). Go reads no links here, so this gives no id.
     fn parameter_declaration_is_optional(&mut self, symbol: SymbolId, declaration: Node) -> bool {
         let test =
             |d: Node| d.is_some() && (d.initializer().is_some() || is_optional_declaration(d));
-        match self
-            .value_symbol_links
-            .try_get_without_id(symbol)
-            .map(|links| links.optional_parameter)
-        {
-            Some(Tristate::Unknown) => {
+        match self.optional_parameter(symbol) {
+            Tristate::Unknown => {
                 let optional = test(declaration);
-                self.value_symbol_links.get_by_id(symbol).optional_parameter =
-                    bool_to_tristate(optional);
+                self.set_optional_parameter(symbol, bool_to_tristate(optional));
                 optional
             }
-            Some(memo) => {
+            memo => {
                 debug_assert_eq!(memo.is_true(), test(declaration));
                 memo.is_true()
             }
-            None => test(declaration),
         }
     }
 
@@ -632,7 +617,7 @@ impl Checker {
     ) -> Span<TypeId> {
         if !self.is_error_type(t) {
             if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-                let type_parameters = self.type_alias_links.get(symbol).type_parameters;
+                let type_parameters = self.find_type_alias_links(symbol).type_parameters();
                 if !type_parameters.is_empty() {
                     return type_parameters.all();
                 }
@@ -805,14 +790,15 @@ impl Checker {
 
     // Go: checker/checker.go:17728 getDeclaredTypeOfClassOrInterface
     pub fn get_declared_type_of_class_or_interface(&mut self, symbol: SymbolId) -> TypeId {
-        if self.declared_type_links.get(symbol).declared_type.is_nil() {
+        let links = self.declared_type_links(symbol);
+        if links.declared_type().is_nil() {
             let kind = if symbol.flags().intersects(SymbolFlags::CLASS) {
                 ObjectFlags::CLASS
             } else {
                 ObjectFlags::INTERFACE
             };
             let t = self.new_object_type(kind, symbol);
-            self.declared_type_links.get(symbol).declared_type = t;
+            links.set_declared_type(t);
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
             let outer_type_parameter_count = outer_type_parameters.len();
@@ -848,7 +834,7 @@ impl Checker {
                 t.set_target(t);
             }
         }
-        self.declared_type_links.get(symbol).declared_type
+        links.declared_type()
     }
 
     /**
@@ -1043,10 +1029,9 @@ fn xxh3_hash128_4to8(first: u64, last: u64, l: u64) -> (u64, u64) {
 /// The 9..=16 byte path of `xxh3_hash128`, from the first and last 8 bytes
 /// (little endian) and the length `l`. Returns `(hi, lo)`.
 #[inline(always)]
-fn xxh3_hash128_9to16(input_lo: u64, input_hi: u64, l: u64) -> (u64, u64) {
+fn xxh3_hash128_9to16(input_lo: u64, mut input_hi: u64, l: u64) -> (u64, u64) {
     let bitflipl = xxh_key64(32) ^ xxh_key64(40);
     let bitfliph = xxh_key64(48) ^ xxh_key64(56);
-    let mut input_hi = input_hi;
     let m = ((input_lo ^ input_hi ^ bitflipl) as u128).wrapping_mul(XXH_PRIME64_1 as u128);
     let mut m_h = (m >> 64) as u64;
     let mut m_l = m as u64;
@@ -1807,16 +1792,6 @@ pub fn get_conditional_type_key(
     get_type_instantiation_key(type_arguments, alias, for_constraint)
 }
 
-// Go: checker/checker.go:18063 getNodeListKey
-pub fn get_node_list_key(nodes: &[Node]) -> CacheHashKey {
-    let mut b = KeyBuilder::default();
-    b.write_int(nodes.len() as i32);
-    for &n in nodes {
-        b.write_node(n);
-    }
-    b.hash()
-}
-
 impl Checker {
     // Go: checker/checker.go:18045 getRelationKey
     // PORT: perf. A plain key is returned as its key bytes, not hashed (see
@@ -1910,29 +1885,6 @@ impl Checker {
         t.object_flags().intersects(ObjectFlags::REFERENCE) && t.as_type_reference().node().is_nil()
     }
 
-    // Return true if type parameter originates in an unconstrained declaration in a type parameter list
-    // Go: checker/checker.go:18083 isUnconstrainedTypeParameter
-    pub fn is_unconstrained_type_parameter(&self, tp: TypeId) -> bool {
-        let mut target = tp.target();
-        if target.is_nil() {
-            target = tp;
-        }
-        let target_symbol = target.symbol();
-        if target_symbol.is_nil() {
-            return false;
-        }
-        for d in target_symbol.declarations() {
-            if is_type_parameter_declaration(d)
-                && (d.constraint().is_some()
-                    || is_mapped_type_node(d.parent())
-                    || is_infer_type_node(d.parent()))
-            {
-                return false;
-            }
-        }
-        true
-    }
-
     // Go: checker/checker.go:18099 isNullOrUndefined
     pub fn is_null_or_undefined(&mut self, node: Node) -> bool {
         let expr = skip_parentheses(node);
@@ -1992,7 +1944,7 @@ impl Checker {
             // We can use a cached resolved type if no optionality was included in that type.
             let symbol = self.get_symbol_of_declaration(node);
             if symbol.is_some() {
-                let resolved_type = self.value_symbol_links.get_by_id(symbol).resolved_type;
+                let resolved_type = self.value_symbol_links(symbol).resolved_type();
                 if resolved_type.is_some()
                     && !(self.strict_null_checks && is_optional_declaration(node))
                 {

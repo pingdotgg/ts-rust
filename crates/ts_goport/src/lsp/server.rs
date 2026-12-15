@@ -105,8 +105,11 @@ use crate::lsp::prelude::*;
 use crate::contentmapper;
 use crate::emitter::program_emit;
 use crate::frontend::compiler;
-use crate::frontend::json_ext::{self, AnyValue};
+use crate::frontend::json::UnmarshalerFrom;
+use crate::frontend::json_ext::{self, AnyType, AnyValue};
+use crate::frontend::json_shape::{Json, Shaped};
 use crate::frontend::tsoptions;
+use crate::gostd::chan::{Receiver, SyncSender, sync_channel};
 use crate::gostd::context::{self, CancelCauseFunc, CancelFunc};
 use crate::gostd::errors;
 use crate::ipc;
@@ -122,7 +125,6 @@ use std::io::{BufRead, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Weak;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -346,7 +348,7 @@ impl Reader for LspReader {
         // "json: cannot unmarshal JSON object into Go lsproto.Message: "
         // text, and stays in the chain for `errors.Is`.
         if let Err(err) =
-            json_ext::unmarshal_json_method::<lsproto::Message>(&data, |d| req.unmarshal_json(d))
+            json_ext::unmarshal_json_method(&data, "lsproto.Message", |d| req.unmarshal_json(d))
         {
             if errors::is(&err, &errors::from_value(ErrorCode::INVALID_PARAMS)) {
                 return (
@@ -702,33 +704,360 @@ impl Server {
     }
 }
 
-// Go: server.go:361 contentMapperDidOpenRegistrationID and the other content mapper registration IDs (tsgo#4712)
-const CONTENT_MAPPER_DID_OPEN_REGISTRATION_ID: &str = "content-mapper-did-open";
-const CONTENT_MAPPER_DID_CHANGE_REGISTRATION_ID: &str = "content-mapper-did-change";
-const CONTENT_MAPPER_DID_CLOSE_REGISTRATION_ID: &str = "content-mapper-did-close";
-const CONTENT_MAPPER_DIAGNOSTIC_REGISTRATION_ID: &str = "content-mapper-diagnostic";
-const CONTENT_MAPPER_HOVER_REGISTRATION_ID: &str = "content-mapper-hover";
-const CONTENT_MAPPER_SIGNATURE_HELP_REGISTRATION_ID: &str = "content-mapper-signature-help";
-const CONTENT_MAPPER_DEFINITION_REGISTRATION_ID: &str = "content-mapper-definition";
-const CONTENT_MAPPER_TYPE_DEFINITION_REGISTRATION_ID: &str = "content-mapper-type-definition";
-const CONTENT_MAPPER_IMPLEMENTATION_REGISTRATION_ID: &str = "content-mapper-implementation";
-const CONTENT_MAPPER_REFERENCES_REGISTRATION_ID: &str = "content-mapper-references";
-const CONTENT_MAPPER_DOCUMENT_HIGHLIGHT_REGISTRATION_ID: &str = "content-mapper-document-highlight";
-const CONTENT_MAPPER_COMPLETION_REGISTRATION_ID: &str = "content-mapper-completion";
-const CONTENT_MAPPER_RENAME_REGISTRATION_ID: &str = "content-mapper-rename";
-const CONTENT_MAPPER_SEMANTIC_TOKENS_REGISTRATION_ID: &str = "content-mapper-semantic-tokens";
-const CONTENT_MAPPER_DOCUMENT_SYMBOL_REGISTRATION_ID: &str = "content-mapper-document-symbol";
-const CONTENT_MAPPER_FOLDING_RANGE_REGISTRATION_ID: &str = "content-mapper-folding-range";
-const CONTENT_MAPPER_SELECTION_RANGE_REGISTRATION_ID: &str = "content-mapper-selection-range";
-const CONTENT_MAPPER_INLAY_HINT_REGISTRATION_ID: &str = "content-mapper-inlay-hint";
-const CONTENT_MAPPER_CODE_LENS_REGISTRATION_ID: &str = "content-mapper-code-lens";
-const CONTENT_MAPPER_CODE_ACTION_REGISTRATION_ID: &str = "content-mapper-code-action";
-const CONTENT_MAPPER_FORMATTING_REGISTRATION_ID: &str = "content-mapper-formatting";
-const CONTENT_MAPPER_RANGE_FORMATTING_REGISTRATION_ID: &str = "content-mapper-range-formatting";
-const CONTENT_MAPPER_ON_TYPE_FORMATTING_REGISTRATION_ID: &str = "content-mapper-on-type-formatting";
-const CONTENT_MAPPER_LINKED_EDITING_REGISTRATION_ID: &str = "content-mapper-linked-editing";
-const CONTENT_MAPPER_CALL_HIERARCHY_REGISTRATION_ID: &str = "content-mapper-call-hierarchy";
-const CONTENT_MAPPER_WILL_RENAME_FILES_REGISTRATION_ID: &str = "content-mapper-will-rename-files";
+/// A registration whose options `set` makes.
+fn registration(id: &str, set: &dyn Fn(&mut lsproto::RegisterOptions)) -> lsproto::Registration {
+    let mut options = lsproto::RegisterOptions::default();
+    set(&mut options);
+    lsproto::Registration {
+        id: id.to_string(),
+        register_options: Some(options),
+    }
+}
+
+/// A capability that the server registers for the file extensions of the
+/// content mappers.
+struct ContentMapperRegistration {
+    id: &'static str,
+    method: &'static lsproto::Method,
+    /// Go `supportsContentMapperRegistration`.
+    supported: fn(&lsproto::ResolvedClientCapabilities) -> bool,
+    /// Sets the registration options of `method`.
+    set: fn(&mut lsproto::RegisterOptions, &ContentMapperFiles),
+}
+
+/// The files of the content mappers, for `ContentMapperRegistration::set`.
+struct ContentMapperFiles {
+    selector: lsproto::DocumentSelectorOrNull,
+    file_renames: Vec<lsproto::FileOperationFilter>,
+    capabilities: Arc<lsproto::ResolvedClientCapabilities>,
+}
+
+fn to_strings(chars: &[&str]) -> Vec<String> {
+    chars.iter().map(|c| c.to_string()).collect()
+}
+
+// Go: server.go:361 contentMapperDidOpenRegistrationID and the other content
+// mapper registration IDs, :399 supportsContentMapperRegistration and the
+// lists of :513 registerContentMapperExtensions (tsgo#4712)
+static CONTENT_MAPPER_REGISTRATIONS: &[ContentMapperRegistration] = &[
+    ContentMapperRegistration {
+        id: "content-mapper-did-open",
+        method: &lsproto::Method::TEXT_DOCUMENT_DID_OPEN,
+        supported: |c| c.text_document.synchronization.dynamic_registration,
+        set: |o, f| {
+            o.text_document_did_open = Some(lsproto::TextDocumentRegistrationOptions {
+                document_selector: f.selector.clone(),
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-did-change",
+        method: &lsproto::Method::TEXT_DOCUMENT_DID_CHANGE,
+        supported: |c| c.text_document.synchronization.dynamic_registration,
+        set: |o, f| {
+            o.text_document_did_change = Some(lsproto::TextDocumentChangeRegistrationOptions {
+                document_selector: f.selector.clone(),
+                sync_kind: lsproto::TextDocumentSyncKind::INCREMENTAL,
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-did-close",
+        method: &lsproto::Method::TEXT_DOCUMENT_DID_CLOSE,
+        supported: |c| c.text_document.synchronization.dynamic_registration,
+        set: |o, f| {
+            o.text_document_did_close = Some(lsproto::TextDocumentRegistrationOptions {
+                document_selector: f.selector.clone(),
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-diagnostic",
+        method: &lsproto::Method::TEXT_DOCUMENT_DIAGNOSTIC,
+        supported: |c| c.text_document.diagnostic.dynamic_registration,
+        set: |o, f| {
+            o.text_document_diagnostic = Some(lsproto::DiagnosticRegistrationOptions {
+                document_selector: f.selector.clone(),
+                identifier: Some("typescript".to_string()),
+                inter_file_dependencies: true,
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-hover",
+        method: &lsproto::Method::TEXT_DOCUMENT_HOVER,
+        supported: |c| c.text_document.hover.dynamic_registration,
+        set: |o, f| {
+            o.text_document_hover = Some(lsproto::HoverRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-signature-help",
+        method: &lsproto::Method::TEXT_DOCUMENT_SIGNATURE_HELP,
+        supported: |c| c.text_document.signature_help.dynamic_registration,
+        set: |o, f| {
+            o.text_document_signature_help = Some(lsproto::SignatureHelpRegistrationOptions {
+                document_selector: f.selector.clone(),
+                trigger_characters: Some(to_strings(ls::SIGNATURE_HELP_TRIGGER_CHARACTERS)),
+                retrigger_characters: Some(to_strings(ls::SIGNATURE_HELP_RETRIGGER_CHARACTERS)),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-definition",
+        method: &lsproto::Method::TEXT_DOCUMENT_DEFINITION,
+        supported: |c| c.text_document.definition.dynamic_registration,
+        set: |o, f| {
+            o.text_document_definition = Some(lsproto::DefinitionRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-type-definition",
+        method: &lsproto::Method::TEXT_DOCUMENT_TYPE_DEFINITION,
+        supported: |c| c.text_document.type_definition.dynamic_registration,
+        set: |o, f| {
+            o.text_document_type_definition = Some(lsproto::TypeDefinitionRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-implementation",
+        method: &lsproto::Method::TEXT_DOCUMENT_IMPLEMENTATION,
+        supported: |c| c.text_document.implementation.dynamic_registration,
+        set: |o, f| {
+            o.text_document_implementation = Some(lsproto::ImplementationRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-references",
+        method: &lsproto::Method::TEXT_DOCUMENT_REFERENCES,
+        supported: |c| c.text_document.references.dynamic_registration,
+        set: |o, f| {
+            o.text_document_references = Some(lsproto::ReferenceRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-document-highlight",
+        method: &lsproto::Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT,
+        supported: |c| c.text_document.document_highlight.dynamic_registration,
+        set: |o, f| {
+            o.text_document_document_highlight =
+                Some(lsproto::DocumentHighlightRegistrationOptions {
+                    document_selector: f.selector.clone(),
+                    ..Default::default()
+                });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-completion",
+        method: &lsproto::Method::TEXT_DOCUMENT_COMPLETION,
+        supported: |c| c.text_document.completion.dynamic_registration,
+        set: |o, f| {
+            o.text_document_completion = Some(lsproto::CompletionRegistrationOptions {
+                document_selector: f.selector.clone(),
+                trigger_characters: Some(to_strings(&ls::COMPLETION_TRIGGER_CHARACTERS)),
+                resolve_provider: Some(true),
+                completion_item: Some(lsproto::ServerCompletionItemOptions {
+                    label_details_support: Some(true),
+                }),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-rename",
+        method: &lsproto::Method::TEXT_DOCUMENT_RENAME,
+        supported: |c| c.text_document.rename.dynamic_registration,
+        set: |o, f| {
+            o.text_document_rename = Some(lsproto::RenameRegistrationOptions {
+                document_selector: f.selector.clone(),
+                prepare_provider: Some(true),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-semantic-tokens",
+        method: &lsproto::Method::TEXT_DOCUMENT_SEMANTIC_TOKENS,
+        supported: |c| c.text_document.semantic_tokens.dynamic_registration,
+        set: |o, f| {
+            o.text_document_semantic_tokens = Some(lsproto::SemanticTokensRegistrationOptions {
+                document_selector: f.selector.clone(),
+                legend: ls::semantic_tokens_legend(&f.capabilities.text_document.semantic_tokens),
+                full: Some(lsproto::BooleanOrSemanticTokensFullDelta {
+                    boolean: Some(true),
+                    ..Default::default()
+                }),
+                range: Some(lsproto::BooleanOrEmptyObject {
+                    boolean: Some(true),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-document-symbol",
+        method: &lsproto::Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL,
+        supported: |c| c.text_document.document_symbol.dynamic_registration,
+        set: |o, f| {
+            o.text_document_document_symbol = Some(lsproto::DocumentSymbolRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-folding-range",
+        method: &lsproto::Method::TEXT_DOCUMENT_FOLDING_RANGE,
+        supported: |c| c.text_document.folding_range.dynamic_registration,
+        set: |o, f| {
+            o.text_document_folding_range = Some(lsproto::FoldingRangeRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-selection-range",
+        method: &lsproto::Method::TEXT_DOCUMENT_SELECTION_RANGE,
+        supported: |c| c.text_document.selection_range.dynamic_registration,
+        set: |o, f| {
+            o.text_document_selection_range = Some(lsproto::SelectionRangeRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-inlay-hint",
+        method: &lsproto::Method::TEXT_DOCUMENT_INLAY_HINT,
+        supported: |c| c.text_document.inlay_hint.dynamic_registration,
+        set: |o, f| {
+            o.text_document_inlay_hint = Some(lsproto::InlayHintRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-code-lens",
+        method: &lsproto::Method::TEXT_DOCUMENT_CODE_LENS,
+        supported: |c| c.text_document.code_lens.dynamic_registration,
+        set: |o, f| {
+            o.text_document_code_lens = Some(lsproto::CodeLensRegistrationOptions {
+                document_selector: f.selector.clone(),
+                resolve_provider: Some(true),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-code-action",
+        method: &lsproto::Method::TEXT_DOCUMENT_CODE_ACTION,
+        supported: |c| c.text_document.code_action.dynamic_registration,
+        set: |o, f| {
+            o.text_document_code_action = Some(lsproto::CodeActionRegistrationOptions {
+                document_selector: f.selector.clone(),
+                code_action_kinds: Some(supported_code_action_kinds()),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-formatting",
+        method: &lsproto::Method::TEXT_DOCUMENT_FORMATTING,
+        supported: |c| c.text_document.formatting.dynamic_registration,
+        set: |o, f| {
+            o.text_document_formatting = Some(lsproto::DocumentFormattingRegistrationOptions {
+                document_selector: f.selector.clone(),
+                ..Default::default()
+            });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-range-formatting",
+        method: &lsproto::Method::TEXT_DOCUMENT_RANGE_FORMATTING,
+        supported: |c| c.text_document.range_formatting.dynamic_registration,
+        set: |o, f| {
+            o.text_document_range_formatting =
+                Some(lsproto::DocumentRangeFormattingRegistrationOptions {
+                    document_selector: f.selector.clone(),
+                    ..Default::default()
+                });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-on-type-formatting",
+        method: &lsproto::Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING,
+        supported: |c| c.text_document.on_type_formatting.dynamic_registration,
+        set: |o, f| {
+            o.text_document_on_type_formatting =
+                Some(lsproto::DocumentOnTypeFormattingRegistrationOptions {
+                    document_selector: f.selector.clone(),
+                    first_trigger_character: "{".to_string(),
+                    more_trigger_character: Some(vec![
+                        "}".to_string(),
+                        ";".to_string(),
+                        "\n".to_string(),
+                    ]),
+                });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-linked-editing",
+        method: &lsproto::Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE,
+        supported: |c| c.text_document.linked_editing_range.dynamic_registration,
+        set: |o, f| {
+            o.text_document_linked_editing_range =
+                Some(lsproto::LinkedEditingRangeRegistrationOptions {
+                    document_selector: f.selector.clone(),
+                    ..Default::default()
+                });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-call-hierarchy",
+        method: &lsproto::Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY,
+        supported: |c| c.text_document.call_hierarchy.dynamic_registration,
+        set: |o, f| {
+            o.text_document_prepare_call_hierarchy =
+                Some(lsproto::CallHierarchyRegistrationOptions {
+                    document_selector: f.selector.clone(),
+                    ..Default::default()
+                });
+        },
+    },
+    ContentMapperRegistration {
+        id: "content-mapper-will-rename-files",
+        method: &lsproto::Method::WORKSPACE_WILL_RENAME_FILES,
+        supported: |c| {
+            c.workspace.file_operations.dynamic_registration
+                && c.workspace.file_operations.will_rename
+        },
+        set: |o, f| {
+            o.workspace_will_rename_files = Some(lsproto::FileOperationRegistrationOptions {
+                filters: f.file_renames.clone(),
+            });
+        },
+    },
+];
 
 // Go: server.go:389 supportedCodeActionKinds (ts#63951)
 // with effect-tsgo 0.51.1 patch 017 (`017-ls-server-refactor-capability`):
@@ -750,84 +1079,14 @@ pub fn supported_code_action_kinds() -> Vec<lsproto::CodeActionKind> {
 }
 
 impl Server {
-    // Go: server.go:399 supportsContentMapperRegistration (tsgo#4712)
-    pub fn supports_content_mapper_registration(&self, id: &str) -> bool {
-        let caps = self.shared.client_capabilities();
-        let text_document = &caps.text_document;
-        match id {
-            CONTENT_MAPPER_DID_OPEN_REGISTRATION_ID
-            | CONTENT_MAPPER_DID_CHANGE_REGISTRATION_ID
-            | CONTENT_MAPPER_DID_CLOSE_REGISTRATION_ID => {
-                text_document.synchronization.dynamic_registration
-            }
-            CONTENT_MAPPER_DIAGNOSTIC_REGISTRATION_ID => {
-                text_document.diagnostic.dynamic_registration
-            }
-            CONTENT_MAPPER_HOVER_REGISTRATION_ID => text_document.hover.dynamic_registration,
-            CONTENT_MAPPER_SIGNATURE_HELP_REGISTRATION_ID => {
-                text_document.signature_help.dynamic_registration
-            }
-            CONTENT_MAPPER_DEFINITION_REGISTRATION_ID => {
-                text_document.definition.dynamic_registration
-            }
-            CONTENT_MAPPER_TYPE_DEFINITION_REGISTRATION_ID => {
-                text_document.type_definition.dynamic_registration
-            }
-            CONTENT_MAPPER_IMPLEMENTATION_REGISTRATION_ID => {
-                text_document.implementation.dynamic_registration
-            }
-            CONTENT_MAPPER_REFERENCES_REGISTRATION_ID => {
-                text_document.references.dynamic_registration
-            }
-            CONTENT_MAPPER_DOCUMENT_HIGHLIGHT_REGISTRATION_ID => {
-                text_document.document_highlight.dynamic_registration
-            }
-            CONTENT_MAPPER_COMPLETION_REGISTRATION_ID => {
-                text_document.completion.dynamic_registration
-            }
-            CONTENT_MAPPER_RENAME_REGISTRATION_ID => text_document.rename.dynamic_registration,
-            CONTENT_MAPPER_SEMANTIC_TOKENS_REGISTRATION_ID => {
-                text_document.semantic_tokens.dynamic_registration
-            }
-            CONTENT_MAPPER_DOCUMENT_SYMBOL_REGISTRATION_ID => {
-                text_document.document_symbol.dynamic_registration
-            }
-            CONTENT_MAPPER_FOLDING_RANGE_REGISTRATION_ID => {
-                text_document.folding_range.dynamic_registration
-            }
-            CONTENT_MAPPER_SELECTION_RANGE_REGISTRATION_ID => {
-                text_document.selection_range.dynamic_registration
-            }
-            CONTENT_MAPPER_INLAY_HINT_REGISTRATION_ID => {
-                text_document.inlay_hint.dynamic_registration
-            }
-            CONTENT_MAPPER_CODE_LENS_REGISTRATION_ID => {
-                text_document.code_lens.dynamic_registration
-            }
-            CONTENT_MAPPER_CODE_ACTION_REGISTRATION_ID => {
-                text_document.code_action.dynamic_registration
-            }
-            CONTENT_MAPPER_FORMATTING_REGISTRATION_ID => {
-                text_document.formatting.dynamic_registration
-            }
-            CONTENT_MAPPER_RANGE_FORMATTING_REGISTRATION_ID => {
-                text_document.range_formatting.dynamic_registration
-            }
-            CONTENT_MAPPER_ON_TYPE_FORMATTING_REGISTRATION_ID => {
-                text_document.on_type_formatting.dynamic_registration
-            }
-            CONTENT_MAPPER_LINKED_EDITING_REGISTRATION_ID => {
-                text_document.linked_editing_range.dynamic_registration
-            }
-            CONTENT_MAPPER_CALL_HIERARCHY_REGISTRATION_ID => {
-                text_document.call_hierarchy.dynamic_registration
-            }
-            CONTENT_MAPPER_WILL_RENAME_FILES_REGISTRATION_ID => {
-                caps.workspace.file_operations.dynamic_registration
-                    && caps.workspace.file_operations.will_rename
-            }
-            _ => false,
-        }
+    /// The content mapper registrations that the client supports.
+    fn content_mapper_registrations(
+        &self,
+    ) -> impl Iterator<Item = &'static ContentMapperRegistration> {
+        let capabilities = self.shared.client_capabilities();
+        CONTENT_MAPPER_REGISTRATIONS
+            .iter()
+            .filter(move |registration| (registration.supported)(&capabilities))
     }
 }
 
@@ -856,17 +1115,12 @@ impl project::Client for Server {
             &self.shared,
             &lsproto::CLIENT_REGISTER_CAPABILITY_INFO,
             lsproto::RegistrationParams {
-                registrations: vec![lsproto::Registration {
-                    id: id.0.clone(),
-                    register_options: Some(lsproto::RegisterOptions {
-                        workspace_did_change_watched_files: Some(
-                            lsproto::DidChangeWatchedFilesRegistrationOptions {
-                                watchers: watchers.to_vec(),
-                            },
-                        ),
-                        ..Default::default()
-                    }),
-                }],
+                registrations: vec![registration(&id.0, &|options| {
+                    options.workspace_did_change_watched_files =
+                        Some(lsproto::DidChangeWatchedFilesRegistrationOptions {
+                            watchers: watchers.to_vec(),
+                        });
+                })],
             },
         );
         if let Err(err) = result {
@@ -951,120 +1205,13 @@ impl project::Client for Server {
         }
 
         if self.content_mapper_extensions_registered.get() {
-            let mut unregistrations: Vec<lsproto::Unregistration> = [
-                (
-                    CONTENT_MAPPER_DID_OPEN_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DID_OPEN,
-                ),
-                (
-                    CONTENT_MAPPER_DID_CHANGE_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DID_CHANGE,
-                ),
-                (
-                    CONTENT_MAPPER_DID_CLOSE_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DID_CLOSE,
-                ),
-                (
-                    CONTENT_MAPPER_DIAGNOSTIC_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DIAGNOSTIC,
-                ),
-                (
-                    CONTENT_MAPPER_HOVER_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_HOVER,
-                ),
-                (
-                    CONTENT_MAPPER_SIGNATURE_HELP_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_SIGNATURE_HELP,
-                ),
-                (
-                    CONTENT_MAPPER_DEFINITION_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DEFINITION,
-                ),
-                (
-                    CONTENT_MAPPER_TYPE_DEFINITION_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_TYPE_DEFINITION,
-                ),
-                (
-                    CONTENT_MAPPER_IMPLEMENTATION_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_IMPLEMENTATION,
-                ),
-                (
-                    CONTENT_MAPPER_REFERENCES_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_REFERENCES,
-                ),
-                (
-                    CONTENT_MAPPER_DOCUMENT_HIGHLIGHT_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT,
-                ),
-                (
-                    CONTENT_MAPPER_COMPLETION_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_COMPLETION,
-                ),
-                (
-                    CONTENT_MAPPER_RENAME_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_RENAME,
-                ),
-                (
-                    CONTENT_MAPPER_SEMANTIC_TOKENS_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_SEMANTIC_TOKENS,
-                ),
-                (
-                    CONTENT_MAPPER_DOCUMENT_SYMBOL_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_DOCUMENT_SYMBOL,
-                ),
-                (
-                    CONTENT_MAPPER_FOLDING_RANGE_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_FOLDING_RANGE,
-                ),
-                (
-                    CONTENT_MAPPER_SELECTION_RANGE_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_SELECTION_RANGE,
-                ),
-                (
-                    CONTENT_MAPPER_INLAY_HINT_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_INLAY_HINT,
-                ),
-                (
-                    CONTENT_MAPPER_CODE_LENS_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_CODE_LENS,
-                ),
-                (
-                    CONTENT_MAPPER_CODE_ACTION_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_CODE_ACTION,
-                ),
-                (
-                    CONTENT_MAPPER_FORMATTING_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_FORMATTING,
-                ),
-                (
-                    CONTENT_MAPPER_RANGE_FORMATTING_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_RANGE_FORMATTING,
-                ),
-                (
-                    CONTENT_MAPPER_ON_TYPE_FORMATTING_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_ON_TYPE_FORMATTING,
-                ),
-                (
-                    CONTENT_MAPPER_LINKED_EDITING_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_LINKED_EDITING_RANGE,
-                ),
-                (
-                    CONTENT_MAPPER_CALL_HIERARCHY_REGISTRATION_ID,
-                    lsproto::Method::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY,
-                ),
-                (
-                    CONTENT_MAPPER_WILL_RENAME_FILES_REGISTRATION_ID,
-                    lsproto::Method::WORKSPACE_WILL_RENAME_FILES,
-                ),
-            ]
-            .into_iter()
-            .map(|(id, method)| lsproto::Unregistration {
-                id: id.to_string(),
-                method: method.0.to_string(),
-            })
-            .collect();
-            unregistrations
-                .retain(|registration| self.supports_content_mapper_registration(&registration.id));
+            let unregistrations: Vec<lsproto::Unregistration> = self
+                .content_mapper_registrations()
+                .map(|registration| lsproto::Unregistration {
+                    id: registration.id.to_string(),
+                    method: registration.method.0.to_string(),
+                })
+                .collect();
             if let Err(err) = send_client_request(
                 ctx,
                 &self.shared,
@@ -1102,9 +1249,6 @@ impl project::Client for Server {
                 ..Default::default()
             });
         }
-        let selector = lsproto::DocumentSelectorOrNull {
-            document_selector: Some(filters),
-        };
         let mut content_mapper_file_rename_filters: Vec<lsproto::FileOperationFilter> =
             Vec::with_capacity(extensions.len());
         for extension in extensions {
@@ -1116,324 +1260,17 @@ impl project::Client for Server {
                 }),
             });
         }
-        let to_strings =
-            |chars: &[&str]| -> Vec<String> { chars.iter().map(|c| c.to_string()).collect() };
-
-        let mut registrations: Vec<lsproto::Registration> = vec![
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DID_OPEN_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_did_open: Some(lsproto::TextDocumentRegistrationOptions {
-                        document_selector: selector.clone(),
-                    }),
-                    ..Default::default()
-                }),
+        let files = ContentMapperFiles {
+            selector: lsproto::DocumentSelectorOrNull {
+                document_selector: Some(filters),
             },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DID_CHANGE_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_did_change: Some(
-                        lsproto::TextDocumentChangeRegistrationOptions {
-                            document_selector: selector.clone(),
-                            sync_kind: lsproto::TextDocumentSyncKind::INCREMENTAL,
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DID_CLOSE_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_did_close: Some(lsproto::TextDocumentRegistrationOptions {
-                        document_selector: selector.clone(),
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DIAGNOSTIC_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_diagnostic: Some(lsproto::DiagnosticRegistrationOptions {
-                        document_selector: selector.clone(),
-                        identifier: Some("typescript".to_string()),
-                        inter_file_dependencies: true,
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_HOVER_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_hover: Some(lsproto::HoverRegistrationOptions {
-                        document_selector: selector.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_SIGNATURE_HELP_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_signature_help: Some(lsproto::SignatureHelpRegistrationOptions {
-                        document_selector: selector.clone(),
-                        trigger_characters: Some(to_strings(ls::SIGNATURE_HELP_TRIGGER_CHARACTERS)),
-                        retrigger_characters: Some(to_strings(
-                            ls::SIGNATURE_HELP_RETRIGGER_CHARACTERS,
-                        )),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DEFINITION_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_definition: Some(lsproto::DefinitionRegistrationOptions {
-                        document_selector: selector.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_TYPE_DEFINITION_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_type_definition: Some(
-                        lsproto::TypeDefinitionRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_IMPLEMENTATION_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_implementation: Some(
-                        lsproto::ImplementationRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_REFERENCES_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_references: Some(lsproto::ReferenceRegistrationOptions {
-                        document_selector: selector.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DOCUMENT_HIGHLIGHT_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_document_highlight: Some(
-                        lsproto::DocumentHighlightRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_COMPLETION_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_completion: Some(lsproto::CompletionRegistrationOptions {
-                        document_selector: selector.clone(),
-                        trigger_characters: Some(to_strings(&ls::COMPLETION_TRIGGER_CHARACTERS)),
-                        resolve_provider: Some(true),
-                        completion_item: Some(lsproto::ServerCompletionItemOptions {
-                            label_details_support: Some(true),
-                        }),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_RENAME_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_rename: Some(lsproto::RenameRegistrationOptions {
-                        document_selector: selector.clone(),
-                        prepare_provider: Some(true),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_SEMANTIC_TOKENS_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_semantic_tokens: Some(
-                        lsproto::SemanticTokensRegistrationOptions {
-                            document_selector: selector.clone(),
-                            legend: ls::semantic_tokens_legend(
-                                &client_capabilities.text_document.semantic_tokens,
-                            ),
-                            full: Some(lsproto::BooleanOrSemanticTokensFullDelta {
-                                boolean: Some(true),
-                                ..Default::default()
-                            }),
-                            range: Some(lsproto::BooleanOrEmptyObject {
-                                boolean: Some(true),
-                                ..Default::default()
-                            }),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_DOCUMENT_SYMBOL_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_document_symbol: Some(
-                        lsproto::DocumentSymbolRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_FOLDING_RANGE_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_folding_range: Some(lsproto::FoldingRangeRegistrationOptions {
-                        document_selector: selector.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_SELECTION_RANGE_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_selection_range: Some(
-                        lsproto::SelectionRangeRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_INLAY_HINT_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_inlay_hint: Some(lsproto::InlayHintRegistrationOptions {
-                        document_selector: selector.clone(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_CODE_LENS_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_code_lens: Some(lsproto::CodeLensRegistrationOptions {
-                        document_selector: selector.clone(),
-                        resolve_provider: Some(true),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_CODE_ACTION_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_code_action: Some(lsproto::CodeActionRegistrationOptions {
-                        document_selector: selector.clone(),
-                        code_action_kinds: Some(supported_code_action_kinds()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_FORMATTING_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_formatting: Some(
-                        lsproto::DocumentFormattingRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_RANGE_FORMATTING_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_range_formatting: Some(
-                        lsproto::DocumentRangeFormattingRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_ON_TYPE_FORMATTING_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_on_type_formatting: Some(
-                        lsproto::DocumentOnTypeFormattingRegistrationOptions {
-                            document_selector: selector.clone(),
-                            first_trigger_character: "{".to_string(),
-                            more_trigger_character: Some(vec![
-                                "}".to_string(),
-                                ";".to_string(),
-                                "\n".to_string(),
-                            ]),
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_LINKED_EDITING_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_linked_editing_range: Some(
-                        lsproto::LinkedEditingRangeRegistrationOptions {
-                            document_selector: selector.clone(),
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_CALL_HIERARCHY_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    text_document_prepare_call_hierarchy: Some(
-                        lsproto::CallHierarchyRegistrationOptions {
-                            document_selector: selector,
-                            ..Default::default()
-                        },
-                    ),
-                    ..Default::default()
-                }),
-            },
-            lsproto::Registration {
-                id: CONTENT_MAPPER_WILL_RENAME_FILES_REGISTRATION_ID.to_string(),
-                register_options: Some(lsproto::RegisterOptions {
-                    workspace_will_rename_files: Some(lsproto::FileOperationRegistrationOptions {
-                        filters: content_mapper_file_rename_filters,
-                    }),
-                    ..Default::default()
-                }),
-            },
-        ];
-        registrations
-            .retain(|registration| self.supports_content_mapper_registration(&registration.id));
+            file_renames: content_mapper_file_rename_filters,
+            capabilities: client_capabilities,
+        };
+        let registrations: Vec<lsproto::Registration> = self
+            .content_mapper_registrations()
+            .map(|r| registration(r.id, &|options| (r.set)(options, &files)))
+            .collect();
         if let Err(err) = send_client_request(
             ctx,
             &self.shared,
@@ -1936,7 +1773,7 @@ impl ServerShared {
                         }
                     };
                     let resp = self.handle_initialize(ctx, Some(&params), req)?;
-                    self.send_result(req.id.clone(), Box::new(resp))?;
+                    self.send_result(req.id.clone(), AnyValue::new(resp))?;
                 } else {
                     self.send_error(
                         req.id.clone(),
@@ -2371,20 +2208,32 @@ impl ServerShared {
 // otherwise a deadlock can occur.
 // PORT: the reader thread delivers the response, so the dispatch thread can
 // wait here in the sync portion too (Go's handleInitialized does).
-pub fn send_client_request<
-    Req: AnyValue,
-    Resp: crate::frontend::json::UnmarshalerFrom + Default + 'static,
->(
+pub fn send_client_request<Req, Resp: UnmarshalerFrom + Default>(
     ctx: &Context,
     s: &ServerShared,
     info: &lsproto::RequestInfo<Req, Resp>,
     params: Req,
-) -> Result<Resp, GoError> {
-    let id = crate::jsonrpc::new_id_string(&format!(
-        "ts{}",
-        s.client_seq.fetch_add(1, Ordering::SeqCst) + 1
-    ));
-    let req = info.new_request_message(Some(id.clone()), params);
+) -> Result<Resp, GoError>
+where
+    Req: Shaped<Json> + Send + 'static,
+{
+    info.unmarshal_result(send_client_request_dyn(
+        ctx,
+        s,
+        info.method,
+        AnyValue::new(params),
+    )?)
+}
+
+/// `send_client_request` of a request whose type is erased.
+fn send_client_request_dyn(
+    ctx: &Context,
+    s: &ServerShared,
+    method: &lsproto::Method,
+    params: AnyValue,
+) -> Result<Option<AnyValue>, GoError> {
+    let req = s.new_client_request(method, params);
+    let id = req.id.clone().expect("a client request has an id");
 
     let (response_tx, response_chan) = sync_channel::<Option<lsproto::ResponseMessage>>(2);
     lock(&s.pending_server_requests).insert(id.clone(), response_tx.clone());
@@ -2404,7 +2253,7 @@ pub fn send_client_request<
                 crate::jsonrpc::ResponseError::string(resp.error.as_ref())
             )));
         }
-        info.unmarshal_result(resp.result)
+        Ok(resp.result)
     })();
 
     // Go: defer: close(respChan); delete(s.pendingServerRequests, *id)
@@ -2418,17 +2267,31 @@ pub fn send_client_request<
 // The response, if any, will be silently ignored by the read loop since no pending channel is registered.
 // This means any error returned by the client will not be observed. Use only for requests where the
 // response value is not needed (e.g., the client always returns null).
-pub fn send_client_request_fire_and_forget<Req: AnyValue, Resp>(
+pub fn send_client_request_fire_and_forget<Req: Shaped<Json> + Send + 'static, Resp>(
     s: &ServerShared,
     info: &lsproto::RequestInfo<Req, Resp>,
     params: Req,
 ) -> Result<(), GoError> {
-    let id = crate::jsonrpc::new_id_string(&format!(
-        "ts{}",
-        s.client_seq.fetch_add(1, Ordering::SeqCst) + 1
-    ));
-    let req = info.new_request_message(Some(id), params);
+    let req = s.new_client_request(info.method, AnyValue::new(params));
     s.send(req.message())
+}
+
+impl ServerShared {
+    fn new_client_request(
+        &self,
+        method: &lsproto::Method,
+        params: AnyValue,
+    ) -> lsproto::RequestMessage {
+        lsproto::RequestMessage {
+            id: Some(crate::jsonrpc::new_id_string(&format!(
+                "ts{}",
+                self.client_seq.fetch_add(1, Ordering::SeqCst) + 1
+            ))),
+            method: method.clone(),
+            params: Some(params),
+            ..Default::default()
+        }
+    }
 }
 
 impl ServerShared {
@@ -2436,7 +2299,7 @@ impl ServerShared {
     pub fn send_result(
         &self,
         id: Option<crate::jsonrpc::ID>,
-        result: Box<dyn AnyValue>,
+        result: AnyValue,
     ) -> Result<(), GoError> {
         self.send_response(lsproto::ResponseMessage {
             id,
@@ -2494,7 +2357,7 @@ impl ServerShared {
 }
 
 // Go: server.go:1166 sendNotification
-pub fn send_notification<Params: AnyValue>(
+pub fn send_notification<Params: Shaped<Json> + Send + 'static>(
     s: &ServerShared,
     info: &lsproto::NotificationInfo<Params>,
     params: Params,
@@ -2529,9 +2392,9 @@ impl Server {
     ) -> Result<Option<AsyncWork>, GoError> {
         let ctx = lsproto::with_client_capabilities(ctx, self.shared.client_capabilities());
 
-        if let Some(handler) = handlers().get(&req.method) {
+        if let Some(handler) = HANDLERS.iter().find(|h| *h.method == req.method) {
             let start = Instant::now();
-            let result = handler(self, &ctx, req);
+            let result = handler.handle(self, &ctx, req);
             let mut id_str = String::new();
             if let Some(id) = &req.id {
                 id_str = format!(" ({})", id.string());
@@ -2631,7 +2494,7 @@ impl Server {
 pub fn content_mapper_fallback_response(
     method: &lsproto::Method,
     err: &GoError,
-) -> Option<Box<dyn AnyValue>> {
+) -> Option<AnyValue> {
     if !errors::is(err, &project::ERR_NO_PROJECT_FOR_UNKNOWN_SCRIPT_KIND) {
         return None;
     }
@@ -2646,7 +2509,7 @@ pub fn content_mapper_fallback_response(
                 ),
                 ..Default::default()
             };
-        return Some(Box::new(resp));
+        return Some(AnyValue::new(resp));
     }
     if *method == lsproto::Method::TEXT_DOCUMENT_HOVER
         || *method == lsproto::Method::TEXT_DOCUMENT_SIGNATURE_HELP
@@ -2658,566 +2521,540 @@ pub fn content_mapper_fallback_response(
         || *method == lsproto::Method::TEXT_DOCUMENT_COMPLETION
         || *method == lsproto::Method::TEXT_DOCUMENT_RENAME
     {
-        return Some(Box::new(lsproto::Null));
+        return Some(AnyValue::new(lsproto::Null));
     }
     None
 }
 
 // Go: server.go:1264 handlerMap
-// handlerMap maps LSP method to a handler function. The handler function executes any work that must be done synchronously
-// before other requests/notifications can be processed, and returns any additional work as a function to be executed
-// asynchronously after the synchronous work is complete.
-// PORT: Go `func(*Server, context.Context, *lsproto.RequestMessage) (func() error, error)`;
-// a nil `func() error` is `None`.
-pub type Handler = Box<
-    dyn Fn(
-            &Rc<Server>,
-            &Context,
-            &Rc<lsproto::RequestMessage>,
-        ) -> Result<Option<AsyncWork>, GoError>
-        + Send
-        + Sync,
->;
-pub type HandlerMap = FxHashMap<lsproto::Method, Handler>;
+/// The handler of an LSP method. The handler executes any work that must be done synchronously
+/// before other requests/notifications can be processed, and returns any additional work as a function to be executed
+/// asynchronously after the synchronous work is complete.
+// PORT: Go maps a method to a closure that a generic register function makes.
+// Here a handler is data: the type of the params, and a small function that
+// calls the typed one. All other work is in `Handler::handle`.
+struct Handler {
+    method: &'static lsproto::Method,
+    params: AnyType,
+    call: Call,
+}
+
+/// The function of a handler. It takes the params as `AnyValue` and gives the
+/// response as `AnyValue`. `UriFn` is the text document of the params.
+#[derive(Clone, Copy)]
+enum Call {
+    Notification(NotificationFn),
+    Request(RequestFn),
+    LanguageService(UriFn, LanguageServiceFn),
+    AutoImports(UriFn, LanguageServiceFn),
+    References(UriFn, ReferencesFn),
+}
+
+type NotificationFn = fn(&Rc<Server>, &Context, &AnyValue) -> Result<(), GoError>;
+type RequestFn =
+    fn(&Rc<Server>, &Context, &AnyValue, &Rc<lsproto::RequestMessage>) -> Result<AnyValue, GoError>;
+type LanguageServiceFn =
+    fn(&Rc<Server>, &Context, &ls::LanguageService, &AnyValue) -> Result<AnyValue, GoError>;
+type ReferencesFn = fn(
+    &ls::LanguageService,
+    &Context,
+    &AnyValue,
+    Option<&dyn ls::CrossProjectOrchestrator>,
+) -> Result<AnyValue, GoError>;
+type UriFn = fn(&AnyValue) -> lsproto::DocumentUri;
+
+fn typed<P: 'static>(params: &AnyValue) -> &P {
+    params
+        .downcast_ref()
+        .expect("the params have the type of the handler")
+}
+
+fn uri_of<P: HasTextDocumentURI + 'static>(params: &AnyValue) -> lsproto::DocumentUri {
+    typed::<P>(params).text_document_uri()
+}
+
+/// `handler!(Kind, INFO, function)`: `Handler::new` checks the function against
+/// the params and response types of the info.
+macro_rules! handler {
+    (Notification, $info:ident, $f:expr) => {
+        Handler::notification(&lsproto::$info, $f, |s, ctx, params| {
+            $f(s, ctx, Some(typed(params)))
+        })
+    };
+    (Request, $info:ident, $f:expr) => {
+        Handler::request(&lsproto::$info, $f, |s, ctx, params, req| {
+            Ok(AnyValue::new($f(s, ctx, Some(typed(params)), req)?))
+        })
+    };
+    (LanguageService, $info:ident, $f:expr) => {
+        Handler::language_service(&lsproto::$info, $f, |s, ctx, ls, params| {
+            Ok(AnyValue::new($f(s, ctx, ls, typed(params))?))
+        })
+    };
+    (AutoImports, $info:ident, $f:expr) => {
+        Handler::auto_imports(&lsproto::$info, $f, |s, ctx, ls, params| {
+            Ok(AnyValue::new($f(s, ctx, ls, typed(params))?))
+        })
+    };
+    (References, $info:ident, $f:expr) => {
+        Handler::references(&lsproto::$info, $f, |ls, ctx, params, orchestrator| {
+            Ok(AnyValue::new($f(ls, ctx, typed(params), orchestrator)?))
+        })
+    };
+}
+
+fn handle_initialize(
+    s: &Rc<Server>,
+    ctx: &Context,
+    params: Option<&lsproto::InitializeParams>,
+    req: &Rc<lsproto::RequestMessage>,
+) -> Result<lsproto::InitializeResponse, GoError> {
+    s.shared.handle_initialize(ctx, params, req)
+}
 
 // Go: server.go:1266 handlers
-static HANDLERS: LazyLock<HandlerMap> = LazyLock::new(|| {
-    let mut handlers = HandlerMap::default();
-
-    register_request_handler(
-        &mut handlers,
-        lsproto::INITIALIZE_INFO,
-        |s: &Rc<Server>,
-         ctx: &Context,
-         params: Option<&lsproto::InitializeParams>,
-         req: &Rc<lsproto::RequestMessage>| s.shared.handle_initialize(ctx, params, req),
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::INITIALIZED_INFO,
-        Server::handle_initialized,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::SHUTDOWN_INFO,
-        Server::handle_shutdown,
-    );
-    register_notification_handler(&mut handlers, lsproto::EXIT_INFO, Server::handle_exit);
-
-    register_notification_handler(
-        &mut handlers,
-        lsproto::WORKSPACE_DID_CHANGE_CONFIGURATION_INFO,
-        Server::handle_did_change_workspace_configuration,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
-        Server::handle_did_open,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DID_CHANGE_INFO,
-        Server::handle_did_change,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DID_SAVE_INFO,
-        Server::handle_did_save,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DID_CLOSE_INFO,
-        Server::handle_did_close,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::WORKSPACE_DID_CHANGE_WATCHED_FILES_INFO,
-        Server::handle_did_change_watched_files,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::SET_TRACE_INFO,
-        Server::handle_set_trace,
-    );
-    register_notification_handler(
-        &mut handlers,
-        lsproto::CUSTOM_SET_LOG_VERBOSITY_INFO,
-        Server::handle_set_log_verbosity,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::WORKSPACE_WILL_RENAME_FILES_INFO,
-        Server::handle_will_rename_files,
-    );
-
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DIAGNOSTIC_INFO,
-        Server::handle_document_diagnostic,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_HOVER_INFO,
-        Server::handle_hover,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DEFINITION_INFO,
-        Server::handle_definition,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_TEXT_DOCUMENT_SOURCE_DEFINITION_INFO,
-        Server::handle_source_definition,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_TYPE_DEFINITION_INFO,
-        Server::handle_type_definition,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_SIGNATURE_HELP_INFO,
-        Server::handle_signature_help,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_FORMATTING_INFO,
-        Server::handle_document_format,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_RANGE_FORMATTING_INFO,
-        Server::handle_document_range_format,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_ON_TYPE_FORMATTING_INFO,
-        Server::handle_document_on_type_format,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DOCUMENT_SYMBOL_INFO,
-        Server::handle_document_symbol,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT_INFO,
-        Server::handle_document_highlight,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_TEXT_DOCUMENT_MULTI_DOCUMENT_HIGHLIGHT_INFO,
-        Server::handle_multi_document_highlight,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_SELECTION_RANGE_INFO,
-        Server::handle_selection_range,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_INLAY_HINT_INFO,
-        Server::handle_inlay_hint,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_CODE_LENS_INFO,
-        Server::handle_code_lens,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_CODE_ACTION_INFO,
-        Server::handle_code_action,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY_INFO,
-        Server::handle_prepare_call_hierarchy,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_FOLDING_RANGE_INFO,
-        Server::handle_folding_range,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_PREPARE_RENAME_INFO,
-        Server::handle_prepare_rename,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_LINKED_EDITING_RANGE_INFO,
-        Server::handle_linked_editing_range,
-    );
-
-    register_language_service_with_auto_imports_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_COMPLETION_INFO,
-        Server::handle_completion,
-    );
-    // This replaces the textDocument/codeAction handler registered above
-    // (same as Go: the map keeps the last registration).
-    register_language_service_with_auto_imports_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_CODE_ACTION_INFO,
-        Server::handle_code_action,
-    );
-
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_VS_ON_AUTO_INSERT_INFO,
-        Server::handle_vs_on_auto_insert,
-    );
-
-    register_multi_project_reference_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_REFERENCES_INFO,
-        ls::LanguageService::provide_references,
-    );
-    register_multi_project_reference_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_VS_REFERENCES_INFO,
-        ls::LanguageService::provide_vs_references,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_RENAME_INFO,
-        Server::handle_rename,
-    );
-    register_multi_project_reference_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_IMPLEMENTATION_INFO,
-        ls::LanguageService::provide_implementations,
-    );
-
-    register_request_handler(
-        &mut handlers,
-        lsproto::CALL_HIERARCHY_INCOMING_CALLS_INFO,
-        Server::handle_call_hierarchy_incoming_calls,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CALL_HIERARCHY_OUTGOING_CALLS_INFO,
-        Server::handle_call_hierarchy_outgoing_calls,
-    );
-
-    register_request_handler(
-        &mut handlers,
-        lsproto::WORKSPACE_SYMBOL_INFO,
-        Server::handle_workspace_symbol,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::COMPLETION_ITEM_RESOLVE_INFO,
-        Server::handle_completion_item_resolve,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CODE_LENS_RESOLVE_INFO,
-        Server::handle_code_lens_resolve,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_INFO,
-        Server::handle_semantic_tokens_full,
-    );
-    register_language_service_document_request_handler(
-        &mut handlers,
-        lsproto::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE_INFO,
-        Server::handle_semantic_tokens_range,
-    );
-
+static HANDLERS: &[Handler] = &[
+    handler!(Request, INITIALIZE_INFO, handle_initialize),
+    handler!(Notification, INITIALIZED_INFO, Server::handle_initialized),
+    handler!(Request, SHUTDOWN_INFO, Server::handle_shutdown),
+    handler!(Notification, EXIT_INFO, Server::handle_exit),
+    handler!(
+        Notification,
+        WORKSPACE_DID_CHANGE_CONFIGURATION_INFO,
+        Server::handle_did_change_workspace_configuration
+    ),
+    handler!(
+        Notification,
+        TEXT_DOCUMENT_DID_OPEN_INFO,
+        Server::handle_did_open
+    ),
+    handler!(
+        Notification,
+        TEXT_DOCUMENT_DID_CHANGE_INFO,
+        Server::handle_did_change
+    ),
+    handler!(
+        Notification,
+        TEXT_DOCUMENT_DID_SAVE_INFO,
+        Server::handle_did_save
+    ),
+    handler!(
+        Notification,
+        TEXT_DOCUMENT_DID_CLOSE_INFO,
+        Server::handle_did_close
+    ),
+    handler!(
+        Notification,
+        WORKSPACE_DID_CHANGE_WATCHED_FILES_INFO,
+        Server::handle_did_change_watched_files
+    ),
+    handler!(Notification, SET_TRACE_INFO, Server::handle_set_trace),
+    handler!(
+        Notification,
+        CUSTOM_SET_LOG_VERBOSITY_INFO,
+        Server::handle_set_log_verbosity
+    ),
+    handler!(
+        Request,
+        WORKSPACE_WILL_RENAME_FILES_INFO,
+        Server::handle_will_rename_files
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_DIAGNOSTIC_INFO,
+        Server::handle_document_diagnostic
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_HOVER_INFO,
+        Server::handle_hover
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_DEFINITION_INFO,
+        Server::handle_definition
+    ),
+    handler!(
+        LanguageService,
+        CUSTOM_TEXT_DOCUMENT_SOURCE_DEFINITION_INFO,
+        Server::handle_source_definition
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_TYPE_DEFINITION_INFO,
+        Server::handle_type_definition
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_SIGNATURE_HELP_INFO,
+        Server::handle_signature_help
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_FORMATTING_INFO,
+        Server::handle_document_format
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_RANGE_FORMATTING_INFO,
+        Server::handle_document_range_format
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_ON_TYPE_FORMATTING_INFO,
+        Server::handle_document_on_type_format
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_DOCUMENT_SYMBOL_INFO,
+        Server::handle_document_symbol
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT_INFO,
+        Server::handle_document_highlight
+    ),
+    handler!(
+        LanguageService,
+        CUSTOM_TEXT_DOCUMENT_MULTI_DOCUMENT_HIGHLIGHT_INFO,
+        Server::handle_multi_document_highlight
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_SELECTION_RANGE_INFO,
+        Server::handle_selection_range
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_INLAY_HINT_INFO,
+        Server::handle_inlay_hint
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_CODE_LENS_INFO,
+        Server::handle_code_lens
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY_INFO,
+        Server::handle_prepare_call_hierarchy
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_FOLDING_RANGE_INFO,
+        Server::handle_folding_range
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_PREPARE_RENAME_INFO,
+        Server::handle_prepare_rename
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_LINKED_EDITING_RANGE_INFO,
+        Server::handle_linked_editing_range
+    ),
+    handler!(
+        AutoImports,
+        TEXT_DOCUMENT_COMPLETION_INFO,
+        Server::handle_completion
+    ),
+    handler!(
+        AutoImports,
+        TEXT_DOCUMENT_CODE_ACTION_INFO,
+        Server::handle_code_action
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_VS_ON_AUTO_INSERT_INFO,
+        Server::handle_vs_on_auto_insert
+    ),
+    handler!(
+        References,
+        TEXT_DOCUMENT_REFERENCES_INFO,
+        ls::LanguageService::provide_references
+    ),
+    handler!(
+        References,
+        TEXT_DOCUMENT_VS_REFERENCES_INFO,
+        ls::LanguageService::provide_vs_references
+    ),
+    handler!(Request, TEXT_DOCUMENT_RENAME_INFO, Server::handle_rename),
+    handler!(
+        References,
+        TEXT_DOCUMENT_IMPLEMENTATION_INFO,
+        ls::LanguageService::provide_implementations
+    ),
+    handler!(
+        Request,
+        CALL_HIERARCHY_INCOMING_CALLS_INFO,
+        Server::handle_call_hierarchy_incoming_calls
+    ),
+    handler!(
+        Request,
+        CALL_HIERARCHY_OUTGOING_CALLS_INFO,
+        Server::handle_call_hierarchy_outgoing_calls
+    ),
+    handler!(
+        Request,
+        WORKSPACE_SYMBOL_INFO,
+        Server::handle_workspace_symbol
+    ),
+    handler!(
+        Request,
+        COMPLETION_ITEM_RESOLVE_INFO,
+        Server::handle_completion_item_resolve
+    ),
+    handler!(
+        Request,
+        CODE_LENS_RESOLVE_INFO,
+        Server::handle_code_lens_resolve
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_INFO,
+        Server::handle_semantic_tokens_full
+    ),
+    handler!(
+        LanguageService,
+        TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE_INFO,
+        Server::handle_semantic_tokens_range
+    ),
     // Developer/debugging commands
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_RUN_GC_INFO,
-        Server::handle_run_gc,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_SAVE_HEAP_PROFILE_INFO,
-        Server::handle_save_heap_profile,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_SAVE_ALLOC_PROFILE_INFO,
-        Server::handle_save_alloc_profile,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_START_CPU_PROFILE_INFO,
-        Server::handle_start_cpu_profile,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_STOP_CPU_PROFILE_INFO,
-        Server::handle_stop_cpu_profile,
-    );
+    handler!(Request, CUSTOM_RUN_GC_INFO, Server::handle_run_gc),
+    handler!(
+        Request,
+        CUSTOM_SAVE_HEAP_PROFILE_INFO,
+        Server::handle_save_heap_profile
+    ),
+    handler!(
+        Request,
+        CUSTOM_SAVE_ALLOC_PROFILE_INFO,
+        Server::handle_save_alloc_profile
+    ),
+    handler!(
+        Request,
+        CUSTOM_START_CPU_PROFILE_INFO,
+        Server::handle_start_cpu_profile
+    ),
+    handler!(
+        Request,
+        CUSTOM_STOP_CPU_PROFILE_INFO,
+        Server::handle_stop_cpu_profile
+    ),
+    handler!(
+        Request,
+        CUSTOM_INITIALIZE_API_SESSION_INFO,
+        Server::handle_initialize_api_session
+    ),
+    handler!(
+        Request,
+        CUSTOM_PROJECT_INFO_INFO,
+        Server::handle_project_info
+    ),
+    handler!(
+        Request,
+        CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS_INFO,
+        Server::handle_set_content_mapper_contributions
+    ),
+];
 
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_INITIALIZE_API_SESSION_INFO,
-        Server::handle_initialize_api_session,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_PROJECT_INFO_INFO,
-        Server::handle_project_info,
-    );
-    register_request_handler(
-        &mut handlers,
-        lsproto::CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS_INFO,
-        Server::handle_set_content_mapper_contributions,
-    );
-    handlers
-});
+// PORT: a handler of a request or a notification gets `Option<&P>` (`None` is
+// a nil pointer in Go). `lsproto.UnmarshalParams` never gives a nil pointer
+// without an error, so it is always `Some`.
+impl Handler {
+    // Go: server.go:1337 registerNotificationHandler
+    const fn notification<P: Shaped<Json> + Send + 'static>(
+        info: &lsproto::NotificationInfo<P>,
+        _: fn(&Rc<Server>, &Context, Option<&P>) -> Result<(), GoError>,
+        call: NotificationFn,
+    ) -> Handler {
+        Handler {
+            method: info.method,
+            params: AnyType::of::<P>(),
+            call: Call::Notification(call),
+        }
+    }
 
-/// Go `handlers()`, the `sync.OnceValue` of the handler map.
-pub fn handlers() -> &'static HandlerMap {
-    &HANDLERS
-}
+    // Go: server.go:1354 registerRequestHandler
+    const fn request<P: Shaped<Json> + Send + 'static, R>(
+        info: &lsproto::RequestInfo<P, R>,
+        _: fn(
+            &Rc<Server>,
+            &Context,
+            Option<&P>,
+            &Rc<lsproto::RequestMessage>,
+        ) -> Result<R, GoError>,
+        call: RequestFn,
+    ) -> Handler {
+        Handler {
+            method: info.method,
+            params: AnyType::of::<P>(),
+            call: Call::Request(call),
+        }
+    }
 
-// Go: server.go:1337 registerNotificationHandler
-// PORT: Go `fn func(*Server, context.Context, Req) error`. `Req` is a
-// pointer type (or `NoParams`), so the handler gets `Option<&Req>` (`None`
-// is a nil pointer). `lsproto.UnmarshalParams` never gives a nil pointer
-// without an error, so the register helpers pass `Some`.
-pub fn register_notification_handler<
-    Req: crate::frontend::json::UnmarshalerFrom + Default + 'static,
->(
-    handlers: &mut HandlerMap,
-    info: lsproto::NotificationInfo<Req>,
-    fn_: fn(&Rc<Server>, &Context, Option<&Req>) -> Result<(), GoError>,
-) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                if s.session.borrow().is_none() && req.method != lsproto::Method::INITIALIZED {
-                    return Err(errors::from_value(ErrorCode::SERVER_NOT_INITIALIZED));
-                }
+    // Go: server.go:1378 registerLanguageServiceDocumentRequestHandler
+    const fn language_service<P: HasTextDocumentURI + Shaped<Json> + Send + 'static, R>(
+        info: &lsproto::RequestInfo<P, R>,
+        _: fn(&Rc<Server>, &Context, &ls::LanguageService, &P) -> Result<R, GoError>,
+        call: LanguageServiceFn,
+    ) -> Handler {
+        Handler {
+            method: info.method,
+            params: AnyType::of::<P>(),
+            call: Call::LanguageService(uri_of::<P>, call),
+        }
+    }
 
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                fn_(s, ctx, Some(&params))?;
-                match ctx.err() {
-                    Some(err) => Err(err),
-                    None => Ok(None),
-                }
-            },
-        ),
-    );
-}
+    // Go: server.go:1405 registerLanguageServiceWithAutoImportsRequestHandler
+    const fn auto_imports<P: HasTextDocumentURI + Shaped<Json> + Send + 'static, R>(
+        info: &lsproto::RequestInfo<P, R>,
+        _: fn(&Rc<Server>, &Context, &ls::LanguageService, &P) -> Result<R, GoError>,
+        call: LanguageServiceFn,
+    ) -> Handler {
+        Handler {
+            method: info.method,
+            params: AnyType::of::<P>(),
+            call: Call::AutoImports(uri_of::<P>, call),
+        }
+    }
 
-// Go: server.go:1354 registerRequestHandler
-// PORT: `params` as in `register_notification_handler`.
-pub fn register_request_handler<
-    Req: crate::frontend::json::UnmarshalerFrom + Default + 'static,
-    Resp: AnyValue,
->(
-    handlers: &mut HandlerMap,
-    info: lsproto::RequestInfo<Req, Resp>,
-    fn_: fn(
-        &Rc<Server>,
-        &Context,
-        Option<&Req>,
-        &Rc<lsproto::RequestMessage>,
-    ) -> Result<Resp, GoError>,
-) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                if s.session.borrow().is_none() && req.method != lsproto::Method::INITIALIZE {
-                    return Err(errors::from_value(ErrorCode::SERVER_NOT_INITIALIZED));
-                }
+    // Go: server.go:1440 registerMultiProjectReferenceRequestHandler
+    const fn references<P: HasTextDocumentPosition + Shaped<Json> + Send + 'static, R>(
+        info: &lsproto::RequestInfo<P, R>,
+        _: fn(
+            &ls::LanguageService,
+            &Context,
+            &P,
+            Option<&dyn ls::CrossProjectOrchestrator>,
+        ) -> Result<R, GoError>,
+        call: ReferencesFn,
+    ) -> Handler {
+        Handler {
+            method: info.method,
+            params: AnyType::of::<P>(),
+            call: Call::References(uri_of::<P>, call),
+        }
+    }
 
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                let resp = fn_(s, ctx, Some(&params), req)?;
-                if let Some(err) = ctx.err() {
-                    return Err(err);
-                }
-                s.shared.send_result(req.id.clone(), Box::new(resp))?;
+    // PORT: the async part owns the decoded params (Go captures the pointer).
+    fn handle(
+        &self,
+        s: &Rc<Server>,
+        ctx: &Context,
+        req: &Rc<lsproto::RequestMessage>,
+    ) -> Result<Option<AsyncWork>, GoError> {
+        let first = match self.call {
+            Call::Notification(_) => Some(lsproto::Method::INITIALIZED),
+            Call::Request(_) => Some(lsproto::Method::INITIALIZE),
+            _ => None,
+        };
+        if let Some(first) = first
+            && s.session.borrow().is_none()
+            && req.method != first
+        {
+            return Err(errors::from_value(ErrorCode::SERVER_NOT_INITIALIZED));
+        }
+
+        let mut params = self.params.default_value();
+        lsproto::unmarshal_params_dyn(req, params.as_mut(), self.params.is::<lsproto::NoParams>())?;
+        let no_err = |ctx: &Context| ctx.err().map_or(Ok(()), Err);
+        match self.call {
+            Call::Notification(call) => {
+                call(s, ctx, &params)?;
+                no_err(ctx)?;
                 Ok(None)
-            },
-        ),
-    );
-}
-
-// Go: server.go:1378 registerLanguageServiceDocumentRequestHandler
-// PORT: Go calls `params.TextDocumentURI()` in the sync part, which
-// dereferences the params pointer, so `fn` gets `&Req`. The async part
-// owns the decoded params (Go captures the pointer).
-pub fn register_language_service_document_request_handler<
-    Req: HasTextDocumentURI + crate::frontend::json::UnmarshalerFrom + Default + 'static,
-    Resp: AnyValue,
->(
-    handlers: &mut HandlerMap,
-    info: lsproto::RequestInfo<Req, Resp>,
-    fn_: fn(&Rc<Server>, &Context, &ls::LanguageService, &Req) -> Result<Resp, GoError>,
-) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                let ls = s
-                    .session_ref()
-                    .get_language_service(ctx, &params.text_document_uri())?;
-                let s = s.clone();
-                let ctx = ctx.clone();
-                let req = req.clone();
-                Ok(Some(Box::new(move || {
-                    s.recover_guard(
-                        &req,
-                        || -> Result<(), GoError> { Ok(()) },
-                        || {
-                            let result = fn_(&s, &ctx, &ls, &params);
-                            // After any language service request, check if new global diagnostics were
-                            // discovered during checking and push updated tsconfig diagnostics if so.
-                            s.session_ref().enqueue_publish_global_diagnostics();
-                            let resp = result?;
-                            if let Some(err) = ctx.err() {
-                                return Err(err);
+            }
+            Call::Request(call) => {
+                let resp = call(s, ctx, &params, req)?;
+                no_err(ctx)?;
+                s.shared.send_result(req.id.clone(), resp)?;
+                Ok(None)
+            }
+            Call::LanguageService(uri, call) => {
+                let ls = s.session_ref().get_language_service(ctx, &uri(&params))?;
+                Ok(Some(s.async_answer(
+                    ctx,
+                    req,
+                    Box::new(move |s, ctx| {
+                        let result = call(s, ctx, &ls, &params);
+                        // After any language service request, check if new global diagnostics were
+                        // discovered during checking and push updated tsconfig diagnostics if so.
+                        s.session_ref().enqueue_publish_global_diagnostics();
+                        result
+                    }),
+                )))
+            }
+            Call::AutoImports(uri, call) => {
+                let uri = uri(&params);
+                let (s, req) = (s.clone(), req.clone());
+                let (ctx, method) = (ctx.clone(), self.method);
+                s.clone().session_ref().with_language_service_and_snapshot(
+                    &ctx.clone(),
+                    &uri.clone(),
+                    move |mut language_service, snapshot| {
+                        Ok(Some(s.async_answer(&ctx, &req, Box::new(move |s, ctx| {
+                            let result = call(s, ctx, &language_service, &params);
+                            let needs_auto_imports = |result: &Result<AnyValue, GoError>| {
+                                matches!(result, Err(err) if errors::is(err, &ls::ERR_NEEDS_AUTO_IMPORTS))
+                            };
+                            if !needs_auto_imports(&result) {
+                                return result;
                             }
-                            s.shared.send_result(req.id.clone(), Box::new(resp))
-                        },
-                    )
-                }) as AsyncWork))
-            },
-        ),
-    );
+                            language_service = s
+                                .session_ref()
+                                .get_language_service_with_auto_imports(ctx, &snapshot, &uri)?;
+                            no_err(ctx)?;
+                            let result = call(s, ctx, &language_service, &params);
+                            if needs_auto_imports(&result) {
+                                crate::core::go_panic(format!(
+                                    "{method} returned ErrNeedsAutoImports even after enabling auto imports"
+                                ));
+                            }
+                            result
+                        }))))
+                    },
+                )
+            }
+            Call::References(uri, call) => {
+                // !!! sheetal: multiple projects that contain the file through symlinks
+                let (default_ls, orchestrator) =
+                    s.get_language_service_and_cross_project_orchestrator(ctx, &uri(&params), req)?;
+                Ok(Some(s.async_answer(
+                    ctx,
+                    req,
+                    Box::new(move |_, ctx| call(&default_ls, ctx, &params, Some(&orchestrator))),
+                )))
+            }
+        }
+    }
 }
 
-// Go: server.go:1405 registerLanguageServiceWithAutoImportsRequestHandler
-// PORT: the async part owns the decoded params (Go captures the pointer).
-pub fn register_language_service_with_auto_imports_request_handler<
-    Req: HasTextDocumentURI + crate::frontend::json::UnmarshalerFrom + Default + 'static,
-    Resp: AnyValue,
->(
-    handlers: &mut HandlerMap,
-    info: lsproto::RequestInfo<Req, Resp>,
-    fn_: fn(&Rc<Server>, &Context, &ls::LanguageService, &Req) -> Result<Resp, GoError>,
-) {
-    let method = info.method.clone();
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-            let params = lsproto::unmarshal_params::<Req>(req)?;
-            let uri = params.text_document_uri();
-            let s = s.clone();
-            let ctx = ctx.clone();
-            let req = req.clone();
-            let method = method.clone();
-            let session = s.session_ref();
-            session.with_language_service_and_snapshot(
-                &ctx.clone(),
-                &uri.clone(),
-                move |language_service, snapshot| {
-                    Ok(Some(Box::new(move || {
-                        s.recover_guard(
-                            &req,
-                            || -> Result<(), GoError> { Ok(()) },
-                            || {
-                                let mut language_service = language_service;
-                                let mut result = fn_(&s, &ctx, &language_service, &params);
-                                if let Err(ls_err) = &result {
-                                    if errors::is(ls_err, &ls::ERR_NEEDS_AUTO_IMPORTS) {
-                                        language_service = s
-                                            .session_ref()
-                                            .get_language_service_with_auto_imports(
-                                                &ctx, &snapshot, &uri,
-                                            )?;
-                                        if let Some(err) = ctx.err() {
-                                            return Err(err);
-                                        }
-                                        result = fn_(&s, &ctx, &language_service, &params);
-                                        if let Err(ls_err) = &result {
-                                            if errors::is(ls_err, &ls::ERR_NEEDS_AUTO_IMPORTS) {
-                                                crate::core::go_panic(format!(
-                                                    "{} returned ErrNeedsAutoImports even after enabling auto imports",
-                                                    method
-                                                ));
-                                            }
-                                        }
-                                    }
-                                }
-                                let resp = result?;
-                                if let Some(err) = ctx.err() {
-                                    return Err(err);
-                                }
-                                s.shared.send_result(req.id.clone(), Box::new(resp))
-                            },
-                        )
-                    }) as Box<dyn FnOnce() -> Result<(), GoError>>))
+impl Server {
+    /// The async part of a request: sends the response that `f` gives. A panic
+    /// is an error response (Go `defer s.recover(req)`).
+    fn async_answer(
+        self: &Rc<Self>,
+        ctx: &Context,
+        req: &Rc<lsproto::RequestMessage>,
+        f: Box<dyn FnOnce(&Rc<Server>, &Context) -> Result<AnyValue, GoError>>,
+    ) -> AsyncWork {
+        let (s, ctx, req) = (self.clone(), ctx.clone(), req.clone());
+        Box::new(move || {
+            s.recover_guard(
+                &req,
+                || Ok(()),
+                || {
+                    let resp = f(&s, &ctx)?;
+                    if let Some(err) = ctx.err() {
+                        return Err(err);
+                    }
+                    s.shared.send_result(req.id.clone(), resp)
                 },
             )
-        }),
-    );
-}
-
-// Go: server.go:1440 registerMultiProjectReferenceRequestHandler
-// PORT: the async part owns the decoded params (Go captures the pointer).
-pub fn register_multi_project_reference_request_handler<
-    Req: HasTextDocumentPosition + crate::frontend::json::UnmarshalerFrom + Default + 'static,
-    Resp: AnyValue,
->(
-    handlers: &mut HandlerMap,
-    info: lsproto::RequestInfo<Req, Resp>,
-    fn_: fn(
-        &ls::LanguageService,
-        &Context,
-        &Req,
-        Option<&dyn ls::CrossProjectOrchestrator>,
-    ) -> Result<Resp, GoError>,
-) {
-    handlers.insert(
-        info.method,
-        Box::new(
-            move |s: &Rc<Server>,
-                  ctx: &Context,
-                  req: &Rc<lsproto::RequestMessage>|
-                  -> Result<Option<AsyncWork>, GoError> {
-                let params = lsproto::unmarshal_params::<Req>(req)?;
-                // !!! sheetal: multiple projects that contain the file through symlinks
-                let (default_ls, orchestrator) = s
-                    .get_language_service_and_cross_project_orchestrator(
-                        ctx,
-                        &params.text_document_uri(),
-                        req,
-                    )?;
-                let s = s.clone();
-                let ctx = ctx.clone();
-                let req = req.clone();
-                Ok(Some(Box::new(move || {
-                    s.recover_guard(
-                        &req,
-                        || -> Result<(), GoError> { Ok(()) },
-                        || {
-                            let resp = fn_(&default_ls, &ctx, &params, Some(&orchestrator))?;
-                            if let Some(err) = ctx.err() {
-                                return Err(err);
-                            }
-                            s.shared.send_result(req.id.clone(), Box::new(resp))
-                        },
-                    )
-                }) as AsyncWork))
-            },
-        ),
-    );
+        })
+    }
 }
 
 // Go: server.go:1468 crossProjectOrchestrator
@@ -3318,6 +3155,8 @@ impl Server {
     // port logs `core::go_recovered_stack` in its place.
     // `sanitize_stack_trace` finds no Go frames in it and gives "" (log and
     // telemetry text only).
+    #[cold]
+    #[inline(never)]
     pub fn recover(&self, req: &lsproto::RequestMessage, r: Box<dyn Any + Send>) {
         let stack = crate::core::go_recovered_stack(r.as_ref());
         let r = panic_value_string(r.as_ref());
@@ -3823,25 +3662,16 @@ impl Server {
             &self.shared,
             &lsproto::CLIENT_REGISTER_CAPABILITY_INFO,
             lsproto::RegistrationParams {
-                registrations: vec![lsproto::Registration {
-                    id: "typescript-config-watch-id".to_string(),
-                    register_options: Some(lsproto::RegisterOptions {
-                        workspace_did_change_configuration: Some(
-                            lsproto::DidChangeConfigurationRegistrationOptions {
-                                section: Some(lsproto::StringOrStrings {
-                                    strings: Some(vec![
-                                        "js/ts".to_string(),
-                                        "typescript".to_string(),
-                                        "javascript".to_string(),
-                                        "editor".to_string(),
-                                    ]),
-                                    ..Default::default()
-                                }),
-                            },
-                        ),
-                        ..Default::default()
-                    }),
-                }],
+                registrations: vec![registration("typescript-config-watch-id", &|options| {
+                    let sections = ["js/ts", "typescript", "javascript", "editor"];
+                    options.workspace_did_change_configuration =
+                        Some(lsproto::DidChangeConfigurationRegistrationOptions {
+                            section: Some(lsproto::StringOrStrings {
+                                strings: Some(sections.map(String::from).to_vec()),
+                                ..Default::default()
+                            }),
+                        });
+                })],
             },
         );
         if let Err(err) = result {
@@ -5247,7 +5077,7 @@ impl ipc::Protocol for ApiConnProtocol {
         &mut self,
         id: Option<&jsonrpc::ID>,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         self.inner.write_request(id, method, params)
     }
@@ -5255,7 +5085,7 @@ impl ipc::Protocol for ApiConnProtocol {
     fn write_notification(
         &mut self,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError> {
         self.inner.write_notification(method, params)
     }
@@ -5263,7 +5093,7 @@ impl ipc::Protocol for ApiConnProtocol {
     fn write_response(
         &mut self,
         id: Option<&jsonrpc::ID>,
-        result: Option<Box<dyn AnyValue>>,
+        result: Option<AnyValue>,
     ) -> Result<(), GoError> {
         self.inner.write_response(id, result)
     }
@@ -5344,7 +5174,7 @@ impl ipc::Conn for ApiSessionConn {
         &self,
         ctx: &Context,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<json_ext::JsonValue, GoError> {
         self.check_idle()?;
         self.state.calls.set(self.state.calls.get() + 1);
@@ -5352,12 +5182,7 @@ impl ipc::Conn for ApiSessionConn {
         self.conn.call(ctx, method, params)
     }
 
-    fn notify(
-        &self,
-        ctx: &Context,
-        method: &str,
-        params: Option<Box<dyn AnyValue>>,
-    ) -> Result<(), GoError> {
+    fn notify(&self, ctx: &Context, method: &str, params: Option<AnyValue>) -> Result<(), GoError> {
         self.check_idle()?;
         self.conn.notify(ctx, method, params)
     }
@@ -5593,12 +5418,8 @@ pub fn parse_content_mapper_contributions(
             }
         }
         for extension in &valid_extensions {
-            // ts#63936: Go `strings.ToLower` (rune by rune).
-            let lowered: String = extension
-                .chars()
-                .map(crate::gostd::unicode::to_lower)
-                .collect();
-            if !claimed_extensions.insert(lowered) {
+            // ts#63936
+            if !claimed_extensions.insert(gostd::strings::to_lower(extension)) {
                 return Err(errors::new(format!(
                     "content mapper contributions both claim extension {}",
                     gostd::strconv::quote(extension)

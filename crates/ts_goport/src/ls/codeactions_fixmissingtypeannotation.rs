@@ -172,10 +172,8 @@ fn get_all_isolated_declarations_code_actions(
     let mut checker_ref = checker.borrow_mut();
     let mut fixer = IsolatedDeclarationsFixer {
         source_file: fix_context.source_file,
-        program: fix_context.program,
         checker: &mut *checker_ref,
         change_tracker: &mut change_tracker,
-        import_adder: None,
         locale: locale::from_context(ctx),
         fixed_nodes: FxHashSet::default(),
         type_print_mode: TypePrintMode::FULL,
@@ -228,16 +226,11 @@ fn try_code_action(
         Rc::clone(&fix_context.ls.converters),
     );
 
-    let mut import_adder: Option<Box<dyn autoimport::ImportAdder>> = None;
-    // importAdder may be nil if the auto-import registry is not available;
-    // type node transformation still works without it, just without adding imports.
-
+    // PORT: the Go `importAdder` is always nil here, so it is left out.
     let mut fixer = IsolatedDeclarationsFixer {
         source_file: fix_context.source_file,
-        program: fix_context.program,
         checker: ch,
         change_tracker: &mut change_tracker,
-        import_adder: import_adder.as_deref_mut(),
         locale: locale::from_context(ctx),
         fixed_nodes: FxHashSet::default(),
         type_print_mode: TypePrintMode::FULL,
@@ -258,17 +251,9 @@ fn try_code_action(
 
     let (mut changes, _) = change_tracker.get_changes();
     // PORT: Go indexes the map; a missing file gives a nil slice.
-    let mut file_changes = changes
+    let file_changes = changes
         .shift_remove(source_file_original_file_name(fix_context.source_file))
         .unwrap_or_default();
-
-    // Add import edits if import adder has fixes
-    if let Some(import_adder) = import_adder.as_deref_mut()
-        && import_adder.has_fixes()
-    {
-        file_changes.extend(import_adder.edits());
-    }
-
     if file_changes.is_empty() {
         return None;
     }
@@ -290,10 +275,8 @@ fn try_code_action(
 // isolatedDeclarationsFixer encapsulates the state for fixing isolated declarations errors.
 struct IsolatedDeclarationsFixer<'a> {
     source_file: Node,
-    program: &'a compiler::NewProgram,
     checker: &'a mut Checker,
     change_tracker: &'a mut change::Tracker,
-    import_adder: Option<&'a mut (dyn autoimport::ImportAdder + 'static)>,
     locale: locale::Locale,
     fixed_nodes: FxHashSet<Node>,
     type_print_mode: TypePrintMode,
@@ -323,8 +306,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
     // Go: ls/codeactions_fixmissingtypeannotation.go:248 createNamespaceForExpandoProperties
     fn create_namespace_for_expando_properties(&mut self, expando_func: Node) -> String {
-        let func_decl = expando_func;
-        if func_decl.name().is_nil() {
+        if expando_func.name().is_nil() {
             return String::new();
         }
 
@@ -385,7 +367,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         let namespace = factory.new_module_declaration(
             factory.new_modifier_list(&modifiers),
             SyntaxKind::NamespaceKeyword,
-            factory.new_identifier(func_decl.name().text()),
+            factory.new_identifier(expando_func.name().text()),
             Node::NIL, /*attributes*/
             factory.new_module_block(factory.new_node_list(&new_properties)),
         );
@@ -789,12 +771,11 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
     // Go: ls/codeactions_fixmissingtypeannotation.go:587 transformExportAssignment
     fn transform_export_assignment(&mut self, default_export: Node) -> String {
-        let export_assignment = default_export;
-        if export_assignment.is_export_equals() {
+        if default_export.is_export_equals() {
             return String::new();
         }
 
-        let expression = export_assignment.expression();
+        let expression = default_export.expression();
         let type_node = self.infer_type(expression, TypeId::NIL);
         if type_node.is_nil() {
             return String::new();
@@ -844,10 +825,9 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
     // Go: ls/codeactions_fixmissingtypeannotation.go:616 transformExtendsClauseWithExpression
     fn transform_extends_clause_with_expression(&mut self, class_decl: Node) -> String {
-        let cd = class_decl;
         let mut extends_clause = Node::NIL;
-        if cd.heritage_clauses().is_some() {
-            for clause in cd.heritage_clauses().nodes().iter() {
+        if class_decl.heritage_clauses().is_some() {
+            for clause in class_decl.heritage_clauses().nodes().iter() {
                 if clause.token() == SyntaxKind::ExtendsKeyword {
                     extends_clause = clause;
                     break;
@@ -871,8 +851,8 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         }
 
         let mut base_name = "Anonymous".to_string();
-        if cd.name().is_some() {
-            base_name = format!("{}Base", cd.name().text());
+        if class_decl.name().is_some() {
+            base_name = format!("{}Base", class_decl.name().text());
         }
         let base_class_name = self
             .change_tracker
@@ -1038,15 +1018,14 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 if is_omitted_expression(element) {
                     continue;
                 }
-                let be = element;
-                let name = be.name();
+                let name = element.name();
                 if name.is_nil() {
                     continue;
                 }
 
                 // Build property access expression
                 let access_expr: Node;
-                let property_name = be.property_name();
+                let property_name = element.property_name();
                 if property_name.is_some() && is_computed_property_name(property_name) {
                     // Handle computed property names: create a temp variable for the computed expression
                     let computed_expression = property_name.expression();
@@ -1102,7 +1081,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 } else {
                     self.emit_binding_element_variable(
                         name,
-                        be,
+                        element,
                         access_expr,
                         new_nodes,
                         enclosing_var_stmt,
@@ -1114,8 +1093,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 if is_omitted_expression(element) {
                     continue;
                 }
-                let be = element;
-                let name = be.name();
+                let name = element.name();
                 if name.is_nil() {
                     continue;
                 }
@@ -1133,7 +1111,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 } else {
                     self.emit_binding_element_variable(
                         name,
-                        be,
+                        element,
                         access_expr,
                         new_nodes,
                         enclosing_var_stmt,
@@ -1362,7 +1340,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             node,
             &name,
             is_in_const_context,
-            &|n: Node| -> Vec<Node> { n.element_list().nodes().to_vec() },
+            &Node::elements,
             &is_spread_element,
             &|expr: Node| -> Node { factory.new_spread_element(expr) },
             &|elements: &[Node]| -> Node {
@@ -1394,12 +1372,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             node,
             &name,
             is_in_const_context,
-            &|n: Node| -> Vec<Node> {
-                if n.property_list().is_some() {
-                    return n.property_list().nodes().to_vec();
-                }
-                Vec::new()
-            },
+            &Node::properties,
             &is_spread_assignment,
             &|expr: Node| -> Node { factory.new_spread_assignment(expr) },
             &|elements: &[Node]| -> Node {
@@ -1421,7 +1394,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         node: Node,
         name: &str,
         is_in_const_context: bool,
-        get_children: &dyn Fn(Node) -> Vec<Node>,
+        get_children: &dyn Fn(Node) -> NodeSlice,
         is_spread: &dyn Fn(Node) -> bool,
         create_spread: &dyn Fn(Node) -> Node,
         make_node_of_kind: &dyn Fn(&[Node]) -> Node,
@@ -1433,8 +1406,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
         let statement = find_ancestor(node, is_statement);
 
-        let children = get_children(node);
-        for prop in children {
+        for prop in get_children(node) {
             if is_spread(prop) {
                 self.finalizes_variable_part(
                     name,
@@ -1622,13 +1594,12 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             return self.relative_type(node.initializer());
         }
         if is_conditional_expression(node) {
-            let cond = node;
-            let true_type = self.relative_type(cond.when_true());
+            let true_type = self.relative_type(node.when_true());
             if true_type.is_nil() {
                 return Node::NIL;
             }
             let true_mutated = self.mutated_target;
-            let false_type = self.relative_type(cond.when_false());
+            let false_type = self.relative_type(node.when_false());
             if false_type.is_nil() {
                 return Node::NIL;
             }
@@ -1678,8 +1649,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                 if (cutoff as usize) < node_type_args.len() {
                     // Trim trailing default type arguments
                     let factory = self.change_tracker.node_factory();
-                    let trimmed_args =
-                        factory.new_node_list(&node_type_args.to_vec()[..cutoff as usize]);
+                    let trimmed_args = factory.new_node_list(&node_type_args[..cutoff as usize]);
                     type_node = factory.update_type_reference_node(
                         type_node,
                         type_node.type_name(),
@@ -1968,15 +1938,14 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             if !is_import_declaration(stmt) {
                 continue;
             }
-            let import_decl = stmt;
-            if import_decl.import_clause().is_nil() {
+            if stmt.import_clause().is_nil() {
                 continue;
             }
 
             // Check if this import is from the same module
             let import_module_symbol = self
                 .checker
-                .get_symbol_at_location_exported(import_decl.module_specifier());
+                .get_symbol_at_location_exported(stmt.module_specifier());
             if import_module_symbol.is_nil()
                 || self
                     .checker
@@ -1987,18 +1956,17 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             }
 
             // Found the matching import - add the symbol to named imports
-            let import_clause = import_decl.import_clause();
+            let import_clause = stmt.import_clause();
             let named_bindings = import_clause.named_bindings();
             if named_bindings.is_some() && is_named_imports(named_bindings) {
                 // Add to existing named imports
-                let existing_elements = named_bindings.element_list().nodes().to_vec();
                 let factory = self.change_tracker.node_factory();
                 let new_specifier = factory.new_import_specifier(
                     false,
                     Node::NIL,
                     factory.new_identifier(symbol_name),
                 );
-                let mut new_elements = existing_elements;
+                let mut new_elements = named_bindings.elements().to_vec();
                 new_elements.push(new_specifier);
                 let new_named_imports =
                     factory.new_named_imports(factory.new_node_list(&new_elements));
@@ -2009,11 +1977,11 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                     new_named_imports,
                 );
                 let new_import_decl = factory.update_import_declaration(
-                    import_decl,
-                    import_decl.modifiers(),
+                    stmt,
+                    stmt.modifiers(),
                     new_import_clause,
-                    import_decl.module_specifier(),
-                    import_decl.attributes(),
+                    stmt.module_specifier(),
+                    stmt.attributes(),
                 );
                 self.change_tracker
                     .replace_node(self.source_file, stmt, new_import_decl, None);

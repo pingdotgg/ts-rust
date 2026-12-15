@@ -24,9 +24,6 @@ use crate::scanner_util::{get_text_of_node, get_token_pos_of_node, skip_trivia};
 
 // Go: fixables/effect_fn_opportunity.go:21 EffectFnOpportunityFix
 pub static EFFECT_FN_OPPORTUNITY_FIX: Fixable = Fixable {
-    name: "effectFnOpportunity",
-    description: "Convert to Effect.fn",
-    // Go: tsdiag.This_expression_can_be_rewritten_in_the_reusable_function_form_0_effect_effectFnOpportunity
     error_codes: &[377047],
     fix_ids: &[
         "effectFnOpportunity_toEffectFnWithSpan",
@@ -265,13 +262,12 @@ fn effect_fn_build_replacement(
     }
 
     if is_func_decl {
-        let decl = target;
         let mut declaration_prefix = String::new();
-        let modifiers = decl.modifiers();
+        let modifiers = target.modifiers();
         if modifiers.is_some() {
             declaration_prefix = slice(start, modifiers.end()).into_owned() + " ";
         }
-        prefix = declaration_prefix + "const " + &get_text_of_node(decl.name()) + " = " + &prefix;
+        prefix = declaration_prefix + "const " + &get_text_of_node(target.name()) + " = " + &prefix;
     }
 
     let mut cursor = body.end();
@@ -475,7 +471,7 @@ mod tests {
     // text starts with a byte that is not UTF-8, which Go's scanner reads
     // as one NonTextFileMarkerTrivia token to the end, and no comment is
     // kept. The answers are those of the Go function on the same texts
-    // (effect-tsgo 0.51.1, followups43 go-test.log).
+    // (effect-tsgo 0.51.1).
     #[test]
     fn comments_from_a_start_inside_a_char_are_empty_as_go() {
         let cases = [

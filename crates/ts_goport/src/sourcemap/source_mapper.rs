@@ -2,13 +2,14 @@
 
 use crate::prelude::*;
 
-use crate::frontend::json::{JsonDecoder, JsonError, JsonToken, UnmarshalerFrom, json_unmarshal};
+use crate::frontend::json::json_unmarshal;
 use crate::frontend::scanner::scanner_p1::utf8_decode_rune_in_string;
 use crate::frontend::tspath;
 use crate::gostd;
 use crate::sourcemap::decoder::{MISSING_SOURCE, decode_mappings};
 use crate::sourcemap::generator::{NameIndex, RawSourceMap, SourceIndex};
 use crate::sourcemap::lineinfo::ECMALineInfo;
+use goport_util::json_struct;
 
 // Go: sourcemap/source_mapper.go:17 Host
 // PORT: Go `*ECMALineInfo` results are `Option<Rc<ECMALineInfo>>` (nil is
@@ -64,7 +65,6 @@ pub struct DocumentPositionMapper {
     generated_absolute_file_path: String,
 
     generated_mappings: Vec<MappedPosition>,
-    source_mappings: FxHashMap<SourceIndex, Vec<SourceMappedPosition>>,
 }
 
 // Go: sourcemap/source_mapper.go:56 createDocumentPositionMapper
@@ -248,7 +248,6 @@ fn create_document_position_mapper(
         source_mappings_by_path,
         generated_absolute_file_path,
         generated_mappings,
-        source_mappings,
     }))
 }
 
@@ -260,38 +259,9 @@ fn try_resolve_source_map_path(path: &str, directory: &str) -> Option<String> {
         return None;
     }
     if tspath::path_is_absolute(path) {
-        return try_rooted_path_from_absolute(path);
+        return tspath::try_rooted_path_from_absolute(path);
     }
-    try_rooted_path_from_absolute(&tspath::combine_paths(directory, &[path]))
-}
-
-// Go: tspath/rooted_path.go:58 TryRootedPathFromAbsolute (ts#64159)
-// PORT: Go TryRootedFilePathFromAbsolute (:134) only gives the result file
-// intent, so it is this function. The tspath owner can move it to tspath.
-fn try_rooted_path_from_absolute(path: &str) -> Option<String> {
-    if has_rooted_url_suffix(path) || !tspath::path_is_absolute(path) {
-        return None;
-    }
-    // Go: tspath/rooted_path.go:65 ensureRootedPathRootSeparator
-    let mut normalized = tspath::get_normalized_absolute_path(path, "");
-    if tspath::get_root_length(&normalized) == normalized.len()
-        && !tspath::has_trailing_directory_separator(&normalized)
-    {
-        normalized.push('/');
-    }
-    Some(normalized)
-}
-
-// Go: tspath/rooted_path.go:106 hasRootedURLSuffix (ts#64159)
-// A URL root with a query or a fragment after its scheme.
-fn has_rooted_url_suffix(path: &str) -> bool {
-    // Go: tspath/rooted_path.go:114 hasURLRoot
-    let has_url_root = tspath::get_encoded_root_length(path) < 0 && path.contains("://");
-    if !has_url_root {
-        return false;
-    }
-    let after_scheme = path.split_once("://").map_or("", |(_, rest)| rest);
-    after_scheme.contains(['?', '#'])
+    tspath::try_rooted_path_from_absolute(&tspath::combine_paths(directory, &[path]))
 }
 
 // Go: tspath/pathkey.go:43 CaseSensitivity.PathKey (ts#64159)
@@ -490,52 +460,15 @@ struct RawSourceMapJson {
     sources_content: Option<Vec<Option<String>>>,
 }
 
-impl UnmarshalerFrom for RawSourceMapJson {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let tok = dec.read_token()?;
-        match tok {
-            JsonToken::Null => {
-                *self = RawSourceMapJson::default();
-                Ok(())
-            }
-            JsonToken::BeginObject => {
-                while dec.peek_kind() != b'}' {
-                    let JsonToken::String(name) = dec.read_token()? else {
-                        return Err(JsonError {
-                            message: "object member name must be a string".to_string(),
-                        });
-                    };
-                    match name.as_str() {
-                        "version" => self.version.unmarshal_json_from(dec)?,
-                        "file" => self.file.unmarshal_json_from(dec)?,
-                        "sourceRoot" => self.source_root.unmarshal_json_from(dec)?,
-                        "sources" => self.sources.unmarshal_json_from(dec)?,
-                        "names" => self.names.unmarshal_json_from(dec)?,
-                        "mappings" => self.mappings.unmarshal_json_from(dec)?,
-                        "sourcesContent" => self.sources_content.unmarshal_json_from(dec)?,
-                        // Skip unknown value since we have no place to store it.
-                        _ => dec.skip_value()?,
-                    }
-                }
-                dec.read_token()?;
-                Ok(())
-            }
-            _ => {
-                // Go `newUnmarshalErrorAfterWithSkipping`.
-                if tok == JsonToken::BeginArray {
-                    while dec.peek_kind() != b']' {
-                        dec.skip_value()?;
-                    }
-                    dec.read_token()?;
-                }
-                Err(JsonError {
-                    message: "cannot unmarshal JSON value into Go sourcemap.rawSourceMapJSON"
-                        .to_string(),
-                })
-            }
-        }
-    }
-}
+json_struct!("sourcemap" "rawSourceMapJSON" RawSourceMapJson {
+    version: "version" plain,
+    file: "file" plain,
+    source_root: "sourceRoot" plain,
+    sources: "sources" plain,
+    names: "names" plain,
+    mappings: "mappings" plain,
+    sources_content: "sourcesContent" plain,
+});
 
 // Go: sourcemap/source_mapper.go:331 tryParseRawSourceMap
 fn try_parse_raw_source_map(contents: &str) -> Option<ParsedRawSourceMap> {

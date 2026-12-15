@@ -5,7 +5,7 @@
 //! is a constant, so a field read of a handle is one machine instruction on
 //! x86-64 (`mov eax, [h*8 + BASE + offset]`): no registry, no chunk table and
 //! no bounds check. Handles are half the size of a pointer. On wasm32 a
-//! handle is the address itself, and a field read is one `i32.load`.
+//! handle is the distance in bytes from the nil page, which is a static.
 //!
 //! Why the field functions are safe to call with any handle:
 //! - the whole region is mapped readable and writable (or, where the system
@@ -30,13 +30,14 @@
 #[cfg(target_pointer_width = "64")]
 use crate::atom::KNOWN_DATA;
 use std::cell::Cell;
+#[cfg(target_pointer_width = "64")]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 /// Each object starts at a multiple of this many bytes.
 pub const ALIGN: usize = 8;
 /// log2 of the bytes of one handle unit: `ALIGN`, so that 32 bits reach 32
-/// GiB. On a 32-bit target a handle is the address itself.
+/// GiB. On a 32-bit target a handle is a distance in bytes.
 #[cfg(target_pointer_width = "64")]
 const UNIT_SHIFT: u32 = 3;
 #[cfg(not(target_pointer_width = "64"))]
@@ -83,7 +84,14 @@ pub const fn after(h: u32, bytes: usize) -> u32 {
 /// The address of a handle.
 #[inline(always)]
 fn address(h: u32) -> usize {
-    region::base() + ((h as usize) << UNIT_SHIFT)
+    region::base().wrapping_add((h as usize) << UNIT_SHIFT)
+}
+
+/// The handle of an address. On a 32-bit target it can wrap: the statics
+/// have no order.
+#[cfg(not(target_pointer_width = "64"))]
+pub(crate) fn handle<T>(at: *const T) -> u32 {
+    at.expose_provenance().wrapping_sub(region::base()) as u32
 }
 
 #[cfg(all(target_pointer_width = "64", not(miri)))]
@@ -96,6 +104,8 @@ mod region {
     /// Reserved with no access after the tail: a list of 2^32 words that
     /// starts at the last handle ends in it.
     const GUARD: usize = 16 << 30;
+    /// The compiler does not start with a smaller region than this.
+    const SMALLEST: usize = 256 << 20;
 
     /// Linux: 1 GiB. The static, non-PIE tsc is below it, and its `brk` heap
     /// starts at most 32 MiB after it. A 32-bit displacement holds it, so it
@@ -112,8 +122,27 @@ mod region {
         BASE
     }
 
+    /// The pages that `reserve` got.
+    static LIMIT: super::AtomicU32 = super::AtomicU32::new(0);
+
+    /// Maps the region: all that a handle can reach, or half of what the
+    /// process may map (`ulimit -v`) when that is less.
     pub fn reserve() {
-        super::sys::reserve(BASE, SIZE + TAIL, GUARD);
+        let mut size = SIZE;
+        while size > super::sys::address_limit() / 2
+            || !super::sys::reserve(BASE, size + TAIL, GUARD)
+        {
+            size /= 2;
+            if size < SMALLEST {
+                super::fail("cannot reserve address space for the compiler heap");
+            }
+        }
+        LIMIT.store((size / super::PAGE) as u32 - 1, super::Ordering::Relaxed);
+    }
+
+    /// The pages of the region that a `Bump` can use.
+    pub fn pages() -> u32 {
+        LIMIT.load(super::Ordering::Relaxed)
     }
 
     /// Makes `len` bytes at `at` readable and writable zeros.
@@ -134,47 +163,55 @@ mod region {
     pub const PAGES: u32 = (SIZE / super::PAGE) as u32 - 1;
 }
 
-// wasm32, other 32-bit targets and Miri: the region is a set of blocks of
-// the global allocator. Handles stay `address / 8` from a base of 0 (Miri:
-// from the start of one block).
-#[cfg(any(not(target_pointer_width = "64"), miri))]
+// wasm32 and other 32-bit targets: the region is a set of blocks of the
+// global allocator (`take_pages`), and the base is the nil page.
+#[cfg(not(target_pointer_width = "64"))]
 mod region {
+    use super::{AtomicU64, PAGE};
+
+    #[repr(align(4096))]
+    struct NilPage([AtomicU64; PAGE / 8]);
+
+    /// A read of the address 0 is undefined behavior, also on wasm32.
+    static NIL_PAGE: NilPage = NilPage([const { AtomicU64::new(0) }; PAGE / 8]);
+
+    #[inline(always)]
+    pub fn base() -> usize {
+        NIL_PAGE.0.as_ptr().expose_provenance()
+    }
+}
+
+// Miri: the region is one block of the global allocator.
+#[cfg(all(target_pointer_width = "64", miri))]
+mod region {
+    #[cfg(miri)]
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    #[cfg(miri)]
     static BLOCK: AtomicUsize = AtomicUsize::new(0);
-    #[cfg(miri)]
     pub const PAGES: u32 = 4096;
-    #[cfg(not(miri))]
-    pub const PAGES: u32 = u32::MAX;
 
-    #[cfg(miri)]
+    pub fn pages() -> u32 {
+        PAGES
+    }
+
     #[inline(always)]
     pub fn base() -> usize {
         BLOCK.load(Ordering::Relaxed)
     }
-    #[cfg(not(miri))]
-    #[inline(always)]
-    pub fn base() -> usize {
-        0
-    }
 
+    #[cfg(miri)]
     pub fn reserve() {
-        #[cfg(miri)]
-        {
-            let layout =
-                std::alloc::Layout::from_size_align(PAGES as usize * super::PAGE, super::PAGE)
-                    .expect("layout");
-            // SAFETY: the layout has a nonzero size.
-            #[allow(unsafe_code)]
-            let block = unsafe { std::alloc::alloc_zeroed(layout) };
-            BLOCK.store(block.expose_provenance(), Ordering::Relaxed);
-        }
-        let _ = &BLOCK;
+        let layout = std::alloc::Layout::from_size_align(PAGES as usize * super::PAGE, super::PAGE)
+            .expect("layout");
+        // SAFETY: the layout has a nonzero size.
+        #[allow(unsafe_code)]
+        let block = unsafe { std::alloc::alloc_zeroed(layout) };
+        BLOCK.store(block.expose_provenance(), Ordering::Relaxed);
     }
 
-    #[cfg(miri)]
     pub fn commit(_at: usize, _len: usize) {}
-    #[cfg(miri)]
+
     pub fn fill(_at: usize, _len: usize) {}
 
     pub fn release(at: usize, len: usize) {
@@ -227,18 +264,36 @@ mod sys {
         true
     }
 
-    pub fn reserve(at: usize, len: usize, guard: usize) {
-        // Without the guard only a stale handle is worse, so it can fail.
-        map(at + len, guard, libc::PROT_NONE);
-        if map(at, len, libc::PROT_READ | libc::PROT_WRITE) {
-            return;
+    /// The address space that the process may map (`ulimit -v`).
+    pub fn address_limit() -> usize {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limit` is a valid place for the result.
+        #[allow(unsafe_code)]
+        let rc = unsafe { libc::getrlimit(libc::RLIMIT_AS, &raw mut limit) };
+        if rc != 0 || limit.rlim_cur == libc::RLIM_INFINITY {
+            return usize::MAX;
         }
-        // `vm.overcommit_memory = 2` counts writable private memory.
-        if map(at, len, libc::PROT_NONE) {
+        usize::try_from(limit.rlim_cur).unwrap_or(usize::MAX)
+    }
+
+    /// Maps `len` bytes at `at`, or returns false.
+    pub fn reserve(at: usize, len: usize, guard: usize) -> bool {
+        if !map(at, len, libc::PROT_READ | libc::PROT_WRITE) {
+            // `vm.overcommit_memory = 2` counts writable private memory.
+            if !map(at, len, libc::PROT_NONE) {
+                return false;
+            }
             LAZY.store(true, std::sync::atomic::Ordering::Relaxed);
-            return;
         }
-        super::fail("cannot reserve address space for the compiler heap");
+        // Without the guard only a stale handle is worse, so it can fail.
+        // It does not take address space that the process may need.
+        if address_limit() == usize::MAX {
+            map(at + len, guard, libc::PROT_NONE);
+        }
+        true
     }
 
     pub fn commit(at: usize, len: usize) {
@@ -316,7 +371,12 @@ mod sys {
         fn VirtualFree(at: *mut u8, len: usize, kind: u32) -> i32;
     }
 
-    pub fn reserve(at: usize, len: usize, guard: usize) {
+    pub fn address_limit() -> usize {
+        usize::MAX
+    }
+
+    /// Reserves `len` bytes at `at`, or returns false.
+    pub fn reserve(at: usize, len: usize, guard: usize) -> bool {
         // SAFETY: reserves free address space at `at`, or fails.
         #[allow(unsafe_code)]
         let p = unsafe {
@@ -327,9 +387,7 @@ mod sys {
                 PAGE_READWRITE,
             )
         };
-        if p.expose_provenance() != at {
-            super::fail("cannot reserve address space for the compiler heap");
-        }
+        p.expose_provenance() == at
     }
 
     pub fn commit(at: usize, len: usize) {
@@ -373,7 +431,7 @@ fn fail(message: &str) -> ! {
 
 /// Maps the region and its nil page. It runs before `main` (`INIT`), so a
 /// nil handle can be read at any time. A 32-bit target needs no start: the
-/// address 0 is memory that nothing uses.
+/// nil page is a static.
 #[cfg(target_pointer_width = "64")]
 extern "C" fn init() {
     region::reserve();
@@ -456,10 +514,28 @@ fn set_owner(first_page: u32, pages: u32, owner: u32) {
 static NEXT_PAGE: AtomicU32 = AtomicU32::new(0);
 /// The pages of all living chunks.
 static LIVE_PAGES: AtomicU32 = AtomicU32::new(0);
-/// Zeroed pages that no `Bump` has: (first page, pages). They come from
-/// dropped `Bump`s and from the ends of runs.
+/// Zeroed pages that no `Bump` has, from dropped `Bump`s and from the ends
+/// of runs: (first page, pages) of each range, in the order of the pages. No
+/// two ranges touch.
 #[cfg(target_pointer_width = "64")]
 static FREE: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+/// Adds a range of pages to `FREE`.
+#[cfg(target_pointer_width = "64")]
+fn add_range(free: &mut Vec<(u32, u32)>, page: u32, pages: u32) {
+    let i = free.partition_point(|&(first, _)| first < page);
+    let after = i < free.len() && free[i].0 == page + pages;
+    let before = i > 0 && free[i - 1].0 + free[i - 1].1 == page;
+    match (before, after) {
+        (true, true) => {
+            free[i - 1].1 += pages + free[i].1;
+            free.remove(i);
+        }
+        (true, false) => free[i - 1].1 += pages,
+        (false, true) => free[i] = (page, pages + free[i].1),
+        (false, false) => free.insert(i, (page, pages)),
+    }
+}
 
 /// The pages that this thread took from the region and that no `Bump` has.
 #[cfg(target_pointer_width = "64")]
@@ -483,7 +559,7 @@ thread_local! {
 
 #[cfg(target_pointer_width = "64")]
 impl Run {
-    /// `n` pages, at most `MAX_CHUNK_PAGES`.
+    /// `n` pages, at most `RUN`.
     fn take(&self, n: u32) -> u32 {
         if self.end.get() - self.next.get() < n {
             if let Some(page) = free_pages(n) {
@@ -514,7 +590,7 @@ impl Run {
         if next < end
             && let Ok(mut free) = FREE.lock()
         {
-            free.push((next, end - next));
+            add_range(&mut free, next, end - next);
         }
     }
 }
@@ -535,10 +611,10 @@ fn page_address(page: u32) -> usize {
 #[cfg(target_pointer_width = "64")]
 fn free_pages(n: u32) -> Option<u32> {
     let mut free = FREE.lock().ok()?;
-    let i = free.iter().rposition(|&(_, pages)| pages >= n)?;
+    let i = free.iter().position(|&(_, pages)| pages >= n)?;
     let (page, pages) = free[i];
     if pages == n {
-        free.swap_remove(i);
+        free.remove(i);
     } else {
         free[i] = (page + n, pages - n);
     }
@@ -549,11 +625,35 @@ fn free_pages(n: u32) -> Option<u32> {
 #[cfg(target_pointer_width = "64")]
 fn region_pages(n: u32) -> u32 {
     let page = NEXT_PAGE.fetch_add(n.next_multiple_of(RUN), Ordering::Relaxed);
-    if page.checked_add(n).is_none_or(|end| end > region::PAGES) {
-        fail("the program needs more than 32 GiB of compiler heap");
+    if page.checked_add(n).is_none_or(|end| end > region::pages()) {
+        fail("out of memory: the compiler heap is full");
     }
     region::commit(page_address(page), n as usize * PAGE);
+    let steps = page.div_ceil(STEP)..(page + n).div_ceil(STEP);
+    if !steps.is_empty() {
+        ask_huge_pages(steps);
+    }
     page
+}
+
+/// The region asks for huge pages in steps of this many pages (32 MiB).
+#[cfg(target_pointer_width = "64")]
+const STEP: u32 = 16 * RUN;
+
+#[cfg(target_pointer_width = "64")]
+fn ask_huge_pages(steps: std::ops::Range<u32>) {
+    let first = page_address(steps.start * STEP);
+    crate::thp::grow(
+        std::ptr::with_exposed_provenance_mut(first),
+        steps.len() * STEP as usize * PAGE,
+    );
+}
+
+/// `thp::start` made its choice: asks for the part that is in use already.
+#[cfg(target_os = "linux")]
+pub(crate) fn started() {
+    #[cfg(target_pointer_width = "64")]
+    ask_huge_pages(0..NEXT_PAGE.load(Ordering::Relaxed).div_ceil(STEP));
 }
 
 /// `n` pages of zeros. Returns the handle of the first unit.
@@ -571,20 +671,21 @@ fn take_pages(n: u32) -> u32 {
         if p.is_null() {
             fail("out of memory");
         }
-        (p.expose_provenance() >> UNIT_SHIFT) as u32
+        handle(p)
     }
     #[cfg(target_pointer_width = "64")]
     {
         // `INIT` must be linked wherever a `Bump` is used.
         std::hint::black_box(&INIT);
-        let page = if n <= MAX_CHUNK_PAGES {
+        let page = if n <= RUN {
             // A thread that ends has no `THREAD_RUN`.
-            THREAD_RUN
-                .try_with(|run| run.take(n))
-                .unwrap_or_else(|_| free_pages(n).unwrap_or_else(|| region_pages(n)))
+            THREAD_RUN.try_with(|run| run.take(n)).ok()
         } else {
-            region_pages(n)
+            None
         };
+        let page = page
+            .or_else(|| free_pages(n))
+            .unwrap_or_else(|| region_pages(n));
         page * PAGE_UNITS
     }
 }
@@ -727,6 +828,17 @@ pub mod raw {
 /// The start of a chunk: the handle of the chunk before it, and its pages.
 const HEAD: u32 = units(8);
 
+fn chunk_end(chunk: u32) -> u32 {
+    chunk + raw::load32(chunk, 4) * PAGE_UNITS
+}
+
+/// Writes zeros to the units from `from` to `to`.
+fn zero(from: u32, to: u32) {
+    for h in (from..to).step_by(units(ALIGN) as usize) {
+        raw::store64(h, 0, 0);
+    }
+}
+
 /// The memory of an owner that allocates no more (`Bump::freeze`). Threads
 /// can share it. Dropping it frees the objects, as with `Bump`.
 #[derive(Default)]
@@ -745,9 +857,19 @@ pub struct Bump {
     end: Cell<u32>,
     /// The newest chunk (see `HEAD`).
     chunks: Cell<u32>,
+    /// Chunks of zeros that `rewind` took back, for the next `grow`.
+    spare: Cell<u32>,
     /// The pages of all chunks.
     pages: Cell<u32>,
     owner: u32,
+}
+
+/// A point in the allocation of a `Bump` (`Bump::mark`).
+#[derive(Clone, Copy)]
+pub struct Mark {
+    next: u32,
+    end: u32,
+    chunks: u32,
 }
 
 impl Default for Bump {
@@ -769,6 +891,7 @@ impl Bump {
             next: Cell::new(0),
             end: Cell::new(0),
             chunks: Cell::new(NIL),
+            spare: Cell::new(NIL),
             pages: Cell::new(0),
             owner,
         }
@@ -794,20 +917,7 @@ impl Bump {
     #[cold]
     #[inline(never)]
     fn grow(&self, units: u32) -> u32 {
-        let need = (units + HEAD).div_ceil(PAGE_UNITS);
-        // A new chunk is a quarter of what the owner has, so a small file
-        // takes one page and a checker takes large chunks.
-        let pages = need.max((self.pages.get() / 4).min(MAX_CHUNK_PAGES));
-        let chunk = take_pages(pages);
-        if self.owner != 0 {
-            set_owner(chunk / PAGE_UNITS, pages, self.owner);
-        }
-        raw::store32(chunk, 0, self.chunks.get());
-        raw::store32(chunk, 4, pages);
-        self.chunks.set(chunk);
-        self.pages.set(self.pages.get() + pages);
-        let first = chunk + HEAD;
-        let end = chunk + pages * PAGE_UNITS;
+        let (first, end) = self.add_chunk(units);
         // Keep the chunk that has more room left.
         if end - (first + units) >= self.end.get() - self.next.get() {
             self.next.set(first + units);
@@ -816,10 +926,126 @@ impl Bump {
         first
     }
 
+    /// Takes a chunk with room for `units`. Returns its first free unit and
+    /// its end.
+    fn add_chunk(&self, units: u32) -> (u32, u32) {
+        let need = (units + HEAD).div_ceil(PAGE_UNITS);
+        let chunk = self.take_spare(need).unwrap_or_else(|| {
+            // A new chunk is a quarter of what the owner has, so a small file
+            // takes one page and a checker takes large chunks.
+            let pages = need.max((self.pages.get() / 4).min(MAX_CHUNK_PAGES));
+            let chunk = take_pages(pages);
+            if self.owner != 0 {
+                set_owner(chunk / PAGE_UNITS, pages, self.owner);
+            }
+            raw::store32(chunk, 4, pages);
+            self.pages.set(self.pages.get() + pages);
+            chunk
+        });
+        raw::store32(chunk, 0, self.chunks.get());
+        self.chunks.set(chunk);
+        (chunk + HEAD, chunk_end(chunk))
+    }
+
+    /// Removes a chunk of at least `need` pages from `spare`.
+    fn take_spare(&self, need: u32) -> Option<u32> {
+        let (mut before, mut chunk) = (NIL, self.spare.get());
+        while chunk != NIL {
+            let next = raw::load32(chunk, 0);
+            if raw::load32(chunk, 4) >= need {
+                if before == NIL {
+                    self.spare.set(next);
+                } else {
+                    raw::store32(before, 0, next);
+                }
+                return Some(chunk);
+            }
+            (before, chunk) = (chunk, next);
+        }
+        None
+    }
+
+    /// Makes room for `bytes` bytes in one chunk, for an owner whose size is
+    /// about known (a file: from the length of its text).
+    pub fn reserve(&self, bytes: usize) {
+        let units = units(bytes);
+        if units > self.end.get() - self.next.get() {
+            let (first, end) = self.add_chunk(units);
+            self.next.set(first);
+            self.end.set(end);
+        }
+    }
+
+    /// The point that `rewind` goes back to.
+    #[must_use]
+    pub fn mark(&self) -> Mark {
+        Mark {
+            next: self.next.get(),
+            end: self.end.get(),
+            chunks: self.chunks.get(),
+        }
+    }
+
+    /// True when object `h` was made in this `Bump` after `mark`.
+    #[must_use]
+    pub fn made_after(&self, mark: Mark, h: u32) -> bool {
+        let mut chunk = self.chunks.get();
+        while chunk != mark.chunks {
+            if (chunk..chunk_end(chunk)).contains(&h) {
+                return true;
+            }
+            chunk = raw::load32(chunk, 0);
+        }
+        (mark.next..mark.end).contains(&h)
+    }
+
+    /// Frees the objects made after `mark`. Nothing may use them: their
+    /// memory is zero again, and the next objects take it. The marks after
+    /// `mark` end too.
+    pub fn rewind(&self, mark: Mark) {
+        // The part of a chunk that can have objects. Only the current chunk
+        // knows where they end.
+        let used_end = |end: u32| {
+            if end == self.end.get() {
+                self.next.get()
+            } else {
+                end
+            }
+        };
+        while self.chunks.get() != mark.chunks {
+            let chunk = self.chunks.get();
+            zero(chunk + HEAD, used_end(chunk_end(chunk)));
+            self.chunks.set(raw::load32(chunk, 0));
+            raw::store32(chunk, 0, self.spare.get());
+            self.spare.set(chunk);
+        }
+        zero(mark.next, used_end(mark.end));
+        self.next.set(mark.next);
+        self.end.set(mark.end);
+    }
+
+    /// `rewind` of all objects.
+    pub fn clear(&self) {
+        self.rewind(Bump::new().mark());
+    }
+
     /// The bytes that this owner holds.
     #[must_use]
     pub fn bytes(&self) -> usize {
         self.pages.get() as usize * PAGE
+    }
+
+    /// Moves the objects to a new `Bump`. This one is empty then.
+    #[must_use]
+    pub fn take(&self) -> Self {
+        Self {
+            next: Cell::new(self.next.take()),
+            end: Cell::new(self.end.take()),
+            chunks: Cell::new(self.chunks.replace(NIL)),
+            spare: Cell::new(self.spare.replace(NIL)),
+            pages: Cell::new(self.pages.take()),
+            owner: self.owner,
+        }
     }
 
     /// Keeps the objects until the process ends.
@@ -858,10 +1084,18 @@ impl Bump {
 
 impl Drop for Bump {
     fn drop(&mut self) {
-        drop(Pages {
-            chunks: self.chunks.get(),
-            owner: self.owner,
-        });
+        for chunks in [self.chunks.get(), self.spare.get()] {
+            drop(Pages {
+                chunks,
+                owner: self.owner,
+            });
+        }
+    }
+}
+
+impl std::fmt::Debug for Pages {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pages({})", self.owner)
     }
 }
 
@@ -874,30 +1108,119 @@ impl Drop for Pages {
             if self.owner != 0 {
                 set_owner(chunk / PAGE_UNITS, pages, 0);
             }
-            region::release(at, pages as usize * PAGE);
             LIVE_PAGES.fetch_sub(pages, Ordering::Relaxed);
             #[cfg(not(target_pointer_width = "64"))]
             {
                 let layout = std::alloc::Layout::from_size_align(pages as usize * PAGE, PAGE)
                     .expect("chunk layout");
+                let block = std::ptr::with_exposed_provenance_mut::<u8>(at);
                 // SAFETY: `take_pages` allocated the chunk with this layout.
                 // wasm32 is single-threaded, and the owner is dead.
                 #[allow(unsafe_code)]
                 unsafe {
-                    std::alloc::dealloc(std::ptr::with_exposed_provenance_mut(at), layout);
+                    block.write_bytes(0, layout.size());
+                    std::alloc::dealloc(block, layout);
                 }
             }
             #[cfg(target_pointer_width = "64")]
-            if let Ok(mut free) = FREE.lock() {
-                free.push((chunk / PAGE_UNITS, pages));
+            {
+                region::release(at, pages as usize * PAGE);
+                if let Ok(mut free) = FREE.lock() {
+                    add_range(&mut free, chunk / PAGE_UNITS, pages);
+                }
             }
             chunk = before;
         }
     }
 }
 
-/// The bytes that the living owners hold.
+/// The bytes that the living owners hold. Tests compare it before and after
+/// an owner dies.
 #[must_use]
 pub fn live_bytes() -> usize {
     LIVE_PAGES.load(Ordering::Relaxed) as usize * PAGE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Objects of 16 bytes that fill more than one chunk (fewer for Miri,
+    /// which is slow).
+    const MANY: u32 = if cfg!(miri) { 600 } else { 5_000 };
+
+    /// Allocates `n` objects of 16 bytes and writes them full.
+    fn fill(heap: &Bump, n: u32) -> Vec<u32> {
+        (0..n)
+            .map(|i| {
+                let h = heap.alloc_bytes(16);
+                assert_eq!((raw::load64(h, 0), raw::load64(h, 8)), (0, 0));
+                raw::store64(h, 0, u64::from(i) + 1);
+                raw::store64(h, 8, u64::MAX);
+                h
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rewind_gives_the_same_zeroed_memory_again() {
+        let heap = Bump::with_owner(7);
+        let kept = fill(&heap, 10);
+        let mark = heap.mark();
+        // In the current chunk, over many chunks, and with a large object.
+        let large_bytes = MAX_CHUNK_PAGES as usize * PAGE + 8;
+        for n in [3, 3, MANY, MANY, 3] {
+            let some = fill(&heap, n);
+            let large = heap.alloc_bytes(large_bytes);
+            raw::store64(large, large_bytes - 8, 1);
+            assert_eq!(owner(large), 7);
+            assert!(some.iter().all(|&h| heap.made_after(mark, h)));
+            assert!(heap.made_after(mark, large));
+            assert!(!kept.iter().any(|&h| heap.made_after(mark, h)));
+            heap.rewind(mark);
+            assert_eq!(raw::load64(some[0], 0), 0);
+            assert_eq!(raw::load64(large, large_bytes - 8), 0);
+        }
+        // The second time takes the chunks of the first.
+        let bytes = heap.bytes();
+        fill(&heap, MANY);
+        assert_eq!(heap.bytes(), bytes);
+        for (i, &h) in kept.iter().enumerate() {
+            assert_eq!(raw::load64(h, 0), i as u64 + 1);
+        }
+    }
+
+    #[test]
+    fn rewind_to_an_empty_heap() {
+        let heap = Bump::new();
+        let mark = heap.mark();
+        let first = fill(&heap, MANY);
+        heap.rewind(mark);
+        assert!(!heap.made_after(mark, first[0]));
+        fill(&heap, MANY);
+        drop(heap.freeze());
+    }
+
+    #[test]
+    fn reserve_gives_one_chunk() {
+        let heap = Bump::new();
+        fill(&heap, 3);
+        heap.reserve(16 * MANY as usize);
+        let all = fill(&heap, MANY);
+        let last = MANY as usize - 1;
+        assert_eq!(all[last] - all[0], units(16 * last));
+        let bytes = heap.bytes();
+        heap.reserve(8);
+        assert_eq!(heap.bytes(), bytes);
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn freed_neighbors_become_one_range() {
+        let mut free = Vec::new();
+        for (page, pages) in [(10, 2), (14, 2), (18, 1), (40, 1), (12, 2), (16, 2)] {
+            add_range(&mut free, page, pages);
+        }
+        assert_eq!(free, [(10, 9), (40, 1)]);
+    }
 }

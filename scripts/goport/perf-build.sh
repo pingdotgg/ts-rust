@@ -35,7 +35,7 @@ SCEN = {
     'wide': (None, ['-b', 'tsconfig.json'], 'pkg0/src/m150.ts', 'pkg0/src/m299.ts'),
 }
 OUT_EXT = ('.js', '.mjs', '.cjs', '.d.ts', '.d.mts', '.d.cts', '.map', '.tsbuildinfo')
-DROP = ('GLIBC_TUNABLES', '_RJEM_MALLOC_CONF', 'MALLOC_CONF', 'GOMAXPROCS', 'GOGC', 'GOMEMLIMIT', 'GODEBUG')
+DROP = ('GOMAXPROCS', 'GOGC', 'GOMEMLIMIT', 'GODEBUG')
 ENV = {k: v for k, v in os.environ.items() if k not in DROP and not k.startswith('GOPORT_')}
 if os.environ.get('PERF_LAUNCH') != '1':
     ENV['GOPORT_LAUNCH'] = '0'

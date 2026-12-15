@@ -1,9 +1,9 @@
 use crate::ls::lsutil::prelude::*;
 
 use crate::flags_macros::go_enum;
-use crate::frontend::json::{
-    JsonDecoder, JsonError, MarshalerTo, UnmarshalerFrom, json_unmarshal_decode,
-};
+use crate::frontend::json::{JsonDecoder, JsonError, MarshalerTo, json_unmarshal_decode};
+use crate::frontend::json_shape::{Custom, Json};
+use crate::gostd::strings;
 use crate::modulespecifiers::{
     ImportModuleSpecifierEndingPreference, ImportModuleSpecifierPreference,
 };
@@ -490,34 +490,6 @@ impl FieldValue {
             _ => format!("<{:?} Value>", self.type_()),
         }
     }
-
-    // PORT: Go `reflect.Value.IsZero`. An empty `Vec` stands for a nil slice
-    // (see the file note).
-    fn is_zero(&self) -> bool {
-        match self {
-            FieldValue::Tristate(v) => *v == Tristate::Unknown,
-            FieldValue::IndentStyle(v) => v.0 == 0,
-            FieldValue::SemicolonPreference(v) => v.0.is_empty(),
-            FieldValue::QuotePreference(v) => v.0.is_empty(),
-            FieldValue::JsxAttributeCompletionStyle(v) => v.0.is_empty(),
-            FieldValue::IncludeInlayParameterNameHints(v) => v.0.is_empty(),
-            FieldValue::OrganizeImportsSort(v) => v.0 == 0,
-            FieldValue::OrganizeImportsCollation(v) => !v.0,
-            FieldValue::OrganizeImportsCaseFirst(v) => v.0 == 0,
-            FieldValue::OrganizeImportsTypeOrder(v) => v.0 == 0,
-            FieldValue::ImportModuleSpecifierPreference(v) => {
-                *v == ImportModuleSpecifierPreference::None
-            }
-            FieldValue::ImportModuleSpecifierEndingPreference(v) => {
-                *v == ImportModuleSpecifierEndingPreference::None
-            }
-            FieldValue::WorkspaceSymbolsScope(v) => v.0.is_empty(),
-            FieldValue::Int(v) => *v == 0,
-            FieldValue::String(v) => v.is_empty(),
-            FieldValue::Bool(v) => !*v,
-            FieldValue::StringSlice(v) => v.is_empty(),
-        }
-    }
 }
 
 // Go: ls/lsutil/userpreferences.go:300 typeParsers (at 673a5f17d713; removed by ts#64554, which generates the per-field code in ls/lsutil/userpreferences_generated.go)
@@ -542,7 +514,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::QuotePreference => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "auto" => return FieldValue::QuotePreference(QuotePreference::AUTO),
                     "double" => return FieldValue::QuotePreference(QuotePreference::DOUBLE),
                     "single" => return FieldValue::QuotePreference(QuotePreference::SINGLE),
@@ -555,7 +527,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         // (ts#64554): case-insensitive, and any other value is "".
         FieldType::WorkspaceSymbolsScope => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "allopenprojects" => {
                         return FieldValue::WorkspaceSymbolsScope(
                             WorkspaceSymbolsScope::ALL_OPEN_PROJECTS,
@@ -573,7 +545,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::JsxAttributeCompletionStyle => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "braces" => {
                         return FieldValue::JsxAttributeCompletionStyle(
                             JsxAttributeCompletionStyle::BRACES,
@@ -593,7 +565,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         // (ts#64554): case-insensitive.
         FieldType::IncludeInlayParameterNameHints => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "all" => {
                         return FieldValue::IncludeInlayParameterNameHints(
                             IncludeInlayParameterNameHints::ALL,
@@ -611,7 +583,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::OrganizeImportsSort => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "ordinal" => {
                         return FieldValue::OrganizeImportsSort(OrganizeImportsSort::ORDINAL);
                     }
@@ -635,7 +607,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::OrganizeImportsCollation => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val
-                && strings_to_lower(s) == "unicode"
+                && strings::to_lower(s) == "unicode"
             {
                 return FieldValue::OrganizeImportsCollation(OrganizeImportsCollation::UNICODE);
             }
@@ -645,7 +617,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         // (ts#64554): case-insensitive.
         FieldType::OrganizeImportsCaseFirst => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "lower" => {
                         return FieldValue::OrganizeImportsCaseFirst(
                             OrganizeImportsCaseFirst::LOWER,
@@ -665,7 +637,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         // (ts#64554): case-insensitive.
         FieldType::OrganizeImportsTypeOrder => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "last" => {
                         return FieldValue::OrganizeImportsTypeOrder(
                             OrganizeImportsTypeOrder::LAST,
@@ -688,7 +660,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::ImportModuleSpecifierPreference => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "project-relative" => {
                         return FieldValue::ImportModuleSpecifierPreference(
                             ImportModuleSpecifierPreference::ProjectRelative,
@@ -711,7 +683,7 @@ fn type_parsers(t: FieldType) -> Option<fn(&LspAny) -> FieldValue> {
         }),
         FieldType::ImportModuleSpecifierEndingPreference => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "minimal" => {
                         return FieldValue::ImportModuleSpecifierEndingPreference(
                             ImportModuleSpecifierEndingPreference::Minimal,
@@ -880,7 +852,7 @@ fn config_path_parsers(path: &str) -> Option<fn(&LspAny) -> FieldValue> {
         // but OrganizeImportsIgnoreCase is a core.Tristate.
         "preferences.organizeImports.caseSensitivity" => Some(|val: &LspAny| -> FieldValue {
             if let LspAny::String(s) = val {
-                match strings_to_lower(s).as_str() {
+                match strings::to_lower(s).as_str() {
                     "caseinsensitive" => return FieldValue::Tristate(Tristate::True),
                     "casesensitive" => return FieldValue::Tristate(Tristate::False),
                     _ => {}
@@ -898,32 +870,36 @@ fn config_path_parsers(path: &str) -> Option<fn(&LspAny) -> FieldValue> {
     }
 }
 
-// PORT: one Go struct field as `reflect` sees it: the Go field name, the Go
-// `raw`, `config` and `fallbackConfig` tags, and accessors that stand for the
-// Go field index path.
+// PORT: one Go struct field as `reflect` sees it: the Go `raw` tag, the Go
+// `config` and `fallbackConfig` tags with a ";" between them, and accessors
+// that stand for the Go field index path.
 struct StructField {
-    name: &'static str,
     raw_tag: &'static str,
-    config_tag: &'static str,
-    fallback_config_tag: &'static str,
+    config_tags: &'static str,
     get: fn(&UserPreferences) -> FieldValue,
     set: fn(&mut UserPreferences, FieldValue),
 }
 
-// PORT: builds one `StructField`. `$variant` is the Go field type and the
-// path is the field inside `UserPreferences`. `set` panics like Go
-// `reflect.Value.Set` when the value has another type. The form with
-// `fallback:` sets the Go `fallbackConfig` tag.
+// PORT: builds one `StructField`. `$name` is the Go field name, `$variant`
+// the Go field type and the path is the field inside `UserPreferences`. `set`
+// panics like Go `reflect.Value.Set` when the value has another type. The
+// form with `fallback:` sets the Go `fallbackConfig` tag. Go panics at run
+// time for a field with no tag; here it does not compile.
 macro_rules! pref_field {
-    ($name:literal, $raw:literal, $config:literal, $variant:ident, $($path:ident).+) => {
-        pref_field!($name, $raw, $config, fallback: "", $variant, $($path).+)
-    };
     ($name:literal, $raw:literal, $config:literal, fallback: $fallback:literal, $variant:ident, $($path:ident).+) => {
+        pref_field!($name, $raw, concat!($config, ";", $fallback), $variant, $($path).+)
+    };
+    ($name:literal, $raw:literal, $config:expr, $variant:ident, $($path:ident).+) => {
         StructField {
-            name: $name,
             raw_tag: $raw,
-            config_tag: $config,
-            fallback_config_tag: $fallback,
+            config_tags: {
+                const CONFIG_TAGS: &str = $config;
+                assert!(
+                    !($raw.is_empty() && CONFIG_TAGS.is_empty()),
+                    concat!("raw or config tag required for field ", $name)
+                );
+                CONFIG_TAGS
+            },
             get: |p| FieldValue::$variant(p.$($path).+.clone()),
             set: |p, v| match v {
                 FieldValue::$variant(x) => p.$($path).+ = x,
@@ -1574,21 +1550,13 @@ static UNSTABLE_NAME_INDEX: LazyLock<FxHashMap<&'static str, usize>> = LazyLock:
 // Go: ls/lsutil/userpreferences.go:577 collectFieldInfos (at 673a5f17d713; removed by ts#64554, which generates the per-field code in ls/lsutil/userpreferences_generated.go)
 // PORT: Go takes a `reflect.Type` and an index path and recurses into
 // untagged struct fields. The field table is already flat, so every entry
-// is a tagged field; the Go panic for an untagged non-struct field stays.
+// is a tagged field.
 fn collect_field_infos(fields: &'static [StructField]) -> Vec<FieldInfo> {
     let mut infos = Vec::new();
     for field in fields {
         let raw_tag = field.raw_tag;
-        let config_tag = field.config_tag;
-
-        if raw_tag.is_empty() && config_tag.is_empty() {
-            crate::core::go_panic(format!(
-                "raw or config tag required for field {}",
-                field.name
-            ));
-        }
-
-        let fallback_config_tag = field.fallback_config_tag;
+        let mut config_tags = field.config_tags.split(';');
+        let config_tag = config_tags.next().unwrap_or("");
 
         let mut info = FieldInfo {
             raw_name: "",
@@ -1617,11 +1585,8 @@ fn collect_field_infos(fields: &'static [StructField]) -> Vec<FieldInfo> {
             info.config_path = config_path.path;
             info.config_invert = config_path.invert;
         }
-        if !fallback_config_tag.is_empty() {
-            for tag in fallback_config_tag.split(';') {
-                info.fallback_config_paths.push(parse_config_path_tag(tag));
-            }
-        }
+        info.fallback_config_paths
+            .extend(config_tags.map(parse_config_path_tag));
 
         infos.push(info);
     }
@@ -1827,9 +1792,11 @@ fn set_field_from_value(p: &mut UserPreferences, info: &FieldInfo, val: &LspAny)
     }
 }
 
-// Go: ls/lsutil/userpreferences.go:793 (*UserPreferences).MarshalJSONTo (at 673a5f17d713; ts#64554 generates it: ls/lsutil/userpreferences_generated.go:1053 UserPreferences.MarshalJSONTo)
-impl MarshalerTo for UserPreferences {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
+impl Custom<Json> for UserPreferences {
+    const NAME: &'static str = "lsutil.UserPreferences";
+
+    // Go: ls/lsutil/userpreferences_generated.go:1053 UserPreferences.MarshalJSONTo
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
         let mut config: IndexMap<String, LspAny> = IndexMap::new();
 
         for info in FIELD_INFO_CACHE.iter() {
@@ -1863,7 +1830,17 @@ impl MarshalerTo for UserPreferences {
         sort_keys_deterministic(&mut config);
         config.marshal_json_to(enc)
     }
+
+    // Go: ls/lsutil/userpreferences.go:184 (*UserPreferences).UnmarshalJSONFrom
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let mut config: IndexMap<String, LspAny> = IndexMap::new();
+        json_unmarshal_decode(dec, &mut config)?;
+        // Start with defaults, then overlay parsed values
+        *self = new_default_user_preferences().with_config(&config);
+        Ok(())
+    }
 }
+goport_cell::shape_custom!(Json, UserPreferences);
 
 // PORT: the Go `json.Deterministic(true)` map key order, applied to every
 // nested object. `String` `Ord` is the bytewise Go `slices.Sort` order.
@@ -1935,17 +1912,6 @@ fn serialize_field(field: &FieldValue) -> LspAny {
     }
 }
 
-// Go: ls/lsutil/userpreferences.go:184 (*UserPreferences).UnmarshalJSONFrom
-impl UnmarshalerFrom for UserPreferences {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut config: IndexMap<String, LspAny> = IndexMap::new();
-        json_unmarshal_decode(dec, &mut config)?;
-        // Start with defaults, then overlay parsed values
-        *self = new_default_user_preferences().with_config(&config);
-        Ok(())
-    }
-}
-
 // --- Helper methods ---
 
 impl UserPreferences {
@@ -1971,14 +1937,6 @@ impl UserPreferences {
             "",
             crate::frontend::vfs::vfsmatch::Usage::Exclude,
             use_case_sensitive_file_names,
-        )
-    }
-
-    // Go: ls/lsutil/userpreferences.go:215 (UserPreferences).IsModuleSpecifierExcluded
-    pub fn is_module_specifier_excluded(&self, module_specifier: &str) -> bool {
-        crate::modulespecifiers::is_excluded_by_regex(
-            module_specifier,
-            &self.auto_import_specifier_exclude_regexes,
         )
     }
 }
@@ -2018,16 +1976,6 @@ pub fn parse_user_preferences(items: &IndexMap<String, LspAny>) -> UserPreferenc
         }
     }
     prefs
-}
-
-// PORT: Go `strings.ToLower` maps each rune with the simple (one rune)
-// `unicode.ToLower`. The first char of Rust `char::to_lowercase` is that
-// mapping (U+0130 is the only multi-char case, and it starts with 'i'). Rust
-// `str::to_lowercase` also applies the final-sigma rule, which Go does not.
-fn strings_to_lower(s: &str) -> String {
-    s.chars()
-        .map(|c| c.to_lowercase().next().unwrap_or(c))
-        .collect()
 }
 
 #[cfg(test)]

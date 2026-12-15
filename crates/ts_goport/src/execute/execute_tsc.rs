@@ -178,12 +178,11 @@ fn stop_tracing(sys: &dyn System) {
 /// True when `arg`, the first command-line argument, starts build mode:
 /// `-b`, `--b`, `-build` or `--build` in any case.
 // Go: execute/tsc.go:55 `switch strings.ToLower(commandLineArgs[0]) { case "-b", "--b", "-build", "--build":`
-// PORT: Go `strings.ToLower` maps each rune with `unicode.ToLower`, so
 // `-buİld` (U+0130) is build mode, and the build parser finds the option
-// (tsoptions `NameMap`). Rust `str::to_lowercase` maps U+0130 to two chars.
+// (tsoptions `NameMap`).
 #[must_use]
 pub fn is_build_flag(arg: &str) -> bool {
-    let lower = crate::frontend::tsoptions::decls::strings_to_lower(arg);
+    let lower = crate::gostd::strings::to_lower(arg);
     matches!(lower.as_str(), "-b" | "--b" | "-build" | "--build")
 }
 
@@ -589,8 +588,7 @@ pub(crate) fn install_program(host: Rc<dyn CompilerHost>, config: Rc<ParsedComma
 
 /// Go `compiler.NewProgram(compiler.ProgramOptions{Config, Host})` in a
 /// process that makes a new program for each build (watch mode, `tsc -b`):
-/// the frontend program. The caller marks its new parses freeable
-/// (`program::mark_freeable_parses`) and makes its program version
+/// the frontend program. The caller makes its program version
 /// (`program::new_program_version`), which is not current, and which the
 /// caller releases (`program::release_program`).
 pub(crate) fn new_frontend_program(

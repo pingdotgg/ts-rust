@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/async_function.go AsyncFunction
 pub static ASYNC_FUNCTION: Rule = Rule {
     name: "asyncFunction",
-    group: "effectNative",
-    description: "Warns when declaring async functions and suggests using Effect values and Effect.gen for async control flow",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377081],
     run: run_async_function,
 };
@@ -43,7 +40,7 @@ fn run_async_function(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, n);
     }

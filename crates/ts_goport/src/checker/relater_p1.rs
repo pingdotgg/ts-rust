@@ -312,8 +312,8 @@ impl PlainResultTable {
 /// `len` empty slots of a `PlainResultTable`.
 ///
 /// PERF: prefault1. The probe reads a slot before it writes one, and
-/// `vec![0; len]` is calloc, where jemalloc does not write a fresh extent. A
-/// read first maps the huge zero page over its 2 MiB block. On Linux up to
+/// `vec![0; len]` is calloc, which does not write fresh memory. A read first
+/// maps the huge zero page over its 2 MiB block. On Linux up to
 /// 6.12 (6.13: "Do not shatter hugezeropage on wp-fault") the first write
 /// splits it, and each 4 KiB page then takes a copy-on-write fault with a
 /// TLB shootdown to the other checker threads (zod MT: about 3,200 such
@@ -782,8 +782,7 @@ impl Checker {
             return false;
         }
         // PORT: Go keys by `ast.GetSymbolId`; `EnumRelationKey` holds symbol handles.
-        // The Go calls give the symbols their ids, so they are made too
-        // (`ValueSymbolLinkStore`).
+        // The Go calls give the symbols their ids, so they are made too.
         get_symbol_id(source_symbol);
         get_symbol_id(target_symbol);
         let key = EnumRelationKey {
@@ -1032,11 +1031,10 @@ impl Checker {
                 && error_node.is_some()
                 && result == Ternary::FALSE
                 && source_symbol.is_some()
-                && self.export_type_links.has(source_symbol)
             {
                 let (originating_import, links_target) = {
-                    let links = self.export_type_links.get(source_symbol);
-                    (links.originating_import, links.target)
+                    let links = self.find_export_type_links(source_symbol);
+                    (links.originating_import(), links.target())
                 };
                 if originating_import.is_some() && !is_import_call(originating_import) {
                     let links_target_type = self.get_type_of_symbol(links_target);
@@ -1611,7 +1609,7 @@ impl Checker {
                 // `SourceFileInfo.path` field.
                 if declaration.is_some()
                     && !is_source_file_default_library(
-                        &source_file_info(get_source_file_of_node(declaration)).path,
+                        &source_file_info(get_source_file_of_node(declaration)).path(),
                     )
                 {
                     issued_elaboration = true;
@@ -1638,7 +1636,7 @@ impl Checker {
                 property_name = self.type_to_string(name_type);
             }
             if !is_source_file_default_library(
-                &source_file_info(get_source_file_of_node(target_node)).path,
+                &source_file_info(get_source_file_of_node(target_node)).path(),
             ) {
                 let target_string = self.type_to_string(target);
                 diagnostic.add_related_info(Some(create_diagnostic_for_node(
@@ -1800,11 +1798,7 @@ impl Checker {
     // and no required properties, call/construct signatures or index signatures
     pub fn is_weak_type(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            // PERF: a resolved type reads its members here; the rest is out
-            // of line (with the switch on, the Go body of #64475).
-            if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-                return self.is_weak_unresolved_object_type(t);
-            }
+            self.resolve_structured_type_members(t);
             // PERF: memberflags1. A resolved type keeps its answer in
             // `TypeId::is_weak`. The answer reads the properties, the
             // signatures, the index infos and each property's `OPTIONAL`
@@ -1828,29 +1822,6 @@ impl Checker {
         false
     }
 
-    /// `is_weak_type` of an object type whose members are not resolved.
-    #[inline(never)]
-    fn is_weak_unresolved_object_type(&mut self, t: TypeId) -> bool {
-        if self.lazy_members {
-            // The answer is kept as for a resolved type (`is_weak_type`).
-            let keep = !self.weak_bits_off && self.members_in_progress == 0;
-            if keep && t.weak_known() {
-                return t.is_weak();
-            }
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::is_weak_object_type_lazy as fn(&mut Self, TypeId) -> bool,
-            );
-            let weak = lazy(self, t);
-            if keep {
-                t.set_is_weak(weak);
-                t.set_weak_known(true);
-            }
-            return weak;
-        }
-        self.resolve_structured_type_members(t);
-        self.is_weak_resolved_object_type(t)
-    }
-
     /// `is_weak_resolved_object_type`, and keep the answer in the type
     /// (`TypeId::is_weak`), unless `weak_bits_off` is set.
     #[inline(never)]
@@ -1866,12 +1837,11 @@ impl Checker {
     /// `is_weak_type` of a resolved object type.
     #[inline(always)]
     fn is_weak_resolved_object_type(&self, t: TypeId) -> bool {
-        let resolved = t.as_structured_type();
-        resolved.signatures().is_empty()
-            && resolved.index_infos().is_empty()
-            && !resolved.properties().is_empty()
-            && resolved
-                .properties()
+        t.signatures().is_empty()
+            && t.index_infos().is_empty()
+            && t.has_properties()
+            && self
+                .layout_properties(t)
                 .into_iter()
                 .all(|p| p.flags().intersects(SymbolFlags::OPTIONAL))
     }

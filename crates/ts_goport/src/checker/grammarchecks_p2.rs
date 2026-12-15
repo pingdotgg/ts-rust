@@ -10,8 +10,6 @@ use crate::diagnostics::Message;
 /// (`get_effective_property_name_key`). The first 8 names stay inline and
 /// are found by id, as Go's small map holds up to 8 keys without a table.
 /// The ninth name moves them all to the hash map.
-// PERF: parentname1. The map had `Cow<str>` keys, hashed byte by byte, and
-// a new table that grew from empty for each object literal (checkline1).
 #[derive(Default)]
 struct SeenPropertyNames {
     small: SmallVec<[(Name, DeclarationMeaning); 8]>,
@@ -53,14 +51,12 @@ impl Checker {
         let heritage_clauses = node.heritage_clauses();
         if !heritage_clauses.is_nil() {
             let mut seen_extends_clause = false;
-            for heritage_clause_node in heritage_clauses.nodes().iter() {
-                let heritage_clause = heritage_clause_node;
-
+            for heritage_clause in heritage_clauses.nodes().iter() {
                 match heritage_clause.token() {
                     SyntaxKind::ExtendsKeyword => {
                         if seen_extends_clause {
                             return self.grammar_error_on_first_token(
-                                heritage_clause_node,
+                                heritage_clause,
                                 diag::X_extends_clause_already_seen,
                                 args![],
                             );
@@ -69,7 +65,7 @@ impl Checker {
                     }
                     SyntaxKind::ImplementsKeyword => {
                         return self.grammar_error_on_first_token(
-                            heritage_clause_node,
+                            heritage_clause,
                             diag::Interface_declaration_cannot_have_implements_clause,
                             args![],
                         );
@@ -178,14 +174,8 @@ impl Checker {
     ) -> bool {
         let mut seen = SeenPropertyNames::default();
 
-        // PORT: Go reads `node.Properties.Nodes` with a nil check; `properties()`
-        // is empty for a nil list.
-        let properties = node.properties();
-        for prop in properties {
-            // PERF: deferbody1. Go reads `prop.Kind` as a field in each test;
-            // here it is read once.
-            let prop_kind = prop.kind();
-            if prop_kind == SyntaxKind::SpreadAssignment {
+        for prop in node.properties() {
+            if is_spread_assignment(prop) {
                 let spread_expression = prop.expression();
                 if in_destructuring {
                     // a rest property cannot be destructured any further
@@ -208,7 +198,7 @@ impl Checker {
                 self.check_grammar_computed_property_name(name);
             }
 
-            if prop_kind == SyntaxKind::ShorthandPropertyAssignment && !in_destructuring {
+            if is_shorthand_property_assignment(prop) && !in_destructuring {
                 let object_assignment_initializer = prop.object_assignment_initializer();
                 if object_assignment_initializer.is_some() {
                     // having objectAssignmentInitializer is only valid in an ObjectAssignmentPattern.
@@ -242,25 +232,13 @@ impl Checker {
             }
 
             // Modifiers are never allowed on properties except for 'async' on a method declaration
-            // PERF: deferbody1. A published store node with no modifier bits
-            // has no modifier list, so its node data is not read for the
-            // list. `check_grammar_modifiers` (grammarchecks_p1.rs) gives the
-            // reason: each of Go's parser sites makes a list with one or more
-            // nodes, and each modifier and decorator kind has a flag. The
-            // fast path relies on that in every build; the debug_assert only
-            // checks it in debug builds (as there).
-            let modifiers = if frozen_store_modifier_flags(prop) == Some(ModifierFlags::NONE) {
-                debug_assert!(prop.modifiers().is_nil(), "modifier bits without a list");
-                NodeSlice::default()
-            } else {
-                prop.modifier_nodes()
-            };
+            let modifiers = prop.modifier_nodes();
             if modifiers.len() != 0 {
                 if can_have_modifiers(prop) {
                     for m in modifiers.iter() {
                         if is_modifier(m)
                             && (m.kind() != SyntaxKind::AsyncKeyword
-                                || prop_kind != SyntaxKind::MethodDeclaration)
+                                || !is_method_declaration(prop))
                         {
                             self.grammar_error_on_node(
                                 m,
@@ -291,7 +269,7 @@ impl Checker {
             //    d.IsAccessorDescriptor(previous) is true and IsAccessorDescriptor(propId.descriptor) is true
             // and either both previous and propId.descriptor have[[Get]] fields or both previous and propId.descriptor have[[Set]] fields
             let current_kind: DeclarationMeaning;
-            match prop_kind {
+            match prop.kind() {
                 SyntaxKind::ShorthandPropertyAssignment | SyntaxKind::PropertyAssignment => {
                     // PORT: Go reads `NamedMemberBase.PostfixToken` from the concrete
                     // node; `postfix_token()` (Go `Node.PostfixToken()`) reads the same
@@ -394,11 +372,10 @@ impl Checker {
         self.check_grammar_jsx_name(node.tag_name());
         self.check_grammar_type_arguments(node, node.type_argument_list());
         let mut seen: FxHashSet<String> = FxHashSet::default();
-        for attr_node in node.attributes().properties().iter() {
-            if attr_node.kind() == SyntaxKind::JsxSpreadAttribute {
+        for attr in node.attributes().properties().iter() {
+            if attr.kind() == SyntaxKind::JsxSpreadAttribute {
                 continue;
             }
-            let attr = attr_node;
             let name = attr.name();
             let initializer = attr.initializer();
             let text_of_name = name.text().to_string();
@@ -468,8 +445,7 @@ impl Checker {
         &mut self,
         for_in_or_of_statement: Node,
     ) -> bool {
-        let as_node = for_in_or_of_statement;
-        if self.check_grammar_statement_in_ambient_context(as_node) {
+        if self.check_grammar_statement_in_ambient_context(for_in_or_of_statement) {
             return true;
         }
 
@@ -481,8 +457,8 @@ impl Checker {
                 .flags()
                 .intersects(NodeFlags::AWAIT_CONTEXT)
             {
-                let source_file = get_source_file_of_node(as_node);
-                if is_in_top_level_context(as_node) {
+                let source_file = get_source_file_of_node(for_in_or_of_statement);
+                if is_in_top_level_context(for_in_or_of_statement) {
                     if !self.has_parse_diagnostics(source_file) {
                         if !is_effective_external_module(source_file, self.compiler_options) {
                             self.add_diagnostic(create_diagnostic_for_node(
@@ -499,8 +475,9 @@ impl Checker {
                             | ModuleKind::NODE18
                             | ModuleKind::NODE20
                             | ModuleKind::NODE_NEXT => {
-                                let source_file_meta_data =
-                                    get_source_file_meta_data(&source_file_info(source_file).path);
+                                let source_file_meta_data = get_source_file_meta_data(
+                                    &source_file_info(source_file).path(),
+                                );
                                 if source_file_meta_data.implied_node_format
                                     == ModuleKind::COMMON_JS
                                 {
@@ -567,7 +544,7 @@ impl Checker {
         }
 
         let initializer = for_in_or_of_statement.initializer();
-        if is_for_of_statement(as_node)
+        if is_for_of_statement(for_in_or_of_statement)
             && !for_in_or_of_statement
                 .flags()
                 .intersects(NodeFlags::AWAIT_CONTEXT)
@@ -583,9 +560,8 @@ impl Checker {
         }
 
         if initializer.kind() == SyntaxKind::VariableDeclarationList {
-            let variable_list = initializer;
-            if !self.check_grammar_variable_declaration_list(variable_list) {
-                let declarations = variable_list.declarations().nodes();
+            if !self.check_grammar_variable_declaration_list(initializer) {
+                let declarations = initializer.declarations().nodes();
 
                 // declarations.length can be zero if there is an error in variable declaration in for-of or for-in
                 // See http://www.ecma-international.org/ecma-262/6.0/#sec-for-in-and-for-of-statements for details
@@ -714,11 +690,10 @@ impl Checker {
                 );
             }
 
-            let parameter_node = get_set_accessor_value_parameter(accessor);
-            if parameter_node.is_nil() {
+            let parameter = get_set_accessor_value_parameter(accessor);
+            if parameter.is_nil() {
                 panic!("Return value does not match parameter count assertion.");
             }
-            let parameter = parameter_node;
             if parameter.dot_dot_dot_token().is_some() {
                 return self.grammar_error_on_node(
                     parameter.dot_dot_dot_token(),
@@ -776,22 +751,21 @@ impl Checker {
             let parent = walk_up_parenthesized_types(node.parent());
             match parent.kind() {
                 SyntaxKind::VariableDeclaration => {
-                    let decl = parent;
-                    if decl.name().kind() != SyntaxKind::Identifier {
+                    if parent.name().kind() != SyntaxKind::Identifier {
                         return self.grammar_error_on_node(
                             node,
                             diag::X_unique_symbol_types_may_not_be_used_on_a_variable_declaration_with_a_binding_name,
                             args![],
                         );
                     }
-                    if !is_variable_declaration_in_variable_statement(decl) {
+                    if !is_variable_declaration_in_variable_statement(parent) {
                         return self.grammar_error_on_node(
                             node,
                             diag::X_unique_symbol_types_are_only_allowed_on_variables_in_a_variable_statement,
                             args![],
                         );
                     }
-                    if !decl.parent().flags().intersects(NodeFlags::CONST) {
+                    if !parent.parent().flags().intersects(NodeFlags::CONST) {
                         return self.grammar_error_on_node(
                             parent.name(),
                             diag::A_variable_whose_type_is_a_unique_symbol_type_must_be_const,
@@ -1202,9 +1176,8 @@ impl Checker {
         } else {
             let elements = name.elements();
             for element in elements.iter() {
-                let binding_element = element;
-                if binding_element.name().is_some() {
-                    self.check_grammar_name_in_let_or_const_declarations(binding_element.name());
+                if element.name().is_some() {
+                    self.check_grammar_name_in_let_or_const_declarations(element.name());
                 }
             }
         }
@@ -1320,7 +1293,7 @@ impl Checker {
                         | ModuleKind::NODE20
                         | ModuleKind::NODE_NEXT => {
                             let source_file_meta_data =
-                                get_source_file_meta_data(&source_file_info(source_file).path);
+                                get_source_file_meta_data(&source_file_info(source_file).path());
                             if source_file_meta_data.implied_node_format == ModuleKind::COMMON_JS {
                                 if !span_calculated {
                                     span = get_range_of_token_at_position(source_file, node.pos());

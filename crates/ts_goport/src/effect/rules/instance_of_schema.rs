@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// This rule is disabled by default.
 pub static INSTANCE_OF_SCHEMA: Rule = Rule {
     name: "instanceOfSchema",
-    group: "effectNative",
-    description: "Suggests using Schema.is instead of instanceof for Effect Schema types",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377042],
     run: run_instance_of_schema,
 };
@@ -55,22 +52,21 @@ pub fn analyze_instance_of_schema(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Inst
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
     while let Some(i) = node_to_visit.pop() {
         let node = order.node(i);
         if is_instance_of_expression(node) {
-            let bin_expr = node;
-            let right_expr = bin_expr.right();
+            let right_expr = node.right();
             let right_type = tp.get_type_at_location(right_expr);
             if right_type.is_some() && tp.is_schema_type(right_type) {
                 matches.push(InstanceOfSchemaMatch {
                     source_file: sf,
                     location: get_error_range_for_node(sf, node),
                     instance_of_node: node,
-                    left_expr: bin_expr.left(),
+                    left_expr: node.left(),
                     right_expr,
                 });
             }

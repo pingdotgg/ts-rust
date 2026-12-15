@@ -1,0 +1,127 @@
+//! Data that `parts/goport_util/build.rs` packed: data that most runs do not
+//! read. Each user unpacks its data once, on the first use, and keeps it.
+//!
+//! A native build packs with deflate, whose decoder is in the binary for the
+//! `loc/*.json.gz` files (`diagnostics_loc.rs`). It is 7 times faster than
+//! LZMA, and LZMA saves less than its decoder adds. The wasm build has the
+//! LZMA decoder for the libs (`frontend/bundled/embed.rs`), and no deflate.
+// PORT: not in Go.
+
+/// The identifier tables of `scanner_util.rs`, for `Reader`, not packed.
+pub static IDENTIFIER_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/identifiers.bin"));
+
+/// The JavaScript case tables of `scanner_util.rs`, packed.
+pub static JS_CASE_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/js_case.bin"));
+
+/// The lists of `frontend/scanner/unicode_property_names.rs`, packed.
+pub static PROPERTY_NAMES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/property_names.bin"));
+
+/// The tables of `locale/tables.rs` that parse a language tag, packed.
+pub static LOCALE_PARSE_TABLES: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/locale_parse.bin"));
+
+/// The tables of `locale/tables.rs` that match a language tag, packed.
+pub static LOCALE_MATCH_TABLES: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/locale_match.bin"));
+
+/// The lines of `effect/rules/outdated_api_db.txt` that have a hint, packed.
+pub static OUTDATED_APIS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outdated_apis.bin"));
+
+/// The bytes of `packed`: their number (4 bytes, little endian) and a raw
+/// deflate stream.
+#[cfg(not(target_family = "wasm"))]
+#[must_use]
+pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
+    let (len, stream) = packed.split_first_chunk().expect("a size");
+    let mut bytes = vec![0; u32::from_le_bytes(*len) as usize];
+    let written = miniz_oxide::inflate::decompress_slice_iter_to_slice(
+        &mut bytes,
+        std::iter::once(stream),
+        false,
+        true,
+    );
+    assert_eq!(written, Ok(bytes.len()), "build.rs packs the data");
+    bytes
+}
+
+/// The bytes of `packed`: an `.lzma` stream.
+#[cfg(target_family = "wasm")]
+#[must_use]
+pub fn unpack_bytes(packed: &[u8]) -> Vec<u8> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    lzma_rust2::LzmaReader::new_mem_limit(packed, u32::MAX, None)
+        .and_then(|mut reader| reader.read_to_end(&mut bytes))
+        .expect("build.rs packs the data");
+    bytes
+}
+
+/// The text of `packed`.
+#[must_use]
+pub fn unpack(packed: &[u8]) -> String {
+    String::from_utf8(unpack_bytes(packed)).expect("a packed text is UTF-8")
+}
+
+/// Reads the packed tables: what the writers of build.rs wrote (`write_int`,
+/// `write_ranges`, `write_rows`, `write_bytes`).
+pub struct Reader(pub &'static [u8]);
+
+impl Reader {
+    /// An unsigned number: LEB128.
+    pub fn int(&mut self) -> u32 {
+        let (mut n, mut shift) = (0, 0);
+        loop {
+            let (&byte, rest) = self.0.split_first().expect("a packed number");
+            self.0 = rest;
+            n |= u32::from(byte & 0x7F) << shift;
+            if byte < 0x80 {
+                return n;
+            }
+            shift += 7;
+        }
+    }
+
+    /// A signed number: twice its size, and the sign in the low bit.
+    pub fn signed(&mut self) -> i32 {
+        let n = self.int();
+        let size = (n >> 1) as i32;
+        if n & 1 == 0 { size } else { -size }
+    }
+
+    /// Sorted ranges (first, last): their number, and for each one its
+    /// distance from the range before it and its length.
+    pub fn ranges(&mut self) -> Vec<(u32, u32)> {
+        let mut end = 0;
+        (0..self.int())
+            .map(|_| {
+                let start = end + self.int();
+                end = start + self.int();
+                (start, end)
+            })
+            .collect()
+    }
+
+    /// The rows of a table of numbers: their number, and then the columns.
+    pub fn rows<const N: usize, T>(&mut self, row: impl FnMut([u16; N]) -> T) -> Vec<T> {
+        let mut rows = vec![[0; N]; self.int() as usize];
+        for column in 0..N {
+            for row in &mut rows {
+                row[column] = self.int() as u16;
+            }
+        }
+        rows.into_iter().map(row).collect()
+    }
+
+    /// Bytes, after their number.
+    pub fn bytes(&mut self) -> &'static [u8] {
+        let len = self.int() as usize;
+        let (bytes, rest) = self.0.split_at(len);
+        self.0 = rest;
+        bytes
+    }
+
+    /// A text, in the form of `bytes`.
+    pub fn text(&mut self) -> &'static str {
+        std::str::from_utf8(self.bytes()).expect("a packed text is UTF-8")
+    }
+}

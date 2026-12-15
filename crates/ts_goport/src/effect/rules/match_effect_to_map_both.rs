@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// and success channels through Effect.fail and Effect.succeed, respectively.
 pub static MATCH_EFFECT_TO_MAP_BOTH: Rule = Rule {
     name: "matchEffectToMapBoth",
-    group: "style",
-    description: "Suggests Effect.mapBoth when Effect.matchEffect only transforms the failure and success channels",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377126],
     run: run_match_effect_to_map_both,
 };

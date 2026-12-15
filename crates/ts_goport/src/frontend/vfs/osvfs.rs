@@ -8,6 +8,7 @@
 
 use crate::frontend::nativepath::is_network_path;
 use crate::frontend::prelude::*;
+use crate::gostd::unicode;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::ffi::{OsStr, OsString};
@@ -263,34 +264,14 @@ fn is_file_system_case_sensitive() -> bool {
 fn swap_case(str: &str) -> String {
     str.chars()
         .map(|r| {
-            let upper = simple_to_upper(r);
+            let upper = unicode::to_upper(r);
             if upper == r {
-                simple_to_lower(r)
+                unicode::to_lower(r)
             } else {
                 upper
             }
         })
         .collect()
-}
-
-// PORT: Go `unicode.ToUpper` uses the simple one-rune case mapping. Rust
-// only has the full mapping; a mapping to more than one char is treated as
-// no simple mapping.
-fn simple_to_upper(r: char) -> char {
-    let mut it = r.to_uppercase();
-    match (it.next(), it.next()) {
-        (Some(c), None) => c,
-        _ => r,
-    }
-}
-
-// PORT: Go `unicode.ToLower`; see `simple_to_upper`.
-fn simple_to_lower(r: char) -> char {
-    let mut it = r.to_lowercase();
-    match (it.next(), it.next()) {
-        (Some(c), None) => c,
-        _ => r,
-    }
 }
 
 impl Fs for OsFs {

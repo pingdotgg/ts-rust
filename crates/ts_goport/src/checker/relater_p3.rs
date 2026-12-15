@@ -958,22 +958,19 @@ impl Checker {
         out: &mut SmallVec<[TypeId; 4]>,
     ) {
         let value = self.string_literal_go_bytes(source);
-        for (&template, span) in templates.iter().zip(&ends.spans) {
-            let Some((offset, start_len, end_len)) = *span else {
-                out.push(template);
+        let mut first = 0;
+        for (start, count) in &ends.starts {
+            let run = first..first + count;
+            first = run.end;
+            let Some(rest) = value.strip_prefix(&**start) else {
                 continue;
             };
-            let start = &ends.bytes[offset..offset + start_len];
-            let end = &ends.bytes[offset + start_len..offset + start_len + end_len];
-            // The first byte of each text rejects most pairs without a
-            // `memcmp` call. The length test comes first, so `value` has
-            // those bytes when a text is not empty.
-            if value.len() >= start_len + end_len
-                && start.first().is_none_or(|b| value[0] == *b)
-                && end.last().is_none_or(|b| value[value.len() - 1] == *b)
-                && literal_part_ends_match(&value, &value, true, start, end)
-            {
-                out.push(template);
+            for i in run {
+                let end = &*ends.ends[i];
+                // The last byte rejects most pairs without a `memcmp` call.
+                if end.is_empty() || rest.last() == end.last() && rest.ends_with(end) {
+                    out.push(templates[i]);
+                }
             }
         }
     }
@@ -1226,7 +1223,7 @@ impl Checker {
             return true;
         }
         if source_flags.intersects(TypeFlags::STRING_LITERAL) {
-            let value = self.get_string_literal_value_ref(source);
+            let value = self.get_string_literal_value(source);
             return target_flags.intersects(TypeFlags::NUMBER)
                 && is_valid_number_string(value, false /*roundTripOnly*/)
                 || target_flags.intersects(TypeFlags::BIG_INT)
@@ -2111,33 +2108,33 @@ pub(crate) fn misses_text_ends(ends: u64, target: TypeId) -> bool {
 /// again (`template_candidates_of_string_literal`).
 // PERF (sortmisc1): no Go type. Go `removeStringLiteralsMatchedByTemplateLiterals`
 // tests every (string literal, template) pair, and almost every pair fails
-// this test (immich: 22.3 M pairs, none passed).
+// this test (immich: 22.3 M pairs, none passed). The templates of a union are
+// sorted by their texts, so many neighbors have one start text: `AutoFill` of
+// the DOM library has 432 templates that start with `section-`.
 pub(crate) struct TemplateLiteralEnds {
-    /// The start text and then the end text of each template literal.
-    bytes: Vec<u8>,
-    /// For each type of the list: the offset of its start text in `bytes`
-    /// and the lengths of its start and end texts, or `None` for a string
-    /// mapping.
-    spans: Vec<Option<(usize, usize, usize)>>,
+    /// Each run of templates with one start text, and its length.
+    starts: SmallVec<[(Cow<'static, [u8]>, usize); 4]>,
+    /// The end text of each template. A string mapping has two empty texts.
+    ends: Vec<Cow<'static, [u8]>>,
 }
 
 impl TemplateLiteralEnds {
-    pub(crate) fn new(c: &Checker, templates: &[TypeId]) -> Self {
-        let mut bytes = Vec::new();
-        let spans = templates
-            .iter()
-            .map(|&template| {
-                if !template.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
-                    return None;
-                }
-                let (start, end) = template_literal_end_texts(template);
-                let offset = bytes.len();
-                bytes.extend_from_slice(&start);
-                bytes.extend_from_slice(&end);
-                Some((offset, start.len(), end.len()))
-            })
-            .collect();
-        TemplateLiteralEnds { bytes, spans }
+    pub(crate) fn new(templates: &[TypeId]) -> Self {
+        let mut starts: SmallVec<[(Cow<'static, [u8]>, usize); 4]> = SmallVec::new();
+        let mut ends = Vec::with_capacity(templates.len());
+        for &template in templates {
+            let (start, end) = if template.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
+                template_literal_end_texts(template)
+            } else {
+                Default::default()
+            };
+            match starts.last_mut() {
+                Some((last, count)) if *last == start => *count += 1,
+                _ => starts.push((start, 1)),
+            }
+            ends.push(end);
+        }
+        TemplateLiteralEnds { starts, ends }
     }
 }
 
@@ -2206,7 +2203,7 @@ type T9 = Uppercase<string>;
                 .collect();
             // `${string}` is `string`, not a template.
             assert_eq!((strings.len(), templates.len()), (8, 8));
-            let ends = TemplateLiteralEnds::new(c, &templates);
+            let ends = TemplateLiteralEnds::new(&templates);
             let (mut kept, mut matched) = (0, 0);
             for &s in &strings {
                 let mut candidates = SmallVec::new();
@@ -2223,7 +2220,7 @@ type T9 = Uppercase<string>;
                     &candidates[..],
                     &want[..],
                     "{:?}",
-                    c.get_string_literal_value_ref(s)
+                    c.get_string_literal_value(s)
                 );
                 kept += candidates.len();
                 for &t in &templates {
@@ -2232,7 +2229,7 @@ type T9 = Uppercase<string>;
                         assert!(
                             candidates.contains(&t),
                             "{:?}",
-                            c.get_string_literal_value_ref(s)
+                            c.get_string_literal_value(s)
                         );
                     }
                 }

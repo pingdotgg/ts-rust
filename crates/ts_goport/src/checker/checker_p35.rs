@@ -26,21 +26,15 @@ impl Checker {
     }
 
     // Go: checker/checker.go:32428 getSymbolOfNameOrPropertyAccessExpression
-    // PERF: noderef1 G1. `name_ref` is the view (`NodeRef`) of `name`: the
-    // kind and parent reads of the predicates below do one registry lookup
-    // per node, not one per read.
     pub fn get_symbol_of_name_or_property_access_expression(&mut self, mut name: Node) -> SymbolId {
-        let mut name_ref = NodeRef::new(name);
-        if is_declaration_name_ref(name_ref) {
-            return self.get_symbol_of_node(name_ref.parent().node());
+        if is_declaration_name(name) {
+            return self.get_symbol_of_node(name.parent());
         }
         let is_entity_name_kind = matches!(
-            name_ref.kind(),
+            name.kind(),
             SyntaxKind::Identifier | SyntaxKind::QualifiedName
         );
-        if name_ref.parent().kind() == SyntaxKind::ExportAssignment
-            && is_entity_name_expression(name)
-        {
+        if name.parent().kind() == SyntaxKind::ExportAssignment && is_entity_name_expression(name) {
             // Even an entity name expression that doesn't resolve as an entityname may still typecheck as a property access expression
             let success = self.resolve_entity_name(
                 name,
@@ -56,9 +50,7 @@ impl Checker {
             if success.is_some() && success != self.unknown_symbol {
                 return success;
             }
-        } else if is_entity_name_kind
-            && is_in_right_side_of_import_or_export_assignment_ref(name_ref)
-        {
+        } else if is_entity_name_kind && is_in_right_side_of_import_or_export_assignment(name) {
             // Since we already checked for ExportAssignment, this really could only be an Import
             let import_equals_declaration =
                 find_ancestor_kind(name, SyntaxKind::ImportEqualsDeclaration);
@@ -69,7 +61,7 @@ impl Checker {
         }
 
         if is_entity_name_kind {
-            let possible_import_node = is_import_type_qualifier_part_ref(name_ref);
+            let possible_import_node = is_import_type_qualifier_part(name);
             if possible_import_node.is_some() {
                 self.get_type_from_type_node(possible_import_node);
                 let sym = self.get_resolved_symbol_or_nil(name);
@@ -81,19 +73,14 @@ impl Checker {
             }
         }
 
-        loop {
-            let parent = name_ref.parent();
-            if !is_right_side_of_qualified_name_or_property_access_of(name_ref.node(), parent) {
-                break;
-            }
-            name_ref = parent;
+        while is_right_side_of_qualified_name_or_property_access(name) {
+            name = name.parent();
         }
-        name = name_ref.node();
 
-        if is_in_name_of_expression_with_type_arguments_or_heritage_type_reference_ref(name_ref) {
+        if is_in_name_of_expression_with_type_arguments_or_heritage_type_reference(name) {
             let mut meaning: SymbolFlags;
             if matches!(
-                name_ref.parent().kind(),
+                name.parent().kind(),
                 SyntaxKind::ExpressionWithTypeArguments | SyntaxKind::TypeReference
             ) {
                 // A heritage element name may appear in type space, value space, or both;
@@ -128,14 +115,14 @@ impl Checker {
             }
         }
 
-        if is_expression_node_ref(name_ref) {
+        if is_expression_node(name) {
             if node_is_missing(name) {
                 // Missing entity name.
                 return SymbolId::NIL;
             }
             let is_js_doc = is_js_doc_name_reference_context(name);
-            if name_ref.kind() == SyntaxKind::Identifier {
-                if is_jsx_tag_name_of(name, name_ref.parent()) && is_jsx_intrinsic_tag_name(name) {
+            if name.kind() == SyntaxKind::Identifier {
+                if is_jsx_tag_name(name) && is_jsx_intrinsic_tag_name(name) {
                     let symbol = self.get_intrinsic_tag_symbol(name.parent());
                     return if symbol == self.unknown_symbol {
                         SymbolId::NIL
@@ -175,7 +162,7 @@ impl Checker {
             } else if is_private_identifier(name) {
                 return self.get_symbol_for_private_identifier_expression(name);
             } else if is_property_access_expression(name) || is_qualified_name(name) {
-                let resolved_symbol = self.symbol_node_links.get(name).resolved_symbol;
+                let resolved_symbol = self.linked_symbol(name);
                 if resolved_symbol.is_some() {
                     return resolved_symbol;
                 }
@@ -185,24 +172,19 @@ impl Checker {
                         CheckMode::NORMAL,
                         false, /*writeOnly*/
                     );
-                    if self.symbol_node_links.get(name).resolved_symbol.is_nil()
-                        && !is_private_identifier(name.name())
-                    {
+                    if self.linked_symbol(name).is_nil() && !is_private_identifier(name.name()) {
                         let expr_type = self.check_expression_cached(name.expression());
                         let key_type = self.get_literal_type_from_property_name(name.name());
                         let index_symbol = self.get_applicable_index_symbol(expr_type, key_type);
-                        self.symbol_node_links.get(name).resolved_symbol = index_symbol;
+                        self.link_symbol(name, index_symbol);
                     }
                 } else {
                     self.check_qualified_name(name, CheckMode::NORMAL);
                 }
-                if self.symbol_node_links.get(name).resolved_symbol.is_nil()
-                    && is_js_doc
-                    && is_qualified_name(name)
-                {
+                if self.linked_symbol(name).is_nil() && is_js_doc && is_qualified_name(name) {
                     return self.resolve_js_doc_member_name(name);
                 }
-                return self.symbol_node_links.get(name).resolved_symbol;
+                return self.linked_symbol(name);
             }
         } else if is_entity_name(name) && is_type_reference_identifier(name) {
             let meaning = if name.parent().kind() == SyntaxKind::TypeReference {
@@ -236,31 +218,6 @@ impl Checker {
             );
         }
         SymbolId::NIL
-    }
-
-    // Go: checker/checker.go:32563 isThisPropertyAndThisTyped
-    pub fn is_this_property_and_this_typed(&mut self, node: Node) -> bool {
-        if node.expression().kind() == SyntaxKind::ThisKeyword {
-            let container = self.get_this_container(
-                node, false, /*includeArrowFunctions*/
-                false, /*includeClassComputedPropertyName*/
-            );
-            if is_function_like(container) {
-                let containing_literal = get_containing_object_literal(container);
-                if containing_literal.is_some() {
-                    let contextual_type = self.get_apparent_type_of_contextual_type(
-                        containing_literal,
-                        ContextFlags::NONE,
-                    );
-                    let t = self.get_this_type_of_object_literal_from_contextual_type(
-                        containing_literal,
-                        contextual_type,
-                    );
-                    return t.is_some() && !self.is_type_any(t);
-                }
-            }
-        }
-        false
     }
 
     // Go: checker/checker.go:32578 getTypeOfNode
@@ -473,7 +430,8 @@ impl Checker {
                     symbol.set_value_declaration(declarations[0]);
                     symbol.set_declarations(self.list(&declarations));
                     symbol.set_parent(t.symbol());
-                    self.value_symbol_links.get_by_id(symbol).resolved_type = info.value_type();
+                    self.value_symbol_links(symbol)
+                        .set_resolved_type(info.value_type());
                     info.set_index_symbol(symbol);
                 }
             }

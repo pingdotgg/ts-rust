@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/race_first_with_sleep_to_timeout.go RaceFirstWithSleepToTimeout
 pub static RACE_FIRST_WITH_SLEEP_TO_TIMEOUT: Rule = Rule {
     name: "raceFirstWithSleepToTimeout",
-    group: "style",
-    description: "Suggests Effect.timeoutOrElse when Effect.raceFirst has exactly one sleep- or delay-based timer arm",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377121],
     run: run_race_first_with_sleep_to_timeout,
 };

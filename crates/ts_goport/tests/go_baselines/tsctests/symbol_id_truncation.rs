@@ -9,7 +9,7 @@
 //!
 //! At the Go pin (ts#64711) a `valueSymbolLinks` read gives a symbol that
 //! has no id a block id (2^48 + n, 15 digits); only explicit
-//! `ast.GetSymbolId` calls give global ids (`ValueSymbolLinkStore`,
+//! `ast.GetSymbolId` calls give global ids (`Checker::value_symbol_links`,
 //! `ast::SymbolIdGenerator`). The first id of `k4` (and of `u` and `C.s`
 //! below) comes from a link read, so its name always has 15 digits, and
 //! every case here shows the members up to `w12`. Before ts#64711 the key
@@ -23,8 +23,8 @@
 //! followups38 added the ids that `NewChecker` gives to binder symbols
 //! (merge errors) and the programs of one process with `--singleThreaded`
 //! (`tsc -b`, watch), whose counters run on from one program to the next
-//! (`program::CheckerPool::carry_symbol_ids`). idcarry1 added the same for
-//! the default checkers and `--checkers N`.
+//! (`ast::get_symbol_id`). idcarry1 added the same for the default checkers
+//! and `--checkers N`.
 
 use ts_goport::execute::tsc::ExitStatus;
 use ts_goport::fswatch::{Event, EventKind};
@@ -450,12 +450,14 @@ fn build_def_expected(p1_ids: usize) -> String {
 // checker reads the links of `SharedArrayBuffer`, which gives it a block id,
 // and another names it (`getNameOfSymbolAsWritten`), which gives it a global
 // id if it has none. The first one wins, so p1 gives 34 global ids in most
-// runs and 35 in the others; with 1 or 2 checkers the name comes first and
-// p1 gives 35. The expected texts are
+// runs and 35 in the others. With 2 checkers it is the same race, but 35 is
+// the common result. With 1 checker the name comes first and p1 gives 35.
+// The expected texts are
 // the output of `tsgo-oracle-3e9236361fa9 -b --pretty false` (with the same
 // options) on the same files (idcarry1 `build-def`; the default printed
-// `#37 #38` in 51 of 52 runs and `#38 #39` once, `--checkers 1` and `2`
-// printed `#38 #39` in every run).
+// `#37 #38` in 51 of 52 runs and `#38 #39` once, `--checkers 2` printed
+// `#38 #39` in 255 of 300 runs and `#37 #38` in 45, `--checkers 1` printed
+// `#38 #39` in 300 of 300).
 #[test]
 fn ids_count_on_across_the_projects_of_tsc_b() {
     let output = build_def(&[]);
@@ -468,7 +470,11 @@ fn ids_count_on_across_the_projects_of_tsc_b() {
 #[test]
 fn ids_count_on_across_the_projects_of_tsc_b_with_one_or_two_checkers() {
     assert_eq!(build_def(&["--checkers", "1"]), build_def_expected(35));
-    assert_eq!(build_def(&["--checkers", "2"]), build_def_expected(35));
+    let output = build_def(&["--checkers", "2"]);
+    assert!(
+        [34, 35].map(build_def_expected).contains(&output),
+        "{output}"
+    );
 }
 
 #[test]

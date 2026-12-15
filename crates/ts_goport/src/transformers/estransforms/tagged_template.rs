@@ -1,7 +1,7 @@
 //! Port of Go `transformers/estransforms/taggedtemplate.go`.
 
 use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{TxVisitors, impl_es_transformer, source_file_is_external_module};
+use super::utilities::{TxVisitors, impl_es_transformer};
 use crate::prelude::*;
 use crate::printer::EmitContext;
 use crate::printer::factory::NodeFactory;
@@ -117,7 +117,7 @@ impl TaggedTemplateTransformer {
         // Create a variable to cache the template object if we're in a module.
         // Do not do this in the global scope, as any variable we currently generate could conflict with
         // variables from outside of the current compilation. In the future, we can revisit this behavior.
-        if source_file_is_external_module(self.current_source_file) {
+        if is_external_module(self.current_source_file) {
             let temp_var = f.new_unique_name("templateObject");
             self.tagged_template_string_declarations
                 .push(f.new_variable_declaration(temp_var, Node::NIL, Node::NIL, Node::NIL));

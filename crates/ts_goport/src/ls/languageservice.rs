@@ -120,8 +120,8 @@ impl<P: ProgramView> LanguageService<P> {
     // program has no such file).
     pub fn try_get_program_and_file(&self, file_name: &str) -> (&P, Node) {
         let program = self.get_program();
-        let file = program.source_file_root(file_name);
-        (program, file)
+        let file = program.get_source_file(file_name);
+        (program, file.map_or(Node::NIL, |file| file.root))
     }
 
     // Go: ls/languageservice.go:59 getProgramAndFile
