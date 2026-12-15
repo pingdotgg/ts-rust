@@ -5,7 +5,8 @@
 //! that for one of `part` facts, with frames on. When the last file is
 //! checked, nothing is unfinished. Then the slot of the fact is made empty,
 //! the fact is computed again, and the two values must have the same content.
-//! Each difference is a line in `file` (without one: in the error output):
+//! Each difference is a line. Direct ones go to the error output, or all go to
+//! `file`, with counts:
 //!
 //! - `direct`: the value was final at once. A read of unfinished state has no
 //!   `depends_on`, or the code asks what is known already;
@@ -833,6 +834,13 @@ impl Report {
     }
 
     fn print(&mut self) {
+        let Some((_, _, Some(file))) = settings() else {
+            let lines = self.lines.lines();
+            for line in lines.filter(|line| line.starts_with("RECHECK direct")) {
+                eprintln!("{line}");
+            }
+            return;
+        };
         let mut counts: Vec<_> = self.counts.iter().collect();
         counts.sort();
         let mut all = [0; 3];
@@ -848,10 +856,6 @@ impl Report {
         }
         let args: Vec<_> = std::env::args().skip(1).collect();
         let _ = writeln!(self.lines, "RECHECKED {all:?} in {}", args.join(" "));
-        let Some((_, _, Some(file))) = settings() else {
-            eprint!("{}", self.lines);
-            return;
-        };
         let mut options = std::fs::OpenOptions::new();
         let out = options.create(true).append(true).open(file);
         out.and_then(|mut out| std::io::Write::write_all(&mut out, self.lines.as_bytes()))
