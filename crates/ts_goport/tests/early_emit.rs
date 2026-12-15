@@ -216,15 +216,14 @@ fn build_task_with_syntax_errors_finishes_when_its_emit_ends() {
 /// `build/build_task.rs`): at least a fifth of the total time. Then an
 /// emit-only option change makes `tsc -b` emit every file with every check
 /// cached (Go N: Check time 0.000s, Emit time 0.030s): that emit is emit
-/// time, not check time, so the check time is less than the emit time. With
-/// jemalloc (not Windows) `Memory allocs` and `Aggregate Memory allocs`
-/// count its allocation requests: they were 0. Each bound compares two
-/// times of one run, so a load moves both sides. On a testbox, also with 4
-/// times as many busy threads as cores, the check was 52 to 81% of the
-/// total time (before #91: 0 to 2%, up to 0.011s, so a fixed bound of 2 ms
-/// passed there), and the emit-only emit time was more than its check time
-/// (by 0.024s or more idle, 0.064s or more under load; #91 without its
-/// fixup: always less).
+/// time, not check time, so the check time is less than the emit time.
+/// `Memory allocs` and `Aggregate Memory allocs` count the allocation
+/// requests: they were 0. Each bound compares two times of one run, so a
+/// load moves both sides. On a testbox, also with 4 times as many busy
+/// threads as cores, the check was 52 to 81% of the total time (before #91:
+/// 0 to 2%, up to 0.011s, so a fixed bound of 2 ms passed there), and the
+/// emit-only emit time was more than its check time (by 0.024s or more idle,
+/// 0.064s or more under load; #91 without its fixup: always less).
 #[test]
 fn build_statistics_time_the_started_check_and_emit() {
     let config = |extra: &str| {
@@ -260,13 +259,11 @@ fn build_statistics_time_the_started_check_and_emit() {
         "check time {check}s, emit time {emit}s:\n{emit_only}"
     );
 
-    if cfg!(all(feature = "jemalloc", not(windows))) {
-        let allocs = |name: &str| -> u64 {
-            statistic(&build, name).map_or(0, |value| value.parse().expect("a count"))
-        };
-        assert!(allocs("Memory allocs") > 0, "{build}");
-        assert!(allocs("Aggregate Memory allocs") > 0, "{build}");
-    }
+    let allocs = |name: &str| -> u64 {
+        statistic(&build, name).map_or(0, |value| value.parse().expect("a count"))
+    };
+    assert!(allocs("Memory allocs") > 0, "{build}");
+    assert!(allocs("Aggregate Memory allocs") > 0, "{build}");
     solution.remove();
 }
 

@@ -17,10 +17,8 @@
     non_snake_case
 )]
 
-// jemalloc does not build for wasm (see Cargo.toml).
-#[cfg(all(feature = "jemalloc", target_family = "wasm"))]
-compile_error!("build goport_core for wasm without its jemalloc feature, as crates/ts_wasm does");
-
+/// The global allocator of the binaries.
+pub use goport_cell::alloc;
 pub mod ast;
 pub use goport_util::astdata;
 pub mod baseline;
@@ -50,9 +48,6 @@ mod flags_macros {
 pub mod frontend;
 // Go `internal/ipc` (tsgo#4712).
 pub mod ipc;
-// The jemalloc arena layout at start: Linux only (THP).
-#[cfg(all(feature = "jemalloc", target_os = "linux"))]
-pub mod jemalloc_layout;
 pub use goport_util::jsnum;
 pub use goport_util::locale;
 pub mod modulespecifiers;
@@ -70,7 +65,6 @@ pub mod spanmap;
 /// Test builds only: one test thread at a time builds node stores.
 #[cfg(test)]
 mod test_lock;
-pub mod thp_guard;
 pub mod tracing;
 pub mod transformers;
 pub mod transpile;

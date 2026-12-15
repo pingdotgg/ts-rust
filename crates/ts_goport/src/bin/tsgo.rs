@@ -52,17 +52,8 @@ use ts_goport::prelude::*;
 
 const UNPORTED_PREFIX: &str = "unported Go code";
 
-/// jemalloc is the global allocator (default feature `jemalloc`). A build
-/// without the feature uses glibc malloc. See `goport.rs`
-/// `set_malloc_tunables`.
-#[cfg(all(feature = "jemalloc", not(windows)))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-
-/// Same as `goport.rs` `JEMALLOC_CONF`. `scripts/build-release.sh` reads it
-/// from this line for its BOLT runs.
-#[cfg(all(target_os = "linux", target_env = "gnu", feature = "jemalloc"))]
-const JEMALLOC_CONF: &str = "narenas:4,thp:always,metadata_thp:disabled,cache_oblivious:false";
+static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
 /// The `arg0` of a worker (see `launch`) is this word, the launcher's
 /// process id, and the number, device and inode of the launcher's end of
@@ -94,12 +85,10 @@ type MainResult = ();
 
 // Go: cmd/tsc/main.go:14 main
 fn main() -> MainResult {
-    // First: before any thread starts (`thp_guard` can start one), so each
-    // thread gets Go's mask. It allocates nothing.
+    // First: before any thread starts, so each thread gets Go's mask.
     #[cfg(target_os = "linux")]
     unblock_go_signals();
-    // Next: it must run before the first heap allocation.
-    let huge_pages = ts_goport::thp_guard::thp_guard();
+    let huge_pages = ts_goport::alloc::start();
     #[cfg(target_os = "linux")]
     if let Some(code) = launch(huge_pages) {
         std::process::exit(code);
@@ -111,27 +100,9 @@ fn main() -> MainResult {
     // launcher has ended (`worker`).
     #[cfg(target_os = "linux")]
     let _ = worker();
-    // One budget sets the parse and bind threads and the malloc arenas.
-    // tsgo has one more thread with an arena than goport: the
-    // `notify_context` signal thread.
-    let budget = ThreadBudget::one_program(1);
-    set_malloc_tunables(&budget);
-    budget.install();
-    // After the exec in `set_malloc_tunables` and before the work thread.
-    // Also before `go_runtime_start`: keep this order. jemalloc gives a new
-    // thread the arena with the fewest threads, and the holder thread of
-    // the layout moves to arena 3 only when it first runs. The time of
-    // `go_runtime_start` lets it move before the work thread starts. Else
-    // the work thread can take arena 3 too, and two checkers then share an
-    // arena: about 40,000 more pages per multi-threaded zod run (int59 r4;
-    // jemarena1: 27 of 30 zod runs with the other order, 1 of 30 with this).
-    #[cfg(all(feature = "jemalloc", target_os = "linux"))]
-    ts_goport::jemalloc_layout::jemalloc_layout();
-    // After the exec in `set_malloc_tunables`: an exec resets the handlers,
-    // and a raised limit would read as the original one there.
+    ThreadBudget::ONE_PROGRAM.install();
     let signals = go_runtime_start();
-    // Go: `System.SinceStart` counts from the process start. The tunables
-    // step above may exec the binary again, so the clock starts after it.
+    // Go: `System.SinceStart` counts from the process start.
     let start = Instant::now();
     install_panic_hook();
     // The thread ends the process itself once `run_main` has written the
@@ -175,66 +146,13 @@ fn main() -> MainResult {
     }
 }
 
-/// Copied from `goport.rs` `set_malloc_tunables`, which explains the
-/// values. jemalloc gets `JEMALLOC_CONF`. With glibc malloc, `arena_max`
-/// comes from `budget` (`ThreadBudget::one_program`): with the signal thread
-/// it is 7 here, and 10 at 8 or more cores (3 spare arenas for the parse
-/// workers that a large program adds). At 6, two checkers share one arena
-/// lock (zod: 3.9k voluntary context switches, 0.5k at 7). Under an address
-/// space or data limit, glibc malloc gets `arena_max=1`, with jemalloc too.
-/// The variables stay set, so the exec runs once. A jemalloc build with
-/// `JEMALLOC_CONF` built in execs only under a limit.
-fn set_malloc_tunables(budget: &ThreadBudget) {
-    // Unused off Linux.
-    let _ = budget;
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        use std::os::unix::process::CommandExt;
-        let mut vars = Vec::new();
-        // A build with `JEMALLOC_CONF` built into jemalloc
-        // (`JEMALLOC_SYS_WITH_MALLOC_CONF`, set by `scripts/build-release.sh`)
-        // needs no exec for it: jemalloc reads it at its start, and
-        // `_RJEM_MALLOC_CONF` still overrides it.
-        #[cfg(feature = "jemalloc")]
-        if option_env!("JEMALLOC_SYS_WITH_MALLOC_CONF") != Some(JEMALLOC_CONF) {
-            vars.push(("_RJEM_MALLOC_CONF", String::from(JEMALLOC_CONF)));
-        }
-        if let Some(value) = budget.glibc_tunables() {
-            vars.push(("GLIBC_TUNABLES", value));
-        }
-        vars.retain(|(name, _)| std::env::var_os(name).is_none());
-        if vars.is_empty() {
-            return;
-        }
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        let mut args = std::env::args_os();
-        let mut command = std::process::Command::new(exe);
-        if let Some(arg0) = args.next() {
-            command.arg0(arg0);
-        }
-        // `exec` returns only when it fails (a binary that is gone, for
-        // example). It has given SIGPIPE its default action for the new
-        // image (std `Command`), so a write to a closed pipe or socket
-        // would end this process, as the second SIGINT or SIGTERM did
-        // (`notify_context` writes to its closed self-pipe). std ignores
-        // SIGPIPE at start, and Go gets EPIPE there. A handler that does
-        // nothing gives this process EPIPE again.
-        // PORT: std and rustix have no safe `SIG_IGN`.
-        let _ = command.args(args).envs(vars).exec();
-        let ignore = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let _ = signal_hook::flag::register(signal_hook::consts::SIGPIPE, ignore);
-    }
-}
-
 /// Runs the work in a worker copy of this binary and returns its exit code
 /// (perf16). The worker sends the code over a pipe once its output is
 /// written (`exit`), so this process exits before the worker unmaps its
 /// memory. With 4 KiB pages that unmap takes about 50 ms for effect (1.3 GB);
 /// with huge pages it takes about 4 ms, less than a second process costs
 /// (about 1 ms on query check). So by default the worker runs only when
-/// `thp_guard` says the run gets 4 KiB pages (`huge_pages` false).
+/// `alloc::start` says the run gets 4 KiB pages (`huge_pages` false).
 /// `GOPORT_LAUNCH=0` never starts a worker and `GOPORT_LAUNCH=1` always
 /// does. None when this process runs the work: it is a worker, no worker is
 /// wanted, `--lsp`, `--api` or watch mode (`long_running`: they end on
@@ -255,7 +173,7 @@ fn launch(huge_pages: bool) -> Option<i32> {
         Some(v) if v == "1" => true,
         _ => !huge_pages,
     };
-    if !wanted || worker().is_some() || ts_goport::thp_guard::long_running() {
+    if !wanted || worker().is_some() || long_running() {
         return None;
     }
     let mut args = std::env::args_os();
@@ -322,6 +240,24 @@ fn launch(huge_pages: bool) -> Option<i32> {
             .code()
             .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
         Err(_) => EXIT_UNPORTED,
+    })
+}
+
+/// Whether this process lives on after its first build: `--lsp` or `--api`
+/// as the first argument (Go cmd/tsc `runMain`), or a watch option anywhere
+/// (`--watch` or `-w`; Go `getInputOptionName`: one or two leading '-', any
+/// case).
+#[cfg(target_os = "linux")]
+fn long_running() -> bool {
+    std::env::args_os().skip(1).enumerate().any(|(i, arg)| {
+        let Some(arg) = arg.to_str() else {
+            return false;
+        };
+        let name = arg.strip_prefix('-').unwrap_or_default();
+        let name = name.strip_prefix('-').unwrap_or(name);
+        (i == 0 && matches!(arg, "--lsp" | "--api"))
+            || name.eq_ignore_ascii_case("watch")
+            || name.eq_ignore_ascii_case("w")
     })
 }
 

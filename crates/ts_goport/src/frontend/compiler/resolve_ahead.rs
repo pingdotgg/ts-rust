@@ -490,7 +490,7 @@ fn worker_count() -> usize {
         .and_then(|value| value.parse().ok())
         .unwrap_or_else(|| {
             crate::program::ThreadBudget::current()
-                .parse_threads(false)
+                .threads(false)
                 .saturating_sub(1)
         })
 }

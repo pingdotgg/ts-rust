@@ -49,8 +49,8 @@
 #                     rustc's LLVM.
 #   PGO_ALLOW_LLVM_MISMATCH=1  run anyway (step 4 then fails its check)
 #   PGO_CORPUS_STEP   train on every Nth corpus case (default 60, about 200)
-#   CARGO_FEATURES    extra cargo flags, for example "--features jemalloc".
-#                     Retrain when the allocator or hot code changes.
+#   CARGO_FEATURES    extra cargo flags, for example "--features noembed".
+#                     Retrain when hot code changes.
 #   PGO_TARGET        build for this target (cargo --target), for example
 #                     x86_64-unknown-linux-musl. Default: the host, with
 #                     --target only when PGO_LINK is set.
@@ -76,8 +76,7 @@
 #                             the exe needs no Visual C++ redistributable.
 #                     Why: one exec of the 32 MB dynamic PIE costs about
 #                     3.3 ms on cup2 (350 to 430 page faults; 146 are ld.so
-#                     copy-on-write faults for 28,002 relative relocations),
-#                     and a run execs twice (the malloc tunables re-exec).
+#                     copy-on-write faults for 28,002 relative relocations).
 #                     These builds pass --target <host>, so build scripts
 #                     and proc macros do not get the flags. The bins are
 #                     copied to the usual <target>/goport path. The build
@@ -93,9 +92,7 @@
 # at 4 and 16 cores, with minor faults (/usr/bin/time -f %R or getrusage
 # ru_minflt; perf is blocked on cup2). Keep static only
 # when it is faster at both core counts; else try nopie the same way; else
-# keep the default. Check that the GLIBC_TUNABLES re-exec still happens:
-#   strace -f -qq -v -s 4096 -e trace=execve -e signal=none tsgo --version
-# shows two execve calls, the second with GLIBC_TUNABLES=...
+# keep the default.
 # build-bolt.sh refuses static bins (BOLT breaks static glibc; see its
 # header). So when BOLT is used, compare static without BOLT against the
 # BOLT copy of nopie or of the default.
@@ -235,9 +232,6 @@ gen="$out/target-gen/goport"
 # 2. Training.
 # default_train: the local training. Exit codes are ignored: some inputs have
 # diagnostics on purpose.
-# The binaries re-exec with their built-in malloc string only when these are
-# unset (bin/goport.rs set_malloc_tunables). The timed runs have them unset,
-# so train the same way.
 default_train() {
   local P="$data_root/target/project-inputs" X="$data_root/target/project-inputs-extra" name s cfg cases n i dir
   local -A projects=(
@@ -279,7 +273,6 @@ default_train() {
   fi
   echo "train corpus $n cases"
 }
-unset GLIBC_TUNABLES _RJEM_MALLOC_CONF
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 [[ -z $exe ]] || tmp="$(cygpath -m "$tmp")"

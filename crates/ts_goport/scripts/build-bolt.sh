@@ -17,7 +17,7 @@
 # Run it on zbook. It needs perf LBR samples (perf record -j any,u works
 # there at perf_event_paranoid 2). perf cannot profile on cup2 and alvin.
 # Tools: perf, perf2bolt, merge-fdata, llvm-bolt, llvm-objcopy, llvm-nm,
-# strace, readelf, taskset.
+# readelf, taskset.
 #
 # Static bins (build-pgo.sh PGO_LINK=static, no INTERP) are refused. Tested
 # with LLVM 23 BOLT on static glibc 2.44 test bins: relocation mode stops on
@@ -36,26 +36,20 @@
 #      tracks. Real fragments (the name ends in .cold or .cold.N, from GCC
 #      code in static glibc) keep their names. Only .symtab changes; the
 #      code and the build id stay.
-#   2. Read the GLIBC_TUNABLES (or _RJEM_MALLOC_CONF) value that the bin
-#      sets for itself when it re-execs (strace -e execve), once for each
-#      CPU set (arena_max can depend on the core count). The profile runs
-#      set it, so the bin does not re-exec: perf2bolt maps the samples of
-#      one exec only.
-#   3. perf record -e cycles:u -j any,u of the five projects in the timed
+#   2. perf record -e cycles:u -j any,u of the five projects in the timed
 #      form (tsgo: -p <cfg> --noEmit --pretty false --tsBuildInfoFile <tmp>;
 #      goport: -p <cfg>), at 4 cores and at 16 threads. The sample periods
 #      give each project about the same weight.
-#   4. perf2bolt for each run, then merge-fdata.
-#   5. llvm-bolt. Relocation mode when the bin has .rela.text (build-pgo.sh
+#   3. perf2bolt for each run, then merge-fdata.
+#   4. llvm-bolt. Relocation mode when the bin has .rela.text (build-pgo.sh
 #      links the use build with --emit-relocs): -reorder-blocks=ext-tsp
 #      -reorder-functions=cdsort -split-functions -split-all-cold -split-eh.
 #      Else non-relocation mode, where functions stay in place:
 #      -reorder-blocks=ext-tsp -split-functions -split-all-cold. No
 #      -hugify: it adds BOLT runtime code, which needs Theo's approval.
-#   6. Identity: stdout, stderr and exit code of each BOLT bin equal those
-#      of the input bin on the five projects at 4 cores and 16 threads. These
-#      runs do not set the tunables, so they also check the re-exec.
-#   7. Copy the BOLT bins to <out-dir>/bin, with bins.sha256.
+#   5. Identity: stdout, stderr and exit code of each BOLT bin equal those
+#      of the input bin on the five projects at 4 cores and 16 threads.
+#   6. Copy the BOLT bins to <out-dir>/bin, with bins.sha256.
 #
 # Environment:
 #   GOPORT_DATA_ROOT  checkout that holds target/project-inputs (default: the
@@ -84,7 +78,7 @@ perf_cpus="${BOLT_PERF_CPUS:-17,19,21,23}"
 bins=(tsgo goport)
 cores=(4 16)
 
-for tool in perf perf2bolt merge-fdata llvm-bolt llvm-objcopy llvm-nm strace readelf taskset; do
+for tool in perf perf2bolt merge-fdata llvm-bolt llvm-objcopy llvm-nm readelf taskset; do
   command -v "$tool" > /dev/null || { echo "error: $tool not found" >&2; exit 1; }
 done
 for b in "${bins[@]}"; do
@@ -120,9 +114,6 @@ fi
 mkdir -p "$work/sym" "$work/bolt" "$work/ident"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# The bins re-exec with their own values only when these are unset
-# (bin/goport.rs set_malloc_tunables), as in the timed runs.
-unset GLIBC_TUNABLES _RJEM_MALLOC_CONF
 
 say() { echo "$*" | tee -a "$work/summary.txt"; }
 say "build-bolt $(date -Is) on $(hostname), input $in_dir"
@@ -141,7 +132,7 @@ args_of() {
   fi
 }
 
-declare -A tunables mode
+declare -A mode
 for b in "${bins[@]}"; do
   # 1. Rename the symbols that BOLT would read as fragments.
   sym="$work/sym/$b"
@@ -157,26 +148,17 @@ for b in "${bins[@]}"; do
   fi
   say "$b: renamed $(wc -l < "$work/sym/$b.renames") symbols"
 
-  # 2. The re-exec value at each CPU set.
-  for c in "${cores[@]}"; do
-    trace="$work/strace-$b-c$c.txt"
-    taskset -c "${cpus[$c]}" strace -f -qq -v -s 4096 -e trace=execve -e signal=none -o "$trace" \
-      "$sym" --version > /dev/null 2>&1 || true
-    tunables[$b-$c]="$({ grep -oE '"(GLIBC_TUNABLES|_RJEM_MALLOC_CONF)=[^"]*"' "$trace" || true; } | tail -1 | tr -d '"')"
-    say "$b c$c: re-exec env ${tunables[$b-$c]:-none (no re-exec seen)}"
-  done
-
   if has_relocs "$sym"; then mode[$b]=relocation; else mode[$b]=non-relocation; fi
 done
 
-# 3 and 4. Profiles. perf runs on its own CPUs.
+# 2 and 3. Profiles. perf runs on its own CPUs.
 for b in "${bins[@]}"; do
   for c in "${cores[@]}"; do
     for p in "${names[@]}"; do
       run="$b-c$c-$p"
       args_of "$b" "$p" "$tmp/$run.tsbuildinfo"
       # perf returns 0 even when the bin exits 1 (projects with diagnostics).
-      (cd "$tmp" && env ${tunables[$b-$c]:+"${tunables[$b-$c]}"} taskset -c "$perf_cpus" \
+      (cd "$tmp" && taskset -c "$perf_cpus" \
         perf record -m 128 -e cycles:u -j any,u -c "${period[$p]}" -o "$work/$run.data" -- \
         taskset -c "${cpus[$c]}" "$work/sym/$b" "${args[@]}" > /dev/null 2> "$work/$run.err") || true
       rm -f "$tmp/$run.tsbuildinfo"
@@ -186,7 +168,7 @@ for b in "${bins[@]}"; do
         { tail -5 "$log" >&2; echo "error: perf2bolt failed for $run" >&2; exit 1; }
       objects="$(sed -n 's/.*wrote \([0-9]*\) objects.*/\1/p' "$log")"
       if [[ -z "$objects" || "$objects" == 0 ]]; then
-        echo "error: perf2bolt mapped no samples for $run (did the bin re-exec?)" >&2
+        echo "error: perf2bolt mapped no samples for $run" >&2
         exit 1
       fi
       say "profile $run: $objects objects"
@@ -197,7 +179,7 @@ for b in "${bins[@]}"; do
   rm -f "$work/$b"-c*.fdata
 done
 
-# 5. BOLT.
+# 4. BOLT.
 for b in "${bins[@]}"; do
   if [[ ${mode[$b]} == relocation ]]; then
     flags=(-reorder-blocks=ext-tsp -reorder-functions=cdsort -split-functions -split-all-cold -split-eh -dyno-stats)
@@ -216,7 +198,7 @@ for b in "${bins[@]}"; do
     sed "s/^/$b: /" | tee -a "$work/summary.txt"
 done
 
-# 6. Identity of the BOLT bins with the input bins.
+# 5. Identity of the BOLT bins with the input bins.
 fail=0
 for b in "${bins[@]}"; do
   for c in "${cores[@]}"; do
@@ -247,7 +229,7 @@ if ((fail)); then
   exit 1
 fi
 
-# 7. Output.
+# 6. Output.
 mkdir "$out/bin"
 mv "${bins[@]/#/$work/bolt/}" "$out/bin/"
 (cd "$out/bin" && sha256sum "${bins[@]}" > bins.sha256)

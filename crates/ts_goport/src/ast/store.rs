@@ -3266,7 +3266,7 @@ pub fn is_freeable_parse() -> bool {
 
 /// Cells per chunk of `OwnedAst::chunks`.
 // PERF: 256 cells of 16 bytes (`BoxedData`, astmem1 P1) is a 4 KiB chunk,
-// one small size class of jemalloc.
+// a size of the allocator.
 const OWNED_CHUNK: usize = 256;
 
 /// `OwnedAst::cell_of` of a slot that has no owned node: the nil slot, an
