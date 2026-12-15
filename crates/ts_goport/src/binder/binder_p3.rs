@@ -520,6 +520,7 @@ impl Binder<'_> {
                 if self.current_flow != self.unreachable_flow && !is_destructuring_assignment(left)
                 {
                     self.binary_frames.push(frame);
+                    self.check_depth(self.binary_frames.len());
                     frame = self.start_binary_expression(left);
                     continue;
                 }
