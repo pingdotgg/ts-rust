@@ -57,11 +57,13 @@ const RUN: u32 = (2 << 20) / PAGE as u32;
 #[cfg(miri)]
 const RUN: u32 = FILL;
 /// The pages that a thread asks the system for in one step.
-// PERF: one system call for 64 pages costs less than 64 page faults. A page
+// PERF: one system call for 16 pages costs less than 16 page faults. A page
 // that is read before it is written costs two faults, and the second one
-// interrupts all other threads.
+// interrupts all other threads. With 64 pages, the zeros of the last ones
+// have left the L2 cache before they are used: a parse with 16 threads took
+// 1% to 5% more cycles.
 #[cfg(target_pointer_width = "64")]
-const FILL: u32 = 64;
+const FILL: u32 = 16;
 /// Go `nil`.
 pub const NIL: u32 = 0;
 /// An empty list or string that is not nil: its length word is 0.

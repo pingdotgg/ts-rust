@@ -304,7 +304,6 @@ pub fn parse_file(
     p.initialize_state(opts, &source_text, script_kind);
     p.jsdoc_cut_text = Some(&jsdoc_cut_text);
     p.factory = NodeFactory::for_file(new_file_id());
-    p.skip_go_string_marker_scans();
     p.scanner.names = Some(NameCache::take());
     p.next_token();
     let (root, mut info) = if script_kind == ScriptKind::JSON {
@@ -526,21 +525,6 @@ impl<'a> Parser<'a> {
         });
         self.scanner.set_on_error(Some(on_error));
         self.scanner.set_language_variant(self.language_variant);
-    }
-
-    /// Scans the whole text once for `GO_STRING_MARKER` and tells the
-    /// scanner, so string token values skip the scan of each value
-    /// (`Scanner::set_text_has_no_go_string_marker`). A whole-file parse
-    /// calls it right before `parse_into_store`, not for a lib that loads
-    /// from the snapshot: the scan would read the whole lib text, which
-    /// the snapshot load does not (2.3 MiB more RSS on query-core, mostly
-    /// lib.dom.d.ts). A lazy JSDoc parse (`parse_js_doc_for_node`) does not
-    /// call it either: it reads a few values of a file that it would scan
-    /// whole on each call.
-    // PERF: parsefast2. Go uses the slice as is.
-    fn skip_go_string_marker_scans(&mut self) {
-        let no_marker = !crate::scanner_util::contains_go_string_marker(self.source_text);
-        self.scanner.set_text_has_no_go_string_marker(no_marker);
     }
 
     // Go: parser.go:322 parseErrorAt

@@ -245,6 +245,20 @@ mod words {
     }
 }
 
+/// The text of `bytes` when they are all ASCII.
+///
+/// # Errors
+///
+/// Gives `bytes` back when one of them is not ASCII.
+pub fn ascii_text(bytes: Vec<u8>) -> Result<String, Vec<u8>> {
+    if !bytes.is_ascii() {
+        return Err(bytes);
+    }
+    // SAFETY: ASCII is UTF-8.
+    #[allow(unsafe_code)]
+    Ok(unsafe { String::from_utf8_unchecked(bytes) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{WINDOW, skip_blanks, step, words};

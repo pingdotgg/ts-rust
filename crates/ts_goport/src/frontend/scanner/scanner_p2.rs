@@ -592,11 +592,18 @@ impl<'a> Scanner<'a> {
         // Fast path for simple strings without escape sequences.
         // `quote` is `"` or `'` here, so it fits in a byte.
         let from = self.scanner_state.pos;
-        let to = if jsx_attribute_string {
-            self.find_byte(from, [quote as u8])
+        let stops = if jsx_attribute_string {
+            [quote as u8; 4]
         } else {
-            self.find_byte(from, [quote as u8, b'\\', b'\r', b'\n'])
+            [quote as u8, b'\\', b'\r', b'\n']
         };
+        // PERF: most strings are ASCII, and those have no surrogate.
+        let to = self.find_byte_or_non_ascii(from, stops);
+        if self.char_at(to - from) == quote {
+            self.scanner_state.pos = to + 1;
+            return self.text_token_value(from as usize, to as usize);
+        }
+        let to = self.find_byte(to, stops);
         if self.char_at(to - from) == quote {
             self.scanner_state.pos = to + 1;
             return self.string_token_value(from as usize, to as usize);
@@ -642,7 +649,8 @@ impl<'a> Scanner<'a> {
     /// `scanner_util::go_value`).
     // PORT: Go uses the slice as is. It holds the same Go bytes.
     fn string_token_value(&self, from: usize, to: usize) -> &'a str {
-        if self.text_has_no_go_string_marker {
+        // PERF: a surrogate is not ASCII.
+        if self.text.as_bytes()[from..to].is_ascii() {
             return self.text_token_value(from, to);
         }
         match go_value(&self.text[from..to]) {
