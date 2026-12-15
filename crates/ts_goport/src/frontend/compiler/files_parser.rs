@@ -6,6 +6,7 @@ use crate::frontend::prelude::*;
 use crate::gostd::slices::stable_sort_by;
 use crate::program::ThreadBudget;
 use rustc_hash::FxBuildHasher;
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::hash::BuildHasher;
 use std::rc::Weak;
@@ -121,6 +122,8 @@ pub struct ParseTask {
 
     /// The hash of the path in lower case (`case_hash`).
     case_hash: u64,
+    /// `is_outside_root` of the file.
+    outside_root: bool,
     /// The index of the path in `FilesParser::data`.
     data: usize,
 }
@@ -224,6 +227,11 @@ impl ParseTask {
         };
 
         self.file = Some(file.clone());
+        self.outside_root = is_outside_root(
+            loader.opts.config.compiler_options(),
+            &file,
+            loader.compare_paths_options.use_case_sensitive_file_names,
+        );
         let virtual_file_name = file.virtual_file_name();
         if !virtual_file_name.is_empty() {
             self.metadata.implied_node_format = get_implied_node_format_for_file(
@@ -336,6 +344,7 @@ impl ParseTask {
         let Some(file) = self.file.clone() else {
             return;
         };
+        self.outside_root = load.outside_root;
         self.sub_tasks = std::mem::take(&mut load.sub_tasks);
         self.resolutions_in_file = std::mem::take(&mut load.resolutions);
         let synthetic = loader.make_synthetic_imports(self, &load.synthetic, &file);
@@ -405,6 +414,8 @@ pub struct FilesParser {
     case_hashes: FxHashSet<u64>,
     /// True when two loaded paths can differ only in case.
     may_differ_in_case: bool,
+    /// True when a loaded file is outside the root (`is_outside_root`).
+    outside_root: bool,
     /// The lookups that the loader and the parse workers of `parse` shared
     /// (`HostStatCache::Load`), until `get_processed_files` moves them to
     /// the program.
@@ -424,6 +435,7 @@ impl FilesParser {
             waits: 0,
             case_hashes: FxHashSet::default(),
             may_differ_in_case: false,
+            outside_root: false,
             load_stats: None,
         }
     }
@@ -875,6 +887,7 @@ impl FilesParser {
                 self.tasks[task].load(loader);
                 let case_hash = self.tasks[task].case_hash;
                 self.may_differ_in_case |= !self.case_hashes.insert(case_hash);
+                self.outside_root |= self.tasks[task].outside_root;
                 if self.tasks[task].redirected {
                     // Always load redirected task
                     load_sub_tasks = true;
@@ -1367,6 +1380,7 @@ impl FilesParser {
         ProcessedFiles {
             synthetic_owner: Some(Rc::clone(&loader.synthetic_owner)),
             finished_processing: true,
+            outside_root: self.outside_root,
             load_stats: LoadStatCache(Cell::new(self.load_stats.take())),
             resolver: loader.resolver.clone(),
             files: all_files,
@@ -1767,6 +1781,7 @@ pub(crate) struct FileLoad {
     /// options and place the resolutions use.
     redirect: Option<(String, String)>,
     case_hash: u64,
+    outside_root: bool,
     synthetic: SyntheticImports,
     /// Go resolutionsInFile.
     resolutions: ModeAwareCache<Arc<ResolvedModule>>,
@@ -2821,6 +2836,7 @@ impl PrefetchShared {
             Box::new(FileLoad {
                 meta: input.meta,
                 case_hash: case_hash(&refs.path),
+                outside_root: input.outside_root,
                 synthetic: input.synthetic,
                 logs: vec![input.logs],
                 ..FileLoad::default()
@@ -3439,6 +3455,11 @@ impl<'s> PrefetchWorker<'s> {
                     logs,
                     synthetic: resolver.synthetic_imports(config, &job.opts.path, &parse.file),
                     names,
+                    outside_root: is_outside_root(
+                        &config.options,
+                        &parse.file,
+                        shared.config.use_case_sensitive_file_names,
+                    ),
                 });
             let refs = FileRefs::take_from(parse);
             result.load = shared.queue_references(&*self.fs, &refs, resolver, input);
@@ -3818,6 +3839,27 @@ struct LoadInput {
     synthetic: SyntheticImports,
     /// The import names of the parse.
     names: Option<Box<ImportNames>>,
+    outside_root: bool,
+}
+
+/// True when `file` can be a source file outside the root directory of a
+/// program with `options`. With no root directory and no config file, the
+/// files give the directory, and this is true for each source file.
+// PERF: Go makes the list of all source files and tests each one
+// (`checkSourceFilesBelongToPath`). A file is not in the cache then: this
+// took 4 ms on VS Code. The thread that loads the file knows the answer.
+fn is_outside_root(
+    options: &CompilerOptions,
+    file: &ParsedSourceFile,
+    use_case_sensitive_file_names: bool,
+) -> bool {
+    let root = if options.root_dir.is_empty() {
+        Cow::Owned(get_directory_path(&options.config_file_path))
+    } else {
+        Cow::Borrowed(options.root_dir.as_str())
+    };
+    !file.is_declaration_file
+        && !contains_rooted_path(&root, file.file_name(), use_case_sensitive_file_names)
 }
 
 /// The lookups that Go `cachedvfs` caches (all but `Stat`), in maps that
