@@ -172,7 +172,7 @@ fn test_ensure_programs_unmarshal_json() {
     assert_eq!(
         projects.projects,
         vec![
-            project::ConfiguredProjectID(tspath::Path("/tsconfig.json".to_string())).as_id(),
+            project::ConfiguredProjectID(tspath::Path::from("/tsconfig.json")).as_id(),
             project::new_synthetic_project_id(1).as_id(),
         ]
     );

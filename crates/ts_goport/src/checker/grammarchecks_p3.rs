@@ -362,6 +362,11 @@ impl Checker {
 
     // Go: checker/grammarchecks.go:2059 checkGrammarNumericLiteral
     pub fn check_grammar_numeric_literal(&mut self, node: Node) {
+        // PERF: a value of at most 15 digits is below 2 ** 53, with a fraction or not.
+        let text = node.text();
+        if text.len() <= 15 && text.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return;
+        }
         let node_text = get_text_of_node(node);
 
         // Realism (size) checking

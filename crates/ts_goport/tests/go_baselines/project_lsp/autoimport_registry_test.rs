@@ -201,7 +201,7 @@ child_test! {
         assert!(project_bucket.state.dirty());
         assert_eq!(project_bucket.state.dirty_file_exported(), utils.to_path(main_file.file_name()));
         assert!(!node_modules_bucket.state.dirty());
-        assert_eq!(node_modules_bucket.state.dirty_file_exported(), tspath::Path(String::new()));
+        assert_eq!(node_modules_bucket.state.dirty_file_exported(), tspath::Path::from(String::new()));
 
         // Bucket should not recompute when requesting same file changed
         with_auto_imports(session, &main_file.uri());

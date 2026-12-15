@@ -114,6 +114,9 @@ pub struct SourceFileInfo {
     /// True when the parse made an enum declaration
     /// (`emitter::js_emit_needs_checker`). Not in Go.
     pub has_enum_declaration: bool,
+    /// True when the parse made an identifier with the text `arguments`
+    /// (`Checker::check_unmatched_js_doc_parameters`). Not in Go.
+    pub has_arguments_identifier: bool,
 }
 
 impl SourceFileInfo {
@@ -741,7 +744,7 @@ static HAS_CONTENT_MAPPER_INFO: AtomicBool = AtomicBool::new(false);
 /// for a file with no content mapper info.
 static EMPTY_PARSE_OPTIONS: SourceFileParseOptions = SourceFileParseOptions {
     file_name: String::new(),
-    path: crate::frontend::tspath::Path(String::new()),
+    path: Path::EMPTY,
     external_module_indicator_options: crate::frontend::parser::ExternalModuleIndicatorOptions {
         jsx: false,
         force: false,

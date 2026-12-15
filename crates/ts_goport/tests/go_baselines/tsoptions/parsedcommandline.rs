@@ -160,7 +160,7 @@ fn parsed_command_line() {
             let tsconfig_source_file = || {
                 new_tsconfig_source_file_from_file_path(
                     config_file_name,
-                    Path("/dev/tsconfig.json".to_string()),
+                    Path::from("/dev/tsconfig.json"),
                     json_text,
                 )
             };
@@ -205,7 +205,7 @@ fn parsed_command_line() {
             let config_file_name = "/dev/tsconfig.json";
             let tsconfig_source_file = new_tsconfig_source_file_from_file_path(
                 config_file_name,
-                Path(config_file_name.to_string()),
+                Path::from(config_file_name.to_string()),
                 "{}",
             );
             let parsed_command_line = parse_json_source_file_config_file_content(

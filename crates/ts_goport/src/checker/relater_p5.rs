@@ -716,8 +716,8 @@ impl Checker {
         skip_optional: bool,
     ) -> Ternary {
         let relation = r.borrow().kind;
-        let source_prop_flags = self.get_declaration_modifier_flags_from_symbol(source_prop);
-        let target_prop_flags = self.get_declaration_modifier_flags_from_symbol(target_prop);
+        let source_prop_flags = self.get_accessibility_from_symbol(source_prop);
+        let target_prop_flags = self.get_accessibility_from_symbol(target_prop);
         if source_prop_flags.intersects(ModifierFlags::PRIVATE)
             || target_prop_flags.intersects(ModifierFlags::PRIVATE)
         {

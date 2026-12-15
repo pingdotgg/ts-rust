@@ -108,7 +108,7 @@ pub fn new_parse_cache(options: RefCountCacheOptions) -> Rc<ParseCache> {
             let _base = crate::ast::enter_base_synthetic_owner();
             // Not in Go: a new version of a file is freed with its last
             // holder (`ast/file_version.rs`).
-            let path = &key.options.path.0;
+            let path = &key.options.path;
             let freeable = crate::ast::freeable_path(path);
             let _freeable = freeable.then(crate::ast::enter_freeable_parse);
             crate::ast::note_published_path(path);

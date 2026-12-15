@@ -1233,7 +1233,7 @@ impl Checker {
     ) -> TypeId {
         if include_non_public
             || !self
-                .get_declaration_modifier_flags_from_symbol(prop)
+                .get_accessibility_from_symbol(prop)
                 .intersects(ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER)
         {
             let late_bound = self.get_late_bound_symbol(prop);
@@ -1271,6 +1271,11 @@ impl Checker {
         if is_computed_property_name(name) {
             let t = self.check_computed_property_name(name);
             return self.get_regular_type_of_literal_type(t);
+        }
+        if is_identifier(name) {
+            // PERF: an identifier has its name, so this hashes no text. It is
+            // never `INTERNAL_SYMBOL_NAME_MISSING`.
+            return self.get_string_literal_type(name.text_name());
         }
         let property_name = get_property_name_for_property_name_node(name);
         if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {

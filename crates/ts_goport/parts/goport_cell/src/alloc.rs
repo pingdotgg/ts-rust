@@ -1216,13 +1216,14 @@ impl<T> Shared<T> {
 mod sys {
     use super::{GRANULES, SHIFT, small};
 
-    /// The region starts after the object heap, which ends below 50 GiB. In
-    /// a static Linux binary nothing else is there. macOS on arm64 keeps the
-    /// addresses from 64 to 448 GiB for the GPU.
+    /// The region starts after the object heap (`heap.rs` tells what else
+    /// has addresses). macOS on arm64 keeps 64 to 448 GiB for the GPU.
     #[inline(always)]
     pub const fn base() -> usize {
         if cfg!(target_vendor = "apple") {
             1 << 40
+        } else if cfg!(windows) {
+            32 << 40
         } else {
             64 << 30
         }
@@ -1612,12 +1613,13 @@ mod tests {
         let other = address(other);
         // SAFETY: the memory was mapped just now.
         unsafe { other.write(7) };
-        let mut random = Random(5);
-        let blocks: Vec<_> = (0..64)
-            .map(|_| Block::new(2 << 20, 8, &mut random))
-            .collect();
-        assert!(blocks.iter().any(|block| block.p > other));
-        drop(blocks);
+        // More than the other tests gave back, so the region has to grow.
+        let layout = Layout::from_size_align(1 << 30, 8).unwrap();
+        // SAFETY: the size is not zero.
+        let block = unsafe { Alloc.alloc(layout) };
+        assert!(block > other);
+        // SAFETY: from `alloc` with this layout.
+        unsafe { Alloc.dealloc(block, layout) };
         // SAFETY: as above.
         assert_eq!(unsafe { other.read() }, 7);
     }
