@@ -9,8 +9,8 @@
 //!   asks for the links of a symbol takes them (`SymbolId::links_state` has
 //!   its number). Another owner keeps a record of its own, as a Go checker
 //!   has no links for a symbol of another checker;
-//! - the symbol, type and signature of a node are entries of three tables,
-//!   by the id of the node (`Node::id`);
+//! - the symbol, type and signature of a node, and the type of a literal, are
+//!   entries of four tables, by the id of the node (`Node::id`);
 //! - each other struct is a `LinkRecord` in the chain of its symbol
 //!   (`ValueSymbolLinks::extra`) or node (`Links::node_records`). A chain
 //!   has one or two records.
@@ -256,9 +256,10 @@ pub struct Links {
     pub(super) node_symbols: IndexTable<SymbolId>,
     /// Go `typeNodeLinks`: `TypeNodeLinks.resolvedType`.
     pub(super) node_types: IndexTable<TypeId>,
-    /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`. For a literal,
-    /// its type (`Checker::linked_literal_type`).
+    /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`.
     pub(super) node_signatures: IndexTable<SignatureId>,
+    /// The types of literals (`Checker::linked_literal_type`).
+    node_literals: IndexTable<TypeId>,
     node_records: IndexTable<LinkChain>,
     /// Go `symbolContainerLinks`: what the printer of this checker has found.
     containers: FxHashMap<SymbolId, ContainingSymbolLinks>,
@@ -296,6 +297,7 @@ impl Links {
             node_symbols: index_table(shared),
             node_types: index_table(shared),
             node_signatures: index_table(shared),
+            node_literals: index_table(shared),
             node_records: index_table(shared),
             containers: FxHashMap::default(),
             #[cfg(debug_assertions)]
@@ -314,6 +316,7 @@ impl Links {
             node_symbols: self.node_symbols.share(),
             node_types: self.node_types.share(),
             node_signatures: self.node_signatures.share(),
+            node_literals: self.node_literals.share(),
             node_records: self.node_records.share(),
             containers: FxHashMap::default(),
             #[cfg(debug_assertions)]
@@ -712,18 +715,16 @@ impl Checker {
 
     /// The type of a string or numeric literal expression, or nil.
     // PERF: a literal is checked about 4 times, and Go looks up its text each
-    // time. A literal has no signature, so it uses the table of these.
+    // time.
     #[inline]
     pub fn linked_literal_type(&self, node: Node) -> TypeId {
-        let signatures = &self.links.node_signatures;
-        TypeId::of(signatures.find(node.known_id()).plain().bits())
+        self.links.node_literals.find(node.known_id()).plain()
     }
 
     /// Each checker of a store finds the same type.
     pub fn link_literal_type(&self, node: Node, t: TypeId) {
-        let signatures = &self.links.node_signatures;
-        let entry = signatures.make(&self.heap, node.id());
-        entry.init(SignatureId::of(t.bits()));
+        let entry = self.links.node_literals.make(&self.heap, node.id());
+        entry.init(t);
     }
 
     /// Go `enumMemberLinks.Get(member).value`.

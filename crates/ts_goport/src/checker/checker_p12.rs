@@ -825,7 +825,7 @@ impl Checker {
                 // ts#63915, Go N' checker.go:10993: `import.defer` and `import.source`
                 if is_import_phase_meta_property(node) {
                     if is_call_expression(node.parent()) {
-                        debug_assert!(
+                        go_assert!(
                             node.parent().expression() != node,
                             "Trying to get the type of a phase import meta-property in its call"
                         );
