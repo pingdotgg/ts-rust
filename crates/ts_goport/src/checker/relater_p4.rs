@@ -1548,6 +1548,7 @@ impl Checker {
                 let mut guard = r.borrow_mut();
                 let rb = &mut *guard;
                 self.is_deeply_nested_relater_type(target, &rb.target_stack, &mut rb.target_ids, 10)
+                    && self.is_nested_conditional(&rb.target_stack)
             };
             if nested {
                 return Ternary::MAYBE;
@@ -1870,6 +1871,7 @@ impl Checker {
                 let mut guard = r.borrow_mut();
                 let rb = &mut *guard;
                 self.is_deeply_nested_relater_type(source, &rb.source_stack, &mut rb.source_ids, 10)
+                    && self.is_nested_conditional(&rb.source_stack)
             };
             if nested {
                 return Ternary::MAYBE;

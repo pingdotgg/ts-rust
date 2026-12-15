@@ -424,6 +424,22 @@ impl Checker {
         }
     }
 
+    /// The end of the test for 10 levels of one conditional type
+    /// (relater.go:3576 and 3757). It is rare, so a level that depends on the
+    /// files that were checked before is a sign at once.
+    #[cold]
+    #[inline(never)]
+    pub fn is_nested_conditional(&mut self, stack: &[TypeId]) -> bool {
+        if self.file_start == 0 {
+            return true;
+        }
+        let nesting = self.nesting(stack[stack.len() - 1], stack, 10);
+        if matches!(nesting, Nesting::Unsure | Nesting::Cut) {
+            self.first_decides();
+        }
+        nesting != Nesting::No
+    }
+
     /// Go `isDeeplyNestedType` (relater.go:766) for all orders of the types
     /// that other files can have made first.
     ///
