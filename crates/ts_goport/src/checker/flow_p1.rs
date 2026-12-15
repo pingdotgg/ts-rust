@@ -203,6 +203,8 @@ impl Checker {
                     vec![("depth", depth.into())],
                 );
             }
+            // The rest of the files of this checker has no flow analysis.
+            self.reach_limit();
             self.flow_analysis_disabled = true;
             let reference = f.reference;
             self.report_flow_control_error(reference);

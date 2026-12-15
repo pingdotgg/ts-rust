@@ -8,6 +8,7 @@
 //! `TypeFacts`, `IterationUse`, `IterationTypeKind`) are generated in
 //! `crate::flags` and are not repeated here.
 
+use crate::checker::shared_rules::{Instantiation, SharedRules};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -879,6 +880,7 @@ pub struct Checker {
     /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
     /// since the check of the current file started.
     pub order_signs: crate::program::OrderSigns,
+    pub shared_rules: SharedRules,
     /// Fast mode, not in Go: the types whose base constraint depends on a
     /// cut (`OrderSigns::cut_constraint`).
     pub cut_constraints: FxHashSet<TypeId>,
@@ -893,6 +895,9 @@ pub struct Checker {
     pub empty_anonymous_resolves: u32,
     pub instantiation_count: u32,
     pub instantiation_stack: Vec<TypeId>,
+    /// The greatest length of `instantiation_stack` in the instantiation that
+    /// is evaluated now, as if none was known (`SharedRules::limits`).
+    pub deepest_instantiation: usize,
     pub conditional_constraint_depth: u32,
     /// PERF (constvar1, not in Go): see `ConstTypeVariableMemo`.
     pub(crate) const_type_variable_memo: crate::checker::checker_p15::ConstTypeVariableMemo,
@@ -1263,7 +1268,7 @@ pub struct Checker {
     pub heap: Bump,
     /// Go `ObjectType.instantiations` and `TypeAliasLinks.instantiations` of
     /// every target, by `instantiation_key`.
-    pub instantiations: CacheKeyMap<TypeId>,
+    pub instantiations: CacheKeyMap<Instantiation>,
     /// Go `DeferredTypeMapper.targets`, by `MapperData::Deferred`.
     pub deferred_mapper_targets: Vec<Vec<crate::checker::mapper::DeferredTypeFn>>,
     /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
@@ -1341,10 +1346,12 @@ impl Checker {
             object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
             order_signs: Default::default(),
+            shared_rules: SharedRules::from_env(),
             cut_constraints: FxHashSet::default(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
             instantiation_stack: Vec::new(),
+            deepest_instantiation: 0,
             conditional_constraint_depth: 0,
             const_type_variable_memo: Default::default(),
             inline_level: 0,

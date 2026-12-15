@@ -70,8 +70,8 @@ impl Checker {
                 t_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE),
             ),
         );
-        if let Some(&result) = self.instantiations.get(&key) {
-            return result;
+        if let Some(&known) = self.instantiations.get(&key) {
+            return self.known_instantiation(known);
         }
         // Go adds the target as the instantiation with its own type
         // parameters when it makes the map.
@@ -79,7 +79,7 @@ impl Checker {
             target.bits(),
             get_type_instantiation_key(&outer_type_parameters, target.alias(), false),
         );
-        self.instantiations.insert(own_key, target);
+        self.instantiations.insert(own_key, target.into());
         if key == own_key {
             return target;
         }
@@ -94,6 +94,7 @@ impl Checker {
         if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) && m.is_some() {
             new_mapper = self.combine_type_mappers(new_mapper, m);
         }
+        let outer = self.begin_instantiation();
         let result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
             self.create_deferred_type_reference(t.target(), t.node(), new_mapper, new_alias)
         } else if target_object_flags.intersects(ObjectFlags::MAPPED) {
@@ -101,7 +102,8 @@ impl Checker {
         } else {
             self.instantiate_anonymous_type(target, new_mapper, new_alias)
         };
-        self.instantiations.insert(key, result);
+        let made = self.end_instantiation(outer, result);
+        self.instantiations.insert(key, made);
         if result.flags().intersects(TypeFlags::OBJECT_FLAGS_TYPE)
             && !result
                 .object_flags()
@@ -360,8 +362,10 @@ impl Checker {
                 root.bits(),
                 get_conditional_type_key(&type_arguments, alias, for_constraint),
             );
-            let mut result = self.instantiations.get(&key).copied().unwrap_or_default();
+            let known = self.instantiations.get(&key).copied().unwrap_or_default();
+            let mut result = self.known_instantiation(known);
             if result.is_nil() {
+                let outer = self.begin_instantiation();
                 let new_mapper =
                     self.new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
                 let check_type = root.check_type();
@@ -403,7 +407,8 @@ impl Checker {
                 } else {
                     result = self.get_conditional_type(root, new_mapper, for_constraint, alias);
                 }
-                self.instantiations.insert(key, result);
+                let made = self.end_instantiation(outer, result);
+                self.instantiations.insert(key, made);
             }
             return result;
         }

@@ -723,6 +723,7 @@ impl Checker {
                     ],
                 );
             }
+            self.reach_limit();
             let source_string = self.type_to_string(source);
             let target_string = self.type_to_string(target);
             let diagnostic = new_diagnostic_for_node(

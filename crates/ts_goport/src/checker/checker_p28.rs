@@ -93,8 +93,8 @@ impl Checker {
         object_flags: ObjectFlags,
     ) -> TypeId {
         let id = instantiation_key(target.bits(), get_type_list_key(type_arguments));
-        if let Some(&t) = self.instantiations.get(&id) {
-            return t;
+        if let Some(known) = self.instantiations.get(&id) {
+            return known.result;
         }
         let propagating = self.get_propagating_flags_of_types(type_arguments, TypeFlags::NONE);
         let t = self.new_object_type(
@@ -103,7 +103,7 @@ impl Checker {
         );
         t.set_target(target);
         t.set_resolved_type_arguments(self.list(type_arguments));
-        self.instantiations.insert(id, t);
+        self.instantiations.insert(id, t.into());
         t
     }
 
@@ -1578,8 +1578,7 @@ impl Checker {
                                         vec![("estimatedCount", estimated_count.into())],
                                     );
                                 }
-                                let node = self.current_node;
-                                self.error(node, diag::Expression_produces_a_union_type_that_is_too_complex_to_represent, args![]);
+                                self.error_at_current_node(diag::Expression_produces_a_union_type_that_is_too_complex_to_represent, args![]);
                                 return false;
                             }
                         }

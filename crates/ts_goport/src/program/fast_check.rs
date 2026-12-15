@@ -148,15 +148,19 @@ pub struct OrderSigns {
     /// (`Checker::recursive_type_related_to`). The depth depends on the place
     /// where a type reference was made first.
     pub nested_error: bool,
+    /// A limit decided a result, or would in a checker that knew less
+    /// (`Checker::reach_limit`).
+    pub limit: bool,
 }
 
 /// True when the `diagnostics` of a file could be others after other files.
 fn order_can_show(signs: OrderSigns, diagnostics: &[Diagnostic]) -> bool {
-    diagnostics.iter().any(|diagnostic| {
-        ORDER_CODES.contains(&diagnostic.code)
-            || signs.cut_constraint
-            || signs.nested_error && !diagnostic.message_chain().is_empty()
-    })
+    signs.limit
+        || diagnostics.iter().any(|diagnostic| {
+            ORDER_CODES.contains(&diagnostic.code)
+                || signs.cut_constraint
+                || signs.nested_error && !diagnostic.message_chain().is_empty()
+        })
 }
 
 /// One check of files by all checkers of a program.

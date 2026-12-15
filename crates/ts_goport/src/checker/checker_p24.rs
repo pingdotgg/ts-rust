@@ -1323,6 +1323,7 @@ impl Checker {
             let error_node = if node.is_some() {
                 node
             } else {
+                self.reach_limit();
                 self.current_node
             };
             let target_symbol = target.symbol();
@@ -1693,6 +1694,10 @@ impl Checker {
         if self.instantiation_stack.len() == 100 || self.instantiation_count >= 5_000_000 {
             return self.instantiation_depth_limit(t);
         }
+        if self.shared_rules.limits {
+            let depth = self.instantiation_stack.len() + 1;
+            self.deepest_instantiation = self.deepest_instantiation.max(depth);
+        }
         let index = self.find_active_mapper(m);
         if index == -1 {
             self.push_active_mapper(m);
@@ -1784,22 +1789,18 @@ impl Checker {
             );
         }
         let circular_type_names = self.get_circular_type_names();
-        let current_node = self.current_node;
         if circular_type_names.len() == 1 {
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Instantiations_of_type_0_appear_infinitely_circular,
                 args![circular_type_names[0].clone()],
             );
         } else if circular_type_names.len() > 1 {
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Instantiations_of_the_following_types_appear_infinitely_circular_Colon_0,
                 args![quoted_and_comma_separated(&circular_type_names)],
             );
         } else {
-            self.error(
-                current_node,
+            self.error_at_current_node(
                 diag::Type_instantiation_is_excessively_deep_and_possibly_infinite,
                 args![],
             );

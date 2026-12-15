@@ -958,11 +958,9 @@ impl Checker {
                 if links.resolved_type().is_nil() {
                     links.set_resolved_type(error_type);
                 }
-                let current_node = self.current_node;
                 let symbol_string = self.symbol_to_string(symbol);
                 let type_string = self.type_to_string(mapped_type);
-                self.error(
-                    current_node,
+                self.error_at_current_node(
                     diag::Type_of_property_0_circularly_references_itself_in_mapped_type_1,
                     args![symbol_string, type_string],
                 );

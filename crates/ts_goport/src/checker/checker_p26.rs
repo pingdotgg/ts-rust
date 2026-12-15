@@ -277,8 +277,7 @@ impl TupleNormalizer {
                         } else {
                             diag::Expression_produces_a_tuple_type_that_is_too_large_to_represent
                         };
-                        let current_node = c.current_node;
-                        c.error(current_node, message, vec![]);
+                        c.error_at_current_node(message, vec![]);
                         return false;
                     }
                     // Spread variadic elements with tuple types into the resulting tuple.
@@ -671,7 +670,8 @@ impl Checker {
             symbol.bits(),
             get_type_alias_instantiation_key(type_arguments, alias),
         );
-        let mut instantiation = self.instantiations.get(&key).copied().unwrap_or_default();
+        let known = self.instantiations.get(&key).copied().unwrap_or_default();
+        let mut instantiation = self.known_instantiation(known);
         if instantiation.is_nil() {
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
             let filled = self.fill_missing_type_arguments(
@@ -681,8 +681,10 @@ impl Checker {
                 is_in_js_file(symbol.value_declaration()),
             );
             let mapper = self.new_type_mapper(&type_parameters, &filled);
+            let outer = self.begin_instantiation();
             instantiation = self.instantiate_type_with_alias(t, mapper, alias);
-            self.instantiations.insert(key, instantiation);
+            let made = self.end_instantiation(outer, instantiation);
+            self.instantiations.insert(key, made);
         }
         instantiation
     }
@@ -1023,7 +1025,7 @@ impl Checker {
                     // Initialize the instantiation cache for generic type aliases. The declared type corresponds to
                     // an instantiation of the type alias with the type parameters supplied as type arguments.
                     let key = instantiation_key(symbol.bits(), get_type_list_key(&type_parameters));
-                    self.instantiations.insert(key, t);
+                    self.instantiations.insert(key, t.into());
                     links.set_type_parameters(self.list(&type_parameters));
                 }
                 if t == self.intrinsic_marker_type && symbol.name() == "BuiltinIteratorReturn" {
