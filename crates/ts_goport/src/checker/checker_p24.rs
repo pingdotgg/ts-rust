@@ -124,6 +124,11 @@ impl Checker {
                 return symbol;
             }
         }
+        // The global object type is nil while the checker is made, and an
+        // error for an alias can look for a property by then.
+        if t.is_nil() {
+            crate::core::go_nil_dereference_at(0x0);
+        }
         SymbolId::NIL
     }
 
