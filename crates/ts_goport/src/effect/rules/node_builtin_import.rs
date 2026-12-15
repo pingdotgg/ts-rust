@@ -6,492 +6,47 @@ use crate::effect::rule::*;
 use crate::effect::typeparser::*;
 use crate::prelude::*;
 
-#[derive(Clone, Copy, Debug)]
-struct ModuleAlternative {
+struct ModuleAlternative<'a> {
     alternative: &'static str,
     package: &'static str,
-    module: &'static str,
+    module: &'a str,
 }
 
-// PORT: Go maps `map[string]moduleAlternative`; the port keeps the entries in
-// slices and looks them up by key (`lookup_module_alternative`).
-static MODULE_ALTERNATIVES_V3: &[(&str, ModuleAlternative)] = &[
-    (
-        "fs",
-        ModuleAlternative {
-            alternative: "FileSystem",
-            package: "@effect/platform",
-            module: "fs",
-        },
-    ),
-    (
-        "node:fs",
-        ModuleAlternative {
-            alternative: "FileSystem",
-            package: "@effect/platform",
-            module: "fs",
-        },
-    ),
-    (
-        "fs/promises",
-        ModuleAlternative {
-            alternative: "FileSystem",
-            package: "@effect/platform",
-            module: "fs",
-        },
-    ),
-    (
-        "node:fs/promises",
-        ModuleAlternative {
-            alternative: "FileSystem",
-            package: "@effect/platform",
-            module: "fs",
-        },
-    ),
-    (
-        "path",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "@effect/platform",
-            module: "path",
-        },
-    ),
-    (
-        "node:path",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "@effect/platform",
-            module: "path",
-        },
-    ),
-    (
-        "path/posix",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "@effect/platform",
-            module: "path",
-        },
-    ),
-    (
-        "node:path/posix",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "@effect/platform",
-            module: "path",
-        },
-    ),
-    (
-        "path/win32",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "@effect/platform",
-            module: "path",
-        },
-    ),
-    (
-        "node:path/win32",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "@effect/platform",
-            module: "path",
-        },
-    ),
-    (
-        "child_process",
-        ModuleAlternative {
-            alternative: "CommandExecutor",
-            package: "@effect/platform",
-            module: "child_process",
-        },
-    ),
-    (
-        "node:child_process",
-        ModuleAlternative {
-            alternative: "CommandExecutor",
-            package: "@effect/platform",
-            module: "child_process",
-        },
-    ),
-    (
-        "http",
-        ModuleAlternative {
-            alternative: "HttpClient",
-            package: "@effect/platform",
-            module: "http",
-        },
-    ),
-    (
-        "node:http",
-        ModuleAlternative {
-            alternative: "HttpClient",
-            package: "@effect/platform",
-            module: "http",
-        },
-    ),
-    (
-        "https",
-        ModuleAlternative {
-            alternative: "HttpClient",
-            package: "@effect/platform",
-            module: "https",
-        },
-    ),
-    (
-        "node:https",
-        ModuleAlternative {
-            alternative: "HttpClient",
-            package: "@effect/platform",
-            module: "https",
-        },
-    ),
-    (
-        "console",
-        ModuleAlternative {
-            alternative: "Console",
-            package: "effect",
-            module: "console",
-        },
-    ),
-    (
-        "node:console",
-        ModuleAlternative {
-            alternative: "Console",
-            package: "effect",
-            module: "console",
-        },
-    ),
-    (
-        "timers",
-        ModuleAlternative {
-            alternative: "Effect",
-            package: "effect",
-            module: "timers",
-        },
-    ),
-    (
-        "node:timers",
-        ModuleAlternative {
-            alternative: "Effect",
-            package: "effect",
-            module: "timers",
-        },
-    ),
-    (
-        "timers/promises",
-        ModuleAlternative {
-            alternative: "Effect",
-            package: "effect",
-            module: "timers",
-        },
-    ),
-    (
-        "node:timers/promises",
-        ModuleAlternative {
-            alternative: "Effect",
-            package: "effect",
-            module: "timers",
-        },
-    ),
-    (
-        "stream",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "node:stream",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "stream/promises",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "node:stream/promises",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "stream/web",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "node:stream/web",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-];
-
-static MODULE_ALTERNATIVES_V4: &[(&str, ModuleAlternative)] = &[
-    (
-        "fs",
-        ModuleAlternative {
-            alternative: "FileSystem",
-            package: "effect",
-            module: "fs",
-        },
-    ),
-    (
-        "node:fs",
-        ModuleAlternative {
-            alternative: "FileSystem",
-            package: "effect",
-            module: "fs",
-        },
-    ),
-    (
-        "fs/promises",
-        ModuleAlternative {
-            alternative: "FileSystem",
-            package: "effect",
-            module: "fs",
-        },
-    ),
-    (
-        "node:fs/promises",
-        ModuleAlternative {
-            alternative: "FileSystem",
-            package: "effect",
-            module: "fs",
-        },
-    ),
-    (
-        "path",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "effect",
-            module: "path",
-        },
-    ),
-    (
-        "node:path",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "effect",
-            module: "path",
-        },
-    ),
-    (
-        "path/posix",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "effect",
-            module: "path",
-        },
-    ),
-    (
-        "node:path/posix",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "effect",
-            module: "path",
-        },
-    ),
-    (
-        "path/win32",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "effect",
-            module: "path",
-        },
-    ),
-    (
-        "node:path/win32",
-        ModuleAlternative {
-            alternative: "Path",
-            package: "effect",
-            module: "path",
-        },
-    ),
-    (
-        "child_process",
-        ModuleAlternative {
-            alternative: "ChildProcess",
-            package: "effect/process",
-            module: "child_process",
-        },
-    ),
-    (
-        "node:child_process",
-        ModuleAlternative {
-            alternative: "ChildProcess",
-            package: "effect/process",
-            module: "child_process",
-        },
-    ),
-    (
-        "http",
-        ModuleAlternative {
-            alternative: "HttpClient",
-            package: "effect/http",
-            module: "http",
-        },
-    ),
-    (
-        "node:http",
-        ModuleAlternative {
-            alternative: "HttpClient",
-            package: "effect/http",
-            module: "http",
-        },
-    ),
-    (
-        "https",
-        ModuleAlternative {
-            alternative: "HttpClient",
-            package: "effect/http",
-            module: "https",
-        },
-    ),
-    (
-        "node:https",
-        ModuleAlternative {
-            alternative: "HttpClient",
-            package: "effect/http",
-            module: "https",
-        },
-    ),
-    (
-        "console",
-        ModuleAlternative {
-            alternative: "Console",
-            package: "effect",
-            module: "console",
-        },
-    ),
-    (
-        "node:console",
-        ModuleAlternative {
-            alternative: "Console",
-            package: "effect",
-            module: "console",
-        },
-    ),
-    (
-        "timers",
-        ModuleAlternative {
-            alternative: "Effect",
-            package: "effect",
-            module: "timers",
-        },
-    ),
-    (
-        "node:timers",
-        ModuleAlternative {
-            alternative: "Effect",
-            package: "effect",
-            module: "timers",
-        },
-    ),
-    (
-        "timers/promises",
-        ModuleAlternative {
-            alternative: "Effect",
-            package: "effect",
-            module: "timers",
-        },
-    ),
-    (
-        "node:timers/promises",
-        ModuleAlternative {
-            alternative: "Effect",
-            package: "effect",
-            module: "timers",
-        },
-    ),
-    (
-        "stream",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "node:stream",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "stream/promises",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "node:stream/promises",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "stream/web",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "node:stream/web",
-        ModuleAlternative {
-            alternative: "Stream",
-            package: "effect",
-            module: "stream",
-        },
-    ),
-    (
-        "crypto",
-        ModuleAlternative {
-            alternative: "Crypto",
-            package: "effect",
-            module: "crypto",
-        },
-    ),
-    (
-        "node:crypto",
-        ModuleAlternative {
-            alternative: "Crypto",
-            package: "effect",
-            module: "crypto",
-        },
-    ),
-];
+/// The entry of `specifier` in Go `moduleAlternativesV3` or
+/// `moduleAlternativesV4`.
+// PORT: Go has a map per version. It has each specifier twice, with and
+// without "node:", and the module of an entry is the specifier up to the "/".
 fn lookup_module_alternative(
-    alternatives: &[(&str, ModuleAlternative)],
+    version: EffectMajorVersion,
     specifier: &str,
-) -> Option<ModuleAlternative> {
-    alternatives
-        .iter()
-        .find(|(key, _)| *key == specifier)
-        .map(|(_, alt)| *alt)
+) -> Option<ModuleAlternative<'_>> {
+    let v3 = version == EffectMajorVersion::V3;
+    let specifier = specifier.strip_prefix("node:").unwrap_or(specifier);
+    let module = match specifier {
+        "fs/promises" | "path/posix" | "path/win32" | "timers/promises" | "stream/promises"
+        | "stream/web" => specifier.split_once('/')?.0,
+        _ => specifier,
+    };
+    let (alternative, package) = match module {
+        "fs" if v3 => ("FileSystem", "@effect/platform"),
+        "fs" => ("FileSystem", "effect"),
+        "path" if v3 => ("Path", "@effect/platform"),
+        "path" => ("Path", "effect"),
+        "child_process" if v3 => ("CommandExecutor", "@effect/platform"),
+        "child_process" => ("ChildProcess", "effect/process"),
+        "http" | "https" if v3 => ("HttpClient", "@effect/platform"),
+        "http" | "https" => ("HttpClient", "effect/http"),
+        "console" => ("Console", "effect"),
+        "timers" => ("Effect", "effect"),
+        "stream" => ("Stream", "effect"),
+        "crypto" if !v3 => ("Crypto", "effect"),
+        _ => return None,
+    };
+    Some(ModuleAlternative {
+        alternative,
+        package,
+        module,
+    })
 }
 
 pub static NODE_BUILTIN_IMPORT: Rule = Rule {
@@ -529,11 +84,7 @@ pub fn analyze_node_builtin_import(
     tp: &mut TypeParser<'_>,
     sf: Node,
 ) -> Vec<NodeBuiltinImportMatch> {
-    let mut alternatives = MODULE_ALTERNATIVES_V4;
-    if tp.supported_effect_version() == EffectMajorVersion::V3 {
-        alternatives = MODULE_ALTERNATIVES_V3;
-    }
-
+    let version = tp.supported_effect_version();
     let mut matches = Vec::new();
 
     for stmt in sf.statements().iter() {
@@ -546,7 +97,7 @@ pub fn analyze_node_builtin_import(
                     continue;
                 }
                 let specifier = import_decl.module_specifier().text();
-                if let Some(alt) = lookup_module_alternative(alternatives, specifier) {
+                if let Some(alt) = lookup_module_alternative(version, specifier) {
                     matches.push(NodeBuiltinImportMatch {
                         source_file: sf,
                         location: get_error_range_for_node(sf, import_decl.module_specifier()),
@@ -590,7 +141,7 @@ pub fn analyze_node_builtin_import(
                         continue;
                     }
                     let specifier = arg.text();
-                    if let Some(alt) = lookup_module_alternative(alternatives, specifier) {
+                    if let Some(alt) = lookup_module_alternative(version, specifier) {
                         matches.push(NodeBuiltinImportMatch {
                             source_file: sf,
                             location: get_error_range_for_node(sf, arg),

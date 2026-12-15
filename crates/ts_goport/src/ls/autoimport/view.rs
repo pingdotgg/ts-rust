@@ -381,7 +381,7 @@ impl View {
             };
             if e.package_name == "@types/node" || e.path.0.contains("/node_modules/@types/node/") {
                 if UNPREFIXED_NODE_CORE_MODULES
-                    .contains_key(key.ambient_module_or_package_name.as_str())
+                    .contains(&key.ambient_module_or_package_name.as_str())
                 {
                     // Group URI-style and non-URI style node core modules together so the ranking logic
                     // is allowed to drop one if an explicit preference is detected.
