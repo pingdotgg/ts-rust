@@ -459,7 +459,7 @@ child_test! {
 child_test! {
     // The memory of a dead version waits for two more program releases (one
     // per edit here): until then a read of its nodes gives the old data. Then
-    // it is freed, and a later version gets it.
+    // it is freed for other nodes, so an edit takes no more memory.
     fn edited_file_blocks_wait_two_releases_then_get_reused() {
         let session = open_p1();
         let edit = |version: i32, digit: &str| {
@@ -471,19 +471,18 @@ child_test! {
         let file = second.file_index();
         let probe = file_version_probe(second).expect("the edited version is freeable");
         let before = facts(second);
-        let mut roots = vec![second];
         for (version, digit) in [(3, "3"), (4, "4")] {
-            roots.push(edit(version, digit));
+            edit(version, digit);
             assert!(probe.is_freed(), "the version of the released program is not freed");
             assert_eq!(second.file_index(), file, "edit {version}: the memory waits");
             assert_eq!(facts(second), before);
         }
+        let live = live_bytes();
         for (version, digit) in [(5, "5"), (6, "6"), (7, "7")] {
-            roots.push(edit(version, digit));
+            edit(version, digit);
             assert_ne!(second.file_index(), file, "edit {version}: the memory is freed");
+            assert_eq!(live_bytes(), live, "edit {version}");
         }
-        println!("{roots:?}");
-        assert!(roots[1..].contains(&second), "a later version gets the memory");
         let p7 = program(&session, INDEX_URI);
         assert_eq!(text(&p7, INDEX_FILE), "import { a } from './a';\nexport const x = a + 7;");
         assert_eq!(sem_diag_count(&p7, INDEX_FILE), 0);
