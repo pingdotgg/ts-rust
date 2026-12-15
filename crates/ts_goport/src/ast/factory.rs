@@ -8,7 +8,7 @@
 
 use super::ast_generated::{CLASS, LITERAL_TEXT, NAME_FIRST, PARAMS, SLOTS, TYPE_FIRST, WALK};
 use super::heaps;
-use super::node::{HEADER, LIST_NODES, NodeBits};
+use super::node::{FileIds, HEADER, LIST_NODES, NewFileIds, NodeBits};
 use super::source_file::set_factory_file;
 use crate::frontend::parser::SourceFileParseOptions;
 use crate::prelude::*;
@@ -48,8 +48,21 @@ pub struct NodeFactory {
     text_count: Cell<usize>,
     /// The memory of the nodes. `None`: that of the thread.
     memory: Option<NodeMemory>,
+    parse: Parse,
     /// Set by `set_print_owned`.
     print_owned: Cell<bool>,
+}
+
+/// Which nodes a factory makes.
+#[derive(Default)]
+enum Parse {
+    #[default]
+    Synthetic,
+    /// Those of a parsed file (`NodeFactory::for_file`). The constructors set
+    /// the parent of the children.
+    File,
+    /// Those of a freeable file. Each one also gets its id at once.
+    Freeable(NewFileIds),
 }
 
 impl std::fmt::Debug for NodeFactory {
@@ -100,22 +113,35 @@ impl NodeFactory {
     }
 
     /// The factory of the parser for file `file` (`new_file_id`). Its nodes
-    /// are in the memory that `take_file_heap` gives.
+    /// are in the memory that `take_file_nodes` gives. `freeable`: as for
+    /// `register_source_file`.
     #[must_use]
-    pub fn for_file(file: usize) -> Self {
+    pub fn for_file(file: usize, freeable: bool) -> Self {
         let owner = u32::try_from(file + 1).expect("a file id is below 2^32");
-        Self::with_memory(NodeFactoryHooks::default(), NodeMemory::with_owner(owner))
+        let memory = NodeMemory::with_owner(owner);
+        Self {
+            parse: if freeable {
+                Parse::Freeable(NewFileIds::default())
+            } else {
+                Parse::File
+            },
+            ..Self::with_memory(NodeFactoryHooks::default(), memory)
+        }
     }
 
-    /// The memory of the nodes that a factory of `for_file` made. After this
-    /// the factory makes synthetic nodes.
+    /// The memory of the nodes that a factory of `for_file` made, and their
+    /// ids. After this the factory makes synthetic nodes.
     ///
     /// # Panics
     ///
     /// When the factory is not one of `for_file`, or on a second call.
-    pub fn take_file_heap(&mut self) -> Bump {
+    pub fn take_file_nodes(&mut self) -> FileNodes {
         let memory = self.memory.take().expect("a factory of a parsed file");
-        memory.nodes.take()
+        let ids = match std::mem::take(&mut self.parse) {
+            Parse::Freeable(ids) => ids.finish(),
+            _ => FileIds::default(),
+        };
+        (memory.nodes.take().freeze(), ids)
     }
 
     /// The new nodes of a to-string call of the checker go to the print
@@ -303,9 +329,11 @@ impl NodeFactory {
         if N != 0 && !is_frequent(kind) {
             return self.make_class(kind, class, bits, flags, slots);
         }
-        match self.parse_heap() {
-            Some(heap) => self.make_linked(heap, kind, class, bits, flags, slots),
-            None => self.make_class(kind, class, bits, flags, slots),
+        match &self.memory {
+            Some(memory) if matches!(self.parse, Parse::File) => {
+                self.make_linked(&memory.nodes, kind, class, bits, flags, slots)
+            }
+            _ => self.make_class(kind, class, bits, flags, slots),
         }
     }
 
@@ -331,18 +359,18 @@ impl NodeFactory {
         node
     }
 
-    /// The memory of a parsed file (`for_file`). Its factory has no hooks.
-    #[inline(always)]
-    fn parse_heap(&self) -> Option<&Bump> {
-        let nodes = &self.memory.as_ref()?.nodes;
-        (nodes.owner() != 0).then_some(nodes)
-    }
-
     /// True when the constructors set the parent of the children.
     #[inline(always)]
     #[must_use]
     pub fn sets_parents(&self) -> bool {
-        self.parse_heap().is_some()
+        !matches!(self.parse, Parse::Synthetic)
+    }
+
+    /// True when the constructors give each node its id.
+    #[inline(always)]
+    #[must_use]
+    pub fn gives_ids(&self) -> bool {
+        matches!(self.parse, Parse::Freeable(_))
     }
 
     #[inline(never)]
@@ -354,8 +382,14 @@ impl NodeFactory {
         flags: NodeFlags,
         slots: &[u32],
     ) -> Node {
-        if let Some(heap) = self.parse_heap() {
-            return self.make_linked(heap, kind, class, bits, flags, slots);
+        if self.sets_parents() {
+            // A factory of a parsed file has no hooks.
+            let node =
+                self.with_heap(|heap| self.make_linked(heap, kind, class, bits, flags, slots));
+            if let Parse::Freeable(ids) = &self.parse {
+                ids.give(node);
+            }
+            return node;
         }
         let node = self.with_heap(|heap| new_node(heap, kind, class, bits, flags));
         for (i, &word) in slots.iter().enumerate() {

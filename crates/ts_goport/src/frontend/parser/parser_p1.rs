@@ -14,7 +14,6 @@ use crate::frontend::scanner::names::{NameCache, Step};
 use crate::frontend::scanner::scanner_p1::{
     ErrorCallback, Scanner, ScannerState, TEXT_TO_KEYWORD, new_scanner,
 };
-use goport_cell::heap::Pages;
 use smallvec::SmallVec;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::{Arc, LazyLock};
@@ -281,7 +280,7 @@ pub fn is_missing_node_list(list: NodeList) -> bool {
 pub struct ParsedFile {
     pub root: Node,
     pub info: SourceFileInfo,
-    nodes: Pages,
+    nodes: FileNodes,
     /// `enter_freeable_parse` was open.
     freeable: bool,
 }
@@ -316,7 +315,8 @@ pub fn parse_file(
     let mut p = new_parser();
     p.initialize_state(opts, &source_text, script_kind);
     p.jsdoc_cut_text = Some(&jsdoc_cut_text);
-    p.factory = NodeFactory::for_file(new_file_id());
+    let freeable = is_freeable_parse();
+    p.factory = NodeFactory::for_file(new_file_id(), freeable);
     p.scanner.names = Some(NameCache::take());
     p.next_token();
     let (root, mut info) = if script_kind == ScriptKind::JSON {
@@ -324,7 +324,7 @@ pub fn parse_file(
     } else {
         p.parse_source_file_worker()
     };
-    let nodes = p.factory.take_file_heap().freeze();
+    let nodes = p.factory.take_file_nodes();
     if let Some(names) = p.scanner.names.take() {
         names.give_back();
     }
@@ -334,7 +334,7 @@ pub fn parse_file(
         root,
         info,
         nodes,
-        freeable: is_freeable_parse(),
+        freeable,
     }
 }
 
