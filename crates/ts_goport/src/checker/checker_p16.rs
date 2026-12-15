@@ -332,9 +332,9 @@ impl Checker {
             {
                 self.weak_bits_off = true;
             }
-            // The target can be a symbol of the start, which the other workers
-            // of a store read, and merge in the same way.
-            let shared = in_place && self.globals_complete && self.has_frames();
+            // Each worker of a store binds late names for itself, and `target`
+            // can be a symbol of the start, which all have.
+            let shared = in_place && self.foreign_nodes.is_some();
             if shared {
                 target.add_shared_declarations(&self.heap, merged_flags, source.declarations());
             } else {
@@ -621,7 +621,10 @@ impl Checker {
 
     #[inline(never)]
     fn merged_symbol_of_marked(&self, symbol: SymbolId) -> SymbolId {
-        self.tables.merged_symbols.get(symbol).unwrap_or(symbol)
+        match self.get(Merged(symbol)) {
+            SymbolId::NIL => symbol,
+            merged => merged,
+        }
     }
 
     // Go: checker/checker.go:14635 getParentOfSymbol
@@ -637,10 +640,13 @@ impl Checker {
     // Go: checker/checker.go:14642 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
-        let _ = self
-            .tables
-            .merged_symbols
-            .insert(&self.heap, source, target);
+        if self.foreign_nodes.is_some() {
+            let _ = self.set(Merged(source), target);
+        } else {
+            // Go keeps the last target. At the start a pattern module can get
+            // two, also in a store.
+            Merged(source).store(self, target);
+        }
         source.mark(CheckFlags::MAYBE_MERGED);
     }
 

@@ -675,8 +675,11 @@ interface DefaultDerived extends DefaultBase {}\n";
 /// `getBaseTypes` ran for it.
 fn resolved_base_types(t: TypeId) -> Option<Vec<TypeId>> {
     let has_base_types = ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::TUPLE;
-    (t.object_flags().intersects(has_base_types) && t.as_interface_type().base_types_resolved())
-        .then(|| t.as_interface_type().resolved_base_types().to_vec())
+    t.object_flags()
+        .intersects(has_base_types)
+        .then(|| t.as_interface_type().resolved_base_types().published())
+        .filter(|types| types.is_some())
+        .map(|types| types.to_vec())
 }
 
 // PORT: no Go test (followups22, R169 reviewer on basetype1). As
