@@ -727,7 +727,7 @@ impl Checker {
                 // We stop relating if we reach 100 levels of nesting. This is a backstop to catch infinite recursion
                 // that wasn't caught by isDeeplyNestedType. It will also stop relating types that truly are over 100
                 // levels deep, but those are exceedingly rare.
-                self.depends_on(rb.maybe_keys[0].1);
+                self.never_final();
                 self.end(frame);
                 return Ternary::MAYBE;
             }

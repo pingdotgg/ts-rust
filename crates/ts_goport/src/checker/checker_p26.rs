@@ -274,6 +274,7 @@ impl TupleNormalizer {
                 } else if c.is_tuple_type(t) {
                     let spread_types = c.get_element_types(t);
                     if spread_types.len() + self.types.len() >= 10_000 {
+                        c.never_final();
                         let message = if is_part_of_type_node(c.current_node) {
                             diag::Type_produces_a_tuple_type_that_is_too_large_to_represent
                         } else {

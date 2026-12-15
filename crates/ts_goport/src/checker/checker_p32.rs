@@ -372,6 +372,7 @@ impl Checker {
             &mut too_large,
         ) {
             if too_large {
+                self.never_final();
                 let current_node = self.current_node;
                 self.error(
                     current_node,
