@@ -118,8 +118,8 @@ pub fn range_has_no_errors(_: TextRange) -> bool {
 
 // Go: format/span.go:113 prepareRangeContainsErrorFunction
 // PORT: Go returns `func(r core.TextRange) bool`. The closure advances
-// `index`, so it is `FnMut`. It keeps the ranges of the errors it picks,
-// not the errors, so it does not borrow `errors` (a file version guard).
+// `index`, so it is `FnMut`. It keeps the ranges of the errors, so it does
+// not borrow `errors`.
 pub fn prepare_range_contains_error_function(
     errors: &[Diagnostic],
     original_range: TextRange,

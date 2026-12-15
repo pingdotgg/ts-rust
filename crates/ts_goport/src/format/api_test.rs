@@ -75,22 +75,19 @@ fn test_format_format_checker_ts() {
         panic!("expected no error, got {err}");
     }
     // PORT: Go `string(fileContent)` keeps any bytes; checker.ts is UTF-8.
-    // The text is leaked, so the parse keeps it as a static `FileText`.
-    let text: &'static str = String::from_utf8(file_content.unwrap())
-        .expect("checker.ts is not UTF-8")
-        .leak();
+    let text = String::from_utf8(file_content.unwrap()).expect("checker.ts is not UTF-8");
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/checker.ts".to_string(),
             path: Path("/checker.ts".to_string()),
             ..Default::default()
         },
-        text,
+        FileText::new(text.clone(), /*freeable*/ false),
         ScriptKind::TS,
     )
     .root;
     let edits = format_document(&ctx, source_file);
-    let new_text = apply_bulk_edits(text, &edits);
+    let new_text = apply_bulk_edits(&text, &edits);
     assert!(!new_text.is_empty());
     assert!(text != new_text);
 }

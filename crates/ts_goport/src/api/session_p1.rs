@@ -11,9 +11,9 @@ use crate::api::prelude::*;
 // PORT notes for both files:
 // - Go's garbage collector keeps each object that a registry holds. Here
 //   the checker owns the memory of its types, signatures and symbols, so
-//   `SnapshotData` keeps the checkers (`keep_checker`). The version of a
-//   source file owns its binder symbols. The snapshot keeps the versions of
-//   its programs, and a source file lease keeps the version of its file.
+//   `SnapshotData` keeps the checkers (`keep_checker`). A parsed file owns
+//   its nodes and binder symbols. The snapshot keeps the files of its
+//   programs, and a source file lease keeps its file.
 // - Handlers call a checker method in its own statement
 //   (`setup.checker.borrow_mut().x(..)`), so no borrow is held when
 //   `new_type_response` borrows the checker again.
@@ -938,11 +938,8 @@ pub fn new_standalone_session(
     init: &project::SessionInit,
     options: Option<&SessionOptions>,
 ) -> Rc<Session> {
-    // Not in Go: the API process frees the file versions that it publishes
-    // again and owns the nodes of their parses, as `project::new_session`
-    // sets for the language server (`ast::free_file_versions`), so a
-    // released source file lease or program frees its parse, as Go's GC
-    // does.
+    // Not in Go: a later parse of a file is freed with its last program or
+    // lease, as in the language server (`project::new_session`).
     crate::ast::set_editor_process();
     // Not in Go: a standalone API process answers as plain tsgo, without
     // the Effect rules, unless TSGO_EFFECT_API=1 (`effect::rulerunner`).

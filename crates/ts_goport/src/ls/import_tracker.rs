@@ -385,15 +385,12 @@ struct ImportersForExport<'a, F: FnMut(Node) -> bool> {
     is_available_through_global: bool,
 }
 
-impl<F: FnMut(Node) -> bool> ImportersForExport<'_, F> {
+impl<'a, F: FnMut(Node) -> bool> ImportersForExport<'a, F> {
     // Go: ls/importTracker.go:183 getDirectImports (closure)
-    // PORT: returns a copy of the list, because callers add to the state
-    // while they walk it (Go shares the slice).
-    fn get_direct_imports(&self, module_symbol: SymbolId) -> Vec<Node> {
+    fn get_direct_imports(&self, module_symbol: SymbolId) -> &'a [Node] {
         self.all_direct_imports
             .get(&module_symbol)
-            .cloned()
-            .unwrap_or_default()
+            .map_or(&[], Vec::as_slice)
     }
 
     // Go: ls/importTracker.go:188 addIndirectUser (closure)
@@ -418,7 +415,7 @@ impl<F: FnMut(Node) -> bool> ImportersForExport<'_, F> {
             return;
         }
         crate::go_assert!(module_symbol.flags().intersects(SymbolFlags::MODULE));
-        for direct_import in self.get_direct_imports(module_symbol) {
+        for &direct_import in self.get_direct_imports(module_symbol) {
             if !is_import_type_node(direct_import) {
                 self.add_indirect_user(
                     get_source_file_like_for_import_declaration(direct_import),
@@ -466,8 +463,7 @@ impl<F: FnMut(Node) -> bool> ImportersForExport<'_, F> {
 
     // Go: ls/importTracker.go:245 handleDirectImports (closure)
     fn handle_direct_imports(&mut self, exporting_module_symbol: SymbolId) {
-        let these_direct_imports = self.get_direct_imports(exporting_module_symbol);
-        for direct in these_direct_imports {
+        for &direct in self.get_direct_imports(exporting_module_symbol) {
             if !(self.mark_seen_direct_import)(direct) {
                 continue;
             }

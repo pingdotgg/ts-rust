@@ -326,14 +326,15 @@ pub fn get_references_for_this_keyword(
         _ => return Vec::new(),
     }
 
-    let files_to_search: Vec<Node> = if search_space_node.kind() != SyntaxKind::SourceFile {
-        vec![get_source_file_of_node(search_space_node)]
+    let own_file = [get_source_file_of_node(search_space_node)];
+    let files_to_search: &[Node] = if search_space_node.kind() != SyntaxKind::SourceFile {
+        &own_file
     } else {
-        source_files.to_vec()
+        source_files
     };
     // core.Map(core.FlatMap(filesToSearch, ..), newNodeEntry)
     let mut reference_nodes: Vec<Node> = Vec::new();
-    for &source_file in &files_to_search {
+    for &source_file in files_to_search {
         // cancellationToken.throwIfCancellationRequested();
         let container = if search_space_node.kind() == SyntaxKind::SourceFile {
             source_file

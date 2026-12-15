@@ -83,9 +83,9 @@ pub trait Script {
 }
 
 /// The text of a `Script`: a borrow of the script, or the text of a source
-/// file (`FileText`), which a file node cannot lend. It derefs to `str`.
-// PORT: Go returns a string. A source file's text can be a freeable
-// version's text (textleak1), so the reader holds it while it reads.
+/// file. It derefs to `str`.
+// PORT: Go returns a string. A file node cannot lend its text, because the
+// text of an edited file goes with its last holder.
 #[derive(Clone)]
 pub enum ScriptText<'a> {
     Borrowed(&'a str),

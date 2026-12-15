@@ -547,9 +547,8 @@ impl ImportAdderImpl {
 
 // Go: ls/autoimport/import_adder.go:382 TypeToAutoImportableTypeNode
 // PORT: Go shares `idToSymbol` with the node builder through
-// `c.TypeToTypeNode`. The port builds the node builder as
-// `Checker::type_to_type_node_exported` does and reads the filled map back
-// from `nb.impl_.borrow().id_to_symbol` (PORTING "Programs and checkers").
+// `c.TypeToTypeNode`. Here the node builder owns the map, and the filled map
+// is taken from it.
 pub fn type_to_auto_importable_type_node(
     c: &mut Checker,
     import_adder: Option<&mut dyn ImportAdder>,
@@ -566,7 +565,7 @@ pub fn type_to_auto_importable_type_node(
         InternalNodeBuilderFlags::NONE,
         None,
     );
-    let id_to_symbol = node_builder.borrow().impl_.borrow().id_to_symbol.clone();
+    let id_to_symbol = std::mem::take(&mut node_builder.borrow().impl_.borrow_mut().id_to_symbol);
     if type_node.is_nil() {
         return Node::NIL;
     }

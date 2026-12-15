@@ -10,10 +10,8 @@ use crate::ls::prelude::*;
 // - Go `autoimport.ImportAdder` is an interface value that can be nil. The
 //   caller owns an `Option<Box<dyn autoimport::ImportAdder>>` (w3 shape) and
 //   the fixer borrows it as `Option<&mut dyn autoimport::ImportAdder>`.
-// - Go `NewNodeBuilderEx` shares its `idToSymbol` map with the caller. The
-//   Rust builder owns the map; the fixer reads it back from
-//   `nb.impl_.borrow().id_to_symbol` after each build (PORTING "Programs and
-//   checkers").
+// - Go `NewNodeBuilderEx` shares its `idToSymbol` map with the caller. Here
+//   the builder owns the map, and `import_type_node` reads it there.
 
 use crate::flags_macros::go_flags;
 
@@ -53,24 +51,14 @@ pub fn new_missing_member_fixer<'a>(
     }
 }
 
-/// The `idToSymbol` map that a node builder filled so far.
-// PORT: Go shares the map between the builder and the caller. The Rust
-// builder owns it, so this copies it out of `nb.impl_` (PORTING "Programs and
-// checkers"). Not a Go function.
-fn read_id_to_symbol(node_builder: &Rc<RefCell<NodeBuilder>>) -> FxHashMap<Node, SymbolId> {
-    node_builder.borrow().impl_.borrow().id_to_symbol.clone()
-}
-
 impl<'a> MissingMemberFixer<'a> {
     // Go: ls/codeactions_missingmemberfixer.go:46 createNodeBuilder
-    // PORT: Go returns `(nodeBuilder, idToSymbol)`. The builder owns the
-    // map here; callers read it with `read_id_to_symbol` after each build.
+    // PORT: Go returns `(nodeBuilder, idToSymbol)`. The builder has the map.
     fn create_node_builder(&self) -> Rc<RefCell<NodeBuilder>> {
-        let id_to_symbol: FxHashMap<Node, SymbolId> = FxHashMap::default();
         Rc::new(RefCell::new(new_node_builder_ex(
             &*self.type_checker,
             Rc::clone(&self.change_tracker.emit_context),
-            Some(id_to_symbol),
+            Some(FxHashMap::default()),
         )))
     }
 
@@ -331,8 +319,7 @@ impl<'a> MissingMemberFixer<'a> {
     }
 
     // Go: ls/codeactions_missingmemberfixer.go:177 createTypeNode
-    // PORT: Go also takes `idToSymbol`; it is read back from the builder
-    // after the build.
+    // PORT: Go also takes `idToSymbol`, which the builder has here.
     fn create_type_node(
         &mut self,
         t: TypeId,
@@ -348,8 +335,7 @@ impl<'a> MissingMemberFixer<'a> {
             InternalNodeBuilderFlags::NONE,
             None, /*tracker*/
         );
-        let id_to_symbol = read_id_to_symbol(node_builder);
-        self.import_type_node(type_node, &id_to_symbol)
+        self.import_type_node(type_node, node_builder)
     }
 
     // Go: ls/codeactions_missingmemberfixer.go:181 createModifiers
@@ -425,9 +411,6 @@ impl<'a> MissingMemberFixer<'a> {
         if signature_declaration.is_nil() {
             return Node::NIL;
         }
-        // PORT: Go reads the shared `idToSymbol` map below; the builder is not
-        // used again, so one read-back sees the same entries.
-        let id_to_symbol = read_id_to_symbol(&node_builder);
 
         let is_js = is_in_js_file(enclosing_declaration);
         let mut parameters = signature_declaration.parameter_list();
@@ -454,12 +437,12 @@ impl<'a> MissingMemberFixer<'a> {
 
                     let mut constraint = type_parameter.constraint();
                     if constraint.is_some() {
-                        constraint = self.import_type_node(constraint, &id_to_symbol);
+                        constraint = self.import_type_node(constraint, &node_builder);
                     }
 
                     let mut default_type = type_parameter.default_type();
                     if default_type.is_some() {
-                        default_type = self.import_type_node(default_type, &id_to_symbol);
+                        default_type = self.import_type_node(default_type, &node_builder);
                     }
 
                     nodes.push(
@@ -491,7 +474,7 @@ impl<'a> MissingMemberFixer<'a> {
                 let parameter = p;
                 let mut parameter_type_node = parameter.type_();
                 if parameter_type_node.is_some() {
-                    parameter_type_node = self.import_type_node(parameter_type_node, &id_to_symbol);
+                    parameter_type_node = self.import_type_node(parameter_type_node, &node_builder);
                 }
 
                 nodes.push(
@@ -516,7 +499,7 @@ impl<'a> MissingMemberFixer<'a> {
         }
 
         if type_node.is_some() {
-            type_node = self.import_type_node(type_node, &id_to_symbol);
+            type_node = self.import_type_node(type_node, &node_builder);
         }
 
         let mut question_token = Node::NIL;
@@ -731,8 +714,7 @@ impl<'a> MissingMemberFixer<'a> {
     }
 
     // Go: ls/codeactions_missingmemberfixer.go:359 getReturnTypeFromSignatures
-    // PORT: Go also takes `idToSymbol`; it is read back from the builder
-    // after the build.
+    // PORT: Go also takes `idToSymbol`, which the builder has here.
     fn get_return_type_from_signatures(
         &mut self,
         signatures: &[SignatureId],
@@ -760,15 +742,14 @@ impl<'a> MissingMemberFixer<'a> {
             InternalNodeBuilderFlags::ALLOW_UNRESOLVED_NAMES,
             None, /*typeArguments*/
         );
-        let id_to_symbol = read_id_to_symbol(node_builder);
-        self.import_type_node(type_node, &id_to_symbol)
+        self.import_type_node(type_node, node_builder)
     }
 
     // Go: ls/codeactions_missingmemberfixer.go:373 importTypeNode
     fn import_type_node(
         &mut self,
         type_node: Node,
-        id_to_symbol: &FxHashMap<Node, SymbolId>,
+        node_builder: &Rc<RefCell<NodeBuilder>>,
     ) -> Node {
         if type_node.is_nil() || self.import_adder.is_none() {
             return type_node;
@@ -777,8 +758,12 @@ impl<'a> MissingMemberFixer<'a> {
             return type_node;
         };
 
+        let node_builder = Rc::clone(&node_builder.borrow().impl_);
         let (imported_type_node, symbols) =
-            autoimport::try_get_auto_importable_reference_from_type_node(type_node, id_to_symbol);
+            autoimport::try_get_auto_importable_reference_from_type_node(
+                type_node,
+                &node_builder.borrow().id_to_symbol,
+            );
         if imported_type_node.is_some() {
             for symbol in symbols {
                 let export_symbol = Self::get_exported_symbol(self.type_checker, symbol);
@@ -795,7 +780,9 @@ impl<'a> MissingMemberFixer<'a> {
         }
 
         // Go walks its map in random order. Here the order is fixed.
-        let mut symbols: Vec<SymbolId> = id_to_symbol
+        let mut symbols: Vec<SymbolId> = node_builder
+            .borrow()
+            .id_to_symbol
             .values()
             .copied()
             .filter(|symbol| symbol.is_some())
