@@ -104,17 +104,28 @@ mod region {
     /// The bytes that a `u32` handle can reach.
     pub const SIZE: usize = 1 << (32 + super::UNIT_SHIFT);
     /// Nothing is mapped here after the region: a list of 2^32 words that
-    /// starts at the last handle ends in it.
-    const GUARD: usize = 16 << 30;
+    /// starts at the last handle ends in it. macOS on arm64 keeps the last
+    /// GiB before 64 GiB for its commpage, which nothing can write.
+    const GUARD: usize = if cfg!(target_vendor = "apple") {
+        15 << 30
+    } else {
+        16 << 30
+    };
 
     /// Linux: 1.75 GiB. The static, non-PIE tsc is below it, and its `brk`
     /// heap starts at most 1 GiB after it (32 MiB before Linux 6.9). A signed
     /// 32-bit displacement holds it, so it costs no instruction on x86-64.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub const BASE: usize = 7 << 28;
-    /// macOS keeps the low 4 GiB for `__PAGEZERO` and the dyld shared cache
-    /// from 6 GiB on; Windows has its shared user data below 2 GiB.
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    /// Windows: 16 TiB and 16 GiB. High-entropy ASLR puts stacks, heaps and
+    /// mapped files at a random place in the first TiB, and images near 128
+    /// TiB. Without a bit that a handle also has, the compiler takes more
+    /// instructions for a field on arm64.
+    #[cfg(windows)]
+    pub const BASE: usize = (16 << 40) + (16 << 30);
+    /// macOS: 16 GiB. The low 4 GiB are `__PAGEZERO`, and on arm64 the dyld
+    /// shared cache has 6 to 12 GiB.
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     pub const BASE: usize = 16 << 30;
 
     #[inline(always)]
@@ -1264,13 +1275,14 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_pointer_width = "64", not(miri)))]
+#[cfg(all(test, target_os = "linux", target_pointer_width = "64", not(miri)))]
 mod region_tests {
     use super::*;
     use crate::list::List;
 
     /// Something else is where the region grows to. The region uses the
-    /// space before it, goes on after it, and does not change it.
+    /// space before it, goes on after it, and does not change it. (macOS and
+    /// Windows reserve the region, so nothing else can be in it.)
     #[test]
     fn the_region_goes_on_after_other_memory() {
         let _one = ONE_TEST.lock();
