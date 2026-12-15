@@ -1,5 +1,6 @@
 use crate::frontend::prelude::*;
 use std::borrow::Cow;
+use std::hash::BuildHasher;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -72,7 +73,7 @@ pub fn read_os_directory(
     let case_sensitive = host.use_case_sensitive_file_names();
     let matchers = GlobMatchers::new(&path, extensions, excludes, includes, case_sensitive);
     let base_paths = get_base_paths(&path, includes, case_sensitive);
-    // Two base paths can be one directory only through a link.
+    // Below two base paths, a link can give one directory two names.
     let has_link = |paths: &[String]| paths.iter().any(|path| host.realpath(path) != *path);
     if base_paths.len() > 1 && has_link(&base_paths) {
         return match_files(host, &matchers, &base_paths, UNLIMITED_DEPTH);
@@ -83,6 +84,7 @@ pub fn read_os_directory(
         state: Mutex::new(SharedState {
             waiting: vec![(0, roots)],
             parts: vec![Default::default()],
+            visited: Vec::new(),
             running: 0,
         }),
         changed: Condvar::new(),
@@ -1165,6 +1167,9 @@ impl GlobMatchers {
 /// A walk on the OS file system that many threads do together. A thread
 /// walks its part in the order of Go. For a thread with no work it splits
 /// the end of its part off.
+///
+/// Go visits a directory only once. The threads do not know what the others
+/// visited: when a directory can have two names, one thread does the walk.
 // PERF: VS Code has 2,700 directories: 9 ms of system calls.
 struct SharedWalk {
     matchers: GlobMatchers,
@@ -1175,8 +1180,7 @@ struct SharedWalk {
     /// How many threads there can be, and how many have started.
     threads: usize,
     started: AtomicUsize,
-    /// One thread has to do the walk: a link to a directory can lead to a
-    /// directory of the walk, and Go visits only the first of the two.
+    /// There is a link to a directory, or a thread panicked.
     stopped: AtomicBool,
 }
 
@@ -1186,6 +1190,8 @@ struct SharedState {
     /// What each part found, and the number of the part after it in the
     /// order of Go. The first part is also after the last one.
     parts: Vec<(Vec<Vec<String>>, usize)>,
+    /// The hash of the canonical path of each directory.
+    visited: Vec<u64>,
     /// The threads in `run`.
     running: usize,
 }
@@ -1202,9 +1208,11 @@ impl SharedWalk {
     /// Walks until no part is left.
     fn run(self: &Arc<Self>) {
         let host = osvfs_fs();
+        let case_sensitive = host.use_case_sensitive_file_names();
         lock(&self.state).running += 1;
         while let Some((number, mut stack)) = self.next_part() {
             let mut results = self.matchers.no_results();
+            let mut visited = Vec::new();
             while let Some(directory) = stack.pop() {
                 if directory.real_path.is_none() {
                     self.stopped.store(true, Relaxed);
@@ -1212,6 +1220,8 @@ impl SharedWalk {
                 if self.stopped.load(Relaxed) {
                     break;
                 }
+                let canonical_path = get_canonical_file_name(&directory.path, case_sensitive);
+                visited.push(rustc_hash::FxBuildHasher.hash_one(canonical_path));
                 self.matchers
                     .visit(&*host, &directory, &mut results, &mut stack);
                 if stack.len() > 1 && self.idle.load(Relaxed) > 0
@@ -1227,7 +1237,9 @@ impl SharedWalk {
                     self.changed.notify_one();
                 }
             }
-            lock(&self.state).parts[number].0 = results;
+            let mut state = lock(&self.state);
+            state.parts[number].0 = results;
+            state.visited.append(&mut visited);
         }
     }
 
@@ -1271,12 +1283,13 @@ impl SharedWalk {
         builder.spawn(run).is_ok()
     }
 
-    /// The files in the order of Go.
+    /// The files in the order of Go, or `None` when one thread has to do the walk.
     fn files(&self) -> Option<Vec<String>> {
-        if self.stopped.load(Relaxed) {
+        let mut state = lock(&self.state);
+        let mut visited = FxHashSet::default();
+        if self.stopped.load(Relaxed) || !state.visited.iter().all(|&hash| visited.insert(hash)) {
             return None;
         }
-        let mut state = lock(&self.state);
         let mut parts = Vec::with_capacity(state.parts.len());
         let mut number = 0;
         loop {
@@ -1524,8 +1537,8 @@ mod tests {
     }
     // The walk with threads gives the files of the walk on one thread, in
     // the same order: with enough directories for all threads, with two
-    // lists of files, and with links to directories of the walk, where Go
-    // visits only the first of two names for one directory.
+    // lists of files, and where Go comes to one directory two times, below
+    // two base paths or through a link.
     #[cfg(unix)]
     #[test]
     fn threads_give_the_files_of_one_thread() {
@@ -1563,6 +1576,9 @@ mod tests {
         let directories = 19 * 19;
         check(&["**/*"], directories * 3);
         check(&["a1*/**/*.ts", "a2", "**/z.js"], (11 * 2 + 3 + 18) * 19);
+
+        // The parent of `path` is a base path too.
+        check(&["../**/*.ts"], directories * 2);
 
         let link = |target: &str, name: &str| {
             std::os::unix::fs::symlink(dir.join(target), dir.join(name)).unwrap();
