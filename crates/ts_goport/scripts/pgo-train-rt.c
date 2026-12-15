@@ -1,0 +1,75 @@
+// Linked into the two instrumented tsc of build-release.sh, never into the shipped one (static musl Linux only). It takes
+// away what differs between two equal runs: random numbers, the clock, and the moment at which a timed wait ends.
+// The linker option --wrap puts the __wrap_ functions in place of musl's (__real_).
+#include <linux/futex.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <sched.h>
+#include <sys/syscall.h>
+#include <time.h>
+
+#define SECOND 1000000000LL
+
+long __real_syscall(long n, ...);
+int __real_clock_gettime(clockid_t id, struct timespec *t);
+
+// std seeds its hash maps from getrandom. The same bytes each time give the same map order.
+long getrandom(void *buf, unsigned long len, unsigned flags) {
+  (void)flags;
+  for (unsigned long i = 0; i < len; i++) ((volatile unsigned char *)buf)[i] = 0x5a;
+  return (long)len;
+}
+
+// All clocks: they start at 2100-01-01 (later than each file) and move one microsecond with each look.
+static atomic_llong now = 4102444800 * SECOND;
+
+int __wrap_clock_gettime(clockid_t id, struct timespec *t) {
+  (void)id;
+  long long ns = atomic_fetch_add(&now, 1000);
+  *t = (struct timespec){ns / SECOND, ns % SECOND};
+  return 0;
+}
+
+// std's futex calls. A wait with an end takes as long as it asks for. But pgo-train.sh gives all threads one CPU and the FIFO
+// scheduler, and here the thread gets the lowest priority, so it goes on when no other thread can run, and never in the
+// middle of their work.
+long __wrap_syscall(long n, ...) {
+  long a[6];
+  va_list args;
+  va_start(args, n);
+  for (int i = 0; i < 6; i++) a[i] = va_arg(args, long);
+  va_end(args);
+  const struct timespec *until = (void *)a[3];
+  if (n != SYS_futex || (a[1] & FUTEX_CMD_MASK) != FUTEX_WAIT_BITSET || !until)
+    return __real_syscall(n, a[0], a[1], a[2], a[3], a[4], a[5]);
+  long long end = until->tv_sec * SECOND + until->tv_nsec, left = end > now ? end - now : 0;
+  struct timespec real;
+  __real_clock_gettime(CLOCK_MONOTONIC, &real);
+  left += real.tv_nsec;
+  real = (struct timespec){real.tv_sec + left / SECOND, left % SECOND};
+  struct sched_param low = {1}, high;
+  __real_syscall(SYS_sched_getparam, 0, &high);
+  __real_syscall(SYS_sched_setparam, 0, &low);
+  long r = __real_syscall(n, a[0], a[1], a[2], &real, a[4], a[5]);
+  __real_syscall(SYS_sched_setparam, 0, &high);
+  // A wake that came after the end, but before this thread could go on, counts too.
+  if (*(volatile int *)a[0] != (int)a[2]) return 0;
+  if (r < 0 && now < end) now = end;
+  return r;
+}
+
+// std's sleep
+int __wrap_clock_nanosleep(clockid_t id, int flags, const struct timespec *t, struct timespec *rest) {
+  (void)id, (void)flags, (void)rest;
+  int word = 0;
+  long long end = now + t->tv_sec * SECOND + t->tv_nsec;
+  struct timespec until = {end / SECOND, end % SECOND};
+  __wrap_syscall(SYS_futex, &word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, &until, 0, -1);
+  return 0;
+}
+
+#ifdef CONTEXT_SENSITIVE
+// The header of a raw profile: version 10 (LLVM 22), the counters are in the IR (bit 56), after the inliner (bit 57).
+// clang defines this variable for its context sensitive builds; rustc does not know them.
+unsigned long long __llvm_profile_raw_version = 10 | 1ull << 56 | 1ull << 57;
+#endif

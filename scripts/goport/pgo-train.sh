@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# The PGO training set of the shipped tsc (bin/tsgo.rs). The release workflow
-# (.github/workflows/release.yml) trains on it on each platform, through
-# crates/ts_goport/scripts/build-pgo.sh PGO_TRAIN, and checks the PGO tsc with `compare`.
+# The PGO training set of the shipped tsc (bin/tsgo.rs). crates/ts_goport/scripts/build-release.sh
+# trains on it on each platform, and the release workflow checks the result with `compare`.
 #
 # usage: pgo-train.sh setup <dir>                  fetch the projects into <dir> (needs git and npm)
 #        pgo-train.sh run <dir> <tsc>              run the training set with <tsc>
+#        pgo-train.sh profile <dir> <tsc> <out.profdata> [<out tiers.csv>]
+#                                                  run the set with an instrumented <tsc> and merge its counts
+#                                                  (pgo-merge.py; env LLVM_PROFDATA)
 #        pgo-train.sh compare <dir> <tsc-a> <tsc-b>
 #                                                  run the set with both; fail when the stdout, stderr,
 #                                                  exit code or emitted files of any run differ
-#   <tsc> is a tsc bin, or a dir that holds tsgo (build-pgo.sh passes its bin dir). On Windows
-#   (Git Bash) the bins are tsc.exe and tsgo.exe, and node_modules is a junction.
+#   <tsc> is a tsc bin. On Windows (Git Bash) it is a tsc.exe, and node_modules is a junction.
 #
 # The set: the gate's 4 projects (query, hono, zod, effect) and 3 realworld4 configs (playcanvas:
 # JS with JSDoc types and declaration emit; umami: a React TSX app; nestjs-cqrs: decorators and
@@ -22,9 +23,13 @@
 # runs the Effect rules there. effect-noplugin is the same checkout without that entry (no_plugin,
 # for a name that ends in -noplugin), as most projects are: the set trains effect with and without
 # the Effect rules.
+# No project of the speed comparison (scripts/bench-apps) is in the set.
 #
-# Each project runs `tsc -p <config> --noEmit`; the ones marked emit also run `tsc -p <config>`
-# with --outDir. Output, emit and build info go to <dir>/out, so the runs only read the projects.
+# The runs are what users run. Each project: a check with the default threads, with
+# --singleThreaded and with --fast; the ones marked emit also `tsc -p <config>` with --outDir.
+# Then build mode on two of them (a full build, then one with nothing to do). `profile` adds a
+# watch run and two editor sessions (pgo-sessions.py).
+# Output, emit and build info go to <dir>/out, so the runs only read the projects.
 # Exit codes 1 and 2 are expected (some inputs have diagnostics). Any other exit code stops the
 # script: a run killed by a signal writes no profile, and a release trained on part of the set
 # looks fine but is slower.
@@ -45,6 +50,8 @@ case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) exe=.exe ;; esac
 abs() {
   if [[ -n $exe ]]; then cygpath -m "$(cd -- "$1" && pwd)"; else (cd -- "$1" && pwd); fi
 }
+# python <args>...: Windows has no python3
+python() { "$(command -v python3 || type -P python)" "$@"; }
 # link_dir <target> <link>: a dir symlink; on Windows a junction, which needs no privilege (Git
 # Bash ln -s copies the dir).
 link_dir() {
@@ -142,7 +149,7 @@ setup() {
     echo '{ "private": true }' > "$deps/package.json"
     (cd "$deps" && npm install --ignore-scripts --no-audit --no-fund --no-package-lock --legacy-peer-deps \
       --before="$npm_before" --loglevel=error "$@")
-    link_dir "$deps/node_modules" "$p/node_modules"
+    if [[ -n $exe ]]; then link_dir "$deps/node_modules" "$p/node_modules"; else ln -s "../../deps/$name/node_modules" "$p/node_modules"; fi
     touch "$deps/.done"
   }
   projects
@@ -151,7 +158,6 @@ setup() {
 # run_set <tsc>: runs the set with <tsc>, into a new <dir>/out.
 run_set() {
   local tsc=$1
-  [[ -d $tsc ]] && tsc=$tsc/tsgo$exe
   [[ -x $tsc ]] || { echo "error: $tsc is not an executable tsc" >&2; exit 2; }
   rm -rf "${dir:?}/bin" "${dir:?}/out"
   mkdir -p "$dir/bin" "$dir/out"
@@ -163,28 +169,49 @@ run_set() {
     mkdir -p "$o"
     s=$SECONDS
     one "$name" check -p "$config" --noEmit --pretty false --tsBuildInfoFile "$o/check.tsbuildinfo"
+    one "$name" st -p "$config" --noEmit --pretty false --singleThreaded --tsBuildInfoFile "$o/st.tsbuildinfo"
+    one "$name" fast -p "$config" --noEmit --pretty false --fast --tsBuildInfoFile "$o/fast.tsbuildinfo"
     if [[ $runs == emit ]]; then
       one "$name" emit -p "$config" --pretty false --outDir "$o/emit" --tsBuildInfoFile "$o/emit.tsbuildinfo"
     fi
     echo "train $name $runs $((SECONDS - s))s"
   }
   projects
+  solution
+  if [[ -n ${PGO_PROFILE_DIR:-} ]]; then
+    # On Windows a failed session is only a warning: the other runs are most of the profile.
+    python "$repo/scripts/goport/pgo-sessions.py" "$dir" "$dir/bin/tsc$exe" || [[ -n $exe ]]
+  fi
+}
+
+# solution: build mode on query and hono with declarations and build info, then again with nothing to do.
+solution() {
+  local b="$dir/out/build" p name config
+  mkdir -p "$b/query" "$b/hono"
+  echo '{ "files": [], "references": [{ "path": "query" }, { "path": "hono" }] }' > "$b/tsconfig.json"
+  for p in query:packages/query-core/tsconfig.prod.json hono:tsconfig.build.json; do
+    name=${p%%:*} config=${p#*:}
+    echo "{ \"extends\": \"$dir/projects/$name/$config\", \"compilerOptions\": { \"composite\": true, \"incremental\": true," \
+      "\"outDir\": \"out\", \"typeRoots\": [\"$dir/deps/$name/node_modules/@types\"] } }" > "$b/$name/tsconfig.json"
+  done
+  # Build mode compares file times, so all files get the same one (later than the sources).
+  find "$b" -type f -exec touch -t 209901010000 {} +
+  one build full -b "$b" --pretty false
+  find "$b" -type f -exec touch -t 209901010000 {} +
+  one build again -b "$b" --pretty false
 }
 
 # one <name> <run> <tsc args>...: runs the tsc in the project dir and keeps its stdout, stderr
 # and exit code in <dir>/out/<name>/<run>.{out,err,rc}.
-# Under build-pgo.sh (PGO_PROFILE_DIR set), each run writes its own profile file, and llvm-profdata
-# merges them. rustc's default name for -Cprofile-generate is default_%m.profraw (no PID), so every
-# run merged into one file inside the profile runtime. On arm64 Windows that runtime merge crashed
-# (access violation in lprofMergeValueProfData) with link.exe's section padding; one file per run
-# avoids the runtime merge on every platform.
+# In the training (PGO_PROFILE_DIR set), each run writes its own profile file, and llvm-profdata
+# merges them. (A merge inside the profile runtime crashed on arm64 Windows.)
 one() {
   local name=$1 run=$2 o="$dir/out/$1/$2" rc=0
   shift 2
   (
     # Exit above 2: rc 1 and 2 are expected diagnostics, so a failed cd must not look like one.
-    cd "$dir/projects/$name" || exit 3
-    [[ -z ${PGO_PROFILE_DIR:-} ]] || export LLVM_PROFILE_FILE="$PGO_PROFILE_DIR/$name-$run-%p.profraw"
+    [[ $name == build ]] || cd "$dir/projects/$name" || exit 3
+    [[ -z ${PGO_PROFILE_DIR:-} ]] || export LLVM_PROFILE_FILE="$PGO_PROFILE_DIR/$name-$run.profraw"
     "$dir/bin/tsc$exe" "$@"
   ) > "$o.out" 2> "$o.err" || rc=$?
   echo "$rc" > "$o.rc"
@@ -193,6 +220,44 @@ one() {
     tail -5 "$o.err" >&2
     exit 1
   fi
+}
+
+# profile <tsc> <out.profdata> [<out tiers.csv>]
+# On Linux two trainings of one tsc give the same profile, on any machine. The set runs from a copy in memory (/dev/shm), so
+# no thread waits for a disk, and file times and the order in a directory are the same. All threads get one CPU and
+# the FIFO scheduler: a thread runs until it waits, and none loses counts to another (the counters are not atomic).
+# GOMAXPROCS keeps the 16 threads of a usual machine. Addresses and environment are fixed, and pgo-train-rt.c fixes the clock.
+# What is left: in 1 of 40 runs, another process (one that reads /proc) holds a lock of the kernel, and the threads take
+# another order. So the set runs until pgo-merge.py has two equal profiles of each run.
+# chrt needs root, so this needs sudo with no password.
+profile() {
+  local tsc=$1 set shm=/dev/shm/tsc-train
+  shift
+  rm -rf "$1" "$dir/profiles"
+  mkdir -p "$dir/profiles"
+  merge() { python "$repo/crates/ts_goport/scripts/pgo-merge.py" "$LLVM_PROFDATA" "$dir/profiles" "$@"; }
+  if [[ $(uname -s) == Linux ]]; then
+    sudo -n true || { echo "error: the training needs sudo with no password on Linux" >&2; exit 1; }
+    rm -rf "$shm"
+    mkdir "$shm"
+    tar -C "$dir" --sort=name --mtime=2026-01-01 -cf - projects deps | tar -C "$shm" -xf -
+    for set in 1 2 3 4 5 6 7 8; do
+      mkdir "$shm/profiles"
+      # shellcheck disable=SC2024 # the log is not root's
+      sudo -n prlimit --rtprio=50 chrt -f 50 taskset -c 1 setarch -R sudo -n -u "$(id -un)" env -i HOME="$shm/home" \
+        PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 GOMAXPROCS=16 GOPORT_THP_GUARD=force GOPORT_LAUNCH=0 \
+        PGO_PROFILE_DIR="$shm/profiles" "$repo/scripts/goport/pgo-train.sh" run "$shm" "$tsc" > "$shm/log" || { cat "$shm/log"; exit 1; }
+      mv "$shm/profiles" "$dir/profiles/$set"
+      ((set > 1)) || { cat "$shm/log"; continue; }
+      ! merge "$@" || break
+    done
+    rm -rf "$shm"
+  else
+    PGO_PROFILE_DIR="$dir/profiles/1" GOPORT_LAUNCH=0 run_set "$tsc"
+    merge "$@"
+  fi
+  [[ -s $1 ]] || exit 1
+  rm -rf "$dir/profiles"
 }
 
 case $cmd in
@@ -206,6 +271,11 @@ case $cmd in
     [[ $# == 3 ]] || usage
     dir="$(abs "$dir")"
     run_set "$3"
+    ;;
+  profile)
+    [[ $# == 4 || $# == 5 ]] || usage
+    dir="$(abs "$dir")"
+    profile "${@:3}"
     ;;
   compare)
     [[ $# == 4 ]] || usage
