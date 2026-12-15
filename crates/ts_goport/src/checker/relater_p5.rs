@@ -657,6 +657,7 @@ impl Checker {
         // We only call this for union target types when we're attempting to do excess property checking - in those cases, we want to get _all possible props_
         // from the target union, across all members
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
+        let mut next = 0;
         for (target_prop, mut source_prop) in pairs {
             let name = target_prop.name();
             let target_prop_flags = target_prop.flags();
@@ -666,7 +667,7 @@ impl Checker {
                 && (!optionals_only || target_prop_flags.intersects(SymbolFlags::OPTIONAL))
             {
                 if source_prop.is_nil() {
-                    source_prop = self.get_property_of_type(source, name);
+                    source_prop = self.get_property_of_type_in_order(source, name, &mut next);
                 }
                 if source_prop.is_some() && source_prop != target_prop {
                     let skip_optional = relation == RelationKind::Comparable;

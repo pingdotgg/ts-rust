@@ -391,6 +391,13 @@ impl Checker {
     ) -> SignatureId {
         let mut element_type = self.error_type;
         let namespace = self.get_jsx_namespace_at(node);
+        // PERF: Go makes a signature, and so a new constructor type and a new
+        // `LibraryManagedAttributes`, for each `<div>`. In fast mode all
+        // share one.
+        let key = (namespace, result);
+        if let Some(&signature) = self.jsx_intrinsic_signatures.get(&key) {
+            return signature;
+        }
         if namespace.is_some() {
             let exports = self.get_exports_of_symbol(namespace);
             let type_symbol = self.get_symbol(exports, "Element", SymbolFlags::TYPE);
@@ -404,7 +411,7 @@ impl Checker {
         self.value_symbol_links(parameter_symbol)
             .set_resolved_type(result);
         let parameters = self.list(&[parameter_symbol]);
-        self.new_signature(
+        let signature = self.new_signature(
             SignatureFlags::NONE,
             Node::NIL,
             List::NIL,
@@ -413,7 +420,11 @@ impl Checker {
             element_type,
             TypePredicateId::NIL,
             1,
-        )
+        );
+        if crate::fast_mode::enabled() {
+            self.jsx_intrinsic_signatures.insert(key, signature);
+        }
+        signature
     }
 
     // Get attributes type of the given intrinsic opening-like Jsx element by resolving the tag name.

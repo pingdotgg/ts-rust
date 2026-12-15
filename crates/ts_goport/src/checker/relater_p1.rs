@@ -592,8 +592,12 @@ impl Checker {
     }
 
     // PORT: perf. Go isSimpleTypeRelatedTo with the relation as a
-    // `RelationKind`. No rule is for two object types, so they need no call.
-    #[inline]
+    // `RelationKind`.
+    // PERF (ts#65038): two tests answer half of the calls without a call. No
+    // rule relates two structured or instantiable types, unless the target
+    // is a union (the last rule). No rule relates two plain literal types of
+    // one kind.
+    #[inline(always)]
     pub fn is_simple_type_related_to_kind(
         &mut self,
         source: TypeId,
@@ -601,8 +605,22 @@ impl Checker {
         kind: RelationKind,
         error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
     ) -> bool {
-        !(source.flags() & target.flags()).intersects(TypeFlags::OBJECT)
-            && self.is_simple_type_related_to_worker(source, target, kind, error_reporter)
+        const PLAIN_LITERAL: TypeFlags = TypeFlags(
+            TypeFlags::STRING_LITERAL.bits()
+                | TypeFlags::NUMBER_LITERAL.bits()
+                | TypeFlags::BIG_INT_LITERAL.bits()
+                | TypeFlags::BOOLEAN_LITERAL.bits(),
+        );
+        let s = source.flags();
+        let t = target.flags();
+        if s.without(TypeFlags::STRUCTURED_OR_INSTANTIABLE) == TypeFlags::NONE
+            && t.without(TypeFlags::STRUCTURED_OR_INSTANTIABLE) | (t & TypeFlags::UNION)
+                == TypeFlags::NONE
+            || s == t && s.without(PLAIN_LITERAL) == TypeFlags::NONE
+        {
+            return false;
+        }
+        self.is_simple_type_related_to_worker(source, target, kind, error_reporter)
     }
 
     fn is_simple_type_related_to_worker(
@@ -612,8 +630,22 @@ impl Checker {
         kind: RelationKind,
         mut error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
     ) -> bool {
+        const NUMBER_ENUM: TypeFlags =
+            TypeFlags(TypeFlags::NUMBER_LITERAL.bits() | TypeFlags::ENUM_LITERAL.bits());
+        const STRING_ENUM: TypeFlags =
+            TypeFlags(TypeFlags::STRING_LITERAL.bits() | TypeFlags::ENUM_LITERAL.bits());
         let s = source.flags();
         let t = target.flags();
+        // Two enum members of one kind: only the enum literal rule can hold.
+        if s == t && (s == NUMBER_ENUM || s == STRING_ENUM) {
+            return source.literal_value() == target.literal_value()
+                && self.is_enum_type_related_to(source.symbol(), target.symbol(), error_reporter);
+        }
+        // A target union: only the last rule can hold.
+        if (s | t).without(TypeFlags::STRUCTURED_OR_INSTANTIABLE) == TypeFlags::NONE {
+            return matches!(kind, RelationKind::Assignable | RelationKind::Comparable)
+                && self.is_unknown_like_union_type(target);
+        }
         if t.intersects(TypeFlags::ANY)
             || s.intersects(TypeFlags::NEVER)
             || source == self.wildcard_type

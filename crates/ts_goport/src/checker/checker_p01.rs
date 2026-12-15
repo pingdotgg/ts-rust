@@ -942,10 +942,11 @@ pub struct Checker {
     pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
     pub assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>,
     pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
-    /// Not in Go: for a union type and a property name, whether `undefined`
-    /// matches that property in each of the first 32 constituents, 2 bits
-    /// each (`discriminate_type_by_discriminable_items`).
-    pub undefined_answers: FxHashMap<(TypeId, Name), u64>,
+    /// The module symbol by the specifier node (`resolve_external_module_name`).
+    pub resolved_specifiers: FxHashMap<Node, SymbolId>,
+    /// Only in fast mode: the signature of the intrinsic JSX elements with
+    /// this JSX namespace and attributes type.
+    pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
@@ -1403,7 +1404,8 @@ impl Checker {
             narrowed_types: FxHashMap::default(),
             assignment_reduced_types: FxHashMap::default(),
             discriminated_contextual_types: FxHashMap::default(),
-            undefined_answers: FxHashMap::default(),
+            resolved_specifiers: FxHashMap::default(),
+            jsx_intrinsic_signatures: FxHashMap::default(),
             applicable_index_infos: FxHashMap::default(),
             members_in_progress: 0,
             instantiation_expression_types: FxHashMap::default(),

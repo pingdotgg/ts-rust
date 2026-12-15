@@ -343,20 +343,38 @@ impl Checker {
         ignore_errors: bool,
         import_attributes_type: TypeId,
     ) -> SymbolId {
+        // PERF: each name of `import { a, b } from "m"` asks for the module
+        // of `"m"`. After a call that found it and reported its errors, a
+        // second call would find the same module, and its errors are not
+        // kept (`DiagnosticsCollection::add`).
+        if import_attributes_type.is_nil()
+            && let Some(&module) = self.resolved_specifiers.get(&module_reference_expression)
+        {
+            return self.get_merged_symbol(module);
+        }
         let mut error_message = self
             .get_cannot_resolve_module_name_error_for_specific_module(module_reference_expression);
         if error_message.is_none() {
             error_message = Some(diag::Cannot_find_module_0_or_its_corresponding_type_declarations);
         }
         let ignore_errors = ignore_errors || self.compiler_options.no_check.is_true();
-        self.resolve_external_module_name_worker(
+        let module = self.resolve_external_module_name_worker(
             location,
             module_reference_expression,
             if ignore_errors { None } else { error_message },
             ignore_errors,
             false, /*isForAugmentation*/
             import_attributes_type,
-        )
+        );
+        if module.is_some()
+            && !ignore_errors
+            && import_attributes_type.is_nil()
+            && self.serialization_level < MAX_SERIALIZATION_LEVEL
+        {
+            self.resolved_specifiers
+                .insert(module_reference_expression, module);
+        }
+        module
     }
 
     // Go: checker/checker.go:15409 getCannotResolveModuleNameErrorForSpecificModule
