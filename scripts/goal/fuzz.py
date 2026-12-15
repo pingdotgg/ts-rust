@@ -2792,7 +2792,7 @@ def cmd_run(args):
     out = Path(args.out or Path.home() / "fuzz" / args.seed)
     for d in ("raw", "small", "sigs"):
         (out / d).mkdir(parents=True, exist_ok=True)
-    base = Path("/dev/shm/fuzz")
+    base = Path(f"/dev/shm/fuzz-{args.seed}")
     shutil.rmtree(base, ignore_errors=True)
     bins = make_bins(args, base)
     (out / "run.json").write_text(json.dumps({"seed": args.seed, "kinds": args.kinds, "j": args.j, "ours": sha(args.ours),
