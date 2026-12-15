@@ -1277,6 +1277,9 @@ impl FilesParser {
 
                     let Some(file) = file else {
                         // !!! sheetal file preprocessing diagnostic explaining getSourceFileFromReferenceWorker
+                        self.include_processor
+                            .processing_diagnostics
+                            .extend(loader.missing_listed_root(task));
                         self.missing_files
                             .push(task.normalized_file_path.as_str().to_string());
                         continue;
