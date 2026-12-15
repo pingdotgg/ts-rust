@@ -708,6 +708,12 @@ fn go_runtime_start() -> Option<GoSignals> {
     {
         set_data_limit_to_commit_limit();
         fit_stacks_to_memory();
+        if ts_goport::gostd::stack::memory_limit().is_some() {
+            // `tsc -b` checks some programs at the same time, and the threads
+            // of their emit pools take most of the limit. Without a pool, the
+            // checkers write the files.
+            ts_goport::program::set_emit_threads(Some(0));
+        }
         drop_go_signals();
         let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
         let hup = (!hup_ignored()).then_some(signal_hook::consts::SIGHUP);
