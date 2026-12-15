@@ -186,8 +186,9 @@ impl Message {
         static TEXTS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
         let texts = TEXTS.get_or_init(|| {
             let packed = include_bytes!(concat!(env!("OUT_DIR"), "/diagnostic_texts.lzma"));
-            let texts: &'static str =
-                Box::leak(crate::frontend::bundled::unpack(packed).into_boxed_str());
+            let texts: &'static str = String::from_utf8(crate::unlzma::unlzma(packed))
+                .expect("the texts are UTF-8")
+                .leak();
             let texts: Vec<&'static str> = texts.split_terminator('\0').collect();
             assert_eq!(
                 texts.len(),

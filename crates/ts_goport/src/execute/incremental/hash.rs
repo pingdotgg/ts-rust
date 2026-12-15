@@ -53,7 +53,14 @@ impl FileInfo {
 // `scanner_util::GO_STRING_MARKER`).
 #[must_use]
 pub fn compute_hash(text: &str, hash_with_text: bool) -> String {
-    let hash_bytes = xxhash_rust::xxh3::xxh3_128(&crate::scanner_util::go_string_bytes(text));
+    #[cfg(not(target_family = "wasm"))]
+    let known = None;
+    // PORT: the libs in the wasm module have no comments.
+    #[cfg(target_family = "wasm")]
+    let known = crate::frontend::bundled::original_lib_hash(text);
+    let hash_bytes = known.unwrap_or_else(|| {
+        xxhash_rust::xxh3::xxh3_128(&crate::scanner_util::go_string_bytes(text))
+    });
     let mut hash = format!("{hash_bytes:032x}");
     if hash_with_text {
         hash.push('-');
