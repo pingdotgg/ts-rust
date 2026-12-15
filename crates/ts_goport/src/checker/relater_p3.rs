@@ -1367,6 +1367,8 @@ pub struct Relater {
     pub expanding_flags: ExpandingFlags,
     pub overflow: bool,
     pub relation_count: i32,
+    /// Not in Go: the results of `relation_type_names` in this run.
+    pub type_names: FxHashMap<(TypeId, TypeId), (u64, [String; 2])>,
     pub next: Option<Rc<RefCell<Relater>>>,
 }
 
@@ -1497,6 +1499,7 @@ impl Checker {
                 expanding_flags,
                 overflow,
                 relation_count,
+                type_names,
                 next,
             } = &mut *rb;
             *error_node = Node::NIL;
@@ -1515,6 +1518,9 @@ impl Checker {
             *expanding_flags = ExpandingFlags::NONE;
             *overflow = false;
             *relation_count = 0;
+            if !type_names.is_empty() {
+                *type_names = FxHashMap::default();
+            }
             *next = self.free_relater.take();
         }
         self.free_relater = Some(r);

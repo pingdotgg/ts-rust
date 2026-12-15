@@ -1746,6 +1746,49 @@ impl Checker {
         }
     }
 
+    /// `get_type_names_for_error_display(source, target)` for the error text
+    /// of the relation check `r`. Not in Go.
+    // PERF: a check against a large union or intersection reports the same
+    // failures again and again, and drops the text when it succeeds later
+    // (Excalidraw: 42,755 prints of 97 types were a fifth of the work).
+    // The memo gives Go's text and hides no effect of a print:
+    // - It is filled only by a print that made no type, symbol, signature or
+    //   instantiation and saw no circular resolution and no depth limit
+    //   (`mark`). So each lazy field that the print reads has its value, and
+    //   a repeat makes nothing either.
+    // - It ends with the run of `r`. A resolution that is not complete at the
+    //   first print started before the run, so it is in the same state at the
+    //   repeat. `mark` also moves when a field gets a new value.
+    fn relation_type_names(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        source: TypeId,
+        target: TypeId,
+    ) -> [String; 2] {
+        let state = |c: &Checker| {
+            (
+                c.const_type_variable_memo.mark,
+                c.type_count,
+                c.symbol_count,
+                c.signature_count,
+                c.total_instantiation_count,
+            )
+        };
+        let before = state(self);
+        if let Some((mark, names)) = r.borrow().type_names.get(&(source, target))
+            && *mark == before.0
+        {
+            return names.clone();
+        }
+        let names: [String; 2] = self.get_type_names_for_error_display(source, target).into();
+        if state(self) == before {
+            let mut rb = r.borrow_mut();
+            rb.type_names
+                .insert((source, target), (before.0, names.clone()));
+        }
+        names
+    }
+
     // Go: checker/relater.go:4784 reportRelationError
     pub fn report_relation_error(
         &mut self,
@@ -1770,7 +1813,7 @@ impl Checker {
                 }
             }
         }
-        let (source_type, target_type) = self.get_type_names_for_error_display(source, target);
+        let [source_type, target_type] = self.relation_type_names(r, source, target);
         let mut generalized_source = source;
         let mut generalized_source_type = source_type.clone();
         // Don't generalize on 'never' - we really want the original type
