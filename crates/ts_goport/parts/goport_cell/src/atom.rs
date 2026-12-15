@@ -358,7 +358,7 @@ pub fn known_atom(index: usize) -> Atom {
     #[cfg(target_pointer_width = "64")]
     let first = heap::KNOWN_AT;
     #[cfg(not(target_pointer_width = "64"))]
-    let first = KNOWN_DATA.as_ptr().expose_provenance() as u32;
+    let first = heap::handle(KNOWN_DATA.as_ptr());
     Atom(heap::after(first, KNOWN_OFFSETS[index] as usize))
 }
 
