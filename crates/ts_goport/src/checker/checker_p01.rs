@@ -887,9 +887,9 @@ pub struct Checker {
     pub was_canceled: bool,
     pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
     pub this_expando_locations: FxHashMap<SymbolId, Node>,
-    /// By the specifier node: the last `location` and its module symbol
-    /// (`resolve_external_module_name`).
-    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
+    /// By the specifier node: the last `location`, its module symbol and the
+    /// `merge_version` then (`resolve_external_module_name`).
+    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId, u64)>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
