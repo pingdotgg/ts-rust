@@ -250,11 +250,25 @@ impl FactIn<'_> {
         wait_for(|| Some(self.load()).filter(|&value| value != BUSY))
     }
 
-    #[inline(never)]
+    // PERF: no call but at its end, so the caller saves no registers for it.
+    #[inline(always)]
     fn publish_first(self, value: u32) -> u32 {
         self.check(value);
-        let before = self.take(value);
-        if before == NIL { value } else { before }
+        match raw::swap32(self.object, usize::from(self.offset), NIL, value) {
+            NIL => value,
+            BUSY => self.publish_after_wait(value),
+            before => before,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn publish_after_wait(self, value: u32) -> u32 {
+        self.wait();
+        match self.take(value) {
+            NIL => value,
+            before => before,
+        }
     }
 
     /// Changes a nil fact to `value`. Returns the value before: nil, or the
@@ -269,6 +283,7 @@ impl FactIn<'_> {
         }
     }
 
+    #[inline(always)]
     fn check(self, value: u32) {
         assert!(self.object > EMPTY, "a fact of a nil object");
         assert!(is_value(value), "the value of a fact is nil");
