@@ -249,10 +249,12 @@ impl Checker {
         let mut resolved_type = self.add_optionality_ex(t, false, is_optional);
         if has_pattern && resolved_type == self.unknown_type {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
-            let frame = self.begin();
+            // This has no frame of its own: the context has said `unknown`. A frame that starts here does not know
+            // on what that depends, and it gives out the type before the types of the elements.
             self.show_part(slot, resolved_type);
             resolved_type = self.get_type_from_binding_pattern(declaration.name(), false, false);
-            resolved_type = self.settle_part(frame, slot, resolved_type);
+            self.close_part();
+            resolved_type = lazy::settle(|| self.set(slot, resolved_type));
         } else {
             resolved_type = self.set(slot, resolved_type);
         }
