@@ -35,7 +35,7 @@
 //! longer than one without fast mode.
 //!
 //! `GOPORT_FAST_SPLIT=random:<seed>` gives the files to the checkers in a
-//! random order (`random_split`). Tests use it.
+//! random order (`random_split`). Tests use it, also with one checker.
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -171,6 +171,12 @@ pub fn part(name: &str) -> bool {
 /// (`program/fast_check.rs`). Not in `tsc -b`, the LSP and the API server.
 pub fn shares_files() -> bool {
     !cfg!(target_family = "wasm") && enabled() && ONE_PROGRAM.load(Ordering::Relaxed)
+}
+
+/// `shares_files` with this number of checkers. One checker shares with
+/// nobody, but with `random_split` it checks its files in that order.
+pub fn shares_files_among(checkers: usize) -> bool {
+    shares_files() && (checkers > 1 || random_split().is_some())
 }
 
 /// True when each lazy fact of a checker goes through a frame
