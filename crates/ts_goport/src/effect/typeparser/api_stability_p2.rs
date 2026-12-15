@@ -82,9 +82,19 @@ pub struct ApiStabilitySession {
     tags: Vec<u32>,
     /// The surface that is made now. Its tags are `open_tags` from `start`.
     pub open: ApiStabilitySurface,
-    open_tags: Vec<u32>,
-    /// What is looked at now, the last one innermost.
-    pub(super) active: Vec<LinkKey>,
+    /// The tags of the open surfaces, the inner one last, each with the place
+    /// of the same tag in an outer one.
+    open_tags: Vec<(u32, u32)>,
+    /// The last place of each tag in `open_tags`, from 1.
+    ///
+    /// The lists of the open tags and of the active keys can have thousands of
+    /// entries, so nothing looks through them.
+    tag_places: Vec<u32>,
+    /// What is looked at now, the last one innermost, each with the place of the
+    /// same key in an outer scan.
+    pub(super) active: Vec<(LinkKey, u32)>,
+    /// The last place of each key in `active`, from 1.
+    active_places: LinkTable,
     frames: Vec<Frame>,
     pub work: i32,
     pub safety_work: i32,
@@ -130,6 +140,25 @@ impl ApiStabilitySession {
         self.surfaces.push((key, surface));
     }
 
+    /// Is `key` looked at now, in this scan?
+    pub(super) fn is_active(&self, key: LinkKey) -> bool {
+        let place = self.active_places.get(&key);
+        place.is_some_and(|&place| place as usize > self.scan.base)
+    }
+
+    /// Looks at `key` until `leave`.
+    pub(super) fn enter(&mut self, key: LinkKey) {
+        let place = self.active.len() as u32 + 1;
+        let outer_place = self.active_places.insert(key, place);
+        self.active.push((key, outer_place.unwrap_or(0)));
+    }
+
+    pub(super) fn leave(&mut self) {
+        if let Some((key, outer_place)) = self.active.pop() {
+            self.active_places.insert(key, outer_place);
+        }
+    }
+
     /// Opens a surface with nothing in it. `finish` opens the outer one again.
     fn begin(&mut self) -> ApiStabilitySurface {
         let start = self.open_tags.len() as u32;
@@ -144,15 +173,23 @@ impl ApiStabilitySession {
         let mut surface = std::mem::replace(&mut self.open, outer);
         let from = surface.start as usize;
         surface.start = self.tags.len() as u32;
-        self.tags.extend_from_slice(&self.open_tags[from..]);
+        for (tag, outer_place) in self.open_tags.drain(from..) {
+            self.tags.push(tag);
+            self.tag_places[tag as usize] = outer_place;
+        }
         surface.end = self.tags.len() as u32;
-        self.open_tags.truncate(from);
         surface
     }
 
     fn add_tag(&mut self, tag: u32) {
-        if !self.open_tags[self.open.start as usize..].contains(&tag) {
-            self.open_tags.push(tag);
+        let index = tag as usize;
+        if self.tag_places.len() <= index {
+            self.tag_places.resize(index + 1, 0);
+        }
+        let place = self.tag_places[index];
+        if place <= self.open.start {
+            self.open_tags.push((tag, place));
+            self.tag_places[index] = self.open_tags.len() as u32;
         }
     }
 
@@ -220,11 +257,11 @@ impl ApiStabilitySession {
             return surface;
         }
         let epoch = self.materialization_epoch;
-        self.active.push(key);
+        self.enter(key);
         let outer = self.begin();
         self.collect(tp, key);
         surface = self.finish(outer);
-        self.active.pop();
+        self.leave();
         surface.observed_epoch = epoch;
         self.store(key, surface);
         surface
@@ -645,7 +682,7 @@ impl ApiStabilitySession {
                 self.open.cut_cycle = true;
                 return;
             }
-            self.active.push(key);
+            self.enter(key);
         }
         let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
@@ -673,7 +710,7 @@ impl ApiStabilitySession {
             }
         }
         if alias.is_some() {
-            self.active.pop();
+            self.leave();
         }
     }
 
@@ -735,7 +772,7 @@ impl ApiStabilitySession {
             self.open.cut_cycle = true;
             return;
         }
-        self.active.push(key);
+        self.enter(key);
         let env = Env { subst, bounds: 0 };
         // The result of a conditional type is only not known yet when it has a
         // type parameter that nothing replaces.
@@ -756,7 +793,7 @@ impl ApiStabilitySession {
         } else {
             self.block();
         }
-        self.active.pop();
+        self.leave();
     }
 
     // Go: typeparser/api_stability.go apiStabilityAnalysis.collectConditionalBranchSurface

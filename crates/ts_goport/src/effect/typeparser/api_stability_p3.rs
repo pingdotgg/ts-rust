@@ -243,11 +243,11 @@ impl ApiStabilitySession {
         }
         self.record_symbol(tp, symbol);
         let key = LinkKey::new(Topic::Declaration, symbol, subst);
-        if self.active.contains(&key) {
+        if self.is_active(key) {
             self.open.cut_cycle = true;
             return;
         }
-        self.active.push(key);
+        self.enter(key);
         if expand {
             if declaration.kind().is_interface() {
                 for parameter in declaration.local_type_parameters() {
@@ -263,7 +263,7 @@ impl ApiStabilitySession {
             self.collect_index_infos(tp, declaration, symbol, subst, subst);
         }
         self.collect_heritage(tp, declaration, expand, subst);
-        self.active.pop();
+        self.leave();
     }
 
     /// The members of a type of `symbol`. False when there is no member table.

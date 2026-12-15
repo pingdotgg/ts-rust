@@ -52,7 +52,7 @@ pub(super) struct Bound {
 pub(super) struct SafetyScan {
     relation_operands: bool,
     /// Where the part of this scan starts in `ApiStabilitySession::active`.
-    base: usize,
+    pub base: usize,
 }
 
 /// What `type_mentions` and `syntax_mentions` look for.
@@ -78,11 +78,6 @@ impl ApiStabilitySession {
     fn exceeded(&mut self) -> bool {
         self.safety_work += 1;
         self.safety_budget_exhausted()
-    }
-
-    /// Is `key` looked at now, in this scan?
-    pub(super) fn is_active(&self, key: LinkKey) -> bool {
-        self.active[self.scan.base..].contains(&key)
     }
 
     // Go: typeparser/api_stability_safety.go symbolTypeResolutionIsSafe
@@ -533,7 +528,7 @@ impl ApiStabilitySession {
         let node_of = |bounds: u32, i: usize| self.bounds[bounds as usize - 1 - i].node;
         let key = LinkKey::new(Topic::Application, symbol, inner.bounds);
         let mut depth = 0;
-        for outer in &self.active[self.scan.base..] {
+        for (outer, _) in &self.active[self.scan.base..] {
             if outer.topic == Topic::Application {
                 depth += 1;
                 let is_same = outer.id == key.id
@@ -547,13 +542,13 @@ impl ApiStabilitySession {
         if depth >= MAX_DEPTH {
             return Unknown;
         }
-        self.active.push(key);
+        self.enter(key);
         for i in omitted {
             let default_type = declared.at(i).default_type();
             safety = safety.max(self.type_node(tp, default_type, inner, project));
         }
         safety = safety.max(self.type_node(tp, declaration.type_(), inner, project));
-        self.active.pop();
+        self.leave();
         safety
     }
 
@@ -626,9 +621,9 @@ impl ApiStabilitySession {
         if self.is_active(key) {
             return Some(TypeId::NIL);
         }
-        self.active.push(key);
+        self.enter(key);
         let mapped = self.replacement(tp, t, env);
-        self.active.pop();
+        self.leave();
         mapped
     }
 
@@ -669,12 +664,12 @@ impl ApiStabilitySession {
         if self.is_active(key) {
             return TypeId::NIL;
         }
-        self.active.push(key);
+        self.enter(key);
         let relation_operands = self.scan.relation_operands;
         let is_safe = self.scan(relation_operands, &mut |session| {
             session.type_node(tp, node, env, false)
         });
-        self.active.pop();
+        self.leave();
         if !is_safe {
             return TypeId::NIL;
         }
@@ -881,9 +876,9 @@ impl ApiStabilitySession {
         if t.is_nil() || self.is_active(key) {
             return false;
         }
-        self.active.push(key);
+        self.enter(key);
         let found = self.type_mentions_in(tp, t, ask, env);
-        self.active.pop();
+        self.leave();
         found
     }
 
@@ -1193,7 +1188,7 @@ impl ApiStabilitySession {
         if self.is_active(key) || self.exceeded() {
             return Unknown;
         }
-        self.active.push(key);
+        self.enter(key);
         let mut safety = Safe;
         for declaration in symbol.declarations() {
             safety = safety.max(if is_member_container(declaration) {
@@ -1207,7 +1202,7 @@ impl ApiStabilitySession {
                 self.type_node(tp, annotation_of(declaration), env, project)
             });
         }
-        self.active.pop();
+        self.leave();
         safety
     }
 
