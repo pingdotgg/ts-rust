@@ -839,6 +839,9 @@ pub struct Checker {
     /// most 100, Go's limit, and always 100 without that rule.
     pub deepest_instantiation: usize,
     pub conditional_constraint_depth: u32,
+    /// Not in Go: how many constants `evaluate_entity` evaluates now, each one
+    /// for the one before.
+    pub constant_depth: u32,
     /// PERF (constvar1, not in Go): see `ConstTypeVariableMemo`.
     pub(crate) const_type_variable_memo: crate::checker::checker_p15::ConstTypeVariableMemo,
     pub inline_level: i32,
@@ -1104,6 +1107,7 @@ impl Checker {
             instantiation_stack: Vec::new(),
             deepest_instantiation: 100,
             conditional_constraint_depth: 0,
+            constant_depth: 0,
             const_type_variable_memo: Default::default(),
             inline_level: 0,
             serialization_level: 0,
