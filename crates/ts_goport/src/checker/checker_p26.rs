@@ -650,7 +650,7 @@ impl Checker {
         type_arguments: &[TypeId],
         alias: TypeAliasId,
     ) -> TypeId {
-        let mut t = self.get_declared_type_of_symbol(symbol);
+        let t = self.get_declared_type_of_symbol(symbol);
         if t == self.intrinsic_marker_type {
             let name = symbol.name();
             if let Some(&type_kind) = INTRINSIC_TYPE_KINDS.get(name.as_str()) {
@@ -666,7 +666,6 @@ impl Checker {
                 }
             }
         }
-        let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
         let key = instantiation_key(
             symbol.bits(),
             get_type_alias_instantiation_key(type_arguments, alias),
@@ -681,7 +680,8 @@ impl Checker {
             );
             let frame = self.begin_fact(slot);
             // Again, because the value depends on it and the key does not say it.
-            t = self.get_declared_type_of_symbol(symbol);
+            let t = self.get_declared_type_of_symbol(symbol);
+            let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
             let filled = self.fill_missing_type_arguments(
                 type_arguments,

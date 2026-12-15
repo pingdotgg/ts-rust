@@ -35,6 +35,9 @@ pub struct FileJob {
     files: FxHashMap<Node, SourceFileLinks>,
     /// How many of the nodes in `ForeignNodes` this job has.
     taken: usize,
+    /// Each list of statements is checked from its end
+    /// (`Pass::is_same_backwards`).
+    pub backwards: bool,
 }
 
 /// A check that runs once for each symbol or node.

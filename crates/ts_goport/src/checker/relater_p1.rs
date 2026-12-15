@@ -750,6 +750,12 @@ impl Checker {
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
             let related = self.related(kind, id);
             if related != RelationComparisonResult::NONE {
+                if self.has_frames() {
+                    // Go computes the relation of two marker types here, so
+                    // its variances get the flags. Another thread that needs
+                    // the same variances can be faster.
+                    self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
+                }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
         }
