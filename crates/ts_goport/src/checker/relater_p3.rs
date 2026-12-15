@@ -288,7 +288,7 @@ impl Checker {
     pub fn get_type_predicate_of_signature(&mut self, sig: SignatureId) -> TypePredicateId {
         let mut resolved = self.get(sig.resolved_type_predicate());
         if resolved.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(sig.resolved_type_predicate());
             resolved = self.compute_type_predicate_of_signature(sig);
             if resolved.is_nil() {
                 resolved = self.no_type_predicate;

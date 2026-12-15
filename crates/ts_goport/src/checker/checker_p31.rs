@@ -77,7 +77,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let result = self.get_simplified_conditional_type_worker(t, writing);
         self.finish(frame, slot, result)
     }
@@ -283,7 +283,7 @@ impl Checker {
     pub fn get_modifiers_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         let mut modifiers_type = self.get(t.as_mapped_type().modifiers_type());
         if modifiers_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(t.as_mapped_type().modifiers_type());
             if self.is_mapped_type_with_keyof_constraint_declaration(t) {
                 // If the constraint declaration is a 'keyof T' node, the modifiers type is T. We check
                 // AST nodes here because, when T is a non-generic type, the logic below eagerly resolves
@@ -341,7 +341,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let resolved = self.resolve_structured_type_members(t);
         let members = self.transform_type_of_members(t, &mut |c: &mut Checker, pt: TypeId| {
             c.get_regular_type_of_object_literal(pt)
@@ -1452,7 +1452,7 @@ impl Checker {
         });
         let mut promised_type = self.get(slot);
         if promised_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             promised_type =
                 self.compute_promised_type_of_promise(t, error_node, this_type_for_error_out);
             promised_type = self.finish(frame, slot, promised_type);

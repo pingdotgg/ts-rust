@@ -1606,7 +1606,7 @@ impl Checker {
         });
         let mut narrowed_type = self.get(slot);
         if narrowed_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             narrowed_type = self.get_narrowed_type_worker(t, candidate, assume_true, check_derived);
             narrowed_type = self.finish(frame, slot, narrowed_type);
         }

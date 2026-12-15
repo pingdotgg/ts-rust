@@ -1382,7 +1382,7 @@ impl Checker {
                         if cached.is_some() {
                             return cached;
                         }
-                        let frame = self.begin();
+                        let frame = self.begin_fact(slot);
                         let return_type = self.get_return_type_from_body(node, check_mode);
                         let return_only_signature = self.new_signature(
                             SignatureFlags::IS_NON_INFERRABLE,

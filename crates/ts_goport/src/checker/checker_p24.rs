@@ -245,7 +245,14 @@ impl Checker {
             }
         }
         let slots = not_augmented.slots();
-        let frame = self.begin();
+        let frame = if self.has_frames() {
+            self.begin_fact(slot(
+                Name::from(name),
+                skip_object_function_property_augment,
+            ))
+        } else {
+            self.begin()
+        };
         let prop = self.create_union_or_intersection_property(
             t,
             name,
@@ -824,7 +831,7 @@ impl Checker {
         let slot = t.as_mapped_type().resolved_apparent_type();
         let mut resolved = self.get(slot);
         if resolved.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             resolved = self.get_resolved_apparent_type_of_mapped_type(t);
             resolved = self.finish(frame, slot, resolved);
         }
@@ -876,7 +883,7 @@ impl Checker {
             let slot = t.as_intersection_type().resolved_apparent_type();
             let mut resolved = self.get(slot);
             if resolved.is_nil() {
-                let frame = self.begin();
+                let frame = self.begin_fact(slot);
                 resolved = self.get_type_with_this_argument(
                     t,
                     this_argument,
@@ -892,7 +899,7 @@ impl Checker {
         });
         let mut result = self.get(slot);
         if result.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             result =
                 self.get_type_with_this_argument(t, this_argument, true /*needApparentType*/);
             result = self.finish(frame, slot, result);

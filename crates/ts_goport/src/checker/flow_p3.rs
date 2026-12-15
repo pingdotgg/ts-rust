@@ -259,7 +259,7 @@ impl Checker {
         let slot = self.switch_statement_links(node).switch_types();
         let mut result = self.get(slot);
         if result.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             let clauses = node.case_block().clauses().nodes();
             let mut types: Vec<TypeId> = vec![TypeId::NIL; clauses.len()];
             for (i, clause) in clauses.iter().enumerate() {
@@ -300,7 +300,8 @@ impl Checker {
     pub fn get_effects_signature(&mut self, node: Node) -> SignatureId {
         let mut signature = self.get(self.find_signature_links(node).effects_signature());
         if signature.is_nil() {
-            let frame = self.begin();
+            let slot = self.signature_links(node).effects_signature();
+            let frame = self.begin_fact(slot);
             self.effects_lookups += 1;
             self.note_flow_effect();
             // A call expression parented by an expression statement is a potential assertion. Other call
@@ -345,7 +346,6 @@ impl Checker {
             if !(signature.is_some() && self.has_type_predicate_or_never_return_type(signature)) {
                 signature = self.unknown_signature;
             }
-            let slot = self.signature_links(node).effects_signature();
             signature = self.finish(frame, slot, signature);
             self.effects_lookups -= 1;
         }
@@ -848,7 +848,7 @@ impl Checker {
         });
         let mut result = self.get(slot);
         if result.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             result = self.get_assignment_reduced_type_worker(declared_type, assigned_type);
             result = self.finish(frame, slot, result);
         }

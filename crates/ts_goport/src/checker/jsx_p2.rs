@@ -446,7 +446,7 @@ impl Checker {
         let slot = links.resolved_jsx_element_attributes_type();
         let mut resolved = self.get(slot);
         if resolved.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             resolved = self.compute_intrinsic_attributes_type(node, links);
             resolved = self.finish(frame, slot, resolved);
         }
@@ -483,7 +483,7 @@ impl Checker {
         if resolved_symbol.is_some() {
             return resolved_symbol;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(NodeSymbol(node));
         let (symbol, jsx_flags) = self.find_intrinsic_tag_symbol(node);
         if jsx_flags != JsxFlags::NONE {
             let slot = self.jsx_element_links(node).jsx_flags();
@@ -612,7 +612,7 @@ impl Checker {
             return links_jsx_namespace;
         }
         if !has_links || links_jsx_namespace != unknown_symbol {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.jsx_namespace());
             let mut resolved_namespace =
                 self.get_jsx_namespace_container_for_implicit_import(location);
             if resolved_namespace.is_nil() || resolved_namespace == unknown_symbol {
@@ -834,7 +834,7 @@ impl Checker {
         } else {
             canonical_error_tag
         };
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let mod_ = self.resolve_external_module(
             module_location,
             &module_reference,

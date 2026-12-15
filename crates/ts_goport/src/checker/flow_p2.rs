@@ -977,7 +977,7 @@ impl Checker {
         let slot = t.as_evolving_array_type().final_array_type();
         let mut final_array_type = self.get(slot);
         if final_array_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             let element_type = t.as_evolving_array_type().element_type();
             final_array_type = self.create_final_array_type(element_type);
             final_array_type = self.finish(frame, slot, final_array_type);

@@ -826,7 +826,7 @@ impl Checker {
         });
         let mut awaited_type = self.get(slot);
         if awaited_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             awaited_type =
                 self.compute_awaited_type_no_alias(t, error_node, diagnostic_message, args);
             awaited_type = self.finish(frame, slot, awaited_type);

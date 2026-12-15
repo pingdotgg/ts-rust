@@ -1385,7 +1385,7 @@ impl Checker {
         if discriminated.is_some() {
             return discriminated;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         discriminated =
             self.get_matching_union_constituent_for_object_literal(contextual_type, node);
         if discriminated.is_nil() {
