@@ -133,9 +133,13 @@ impl Checker {
             return;
         };
         let r = &mut *recheck;
-        assert!(self.low() == FINAL, "something is unfinished");
         let diagnostics = std::mem::take(&mut self.diagnostics);
         let suggestions = std::mem::take(&mut self.suggestion_diagnostics);
+        // First the variances: a relation of their marker types that is
+        // computed alone does not know that it is unreliable.
+        for symbol in self.links.symbols.take() {
+            self.recheck_symbol(r, symbol);
+        }
         for (place, in_group) in std::mem::take(&mut r.places) {
             self.recheck_place(r, place, in_group);
         }
@@ -144,9 +148,6 @@ impl Checker {
         }
         for sig in std::mem::take(&mut r.signatures) {
             self.recheck_signature(r, sig);
-        }
-        for symbol in self.links.symbols.take() {
-            self.recheck_symbol(r, symbol);
         }
         self.diagnostics = diagnostics;
         self.suggestion_diagnostics = suggestions;
@@ -167,11 +168,16 @@ impl Checker {
         }
         match kind {
             TypeKind::TypeParameter => {
-                test(
-                    "constraint",
-                    t.type_parameter_constraint(),
-                    Self::get_constraint_from_type_parameter,
-                );
+                // `report_relation_error` gives a clone another constraint.
+                if t.as_type_parameter().target().is_nil()
+                    || t.as_type_parameter().mapper().is_some()
+                {
+                    test(
+                        "constraint",
+                        t.type_parameter_constraint(),
+                        Self::get_constraint_from_type_parameter,
+                    );
+                }
                 test(
                     "default type",
                     t.resolved_default_type(),
@@ -377,15 +383,16 @@ impl Checker {
         let new = self.get_final(slot);
         self.erase(slot.place());
         let _ = slot.store(self, old);
-        let mut same = Same::default();
+        let mut same = Same::new(&r.fields);
         let is_same = new.to_bits() == 0 || self.alone(|c| old.same(new, c, &mut same));
+        let mut why = same.why;
         r.report.count(what, in_group, new.to_bits() != 0, is_same);
         if !is_same {
-            if same.why.is_empty() {
-                same.why = format!("{:#x} / {:#x}", old.to_bits(), new.to_bits());
+            if why.is_empty() {
+                why = format!("{:#x} / {:#x}", old.to_bits(), new.to_bits());
             }
             let subject = self.alone(|c| c.text_of(subject));
-            r.report.add(what, in_group, &subject, &same.why);
+            r.report.add(what, in_group, &subject, &why);
         }
     }
 
@@ -412,7 +419,7 @@ impl Checker {
         if let Some(map) = map {
             self.constituent_maps.insert(t, map);
         }
-        let mut same = Same::default();
+        let mut same = Same::new(&r.fields);
         let is_same = self.alone(|c| c.same_parts(&mut same, &old, &new));
         r.report.count(place.kind_name(), in_group, true, is_same);
         if !is_same {
@@ -627,7 +634,8 @@ impl Checker {
                         c.check_computed_property_name(node);
                     } else if is_type_node(node)
                         && (!is_expression_with_type_arguments(node)
-                            || is_heritage_clause(node.parent()))
+                            || is_heritage_clause(node.parent())
+                            || is_js_doc_node(node.parent()))
                     {
                         c.get_type_from_type_node(node);
                     } else if is_expression(node) {
@@ -773,12 +781,16 @@ impl Checker {
         match subject {
             Subject::None => String::new(),
             Subject::Type(t) if t.is_nil() => "nil".to_string(),
-            Subject::Type(t) => self.type_to_string(t).chars().take(200).collect(),
+            Subject::Type(t) => {
+                let text: String = self.type_to_string(t).chars().take(200).collect();
+                if t.symbol().is_nil() {
+                    return text;
+                }
+                format!("{text} {}", place_of_symbol(t.symbol()))
+            }
             Subject::Symbol(symbol) if symbol.is_nil() => "nil".to_string(),
             Subject::Symbol(symbol) => {
-                let declaration = symbol.declarations().first().copied();
-                let declaration = declaration.unwrap_or(Node::NIL);
-                format!("{} {}", symbol.name().as_str(), place_of_node(declaration))
+                format!("{} {}", symbol.name().as_str(), place_of_symbol(symbol))
             }
             Subject::Signature(sig) if sig.is_nil() => "nil".to_string(),
             Subject::Signature(sig) => {
@@ -788,6 +800,11 @@ impl Checker {
             Subject::Node(node) => place_of_node(node),
         }
     }
+}
+
+fn place_of_symbol(symbol: SymbolId) -> String {
+    let declaration = symbol.declarations().first().copied();
+    place_of_node(declaration.unwrap_or(Node::NIL))
 }
 
 fn place_of_node(node: Node) -> String {
@@ -872,13 +889,30 @@ fn group_name(in_group: bool) -> &'static str {
 /// A comparison of two values of one checker. Two handles that are equal have
 /// the same content. Types that are found by their content have one handle,
 /// so only new copies are compared by their parts.
-#[derive(Default)]
-struct Same {
+struct Same<'a> {
+    /// The noted fields, and whether each came out of a group. Such a value
+    /// can be another one in a new copy, so it is compared only alone.
+    fields: &'a FxHashMap<u64, bool>,
     /// The pairs that are compared or were the same.
     pairs: FxHashSet<(u8, u32, u32)>,
     depth: usize,
     /// The first difference.
     why: String,
+}
+
+impl<'a> Same<'a> {
+    fn new(fields: &'a FxHashMap<u64, bool>) -> Self {
+        Self {
+            fields,
+            pairs: FxHashSet::default(),
+            depth: 0,
+            why: String::new(),
+        }
+    }
+
+    fn is_from_group<T: Word>(&self, slot: Fact<T>) -> bool {
+        self.fields.get(&slot.key()) == Some(&true)
+    }
 }
 
 /// A type can have parts without an end. Deeper parts count as the same.
@@ -1229,11 +1263,13 @@ impl Checker {
             && a.check_flags() & content == b.check_flags() & content
             && a.declarations()[..] == b.declarations()[..]
             && self.same_pair(same, (1, a.bits(), b.bits()), |c, same| {
-                let value = SymbolFlags::VALUE;
-                !a.flags().intersects(value) || {
-                    let (a, b) = (c.get_type_of_symbol(a), c.get_type_of_symbol(b));
-                    c.same_type(same, a, b)
-                }
+                let links = c.value_symbol_links_without_id(a);
+                !a.flags().intersects(SymbolFlags::VALUE)
+                    || same.is_from_group(links.resolved_type())
+                    || {
+                        let (a, b) = (c.get_type_of_symbol(a), c.get_type_of_symbol(b));
+                        c.same_type(same, a, b)
+                    }
             });
         if !is_same {
             // The names of the members on the way to the difference.
@@ -1263,7 +1299,7 @@ impl Checker {
                 (has_context || c.same_types(same, &a.type_parameters(), &b.type_parameters()))
                     && c.same_symbols(same, &a.parameters(), &b.parameters())
                     && (has_context || c.same_symbol(same, a.this_parameter(), b.this_parameter()))
-                    && (has_context || {
+                    && (has_context || same.is_from_group(a.resolved_return_type()) || {
                         let a = c.get_return_type_of_signature(a);
                         let b = c.get_return_type_of_signature(b);
                         c.same_type(same, a, b)
