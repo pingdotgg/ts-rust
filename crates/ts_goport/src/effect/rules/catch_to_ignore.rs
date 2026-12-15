@@ -15,19 +15,10 @@ pub static CATCH_TO_IGNORE: Rule = Rule {
     run: run_catch_to_ignore,
 };
 
-fn run_catch_to_ignore(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_to_ignore(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_1_expresses_ignored_failure_more_directly_than_Effect_0_returning_Effect_void_effect_catchToIgnore,
-            Vec::new(),
-            args![m.catch_method_name, m.ignore_method_name],
-        ));
+fn run_catch_to_ignore(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_catch_to_ignore(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_1_expresses_ignored_failure_more_directly_than_Effect_0_returning_Effect_void_effect_catchToIgnore, &[m.catch_method_name, m.ignore_method_name]);
     }
-    diags
 }
 
 /// CatchToIgnoreMatch holds the AST nodes needed by both the diagnostic rule
@@ -40,8 +31,8 @@ pub struct CatchToIgnoreMatch {
     pub location: TextRange,
     pub transformation: PipingFlowTransformation,
     pub effect_module_node: Node,
-    pub catch_method_name: String,
-    pub ignore_method_name: String,
+    pub catch_method_name: &'static str,
+    pub ignore_method_name: &'static str,
 }
 
 /// AnalyzeCatchToIgnore finds Effect.catch/catchCause callbacks that return Effect.void
@@ -88,8 +79,8 @@ pub fn analyze_catch_to_ignore(tp: &mut TypeParser<'_>, sf: Node) -> Vec<CatchTo
                 location: get_error_range_for_node(sf, transformation.callee()),
                 transformation: transformation,
                 effect_module_node,
-                catch_method_name: catch_method_name.to_string(),
-                ignore_method_name: ignore_method_name.to_string(),
+                catch_method_name: catch_method_name,
+                ignore_method_name: ignore_method_name,
             });
         }
     }

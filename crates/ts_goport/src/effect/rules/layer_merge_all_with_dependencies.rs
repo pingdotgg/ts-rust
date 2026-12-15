@@ -16,19 +16,10 @@ pub static LAYER_MERGE_ALL_WITH_DEPENDENCIES: Rule = Rule {
     run: run_layer_merge_all_with_dependencies,
 };
 
-fn run_layer_merge_all_with_dependencies(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_layer_merge_all_with_dependencies(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_layer_provides_0_which_is_required_by_another_layer_in_the_same_Layer_mergeAll_call_Layer_mergeAll_creates_layers_in_parallel_so_dependencies_between_layers_will_not_be_satisfied_Consider_moving_this_layer_into_a_Layer_provideMerge_after_the_Layer_mergeAll_effect_layerMergeAllWithDependencies,
-            Vec::new(),
-            vec![m.provided_types],
-        ));
+fn run_layer_merge_all_with_dependencies(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_layer_merge_all_with_dependencies(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_layer_provides_0_which_is_required_by_another_layer_in_the_same_Layer_mergeAll_call_Layer_mergeAll_creates_layers_in_parallel_so_dependencies_between_layers_will_not_be_satisfied_Consider_moving_this_layer_into_a_Layer_provideMerge_after_the_Layer_mergeAll_effect_layerMergeAllWithDependencies, &[m.provided_types]);
     }
-    diags
 }
 
 /// LayerMergeAllWithDependenciesMatch holds the AST nodes needed by both the
@@ -47,7 +38,7 @@ pub struct LayerMergeAllWithDependenciesMatch {
     /// All arguments of the mergeAll call
     pub all_args: NodeSlice,
     /// Formatted string of provided type names
-    pub provided_types: String,
+    pub provided_types: &'static str,
 }
 
 /// AnalyzeLayerMergeAllWithDependencies finds all Layer.mergeAll calls with
@@ -197,7 +188,7 @@ fn analyze_layer_merge_all_call(
             provider_arg: arg,
             provider_index: arg_index as i32,
             all_args: args,
-            provided_types: type_names.join(", "),
+            provided_types: tp.text(&type_names.join(", ")),
         });
     }
 

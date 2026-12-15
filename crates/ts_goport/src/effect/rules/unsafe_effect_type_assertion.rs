@@ -13,27 +13,22 @@ pub static UNSAFE_EFFECT_TYPE_ASSERTION: Rule = Rule {
     run: run_unsafe_effect_type_assertion,
 };
 
-fn run_unsafe_effect_type_assertion(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_unsafe_effect_type_assertion(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        let related = unsafe_effect_type_assertion_related_information(ctx, m);
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_type_assertion_unsafely_narrows_the_error_or_requirements_channels_effect_unsafeEffectTypeAssertion,
-            related,
-            Vec::new(),
-        ));
+fn run_unsafe_effect_type_assertion(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_unsafe_effect_type_assertion(ctx.tp, ctx.source_file) {
+        let related = m
+            .channels
+            .iter()
+            .map(|c| ctx.related(m.location_node, diag::The_0_channel_is_narrowed_from_1_to_2_effect_unsafeEffectTypeAssertion, &[c.name, c.original, c.asserted]))
+            .collect();
+        ctx.report_related(m.location, diag::This_type_assertion_unsafely_narrows_the_error_or_requirements_channels_effect_unsafeEffectTypeAssertion, &[], related);
     }
-    diags
 }
 
 #[derive(Clone, Debug)]
 pub struct UnsafeEffectTypeAssertionChannel {
-    pub name: String,
-    pub original: String,
-    pub asserted: String,
+    pub name: &'static str,
+    pub original: &'static str,
+    pub asserted: &'static str,
 }
 
 #[derive(Clone, Debug)]
@@ -104,28 +99,27 @@ pub fn analyze_unsafe_effect_type_assertion(
             continue;
         }
 
-        let c = &mut *tp.checker;
         let mut channels = Vec::with_capacity(2);
         if original_e.is_some()
             && asserted_e.is_some()
             && !is_any_type(original_e)
-            && !c.is_type_assignable_to(original_e, asserted_e)
+            && !tp.checker.is_type_assignable_to(original_e, asserted_e)
         {
             channels.push(UnsafeEffectTypeAssertionChannel {
-                name: "error".to_string(),
-                original: c.type_to_string_exported(original_e),
-                asserted: c.type_to_string_exported(asserted_e),
+                name: "error",
+                original: tp.type_text(original_e),
+                asserted: tp.type_text(asserted_e),
             });
         }
         if original_r.is_some()
             && asserted_r.is_some()
             && !is_any_type(original_r)
-            && !c.is_type_assignable_to(original_r, asserted_r)
+            && !tp.checker.is_type_assignable_to(original_r, asserted_r)
         {
             channels.push(UnsafeEffectTypeAssertionChannel {
-                name: "requirements".to_string(),
-                original: c.type_to_string_exported(original_r),
-                asserted: c.type_to_string_exported(asserted_r),
+                name: "requirements",
+                original: tp.type_text(original_r),
+                asserted: tp.type_text(asserted_r),
             });
         }
         if channels.is_empty() {
@@ -154,35 +148,4 @@ pub fn analyze_unsafe_effect_type_assertion(
 // Go: rules/unsafe_effect_type_assertion.go isAnyType
 fn is_any_type(t: TypeId) -> bool {
     t.is_some() && t.flags().intersects(TypeFlags::ANY)
-}
-
-// Go: rules/unsafe_effect_type_assertion.go unsafeEffectTypeAssertionRelatedInformation
-fn unsafe_effect_type_assertion_related_information(
-    ctx: &RuleContext<'_, '_>,
-    m: &UnsafeEffectTypeAssertionMatch,
-) -> Vec<Diagnostic> {
-    if m.channels.is_empty() {
-        return Vec::new();
-    }
-
-    let mut location_node = m.location_node;
-    if location_node.is_nil() {
-        location_node = m.assertion_node;
-    }
-
-    let mut related = Vec::with_capacity(m.channels.len());
-    for channel in &m.channels {
-        related.push(ctx.new_diagnostic(
-            m.source_file,
-            get_error_range_for_node(m.source_file, location_node),
-            diag::The_0_channel_is_narrowed_from_1_to_2_effect_unsafeEffectTypeAssertion,
-            Vec::new(),
-            vec![
-                channel.name.clone(),
-                channel.original.clone(),
-                channel.asserted.clone(),
-            ],
-        ));
-    }
-    related
 }

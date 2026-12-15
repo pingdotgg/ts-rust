@@ -14,10 +14,8 @@ pub static EFFECT_FN_IIFE: Rule = Rule {
     run: run_effect_fn_iife,
 };
 
-fn run_effect_fn_iife(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_effect_fn_iife(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
+fn run_effect_fn_iife(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_effect_fn_iife(ctx.tp, ctx.source_file) {
         let result = &m.result;
         let mut effect_module_name = "Effect".to_string();
         if result.effect_module.is_some() && result.effect_module.kind() == SyntaxKind::Identifier {
@@ -32,15 +30,8 @@ fn run_effect_fn_iife(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
                 " with Effect.withSpan({trace_text}) piped in the end to maintain tracing spans"
             );
         }
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::X_0_1_returns_a_reusable_function_that_can_take_arguments_but_it_is_invoked_immediately_here_Effect_gen_represents_the_immediate_use_form_for_this_pattern_2_effect_effectFnIife,
-            Vec::new(),
-            vec![effect_module_name, result.variant.to_string(), with_span_hint],
-        ));
+        ctx.report(m.location, diag::X_0_1_returns_a_reusable_function_that_can_take_arguments_but_it_is_invoked_immediately_here_Effect_gen_represents_the_immediate_use_form_for_this_pattern_2_effect_effectFnIife, &[&effect_module_name, &result.variant, &with_span_hint]);
     }
-    diags
 }
 
 // EffectFnIifeMatch holds the parsed result needed by both the diagnostic rule

@@ -17,26 +17,18 @@ pub static PREFER_UNSAFE_CONSTRUCTOR: Rule = Rule {
     run: run_prefer_unsafe_constructor,
 };
 
-fn run_prefer_unsafe_constructor(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_prefer_unsafe_constructor(ctx: &mut RuleContext<'_, '_>) {
     let sf = ctx.source_file;
-    let matches = analyze_prefer_unsafe_constructor(ctx.tp, sf);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        let original_text =
-            get_source_text_of_node_from_source_file(m.source_file, m.outer_callee, false)
-                + "("
-                + &get_source_text_of_node_from_source_file(m.source_file, m.inner_callee, false)
-                + "(...))";
-        let unsafe_text = m.unsafe_callee_text.clone() + "(...)";
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::X_0_starts_a_fiber_to_run_a_pure_constructor_Use_the_synchronous_variant_1_instead_effect_preferUnsafeConstructor,
-            Vec::new(),
-            vec![original_text, unsafe_text],
-        ));
+    for m in analyze_prefer_unsafe_constructor(ctx.tp, sf) {
+        let original_text = ctx.tp.concat(&[
+            ctx.tp.text_of(m.outer_callee),
+            "(",
+            ctx.tp.text_of(m.inner_callee),
+            "(...))",
+        ]);
+        let unsafe_text = ctx.tp.concat(&[m.unsafe_callee_text, "(...)"]);
+        ctx.report(m.location, diag::X_0_starts_a_fiber_to_run_a_pure_constructor_Use_the_synchronous_variant_1_instead_effect_preferUnsafeConstructor, &[&original_text, &unsafe_text]);
     }
-    diags
 }
 
 /// PreferUnsafeConstructorMatch holds the nodes needed by the diagnostic and quick fix.
@@ -58,9 +50,9 @@ pub struct PreferUnsafeConstructorMatch {
     /// The identifier holding the constructor name (e.g. make)
     pub inner_callee_name: Node,
     /// The sibling export name (e.g. makeUnsafe)
-    pub unsafe_name: String,
+    pub unsafe_name: &'static str,
     /// The callee text with the name replaced (e.g. Scope.makeUnsafe)
-    pub unsafe_callee_text: String,
+    pub unsafe_callee_text: &'static str,
 }
 
 /// AnalyzePreferUnsafeConstructor finds Effect.runSync calls whose single argument is a
@@ -221,8 +213,8 @@ fn analyze_prefer_unsafe_constructor_node(
             inner_call: inner,
             inner_callee,
             inner_callee_name: name_node,
-            unsafe_name,
-            unsafe_callee_text,
+            unsafe_name: tp.text(&unsafe_name),
+            unsafe_callee_text: tp.text(&unsafe_callee_text),
         });
     }
 

@@ -79,7 +79,7 @@ fn build_catch_all_tag_dispatch_replacement(
         return Some((
             callee,
             f.new_node_list(&[
-                f.new_string_literal(branch.tag.as_str(), TokenFlags::NONE),
+                f.new_string_literal(branch.tag, TokenFlags::NONE),
                 new_catch_tag_handler(tracker, &m.parameter_name, branch),
             ]),
         ));
@@ -87,9 +87,9 @@ fn build_catch_all_tag_dispatch_replacement(
     let mut properties = Vec::with_capacity(m.branches.len());
     for branch in &m.branches {
         let name = if is_identifier_text(&branch.tag, LanguageVariant::STANDARD) {
-            f.new_identifier(branch.tag.as_str())
+            f.new_identifier(branch.tag)
         } else {
-            f.new_string_literal(branch.tag.as_str(), TokenFlags::NONE)
+            f.new_string_literal(branch.tag, TokenFlags::NONE)
         };
         properties.push(f.new_property_assignment(
             ModifierList::NIL,

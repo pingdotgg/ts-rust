@@ -15,19 +15,10 @@ pub static CATCH_CHAIN_TO_FIRST_SUCCESS_OF: Rule = Rule {
     run: run_catch_chain_to_first_success_of,
 };
 
-fn run_catch_chain_to_first_success_of(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_chain_to_first_success_of(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Chained_Effect_catch_fallbacks_that_ignore_the_error_can_be_written_with_Effect_firstSuccessOf_Wrap_each_lazy_fallback_with_Effect_suspend_to_preserve_when_it_is_constructed_effect_catchChainToFirstSuccessOf,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_catch_chain_to_first_success_of(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_catch_chain_to_first_success_of(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Chained_Effect_catch_fallbacks_that_ignore_the_error_can_be_written_with_Effect_firstSuccessOf_Wrap_each_lazy_fallback_with_Effect_suspend_to_preserve_when_it_is_constructed_effect_catchChainToFirstSuccessOf, &[]);
     }
-    diagnostics
 }
 
 // Go: rules/catch_chain_to_first_success_of.go CatchChainToFirstSuccessOfMatch

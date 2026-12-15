@@ -35,17 +35,15 @@ fn run_service_not_as_class_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeAct
 
                 // Build the original service namespace property access.
                 let service_map_service = f.new_property_access_expression(
-                    f.new_identifier(m.service_module.as_str()),
+                    f.new_identifier(m.service_module),
                     Node::NIL,
                     f.new_identifier("Service"),
                     NodeFlags::NONE,
                 );
 
                 // Build combined type arguments: <ClassName, ...OriginalTypeArgs>
-                let self_type_ref = f.new_type_reference_node(
-                    f.new_identifier(m.variable_name.as_str()),
-                    NodeList::NIL,
-                );
+                let self_type_ref =
+                    f.new_type_reference_node(f.new_identifier(m.variable_name), NodeList::NIL);
                 let mut type_arg_nodes = vec![self_type_ref];
                 let type_arguments = call_expr.type_argument_list();
                 if type_arguments.is_some() {
@@ -105,7 +103,7 @@ fn run_service_not_as_class_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeAct
                 // Build class declaration
                 let class_decl = f.new_class_declaration(
                     modifiers,
-                    f.new_identifier(m.variable_name.as_str()),
+                    f.new_identifier(m.variable_name),
                     NodeList::NIL, // no type parameters
                     f.new_node_list(&[heritage_clause]),
                     f.new_node_list(&[]), // empty members

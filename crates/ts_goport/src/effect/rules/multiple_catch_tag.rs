@@ -13,19 +13,19 @@ pub static MULTIPLE_CATCH_TAG: Rule = Rule {
     run: run_multiple_catch_tag,
 };
 
-fn run_multiple_catch_tag(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_multiple_catch_tag(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
+fn run_multiple_catch_tag(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_multiple_catch_tag(ctx.tp, ctx.source_file) {
+        let related = ctx.related_nodes(
+            m.catch_nodes.get(1..).unwrap_or_default(),
+            diag::This_catchTag_transformation_is_part_of_a_consecutive_chain_that_can_be_collapsed_into_catchTags_effect_multipleCatchTag,
+        );
+        ctx.report_related(
             m.location,
             diag::These_0_consecutive_catchTag_transformations_can_be_collapsed_into_a_single_catchTags_call_effect_multipleCatchTag,
-            multiple_catch_tag_related_information(ctx, m),
-            vec![m.catch_nodes.len().to_string()],
-        ));
+            &[&m.catch_nodes.len().to_string()],
+            related,
+        );
     }
-    diags
 }
 
 #[derive(Clone, Debug)]
@@ -227,28 +227,4 @@ fn collect_multiple_catch_tag_nodes(chain: &[MultipleCatchTagCandidate]) -> Vec<
         nodes.push(transformation.callee());
     }
     nodes
-}
-
-fn multiple_catch_tag_related_information(
-    ctx: &RuleContext<'_, '_>,
-    m: &MultipleCatchTagMatch,
-) -> Vec<Diagnostic> {
-    if m.catch_nodes.len() < 2 {
-        return Vec::new();
-    }
-
-    let mut related = Vec::with_capacity(m.catch_nodes.len() - 1);
-    for &node in &m.catch_nodes[1..] {
-        if node.is_nil() {
-            continue;
-        }
-        related.push(ctx.new_diagnostic(
-            m.source_file,
-            get_error_range_for_node(m.source_file, node),
-            diag::This_catchTag_transformation_is_part_of_a_consecutive_chain_that_can_be_collapsed_into_catchTags_effect_multipleCatchTag,
-            Vec::new(),
-            Vec::new(),
-        ));
-    }
-    related
 }

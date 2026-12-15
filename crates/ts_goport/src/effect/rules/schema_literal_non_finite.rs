@@ -14,10 +14,8 @@ pub static SCHEMA_LITERAL_NON_FINITE: Rule = Rule {
     run: run_schema_literal_non_finite,
 };
 
-fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
-    fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, node: Node) {
+fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) {
+    fn visit(ctx: &mut RuleContext<'_, '_>, node: Node) {
         if node.kind() == SyntaxKind::CallExpression {
             if node.is_some() && node.argument_list().is_some() && !node.arguments().is_empty() {
                 let mut values: Vec<Node> = Vec::new();
@@ -43,13 +41,7 @@ fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
                     let (n, ok) = ctx.tp.evaluate_constant_number(value, value);
                     if ok && (n.is_infinite() || n.is_nan()) {
                         let sf = ctx.source_file;
-                        diags.push(ctx.new_diagnostic(
-                            sf,
-                            get_error_range_for_node(sf, value),
-                            diag::Schema_literal_values_must_be_finite_numbers_0_throws_during_schema_construction_Use_a_finite_literal_or_model_non_finite_values_with_a_refined_Schema_Number_effect_schemaLiteralNonFinite,
-                            Vec::new(),
-                            vec![get_text_of_node(value)],
-                        ));
+                        ctx.report_node(value, diag::Schema_literal_values_must_be_finite_numbers_0_throws_during_schema_construction_Use_a_finite_literal_or_model_non_finite_values_with_a_refined_Schema_Number_effect_schemaLiteralNonFinite, &[&get_text_of_node(value)]);
                     }
                 }
             }
@@ -60,7 +52,6 @@ fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, n);
+        visit(ctx, n);
     }
-    diags
 }

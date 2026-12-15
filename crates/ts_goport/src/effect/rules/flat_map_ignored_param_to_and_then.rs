@@ -16,20 +16,11 @@ pub static FLAT_MAP_IGNORED_PARAM_TO_AND_THEN: Rule = Rule {
     run: run_flat_map_ignored_param_to_and_then,
 };
 
-fn run_flat_map_ignored_param_to_and_then(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_flat_map_ignored_param_to_and_then(ctx: &mut RuleContext<'_, '_>) {
     let sf = ctx.source_file;
-    let matches = analyze_flat_map_ignored_param_to_and_then(ctx.tp, sf);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_andThen_expresses_this_sequencing_more_directly_than_Effect_flatMap_with_a_zero_parameter_callback_effect_flatMapIgnoredParamToAndThen,
-            Vec::new(),
-            Vec::new(),
-        ));
+    for m in analyze_flat_map_ignored_param_to_and_then(ctx.tp, sf) {
+        ctx.report(m.location, diag::Effect_andThen_expresses_this_sequencing_more_directly_than_Effect_flatMap_with_a_zero_parameter_callback_effect_flatMapIgnoredParamToAndThen, &[]);
     }
-    diagnostics
 }
 
 /// FlatMapIgnoredParamToAndThenMatch holds the nodes needed by the diagnostic

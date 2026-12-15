@@ -17,7 +17,7 @@ pub static EXPERIMENTAL_API_USAGE: Rule = Rule {
     run: run_experimental_api_usage,
 };
 
-fn run_experimental_api_usage(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_experimental_api_usage(ctx: &mut RuleContext<'_, '_>) {
     run_stability_api_usage(ctx, "experimental")
 }
 
@@ -28,7 +28,7 @@ pub static UNSTABLE_API_USAGE: Rule = Rule {
     run: run_unstable_api_usage,
 };
 
-fn run_unstable_api_usage(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_unstable_api_usage(ctx: &mut RuleContext<'_, '_>) {
     run_stability_api_usage(ctx, "unstable")
 }
 
@@ -68,23 +68,20 @@ fn read_signature(
 }
 
 // Go: rules/stability_api_usage.go runStabilityApiUsage
-fn run_stability_api_usage(ctx: &mut RuleContext<'_, '_>, wanted: &'static str) -> Vec<Diagnostic> {
+fn run_stability_api_usage(ctx: &mut RuleContext<'_, '_>, wanted: &'static str) {
     let mut allow = StabilityApiAllowlist::new(ctx, wanted);
-    let mut diagnostics = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     ctx.tp
         .node_order(sf)
-        .walk_preorder(|n| visit(ctx, &mut allow, &mut diagnostics, wanted, n));
-    diagnostics
+        .walk_preorder(|n| visit(ctx, &mut allow, wanted, n));
 }
 
 /// The body of Go's recursive `walk` closure, for one node.
 fn visit(
     ctx: &mut RuleContext<'_, '_>,
     allow: &mut StabilityApiAllowlist,
-    diagnostics: &mut Vec<Diagnostic>,
     wanted: &'static str,
     node: Node,
 ) -> Walk {
@@ -147,13 +144,7 @@ fn visit(
             if wanted == "experimental" {
                 message = diag::X_0_is_an_experimental_API_effect_experimentalApiUsage;
             }
-            diagnostics.push(ctx.new_diagnostic(
-                ctx.source_file,
-                ctx.get_error_range(node),
-                message,
-                Vec::new(),
-                vec![name],
-            ));
+            ctx.report_node(node, message, &[&name]);
         }
     }
     Walk::Descend

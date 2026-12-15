@@ -13,19 +13,10 @@ pub static SCHEMA_NUMBER: Rule = Rule {
     run: run_schema_number,
 };
 
-fn run_schema_number(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_schema_number(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_Schema_number_API_accepts_NaN_Infinity_and_Infinity_Use_0_for_finite_domain_numbers_If_non_finite_values_are_intentional_disable_this_diagnostic_for_that_line_effect_schemaNumber,
-            Vec::new(),
-            vec![m.replacement.clone()],
-        ));
+fn run_schema_number(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_schema_number(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_Schema_number_API_accepts_NaN_Infinity_and_Infinity_Use_0_for_finite_domain_numbers_If_non_finite_values_are_intentional_disable_this_diagnostic_for_that_line_effect_schemaNumber, &[m.replacement]);
     }
-    diags
 }
 
 #[derive(Clone, Debug)]
@@ -33,8 +24,8 @@ pub struct SchemaNumberMatch {
     pub source_file: Node,
     pub location: TextRange,
     pub reference_node: Node,
-    pub replacement: String,
-    pub replacement_identifier: String,
+    pub replacement: &'static str,
+    pub replacement_identifier: &'static str,
 }
 
 // Go: rules/schema_number.go AnalyzeSchemaNumber
@@ -93,8 +84,8 @@ fn analyze_schema_number_reference(
                 source_file: sf,
                 location: get_error_range_for_node(sf, reference_node),
                 reference_node,
-                replacement: api.replacement.to_string(),
-                replacement_identifier: api.replacement_identifier.to_string(),
+                replacement: api.replacement,
+                replacement_identifier: api.replacement_identifier,
             });
         }
     }

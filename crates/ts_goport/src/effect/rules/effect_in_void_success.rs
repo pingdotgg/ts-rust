@@ -17,9 +17,7 @@ pub static EFFECT_IN_VOID_SUCCESS: Rule = Rule {
     run: run_effect_in_void_success,
 };
 
-fn run_effect_in_void_success(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
+fn run_effect_in_void_success(ctx: &mut RuleContext<'_, '_>) {
     let entries = ctx.tp.expected_and_real_types(ctx.source_file);
     for entry in entries.iter() {
         if entry.expected_type == entry.real_type {
@@ -45,18 +43,9 @@ fn run_effect_in_void_success(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> 
         let voided_effect = find_first_strict_effect(ctx.tp, &members);
         if voided_effect.is_some() {
             let type_string = ctx.tp.checker.type_to_string_exported(voided_effect);
-            let diag = ctx.new_diagnostic(
-                ctx.source_file,
-                ctx.get_error_range(entry.node),
-                diag::There_is_a_nested_0_in_the_void_success_channel_beware_that_this_could_lead_to_nested_Effect_Effect_that_won_t_be_executed_effect_effectInVoidSuccess,
-                Vec::new(),
-                vec![type_string],
-            );
-            diags.push(diag);
+            ctx.report_node(entry.node, diag::There_is_a_nested_0_in_the_void_success_channel_beware_that_this_could_lead_to_nested_Effect_Effect_that_won_t_be_executed_effect_effectInVoidSuccess, &[&type_string]);
         }
     }
-
-    diags
 }
 
 // Go: rules.findFirstStrictEffect

@@ -34,13 +34,11 @@ pub static API_STABILITY_LEAK: Rule = Rule {
 /// type or signature surface is reused by later exports, files and TypeParsers
 /// over the same checker. The ceiling and the diagnostic location are per
 /// export.
-fn check_api_stability_leaks(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn check_api_stability_leaks(ctx: &mut RuleContext<'_, '_>) {
     let module_symbol = ctx.tp.checker.get_symbol_of_declaration(ctx.source_file);
     if module_symbol.is_nil() {
-        return Vec::new();
+        return;
     }
-
-    let mut diagnostics = Vec::new();
     for export_symbol in sorted_api_stability_exports(ctx, module_symbol) {
         if export_symbol.is_nil() {
             continue;
@@ -64,9 +62,7 @@ fn check_api_stability_leaks(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
         let session = ctx.tp.new_api_stability_session();
         let mut walker = ApiStabilityWalker::new(session, export_symbol, target, location, ceiling);
         walker.inspect_export(ctx);
-        diagnostics.append(&mut walker.diagnostics);
     }
-    diagnostics
 }
 
 // Go: rules/api_stability_leak.go sortedApiStabilityExports
@@ -137,8 +133,6 @@ struct ApiStabilityWalker {
     // reach it.
     inspected_modules: FxHashMap<SymbolId, bool>,
     offenders: FxHashMap<ApiStabilityOffenderKey, bool>,
-
-    diagnostics: Vec<Diagnostic>,
 }
 
 /// Go `apiStabilityOffenderKey`.
@@ -166,7 +160,6 @@ impl ApiStabilityWalker {
             location,
             inspected_modules: FxHashMap::default(),
             offenders: FxHashMap::default(),
-            diagnostics: Vec::new(),
         }
     }
 
@@ -290,31 +283,22 @@ impl ApiStabilityWalker {
         if declaration.is_some() {
             let source_file = get_source_file_of_node(declaration);
             if source_file.is_some() {
-                related_information = vec![ctx.new_diagnostic(
-                    source_file,
-                    get_error_range_for_node(source_file, declaration),
+                let name = api_stability_dependency_name(ctx.tp.checker, &dependency);
+                related_information = vec![ctx.related(
+                    declaration,
                     diag::X_0_is_declared_1_here_effect_apiStabilityLeak,
-                    Vec::new(),
-                    vec![
-                        api_stability_dependency_name(ctx.tp.checker, &dependency),
-                        api_stability_level_name(dependency.level).to_string(),
-                    ],
+                    &[&name, api_stability_level_name(dependency.level)],
                 )];
             }
         }
         let export_name = api_stability_export_display_name(ctx, self.export_symbol);
         let dependency_name = api_stability_dependency_name(ctx.tp.checker, &dependency);
-        self.diagnostics.push(ctx.new_diagnostic(
-            ctx.source_file,
+        ctx.report_related(
             ctx.get_error_range(self.location),
             diag::X_0_exposes_1_an_2_API_effect_apiStabilityLeak,
+            &[&export_name, &dependency_name, api_stability_level_name(dependency.level)],
             related_information,
-            vec![
-                export_name,
-                dependency_name,
-                api_stability_level_name(dependency.level).to_string(),
-            ],
-        ));
+        );
     }
 
     // Go: rules/api_stability_leak.go apiStabilityWalker.sameAsExport

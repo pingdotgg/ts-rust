@@ -12,17 +12,11 @@ use crate::effect::etscore::{
 use crate::effect::pluginoptions::{
     resolve_diagnostic_severity_for_file, resolve_effect_plugin_options_for_source_file,
 };
-use crate::effect::rule::{Rule, RuleContext, UNUSED_DIRECTIVE_NAME};
+use crate::effect::rule::{Rule, RuleContext, RuleDiagnostic, UNUSED_DIRECTIVE_NAME};
 use crate::effect::rules;
 use crate::effect::typeparser::TypeParser;
 use crate::gostd::Context;
 use crate::prelude::*;
-
-/// A diagnostic and its rule, for directive processing.
-struct RuleDiagnostic {
-    rule: &'static Rule,
-    diagnostic: Diagnostic,
-}
 
 // Go: rulerunner.MinVisibleSeverity
 /// The least visible severity that can surface: in tsc mode without
@@ -212,20 +206,15 @@ fn collect_diagnostics(
         if directive_set.is_skip_file(r.name) {
             continue;
         }
-        let mut rule_ctx = RuleContext {
+        (r.run)(&mut RuleContext {
             context: ctx,
             program,
             tp: &mut *tp,
             source_file: sf,
             options,
-            default_severity: r.default_severity,
-        };
-        for diagnostic in (r.run)(&mut rule_ctx) {
-            results.push(RuleDiagnostic {
-                rule: r,
-                diagnostic,
-            });
-        }
+            rule: r,
+            found: &mut results,
+        });
     }
     results
 }

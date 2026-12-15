@@ -24,9 +24,7 @@ struct StackEntry {
     visited: bool,
 }
 
-fn run_effect_in_failure(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
+fn run_effect_in_failure(ctx: &mut RuleContext<'_, '_>) {
     // Post-order AST walk using a stack with a visited set.
     // Children are processed before parents so that the
     // shouldSkipBecauseChildMatched mechanism can suppress
@@ -93,20 +91,11 @@ fn run_effect_in_failure(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
         }
 
         let member_text = ctx.tp.checker.type_to_string_exported(member_with_effect);
-        let d = ctx.new_diagnostic(
-            ctx.source_file,
-            ctx.get_error_range(node),
-            diag::The_error_channel_contains_an_Effect_0_Putting_Effect_computations_in_the_failure_channel_is_not_intended_keep_only_failure_types_there_effect_effectInFailure,
-            Vec::new(),
-            args![member_text],
-        );
-        diags.push(d);
+        ctx.report_node(node, diag::The_error_channel_contains_an_Effect_0_Putting_Effect_computations_in_the_failure_channel_is_not_intended_keep_only_failure_types_there_effect_effectInFailure, &[&member_text]);
 
         // Mark parent to skip redundant reporting
         if node.parent().is_some() {
             should_skip.insert(node.parent(), true);
         }
     }
-
-    diags
 }

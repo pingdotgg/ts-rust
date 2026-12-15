@@ -16,19 +16,10 @@ pub static MAP_SOME_TO_AS_SOME: Rule = Rule {
     run: run_map_some_to_as_some,
 };
 
-fn run_map_some_to_as_some(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_map_some_to_as_some(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_asSome_expresses_wrapping_the_success_value_in_Option_some_directly_effect_mapSomeToAsSome,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_map_some_to_as_some(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_map_some_to_as_some(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_asSome_expresses_wrapping_the_success_value_in_Option_some_directly_effect_mapSomeToAsSome, &[]);
     }
-    diags
 }
 
 /// MapSomeToAsSomeMatch holds the nodes needed by the diagnostic and quick fix.

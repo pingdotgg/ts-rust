@@ -15,19 +15,10 @@ pub static PREFER_SUCCEED_SOME_OR_NONE: Rule = Rule {
     run: run_prefer_succeed_some_or_none,
 };
 
-fn run_prefer_succeed_some_or_none(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_prefer_succeed_some_or_none(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_0_expresses_this_Option_success_value_directly_effect_preferSucceedSomeOrNone,
-            Vec::new(),
-            vec![m.replacement_name.clone()],
-        ));
+fn run_prefer_succeed_some_or_none(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_prefer_succeed_some_or_none(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_0_expresses_this_Option_success_value_directly_effect_preferSucceedSomeOrNone, &[m.replacement_name]);
     }
-    diagnostics
 }
 
 // PreferSucceedSomeOrNoneMatch holds the nodes needed by the diagnostic and quick fix.
@@ -38,14 +29,14 @@ pub struct PreferSucceedSomeOrNoneMatch {
     pub flow: Option<PipingFlow>,
     pub transformation_count: usize,
     pub effect_module_node: Node,
-    pub replacement_name: String,
+    pub replacement_name: &'static str,
     pub value_node: Node,
     pub value_type_arguments: NodeList,
 }
 
 #[derive(Clone, Debug)]
 struct NormalizedOptionInput {
-    replacement_name: String,
+    replacement_name: &'static str,
     value_node: Node,
     value_type_arguments: NodeList,
 }
@@ -84,7 +75,7 @@ pub fn analyze_prefer_succeed_some_or_none(
                 flow,
                 0,
                 &NormalizedOptionInput {
-                    replacement_name: "succeedNone".to_string(),
+                    replacement_name: "succeedNone",
                     value_node: Node::NIL,
                     value_type_arguments: NodeList::NIL,
                 },
@@ -109,7 +100,7 @@ pub fn analyze_prefer_succeed_some_or_none(
                 flow,
                 option_index + 1,
                 &NormalizedOptionInput {
-                    replacement_name: "succeedSome".to_string(),
+                    replacement_name: "succeedSome",
                     value_node: flow.transformation_input_node(option_index),
                     value_type_arguments: flow.transformations()[option_index]
                         .type_arguments(),
@@ -137,7 +128,7 @@ fn prefer_succeed_some_or_none_match(
         flow: None,
         transformation_count: 0,
         effect_module_node,
-        replacement_name: option_input.replacement_name.clone(),
+        replacement_name: option_input.replacement_name,
         value_node: option_input.value_node,
         value_type_arguments: option_input.value_type_arguments,
     };

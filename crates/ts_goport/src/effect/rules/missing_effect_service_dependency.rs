@@ -18,13 +18,11 @@ pub static MISSING_EFFECT_SERVICE_DEPENDENCY: Rule = Rule {
     run: run_missing_effect_service_dependency,
 };
 
-fn run_missing_effect_service_dependency(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_missing_effect_service_dependency(ctx: &mut RuleContext<'_, '_>) {
     // V3-only rule
     if ctx.tp.supported_effect_version() != EffectMajorVersion::V3 {
-        return Vec::new();
+        return;
     }
-
-    let mut diags = Vec::new();
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
@@ -35,9 +33,9 @@ fn run_missing_effect_service_dependency(ctx: &mut RuleContext<'_, '_>) -> Vec<D
     while let Some(i) = node_to_visit.pop() {
         let node = order.node(i);
         if node.kind() == SyntaxKind::ClassDeclaration {
-            let d = check_service_dependencies(ctx, node);
-            if !d.is_empty() {
-                diags.extend(d);
+            let reported = ctx.found.len();
+            check_service_dependencies(ctx, node);
+            if ctx.found.len() > reported {
                 continue; // skip children
             }
         }
@@ -45,8 +43,6 @@ fn run_missing_effect_service_dependency(ctx: &mut RuleContext<'_, '_>) -> Vec<D
         // Enqueue children
         node_to_visit.extend(order.children(i));
     }
-
-    diags
 }
 
 // Go: the `excludeNever` closure of checkServiceDependencies.
@@ -57,11 +53,11 @@ fn exclude_never(tp: &mut TypeParser<'_>, t: TypeId) -> bool {
 /// checkServiceDependencies checks if a class extending Effect.Service has all
 /// required service dependencies satisfied.
 // Go: rules/missing_effect_service_dependency.go checkServiceDependencies
-fn check_service_dependencies(ctx: &mut RuleContext<'_, '_>, node: Node) -> Vec<Diagnostic> {
+fn check_service_dependencies(ctx: &mut RuleContext<'_, '_>, node: Node) {
     // Check if this class extends Effect.Service
     let service_result = ctx.tp.extends_effect_v3_service(node);
     let Some(service_result) = service_result else {
-        return Vec::new();
+        return;
     };
 
     let class_name = service_result.class_name;
@@ -70,14 +66,14 @@ fn check_service_dependencies(ctx: &mut RuleContext<'_, '_>, node: Node) -> Vec<
     // Get the class symbol and type
     let class_sym = ctx.tp.get_symbol_at_location(class_name);
     if class_sym.is_nil() {
-        return Vec::new();
+        return;
     }
     let class_type = ctx
         .tp
         .checker
         .get_type_of_symbol_at_location(class_sym, node);
     if class_type.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Try DefaultWithoutDependencies first, then fall back to Default
@@ -92,7 +88,7 @@ fn check_service_dependencies(ctx: &mut RuleContext<'_, '_>, node: Node) -> Vec<
             .get_property_of_type_exported(class_type, "Default");
     }
     if default_prop.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let default_type = ctx
@@ -100,13 +96,13 @@ fn check_service_dependencies(ctx: &mut RuleContext<'_, '_>, node: Node) -> Vec<
         .checker
         .get_type_of_symbol_at_location(default_prop, node);
     if default_type.is_nil() {
-        return Vec::new();
+        return;
     }
 
     // Parse as Layer type to get RIn
     let layer = ctx.tp.layer_type(default_type);
     let Some(layer) = layer else {
-        return Vec::new();
+        return;
     };
 
     // Use a shared memory map for both required and provided services
@@ -121,7 +117,7 @@ fn check_service_dependencies(ctx: &mut RuleContext<'_, '_>, node: Node) -> Vec<
     let required_indexes = required_result.all_indexes;
 
     if required_indexes.is_empty() {
-        return Vec::new();
+        return;
     }
 
     // Process dependencies to find provided services
@@ -174,7 +170,7 @@ fn check_service_dependencies(ctx: &mut RuleContext<'_, '_>, node: Node) -> Vec<
     }
 
     if missing_indexes.is_empty() {
-        return Vec::new();
+        return;
     }
 
     // Build the diagnostic
@@ -187,19 +183,17 @@ fn check_service_dependencies(ctx: &mut RuleContext<'_, '_>, node: Node) -> Vec<
     }
 
     if missing_type_names.is_empty() {
-        return Vec::new();
+        return;
     }
 
     if missing_type_names.len() == 1 {
         // Singular
-        let d = ctx.new_diagnostic(
-            ctx.source_file,
-            ctx.get_error_range(class_name),
+        ctx.report_node(
+            class_name,
             diag::Service_0_is_required_but_not_provided_by_dependencies_effect_missingEffectServiceDependency,
-            Vec::new(),
-            args![missing_type_names[0]],
+            &[&missing_type_names[0]],
         );
-        return vec![d];
+        return;
     }
 
     // Plural: format as 'X', 'Y'
@@ -208,12 +202,9 @@ fn check_service_dependencies(ctx: &mut RuleContext<'_, '_>, node: Node) -> Vec<
         quoted_names.push(format!("'{name}'"));
     }
     let formatted = quoted_names.join(", ");
-    let d = ctx.new_diagnostic(
-        ctx.source_file,
-        ctx.get_error_range(class_name),
+    ctx.report_node(
+        class_name,
         diag::Services_0_are_required_but_not_provided_by_dependencies_effect_missingEffectServiceDependency,
-        Vec::new(),
-        args![formatted],
+        &[&formatted],
     );
-    vec![d]
 }

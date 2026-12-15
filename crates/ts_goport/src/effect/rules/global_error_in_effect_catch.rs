@@ -24,24 +24,18 @@ pub static GLOBAL_ERROR_IN_EFFECT_CATCH: Rule = Rule {
     run: run_global_error_in_effect_catch,
 };
 
-fn run_global_error_in_effect_catch(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
+fn run_global_error_in_effect_catch(ctx: &mut RuleContext<'_, '_>) {
     let source_file = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(source_file).nodes() {
-        visit(ctx, &mut diags, n);
+        visit(ctx, n);
     }
-
-    diags
 }
 
-fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, n: Node) {
+fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
     if n.kind() == SyntaxKind::CallExpression {
-        if let Some(diag) = check_global_error_in_effect_catch(ctx, n) {
-            diags.push(diag);
-        }
+        check_global_error_in_effect_catch(ctx, n);
     }
 }
 
@@ -50,24 +44,24 @@ fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, n: Node) {
 fn check_global_error_in_effect_catch(
     ctx: &mut RuleContext<'_, '_>,
     node: Node,
-) -> Option<Diagnostic> {
+) {
     if node.kind() != SyntaxKind::CallExpression {
-        return None;
+        return;
     }
 
     let callee = node.expression();
     if !is_global_error_catch_callee(ctx.tp, callee) {
-        return None;
+        return;
     }
 
     let sig = ctx.tp.checker.get_resolved_signature_exported(node);
     if sig.is_nil() {
-        return None;
+        return;
     }
 
     let params = sig.parameters();
     if params.is_empty() {
-        return None;
+        return;
     }
 
     let param_type = ctx
@@ -75,7 +69,7 @@ fn check_global_error_in_effect_catch(
         .checker
         .get_type_of_symbol_at_location(params[0], node);
     if param_type.is_nil() {
-        return None;
+        return;
     }
 
     for object_type in ctx.tp.unroll_union_members(param_type) {
@@ -114,17 +108,9 @@ fn check_global_error_in_effect_catch(
         if ctx.tp.is_global_error_type(return_type) {
             let callee_text =
                 get_source_text_of_node_from_source_file(ctx.source_file, callee, false);
-            return Some(ctx.new_diagnostic(
-                ctx.source_file,
-                ctx.get_error_range(callee),
-                diag::The_catch_callback_in_0_returns_the_global_Error_type_Untagged_errors_merge_together_in_the_Effect_error_channel_and_lose_type_level_distinction_a_tagged_error_preserves_that_distinction_and_can_wrap_the_original_error_in_a_cause_property_effect_globalErrorInEffectCatch,
-                Vec::new(),
-                vec![callee_text],
-            ));
+            ctx.report_node(callee, diag::The_catch_callback_in_0_returns_the_global_Error_type_Untagged_errors_merge_together_in_the_Effect_error_channel_and_lose_type_level_distinction_a_tagged_error_preserves_that_distinction_and_can_wrap_the_original_error_in_a_cause_property_effect_globalErrorInEffectCatch, &[&callee_text]); return;
         }
     }
-
-    None
 }
 
 // Go: rules.isGlobalErrorCatchCallee

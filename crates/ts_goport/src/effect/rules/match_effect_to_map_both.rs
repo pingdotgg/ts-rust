@@ -15,19 +15,10 @@ pub static MATCH_EFFECT_TO_MAP_BOTH: Rule = Rule {
     run: run_match_effect_to_map_both,
 };
 
-fn run_match_effect_to_map_both(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_match_effect_to_map_both(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_mapBoth_expresses_these_failure_and_success_transformations_more_directly_than_Effect_matchEffect_effect_matchEffectToMapBoth,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_match_effect_to_map_both(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_match_effect_to_map_both(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_mapBoth_expresses_these_failure_and_success_transformations_more_directly_than_Effect_matchEffect_effect_matchEffectToMapBoth, &[]);
     }
-    diagnostics
 }
 
 pub struct MatchEffectToMapBothMatch {

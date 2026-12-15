@@ -17,20 +17,11 @@ pub static MISSING_EFFECT_ERROR: Rule = Rule {
     run: run_missing_effect_error,
 };
 
-fn run_missing_effect_error(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_missing_effect_error(ctx: &mut RuleContext<'_, '_>) {
     let sf = ctx.source_file;
-    let matches = analyze_missing_effect_error(ctx.tp, sf);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Missing_errors_0_in_the_expected_Effect_type_effect_missingEffectError,
-            Vec::new(),
-            vec![m.error_type_str.clone()],
-        ));
+    for m in analyze_missing_effect_error(ctx.tp, sf) {
+        ctx.report(m.location, diag::Missing_errors_0_in_the_expected_Effect_type_effect_missingEffectError, &[m.error_type_str]);
     }
-    diags
 }
 
 /// MissingEffectErrorMatch holds the analysis results needed by both the
@@ -49,7 +40,7 @@ pub struct MissingEffectErrorMatch {
     /// The target Effect's error type (.E)
     pub expected_error_type: TypeId,
     /// The formatted union string of unhandled errors
-    pub error_type_str: String,
+    pub error_type_str: &'static str,
 }
 
 /// AnalyzeMissingEffectError finds all relation errors where an Effect has error
@@ -86,7 +77,7 @@ pub fn analyze_missing_effect_error(
                 error_node: re.error_node,
                 unhandled_errors,
                 expected_error_type: tgt_effect.e,
-                error_type_str,
+                error_type_str: tp.text(&error_type_str),
             });
         }
     }

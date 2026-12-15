@@ -15,19 +15,10 @@ pub static CATCH_TO_OR_ELSE_SUCCEED: Rule = Rule {
     run: run_catch_to_or_else_succeed,
 };
 
-fn run_catch_to_or_else_succeed(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_to_or_else_succeed(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_orElseSucceed_expresses_the_same_recovery_more_directly_than_Effect_0_followed_by_Effect_succeed_effect_catchToOrElseSucceed,
-            Vec::new(),
-            vec![m.catch_method_name.clone()],
-        ));
+fn run_catch_to_or_else_succeed(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_catch_to_or_else_succeed(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_orElseSucceed_expresses_the_same_recovery_more_directly_than_Effect_0_followed_by_Effect_succeed_effect_catchToOrElseSucceed, &[m.catch_method_name]);
     }
-    diags
 }
 
 // Go: rules.CatchToOrElseSucceedMatch
@@ -39,7 +30,7 @@ pub struct CatchToOrElseSucceedMatch {
     pub location: TextRange,
     pub callee: Node,
     pub callee_name_node: Node,
-    pub catch_method_name: String,
+    pub catch_method_name: &'static str,
     pub succeed_call_expression: Node,
     pub succeed_argument: Node,
 }
@@ -106,7 +97,7 @@ pub fn analyze_catch_to_or_else_succeed(
                 location: get_error_range_for_node(sf, transformation.callee()),
                 callee: transformation.callee(),
                 callee_name_node,
-                catch_method_name,
+                catch_method_name: tp.text(&catch_method_name),
                 succeed_call_expression: expr,
                 succeed_argument: expr.arguments().get(0),
             });

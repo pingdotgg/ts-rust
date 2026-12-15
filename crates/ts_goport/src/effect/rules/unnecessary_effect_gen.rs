@@ -15,19 +15,10 @@ pub static UNNECESSARY_EFFECT_GEN: Rule = Rule {
     run: run_unnecessary_effect_gen,
 };
 
-fn run_unnecessary_effect_gen(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_unnecessary_effect_gen(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_Effect_gen_contains_a_single_return_statement_effect_unnecessaryEffectGen,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_unnecessary_effect_gen(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_unnecessary_effect_gen(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_Effect_gen_contains_a_single_return_statement_effect_unnecessaryEffectGen, &[]);
     }
-    diags
 }
 
 // Go: rules.UnnecessaryEffectGenMatch

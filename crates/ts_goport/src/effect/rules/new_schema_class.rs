@@ -15,19 +15,10 @@ pub static NEW_SCHEMA_CLASS: Rule = Rule {
     run: run_new_schema_class,
 };
 
-fn run_new_schema_class(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_new_schema_class(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_Schema_class_is_constructed_with_new_0_make_can_be_used_to_construct_the_Schema_class_instance_effect_newSchemaClass,
-            Vec::new(),
-            args![m.class_text],
-        ));
+fn run_new_schema_class(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_new_schema_class(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_Schema_class_is_constructed_with_new_0_make_can_be_used_to_construct_the_Schema_class_instance_effect_newSchemaClass, &[m.class_text]);
     }
-    diags
 }
 
 pub struct NewSchemaClassMatch {
@@ -35,7 +26,7 @@ pub struct NewSchemaClassMatch {
     pub location: TextRange,
     pub new_node: Node,
     pub class_expr: Node,
-    pub class_text: String,
+    pub class_text: &'static str,
     pub arguments: NodeSlice,
 }
 
@@ -60,11 +51,7 @@ pub fn analyze_new_schema_class(tp: &mut TypeParser<'_>, sf: Node) -> Vec<NewSch
                     location: get_error_range_for_node(sf, node.expression()),
                     new_node: node,
                     class_expr: node.expression(),
-                    class_text: get_source_text_of_node_from_source_file(
-                        sf,
-                        node.expression(),
-                        false,
-                    ),
+                    class_text: tp.text_of(node.expression()),
                     arguments: node.arguments(),
                 });
             }

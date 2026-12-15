@@ -16,19 +16,10 @@ pub static ALL_OF_MAP_TO_FOR_EACH: Rule = Rule {
     run: run_all_of_map_to_for_each,
 };
 
-fn run_all_of_map_to_for_each(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_all_of_map_to_for_each(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_forEach_expresses_this_effectful_array_mapping_more_directly_than_Effect_all_over_Array_map_effect_allOfMapToForEach,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_all_of_map_to_for_each(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_all_of_map_to_for_each(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_forEach_expresses_this_effectful_array_mapping_more_directly_than_Effect_all_over_Array_map_effect_allOfMapToForEach, &[]);
     }
-    diagnostics
 }
 
 // Go: rules.AllOfMapToForEachMatch

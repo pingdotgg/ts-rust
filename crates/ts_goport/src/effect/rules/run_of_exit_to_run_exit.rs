@@ -16,20 +16,11 @@ pub static RUN_OF_EXIT_TO_RUN_EXIT: Rule = Rule {
     run: run_run_of_exit_to_run_exit,
 };
 
-fn run_run_of_exit_to_run_exit(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_run_of_exit_to_run_exit(ctx: &mut RuleContext<'_, '_>) {
     let sf = ctx.source_file;
-    let matches = analyze_run_of_exit_to_run_exit(ctx.tp, sf);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_0_of_Effect_exit_re_implements_Effect_1_Use_the_dedicated_Exit_runner_directly_effect_runOfExitToRunExit,
-            Vec::new(),
-            vec![m.runner_name.clone(), m.replacement_name.clone()],
-        ));
+    for m in analyze_run_of_exit_to_run_exit(ctx.tp, sf) {
+        ctx.report(m.location, diag::Effect_0_of_Effect_exit_re_implements_Effect_1_Use_the_dedicated_Exit_runner_directly_effect_runOfExitToRunExit, &[m.runner_name, m.replacement_name]);
     }
-    diagnostics
 }
 
 /// RunOfExitToRunExitMatch holds the transformations needed by the diagnostic
@@ -43,8 +34,8 @@ pub struct RunOfExitToRunExitMatch {
     pub exit_transformation: PipingFlowTransformation,
     pub runner_callee: Node,
     pub runner_name_node: Node,
-    pub runner_name: String,
-    pub replacement_name: String,
+    pub runner_name: &'static str,
+    pub replacement_name: &'static str,
 }
 
 /// AnalyzeRunOfExitToRunExit finds Effect.exit immediately followed by a
@@ -93,8 +84,8 @@ pub fn analyze_run_of_exit_to_run_exit(
                     exit_transformation: exit_transformation.clone(),
                     runner_callee,
                     runner_name_node,
-                    runner_name: runner_name.to_string(),
-                    replacement_name: replacement_name.to_string(),
+                    runner_name: runner_name,
+                    replacement_name: replacement_name,
                 },
             );
         }
@@ -144,8 +135,8 @@ pub fn analyze_run_of_exit_to_run_exit(
                                     exit_transformation: exit_transformation.clone(),
                                     runner_callee,
                                     runner_name_node,
-                                    runner_name: runner_name.to_string(),
-                                    replacement_name: replacement_name.to_string(),
+                                    runner_name: runner_name,
+                                    replacement_name: replacement_name,
                                 },
                             );
                         }

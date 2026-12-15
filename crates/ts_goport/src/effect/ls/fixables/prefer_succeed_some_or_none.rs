@@ -40,7 +40,7 @@ fn run_prefer_succeed_some_or_none_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<
             let callee = f.new_property_access_expression(
                 module_node,
                 Node::NIL,
-                f.new_identifier(m.replacement_name.as_str()),
+                f.new_identifier(m.replacement_name),
                 NodeFlags::NONE,
             );
             let mut replacement = callee;

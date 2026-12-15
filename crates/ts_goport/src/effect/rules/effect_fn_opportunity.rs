@@ -15,25 +15,16 @@ pub static EFFECT_FN_OPPORTUNITY: Rule = Rule {
     run: run_effect_fn_opportunity,
 };
 
-fn run_effect_fn_opportunity(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_effect_fn_opportunity(ctx: &mut RuleContext<'_, '_>) {
     let effect_config = ctx.options;
-    let matches = analyze_effect_fn_opportunity(ctx.tp, ctx.source_file);
-    let mut diags = Vec::new();
-    for m in &matches {
+    for m in analyze_effect_fn_opportunity(ctx.tp, ctx.source_file) {
         let fix_name = first_available_fix_name(&m.result, effect_config);
         if fix_name.is_empty() {
             continue;
         }
-        let expected_signature = build_expected_signature(ctx.source_file, m, fix_name);
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_expression_can_be_rewritten_in_the_reusable_function_form_0_effect_effectFnOpportunity,
-            Vec::new(),
-            args![expected_signature],
-        ));
+        let expected_signature = build_expected_signature(ctx.source_file, &m, fix_name);
+        ctx.report(m.location, diag::This_expression_can_be_rewritten_in_the_reusable_function_form_0_effect_effectFnOpportunity, &[&expected_signature]);
     }
-    diags
 }
 
 /// EffectFnOpportunityMatch holds the parsed result needed by both the diagnostic rule

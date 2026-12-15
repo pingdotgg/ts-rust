@@ -15,19 +15,10 @@ pub static SCOPE_IN_LAYER_EFFECT: Rule = Rule {
     run: run_scope_in_layer_effect,
 };
 
-fn run_scope_in_layer_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_scope_in_layer_effect(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_layer_construction_leaves_Scope_in_the_requirement_set_The_scoped_API_removes_Scope_from_the_resulting_requirements_effect_scopeInLayerEffect,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_scope_in_layer_effect(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_scope_in_layer_effect(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_layer_construction_leaves_Scope_in_the_requirement_set_The_scoped_API_removes_Scope_from_the_resulting_requirements_effect_scopeInLayerEffect, &[]);
     }
-    diags
 }
 
 /// ScopeInLayerEffectMatch holds the AST nodes needed by both the diagnostic rule

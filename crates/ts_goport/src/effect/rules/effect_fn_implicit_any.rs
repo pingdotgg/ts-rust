@@ -16,24 +16,18 @@ pub static EFFECT_FN_IMPLICIT_ANY: Rule = Rule {
     run: run_effect_fn_implicit_any,
 };
 
-fn run_effect_fn_implicit_any(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_effect_fn_implicit_any(ctx: &mut RuleContext<'_, '_>) {
     let options = ctx.program.options;
     if !options.get_strict_option_value(options.no_implicit_any) {
-        return Vec::new();
+        return;
     }
 
-    let mut diags = Vec::new();
-
-    fn visit(ctx: &mut RuleContext<'_, '_>, n: Node, diags: &mut Vec<Diagnostic>) {
+    fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
         if let Some(result) = ctx.tp.effect_fn_call(n) {
             if result.is_generator() {
-                diags.extend(check_effect_fn_implicit_any(ctx, &result));
+                check_effect_fn_implicit_any(ctx, &result);
             } else {
-                diags.extend(check_effect_fn_implicit_any_body(
-                    ctx,
-                    result.call,
-                    result.function_node,
-                ));
+                check_effect_fn_implicit_any_body(ctx, result.call, result.function_node);
             }
         }
     }
@@ -42,20 +36,18 @@ fn run_effect_fn_implicit_any(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> 
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, n, &mut diags);
+        visit(ctx, n);
     }
-
-    diags
 }
 
 // Go: rules/effect_fn_implicit_any.go checkEffectFnImplicitAny
 fn check_effect_fn_implicit_any(
     ctx: &mut RuleContext<'_, '_>,
     result: &EffectFnCallResult,
-) -> Vec<Diagnostic> {
+) {
     let gen_fn = result.generator_function();
     if gen_fn.is_nil() || gen_fn.parameter_list().is_nil() {
-        return Vec::new();
+        return;
     }
     check_effect_fn_implicit_any_parameters(ctx, result.call, &gen_fn.parameters())
 }
@@ -65,25 +57,25 @@ fn check_effect_fn_implicit_any_body(
     ctx: &mut RuleContext<'_, '_>,
     call_node: Node,
     fn_node: Node,
-) -> Vec<Diagnostic> {
+) {
     if fn_node.is_nil() {
-        return Vec::new();
+        return;
     }
 
     match fn_node.kind() {
         SyntaxKind::ArrowFunction => {
             if fn_node.parameter_list().is_nil() {
-                return Vec::new();
+                return;
             }
             check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_node.parameters())
         }
         SyntaxKind::FunctionExpression => {
             if fn_node.parameter_list().is_nil() {
-                return Vec::new();
+                return;
             }
             check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_node.parameters())
         }
-        _ => Vec::new(),
+        _ => {}
     }
 }
 
@@ -92,12 +84,10 @@ fn check_effect_fn_implicit_any_parameters(
     ctx: &mut RuleContext<'_, '_>,
     call_node: Node,
     params: &[Node],
-) -> Vec<Diagnostic> {
+) {
     if has_outer_contextual_function_type(ctx.tp, call_node) {
-        return Vec::new();
+        return;
     }
-
-    let mut diags = Vec::new();
     for &param in params {
         if param.is_nil() || param.type_().is_some() || param.initializer().is_some() {
             continue;
@@ -108,16 +98,8 @@ fn check_effect_fn_implicit_any_parameters(
             name = "parameter".to_string();
         }
 
-        diags.push(ctx.new_diagnostic(
-            ctx.source_file,
-            ctx.get_error_range(param.name()),
-            diag::Parameter_0_implicitly_has_type_any_in_Effect_fn_Effect_fnUntraced_or_Effect_fnUntracedEager_No_parameter_type_is_available_from_an_explicit_annotation_or_contextual_function_type_effect_effectFnImplicitAny,
-            Vec::new(),
-            args![name],
-        ));
+        ctx.report_node(param.name(), diag::Parameter_0_implicitly_has_type_any_in_Effect_fn_Effect_fnUntraced_or_Effect_fnUntracedEager_No_parameter_type_is_available_from_an_explicit_annotation_or_contextual_function_type_effect_effectFnImplicitAny, &[&name]);
     }
-
-    diags
 }
 
 // Go: rules/effect_fn_implicit_any.go hasOuterContextualFunctionType

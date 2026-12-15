@@ -14,10 +14,8 @@ pub static SCHEMA_OPAQUE_INSTANCE_MEMBER: Rule = Rule {
     run: run_schema_opaque_instance_member,
 };
 
-fn run_schema_opaque_instance_member(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
-
-    fn visit(ctx: &mut RuleContext<'_, '_>, diagnostics: &mut Vec<Diagnostic>, node: Node) {
+fn run_schema_opaque_instance_member(ctx: &mut RuleContext<'_, '_>) {
+    fn visit(ctx: &mut RuleContext<'_, '_>, node: Node) {
         if (node.kind() == SyntaxKind::ClassDeclaration
             || node.kind() == SyntaxKind::ClassExpression)
             && ctx.tp.extends_schema_opaque(node).is_some()
@@ -25,13 +23,7 @@ fn run_schema_opaque_instance_member(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagn
             for member in node.members().iter() {
                 if is_schema_opaque_instance_member(member) {
                     let sf = ctx.source_file;
-                    diagnostics.push(ctx.new_diagnostic(
-                        sf,
-                        ctx.get_error_range(member),
-                        diag::Classes_extending_Schema_Opaque_must_not_declare_instance_members_effect_schemaOpaqueInstanceMember,
-                        Vec::new(),
-                        Vec::new(),
-                    ));
+                    ctx.report_node(member, diag::Classes_extending_Schema_Opaque_must_not_declare_instance_members_effect_schemaOpaqueInstanceMember, &[]);
                 }
             }
         }
@@ -41,9 +33,8 @@ fn run_schema_opaque_instance_member(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagn
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diagnostics, n);
+        visit(ctx, n);
     }
-    diagnostics
 }
 
 // Go: rules/schema_opaque_instance_member.go isSchemaOpaqueInstanceMember

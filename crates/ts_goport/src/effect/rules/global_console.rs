@@ -28,7 +28,7 @@ pub static GLOBAL_CONSOLE: Rule = Rule {
     run: run_global_console_rule,
 };
 
-fn run_global_console_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_global_console_rule(ctx: &mut RuleContext<'_, '_>) {
     run_global_console(ctx, false)
 }
 
@@ -40,21 +40,18 @@ pub static GLOBAL_CONSOLE_IN_EFFECT: Rule = Rule {
     run: run_global_console_in_effect,
 };
 
-fn run_global_console_in_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_global_console_in_effect(ctx: &mut RuleContext<'_, '_>) {
     run_global_console(ctx, true)
 }
 
 // Go: rules/global_console.go runGlobalConsole
-fn run_global_console(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec<Diagnostic> {
+fn run_global_console(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) {
     let mut message = diag::This_code_uses_console_1_the_corresponding_Effect_logging_API_is_0_effect_globalConsole;
     if check_in_effect {
         message = diag::This_Effect_code_uses_console_1_logging_in_Effect_code_is_represented_through_0_effect_globalConsoleInEffect;
     }
-
-    let mut diags: Vec<Diagnostic> = Vec::new();
     fn visit(
         ctx: &mut RuleContext<'_, '_>,
-        diags: &mut Vec<Diagnostic>,
         message: &'static Message,
         check_in_effect: bool,
         node: Node,
@@ -73,13 +70,7 @@ fn run_global_console(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> V
                     ) {
                         continue;
                     }
-                    diags.push(ctx.new_diagnostic(
-                        ctx.source_file,
-                        get_error_range_for_node(ctx.source_file, node),
-                        message,
-                        Vec::new(),
-                        vec![alternative.to_string(), method.to_string()],
-                    ));
+                    ctx.report_node(node, message, &[&alternative, &method]);
                     break;
                 }
             }
@@ -90,8 +81,6 @@ fn run_global_console(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> V
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, message, check_in_effect, n);
+        visit(ctx, message, check_in_effect, n);
     }
-
-    diags
 }

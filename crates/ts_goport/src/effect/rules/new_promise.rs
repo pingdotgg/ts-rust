@@ -13,41 +13,31 @@ pub static NEW_PROMISE: Rule = Rule {
     run: run_new_promise,
 };
 
-fn run_new_promise(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_new_promise(ctx: &mut RuleContext<'_, '_>) {
     let promise_symbol =
         ctx.tp
             .checker
             .resolve_name_exported("Promise", Node::NIL, SymbolFlags::VALUE, false);
     if promise_symbol.is_nil() {
-        return Vec::new();
+        return;
     }
 
     fn visit(
         ctx: &mut RuleContext<'_, '_>,
-        diags: &mut Vec<Diagnostic>,
         promise_symbol: SymbolId,
         node: Node,
     ) {
         if node.kind() == SyntaxKind::NewExpression {
             let sym = ctx.tp.get_symbol_at_location(node.expression());
             if ctx.tp.resolve_to_global_symbol(sym) == promise_symbol {
-                diags.push(ctx.new_diagnostic(
-                    ctx.source_file,
-                    get_error_range_for_node(ctx.source_file, node),
-                    diag::This_code_constructs_new_Promise_prefer_Effect_APIs_such_as_Effect_async_Effect_promise_or_Effect_tryPromise_instead_of_manual_Promise_construction_effect_newPromise,
-                    Vec::new(),
-                    Vec::new(),
-                ));
+                ctx.report_node(node, diag::This_code_constructs_new_Promise_prefer_Effect_APIs_such_as_Effect_async_Effect_promise_or_Effect_tryPromise_instead_of_manual_Promise_construction_effect_newPromise, &[]);
             }
         }
     }
-
-    let mut diags = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, promise_symbol, n);
+        visit(ctx, promise_symbol, n);
     }
-    diags
 }

@@ -16,20 +16,11 @@ pub static FLAT_MAP_CONDITIONAL_TO_FILTER_OR_FAIL: Rule = Rule {
     run: run_flat_map_conditional_to_filter_or_fail,
 };
 
-fn run_flat_map_conditional_to_filter_or_fail(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_flat_map_conditional_to_filter_or_fail(ctx: &mut RuleContext<'_, '_>) {
     let sf = ctx.source_file;
-    let matches = analyze_flat_map_conditional_to_filter_or_fail(ctx.tp, sf);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_0_expresses_this_conditional_validation_more_directly_than_Effect_flatMap_with_an_identity_Effect_succeed_branch_effect_flatMapConditionalToFilterOrFail,
-            Vec::new(),
-            vec![m.preferred_method_name.clone()],
-        ));
+    for m in analyze_flat_map_conditional_to_filter_or_fail(ctx.tp, sf) {
+        ctx.report(m.location, diag::Effect_0_expresses_this_conditional_validation_more_directly_than_Effect_flatMap_with_an_identity_Effect_succeed_branch_effect_flatMapConditionalToFilterOrFail, &[m.preferred_method_name]);
     }
-    diagnostics
 }
 
 /// FlatMapConditionalToFilterOrFailMatch holds the source evidence needed by
@@ -44,7 +35,7 @@ pub struct FlatMapConditionalToFilterOrFailMatch {
     pub parameter_node: Node,
     pub predicate_node: Node,
     pub fallback_node: Node,
-    pub preferred_method_name: String,
+    pub preferred_method_name: &'static str,
     pub negate_predicate: bool,
     pub can_fix: bool,
 }
@@ -138,7 +129,7 @@ pub fn analyze_flat_map_conditional_to_filter_or_fail(
                 parameter_node: parameter,
                 predicate_node: branch.condition.subject,
                 fallback_node,
-                preferred_method_name: preferred_method.to_string(),
+                preferred_method_name: preferred_method,
                 negate_predicate,
                 can_fix: true,
             };

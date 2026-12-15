@@ -15,14 +15,10 @@ pub static GLOBAL_ERROR_IN_EFFECT_FAILURE: Rule = Rule {
     run: run_global_error_in_effect_failure,
 };
 
-fn run_global_error_in_effect_failure(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
-    fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, n: Node) {
+fn run_global_error_in_effect_failure(ctx: &mut RuleContext<'_, '_>) {
+    fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
         if n.kind() == SyntaxKind::NewExpression {
-            if let Some(diag) = check_global_error_in_effect_failure(ctx, n) {
-                diags.push(diag);
-            }
+            check_global_error_in_effect_failure(ctx, n);
         }
     }
 
@@ -30,26 +26,24 @@ fn run_global_error_in_effect_failure(ctx: &mut RuleContext<'_, '_>) -> Vec<Diag
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, n);
+        visit(ctx, n);
     }
-
-    diags
 }
 
 /// checkGlobalErrorInEffectFailure checks a single new expression for the global-error-in-failure pattern.
 fn check_global_error_in_effect_failure(
     ctx: &mut RuleContext<'_, '_>,
     node: Node,
-) -> Option<Diagnostic> {
+) {
     // Get the type of the new expression
     let new_expr_type = ctx.tp.get_type_at_location(node);
     if new_expr_type.is_nil() {
-        return None;
+        return;
     }
 
     // Skip if not a global Error type
     if !ctx.tp.is_global_error_type(new_expr_type) {
-        return None;
+        return;
     }
 
     // Walk up the parent chain to find an enclosing Effect type
@@ -78,14 +72,6 @@ fn check_global_error_in_effect_failure(
     });
 
     if ancestor.is_some() {
-        return Some(ctx.new_diagnostic(
-            ctx.source_file,
-            ctx.get_error_range(node),
-            diag::Global_Error_loses_type_safety_as_untagged_errors_merge_together_in_the_Effect_failure_channel_Consider_using_a_tagged_error_and_optionally_wrapping_the_original_in_a_cause_property_effect_globalErrorInEffectFailure,
-            Vec::new(),
-            Vec::new(),
-        ));
+        ctx.report_node(node, diag::Global_Error_loses_type_safety_as_untagged_errors_merge_together_in_the_Effect_failure_channel_Consider_using_a_tagged_error_and_optionally_wrapping_the_original_in_a_cause_property_effect_globalErrorInEffectFailure, &[]); return;
     }
-
-    None
 }

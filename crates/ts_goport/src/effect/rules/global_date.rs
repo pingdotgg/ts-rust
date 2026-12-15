@@ -14,7 +14,7 @@ pub static GLOBAL_DATE: Rule = Rule {
     run: run_global_date_rule,
 };
 
-fn run_global_date_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_global_date_rule(ctx: &mut RuleContext<'_, '_>) {
     run_global_date(ctx, false)
 }
 
@@ -26,36 +26,31 @@ pub static GLOBAL_DATE_IN_EFFECT: Rule = Rule {
     run: run_global_date_in_effect_rule,
 };
 
-fn run_global_date_in_effect_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_global_date_in_effect_rule(ctx: &mut RuleContext<'_, '_>) {
     run_global_date(ctx, true)
 }
 
 // Go: rules.runGlobalDate
-fn run_global_date(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec<Diagnostic> {
+fn run_global_date(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) {
     let date_symbol =
         ctx.tp
             .checker
             .resolve_name_exported("Date", Node::NIL, SymbolFlags::VALUE, false);
     if date_symbol.is_nil() {
-        return Vec::new();
+        return;
     }
-
-    let mut diags = Vec::new();
     let source_file = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(source_file).nodes() {
-        visit(ctx, check_in_effect, date_symbol, &mut diags, n);
+        visit(ctx, check_in_effect, date_symbol, n);
     }
-
-    diags
 }
 
 fn visit(
     ctx: &mut RuleContext<'_, '_>,
     check_in_effect: bool,
     date_symbol: SymbolId,
-    diags: &mut Vec<Diagnostic>,
     node: Node,
 ) {
     let in_effect = ctx
@@ -88,13 +83,7 @@ fn visit(
         }
 
         if matched {
-            diags.push(ctx.new_diagnostic(
-                ctx.source_file,
-                get_error_range_for_node(ctx.source_file, node),
-                message,
-                Vec::new(),
-                Vec::new(),
-            ));
+            ctx.report_node(node, message, &[]);
         }
     }
 }

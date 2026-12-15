@@ -16,19 +16,10 @@ pub static RACE_FIRST_WITH_SLEEP_TO_TIMEOUT: Rule = Rule {
     run: run_race_first_with_sleep_to_timeout,
 };
 
-fn run_race_first_with_sleep_to_timeout(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_race_first_with_sleep_to_timeout(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_Effect_first_completion_race_has_exactly_one_sleep_or_delay_based_timer_arm_Effect_timeoutOrElse_expresses_the_timeout_and_fallback_directly_effect_raceFirstWithSleepToTimeout,
-            Vec::new(),
-            vec![],
-        ));
+fn run_race_first_with_sleep_to_timeout(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_race_first_with_sleep_to_timeout(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_Effect_first_completion_race_has_exactly_one_sleep_or_delay_based_timer_arm_Effect_timeoutOrElse_expresses_the_timeout_and_fallback_directly_effect_raceFirstWithSleepToTimeout, &[]);
     }
-    diagnostics
 }
 
 // Go: rules/race_first_with_sleep_to_timeout.go RaceFirstWithSleepToTimeoutMatch

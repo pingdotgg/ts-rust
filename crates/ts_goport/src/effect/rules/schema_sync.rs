@@ -14,7 +14,7 @@ pub static SCHEMA_SYNC: Rule = Rule {
     run: run_schema_sync,
 };
 
-fn run_schema_sync(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_schema_sync(ctx: &mut RuleContext<'_, '_>) {
     let mut methods = &super::schema_sync_in_effect::SYNC_TO_EFFECT_METHOD_V3;
     if ctx.tp.supported_effect_version() == EffectMajorVersion::V4 {
         methods = &super::schema_sync_in_effect::SYNC_TO_EFFECT_METHOD_V4;
@@ -22,7 +22,6 @@ fn run_schema_sync(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 
     fn visit(
         ctx: &mut RuleContext<'_, '_>,
-        diags: &mut Vec<Diagnostic>,
         methods: &[(ExportMember, &str)],
         node: Node,
     ) {
@@ -46,28 +45,16 @@ fn run_schema_sync(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
                         .tp
                         .is_node_reference_to_effect_schema_parser_module_api(reference, sync_name)
                 {
-                    diags.push(ctx.new_diagnostic(
-                        ctx.source_file,
-                        ctx.get_error_range(callee),
-                        diag::X_0_executes_synchronously_Use_Schema_1_to_compose_this_operation_through_Effect_without_throwing_effect_schemaSync,
-                        Vec::new(),
-                        vec![
-                            get_source_text_of_node_from_source_file(ctx.source_file, callee, false),
-                            effect_name.to_string(),
-                        ],
-                    ));
+                    ctx.report_node(callee, diag::X_0_executes_synchronously_Use_Schema_1_to_compose_this_operation_through_Effect_without_throwing_effect_schemaSync, &[&get_source_text_of_node_from_source_file(ctx.source_file, callee, false), &effect_name]);
                     break;
                 }
             }
         }
     }
-
-    let mut diags = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, methods, n);
+        visit(ctx, methods, n);
     }
-    diags
 }

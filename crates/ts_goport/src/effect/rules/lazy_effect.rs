@@ -14,37 +14,32 @@ pub static LAZY_EFFECT: Rule = Rule {
     run: run_lazy_effect,
 };
 
-fn run_lazy_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_lazy_effect(ctx: &mut RuleContext<'_, '_>) {
     if !ctx.tp.detect_effect_version_string().starts_with("4.") {
-        return Vec::new();
+        return;
     }
-
-    let mut diags = Vec::new();
 
     for stmt in ctx.source_file.statements().iter() {
         if stmt.is_nil() {
             continue;
         }
 
-        diags.extend(check_lazy_effect_export(ctx, stmt));
-        diags.extend(check_lazy_effect_interface(ctx, stmt));
-        diags.extend(check_lazy_effect_service(ctx, stmt));
+        check_lazy_effect_export(ctx, stmt);
+        check_lazy_effect_interface(ctx, stmt);
+        check_lazy_effect_service(ctx, stmt);
     }
-
-    diags
 }
 
 // Go: rules/lazy_effect.go checkLazyEffectInterface
-fn check_lazy_effect_interface(ctx: &mut RuleContext<'_, '_>, stmt: Node) -> Vec<Diagnostic> {
+fn check_lazy_effect_interface(ctx: &mut RuleContext<'_, '_>, stmt: Node) {
     if stmt.kind() != SyntaxKind::InterfaceDeclaration
         || !has_syntactic_modifier(stmt, ModifierFlags::EXPORT)
         || stmt.name().is_nil()
     {
-        return Vec::new();
+        return;
     }
 
     let interface_name = get_text_of_node(stmt.name());
-    let mut diags = Vec::new();
     for member in stmt.members().iter() {
         if member.is_nil() || member.name().is_nil() {
             continue;
@@ -66,22 +61,14 @@ fn check_lazy_effect_interface(ctx: &mut RuleContext<'_, '_>, stmt: Node) -> Vec
             get_text_of_node(member.name())
         );
         let sf = ctx.source_file;
-        diags.push(ctx.new_diagnostic(
-            sf,
-            ctx.get_error_range(member.name()),
-            diag::X_0_returns_a_lazy_1_1_is_already_lazy_so_wrapping_it_in_a_zero_argument_function_adds_unnecessary_indirection_effect_lazyEffect,
-            Vec::new(),
-            vec![message_subject, lazy_type_name.to_string()],
-        ));
+        ctx.report_node(member.name(), diag::X_0_returns_a_lazy_1_1_is_already_lazy_so_wrapping_it_in_a_zero_argument_function_adds_unnecessary_indirection_effect_lazyEffect, &[&message_subject, &lazy_type_name]);
     }
-
-    diags
 }
 
 // Go: rules/lazy_effect.go checkLazyEffectExport
-fn check_lazy_effect_export(ctx: &mut RuleContext<'_, '_>, stmt: Node) -> Vec<Diagnostic> {
+fn check_lazy_effect_export(ctx: &mut RuleContext<'_, '_>, stmt: Node) {
     if !has_syntactic_modifier(stmt, ModifierFlags::EXPORT) {
-        return Vec::new();
+        return;
     }
 
     match stmt.kind() {
@@ -90,7 +77,7 @@ fn check_lazy_effect_export(ctx: &mut RuleContext<'_, '_>, stmt: Node) -> Vec<Di
                 || stmt.name().is_nil()
                 || stmt.name().kind() != SyntaxKind::Identifier
             {
-                return Vec::new();
+                return;
             }
             return lazy_effect_diagnostic_for_exported_declaration(ctx, stmt.name());
         }
@@ -98,10 +85,8 @@ fn check_lazy_effect_export(ctx: &mut RuleContext<'_, '_>, stmt: Node) -> Vec<Di
         SyntaxKind::VariableStatement => {
             let decl_list = stmt.declaration_list();
             if decl_list.is_nil() {
-                return Vec::new();
+                return;
             }
-
-            let mut diags = Vec::new();
             for decl in decl_list.declarations().nodes().iter() {
                 if decl.is_nil()
                     || decl.name().is_nil()
@@ -109,73 +94,64 @@ fn check_lazy_effect_export(ctx: &mut RuleContext<'_, '_>, stmt: Node) -> Vec<Di
                 {
                     continue;
                 }
-                diags.extend(lazy_effect_diagnostic_for_exported_declaration(
-                    ctx,
-                    decl.name(),
-                ));
+                lazy_effect_diagnostic_for_exported_declaration(ctx, decl.name());
             }
-            return diags;
+            return;
         }
         _ => {}
     }
-
-    Vec::new()
 }
 
 // Go: rules/lazy_effect.go lazyEffectDiagnosticForExportedDeclaration
 fn lazy_effect_diagnostic_for_exported_declaration(
     ctx: &mut RuleContext<'_, '_>,
     name: Node,
-) -> Vec<Diagnostic> {
+) {
     let decl_type = ctx.tp.get_type_at_location(name);
     let Some(lazy_type_name) = lazy_effect_like_type_name(ctx.tp, decl_type) else {
-        return Vec::new();
+        return;
     };
 
     let message_subject = format!("Exported declaration '{}'", get_text_of_node(name));
-    let sf = ctx.source_file;
-    vec![ctx.new_diagnostic(
-        sf,
-        ctx.get_error_range(name),
+    ctx.report_node(
+        name,
         diag::X_0_returns_a_lazy_1_1_is_already_lazy_so_wrapping_it_in_a_zero_argument_function_adds_unnecessary_indirection_effect_lazyEffect,
-        Vec::new(),
-        vec![message_subject, lazy_type_name.to_string()],
-    )]
+        &[&message_subject, lazy_type_name],
+    );
 }
 
 // Go: rules/lazy_effect.go checkLazyEffectService
-fn check_lazy_effect_service(ctx: &mut RuleContext<'_, '_>, stmt: Node) -> Vec<Diagnostic> {
+fn check_lazy_effect_service(ctx: &mut RuleContext<'_, '_>, stmt: Node) {
     if stmt.kind() != SyntaxKind::ClassDeclaration
         || stmt.name().is_nil()
         || stmt.name().kind() != SyntaxKind::Identifier
     {
-        return Vec::new();
+        return;
     }
     if ctx.tp.extends_context_service(stmt).is_none() {
-        return Vec::new();
+        return;
     }
 
     let class_sym = ctx.tp.get_symbol_at_location(stmt.name());
     if class_sym.is_nil() {
-        return Vec::new();
+        return;
     }
     let class_type = ctx
         .tp
         .checker
         .get_type_of_symbol_at_location(class_sym, stmt.name());
     if class_type.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let Some(service) = ctx.tp.service_type(class_type) else {
-        return Vec::new();
+        return;
     };
     if service.shape.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let service_name = get_text_of_node(stmt.name());
-    let mut diags = Vec::new();
     for member in ctx
         .tp
         .checker
@@ -195,16 +171,8 @@ fn check_lazy_effect_service(ctx: &mut RuleContext<'_, '_>, stmt: Node) -> Vec<D
 
         let message_subject = format!("Service '{}' member '{}'", service_name, member.name());
         let sf = ctx.source_file;
-        diags.push(ctx.new_diagnostic(
-            sf,
-            ctx.get_error_range(stmt.name()),
-            diag::X_0_returns_a_lazy_1_1_is_already_lazy_so_wrapping_it_in_a_zero_argument_function_adds_unnecessary_indirection_effect_lazyEffect,
-            Vec::new(),
-            vec![message_subject, lazy_type_name.to_string()],
-        ));
+        ctx.report_node(stmt.name(), diag::X_0_returns_a_lazy_1_1_is_already_lazy_so_wrapping_it_in_a_zero_argument_function_adds_unnecessary_indirection_effect_lazyEffect, &[&message_subject, &lazy_type_name]);
     }
-
-    diags
 }
 
 /// Go returns `(string, bool)`; `None` is Go's `"", false`.

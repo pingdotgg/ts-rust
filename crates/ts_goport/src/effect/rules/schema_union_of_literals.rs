@@ -16,19 +16,10 @@ pub static SCHEMA_UNION_OF_LITERALS: Rule = Rule {
     run: run_schema_union_of_literals,
 };
 
-fn run_schema_union_of_literals(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_schema_union_of_literals(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_Schema_Union_contains_multiple_Schema_Literal_members_and_can_be_simplified_to_a_single_Schema_Literal_call_effect_schemaUnionOfLiterals,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_schema_union_of_literals(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_schema_union_of_literals(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_Schema_Union_contains_multiple_Schema_Literal_members_and_can_be_simplified_to_a_single_Schema_Literal_call_effect_schemaUnionOfLiterals, &[]);
     }
-    diags
 }
 
 /// SchemaUnionOfLiteralsMatch holds the AST nodes needed by both the diagnostic rule

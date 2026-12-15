@@ -17,12 +17,12 @@ pub static ANY_UNKNOWN_IN_ERROR_CONTEXT: Rule = Rule {
 
 struct MatchEntry {
     node: Node,
-    message_text: String,
+    message_text: &'static str,
     start: i32,
     end: i32,
 }
 
-fn run_any_unknown_in_error_context(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_any_unknown_in_error_context(ctx: &mut RuleContext<'_, '_>) {
     let mut matches: Vec<MatchEntry> = Vec::new();
 
     // Stack-based traversal
@@ -164,23 +164,14 @@ fn run_any_unknown_in_error_context(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagno
 
         matches.push(MatchEntry {
             node,
-            message_text,
+            message_text: ctx.tp.text(&message_text),
             start: node_start,
             end: node_end,
         });
     }
 
     // Report all innermost matching nodes
-    let mut diags: Vec<Diagnostic> = Vec::new();
     for m in matches {
-        diags.push(ctx.new_diagnostic(
-            get_source_file_of_node(m.node),
-            ctx.get_error_range(m.node),
-            diag::X_0_effect_anyUnknownInErrorContext,
-            Vec::new(),
-            vec![m.message_text],
-        ));
+        ctx.report_node(m.node, diag::X_0_effect_anyUnknownInErrorContext, &[m.message_text]);
     }
-
-    diags
 }

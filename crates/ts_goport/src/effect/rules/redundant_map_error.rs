@@ -14,20 +14,11 @@ pub static REDUNDANT_MAP_ERROR: Rule = Rule {
     run: run_redundant_map_error,
 };
 
-fn run_redundant_map_error(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_redundant_generator_map_error(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        let related = redundant_map_error_related_information(ctx, m);
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_generator_applies_the_same_inline_Effect_mapError_to_every_yielded_effect_Keep_that_Effect_mapError_inline_and_hoist_it_once_to_the_generator_result_Colon_Effect_gen_pipe_Effect_mapError_or_Effect_fn_function_Asterisk_Effect_mapError_effect_redundantMapError,
-            related,
-            Vec::new(),
-        ));
+fn run_redundant_map_error(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_redundant_generator_map_error(ctx.tp, ctx.source_file) {
+        let related = ctx.related_nodes(&m.map_error_nodes, diag::This_repeated_Effect_mapError_site_participates_in_the_hoistable_generator_wide_mapping_effect_redundantMapError);
+        ctx.report_related(m.location, diag::This_generator_applies_the_same_inline_Effect_mapError_to_every_yielded_effect_Keep_that_Effect_mapError_inline_and_hoist_it_once_to_the_generator_result_Colon_Effect_gen_pipe_Effect_mapError_or_Effect_fn_function_Asterisk_Effect_mapError_effect_redundantMapError, &[], related);
     }
-    diags
 }
 
 // Go: rules/redundant_map_error.go RedundantGeneratorMapErrorMatch
@@ -48,7 +39,7 @@ pub struct RedundantMapErrorCandidate {
     pub yield_expression: Node,
     pub map_error_node: Node,
     pub mapper_node: Node,
-    pub mapper_text: String,
+    pub mapper_text: &'static str,
 }
 
 // Go: rules/redundant_map_error.go AnalyzeRedundantGeneratorMapError
@@ -161,7 +152,7 @@ fn analyze_redundant_map_error_flow_candidate(
             yield_expression: yield_expr,
             map_error_node: last_transform.callee(),
             mapper_node,
-            mapper_text,
+            mapper_text: tp.text(&mapper_text),
         },
         gen_fn,
         gen_call_node,
@@ -191,7 +182,7 @@ fn analyze_redundant_generator_map_error_candidate(
     let mut representative_map_error = Node::NIL;
     let mut map_error_nodes: Vec<Node> = Vec::new();
     let mut representative_mapper = Node::NIL;
-    let mut representative_text = String::new();
+    let mut representative_text = "";
     let mut valid_yield_count: i32 = 0;
 
     for_each_yield_expression(generator_body, &mut |expr: Node| -> bool {
@@ -227,7 +218,7 @@ fn analyze_redundant_generator_map_error_candidate(
         if representative_map_error.is_nil() {
             representative_map_error = candidate.map_error_node;
             representative_mapper = candidate.mapper_node;
-            representative_text = candidate.mapper_text.clone();
+            representative_text = candidate.mapper_text;
         } else if candidate.mapper_text != representative_text {
             valid_yield_count = -1;
             return true;
@@ -259,31 +250,6 @@ fn analyze_redundant_generator_map_error_candidate(
         }),
         true,
     )
-}
-
-// Go: rules/redundant_map_error.go redundantMapErrorRelatedInformation
-fn redundant_map_error_related_information(
-    ctx: &RuleContext<'_, '_>,
-    m: &RedundantGeneratorMapErrorMatch,
-) -> Vec<Diagnostic> {
-    if m.map_error_nodes.is_empty() {
-        return Vec::new();
-    }
-
-    let mut related = Vec::with_capacity(m.map_error_nodes.len());
-    for &node in &m.map_error_nodes {
-        if node.is_nil() {
-            continue;
-        }
-        related.push(ctx.new_diagnostic(
-            m.source_file,
-            get_error_range_for_node(m.source_file, node),
-            diag::This_repeated_Effect_mapError_site_participates_in_the_hoistable_generator_wide_mapping_effect_redundantMapError,
-            Vec::new(),
-            Vec::new(),
-        ));
-    }
-    related
 }
 
 // Go: rules/redundant_map_error.go enclosingYieldExpression

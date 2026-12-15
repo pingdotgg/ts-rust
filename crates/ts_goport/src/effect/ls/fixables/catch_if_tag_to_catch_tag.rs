@@ -34,7 +34,7 @@ fn run_catch_if_tag_to_catch_tag_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<Co
             let callee = effect_module_method(tracker, sf, receiver, "catchTag");
             let f = tracker.node_factory();
             let arguments = f.new_node_list(&[
-                f.new_string_literal(m.tag.as_str(), TokenFlags::NONE),
+                f.new_string_literal(m.tag, TokenFlags::NONE),
                 f.deep_clone_node(m.handler),
             ]);
             tracker.replace_piping_flow_transformation(

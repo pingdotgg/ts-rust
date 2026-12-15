@@ -15,19 +15,10 @@ pub static UNNECESSARY_PIPE_CHAIN: Rule = Rule {
     run: run_unnecessary_pipe_chain,
 };
 
-fn run_unnecessary_pipe_chain(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_unnecessary_pipe_chain(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_expression_contains_chained_pipe_calls_that_can_be_simplified_to_a_single_pipe_call_effect_unnecessaryPipeChain,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_unnecessary_pipe_chain(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_unnecessary_pipe_chain(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_expression_contains_chained_pipe_calls_that_can_be_simplified_to_a_single_pipe_call_effect_unnecessaryPipeChain, &[]);
     }
-    diags
 }
 
 /// UnnecessaryPipeChainMatch holds the diagnostic and parsed pipe call results

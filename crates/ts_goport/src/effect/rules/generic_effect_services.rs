@@ -16,13 +16,11 @@ pub static GENERIC_EFFECT_SERVICES: Rule = Rule {
     run: run_generic_effect_services,
 };
 
-fn run_generic_effect_services(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_generic_effect_services(ctx: &mut RuleContext<'_, '_>) {
     // V3-only rule
     if ctx.tp.supported_effect_version() != EffectMajorVersion::V3 {
-        return Vec::new();
+        return;
     }
-
-    let mut diags = Vec::new();
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
@@ -44,13 +42,7 @@ fn run_generic_effect_services(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
                         .checker
                         .get_type_of_symbol_at_location(class_sym, node);
                     if class_type.is_some() && ctx.tp.is_context_tag(class_type) {
-                        diags.push(ctx.new_diagnostic(
-                            ctx.source_file,
-                            ctx.get_error_range(node.name()),
-                            diag::Effect_Services_with_type_parameters_are_not_supported_because_they_cannot_be_properly_discriminated_at_runtime_which_may_cause_unexpected_behavior_effect_genericEffectServices,
-                            Vec::new(),
-                            Vec::new(),
-                        ));
+                        ctx.report_node(node.name(), diag::Effect_Services_with_type_parameters_are_not_supported_because_they_cannot_be_properly_discriminated_at_runtime_which_may_cause_unexpected_behavior_effect_genericEffectServices, &[]);
                         continue; // skip children
                     }
                 }
@@ -60,6 +52,4 @@ fn run_generic_effect_services(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
         // Enqueue children for further traversal
         node_to_visit.extend(order.children(i));
     }
-
-    diags
 }

@@ -13,10 +13,8 @@ pub static LAZY_PROMISE_IN_EFFECT_SYNC: Rule = Rule {
     run: run_lazy_promise_in_effect_sync,
 };
 
-fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
-    fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, node: Node) {
+fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) {
+    fn visit(ctx: &mut RuleContext<'_, '_>, node: Node) {
         if node.kind() == SyntaxKind::CallExpression {
             if ctx
                 .tp
@@ -27,13 +25,7 @@ fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnos
                 let lazy_arg = node.arguments().get(0);
                 let lazy_arg_type = ctx.tp.get_type_at_location(lazy_arg);
                 if lazy_arg_type.is_some() && thunk_returns_promise(ctx.tp, lazy_arg_type) {
-                    diags.push(ctx.new_diagnostic(
-                        ctx.source_file,
-                        get_error_range_for_node(ctx.source_file, lazy_arg),
-                        diag::This_Effect_sync_thunk_returns_a_Promise_Use_Effect_promise_or_Effect_tryPromise_to_represent_async_work_effect_lazyPromiseInEffectSync,
-                        Vec::new(),
-                        Vec::new(),
-                    ));
+                    ctx.report_node(lazy_arg, diag::This_Effect_sync_thunk_returns_a_Promise_Use_Effect_promise_or_Effect_tryPromise_to_represent_async_work_effect_lazyPromiseInEffectSync, &[]);
                 }
             }
         }
@@ -43,9 +35,8 @@ fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnos
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, n);
+        visit(ctx, n);
     }
-    diags
 }
 
 fn thunk_returns_promise(tp: &mut TypeParser<'_>, lazy_arg_type: TypeId) -> bool {

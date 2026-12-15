@@ -26,9 +26,7 @@ pub static CATCH_UNFAILABLE_EFFECT: Rule = Rule {
     run: run_catch_unfailable_effect,
 };
 
-fn run_catch_unfailable_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
+fn run_catch_unfailable_effect(ctx: &mut RuleContext<'_, '_>) {
     let flows = ctx.tp.piping_flows(ctx.source_file, true);
     for flow in flows {
         for (i, transformation) in flow.transformations().iter().enumerate() {
@@ -56,17 +54,13 @@ fn run_catch_unfailable_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
                 continue;
             }
 
-            diags.push(ctx.new_diagnostic(
-                get_source_file_of_node(transformation.callee()),
-                ctx.get_error_range(transformation.callee()),
+            ctx.report_node(
+                transformation.callee(),
                 diag::The_previous_Effect_does_not_fail_so_this_error_handling_branch_will_never_run_effect_catchUnfailableEffect,
-                Vec::new(),
-                Vec::new(),
-            ));
+                &[],
+            );
         }
     }
-
-    diags
 }
 
 // Go: rules.isCatchCallee

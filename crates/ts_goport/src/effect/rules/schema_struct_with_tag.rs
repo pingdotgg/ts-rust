@@ -17,19 +17,10 @@ pub static SCHEMA_STRUCT_WITH_TAG: Rule = Rule {
     run: run_schema_struct_with_tag,
 };
 
-fn run_schema_struct_with_tag(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_schema_struct_with_tag(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_Schema_Struct_includes_a_tag_field_Schema_TaggedStruct_is_the_tagged_struct_form_for_this_pattern_and_makes_the_tag_optional_in_the_constructor_effect_schemaStructWithTag,
-            Vec::new(),
-            vec![],
-        ));
+fn run_schema_struct_with_tag(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_schema_struct_with_tag(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_Schema_Struct_includes_a_tag_field_Schema_TaggedStruct_is_the_tagged_struct_form_for_this_pattern_and_makes_the_tag_optional_in_the_constructor_effect_schemaStructWithTag, &[]);
     }
-    diags
 }
 
 /// SchemaStructWithTagMatch holds the AST nodes needed by both the diagnostic rule
@@ -43,7 +34,7 @@ pub struct SchemaStructWithTagMatch {
     /// The full Schema.Struct(...) call expression
     pub call_node: Node,
     /// The string value extracted from Schema.Literal("...")
-    pub tag_value: String,
+    pub tag_value: &'static str,
     /// All property assignment nodes in the object literal except _tag
     pub other_properties: Vec<Node>,
     /// The expression node for the Schema part of Schema.Struct
@@ -163,7 +154,7 @@ fn analyze_schema_struct_with_tag_node(
                 source_file: sf,
                 location: get_error_range_for_node(sf, node),
                 call_node: node,
-                tag_value,
+                tag_value: tp.text(&tag_value),
                 other_properties: other_props,
                 schema_expr,
             },

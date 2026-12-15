@@ -17,19 +17,10 @@ pub static CLASS_SELF_MISMATCH: Rule = Rule {
     run: run_class_self_mismatch,
 };
 
-fn run_class_self_mismatch(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_class_self_mismatch(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::The_Self_type_parameter_for_this_class_should_be_0_effect_classSelfMismatch,
-            Vec::new(),
-            vec![m.expected_name.clone()],
-        ));
+fn run_class_self_mismatch(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_class_self_mismatch(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::The_Self_type_parameter_for_this_class_should_be_0_effect_classSelfMismatch, &[m.expected_name]);
     }
-    diags
 }
 
 // ClassSelfMismatchMatch holds the AST nodes needed by both the diagnostic rule
@@ -45,9 +36,9 @@ pub struct ClassSelfMismatchMatch {
     /// The class name identifier
     pub class_name: Node,
     /// The expected name (from the class declaration)
-    pub expected_name: String,
+    pub expected_name: &'static str,
     /// The actual name found in the Self type parameter
-    pub actual_name: String,
+    pub actual_name: &'static str,
 }
 
 // AnalyzeClassSelfMismatch finds all class declarations where the Self type
@@ -143,8 +134,8 @@ fn check_class_self_mismatch(
         location: get_error_range_for_node(sf, self_type_node),
         self_type_node,
         class_name,
-        expected_name,
-        actual_name,
+        expected_name: tp.text(&expected_name),
+        actual_name: tp.text(&actual_name),
     })
 }
 

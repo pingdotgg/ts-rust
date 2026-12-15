@@ -17,15 +17,12 @@ pub static PREFER_SCHEMA_OVER_JSON: Rule = Rule {
     run: run_prefer_schema_over_json,
 };
 
-fn run_prefer_schema_over_json(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
+fn run_prefer_schema_over_json(ctx: &mut RuleContext<'_, '_>) {
     let is_v4 = ctx.tp.supported_effect_version() == EffectMajorVersion::V4;
 
-    fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, is_v4: bool, n: Node) {
+    fn visit(ctx: &mut RuleContext<'_, '_>, is_v4: bool, n: Node) {
         if n.kind() == SyntaxKind::CallExpression {
-            if let Some(d) = check_prefer_schema_over_json(ctx, n, is_v4) {
-                diags.push(d);
-            }
+            check_prefer_schema_over_json(ctx, n, is_v4);
         }
     }
 
@@ -33,9 +30,8 @@ fn run_prefer_schema_over_json(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, is_v4, n);
+        visit(ctx, is_v4, n);
     }
-    diags
 }
 
 /// checkPreferSchemaOverJson checks a single call expression for JSON.parse/stringify
@@ -44,41 +40,22 @@ fn check_prefer_schema_over_json(
     ctx: &mut RuleContext<'_, '_>,
     node: Node,
     is_v4: bool,
-) -> Option<Diagnostic> {
+) {
     let recommendation = prefer_schema_over_json_recommendation(is_v4);
 
     // Try each pattern in order
     let json_node = check_effect_try_simple(ctx.tp, node, is_v4);
     if json_node.is_some() {
-        return Some(ctx.new_diagnostic(
-            ctx.source_file,
-            ctx.get_error_range(json_node),
-            diag::This_code_uses_JSON_parse_or_JSON_stringify_0_effect_preferSchemaOverJson,
-            Vec::new(),
-            vec![recommendation.to_string()],
-        ));
+        ctx.report_node(json_node, diag::This_code_uses_JSON_parse_or_JSON_stringify_0_effect_preferSchemaOverJson, &[&recommendation]); return;
     }
     let json_node = check_effect_try_object(ctx.tp, node);
     if json_node.is_some() {
-        return Some(ctx.new_diagnostic(
-            ctx.source_file,
-            ctx.get_error_range(json_node),
-            diag::This_code_uses_JSON_parse_or_JSON_stringify_0_effect_preferSchemaOverJson,
-            Vec::new(),
-            vec![recommendation.to_string()],
-        ));
+        ctx.report_node(json_node, diag::This_code_uses_JSON_parse_or_JSON_stringify_0_effect_preferSchemaOverJson, &[&recommendation]); return;
     }
     let json_node = check_json_method_in_effect_gen(ctx.tp, node);
     if json_node.is_some() {
-        return Some(ctx.new_diagnostic(
-            ctx.source_file,
-            ctx.get_error_range(json_node),
-            diag::This_code_uses_JSON_parse_or_JSON_stringify_0_effect_preferSchemaOverJson,
-            Vec::new(),
-            vec![recommendation.to_string()],
-        ));
+        ctx.report_node(json_node, diag::This_code_uses_JSON_parse_or_JSON_stringify_0_effect_preferSchemaOverJson, &[&recommendation]); return;
     }
-    None
 }
 
 fn prefer_schema_over_json_recommendation(is_v4: bool) -> &'static str {

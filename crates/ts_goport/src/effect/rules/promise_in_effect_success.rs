@@ -13,8 +13,7 @@ pub static PROMISE_IN_EFFECT_SUCCESS: Rule = Rule {
     run: run_promise_in_effect_success,
 };
 
-fn run_promise_in_effect_success(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
+fn run_promise_in_effect_success(ctx: &mut RuleContext<'_, '_>) {
     // PERF: the node is a node order index.
     struct StackEntry {
         index: u32,
@@ -99,19 +98,11 @@ fn run_promise_in_effect_success(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
             continue;
         }
 
-        diags.push(ctx.new_diagnostic(
-            ctx.source_file,
-            ctx.get_error_range(node),
-            diag::The_Effect_success_channel_contains_a_Promise_that_is_not_awaited_Use_Effect_promise_or_Effect_tryPromise_to_represent_async_work_effect_promiseInEffectSuccess,
-            Vec::new(),
-            Vec::new(),
-        ));
+        ctx.report_node(node, diag::The_Effect_success_channel_contains_a_Promise_that_is_not_awaited_Use_Effect_promise_or_Effect_tryPromise_to_represent_async_work_effect_promiseInEffectSuccess, &[]);
         if node.parent().is_some() {
             matched.insert(node.parent(), true);
         }
     }
-
-    diags
 }
 
 // Go: rules/promise_in_effect_success.go hasExplicitPromiseEffectContext

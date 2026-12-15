@@ -15,19 +15,10 @@ pub static MISSING_RETURN_YIELD_STAR: Rule = Rule {
     run: run_missing_return_yield_star,
 };
 
-fn run_missing_return_yield_star(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_missing_return_yield_star(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_Effect_never_succeeds_using_return_yield_Asterisk_preserves_a_definitive_generator_exit_point_for_type_narrowing_and_tooling_support_effect_missingReturnYieldStar,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_missing_return_yield_star(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_missing_return_yield_star(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_Effect_never_succeeds_using_return_yield_Asterisk_preserves_a_definitive_generator_exit_point_for_type_narrowing_and_tooling_support_effect_missingReturnYieldStar, &[]);
     }
-    diags
 }
 
 // Go: rules.MissingReturnYieldStarMatch

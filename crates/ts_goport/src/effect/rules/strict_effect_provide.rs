@@ -16,9 +16,7 @@ pub static STRICT_EFFECT_PROVIDE: Rule = Rule {
     run: run_strict_effect_provide,
 };
 
-fn run_strict_effect_provide(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags: Vec<Diagnostic> = Vec::new();
-
+fn run_strict_effect_provide(ctx: &mut RuleContext<'_, '_>) {
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
     // order indexes and pushes and pops at the same points.
@@ -28,16 +26,12 @@ fn run_strict_effect_provide(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
     while let Some(i) = node_to_visit.pop() {
         let node = order.node(i);
         if node.kind() == SyntaxKind::CallExpression {
-            if let Some(d) = check_effect_provide_with_layer(ctx, node) {
-                diags.push(d);
-            }
+            check_effect_provide_with_layer(ctx, node);
         }
 
         // Enqueue children
         node_to_visit.extend(order.children(i));
     }
-
-    diags
 }
 
 /// checkEffectProvideWithLayer checks if a call expression is Effect.provide(...) with a Layer argument.
@@ -45,13 +39,13 @@ fn run_strict_effect_provide(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 fn check_effect_provide_with_layer(
     ctx: &mut RuleContext<'_, '_>,
     node: Node,
-) -> Option<Diagnostic> {
+) {
     if node.kind() != SyntaxKind::CallExpression {
-        return None;
+        return;
     }
     let args = node.argument_list();
     if args.is_nil() || args.nodes().is_empty() {
-        return None;
+        return;
     }
 
     // Check if the expression references Effect.provide
@@ -59,7 +53,7 @@ fn check_effect_provide_with_layer(
         .tp
         .is_node_reference_to_effect_module_api(node.expression(), member!("provide"))
     {
-        return None;
+        return;
     }
 
     // Check if any argument is a Layer type
@@ -70,15 +64,7 @@ fn check_effect_provide_with_layer(
         }
         if ctx.tp.layer_type(arg_type).is_some() {
             // Found a Layer argument — emit diagnostic on the call expression
-            return Some(ctx.new_diagnostic(
-                ctx.source_file,
-                ctx.get_error_range(node),
-                diag::Effect_provide_with_a_Layer_should_only_be_used_at_application_entry_points_If_this_is_an_entry_point_you_can_safely_disable_this_diagnostic_Otherwise_using_Effect_provide_may_break_scope_lifetimes_Compose_all_layers_at_your_entry_point_and_provide_them_at_once_effect_strictEffectProvide,
-                Vec::new(),
-                vec![],
-            ));
+            ctx.report_node(node, diag::Effect_provide_with_a_Layer_should_only_be_used_at_application_entry_points_If_this_is_an_entry_point_you_can_safely_disable_this_diagnostic_Otherwise_using_Effect_provide_may_break_scope_lifetimes_Compose_all_layers_at_your_entry_point_and_provide_them_at_once_effect_strictEffectProvide, &[]); return;
         }
     }
-
-    None
 }

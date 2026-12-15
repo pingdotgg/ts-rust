@@ -14,19 +14,10 @@ pub static OVERRIDDEN_SCHEMA_CONSTRUCTOR: Rule = Rule {
     run: run_overridden_schema_constructor,
 };
 
-fn run_overridden_schema_constructor(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_overridden_schema_constructor(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_Schema_subclass_defines_its_own_constructor_For_Schema_classes_constructor_overrides_break_decoding_behavior_for_the_class_shape_Custom_construction_can_be_expressed_through_a_static_new_method_instead_effect_overriddenSchemaConstructor,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_overridden_schema_constructor(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_overridden_schema_constructor(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_Schema_subclass_defines_its_own_constructor_For_Schema_classes_constructor_overrides_break_decoding_behavior_for_the_class_shape_Custom_construction_can_be_expressed_through_a_static_new_method_instead_effect_overriddenSchemaConstructor, &[]);
     }
-    diags
 }
 
 /// OverriddenSchemaConstructorMatch holds the AST nodes needed by both the diagnostic rule

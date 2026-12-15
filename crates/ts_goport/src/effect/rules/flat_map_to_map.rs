@@ -15,19 +15,10 @@ pub static FLAT_MAP_TO_MAP: Rule = Rule {
     run: run_flat_map_to_map,
 };
 
-fn run_flat_map_to_map(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_flat_map_to_map(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_map_expresses_this_success_value_transformation_more_directly_than_Effect_flatMap_followed_by_Effect_succeed_effect_flatMapToMap,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_flat_map_to_map(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_flat_map_to_map(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_map_expresses_this_success_value_transformation_more_directly_than_Effect_flatMap_followed_by_Effect_succeed_effect_flatMapToMap, &[]);
     }
-    diags
 }
 
 /// FlatMapToMapMatch holds the AST nodes needed by the diagnostic and quick fix.

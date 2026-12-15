@@ -14,19 +14,10 @@ pub static EXTENDS_NATIVE_ERROR: Rule = Rule {
     run: run_extends_native_error,
 };
 
-fn run_extends_native_error(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_extends_native_error(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_class_extends_the_native_Error_type_directly_Untagged_native_errors_lose_distinction_in_the_Effect_failure_channel_effect_extendsNativeError,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_extends_native_error(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_extends_native_error(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_class_extends_the_native_Error_type_directly_Untagged_native_errors_lose_distinction_in_the_Effect_failure_channel_effect_extendsNativeError, &[]);
     }
-    diags
 }
 
 // Go: rules/extends_native_error.go ExtendsNativeErrorMatch

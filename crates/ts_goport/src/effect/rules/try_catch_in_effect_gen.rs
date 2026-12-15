@@ -15,42 +15,30 @@ pub static TRY_CATCH_IN_EFFECT_GEN: Rule = Rule {
     run: run_try_catch_in_effect_gen,
 };
 
-fn run_try_catch_in_effect_gen(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, n: Node) {
+fn run_try_catch_in_effect_gen(ctx: &mut RuleContext<'_, '_>) {
+    fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
         if n.kind() == SyntaxKind::TryStatement {
             if n.catch_clause().is_some() {
-                if let Some(d) = check_try_catch_scope(ctx, n) {
-                    diags.push(d);
-                }
+                check_try_catch_scope(ctx, n);
             }
         }
     }
-
-    let mut diags = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, n);
+        visit(ctx, n);
     }
-    diags
 }
 
 // checkTryCatchScope checks if the try statement is directly inside an Effect
 // generator scope using FindEnclosingScopes.
-fn check_try_catch_scope(ctx: &mut RuleContext<'_, '_>, try_node: Node) -> Option<Diagnostic> {
+fn check_try_catch_scope(ctx: &mut RuleContext<'_, '_>, try_node: Node) {
     if ctx
         .tp
         .get_effect_context_flags(try_node)
         .intersects(EffectContextFlags::CAN_YIELD_EFFECT)
     {
-        return Some(ctx.new_diagnostic(
-            ctx.source_file,
-            ctx.get_error_range(try_node),
-            diag::This_Effect_generator_contains_try_Slashcatch_in_this_context_error_handling_is_expressed_with_Effect_APIs_such_as_Effect_try_Effect_tryPromise_Effect_catch_Effect_catchTag_effect_tryCatchInEffectGen,
-            Vec::new(),
-            Vec::new(),
-        ));
+        ctx.report_node(try_node, diag::This_Effect_generator_contains_try_Slashcatch_in_this_context_error_handling_is_expressed_with_Effect_APIs_such_as_Effect_try_Effect_tryPromise_Effect_catch_Effect_catchTag_effect_tryCatchInEffectGen, &[]); return;
     }
-    None
 }

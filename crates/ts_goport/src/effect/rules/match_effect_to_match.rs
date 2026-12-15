@@ -15,19 +15,10 @@ pub static MATCH_EFFECT_TO_MATCH: Rule = Rule {
     run: run_match_effect_to_match,
 };
 
-fn run_match_effect_to_match(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_match_effect_to_match(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_0_expresses_this_non_effectful_fold_more_directly_than_Effect_1_with_Effect_succeed_handlers_effect_matchEffectToMatch,
-            Vec::new(),
-            vec![m.replacement_name.clone(), m.match_effect_name.clone()],
-        ));
+fn run_match_effect_to_match(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_match_effect_to_match(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_0_expresses_this_non_effectful_fold_more_directly_than_Effect_1_with_Effect_succeed_handlers_effect_matchEffectToMatch, &[m.replacement_name, m.match_effect_name]);
     }
-    diagnostics
 }
 
 #[derive(Clone, Debug)]
@@ -36,8 +27,8 @@ pub struct MatchEffectToMatchMatch {
     pub location: TextRange,
     pub callee_node: Node,
     pub callee_name_node: Node,
-    pub match_effect_name: String,
-    pub replacement_name: String,
+    pub match_effect_name: &'static str,
+    pub replacement_name: &'static str,
     pub handler_results: [Node; 2],
     pub succeed_arguments: [Node; 2],
 }
@@ -98,8 +89,8 @@ pub fn analyze_match_effect_to_match(
                 location: get_error_range_for_node(sf, transformation.callee()),
                 callee_node: transformation.callee(),
                 callee_name_node: callee_name,
-                match_effect_name: match_effect_name.to_string(),
-                replacement_name: replacement_name.to_string(),
+                match_effect_name: match_effect_name,
+                replacement_name: replacement_name,
                 handler_results: [failure_result, success_result],
                 succeed_arguments: [failure_argument, success_argument],
             });

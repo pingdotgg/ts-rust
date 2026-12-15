@@ -13,22 +13,13 @@ pub static REDUNDANT_SCHEMA_TAG_IDENTIFIER: Rule = Rule {
     run: run_redundant_schema_tag_identifier,
 };
 
-fn run_redundant_schema_tag_identifier(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_redundant_schema_tag_identifier(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
+fn run_redundant_schema_tag_identifier(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_redundant_schema_tag_identifier(ctx.tp, ctx.source_file) {
         if m.key_string_literal.kind() != SyntaxKind::StringLiteral {
             continue;
         }
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Identifier_0_is_redundant_since_it_equals_the_tag_value_effect_redundantSchemaTagIdentifier,
-            Vec::new(),
-            vec![m.key_string_literal.text().to_string()],
-        ));
+        ctx.report(m.location, diag::Identifier_0_is_redundant_since_it_equals_the_tag_value_effect_redundantSchemaTagIdentifier, &[&m.key_string_literal.text()]);
     }
-    diags
 }
 
 // RedundantSchemaTagIdentifierMatch holds the AST nodes needed by both the diagnostic rule

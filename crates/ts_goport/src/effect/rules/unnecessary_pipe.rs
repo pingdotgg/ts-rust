@@ -15,19 +15,10 @@ pub static UNNECESSARY_PIPE: Rule = Rule {
     run: run_unnecessary_pipe,
 };
 
-fn run_unnecessary_pipe(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_unnecessary_pipe(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_pipe_call_contains_no_arguments_effect_unnecessaryPipe,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_unnecessary_pipe(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_unnecessary_pipe(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_pipe_call_contains_no_arguments_effect_unnecessaryPipe, &[]);
     }
-    diags
 }
 
 /// UnnecessaryPipeMatch holds the diagnostic and parsed pipe call result needed

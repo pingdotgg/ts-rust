@@ -46,7 +46,7 @@ fn run_schema_struct_with_tag_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeA
                 );
 
                 // Build the tag value string literal argument
-                let tag_literal = f.new_string_literal(tag_value.as_str(), TokenFlags::NONE);
+                let tag_literal = f.new_string_literal(tag_value, TokenFlags::NONE);
 
                 // Deep-clone each remaining property and build the new object literal
                 let cloned_props: Vec<Node> = other_properties

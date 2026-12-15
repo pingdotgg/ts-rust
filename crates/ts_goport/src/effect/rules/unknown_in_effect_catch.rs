@@ -23,14 +23,10 @@ pub static UNKNOWN_IN_EFFECT_CATCH: Rule = Rule {
     run: run_unknown_in_effect_catch,
 };
 
-fn run_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
-    fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, n: Node) {
+fn run_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>) {
+    fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
         if n.kind() == SyntaxKind::CallExpression {
-            if let Some(diag) = check_unknown_in_effect_catch(ctx, n) {
-                diags.push(diag);
-            }
+            check_unknown_in_effect_catch(ctx, n);
         }
     }
 
@@ -38,31 +34,29 @@ fn run_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, n);
+        visit(ctx, n);
     }
-
-    diags
 }
 
 /// checkUnknownInEffectCatch checks a single call expression for the unknown-in-catch pattern.
-fn check_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>, node: Node) -> Option<Diagnostic> {
+fn check_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>, node: Node) {
     if node.kind() != SyntaxKind::CallExpression {
-        return None;
+        return;
     }
 
     let callee = node.expression();
     if !is_unknown_catch_callee(ctx.tp, callee) {
-        return None;
+        return;
     }
 
     let sig = ctx.tp.checker.get_resolved_signature_exported(node);
     if sig.is_nil() {
-        return None;
+        return;
     }
 
     let params = sig.parameters();
     if params.is_empty() {
-        return None;
+        return;
     }
 
     let param_type = ctx
@@ -70,7 +64,7 @@ fn check_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>, node: Node) -> O
         .checker
         .get_type_of_symbol_at_location(params[0], node);
     if param_type.is_nil() {
-        return None;
+        return;
     }
 
     for object_type in ctx.tp.unroll_union_members(param_type) {
@@ -112,17 +106,9 @@ fn check_unknown_in_effect_catch(ctx: &mut RuleContext<'_, '_>, node: Node) -> O
         {
             let callee_text =
                 get_source_text_of_node_from_source_file(ctx.source_file, callee, false);
-            return Some(ctx.new_diagnostic(
-                ctx.source_file,
-                ctx.get_error_range(callee),
-                diag::The_catch_callback_in_0_returns_unknown_so_the_Effect_error_type_stays_untyped_A_specific_typed_error_preserves_error_channel_information_for_example_by_narrowing_the_value_or_wrapping_it_in_Data_TaggedError_effect_unknownInEffectCatch,
-                Vec::new(),
-                vec![callee_text],
-            ));
+            ctx.report_node(callee, diag::The_catch_callback_in_0_returns_unknown_so_the_Effect_error_type_stays_untyped_A_specific_typed_error_preserves_error_channel_information_for_example_by_narrowing_the_value_or_wrapping_it_in_Data_TaggedError_effect_unknownInEffectCatch, &[&callee_text]); return;
         }
     }
-
-    None
 }
 
 /// isUnknownCatchCallee checks if a node references one of the Effect module catch APIs.

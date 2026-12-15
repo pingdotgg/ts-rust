@@ -14,11 +14,10 @@ pub static CATCH_REFAIL_TO_TAP_ERROR: Rule = Rule {
     run: run_catch_refail_to_tap_error,
 };
 
-fn run_catch_refail_to_tap_error(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_catch_refail_to_tap_error(ctx: &mut RuleContext<'_, '_>) {
     if ctx.tp.supported_effect_version() != EffectMajorVersion::V4 {
-        return Vec::new();
+        return;
     }
-    let mut diagnostics = Vec::new();
     let flows = ctx.tp.piping_flows(ctx.source_file, true);
     for flow in flows {
         for i in 0..flow.transformations().len() {
@@ -42,16 +41,9 @@ fn run_catch_refail_to_tap_error(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
             {
                 continue;
             }
-            diagnostics.push(ctx.new_diagnostic(
-                ctx.source_file,
-                get_error_range_for_node(ctx.source_file, step.callee()),
-                diag::Use_Effect_tapError_to_observe_the_error_and_preserve_the_original_failure_without_having_to_re_fail_it_effect_catchRefailToTapError,
-                Vec::new(),
-                Vec::new(),
-            ));
+            ctx.report_node(step.callee(), diag::Use_Effect_tapError_to_observe_the_error_and_preserve_the_original_failure_without_having_to_re_fail_it_effect_catchRefailToTapError, &[]);
         }
     }
-    diagnostics
 }
 
 // Go: rules/catch_refail_to_tap_error.go catchHandlerRefailsOriginalError

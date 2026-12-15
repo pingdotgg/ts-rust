@@ -19,9 +19,7 @@ pub static MISSING_EFFECT_CONTEXT: Rule = Rule {
 };
 
 // Go: MissingEffectContext.Run
-fn run_missing_effect_context(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
+fn run_missing_effect_context(ctx: &mut RuleContext<'_, '_>) {
     let source_file = ctx.source_file;
     for re in ctx.tp.checker.get_relation_errors(source_file) {
         // Parse both types as Effects
@@ -40,18 +38,9 @@ fn run_missing_effect_context(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> 
             let context_type_str = format_context_types(ctx.tp.checker, &unhandled_contexts);
             let related =
                 missing_effect_context_related_information(ctx, re.error_node, &unhandled_contexts);
-            let diag = ctx.new_diagnostic(
-                source_file,
-                ctx.get_error_range(re.error_node),
-                diag::This_Effect_requires_a_service_that_is_missing_from_the_expected_Effect_context_Colon_0_effect_missingEffectContext,
-                related,
-                vec![context_type_str],
-            );
-            diags.push(diag);
+            ctx.report_related(ctx.get_error_range(re.error_node), diag::This_Effect_requires_a_service_that_is_missing_from_the_expected_Effect_context_Colon_0_effect_missingEffectContext, &[&context_type_str], related);
         }
     }
-
-    diags
 }
 
 // Go: findUnhandledContexts

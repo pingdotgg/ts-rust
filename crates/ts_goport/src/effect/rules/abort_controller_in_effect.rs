@@ -14,7 +14,7 @@ pub static ABORT_CONTROLLER_IN_EFFECT: Rule = Rule {
     run: run_abort_controller_in_effect,
 };
 
-fn run_abort_controller_in_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_abort_controller_in_effect(ctx: &mut RuleContext<'_, '_>) {
     let abort_controller_symbol = ctx.tp.checker.resolve_name_exported(
         "AbortController",
         Node::NIL,
@@ -22,23 +22,19 @@ fn run_abort_controller_in_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnost
         false,
     );
     if abort_controller_symbol.is_nil() {
-        return Vec::new();
+        return;
     }
-
-    let mut diags = Vec::new();
     let source_file = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(source_file).nodes() {
-        visit(ctx, abort_controller_symbol, &mut diags, n);
+        visit(ctx, abort_controller_symbol, n);
     }
-    diags
 }
 
 fn visit(
     ctx: &mut RuleContext<'_, '_>,
     abort_controller_symbol: SymbolId,
-    diags: &mut Vec<Diagnostic>,
     node: Node,
 ) {
     if node.kind() == SyntaxKind::NewExpression
@@ -49,13 +45,7 @@ fn visit(
     {
         let sym = ctx.tp.get_symbol_at_location(node.expression());
         if ctx.tp.resolve_to_global_symbol(sym) == abort_controller_symbol {
-            diags.push(ctx.new_diagnostic(
-                ctx.source_file,
-                get_error_range_for_node(ctx.source_file, node),
-                diag::AbortController_is_manually_constructed_inside_Effect_code_Use_Effect_abortSignal_for_Effect_managed_cancellation_effect_abortControllerInEffect,
-                Vec::new(),
-                Vec::new(),
-            ));
+            ctx.report_node(node, diag::AbortController_is_manually_constructed_inside_Effect_code_Use_Effect_abortSignal_for_Effect_managed_cancellation_effect_abortControllerInEffect, &[]);
         }
     }
 }

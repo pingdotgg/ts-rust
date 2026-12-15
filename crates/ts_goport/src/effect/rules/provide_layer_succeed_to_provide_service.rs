@@ -13,19 +13,10 @@ pub static PROVIDE_LAYER_SUCCEED_TO_PROVIDE_SERVICE: Rule = Rule {
     run: run_provide_layer_succeed_to_provide_service,
 };
 
-fn run_provide_layer_succeed_to_provide_service(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_provide_layer_succeed_to_provide_service(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_0_provides_this_inline_single_service_layer_directly_effect_provideLayerSucceedToProvideService,
-            Vec::new(),
-            vec![m.replacement_method_name.clone()],
-        ));
+fn run_provide_layer_succeed_to_provide_service(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_provide_layer_succeed_to_provide_service(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_0_provides_this_inline_single_service_layer_directly_effect_provideLayerSucceedToProvideService, &[m.replacement_method_name]);
     }
-    diagnostics
 }
 
 #[derive(Clone, Debug)]
@@ -38,7 +29,7 @@ pub struct ProvideLayerSucceedToProvideServiceMatch {
     pub effect_module_node: Node,
     pub service_node: Node,
     pub implementation_node: Node,
-    pub replacement_method_name: String,
+    pub replacement_method_name: &'static str,
 }
 
 pub fn analyze_provide_layer_succeed_to_provide_service(
@@ -83,7 +74,7 @@ pub fn analyze_provide_layer_succeed_to_provide_service(
                 effect_module_node,
                 service_node: service,
                 implementation_node: implementation,
-                replacement_method_name: replacement,
+                replacement_method_name: tp.text(&replacement),
             });
         }
     }

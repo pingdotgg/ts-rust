@@ -15,13 +15,11 @@ pub static MISSING_PIPEABLE_SIGNATURE: Rule = Rule {
 };
 
 // Go: rules/missing_pipeable_signature.go checkMissingPipeableSignatures
-fn check_missing_pipeable_signatures(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn check_missing_pipeable_signatures(ctx: &mut RuleContext<'_, '_>) {
     let module_symbol = ctx.tp.checker.get_symbol_of_declaration(ctx.source_file);
     if module_symbol.is_nil() {
-        return Vec::new();
+        return;
     }
-
-    let mut diagnostics = Vec::new();
     let exports = ctx.tp.checker.get_exports_of_module_exported(module_symbol);
     for export_symbol in exports {
         let (target, location) = local_export_target(ctx, export_symbol);
@@ -87,17 +85,9 @@ fn check_missing_pipeable_signatures(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagn
                 TypeFormatFlags::WRITE_ARROW_STYLE_SIGNATURE,
                 None,
             );
-            diagnostics.push(ctx.new_diagnostic(
-                ctx.source_file,
-                ctx.get_error_range(location),
-                diag::Exported_function_0_has_no_pipeable_overload_corresponding_to_its_signature_1_effect_missingPipeableSignature,
-                Vec::new(),
-                args![export_name, signature_text],
-            ));
+            ctx.report_node(location, diag::Exported_function_0_has_no_pipeable_overload_corresponding_to_its_signature_1_effect_missingPipeableSignature, &[&export_name, &signature_text]);
         }
     }
-
-    diagnostics
 }
 
 // Go: rules/missing_pipeable_signature.go localExportTarget

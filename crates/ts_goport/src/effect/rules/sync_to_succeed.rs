@@ -16,19 +16,10 @@ pub static SYNC_TO_SUCCEED: Rule = Rule {
     run: run_sync_to_succeed,
 };
 
-fn run_sync_to_succeed(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_sync_to_succeed(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_succeed_expresses_this_constant_value_more_directly_than_Effect_sync_effect_syncToSucceed,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_sync_to_succeed(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_sync_to_succeed(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_succeed_expresses_this_constant_value_more_directly_than_Effect_sync_effect_syncToSucceed, &[]);
     }
-    diags
 }
 
 /// SyncToSucceedMatch holds the nodes needed by the diagnostic and quick fix.

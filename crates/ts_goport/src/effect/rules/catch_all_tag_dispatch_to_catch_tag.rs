@@ -20,24 +20,15 @@ pub static CATCH_ALL_TAG_DISPATCH_TO_CATCH_TAG: Rule = Rule {
     run: run_catch_all_tag_dispatch_to_catch_tag,
 };
 
-fn run_catch_all_tag_dispatch_to_catch_tag(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_all_tag_dispatch_to_catch_tag(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Branching_on_0_tag_inside_Effect_1_hand_rolls_tagged_error_dispatch_use_Effect_catchTag_or_Effect_catchTags_which_re_fail_unmatched_errors_automatically_effect_catchAllTagDispatchToCatchTag,
-            Vec::new(),
-            vec![m.parameter_name, m.catch_method_name],
-        ));
+fn run_catch_all_tag_dispatch_to_catch_tag(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_catch_all_tag_dispatch_to_catch_tag(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Branching_on_0_tag_inside_Effect_1_hand_rolls_tagged_error_dispatch_use_Effect_catchTag_or_Effect_catchTags_which_re_fail_unmatched_errors_automatically_effect_catchAllTagDispatchToCatchTag, &[m.parameter_name, m.catch_method_name]);
     }
-    diagnostics
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct CatchAllTagDispatchBranch {
-    pub tag: String,
+    pub tag: &'static str,
     pub result: Node,
     pub uses_parameter: bool,
 }
@@ -48,8 +39,8 @@ pub struct CatchAllTagDispatchMatch {
     pub location: TextRange,
     pub transformation: PipingFlowTransformation,
     pub callee: Node,
-    pub parameter_name: String,
-    pub catch_method_name: String,
+    pub parameter_name: &'static str,
+    pub catch_method_name: &'static str,
     pub branches: Vec<CatchAllTagDispatchBranch>,
     pub can_fix: bool,
 }
@@ -80,8 +71,8 @@ pub fn analyze_catch_all_tag_dispatch_to_catch_tag(
                 location: get_error_range_for_node(sf, transformation.callee()),
                 transformation: transformation,
                 callee: transformation.callee(),
-                parameter_name,
-                catch_method_name: catch_method,
+                parameter_name: tp.text(&parameter_name),
+                catch_method_name: tp.text(&catch_method),
                 branches,
                 can_fix,
             });
@@ -147,7 +138,7 @@ fn analyze_catch_all_tag_dispatch_handler(
         }
         seen.insert(tag.clone());
         branches[i] = CatchAllTagDispatchBranch {
-            tag,
+            tag: tp.text(&tag),
             result: branch.result,
             uses_parameter: conditional_refail_node_contains_parameter(
                 tp,

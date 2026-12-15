@@ -18,34 +18,19 @@ pub static OUTDATED_API: Rule = Rule {
 };
 
 // Go: OutdatedApi.Run
-fn run_outdated_api(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_outdated_api(ctx: &mut RuleContext<'_, '_>) {
     let source_file = ctx.source_file;
     let matches = analyze_outdated_api(ctx.tp, source_file);
     if matches.is_empty() {
-        return Vec::new();
+        return;
     }
 
-    let mut diags = Vec::with_capacity(matches.len() + 1);
     for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_project_targets_Effect_v4_but_this_code_uses_the_Effect_v3_API_0_The_referenced_API_belongs_to_the_v3_surface_rather_than_the_configured_v4_surface_1_effect_outdatedApi,
-            Vec::new(),
-            vec![m.property_name.clone(), m.migration_hint.to_string()],
-        ));
+        ctx.report(m.location, diag::This_project_targets_Effect_v4_but_this_code_uses_the_Effect_v3_API_0_The_referenced_API_belongs_to_the_v3_surface_rather_than_the_configured_v4_surface_1_effect_outdatedApi, &[m.property_name, m.migration_hint]);
     }
 
     // Append global summary diagnostic at position 0:0
-    diags.push(ctx.new_diagnostic(
-        source_file,
-        TextRange::new(0, 0),
-        diag::This_project_targets_Effect_v4_but_this_code_uses_Effect_v3_APIs_The_referenced_API_belongs_to_the_v3_surface_rather_than_the_configured_v4_surface_effect_outdatedApi,
-        Vec::new(),
-        Vec::new(),
-    ));
-
-    diags
+    ctx.report(TextRange::new(0, 0), diag::This_project_targets_Effect_v4_but_this_code_uses_Effect_v3_APIs_The_referenced_API_belongs_to_the_v3_surface_rather_than_the_configured_v4_surface_effect_outdatedApi, &[]);
 }
 
 /// Go `OutdatedApiMatch`: holds the analysis results for one outdated API
@@ -54,7 +39,7 @@ fn run_outdated_api(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 pub struct OutdatedApiMatch {
     pub source_file: Node,
     pub location: TextRange,
-    pub property_name: String,
+    pub property_name: &'static str,
     pub migration_hint: &'static str,
 }
 
@@ -136,7 +121,7 @@ fn check_outdated_api_property_access(
     Some(OutdatedApiMatch {
         source_file: sf,
         location: get_error_range_for_node(sf, name_node),
-        property_name: identifier_name.to_string(),
+        property_name: identifier_name,
         migration_hint,
     })
 }

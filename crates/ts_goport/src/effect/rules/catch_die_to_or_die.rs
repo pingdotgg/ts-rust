@@ -15,19 +15,10 @@ pub static CATCH_DIE_TO_OR_DIE: Rule = Rule {
     run: run_catch_die_to_or_die,
 };
 
-fn run_catch_die_to_or_die(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_die_to_or_die(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_orDie_expresses_escalating_every_typed_failure_into_a_defect_more_directly_than_Effect_0_with_an_identity_forwarding_Effect_die_handler_effect_catchDieToOrDie,
-            Vec::new(),
-            args![m.catch_method_name],
-        ));
+fn run_catch_die_to_or_die(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_catch_die_to_or_die(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_orDie_expresses_escalating_every_typed_failure_into_a_defect_more_directly_than_Effect_0_with_an_identity_forwarding_Effect_die_handler_effect_catchDieToOrDie, &[m.catch_method_name]);
     }
-    diagnostics
 }
 
 /// CatchDieToOrDieMatch holds the nodes needed by the diagnostic and fix.
@@ -36,7 +27,7 @@ pub struct CatchDieToOrDieMatch {
     pub location: TextRange,
     pub transformation: PipingFlowTransformation,
     pub effect_module: Node,
-    pub catch_method_name: String,
+    pub catch_method_name: &'static str,
     pub has_type_arguments: bool,
 }
 
@@ -69,7 +60,7 @@ pub fn analyze_catch_die_to_or_die(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Cat
                             location: get_error_range_for_node(sf, callee),
                             transformation: transformation,
                             effect_module,
-                            catch_method_name: method_name,
+                            catch_method_name: tp.text(&method_name),
                             has_type_arguments: catch_die_has_type_arguments(Some(transformation)),
                         });
                     }

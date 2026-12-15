@@ -14,23 +14,14 @@ pub static MISSED_PIPEABLE_OPPORTUNITY: Rule = Rule {
     run: run_missed_pipeable_opportunity,
 };
 
-fn run_missed_pipeable_opportunity(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_missed_pipeable_opportunity(ctx: &mut RuleContext<'_, '_>) {
     // PORT: Go's `ctx.Options` can be nil (then 2); the port always has options.
     let effect_config = ctx.options;
     let min_arg_count = effect_config.get_pipeable_min_arg_count();
 
-    let matches = analyze_missed_pipeable_opportunity(ctx.tp, ctx.source_file, min_arg_count);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_nested_call_structure_has_a_pipeable_form_0_pipe_represents_the_same_call_sequence_in_pipe_style_and_may_be_easier_to_read_effect_missedPipeableOpportunity,
-            Vec::new(),
-            vec![m.subject_text.clone()],
-        ));
+    for m in analyze_missed_pipeable_opportunity(ctx.tp, ctx.source_file, min_arg_count) {
+        ctx.report(m.location, diag::This_nested_call_structure_has_a_pipeable_form_0_pipe_represents_the_same_call_sequence_in_pipe_style_and_may_be_easier_to_read_effect_missedPipeableOpportunity, &[m.subject_text]);
     }
-    diags
 }
 
 // MissedPipeableOpportunityMatch holds the parsed result needed by both the diagnostic rule
@@ -42,7 +33,7 @@ pub struct MissedPipeableOpportunityMatch {
     pub pipeable_start_index: i32,
     pub pipeable_transformations: Vec<PipingFlowTransformation>,
     pub flow: PipingFlow,
-    pub subject_text: String,
+    pub subject_text: &'static str,
     pub after_transformations: Vec<PipingFlowTransformation>,
 }
 
@@ -125,7 +116,7 @@ pub fn analyze_missed_pipeable_opportunity(
                     pipeable_start_index: first_pipeable_index as i32,
                     pipeable_transformations,
                     flow: flow.clone(),
-                    subject_text,
+                    subject_text: tp.text(&subject_text),
                     after_transformations,
                 });
 

@@ -15,19 +15,10 @@ pub static CATCH_ALL_TO_MAP_ERROR: Rule = Rule {
     run: run_catch_all_to_map_error,
 };
 
-fn run_catch_all_to_map_error(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_all_to_map_error(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_mapError_expresses_the_same_error_type_transformation_more_directly_than_Effect_0_followed_by_Effect_fail_effect_catchAllToMapError,
-            Vec::new(),
-            vec![m.catch_method_name.clone()],
-        ));
+fn run_catch_all_to_map_error(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_catch_all_to_map_error(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_mapError_expresses_the_same_error_type_transformation_more_directly_than_Effect_0_followed_by_Effect_fail_effect_catchAllToMapError, &[m.catch_method_name]);
     }
-    diags
 }
 
 /// CatchAllToMapErrorMatch holds the AST nodes needed by both the diagnostic rule
@@ -44,7 +35,7 @@ pub struct CatchAllToMapErrorMatch {
     /// The "catch" name node within the PropertyAccessExpression (for text replacement)
     pub callee_name_node: Node,
     /// The catch variant name (e.g. "catch" or "catchAll")
-    pub catch_method_name: String,
+    pub catch_method_name: &'static str,
     /// The Effect.fail(arg) call expression node (for replacement range)
     pub fail_call_expression: Node,
     /// The first argument to Effect.fail (the replacement text)
@@ -112,7 +103,7 @@ pub fn analyze_catch_all_to_map_error(
                 location: get_error_range_for_node(sf, transformation.callee()),
                 callee: transformation.callee(),
                 callee_name_node,
-                catch_method_name,
+                catch_method_name: tp.text(&catch_method_name),
                 fail_call_expression: expr,
                 fail_argument: expr.arguments().get(0),
             });

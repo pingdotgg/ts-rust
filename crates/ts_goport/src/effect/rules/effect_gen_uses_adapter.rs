@@ -14,14 +14,10 @@ pub static EFFECT_GEN_USES_ADAPTER: Rule = Rule {
     run: run_effect_gen_uses_adapter,
 };
 
-fn run_effect_gen_uses_adapter(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
-    fn visit(ctx: &mut RuleContext<'_, '_>, n: Node, diags: &mut Vec<Diagnostic>) {
-        if n.kind() == SyntaxKind::CallExpression
-            && let Some(diag) = check_effect_gen_uses_adapter(ctx, n)
-        {
-            diags.push(diag);
+fn run_effect_gen_uses_adapter(ctx: &mut RuleContext<'_, '_>) {
+    fn visit(ctx: &mut RuleContext<'_, '_>, n: Node) {
+        if n.kind() == SyntaxKind::CallExpression {
+            check_effect_gen_uses_adapter(ctx, n);
         }
     }
 
@@ -29,28 +25,22 @@ fn run_effect_gen_uses_adapter(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, n, &mut diags);
+        visit(ctx, n);
     }
-
-    diags
 }
 
 // Go: rules/effect_gen_uses_adapter.go checkEffectGenUsesAdapter
-fn check_effect_gen_uses_adapter(ctx: &mut RuleContext<'_, '_>, n: Node) -> Option<Diagnostic> {
-    let gen_result = ctx.tp.effect_gen_call(n)?;
+fn check_effect_gen_uses_adapter(ctx: &mut RuleContext<'_, '_>, n: Node) {
+    let Some(gen_result) = ctx.tp.effect_gen_call(n) else {
+        return;
+    };
 
     if gen_result.generator_function.parameter_list().is_nil()
         || gen_result.generator_function.parameters().is_empty()
     {
-        return None;
+        return;
     }
 
     let adapter_param = gen_result.generator_function.parameters().get(0);
-    Some(ctx.new_diagnostic(
-        ctx.source_file,
-        ctx.get_error_range(adapter_param),
-        diag::The_adapter_of_Effect_gen_is_not_required_anymore_it_is_now_just_an_alias_of_pipe_effect_effectGenUsesAdapter,
-        Vec::new(),
-        Vec::new(),
-    ))
+    ctx.report_node(adapter_param, diag::The_adapter_of_Effect_gen_is_not_required_anymore_it_is_now_just_an_alias_of_pipe_effect_effectGenUsesAdapter, &[]);
 }

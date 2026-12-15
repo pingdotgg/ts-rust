@@ -16,19 +16,10 @@ pub static EFFECT_MAP_VOID: Rule = Rule {
     run: run_effect_map_void,
 };
 
-fn run_effect_map_void(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_effect_map_void(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_expression_discards_the_success_value_through_mapping_Effect_asVoid_represents_that_form_directly_effect_effectMapVoid,
-            Vec::new(),
-            vec![],
-        ));
+fn run_effect_map_void(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_effect_map_void(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_expression_discards_the_success_value_through_mapping_Effect_asVoid_represents_that_form_directly_effect_effectMapVoid, &[]);
     }
-    diags
 }
 
 /// EffectMapVoidMatch holds the AST nodes needed by both the diagnostic rule

@@ -19,19 +19,10 @@ pub static ACQUIRE_RELEASE_DISPOSABLE: Rule = Rule {
     run: run_acquire_release_disposable,
 };
 
-fn run_acquire_release_disposable(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_acquire_release_disposable(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_acquireDisposable_expresses_this_disposable_resource_acquisition_more_directly_than_Effect_acquireRelease_with_a_manual_disposal_finalizer_effect_acquireReleaseDisposable,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_acquire_release_disposable(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_acquire_release_disposable(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_acquireDisposable_expresses_this_disposable_resource_acquisition_more_directly_than_Effect_acquireRelease_with_a_manual_disposal_finalizer_effect_acquireReleaseDisposable, &[]);
     }
-    diagnostics
 }
 
 // Go: rules.AcquireReleaseDisposableMatch

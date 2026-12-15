@@ -14,19 +14,10 @@ pub static EFFECT_DO_NOTATION: Rule = Rule {
     run: run_effect_do_notation,
 };
 
-fn run_effect_do_notation(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_effect_do_notation(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_uses_the_Effect_do_emulation_Effect_gen_or_Effect_fn_achieve_the_same_result_with_native_JS_scopes_effect_effectDoNotation,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_effect_do_notation(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_effect_do_notation(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_uses_the_Effect_do_emulation_Effect_gen_or_Effect_fn_achieve_the_same_result_with_native_JS_scopes_effect_effectDoNotation, &[]);
     }
-    diags
 }
 
 #[derive(Clone, Debug)]

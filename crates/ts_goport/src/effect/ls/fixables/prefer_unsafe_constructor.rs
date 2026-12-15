@@ -32,9 +32,7 @@ fn run_prefer_unsafe_constructor_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<Co
                 let outer_start = get_token_pos_of_node(m.outer_call, sf, false);
                 let inner_start = get_token_pos_of_node(m.inner_call, sf, false);
                 tracker.delete_range(sf, TextRange::new(outer_start, inner_start));
-                let unsafe_name = tracker
-                    .node_factory()
-                    .new_identifier(m.unsafe_name.as_str());
+                let unsafe_name = tracker.node_factory().new_identifier(m.unsafe_name);
                 tracker.replace_node(sf, m.inner_callee_name, unsafe_name, None);
                 tracker.delete_range(sf, TextRange::new(m.inner_call.end(), m.outer_call.end()));
             },

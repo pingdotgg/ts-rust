@@ -13,18 +13,10 @@ pub static TIMEOUT_CATCH_TAG_TO_TIMEOUT_OR_ELSE: Rule = Rule {
     run: run_timeout_catch_tag_to_timeout_or_else,
 };
 
-fn run_timeout_catch_tag_to_timeout_or_else(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diagnostics = Vec::new();
+fn run_timeout_catch_tag_to_timeout_or_else(ctx: &mut RuleContext<'_, '_>) {
     for m in analyze_timeout_catch_tag_to_timeout_or_else(ctx.tp, ctx.source_file) {
-        diagnostics.push(ctx.new_diagnostic(
-            ctx.source_file,
-            m.location,
-            diag::Use_Effect_0_to_handle_this_timeout_directly_effect_timeoutCatchTagToTimeoutOrElse,
-            Vec::new(),
-            args![m.replacement_name],
-        ));
+        ctx.report(m.location, diag::Use_Effect_0_to_handle_this_timeout_directly_effect_timeoutCatchTagToTimeoutOrElse, &[m.replacement_name]);
     }
-    diagnostics
 }
 
 pub struct TimeoutCatchTagToTimeoutOrElseMatch {
@@ -32,7 +24,7 @@ pub struct TimeoutCatchTagToTimeoutOrElseMatch {
     pub start: i32,
     pub end: i32,
     pub location: TextRange,
-    pub replacement_name: String,
+    pub replacement_name: &'static str,
     pub effect_module: Node,
     pub duration: Node,
     pub handler: Node,
@@ -125,7 +117,7 @@ pub fn analyze_timeout_catch_tag_to_timeout_or_else(
                 start: i as i32,
                 end: end as i32,
                 location: get_error_range_for_node(sf, catch.callee()),
-                replacement_name: name.to_string(),
+                replacement_name: name,
                 effect_module: module,
                 duration: timeout.args()[0],
                 handler: catch.args()[1],

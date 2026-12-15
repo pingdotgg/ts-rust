@@ -16,19 +16,10 @@ pub static OPTION_MATCH_TO_FROM_OPTION: Rule = Rule {
     run: run_option_match_to_from_option,
 };
 
-fn run_option_match_to_from_option(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_option_match_to_from_option(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_fromOption_expresses_this_Option_to_Effect_conversion_more_directly_than_Option_match_or_an_Option_tag_conditional_effect_optionMatchToFromOption,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_option_match_to_from_option(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_option_match_to_from_option(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_fromOption_expresses_this_Option_to_Effect_conversion_more_directly_than_Option_match_or_an_Option_tag_conditional_effect_optionMatchToFromOption, &[]);
     }
-    diagnostics
 }
 
 /// OptionMatchToFromOptionMatch holds the nodes needed by the diagnostic and

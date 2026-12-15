@@ -17,13 +17,11 @@ pub static NON_OBJECT_EFFECT_SERVICE_TYPE: Rule = Rule {
     run: run_non_object_effect_service_type,
 };
 
-fn run_non_object_effect_service_type(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_non_object_effect_service_type(ctx: &mut RuleContext<'_, '_>) {
     // V3-only rule
     if ctx.tp.supported_effect_version() != EffectMajorVersion::V3 {
-        return Vec::new();
+        return;
     }
-
-    let mut diags = Vec::new();
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
@@ -34,9 +32,9 @@ fn run_non_object_effect_service_type(ctx: &mut RuleContext<'_, '_>) -> Vec<Diag
     while let Some(i) = node_to_visit.pop() {
         let node = order.node(i);
         if node.kind() == SyntaxKind::ClassDeclaration {
-            let d = check_service_property_types(ctx, node);
-            if !d.is_empty() {
-                diags.extend(d);
+            let reported = ctx.found.len();
+            check_service_property_types(ctx, node);
+            if ctx.found.len() > reported {
                 continue; // skip children
             }
         }
@@ -44,24 +42,20 @@ fn run_non_object_effect_service_type(ctx: &mut RuleContext<'_, '_>) -> Vec<Diag
         // Enqueue children
         node_to_visit.extend(order.children(i));
     }
-
-    diags
 }
 
 // Go: rules.checkServicePropertyTypes
 /// checkServicePropertyTypes checks if a class extending Effect.Service has option
 /// properties that resolve to primitive types.
-fn check_service_property_types(ctx: &mut RuleContext<'_, '_>, node: Node) -> Vec<Diagnostic> {
+fn check_service_property_types(ctx: &mut RuleContext<'_, '_>, node: Node) {
     let Some(service_result) = ctx.tp.extends_effect_v3_service(node) else {
-        return Vec::new();
+        return;
     };
 
     let options = service_result.options;
     if options.is_nil() || options.kind() != SyntaxKind::ObjectLiteralExpression {
-        return Vec::new();
+        return;
     }
-
-    let mut diags = Vec::new();
 
     for prop in options.properties() {
         if prop.is_nil() || prop.kind() != SyntaxKind::PropertyAssignment {
@@ -81,13 +75,7 @@ fn check_service_property_types(ctx: &mut RuleContext<'_, '_>, node: Node) -> Ve
             "succeed" => {
                 let value_type = ctx.tp.get_type_at_location(initializer);
                 if value_type.is_some() && is_primitive_type(ctx.tp, value_type) {
-                    diags.push(ctx.new_diagnostic(
-                        ctx.source_file,
-                        ctx.get_error_range(prop.name()),
-                        diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType,
-                        Vec::new(),
-                        Vec::new(),
-                    ));
+                    ctx.report_node(prop.name(), diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType, &[]);
                 }
             }
 
@@ -103,13 +91,7 @@ fn check_service_property_types(ctx: &mut RuleContext<'_, '_>, node: Node) -> Ve
                 for sig in signatures {
                     let return_type = ctx.tp.checker.get_return_type_of_signature_exported(sig);
                     if return_type.is_some() && is_primitive_type(ctx.tp, return_type) {
-                        diags.push(ctx.new_diagnostic(
-                            ctx.source_file,
-                            ctx.get_error_range(prop.name()),
-                            diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType,
-                            Vec::new(),
-                            Vec::new(),
-                        ));
+                        ctx.report_node(prop.name(), diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType, &[]);
                         break;
                     }
                 }
@@ -124,13 +106,7 @@ fn check_service_property_types(ctx: &mut RuleContext<'_, '_>, node: Node) -> Ve
                 // Try direct EffectType parse first
                 if let Some(effect_result) = ctx.tp.effect_type(value_type) {
                     if is_primitive_type(ctx.tp, effect_result.a) {
-                        diags.push(ctx.new_diagnostic(
-                            ctx.source_file,
-                            ctx.get_error_range(prop.name()),
-                            diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType,
-                            Vec::new(),
-                            Vec::new(),
-                        ));
+                        ctx.report_node(prop.name(), diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType, &[]);
                     }
                     continue;
                 }
@@ -149,13 +125,7 @@ fn check_service_property_types(ctx: &mut RuleContext<'_, '_>, node: Node) -> Ve
                     if let Some(effect_return_result) = effect_return_result
                         && is_primitive_type(ctx.tp, effect_return_result.a)
                     {
-                        diags.push(ctx.new_diagnostic(
-                            ctx.source_file,
-                            ctx.get_error_range(prop.name()),
-                            diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType,
-                            Vec::new(),
-                            Vec::new(),
-                        ));
+                        ctx.report_node(prop.name(), diag::Effect_Service_is_declared_with_a_primitive_service_type_Effect_Service_models_object_shaped_services_primitive_values_use_Context_Tag_or_Effect_Tag_directly_effect_nonObjectEffectServiceType, &[]);
                         break;
                     }
                 }
@@ -164,8 +134,6 @@ fn check_service_property_types(ctx: &mut RuleContext<'_, '_>, node: Node) -> Ve
             _ => {}
         }
     }
-
-    diags
 }
 
 // Go: rules.isPrimitiveType

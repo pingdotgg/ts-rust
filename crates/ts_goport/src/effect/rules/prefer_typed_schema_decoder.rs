@@ -29,19 +29,10 @@ pub static PREFER_TYPED_SCHEMA_DECODER: Rule = Rule {
     run: run_prefer_typed_schema_decoder,
 };
 
-fn run_prefer_typed_schema_decoder(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_prefer_typed_schema_decoder(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_input_is_already_assignable_to_the_schema_s_Encoded_type_Use_0_to_preserve_compile_time_type_checking_instead_of_discarding_the_input_type_through_1_effect_preferTypedSchemaDecoder,
-            Vec::new(),
-            vec![m.typed_name.clone(), m.unknown_name.clone()],
-        ));
+fn run_prefer_typed_schema_decoder(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_prefer_typed_schema_decoder(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_input_is_already_assignable_to_the_schema_s_Encoded_type_Use_0_to_preserve_compile_time_type_checking_instead_of_discarding_the_input_type_through_1_effect_preferTypedSchemaDecoder, &[m.typed_name, m.unknown_name]);
     }
-    diags
 }
 
 // Go: rules/prefer_typed_schema_decoder.go PreferTypedSchemaDecoderMatch
@@ -50,8 +41,8 @@ pub struct PreferTypedSchemaDecoderMatch {
     pub source_file: Node,
     pub location: TextRange,
     pub decoder_name: Node,
-    pub unknown_name: String,
-    pub typed_name: String,
+    pub unknown_name: &'static str,
+    pub typed_name: &'static str,
 }
 
 /// AnalyzePreferTypedSchemaDecoder finds unknown-input decoder applications whose
@@ -206,8 +197,8 @@ fn analyze_typed_schema_decoder_application(
         source_file: sf,
         location: get_error_range_for_node(sf, name_node),
         decoder_name: name_node,
-        unknown_name,
-        typed_name,
+        unknown_name: tp.text(&unknown_name),
+        typed_name: tp.text(&typed_name),
     })
 }
 

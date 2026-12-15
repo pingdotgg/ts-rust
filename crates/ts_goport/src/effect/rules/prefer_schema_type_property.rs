@@ -13,19 +13,10 @@ pub static PREFER_SCHEMA_TYPE_PROPERTY: Rule = Rule {
     run: run_prefer_schema_type_property,
 };
 
-fn run_prefer_schema_type_property(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_prefer_schema_type_property(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Do_not_use_Schema_Schema_Type_typeof_X_to_extract_a_schema_s_type_Use_typeof_X_Type_instead_effect_preferSchemaTypeProperty,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_prefer_schema_type_property(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_prefer_schema_type_property(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Do_not_use_Schema_Schema_Type_typeof_X_to_extract_a_schema_s_type_Use_typeof_X_Type_instead_effect_preferSchemaTypeProperty, &[]);
     }
-    diags
 }
 
 pub struct PreferSchemaTypePropertyMatch {
@@ -33,7 +24,7 @@ pub struct PreferSchemaTypePropertyMatch {
     pub location: TextRange,
     pub type_reference: Node,
     pub schema_name: Node,
-    pub schema_name_text: String,
+    pub schema_name_text: &'static str,
 }
 
 // Go: rules/prefer_schema_type_property.go AnalyzePreferSchemaTypeProperty
@@ -104,6 +95,6 @@ fn analyze_prefer_schema_type_property_node(
         location: get_error_range_for_node(sf, node),
         type_reference: node,
         schema_name: type_argument.expr_name(),
-        schema_name_text: get_text_of_node(type_argument.expr_name()),
+        schema_name_text: tp.text(&get_text_of_node(type_argument.expr_name())),
     })
 }

@@ -17,20 +17,11 @@ pub static MULTIPLE_EFFECT_PROVIDE: Rule = Rule {
     run: run_multiple_effect_provide,
 };
 
-fn run_multiple_effect_provide(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_multiple_effect_provide(ctx: &mut RuleContext<'_, '_>) {
     let sf = ctx.source_file;
-    let matches = analyze_multiple_effect_provide(ctx.tp, sf);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_expression_chains_multiple_Effect_provide_calls_Providing_Layers_in_multiple_calls_in_a_chain_can_break_service_lifecycle_behavior_compared_with_a_single_combined_provide_with_merged_layers_effect_multipleEffectProvide,
-            Vec::new(),
-            Vec::new(),
-        ));
+    for m in analyze_multiple_effect_provide(ctx.tp, sf) {
+        ctx.report(m.location, diag::This_expression_chains_multiple_Effect_provide_calls_Providing_Layers_in_multiple_calls_in_a_chain_can_break_service_lifecycle_behavior_compared_with_a_single_combined_provide_with_merged_layers_effect_multipleEffectProvide, &[]);
     }
-    diags
 }
 
 /// MultipleEffectProvideMatch holds the AST nodes needed by both the

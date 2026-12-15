@@ -14,20 +14,11 @@ pub static REDUNDANT_OR_DIE: Rule = Rule {
     run: run_redundant_or_die,
 };
 
-fn run_redundant_or_die(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_redundant_generator_or_die(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        let related = redundant_or_die_related_information(ctx, m);
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_generator_applies_Effect_orDie_to_every_yielded_effect_Hoist_it_once_to_the_generator_result_Colon_Effect_gen_pipe_Effect_orDie_or_Effect_fn_function_Asterisk_Effect_orDie_effect_redundantOrDie,
-            related,
-            vec![],
-        ));
+fn run_redundant_or_die(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_redundant_generator_or_die(ctx.tp, ctx.source_file) {
+        let related = ctx.related_nodes(&m.or_die_nodes, diag::This_repeated_Effect_orDie_site_participates_in_the_hoistable_generator_wide_orDie_effect_redundantOrDie);
+        ctx.report_related(m.location, diag::This_generator_applies_Effect_orDie_to_every_yielded_effect_Hoist_it_once_to_the_generator_result_Colon_Effect_gen_pipe_Effect_orDie_or_Effect_fn_function_Asterisk_Effect_orDie_effect_redundantOrDie, &[], related);
     }
-    diags
 }
 
 // Go: rules/redundant_or_die.go RedundantGeneratorOrDieMatch
@@ -239,29 +230,4 @@ fn analyze_redundant_generator_or_die_candidate(
         },
         true,
     )
-}
-
-// Go: rules/redundant_or_die.go redundantOrDieRelatedInformation
-fn redundant_or_die_related_information(
-    ctx: &RuleContext<'_, '_>,
-    m: &RedundantGeneratorOrDieMatch,
-) -> Vec<Diagnostic> {
-    if m.or_die_nodes.is_empty() {
-        return Vec::new();
-    }
-
-    let mut related = Vec::with_capacity(m.or_die_nodes.len());
-    for &node in &m.or_die_nodes {
-        if node.is_nil() {
-            continue;
-        }
-        related.push(ctx.new_diagnostic(
-            m.source_file,
-            get_error_range_for_node(m.source_file, node),
-            diag::This_repeated_Effect_orDie_site_participates_in_the_hoistable_generator_wide_orDie_effect_redundantOrDie,
-            Vec::new(),
-            vec![],
-        ));
-    }
-    related
 }

@@ -14,19 +14,10 @@ pub static SERVICE_NOT_AS_CLASS: Rule = Rule {
     run: run_service_not_as_class,
 };
 
-fn run_service_not_as_class(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_service_not_as_class(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Context_Service_is_assigned_to_a_variable_here_but_this_API_is_intended_for_a_class_declaration_shape_such_as_0_effect_serviceNotAsClass,
-            Vec::new(),
-            vec![m.suggested_usage.clone()],
-        ));
+fn run_service_not_as_class(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_service_not_as_class(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Context_Service_is_assigned_to_a_variable_here_but_this_API_is_intended_for_a_class_declaration_shape_such_as_0_effect_serviceNotAsClass, &[m.suggested_usage]);
     }
-    diags
 }
 
 /// ServiceNotAsClassMatch holds the data needed by both the diagnostic and the quickfix.
@@ -37,17 +28,17 @@ pub struct ServiceNotAsClassMatch {
     /// Error range for the call expression
     pub location: TextRange,
     /// The full suggested class declaration string for the diagnostic message
-    pub suggested_usage: String,
+    pub suggested_usage: &'static str,
     /// The call expression node (ServiceMap.Service<...>(...) or Context.Service<...>(...))
     pub call_expr_node: Node,
     /// The variable/class name
-    pub variable_name: String,
+    pub variable_name: &'static str,
     /// Text of original type arguments (e.g. "ConfigService")
-    pub type_args_text: String,
+    pub type_args_text: &'static str,
     /// Text of original call arguments (e.g. `"Config"`)
-    pub args_text: String,
+    pub args_text: &'static str,
     /// Service namespace identifier (e.g. "ServiceMap" or "Context")
-    pub service_module: String,
+    pub service_module: &'static str,
     /// The node to replace (variable statement or declaration list)
     pub target_node: Node,
     /// Modifiers from the variable statement (e.g. export)
@@ -171,12 +162,12 @@ fn check_service_not_as_class(
     Some(ServiceNotAsClassMatch {
         source_file: sf,
         location: get_error_range_for_node(sf, node.initializer()),
-        suggested_usage,
+        suggested_usage: tp.text(&suggested_usage),
         call_expr_node: node.initializer(),
-        variable_name,
-        type_args_text,
-        args_text,
-        service_module: service_module.to_string(),
+        variable_name: tp.text(&variable_name),
+        type_args_text: tp.text(&type_args_text),
+        args_text: tp.text(&args_text),
+        service_module: service_module,
         target_node,
         modifier_nodes,
     })

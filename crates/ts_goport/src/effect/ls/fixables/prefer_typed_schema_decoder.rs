@@ -25,7 +25,7 @@ fn run_prefer_typed_schema_decoder_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<
         }
         if let Some(action) =
             ctx.new_fix_action(format!("Replace with {}", m.typed_name), |tracker| {
-                let typed_name = tracker.node_factory().new_identifier(m.typed_name.as_str());
+                let typed_name = tracker.node_factory().new_identifier(m.typed_name);
                 tracker.replace_node(sf, m.decoder_name, typed_name, None);
             })
         {

@@ -56,28 +56,19 @@ pub static NODE_BUILTIN_IMPORT: Rule = Rule {
     run: run_node_builtin_import,
 };
 
-fn run_node_builtin_import(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_node_builtin_import(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_module_reference_uses_the_2_module_the_corresponding_Effect_API_is_0_from_1_effect_nodeBuiltinImport,
-            Vec::new(),
-            vec![m.alternative.clone(), m.package.clone(), m.module.clone()],
-        ));
+fn run_node_builtin_import(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_node_builtin_import(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_module_reference_uses_the_2_module_the_corresponding_Effect_API_is_0_from_1_effect_nodeBuiltinImport, &[m.alternative, m.package, m.module]);
     }
-    diags
 }
 
 #[derive(Clone, Debug)]
 pub struct NodeBuiltinImportMatch {
     pub source_file: Node,
     pub location: TextRange,
-    pub alternative: String,
-    pub package: String,
-    pub module: String,
+    pub alternative: &'static str,
+    pub package: &'static str,
+    pub module: &'static str,
 }
 
 pub fn analyze_node_builtin_import(
@@ -100,9 +91,9 @@ pub fn analyze_node_builtin_import(
                     matches.push(NodeBuiltinImportMatch {
                         source_file: sf,
                         location: get_error_range_for_node(sf, stmt.module_specifier()),
-                        alternative: alt.alternative.to_string(),
-                        package: alt.package.to_string(),
-                        module: alt.module.to_string(),
+                        alternative: alt.alternative,
+                        package: alt.package,
+                        module: alt.module,
                     });
                 }
             }
@@ -142,9 +133,9 @@ pub fn analyze_node_builtin_import(
                         matches.push(NodeBuiltinImportMatch {
                             source_file: sf,
                             location: get_error_range_for_node(sf, arg),
-                            alternative: alt.alternative.to_string(),
-                            package: alt.package.to_string(),
-                            module: alt.module.to_string(),
+                            alternative: alt.alternative,
+                            package: alt.package,
+                            module: alt.module,
                         });
                     }
                 }

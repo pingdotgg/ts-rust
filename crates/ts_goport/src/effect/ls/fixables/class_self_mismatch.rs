@@ -33,9 +33,7 @@ fn run_class_self_mismatch_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeActi
 
         let description = format!("Replace '{}' with '{}'", m.actual_name, m.expected_name);
         if let Some(action) = ctx.new_fix_action(description, |tracker| {
-            let name = tracker
-                .node_factory()
-                .new_identifier(m.expected_name.as_str());
+            let name = tracker.node_factory().new_identifier(m.expected_name);
             tracker.replace_node(sf, target_node, name, None);
         }) {
             return vec![action];

@@ -58,10 +58,8 @@ pub static FLOATING_EFFECT_IN_VITEST: Rule = Rule {
     run: run_floating_effect_in_vitest,
 };
 
-fn run_floating_effect_in_vitest(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
-    fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, node: Node) {
+fn run_floating_effect_in_vitest(ctx: &mut RuleContext<'_, '_>) {
+    fn visit(ctx: &mut RuleContext<'_, '_>, node: Node) {
         if node.kind() == SyntaxKind::CallExpression {
             let callback = floating_effect_vitest_callback(ctx, node);
             if callback.is_some() {
@@ -73,13 +71,7 @@ fn run_floating_effect_in_vitest(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
                     range_node = lazy.expression;
                 }
                 let sf = ctx.source_file;
-                diags.push(ctx.new_diagnostic(
-                    sf,
-                    ctx.get_error_range(range_node),
-                    diag::This_Vitest_callback_returns_an_Effect_that_Vitest_does_not_run_Use_an_Effect_aware_test_API_or_run_the_Effect_with_Effect_runPromise_effect_floatingEffectInVitest,
-                    Vec::new(),
-                    Vec::new(),
-                ));
+                ctx.report_node(range_node, diag::This_Vitest_callback_returns_an_Effect_that_Vitest_does_not_run_Use_an_Effect_aware_test_API_or_run_the_Effect_with_Effect_runPromise_effect_floatingEffectInVitest, &[]);
             }
         }
     }
@@ -88,9 +80,8 @@ fn run_floating_effect_in_vitest(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, n);
+        visit(ctx, n);
     }
-    diags
 }
 
 // Go: rules/floating_effect_in_vitest.go floatingEffectVitestCallback

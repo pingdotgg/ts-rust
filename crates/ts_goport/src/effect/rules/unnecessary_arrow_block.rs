@@ -16,20 +16,11 @@ pub static UNNECESSARY_ARROW_BLOCK: Rule = Rule {
     run: run_unnecessary_arrow_block,
 };
 
-fn run_unnecessary_arrow_block(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_unnecessary_arrow_block(ctx: &mut RuleContext<'_, '_>) {
     let sf = ctx.source_file;
-    let matches = analyze_unnecessary_arrow_block(ctx.tp, sf);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_arrow_function_block_only_returns_an_expression_and_can_use_a_concise_body_effect_unnecessaryArrowBlock,
-            Vec::new(),
-            Vec::new(),
-        ));
+    for m in analyze_unnecessary_arrow_block(ctx.tp, sf) {
+        ctx.report(m.location, diag::This_arrow_function_block_only_returns_an_expression_and_can_use_a_concise_body_effect_unnecessaryArrowBlock, &[]);
     }
-    diags
 }
 
 // Go: rules/unnecessary_arrow_block.go UnnecessaryArrowBlockMatch

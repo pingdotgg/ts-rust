@@ -10,6 +10,25 @@ impl TypeParser<'_> {
         self.checker.heap.str(text).as_str()
     }
 
+    /// The parts in one text.
+    #[must_use]
+    pub fn concat(&self, parts: &[&str]) -> &'static str {
+        self.text(&parts.concat())
+    }
+
+    /// `get_text_of_node`.
+    #[must_use]
+    pub fn text_of(&self, node: Node) -> &'static str {
+        self.text(&get_text_of_node(node))
+    }
+
+    /// Go `c.TypeToString(t)`.
+    #[must_use]
+    pub fn type_text(&mut self, t: TypeId) -> &'static str {
+        let text = self.checker.type_to_string_exported(t);
+        self.text(&text)
+    }
+
     /// extractCovariantType gets the type argument from a covariant property.
     /// Covariant<A> is encoded as () => A, so we get the return type.
     pub fn extract_covariant_type(&mut self, t: TypeId, prop_name: &str) -> TypeId {

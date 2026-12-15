@@ -16,32 +16,19 @@ pub static CATCH_CONDITIONAL_REFAIL_TO_CATCH_IF: Rule = Rule {
     run: run_catch_conditional_refail_to_catch_if,
 };
 
-fn run_catch_conditional_refail_to_catch_if(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_conditional_refail_to_catch_if(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_2_expresses_selective_recovery_more_directly_than_Effect_0_with_a_conditional_Effect_1_passthrough_effect_catchConditionalRefailToCatchIf,
-            Vec::new(),
-            vec![
-                m.catch_method_name.clone(),
-                m.fail_method_name.clone(),
-                m.preferred_method_name.clone(),
-            ],
-        ));
+fn run_catch_conditional_refail_to_catch_if(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_catch_conditional_refail_to_catch_if(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_2_expresses_selective_recovery_more_directly_than_Effect_0_with_a_conditional_Effect_1_passthrough_effect_catchConditionalRefailToCatchIf, &[m.catch_method_name, m.fail_method_name, m.preferred_method_name]);
     }
-    diagnostics
 }
 
 #[derive(Clone, Debug)]
 pub struct CatchConditionalRefailToCatchIfMatch {
     pub source_file: Node,
     pub location: TextRange,
-    pub catch_method_name: String,
-    pub fail_method_name: String,
-    pub preferred_method_name: String,
+    pub catch_method_name: &'static str,
+    pub fail_method_name: &'static str,
+    pub preferred_method_name: &'static str,
 }
 
 /// Go `conditionalRefailCatchMethods`.
@@ -94,9 +81,9 @@ pub fn analyze_catch_conditional_refail_to_catch_if(
             matches.push(CatchConditionalRefailToCatchIfMatch {
                 source_file: sf,
                 location: get_error_range_for_node(sf, transformation.callee()),
-                catch_method_name: methods.catch_method_name.to_string(),
-                fail_method_name: methods.fail_method_name.name.to_string(),
-                preferred_method_name,
+                catch_method_name: methods.catch_method_name,
+                fail_method_name: methods.fail_method_name.name,
+                preferred_method_name: tp.text(&preferred_method_name),
             });
         }
     }

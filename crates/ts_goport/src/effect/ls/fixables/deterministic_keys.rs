@@ -37,7 +37,7 @@ fn run_deterministic_keys_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeActio
         if let Some(action) = ctx.new_fix_action(description, |tracker| {
             let literal = tracker
                 .node_factory()
-                .new_string_literal(m.expected_key.as_str(), flags);
+                .new_string_literal(m.expected_key, flags);
             tracker.replace_node(sf, m.key_string_literal, literal, None);
         }) {
             return vec![action];

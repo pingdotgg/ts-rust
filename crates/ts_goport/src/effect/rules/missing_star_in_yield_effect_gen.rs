@@ -15,11 +15,9 @@ pub static MISSING_STAR_IN_YIELD_EFFECT_GEN: Rule = Rule {
     run: run_missing_star_in_yield_effect_gen,
 };
 
-fn run_missing_star_in_yield_effect_gen(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_missing_star_in_yield_effect_gen(ctx: &mut RuleContext<'_, '_>) {
     let sf = ctx.source_file;
-    let matches = analyze_missing_star_in_yield_effect_gen(ctx.tp, sf);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
+    for m in analyze_missing_star_in_yield_effect_gen(ctx.tp, sf) {
         let related_info = ctx.new_diagnostic(
             m.source_file,
             ctx.get_error_range(m.gen_fn_node),
@@ -27,15 +25,8 @@ fn run_missing_star_in_yield_effect_gen(ctx: &mut RuleContext<'_, '_>) -> Vec<Di
             Vec::new(),
             Vec::new(),
         );
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_uses_yield_for_an_Effect_value_yield_Asterisk_is_the_Effect_aware_form_in_this_context_effect_missingStarInYieldEffectGen,
-            vec![related_info],
-            Vec::new(),
-        ));
+        ctx.report_related(m.location, diag::This_uses_yield_for_an_Effect_value_yield_Asterisk_is_the_Effect_aware_form_in_this_context_effect_missingStarInYieldEffectGen, &[], vec![related_info]);
     }
-    diags
 }
 
 /// MissingStarInYieldEffectGenMatch holds the AST node needed by both the diagnostic rule

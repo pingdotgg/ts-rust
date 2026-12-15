@@ -44,7 +44,7 @@ pub static GLOBAL_TIMERS: Rule = Rule {
     run: run_global_timers_rule,
 };
 
-fn run_global_timers_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_global_timers_rule(ctx: &mut RuleContext<'_, '_>) {
     run_global_timers(ctx, false)
 }
 
@@ -56,12 +56,12 @@ pub static GLOBAL_TIMERS_IN_EFFECT: Rule = Rule {
     run: run_global_timers_in_effect,
 };
 
-fn run_global_timers_in_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_global_timers_in_effect(ctx: &mut RuleContext<'_, '_>) {
     run_global_timers(ctx, true)
 }
 
 // Go: rules/global_timers.go runGlobalTimers
-fn run_global_timers(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec<Diagnostic> {
+fn run_global_timers(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) {
     // PORT: Go `map[string]*ast.Symbol`; a list in GLOBAL_TIMER_ALTERNATIVES
     // order (see the note there).
     let mut global_symbols: Vec<(&'static str, SymbolId)> =
@@ -76,18 +76,15 @@ fn run_global_timers(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Ve
         }
     }
     if global_symbols.is_empty() {
-        return Vec::new();
+        return;
     }
 
     let mut message = diag::This_code_uses_1_the_corresponding_Effect_timer_API_is_0_from_Effect_effect_globalTimers;
     if check_in_effect {
         message = diag::This_Effect_code_uses_1_the_corresponding_timer_API_in_this_context_is_0_from_Effect_effect_globalTimersInEffect;
     }
-
-    let mut diags: Vec<Diagnostic> = Vec::new();
     fn visit(
         ctx: &mut RuleContext<'_, '_>,
-        diags: &mut Vec<Diagnostic>,
         global_symbols: &[(&'static str, SymbolId)],
         message: &'static Message,
         check_in_effect: bool,
@@ -111,13 +108,7 @@ fn run_global_timers(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Ve
                             .find(|(n, _)| *n == name)
                             .map(|(_, a)| *a)
                             .expect("global timer alternative");
-                        diags.push(ctx.new_diagnostic(
-                            ctx.source_file,
-                            get_error_range_for_node(ctx.source_file, node),
-                            message,
-                            Vec::new(),
-                            vec![alt.alternative.to_string(), alt.name.to_string()],
-                        ));
+                        ctx.report_node(node, message, &[&alt.alternative, &alt.name]);
                         break;
                     }
                 }
@@ -131,13 +122,10 @@ fn run_global_timers(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Ve
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(
             ctx,
-            &mut diags,
             &global_symbols,
             message,
             check_in_effect,
             n,
         );
     }
-
-    diags
 }

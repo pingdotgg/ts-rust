@@ -8,10 +8,10 @@ use crate::prelude::*;
 
 /// duplicatePackageDiag holds pre-computed diagnostic info for a single duplicated package name.
 struct DuplicatePackageDiag {
-    package_name: String,
+    package_name: &'static str,
     /// e.g. "1.0.0 @ /path/a, 2.0.0 @ /path/b"
-    details: String,
-    config_value: String,
+    details: &'static str,
+    config_value: &'static str,
 }
 
 /// DuplicatePackage warns when multiple versions of the same Effect-related package
@@ -23,10 +23,10 @@ pub static DUPLICATE_PACKAGE: Rule = Rule {
     run: run_duplicate_package,
 };
 
-fn run_duplicate_package(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_duplicate_package(ctx: &mut RuleContext<'_, '_>) {
     let entries = compute_duplicate_package_diags(ctx.tp, Some(ctx.options));
     if entries.is_empty() {
-        return Vec::new();
+        return;
     }
 
     // Attach one diagnostic per duplicated package to the first statement (or the source file node).
@@ -38,18 +38,9 @@ fn run_duplicate_package(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
         target = ctx.source_file;
     }
     let loc = ctx.get_error_range(target);
-
-    let mut diags = Vec::with_capacity(entries.len());
     for e in entries {
-        diags.push(ctx.new_diagnostic(
-            ctx.source_file,
-            loc,
-            diag::Multiple_versions_of_package_0_were_detected_Colon_1_Package_duplication_can_change_runtime_identity_and_type_equality_across_Effect_modules_If_this_is_intentional_set_the_LSP_config_allowedDuplicatedPackages_to_2_effect_duplicatePackage,
-            Vec::new(),
-            vec![e.package_name, e.details, e.config_value],
-        ));
+        ctx.report(loc, diag::Multiple_versions_of_package_0_were_detected_Colon_1_Package_duplication_can_change_runtime_identity_and_type_equality_across_Effect_modules_If_this_is_intentional_set_the_LSP_config_allowedDuplicatedPackages_to_2_effect_duplicatePackage, &[&e.package_name, &e.details, &e.config_value]);
     }
-    diags
 }
 
 /// computeDuplicatePackageDiags scans all packages and finds names with multiple distinct versions.
@@ -117,9 +108,9 @@ fn compute_duplicate_package_diags(
         // fallback is unreachable.
         let config_value = encoding_json_marshal_strings(&config_list);
         diags.push(DuplicatePackageDiag {
-            package_name: name,
-            details: parts.join(", "),
-            config_value,
+            package_name: tp.text(&name),
+            details: tp.text(&parts.join(", ")),
+            config_value: tp.text(&config_value),
         });
     }
 

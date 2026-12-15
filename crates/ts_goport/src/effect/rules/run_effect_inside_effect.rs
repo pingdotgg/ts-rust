@@ -23,43 +23,22 @@ pub static RUN_EFFECT_INSIDE_EFFECT: Rule = Rule {
     run: run_run_effect_inside_effect,
 };
 
-fn run_run_effect_inside_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_run_effect_inside_effect(ctx: &mut RuleContext<'_, '_>) {
     let supported_effect = ctx.tp.supported_effect_version();
 
-    let matches = analyze_run_effect_inside_effect(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
+    for m in analyze_run_effect_inside_effect(ctx.tp, ctx.source_file) {
         let callee_text =
             get_source_text_of_node_from_source_file(m.source_file, m.callee_node, false);
         if m.is_nested_scope {
             if supported_effect == EffectMajorVersion::V4 {
-                diags.push(ctx.new_diagnostic(
-                    m.source_file,
-                    m.location,
-                    diag::X_0_is_called_inside_an_Effect_with_a_separate_services_invocation_In_this_context_child_Effects_run_with_the_surrounding_services_which_can_be_accessed_through_Effect_context_and_Effect_1_With_effect_runEffectInsideEffect,
-                    Vec::new(),
-                    vec![callee_text, m.method_name.clone()],
-                ));
+                ctx.report(m.location, diag::X_0_is_called_inside_an_Effect_with_a_separate_services_invocation_In_this_context_child_Effects_run_with_the_surrounding_services_which_can_be_accessed_through_Effect_context_and_Effect_1_With_effect_runEffectInsideEffect, &[&callee_text, m.method_name]);
             } else {
-                diags.push(ctx.new_diagnostic(
-                    m.source_file,
-                    m.location,
-                    diag::X_0_is_called_inside_an_Effect_with_a_separate_runtime_invocation_In_this_context_run_child_Effects_with_the_surrounding_runtime_which_can_be_accessed_through_Effect_runtime_and_Runtime_1_effect_runEffectInsideEffect,
-                    Vec::new(),
-                    vec![callee_text, m.method_name.clone()],
-                ));
+                ctx.report(m.location, diag::X_0_is_called_inside_an_Effect_with_a_separate_runtime_invocation_In_this_context_run_child_Effects_with_the_surrounding_runtime_which_can_be_accessed_through_Effect_runtime_and_Runtime_1_effect_runEffectInsideEffect, &[&callee_text, m.method_name]);
             }
         } else {
-            diags.push(ctx.new_diagnostic(
-                m.source_file,
-                m.location,
-                diag::X_0_is_called_inside_an_existing_Effect_context_Here_the_inner_Effect_can_be_used_directly_effect_runEffectInsideEffect,
-                Vec::new(),
-                vec![callee_text],
-            ));
+            ctx.report(m.location, diag::X_0_is_called_inside_an_existing_Effect_context_Here_the_inner_Effect_can_be_used_directly_effect_runEffectInsideEffect, &[&callee_text]);
         }
     }
-    diags
 }
 
 /// RunEffectInsideEffectMatch holds the diagnostic and AST nodes needed by both the
@@ -75,7 +54,7 @@ pub struct RunEffectInsideEffectMatch {
     /// The callee expression (e.g., Effect.runPromise)
     pub callee_node: Node,
     /// The matched run API name (e.g., "runPromise")
-    pub method_name: String,
+    pub method_name: &'static str,
     /// True when call is in a nested scope rather than direct generator scope
     pub is_nested_scope: bool,
     /// The enclosing Effect generator function
@@ -172,7 +151,7 @@ fn analyze_run_effect_inside_effect_node(
             location: get_error_range_for_node(sf, callee),
             call_node: node,
             callee_node: callee,
-            method_name,
+            method_name: tp.text(&method_name),
             is_nested_scope,
             generator_function: gen_fn,
         },

@@ -15,19 +15,10 @@ pub static UNNECESSARY_FAIL_YIELDABLE_ERROR: Rule = Rule {
     run: run_unnecessary_fail_yieldable_error,
 };
 
-fn run_unnecessary_fail_yieldable_error(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_unnecessary_fail_yieldable_error(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_yield_Asterisk_Effect_fail_passes_a_yieldable_error_value_yield_Asterisk_represents_that_value_directly_without_wrapping_it_in_Effect_fail_effect_unnecessaryFailYieldableError,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_unnecessary_fail_yieldable_error(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_unnecessary_fail_yieldable_error(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_yield_Asterisk_Effect_fail_passes_a_yieldable_error_value_yield_Asterisk_represents_that_value_directly_without_wrapping_it_in_Effect_fail_effect_unnecessaryFailYieldableError, &[]);
     }
-    diags
 }
 
 // UnnecessaryFailYieldableErrorMatch holds the AST nodes needed by both the

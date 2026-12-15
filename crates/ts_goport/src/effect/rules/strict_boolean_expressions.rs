@@ -17,8 +17,7 @@ pub static STRICT_BOOLEAN_EXPRESSIONS: Rule = Rule {
     run: run_strict_boolean_expressions,
 };
 
-fn run_strict_boolean_expressions(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
+fn run_strict_boolean_expressions(ctx: &mut RuleContext<'_, '_>) {
     let mut condition_checks: FxHashMap<Node, bool> = FxHashMap::default();
     let is_condition_check =
         |checks: &FxHashMap<Node, bool>, n: Node| checks.get(&n).copied().unwrap_or(false);
@@ -126,16 +125,8 @@ fn run_strict_boolean_expressions(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnost
 
                 // Report the error
                 let sf = ctx.source_file;
-                diags.push(ctx.new_diagnostic(
-                    sf,
-                    ctx.get_error_range(node_to_check),
-                    diag::Unexpected_0_type_in_condition_expected_strictly_a_boolean_instead_effect_strictBooleanExpressions,
-                    Vec::new(),
-                    vec![type_name],
-                ));
+                ctx.report_node(node_to_check, diag::Unexpected_0_type_in_condition_expected_strictly_a_boolean_instead_effect_strictBooleanExpressions, &[&type_name]);
             }
         }
     }
-
-    diags
 }

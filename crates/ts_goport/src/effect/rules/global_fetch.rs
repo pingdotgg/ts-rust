@@ -13,7 +13,7 @@ pub static GLOBAL_FETCH: Rule = Rule {
     run: run_global_fetch_rule,
 };
 
-fn run_global_fetch_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_global_fetch_rule(ctx: &mut RuleContext<'_, '_>) {
     run_global_fetch(ctx, false)
 }
 
@@ -24,17 +24,17 @@ pub static GLOBAL_FETCH_IN_EFFECT: Rule = Rule {
     run: run_global_fetch_in_effect,
 };
 
-fn run_global_fetch_in_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_global_fetch_in_effect(ctx: &mut RuleContext<'_, '_>) {
     run_global_fetch(ctx, true)
 }
 
-fn run_global_fetch(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec<Diagnostic> {
+fn run_global_fetch(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) {
     let fetch_symbol =
         ctx.tp
             .checker
             .resolve_name_exported("fetch", Node::NIL, SymbolFlags::VALUE, false);
     if fetch_symbol.is_nil() {
-        return Vec::new();
+        return;
     }
 
     let mut package_name = "effect/http";
@@ -50,7 +50,6 @@ fn run_global_fetch(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec
     #[allow(clippy::too_many_arguments)]
     fn visit(
         ctx: &mut RuleContext<'_, '_>,
-        diags: &mut Vec<Diagnostic>,
         check_in_effect: bool,
         fetch_symbol: SymbolId,
         message: &'static crate::diagnostics::Message,
@@ -65,26 +64,17 @@ fn run_global_fetch(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec
             if in_effect == check_in_effect {
                 let sym = ctx.tp.get_symbol_at_location(node.expression());
                 if ctx.tp.resolve_to_global_symbol(sym) == fetch_symbol {
-                    diags.push(ctx.new_diagnostic(
-                        ctx.source_file,
-                        get_error_range_for_node(ctx.source_file, node.expression()),
-                        message,
-                        Vec::new(),
-                        vec![package_name.to_string()],
-                    ));
+                    ctx.report_node(node.expression(), message, &[&package_name]);
                 }
             }
         }
     }
-
-    let mut diags = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(
             ctx,
-            &mut diags,
             check_in_effect,
             fetch_symbol,
             message,
@@ -92,6 +82,4 @@ fn run_global_fetch(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec
             n,
         );
     }
-
-    diags
 }

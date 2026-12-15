@@ -24,18 +24,15 @@ pub static CRYPTO_RANDOM_UUID_IN_EFFECT: Rule = Rule {
 };
 
 // Go: rules/crypto_random_uuid.go runCryptoRandomUUID
-fn run_crypto_random_uuid(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec<Diagnostic> {
+fn run_crypto_random_uuid(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) {
     let mut message = diag::This_code_uses_crypto_randomUUID_prefer_the_Effect_Crypto_module_instead_effect_cryptoRandomUUID;
     if check_in_effect {
         message = diag::This_Effect_code_uses_crypto_randomUUID_prefer_the_Effect_Crypto_module_instead_effect_cryptoRandomUUIDInEffect;
     }
 
-    let mut diags = Vec::new();
-
     // PORT: the body of Go's recursive `walk` closure, for one node.
     fn visit(
         ctx: &mut RuleContext<'_, '_>,
-        diags: &mut Vec<Diagnostic>,
         message: &'static Message,
         check_in_effect: bool,
         node: Node,
@@ -52,13 +49,7 @@ fn run_crypto_random_uuid(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) 
                     "randomUUID",
                 )
             {
-                diags.push(ctx.new_diagnostic(
-                    ctx.source_file,
-                    get_error_range_for_node(ctx.source_file, node),
-                    message,
-                    Vec::new(),
-                    Vec::new(),
-                ));
+                ctx.report_node(node, message, &[]);
             }
         }
     }
@@ -67,8 +58,6 @@ fn run_crypto_random_uuid(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) 
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, &mut diags, message, check_in_effect, n);
+        visit(ctx, message, check_in_effect, n);
     }
-
-    diags
 }

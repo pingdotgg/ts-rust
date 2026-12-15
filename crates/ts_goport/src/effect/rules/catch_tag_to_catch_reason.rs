@@ -16,27 +16,18 @@ pub static CATCH_TAG_TO_CATCH_REASON: Rule = Rule {
     run: run_catch_tag_to_catch_reason,
 };
 
-fn run_catch_tag_to_catch_reason(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_tag_to_catch_reason(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Branching_on_0_reason_tag_inside_Effect_1_hand_rolls_reason_dispatch_use_Effect_catchReason_or_Effect_catchReasons_which_re_fail_unmatched_reasons_automatically_effect_catchTagToCatchReason,
-            Vec::new(),
-            vec![m.parameter_name, m.catch_method_name],
-        ));
+fn run_catch_tag_to_catch_reason(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_catch_tag_to_catch_reason(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Branching_on_0_reason_tag_inside_Effect_1_hand_rolls_reason_dispatch_use_Effect_catchReason_or_Effect_catchReasons_which_re_fail_unmatched_reasons_automatically_effect_catchTagToCatchReason, &[m.parameter_name, m.catch_method_name]);
     }
-    diagnostics
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct CatchTagToCatchReasonBranch {
-    pub reason_tag: String,
+    pub reason_tag: &'static str,
     pub result: Node,
     pub uses_parameter: bool,
-    pub reason_parameter_name: String,
+    pub reason_parameter_name: &'static str,
 }
 
 #[derive(Clone, Debug)]
@@ -46,15 +37,15 @@ pub struct CatchTagToCatchReasonMatch {
     pub transformation: PipingFlowTransformation,
     pub callee: Node,
     pub outer_tag: Node,
-    pub parameter_name: String,
-    pub catch_method_name: String,
+    pub parameter_name: &'static str,
+    pub catch_method_name: &'static str,
     pub branches: Vec<CatchTagToCatchReasonBranch>,
     pub can_fix: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct CatchTagToCatchReasonHandler {
-    pub parameter_name: String,
+    pub parameter_name: &'static str,
     pub branches: Vec<CatchTagToCatchReasonBranch>,
     pub can_fix: bool,
 }
@@ -124,7 +115,7 @@ fn analyze_catch_tag_transformation(
         callee: transformation.callee(),
         outer_tag,
         parameter_name: handler.parameter_name,
-        catch_method_name: "catchTag".to_string(),
+        catch_method_name: "catchTag",
         branches: handler.branches,
         can_fix: handler.can_fix,
     })
@@ -182,7 +173,7 @@ fn analyze_catch_tags_transformation(
         callee: transformation.callee(),
         outer_tag: Node::NIL,
         parameter_name: candidate.parameter_name,
-        catch_method_name: "catchTags".to_string(),
+        catch_method_name: "catchTags",
         branches: candidate.branches,
         can_fix: false,
     })
@@ -249,7 +240,7 @@ fn analyze_catch_tag_to_catch_reason_handler(
         seen_tags.insert(tag.clone());
         dispatch_refs.insert(root);
         branches[index] = CatchTagToCatchReasonBranch {
-            reason_tag: tag,
+            reason_tag: tp.text(&tag),
             result: branch.result,
             ..Default::default()
         };
@@ -274,14 +265,14 @@ fn analyze_catch_tag_to_catch_reason_handler(
     for i in 0..branches.len() {
         branches[i].uses_parameter = branch_parameter_uses[i];
         if branches[i].uses_parameter {
-            branches[i].reason_parameter_name =
-                unique_catch_reason_parameter_name(tp.checker, branches[i].result);
+            let name = unique_catch_reason_parameter_name(tp.checker, branches[i].result);
+            branches[i].reason_parameter_name = tp.text(&name);
         }
     }
 
     (
         CatchTagToCatchReasonHandler {
-            parameter_name: parameter.name().text().to_string(),
+            parameter_name: parameter.name().text(),
             branches,
             can_fix: handler_node.kind() == SyntaxKind::ArrowFunction
                 && !tp.checker.is_symbol_assigned(parameter_symbol),

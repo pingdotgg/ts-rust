@@ -43,7 +43,7 @@ pub static SCHEMA_SYNC_IN_EFFECT: Rule = Rule {
     run: run_schema_sync_in_effect,
 };
 
-fn run_schema_sync_in_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_schema_sync_in_effect(ctx: &mut RuleContext<'_, '_>) {
     let version = ctx.tp.supported_effect_version();
     let sync_to_effect_method: &'static [(ExportMember, &'static str)] =
         if version == EffectMajorVersion::V4 {
@@ -52,28 +52,20 @@ fn run_schema_sync_in_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
             &SYNC_TO_EFFECT_METHOD_V3
         };
 
-    let mut diags = Vec::new();
-
     fn visit(
         ctx: &mut RuleContext<'_, '_>,
         sync_to_effect_method: &'static [(ExportMember, &'static str)],
-        diags: &mut Vec<Diagnostic>,
         n: Node,
     ) {
-        if n.kind() == SyntaxKind::CallExpression
-            && let Some(d) = check_schema_sync_in_effect(ctx, n, sync_to_effect_method)
-        {
-            diags.push(d);
-        }
+        check_schema_sync_in_effect(ctx, n, sync_to_effect_method);
     }
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
     // order.
     for &n in ctx.tp.node_order(sf).nodes() {
-        visit(ctx, sync_to_effect_method, &mut diags, n);
+        visit(ctx, sync_to_effect_method, n);
     }
-    diags
 }
 
 /// checkSchemaSyncInEffect checks a single call expression for Schema sync methods inside an Effect generator.
@@ -82,9 +74,9 @@ fn check_schema_sync_in_effect(
     ctx: &mut RuleContext<'_, '_>,
     node: Node,
     sync_to_effect_method: &'static [(ExportMember, &'static str)],
-) -> Option<Diagnostic> {
+) {
     if node.kind() != SyntaxKind::CallExpression {
-        return None;
+        return;
     }
 
     let callee = node.expression();
@@ -92,7 +84,7 @@ fn check_schema_sync_in_effect(
     // Check if the callee is one of the Schema sync methods (try both ParseResult and SchemaParser modules)
     let method_name = match_schema_sync_method(ctx.tp, callee, sync_to_effect_method);
     if method_name.is_empty() {
-        return None;
+        return;
     }
 
     if !ctx
@@ -100,7 +92,7 @@ fn check_schema_sync_in_effect(
         .get_effect_context_flags(node)
         .intersects(EffectContextFlags::IN_EFFECT)
     {
-        return None;
+        return;
     }
 
     let sf = ctx.source_file;
@@ -110,13 +102,7 @@ fn check_schema_sync_in_effect(
         .find(|(sync_name, _)| sync_name.name == method_name)
         .map_or("", |(_, effect_name)| *effect_name);
 
-    Some(ctx.new_diagnostic(
-        sf,
-        ctx.get_error_range(callee),
-        diag::X_0_is_used_inside_an_Effect_generator_Schema_1_preserves_the_typed_Effect_error_channel_for_this_operation_without_throwing_effect_schemaSyncInEffect,
-        Vec::new(),
-        vec![callee_text, effect_method_name.to_string()],
-    ))
+    ctx.report_node(callee, diag::X_0_is_used_inside_an_Effect_generator_Schema_1_preserves_the_typed_Effect_error_channel_for_this_operation_without_throwing_effect_schemaSyncInEffect, &[&callee_text, &effect_method_name])
 }
 
 /// matchSchemaSyncMethod checks if the node references one of the Schema sync methods via

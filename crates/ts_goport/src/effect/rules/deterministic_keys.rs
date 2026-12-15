@@ -16,20 +16,12 @@ pub static DETERMINISTIC_KEYS: Rule = Rule {
     run: run_deterministic_keys,
 };
 
-fn run_deterministic_keys(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
+fn run_deterministic_keys(ctx: &mut RuleContext<'_, '_>) {
     let matches =
         analyze_deterministic_keys(ctx.tp, ctx.program, ctx.source_file, Some(ctx.options));
-    let mut diags = Vec::with_capacity(matches.len());
     for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_key_does_not_match_the_deterministic_key_for_this_declaration_The_expected_key_is_0_effect_deterministicKeys,
-            Vec::new(),
-            vec![m.expected_key.clone()],
-        ));
+        ctx.report(m.location, diag::This_key_does_not_match_the_deterministic_key_for_this_declaration_The_expected_key_is_0_effect_deterministicKeys, &[m.expected_key]);
     }
-    diags
 }
 
 /// DeterministicKeyMatch holds the AST nodes and computed key info needed by both
@@ -43,9 +35,9 @@ pub struct DeterministicKeyMatch {
     /// The key string literal node
     pub key_string_literal: Node,
     /// The actual key string found in the source
-    pub actual_key: String,
+    pub actual_key: &'static str,
     /// The expected key computed by keybuilder
-    pub expected_key: String,
+    pub expected_key: &'static str,
 }
 
 // Go: rules/deterministic_keys.go AnalyzeDeterministicKeys
@@ -99,7 +91,7 @@ pub fn analyze_deterministic_keys(
 pub struct DeterministicKeyMatchInner {
     pub class_name: Node,
     pub key_string_literal: Node,
-    pub target: String,
+    pub target: &'static str,
 }
 
 // Go: rules/deterministic_keys.go checkDeterministicKeyMatch
@@ -159,8 +151,8 @@ fn check_deterministic_key_match(
         source_file: sf,
         location: get_error_range_for_node(sf, m.key_string_literal),
         key_string_literal: m.key_string_literal,
-        actual_key,
-        expected_key,
+        actual_key: tp.text(&actual_key),
+        expected_key: tp.text(&expected_key),
     })
 }
 
@@ -178,28 +170,28 @@ fn match_class_pattern(
         return Some(DeterministicKeyMatchInner {
             class_name: result.class_name,
             key_string_literal: result.key_string_literal,
-            target: "service".to_string(),
+            target: "service",
         });
     }
     if let Some(result) = tp.extends_context_tag(class_node) {
         return Some(DeterministicKeyMatchInner {
             class_name: result.class_name,
             key_string_literal: result.key_string_literal,
-            target: "service".to_string(),
+            target: "service",
         });
     }
     if let Some(result) = tp.extends_effect_tag(class_node) {
         return Some(DeterministicKeyMatchInner {
             class_name: result.class_name,
             key_string_literal: result.key_string_literal,
-            target: "service".to_string(),
+            target: "service",
         });
     }
     if let Some(result) = tp.extends_context_service(class_node) {
         return Some(DeterministicKeyMatchInner {
             class_name: result.class_name,
             key_string_literal: result.key_string_literal,
-            target: "service".to_string(),
+            target: "service",
         });
     }
 
@@ -208,14 +200,14 @@ fn match_class_pattern(
         return Some(DeterministicKeyMatchInner {
             class_name: result.class_name,
             key_string_literal: result.key_string_literal,
-            target: "error".to_string(),
+            target: "error",
         });
     }
     if let Some(result) = tp.extends_schema_tagged_error(class_node) {
         return Some(DeterministicKeyMatchInner {
             class_name: result.class_name,
             key_string_literal: result.key_string_literal,
-            target: "error".to_string(),
+            target: "error",
         });
     }
 
@@ -287,7 +279,7 @@ fn match_custom_pattern(
                                 return Some(DeterministicKeyMatchInner {
                                     class_name: class_node.name(),
                                     key_string_literal: arg,
-                                    target: "custom".to_string(),
+                                    target: "custom",
                                 });
                             }
                         }

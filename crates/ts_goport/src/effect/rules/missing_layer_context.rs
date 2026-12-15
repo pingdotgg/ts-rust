@@ -16,9 +16,7 @@ pub static MISSING_LAYER_CONTEXT: Rule = Rule {
     run: run_missing_layer_context,
 };
 
-fn run_missing_layer_context(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
+fn run_missing_layer_context(ctx: &mut RuleContext<'_, '_>) {
     let sf = ctx.source_file;
     for re in ctx.tp.checker.get_relation_errors(sf) {
         // Parse both types as Layers
@@ -40,18 +38,9 @@ fn run_missing_layer_context(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
                 c.type_to_string_exported(*a) < c.type_to_string_exported(*b)
             });
             let context_type_str = format_layer_context_types(ctx.tp.checker, &unhandled);
-            let diag = ctx.new_diagnostic(
-                ctx.source_file,
-                ctx.get_error_range(re.error_node),
-                diag::Missing_0_in_the_expected_Layer_context_effect_missingLayerContext,
-                Vec::new(),
-                vec![context_type_str],
-            );
-            diags.push(diag);
+            ctx.report_node(re.error_node, diag::Missing_0_in_the_expected_Layer_context_effect_missingLayerContext, &[&context_type_str]);
         }
     }
-
-    diags
 }
 
 // Go: rules/missing_layer_context.go findUnhandledLayerContexts

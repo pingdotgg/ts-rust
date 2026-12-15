@@ -15,19 +15,10 @@ pub static EFFECT_MAP_FLATTEN: Rule = Rule {
     run: run_effect_map_flatten,
 };
 
-fn run_effect_map_flatten(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_effect_map_flatten(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_map_Effect_flatten_is_the_same_as_Effect_flatMap_that_expresses_the_same_steps_more_directly_effect_effectMapFlatten,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_effect_map_flatten(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_effect_map_flatten(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_map_Effect_flatten_is_the_same_as_Effect_flatMap_that_expresses_the_same_steps_more_directly_effect_effectMapFlatten, &[]);
     }
-    diags
 }
 
 #[derive(Clone, Debug)]

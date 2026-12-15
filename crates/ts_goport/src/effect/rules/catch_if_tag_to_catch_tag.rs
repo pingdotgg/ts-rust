@@ -17,19 +17,10 @@ pub static CATCH_IF_TAG_TO_CATCH_TAG: Rule = Rule {
     run: run_catch_if_tag_to_catch_tag,
 };
 
-fn run_catch_if_tag_to_catch_tag(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_catch_if_tag_to_catch_tag(ctx.tp, ctx.source_file);
-    let mut diagnostics = Vec::with_capacity(matches.len());
-    for m in matches {
-        diagnostics.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_catchTag_expresses_tagged_error_recovery_more_directly_than_Effect_catchIf_with_a_tag_equality_predicate_effect_catchIfTagToCatchTag,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_catch_if_tag_to_catch_tag(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_catch_if_tag_to_catch_tag(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_catchTag_expresses_tagged_error_recovery_more_directly_than_Effect_catchIf_with_a_tag_equality_predicate_effect_catchIfTagToCatchTag, &[]);
     }
-    diagnostics
 }
 
 #[derive(Clone, Debug)]
@@ -37,7 +28,7 @@ pub struct CatchIfTagToCatchTagMatch {
     pub source_file: Node,
     pub location: TextRange,
     pub transformation: PipingFlowTransformation,
-    pub tag: String,
+    pub tag: &'static str,
     pub handler: Node,
     pub can_fix: bool,
 }
@@ -71,7 +62,7 @@ pub fn analyze_catch_if_tag_to_catch_tag(
                 source_file: sf,
                 location: get_error_range_for_node(sf, transformation.callee()),
                 transformation: transformation,
-                tag,
+                tag: tp.text(&tag),
                 handler: transformation.args()[1],
                 can_fix: true,
             });

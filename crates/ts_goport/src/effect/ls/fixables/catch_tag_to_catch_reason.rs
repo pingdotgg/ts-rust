@@ -83,14 +83,14 @@ fn build_catch_tag_to_catch_reason_replacement(
     let mut arguments = vec![f.deep_clone_node(m.outer_tag)];
     if m.branches.len() == 1 {
         let branch = &m.branches[0];
-        arguments.push(f.new_string_literal(branch.reason_tag.as_str(), TokenFlags::NONE));
+        arguments.push(f.new_string_literal(branch.reason_tag, TokenFlags::NONE));
         arguments.push(new_catch_reason_handler(tracker, &m.parameter_name, branch));
     } else {
         let mut properties = Vec::with_capacity(m.branches.len());
         for branch in &m.branches {
             properties.push(f.new_property_assignment(
                 ModifierList::NIL,
-                f.new_string_literal(branch.reason_tag.as_str(), TokenFlags::NONE),
+                f.new_string_literal(branch.reason_tag, TokenFlags::NONE),
                 Node::NIL,
                 Node::NIL,
                 new_catch_reason_handler(tracker, &m.parameter_name, branch),
@@ -114,7 +114,7 @@ fn new_catch_reason_handler(
         parameters.push(f.new_parameter_declaration(
             ModifierList::NIL,
             Node::NIL,
-            f.new_identifier(branch.reason_parameter_name.as_str()),
+            f.new_identifier(branch.reason_parameter_name),
             Node::NIL,
             Node::NIL,
             Node::NIL,

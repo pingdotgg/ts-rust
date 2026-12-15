@@ -13,19 +13,10 @@ pub static UNNECESSARY_TYPEOF_TYPE: Rule = Rule {
     run: run_unnecessary_typeof_type,
 };
 
-fn run_unnecessary_typeof_type(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_unnecessary_typeof_type(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_typeof_Type_query_can_be_replaced_with_0_effect_unnecessaryTypeofType,
-            Vec::new(),
-            vec![m.replacement_text.clone()],
-        ));
+fn run_unnecessary_typeof_type(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_unnecessary_typeof_type(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_typeof_Type_query_can_be_replaced_with_0_effect_unnecessaryTypeofType, &[m.replacement_text]);
     }
-    diags
 }
 
 #[derive(Clone, Debug)]
@@ -34,7 +25,7 @@ pub struct UnnecessaryTypeofTypeMatch {
     pub location: TextRange,
     pub query_node: Node,
     pub inner_entity_name: Node,
-    pub replacement_text: String,
+    pub replacement_text: &'static str,
 }
 
 // Go: rules/unnecessary_typeof_type.go AnalyzeUnnecessaryTypeofType
@@ -120,7 +111,7 @@ fn analyze_unnecessary_typeof_type_node(
         location: get_error_range_for_node(sf, node),
         query_node: node,
         inner_entity_name,
-        replacement_text: get_text_of_node(inner_entity_name),
+        replacement_text: tp.text(&get_text_of_node(inner_entity_name)),
     })
 }
 

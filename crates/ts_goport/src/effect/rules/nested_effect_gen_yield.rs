@@ -17,19 +17,10 @@ pub static NESTED_EFFECT_GEN_YIELD: Rule = Rule {
     run: run_nested_effect_gen_yield,
 };
 
-fn run_nested_effect_gen_yield(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_nested_effect_gen_yield(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            ctx.source_file,
-            m.location,
-            diag::This_yield_Asterisk_is_applied_to_a_nested_Effect_gen_that_can_be_inlined_in_the_parent_Effect_generator_context_effect_nestedEffectGenYield,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_nested_effect_gen_yield(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_nested_effect_gen_yield(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_yield_Asterisk_is_applied_to_a_nested_Effect_gen_that_can_be_inlined_in_the_parent_Effect_generator_context_effect_nestedEffectGenYield, &[]);
     }
-    diags
 }
 
 // Go: rules/nested_effect_gen_yield.go NestedEffectGenYieldMatch

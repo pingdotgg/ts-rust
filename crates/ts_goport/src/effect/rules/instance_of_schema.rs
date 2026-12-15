@@ -15,19 +15,10 @@ pub static INSTANCE_OF_SCHEMA: Rule = Rule {
     run: run_instance_of_schema,
 };
 
-fn run_instance_of_schema(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_instance_of_schema(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_code_uses_instanceof_with_an_Effect_Schema_type_Schema_is_is_the_schema_aware_runtime_check_for_this_case_effect_instanceOfSchema,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_instance_of_schema(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_instance_of_schema(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_code_uses_instanceof_with_an_Effect_Schema_type_Schema_is_is_the_schema_aware_runtime_check_for_this_case_effect_instanceOfSchema, &[]);
     }
-    diags
 }
 
 /// InstanceOfSchemaMatch holds the AST nodes needed by both the diagnostic rule

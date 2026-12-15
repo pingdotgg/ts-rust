@@ -16,19 +16,10 @@ pub static RETURN_EFFECT_IN_GEN: Rule = Rule {
     run: run_return_effect_in_gen,
 };
 
-fn run_return_effect_in_gen(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_return_effect_in_gen(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_generator_returns_an_Effect_able_value_directly_which_produces_a_nested_Effect_Effect_If_the_intended_result_is_the_inner_Effect_value_return_yield_Asterisk_represents_that_form_effect_returnEffectInGen,
-            Vec::new(),
-            vec![],
-        ));
+fn run_return_effect_in_gen(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_return_effect_in_gen(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_generator_returns_an_Effect_able_value_directly_which_produces_a_nested_Effect_Effect_If_the_intended_result_is_the_inner_Effect_value_return_yield_Asterisk_represents_that_form_effect_returnEffectInGen, &[]);
     }
-    diags
 }
 
 /// ReturnEffectInGenMatch holds the diagnostic and the return statement node needed

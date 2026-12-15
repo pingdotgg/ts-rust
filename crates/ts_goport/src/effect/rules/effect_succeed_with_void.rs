@@ -14,19 +14,10 @@ pub static EFFECT_SUCCEED_WITH_VOID: Rule = Rule {
     run: run_effect_succeed_with_void,
 };
 
-fn run_effect_succeed_with_void(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_effect_succeed_with_void(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::Effect_void_represents_the_same_outcome_as_Effect_succeed_undefined_or_Effect_succeed_void_0_effect_effectSucceedWithVoid,
-            Vec::new(),
-            Vec::new(),
-        ));
+fn run_effect_succeed_with_void(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_effect_succeed_with_void(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::Effect_void_represents_the_same_outcome_as_Effect_succeed_undefined_or_Effect_succeed_void_0_effect_effectSucceedWithVoid, &[]);
     }
-    diags
 }
 
 /// EffectSucceedWithVoidMatch holds the AST nodes needed by both the diagnostic rule

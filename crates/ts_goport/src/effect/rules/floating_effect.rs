@@ -24,30 +24,15 @@ pub static FLOATING_EFFECT: Rule = Rule {
     run: run_floating_effect,
 };
 
-fn run_floating_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_floating_effect(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in matches {
+fn run_floating_effect(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_floating_effect(ctx.tp, ctx.source_file) {
         if m.is_strict {
-            diags.push(ctx.new_diagnostic(
-                m.source_file,
-                m.location,
-                diag::This_Effect_value_is_neither_yielded_nor_used_in_an_assignment_effect_floatingEffect,
-                Vec::new(),
-                Vec::new(),
-            ));
+            ctx.report(m.location, diag::This_Effect_value_is_neither_yielded_nor_used_in_an_assignment_effect_floatingEffect, &[]);
         } else {
             let type_name = ctx.tp.checker.type_to_string(m.expr_type);
-            diags.push(ctx.new_diagnostic(
-                m.source_file,
-                m.location,
-                diag::This_Effect_able_0_value_is_neither_yielded_nor_assigned_to_a_variable_effect_floatingEffect,
-                Vec::new(),
-                args![type_name],
-            ));
+            ctx.report(m.location, diag::This_Effect_able_0_value_is_neither_yielded_nor_assigned_to_a_variable_effect_floatingEffect, &[&type_name]);
         }
     }
-    diags
 }
 
 /// FloatingEffectMatch holds the diagnostic location and expression needed by

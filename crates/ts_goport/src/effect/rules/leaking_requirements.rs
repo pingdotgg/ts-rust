@@ -24,9 +24,7 @@ struct TypeToCheck {
     report_node: Node,
 }
 
-fn run_leaking_requirements(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-
+fn run_leaking_requirements(ctx: &mut RuleContext<'_, '_>) {
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
     // order indexes and pushes and pops at the same points.
@@ -122,13 +120,7 @@ fn run_leaking_requirements(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
                 }
                 let formatted = type_names.join(" | ");
 
-                diags.push(ctx.new_diagnostic(
-                    ctx.source_file,
-                    ctx.get_error_range(ttc.report_node),
-                    diag::Methods_of_this_Service_require_0_from_every_caller_The_requirement_becomes_part_of_the_public_service_surface_instead_of_remaining_internal_to_Layer_implementation_Resolve_these_dependencies_at_Layer_creation_and_provide_them_to_each_method_so_the_service_s_type_reflects_its_purpose_not_its_implementation_To_suppress_this_diagnostic_for_specific_dependency_types_that_are_intentionally_passed_through_e_g_HttpServerRequest_add_effect_leakable_service_JSDoc_to_their_interface_declarations_or_to_this_service_by_adding_a_effect_expect_leaking_0_JSDoc_More_info_and_examples_at_https_Colon_Slash_Slasheffect_website_Slashdocs_Slashrequirements_management_Slashlayers_Slash_avoiding_requirement_leakage_effect_leakingRequirements,
-                    Vec::new(),
-                    vec![formatted],
-                ));
+                ctx.report_node(ttc.report_node, diag::Methods_of_this_Service_require_0_from_every_caller_The_requirement_becomes_part_of_the_public_service_surface_instead_of_remaining_internal_to_Layer_implementation_Resolve_these_dependencies_at_Layer_creation_and_provide_them_to_each_method_so_the_service_s_type_reflects_its_purpose_not_its_implementation_To_suppress_this_diagnostic_for_specific_dependency_types_that_are_intentionally_passed_through_e_g_HttpServerRequest_add_effect_leakable_service_JSDoc_to_their_interface_declarations_or_to_this_service_by_adding_a_effect_expect_leaking_0_JSDoc_More_info_and_examples_at_https_Colon_Slash_Slasheffect_website_Slashdocs_Slashrequirements_management_Slashlayers_Slash_avoiding_requirement_leakage_effect_leakingRequirements, &[&formatted]);
             } else {
                 matched = true;
             }
@@ -139,8 +131,6 @@ fn run_leaking_requirements(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
             node_to_visit.extend(order.children(i));
         }
     }
-
-    diags
 }
 
 fn filter_expected_leaking_requirements(

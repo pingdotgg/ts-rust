@@ -34,7 +34,7 @@ fn run_timeout_catch_tag_to_timeout_or_else_fix(
                 let callee = f.new_property_access_expression(
                     effect_module,
                     Node::NIL,
-                    f.new_identifier(m.replacement_name.as_str()),
+                    f.new_identifier(m.replacement_name),
                     NodeFlags::NONE,
                 );
                 let mut argument = f.deep_clone_node(m.duration);

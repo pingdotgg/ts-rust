@@ -14,19 +14,10 @@ pub static OBSOLETE_SCHEMA_IMPORT: Rule = Rule {
     run: run_obsolete_schema_import,
 };
 
-fn run_obsolete_schema_import(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
-    let matches = analyze_obsolete_schema_import(ctx.tp, ctx.source_file);
-    let mut diags = Vec::with_capacity(matches.len());
-    for m in &matches {
-        diags.push(ctx.new_diagnostic(
-            m.source_file,
-            m.location,
-            diag::This_module_reference_imports_0_which_is_obsolete_in_Effect_v4_In_Effect_v4_Schema_is_provided_directly_by_Schema_from_effect_or_effect_SlashSchema_effect_obsoleteSchemaImport,
-            Vec::new(),
-            vec![m.imported_specifier.clone()],
-        ));
+fn run_obsolete_schema_import(ctx: &mut RuleContext<'_, '_>) {
+    for m in analyze_obsolete_schema_import(ctx.tp, ctx.source_file) {
+        ctx.report(m.location, diag::This_module_reference_imports_0_which_is_obsolete_in_Effect_v4_In_Effect_v4_Schema_is_provided_directly_by_Schema_from_effect_or_effect_SlashSchema_effect_obsoleteSchemaImport, &[m.imported_specifier]);
     }
-    diags
 }
 
 // Go: rules.ObsoleteSchemaImportMatch
@@ -34,7 +25,7 @@ fn run_obsolete_schema_import(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> 
 pub struct ObsoleteSchemaImportMatch {
     pub source_file: Node,
     pub location: TextRange,
-    pub imported_specifier: String,
+    pub imported_specifier: &'static str,
 }
 
 // Go: rules.AnalyzeObsoleteSchemaImport
@@ -66,7 +57,7 @@ pub fn analyze_obsolete_schema_import(
                     matches.push(ObsoleteSchemaImportMatch {
                         source_file: sf,
                         location: get_error_range_for_node(sf, stmt.module_specifier()),
-                        imported_specifier: specifier.to_string(),
+                        imported_specifier: specifier,
                     });
                 }
             }
@@ -82,7 +73,7 @@ pub fn analyze_obsolete_schema_import(
                     matches.push(ObsoleteSchemaImportMatch {
                         source_file: sf,
                         location: get_error_range_for_node(sf, stmt.module_specifier()),
-                        imported_specifier: specifier.to_string(),
+                        imported_specifier: specifier,
                     });
                 }
             }
@@ -122,7 +113,7 @@ pub fn analyze_obsolete_schema_import(
                         matches.push(ObsoleteSchemaImportMatch {
                             source_file: sf,
                             location: get_error_range_for_node(sf, arg),
-                            imported_specifier: specifier.to_string(),
+                            imported_specifier: specifier,
                         });
                     }
                 }
