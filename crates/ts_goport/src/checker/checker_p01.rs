@@ -929,9 +929,9 @@ pub struct Checker {
     pub narrowed_types: LazyMap<NarrowedTypeKey, TypeId>,
     pub assignment_reduced_types: LazyMap<AssignmentReducedKey, TypeId>,
     pub discriminated_contextual_types: LazyMap<DiscriminatedContextualTypeKey, TypeId>,
-    /// By the specifier node: the last `location` and its module symbol
-    /// (`resolve_external_module_name`).
-    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
+    /// By the specifier node: the last `location`, its module symbol and the
+    /// `merge_version` then (`resolve_external_module_name`).
+    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId, u64)>,
     /// Only in fast mode: the signature of the intrinsic JSX elements with
     /// this JSX namespace and attributes type.
     pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
@@ -1118,7 +1118,7 @@ pub struct Checker {
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
     /// PORT: has no reachable flow node with the bit of this checker.
-    pub flow_node_reachable: LazyMap<FlowNodeId, bool>,
+    pub flow_node_reachable: FxHashMap<FlowNodeId, bool>,
     /// The bit of this checker in the flow nodes (`ast/flow.rs`).
     pub(crate) flow_bit: FlowFlags,
     /// The number of `get_effects_signature` calls that look for a signature.
