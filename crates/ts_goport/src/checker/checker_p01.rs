@@ -993,6 +993,7 @@ pub struct Checker {
     pub flow_skip: crate::checker::flow_skip::FlowSkip,
     pub infer_memo: crate::checker::infer_memo::InferMemo,
     pub managed_memo: crate::checker::managed_memo::ManagedMemo,
+    pub tag_memo: crate::checker::tag_memo::TagMemo,
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
@@ -1204,6 +1205,7 @@ impl Checker {
             flow_skip: Default::default(),
             infer_memo: Default::default(),
             managed_memo: Default::default(),
+            tag_memo: Default::default(),
             merge_version: 0,
             merges_at_start,
             weak_bits_off,
