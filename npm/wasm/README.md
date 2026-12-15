@@ -67,7 +67,7 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
 
 - `crates/ts_wasm` is the module: `tsc` from `ts_goport` for `wasm32-wasip1`. The `wasm` cargo
   profile (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it
-  2.9 MB (1.3 MB gzip, 1.1 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
+  2.8 MB (1.3 MB gzip, 1.1 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
   next to each other, so gzip and brotli find more matches. With
   `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 10% to 11% fewer instructions, at 3.4 MB.
 - The libs are in the module as one LZMA stream (0.12 MB), and the diagnostic message texts are

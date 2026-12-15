@@ -20,8 +20,7 @@ use goport_cell::heap::NIL;
 use goport_cell::list::Word;
 use goport_cell::map::HMap;
 use goport_cell::shared::{HandleSet, pair};
-use std::collections::HashMap;
-use std::hash::{BuildHasher, Hash};
+use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -291,7 +290,7 @@ pub trait Map: Default {
     fn put(&mut self, key: Self::Key, value: Self::Value) -> Option<Self::Value>;
 }
 
-impl<K: Key + Eq + Hash, V: Word, S: BuildHasher + Default> Map for HashMap<K, V, S> {
+impl<K: Key + Eq + Hash, V: Word> Map for FxHashMap<K, V> {
     type Key = K;
     type Value = V;
     #[inline]
@@ -601,7 +600,7 @@ pub(super) mod tests {
                 },
             }
         });
-        check::<FxHashMap<CachedTypeKey, TypeId>>(|i| CachedTypeKey {
+        check::<FlatMap<CachedTypeKey, TypeId>>(|i| CachedTypeKey {
             kind: CachedTypeKind((i % 8) as _),
             type_id: TypeId::of(i / 8 + 1),
         });
@@ -609,7 +608,7 @@ pub(super) mod tests {
             use_: IterationUse((i % 8) as _),
             type_id: TypeId::of(i / 8 + 1),
         });
-        check::<FxHashMap<CachedSignatureKey, SignatureId>>(|i| {
+        check::<FlatMap<CachedSignatureKey, SignatureId>>(|i| {
             let (a, b) = two(i);
             CachedSignatureKey {
                 sig: SignatureId::of(a),

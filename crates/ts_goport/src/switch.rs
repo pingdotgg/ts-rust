@@ -23,7 +23,7 @@ macro_rules! read_once {
         if cfg!(target_family = "wasm") {
             $value
         } else {
-            static VALUE: std::sync::OnceLock<$type> = std::sync::OnceLock::new();
+            static VALUE: goport_cell::once::OnceLock<$type> = goport_cell::once::OnceLock::new();
             *VALUE.get_or_init(|| $value)
         }
     };

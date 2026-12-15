@@ -403,7 +403,7 @@ impl Checker {
         let mut properties = self.get(d.resolved_properties());
         if properties.is_nil() {
             let frame = self.begin();
-            let mut checked: FxHashSet<Name> = FxHashSet::default();
+            let mut checked: FlatMap<Name, ()> = FlatMap::default();
             let mut props: Vec<SymbolId> = Vec::new();
             let t_flags = t.flags();
             let types = d.types();
@@ -455,7 +455,7 @@ impl Checker {
                             prop = self.set(cached(prop_name), prop);
                         }
                         props.push(prop);
-                    } else if checked.insert(prop_name) {
+                    } else if checked.insert(prop_name, ()).is_none() {
                         // PORT: a `Name` key, so the lookups compare ids.
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
                             t,

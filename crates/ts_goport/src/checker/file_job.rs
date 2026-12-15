@@ -16,7 +16,7 @@
 
 use crate::prelude::*;
 use goport_cell::list::Word;
-use indexmap::map::Entry;
+use goport_cell::index_map::Entry;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a file makes, and what it has checked.
@@ -161,7 +161,7 @@ impl Checker {
             Entry::Occupied(entry) => {
                 // An error of the check belongs to each fact that needs the
                 // check (`add_error`).
-                if *entry.get() != job.errors {
+                if *entry.into_mut() != job.errors {
                     self.only_for_job();
                 }
                 false
@@ -223,7 +223,7 @@ impl Checker {
         let taken = std::mem::replace(&mut self.job.taken, nodes.len());
         let mine = &mut self.source_file_links(file).deferred_nodes;
         let old = mine.len();
-        mine.extend(nodes.iter().skip(taken));
+        mine.extend(nodes.iter().skip(taken).copied());
         mine.len() > old
     }
 

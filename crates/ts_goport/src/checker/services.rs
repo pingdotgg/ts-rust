@@ -1,6 +1,6 @@
 use crate::prelude::*;
+use goport_cell::once::LazyLock;
 use std::borrow::Cow;
-use std::sync::LazyLock;
 
 // Port of checker/services.go (all except GetConstantValue at services.go:859,
 // which is in emit_resolver_p2.rs).

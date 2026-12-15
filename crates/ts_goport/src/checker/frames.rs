@@ -298,11 +298,11 @@ macro_rules! fact_maps {
 
 fact_maps! {
     /// Go `cachedTypes`.
-    CachedType(CachedTypeKey) -> TypeId, cached_types: FxHashMap<CachedTypeKey, TypeId>,
+    CachedType(CachedTypeKey) -> TypeId, cached_types: FlatMap<CachedTypeKey, TypeId>,
         |key| object_code(Kind::CachedType, key.type_id.bits()) | (key.kind.0 as u64) << 32;
     /// Go `cachedSignatures`.
     CachedSignature(CachedSignatureKey) -> SignatureId,
-        cached_signatures: FxHashMap<CachedSignatureKey, SignatureId>,
+        cached_signatures: FlatMap<CachedSignatureKey, SignatureId>,
         |key| fold_mul(key.key.lo, object_code(Kind::CachedSignature, key.sig.bits()));
     /// Go `intersectionTypes`.
     Intersection(CacheHashKey) -> TypeId, intersection_types: CacheKeyMap<TypeId>,

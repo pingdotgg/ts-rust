@@ -232,12 +232,12 @@ impl io::Write for Stderr {
 
 #[cfg(unix)]
 mod sys {
+    use goport_cell::once::OnceLock;
     use rustix::event::{PollFd, PollFlags, poll};
     use rustix::fd::BorrowedFd;
     use rustix::fs::OFlags;
     use rustix::io::Errno;
     use std::io;
-    use std::sync::OnceLock;
 
     pub fn read_stdin(buf: &mut [u8]) -> io::Result<usize> {
         // Go: internal/poll/fd_unix.go FD.Read

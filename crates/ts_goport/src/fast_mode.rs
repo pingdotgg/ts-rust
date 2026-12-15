@@ -37,7 +37,7 @@
 //! `GOPORT_FAST_SPLIT=random:<seed>` gives the files to the checkers in a
 //! random order (`random_split`). Tests use it, also with one checker.
 
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// The CLI flag that `take_flag` removes.
