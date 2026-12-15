@@ -2682,12 +2682,27 @@ class Fuzz:
         """Code without errors: the statements with an error go away until Go finds none. The fast modes must give the
         output of Go for it, whatever checker gets a file."""
         for _ in range(4):
-            files = self.modules(rng) if rng.random() < 0.6 else {
-                n: t for k in range(rng.randint(15, 40)) for n, t in self.changed(rng, choose(rng, self.pool.batch), f"c{k:03}", False, False).items()}
+            js, files = False, {}
+            if rng.random() < 0.5:
+                files = self.modules(rng)
+            else:
+                js = rng.random() < 0.25
+                for k in range(rng.randint(15, 40)):
+                    some = self.changed(rng, choose(rng, self.pool.js if js else self.pool.batch), f"c{k:03}", False, js)
+                    if not some:
+                        continue
+                    (name, text), *more = some.items()
+                    stem, ext = split_ext(name)
+                    if not more and ext in (".ts", ".tsx", ".mts", ".js") and rng.random() < 0.7:  # what a checker met before is only seen over an import
+                        some = split_modules(rng, text, stem, ext)
+                    files.update(some)
             o = {k: v for k, v in random_options(rng).items() if k not in (
                 "noUnusedLocals", "noUnusedParameters", "erasableSyntaxOnly", "verbatimModuleSyntax", "isolatedModules", "noEmit")
                 and (k != "isolatedDeclarations" or rng.random() < 0.2)}
             o = valid(rng, {**o, "declaration": True, "outDir": "out"})
+            if js:
+                o.update(allowJs=True, checkJs=True)
+                o.pop("isolatedDeclarations", None)
             found = True
             for n in range(12):
                 program = Program(files, o)
