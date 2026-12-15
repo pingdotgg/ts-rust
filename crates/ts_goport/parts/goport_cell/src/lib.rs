@@ -25,6 +25,7 @@ pub mod list;
 pub mod map;
 pub mod shape;
 pub mod table;
+pub mod window;
 #[cfg(target_os = "linux")]
 mod thp;
 /// Only Linux has settings for huge pages.

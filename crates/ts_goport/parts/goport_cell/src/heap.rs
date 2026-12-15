@@ -57,11 +57,13 @@ const RUN: u32 = (2 << 20) / PAGE as u32;
 #[cfg(miri)]
 const RUN: u32 = FILL;
 /// The pages that a thread asks the system for in one step.
-// PERF: one system call for 64 pages costs less than 64 page faults. A page
+// PERF: one system call for 16 pages costs less than 16 page faults. A page
 // that is read before it is written costs two faults, and the second one
-// interrupts all other threads.
+// interrupts all other threads. With 64 pages, the zeros of the last ones
+// have left the L2 cache before they are used: a parse with 16 threads took
+// 1% to 5% more cycles.
 #[cfg(target_pointer_width = "64")]
-const FILL: u32 = 64;
+const FILL: u32 = 16;
 /// Go `nil`.
 pub const NIL: u32 = 0;
 /// An empty list or string that is not nil: its length word is 0.
@@ -107,11 +109,11 @@ mod region {
     /// The compiler does not start with a smaller region than this.
     const SMALLEST: usize = 256 << 20;
 
-    /// Linux: 1 GiB. The static, non-PIE tsc is below it, and its `brk` heap
-    /// starts at most 32 MiB after it. A 32-bit displacement holds it, so it
-    /// costs no instruction on x86-64.
+    /// Linux: 1.75 GiB. The static, non-PIE tsc is below it, and its `brk`
+    /// heap starts at most 1 GiB after it (32 MiB before Linux 6.9). A signed
+    /// 32-bit displacement holds it, so it costs no instruction on x86-64.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    pub const BASE: usize = 1 << 30;
+    pub const BASE: usize = 7 << 28;
     /// macOS keeps the low 4 GiB for `__PAGEZERO` and the dyld shared cache
     /// from 6 GiB on; Windows has its shared user data below 2 GiB.
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
@@ -584,6 +586,16 @@ impl Run {
         page
     }
 
+    /// Takes the last `n` pages of a chunk back when they are the last ones
+    /// that this run gave out. They are zero.
+    fn take_back(&self, page: u32, n: u32) -> bool {
+        let last = page + n == self.next.get();
+        if last {
+            self.next.set(page);
+        }
+        last
+    }
+
     fn give_back(&self) {
         let (next, end) = (self.next.get(), self.end.replace(0));
         self.next.set(0);
@@ -897,6 +909,13 @@ impl Bump {
         }
     }
 
+    /// The owner of the objects (`with_owner`), or 0.
+    #[inline(always)]
+    #[must_use]
+    pub const fn owner(&self) -> u32 {
+        self.owner
+    }
+
     /// `units` units of zeros. Returns their handle.
     #[inline(always)]
     pub fn alloc(&self, units: u32) -> u32 {
@@ -1060,9 +1079,43 @@ impl Bump {
         std::mem::forget(self);
     }
 
+    /// Gives the pages at the end of the newest chunk back that have no
+    /// object.
+    // PERF: they are 8% of the memory of the files of a parse, and the next
+    // file takes them while they are in the cache.
+    #[cfg(target_pointer_width = "64")]
+    fn give_end_back(&self) {
+        let chunk = self.chunks.get();
+        if chunk == NIL || chunk_end(chunk) != self.end.get() {
+            return;
+        }
+        let pages = raw::load32(chunk, 4);
+        let used = (self.next.get() - chunk).div_ceil(PAGE_UNITS);
+        let unused = pages - used;
+        if unused == 0 {
+            return;
+        }
+        raw::store32(chunk, 4, used);
+        self.end.set(chunk_end(chunk));
+        self.pages.set(self.pages.get() - unused);
+        LIVE_PAGES.fetch_sub(unused, Ordering::Relaxed);
+        let page = chunk / PAGE_UNITS + used;
+        if self.owner != 0 {
+            set_owner(page, unused, 0);
+        }
+        let taken = THREAD_RUN.try_with(|run| run.take_back(page, unused));
+        if taken != Ok(true)
+            && let Ok(mut free) = FREE.lock()
+        {
+            add_range(&mut free, page, unused);
+        }
+    }
+
     /// Ends the allocation. The result owns the objects.
     #[must_use]
     pub fn freeze(self) -> Pages {
+        #[cfg(target_pointer_width = "64")]
+        self.give_end_back();
         Pages {
             chunks: self.chunks.replace(NIL),
             owner: self.owner,
@@ -1219,6 +1272,31 @@ mod tests {
         let bytes = heap.bytes();
         heap.reserve(8);
         assert_eq!(heap.bytes(), bytes);
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn freeze_gives_the_unused_pages_back() {
+        // The first chunks can be pages that other tests gave back.
+        let heap = loop {
+            let heap = Bump::with_owner(7);
+            heap.reserve(9 * PAGE);
+            let end = heap.end.get() / PAGE_UNITS;
+            if THREAD_RUN.with(|run| run.next.get()) == end {
+                break heap;
+            }
+            heap.leak();
+        };
+        let page = fill(&heap, 10)[0] / PAGE_UNITS;
+        assert_eq!(owner((page + 1) * PAGE_UNITS), 7);
+        let kept = heap.freeze();
+        assert_eq!(owner((page + 1) * PAGE_UNITS), 0);
+        // The next owner takes the page after the objects, which is zero.
+        let next = Bump::with_owner(8);
+        assert_eq!(fill(&next, MANY)[0] / PAGE_UNITS, page + 1);
+        assert_eq!(owner(page * PAGE_UNITS), 7);
+        assert_eq!(raw::load64(page * PAGE_UNITS + HEAD, 0), 1);
+        drop(kept);
     }
 
     #[test]
