@@ -947,8 +947,38 @@ impl Binder<'_> {
     ) {
         symbol.add_flags(symbol_flags);
         node.set_symbol(symbol);
-        if !symbol.declarations().contains(&node) {
-            symbol.set_declarations(symbol.declarations().push(&self.heap, node));
+        let declarations = symbol.declarations();
+        if !declarations.contains(&node) {
+            // PERF: the checker asks for the modifiers and the deprecation of each property that is
+            // used. These bits answer it without a read of the declarations.
+            let mut plain = if declarations.is_empty() {
+                CheckFlags::PLAIN_DECLARATIONS | CheckFlags::NO_DYNAMIC_MEMBERS
+            } else {
+                symbol.check_flags()
+            };
+            // Only a variable has combined flags of other nodes.
+            let (modifiers, flags) = if matches!(
+                node.kind(),
+                SyntaxKind::VariableDeclaration | SyntaxKind::BindingElement
+            ) {
+                (
+                    get_combined_modifier_flags(node),
+                    get_combined_node_flags(node),
+                )
+            } else {
+                (node.modifier_flags(), node.flags())
+            };
+            if !modifiers.is_empty()
+                || symbol_flags.intersects(SymbolFlags::CLASS_MEMBER)
+                    && is_private_identifier(node.name())
+            {
+                plain = plain.without(CheckFlags::NO_MODIFIERS);
+            }
+            if flags.intersects(NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG) {
+                plain = plain.without(CheckFlags::NO_DEPRECATION);
+            }
+            symbol.set_check_flags(plain);
+            symbol.set_declarations(declarations.push(&self.heap, node));
         }
         // On merge of const enum module with class or function, reset const enum only flag (namespaces will already recalculate)
         let flags = symbol.flags();
@@ -993,7 +1023,9 @@ pub fn get_container_flags(node: Node) -> ContainerFlags {
     };
     let kind = node.kind();
     let flags = ContainerFlags(i32::from(FLAGS[usize::from(kind.0) % FLAGS.len()]));
-    if !flags.intersects(ContainerFlags::IS_CONTROL_FLOW_CONTAINER | ContainerFlags::IS_BLOCK_SCOPED_CONTAINER) {
+    if !flags.intersects(
+        ContainerFlags::IS_CONTROL_FLOW_CONTAINER | ContainerFlags::IS_BLOCK_SCOPED_CONTAINER,
+    ) {
         return flags;
     }
     match kind {
@@ -1064,9 +1096,7 @@ const fn container_flags_of_kind(kind: SyntaxKind) -> ContainerFlags {
             .union(C::IS_FUNCTION_EXPRESSION)
             .union(C::PROPAGATES_THIS_KEYWORD),
         SyntaxKind::ModuleBlock => C::IS_CONTROL_FLOW_CONTAINER,
-        SyntaxKind::PropertyDeclaration => {
-            C::IS_CONTROL_FLOW_CONTAINER.union(C::IS_THIS_CONTAINER)
-        }
+        SyntaxKind::PropertyDeclaration => C::IS_CONTROL_FLOW_CONTAINER.union(C::IS_THIS_CONTAINER),
         SyntaxKind::CatchClause
         | SyntaxKind::ForStatement
         | SyntaxKind::ForInStatement

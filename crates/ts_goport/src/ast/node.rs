@@ -309,7 +309,8 @@ impl Node {
     // PERF: a third of all nodes are identifiers, so the offset is a constant.
     #[inline(always)]
     pub(crate) fn set_identifier_flow_node(self, flow: FlowNodeId) {
-        const CLASS_OF: usize = super::ast_generated::CLASS[SyntaxKind::Identifier.0 as usize] as usize;
+        const CLASS_OF: usize =
+            super::ast_generated::CLASS[SyntaxKind::Identifier.0 as usize] as usize;
         const OFFSET: usize = FLOW_NODE[CLASS_OF] as usize;
         debug_assert_eq!(self.class(), CLASS_OF);
         FlowNodeId::store(self.bits(), OFFSET, flow);

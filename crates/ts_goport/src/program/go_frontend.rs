@@ -1029,14 +1029,14 @@ impl GoSharedState {
     }
 
     // Go: compiler/program.go:2130 GetSourceFileByPath
-    pub(super) fn get_source_file_by_path(&self, path: &str) -> Node {
+    pub(super) fn get_source_file_by_path(&self, path: &Path) -> Node {
         self.files_by_path
             .get(path)
             .map_or(Node::NIL, |file| file.root)
     }
 
     // Go: compiler/program.go:2115 getSourceFileWithRedirect
-    pub(super) fn get_source_file_with_redirect(&self, file_name: &str, path: &str) -> Node {
+    pub(super) fn get_source_file_with_redirect(&self, file_name: &str, path: &Path) -> Node {
         let file = self.get_source_file_by_path(path);
         if file.is_nil()
             && let Some(redirect) = self.get_parse_file_redirect(file_name)
@@ -1063,7 +1063,7 @@ impl GoSharedState {
     }
 
     // Go: compiler/program.go:1776 GetSourceFileMetaData
-    pub(super) fn get_source_file_meta_data(&self, path: &str) -> &SourceFileMetaData {
+    pub(super) fn get_source_file_meta_data(&self, path: &Path) -> &SourceFileMetaData {
         static MISSING: SourceFileMetaData = SourceFileMetaData {
             package_json_type: String::new(),
             package_json_directory: String::new(),
@@ -1073,7 +1073,7 @@ impl GoSharedState {
     }
 
     // Go: compiler/program.go:1817 IsSourceFileDefaultLibrary
-    pub(super) fn is_source_file_default_library(&self, path: &str) -> bool {
+    pub(super) fn is_source_file_default_library(&self, path: &Path) -> bool {
         self.lib_files.contains_key(path)
     }
 
@@ -1098,7 +1098,7 @@ impl GoSharedState {
     // (the map lookup; the caller falls back to the file name)
     pub(super) fn get_source_of_project_reference_if_output_included(
         &self,
-        path: &str,
+        path: &Path,
     ) -> Option<&str> {
         let sources = self.output_file_to_project_reference_source.as_ref()?;
         sources.get(path).map(String::as_str)
@@ -1107,7 +1107,7 @@ impl GoSharedState {
     // Go: compiler/projectreferencefilemapper.go:78 getProjectReferenceFromSource
     pub(super) fn get_project_reference_from_source(
         &self,
-        path: &str,
+        path: &Path,
     ) -> Option<Arc<SourceOutputAndProjectReference>> {
         self.project_references
             .source_to_project_reference
@@ -1118,7 +1118,7 @@ impl GoSharedState {
     // Go: compiler/projectreferencefilemapper.go:82 getProjectReferenceFromOutputDts
     pub(super) fn get_project_reference_from_output_dts(
         &self,
-        path: &str,
+        path: &Path,
     ) -> Option<Arc<SourceOutputAndProjectReference>> {
         self.project_references
             .output_dts_to_project_reference
@@ -1127,7 +1127,7 @@ impl GoSharedState {
     }
 
     // Go: compiler/projectreferencefilemapper.go:86 isSourceFromProjectReference
-    pub(super) fn is_source_from_project_reference(&self, path: &str) -> bool {
+    pub(super) fn is_source_from_project_reference(&self, path: &Path) -> bool {
         let references = &*self.project_references;
         references.use_source_of_project_reference
             && references.source_to_project_reference.contains_key(path)
@@ -1137,7 +1137,7 @@ impl GoSharedState {
     // Go: compiler/projectreferencefilemapper.go:107 getRedirectForResolution
     pub(super) fn get_redirect_for_resolution(
         &self,
-        path: &str,
+        path: &Path,
     ) -> Option<&Arc<ResolvedProjectReference>> {
         let references = &*self.project_references;
         references
@@ -1215,7 +1215,7 @@ impl GoSharedState {
     }
 
     // Go: compiler/program.go:199 GetRedirectTargets
-    pub(super) fn get_redirect_targets(&self, path: &str) -> Vec<String> {
+    pub(super) fn get_redirect_targets(&self, path: &Path) -> Vec<String> {
         self.redirect_targets_map
             .as_ref()
             .and_then(|targets| targets.get(path))
@@ -1251,7 +1251,7 @@ impl GoSharedState {
     }
 
     // Go: compiler/program.go:2241 GetJSXRuntimeImportSpecifier
-    pub(super) fn get_jsx_runtime_import_specifier(&self, path: &str) -> (String, Node) {
+    pub(super) fn get_jsx_runtime_import_specifier(&self, path: &Path) -> (String, Node) {
         self.jsx_runtime_import_specifiers
             .as_ref()
             .and_then(|specifiers| specifiers.get(path))
@@ -1267,13 +1267,13 @@ impl GoSharedState {
     }
 
     // Go: compiler/program.go:2237 IsSourceFileFromExternalLibrary
-    pub(super) fn is_source_file_from_external_library(&self, path: &str) -> bool {
+    pub(super) fn is_source_file_from_external_library(&self, path: &Path) -> bool {
         self.source_files_found_searching_node_modules
             .contains(path)
     }
 
     // Go: compiler/program.go:2248 GetImportHelpersImportSpecifier
-    pub(super) fn get_import_helpers_import_specifier(&self, path: &str) -> Node {
+    pub(super) fn get_import_helpers_import_specifier(&self, path: &Path) -> Node {
         self.import_helpers_import_specifiers
             .as_ref()
             .and_then(|specifiers| specifiers.get(path).copied())
@@ -1465,7 +1465,7 @@ pub(super) mod tests {
         assert!(
             directories(&built)
                 .iter()
-                .any(|path| path.0.ends_with("/node_modules/pkg/")),
+                .any(|path| path.ends_with("/node_modules/pkg/")),
             "node_modules/pkg is not a known symlink"
         );
         drop(frontend);
@@ -1553,7 +1553,7 @@ pub(super) mod tests {
             assert!(
                 directories(&seeded)
                     .iter()
-                    .any(|path| path.0.ends_with(&format!("/node_modules/{name}/"))),
+                    .any(|path| path.ends_with(&format!("/node_modules/{name}/"))),
                 "node_modules/{name} is not a known symlink"
             );
         }
@@ -1743,16 +1743,15 @@ pub(super) mod tests {
             .as_ref()
             .expect("a redirect path for the second copy of pkg");
         assert!(
-            redirects.keys().any(|path| path
-                .0
-                .ends_with("/node_modules/b/node_modules/pkg/index.d.ts")),
+            redirects
+                .keys()
+                .any(|path| path.ends_with("/node_modules/b/node_modules/pkg/index.d.ts")),
             "the second copy of pkg is not a redirect path"
         );
         let files = np.source_files();
         assert!(
             files.iter().any(|file| file
                 .path()
-                .0
                 .ends_with("/node_modules/a/node_modules/pkg/index.d.ts")),
             "the first copy of pkg is not a program file"
         );
@@ -1760,7 +1759,7 @@ pub(super) mod tests {
             assert!(
                 !redirects.contains_key(file.path()),
                 "program file {} has a redirect path",
-                file.path().0
+                file.path()
             );
         }
         for (path, redirect) in redirects.iter() {

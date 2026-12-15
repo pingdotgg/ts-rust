@@ -358,7 +358,7 @@ impl AstDecoder<'_> {
         let parse_opts = read_le32(self.raw, HEADER_OFFSET_PARSE_OPTIONS as i64);
         let opts = SourceFileParseOptions {
             file_name,
-            path: Path(path),
+            path: Path::from(path),
             external_module_indicator_options: ExternalModuleIndicatorOptions {
                 jsx: parse_opts & 1 != 0,
                 force: parse_opts & 2 != 0,
@@ -436,7 +436,7 @@ mod tests {
         let file = parser::parse_source_file(
             &SourceFileParseOptions {
                 file_name: name.clone(),
-                path: Path(name),
+                path: Path::from(name),
                 ..Default::default()
             },
             "let x = 1;",

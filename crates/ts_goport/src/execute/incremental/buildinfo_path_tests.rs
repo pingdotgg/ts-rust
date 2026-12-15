@@ -727,7 +727,7 @@ fn test_for_each_deleted_file_visits_every_removed_path() {
                         expected.push(path.clone());
                     }
                 }
-                current.insert(Path("/new.ts".into()), FileInfo::default());
+                current.insert(Path::from("/new.ts"), FileInfo::default());
                 let mut actual = Vec::new();
                 for_each_deleted_file(
                     |callback| {
@@ -754,7 +754,7 @@ fn test_for_each_deleted_file_visits_every_removed_path() {
             }
         }
     }
-    let mut order = ["/first.ts", "/second.ts", "/third.ts", "/fourth.ts"].map(|p| Path(p.into()));
+    let mut order = ["/first.ts", "/second.ts", "/third.ts", "/fourth.ts"].map(Path::from);
     visit_orders(&mut order, 0);
 }
 

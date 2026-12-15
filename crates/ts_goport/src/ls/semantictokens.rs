@@ -564,7 +564,7 @@ fn reclassify_by_type(c: &mut Checker, node: Node, tt: TokenType) -> TokenType {
             if has_call_signatures {
                 let has_no_properties = !test(c, &mut |_: &mut Checker, t: TypeId| {
                     // Go: t.AsObjectType() != nil
-                    t.kind().is_object() && t.has_properties()
+                    t.kind().is_object() && !t.properties().is_empty()
                 });
                 if has_no_properties || is_expression_in_call_expression(node) {
                     if tt == TokenType::PROPERTY {

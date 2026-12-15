@@ -36,6 +36,21 @@ pub fn hash_words(words: impl IntoIterator<Item = u32>) -> u32 {
 
 const FIRST_LEN: usize = 8;
 
+/// `n` empty slots of a new table.
+// PERF: writes each page once. A page that is first read gets the zero page of
+// the kernel. Its first write then makes a copy and interrupts every core that
+// runs the process.
+fn zeros<T: Clone + Default>(n: usize) -> Vec<T> {
+    let mut slots = vec![T::default(); n];
+    for slot in std::hint::black_box(&mut slots)
+        .iter_mut()
+        .step_by(4096 / size_of::<T>())
+    {
+        *slot = T::default();
+    }
+    slots
+}
+
 // ── Map32 ─────────────────────────────────────────────────────────────
 
 /// `u32` to `u32`. Key 0 is never in the map. An absent key reads as 0.
@@ -122,7 +137,7 @@ impl Map32 {
     #[inline(never)]
     fn grow(&mut self) {
         let n = (self.slots.len() * 2).max(FIRST_LEN);
-        let old = std::mem::replace(&mut self.slots, vec![0; n]);
+        let old = std::mem::replace(&mut self.slots, zeros(n));
         for s in old {
             if s != 0 {
                 let i = self.slot((s >> 32) as u32);
@@ -263,8 +278,8 @@ impl Map64 {
     #[inline(never)]
     fn grow(&mut self) {
         let n = (self.keys.len() * 2).max(FIRST_LEN);
-        let keys = std::mem::replace(&mut self.keys, vec![0; n]);
-        let values = std::mem::replace(&mut self.values, vec![0; n]);
+        let keys = std::mem::replace(&mut self.keys, zeros(n));
+        let values = std::mem::replace(&mut self.values, zeros(n));
         for (key, value) in keys.into_iter().zip(values) {
             if key != 0 {
                 let i = self.slot(key);
@@ -361,7 +376,7 @@ impl HashIndex {
         assert!(handle != 0, "an index entry is nil");
         if (self.len as usize + 1) * 4 > self.slots.len() * 3 {
             let n = (self.slots.len() * 2).max(FIRST_LEN);
-            let old = std::mem::replace(&mut self.slots, vec![0; n]);
+            let old = std::mem::replace(&mut self.slots, zeros(n));
             for s in old {
                 if s != 0 {
                     self.put(s);

@@ -812,7 +812,7 @@ mod tests {
         };
         let (json, errors) = parse_config_file_text_to_json(
             "/tsconfig.json",
-            Path("/tsconfig.json".to_string()),
+            Path::from("/tsconfig.json"),
             r#"{"types": [null, null], "lib": []}"#,
         );
         assert!(errors.is_empty());

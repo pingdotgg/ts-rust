@@ -803,9 +803,10 @@ fn perform_compilation(
 /// Starts the parse of the default lib files of `config` on the parse
 /// workers, before the compiler host, the build info read and the loader
 /// setup (`start_default_lib_prefetch`), and with `roots`, for a process with
-/// one program, the parse of its root files. The program loaded next on this thread takes the parses; its
-/// loader checks each one. `tsc -b` calls it too, without `roots`: its host
-/// has a stat cache (`BuildTask::compile_and_emit_start`).
+/// one program, the parse of its root files. The program loaded next on this
+/// thread takes the parses; its loader checks each one. `tsc -b` calls it too,
+/// without `roots`: its host has a stat cache
+/// (`BuildTask::compile_and_emit_start`).
 // PORT: not in Go (see `start_default_lib_prefetch`). A test run
 // (`testing`) keeps the Go order.
 pub(crate) fn start_lib_prefetch(
