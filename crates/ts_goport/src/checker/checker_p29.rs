@@ -188,10 +188,9 @@ impl Checker {
                     result = self.get_intersection_type_ex(&type_set, flags, alias);
                 } else if every_union_with_undefined {
                     let mut contained_undefined_type = self.undefined_type;
-                    let contains_missing_type = self.contains_missing_type.clone();
                     let mut some_contains_missing = false;
                     for &t in &type_set {
-                        if contains_missing_type(self, t) {
+                        if self.contains_missing_type(t) {
                             some_contains_missing = true;
                             break;
                         }
@@ -1163,8 +1162,7 @@ impl Checker {
 
     // Go: checker/checker.go:27314 getExtractStringType
     pub fn get_extract_string_type(&mut self, t: TypeId) -> TypeId {
-        let get_global_extract_symbol = self.get_global_extract_symbol.clone();
-        let extract_type_alias = get_global_extract_symbol(self);
+        let extract_type_alias = self.get_global_extract_symbol();
         if extract_type_alias.is_some() {
             let string_type = self.string_type;
             return self.get_type_alias_instantiation(
@@ -1188,9 +1186,11 @@ impl Checker {
             include,
             include_origin,
         };
-        if let Some(&cached) = self.properties_types.get(&key) {
+        let cached = self.get(PropertiesType(key));
+        if cached.is_some() {
             return cached;
         }
+        let frame = self.begin();
         let mut origin = TypeId::NIL;
         if include_origin
             && t.object_flags()
@@ -1218,8 +1218,7 @@ impl Checker {
         }
         let result =
             self.get_union_type_ex(&types, UnionReduction::LITERAL, TypeAliasId::NIL, origin);
-        self.properties_types.insert(key, result);
-        result
+        self.finish(frame, PropertiesType(key), result)
     }
 
     // Go: checker/checker.go:27351 getLiteralTypeFromProperty
@@ -1548,8 +1547,7 @@ impl Checker {
         let object_type = self.get_reduced_type(object_type);
         // If the object type has a string index signature and no other members we know that the result will
         // always be the type of that index signature and we can simplify accordingly.
-        let is_string_index_signature_only_type = self.is_string_index_signature_only_type.clone();
-        if is_string_index_signature_only_type(self, object_type)
+        if self.is_string_index_signature_only_type(object_type)
             && !index_type.flags().intersects(TypeFlags::NULLABLE)
             && self.is_type_assignable_to_kind(index_type, TypeFlags::STRING | TypeFlags::NUMBER)
         {

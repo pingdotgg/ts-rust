@@ -203,8 +203,7 @@ impl Checker {
 
     // Go: checker/checker.go:30681 getContextualImportAttributeType
     pub fn get_contextual_import_attribute_type(&mut self, node: Node) -> TypeId {
-        let get_global_import_attributes_type = self.get_global_import_attributes_type.clone();
-        let import_attributes_type = get_global_import_attributes_type(self);
+        let import_attributes_type = self.get_global_import_attributes_type();
         self.get_type_of_property_of_contextual_type(import_attributes_type, node.name().text())
     }
 
@@ -218,7 +217,7 @@ impl Checker {
             self.factory.new_node_slice(&[arg])
         } else if is_tagged_template_expression(node) {
             let template = node.template();
-            let t = (self.get_global_template_strings_array_type.clone())(self);
+            let t = self.get_global_template_strings_array_type();
             let first_arg = self.create_synthetic_expression(template, t, false, Node::NIL);
             let mut args: SmallVec<[Node; 8]> = smallvec![first_arg];
             if is_template_expression(template) {
@@ -362,7 +361,8 @@ impl Checker {
         let mut decorator_signature = self.get(slot);
         if decorator_signature.is_nil() {
             let frame = self.begin();
-            self.set_unfinished(slot, self.any_signature);
+            decorator_signature = self.any_signature;
+            self.set_unfinished(slot, decorator_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // For a class decorator, the `target` is the type of the class (e.g. the
@@ -374,7 +374,7 @@ impl Checker {
                     let return_type = self.get_union_type(&[target_type, void_type]);
                     let sig =
                         self.new_call_signature(&[], SymbolId::NIL, &[target_param], return_type);
-                    let _ = self.set(slot, sig);
+                    decorator_signature = sig;
                 }
                 SyntaxKind::Parameter => 'arm: {
                     if !is_constructor_declaration(node.parent())
@@ -423,7 +423,7 @@ impl Checker {
                         &[target_param, key_param, index_param],
                         void_type,
                     );
-                    let _ = self.set(slot, sig);
+                    decorator_signature = sig;
                 }
                 SyntaxKind::MethodDeclaration
                 | SyntaxKind::GetAccessor
@@ -457,7 +457,7 @@ impl Checker {
                             &[target_param, key_param, descriptor_param],
                             union,
                         );
-                        let _ = self.set(slot, sig);
+                        decorator_signature = sig;
                     } else {
                         let union = self.get_union_type(&[return_type, void_type]);
                         let sig = self.new_call_signature(
@@ -466,16 +466,12 @@ impl Checker {
                             &[target_param, key_param],
                             union,
                         );
-                        let _ = self.set(slot, sig);
+                        decorator_signature = sig;
                     }
                 }
                 _ => {}
             }
-            decorator_signature = self.get(slot);
-            if decorator_signature == self.any_signature {
-                decorator_signature = self.set(slot, decorator_signature);
-            }
-            self.end(frame);
+            decorator_signature = self.finish(frame, slot, decorator_signature);
         }
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
@@ -570,7 +566,8 @@ impl Checker {
         let mut decorator_signature = self.get(slot);
         if decorator_signature.is_nil() {
             let frame = self.begin();
-            self.set_unfinished(slot, self.any_signature);
+            decorator_signature = self.any_signature;
+            self.set_unfinished(slot, decorator_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // Class decorators have a `context` of `ClassDecoratorContext<Class>`, where the `Class` type
@@ -583,7 +580,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    let _ = self.set(slot, sig);
+                    decorator_signature = sig;
                 }
                 SyntaxKind::MethodDeclaration
                 | SyntaxKind::GetAccessor
@@ -633,7 +630,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    let _ = self.set(slot, sig);
+                    decorator_signature = sig;
                 }
                 SyntaxKind::PropertyDeclaration => 'arm: {
                     if !is_class_like(node.parent()) {
@@ -679,15 +676,11 @@ impl Checker {
                         context_type,
                         return_type,
                     );
-                    let _ = self.set(slot, sig);
+                    decorator_signature = sig;
                 }
                 _ => {}
             }
-            decorator_signature = self.get(slot);
-            if decorator_signature == self.any_signature {
-                decorator_signature = self.set(slot, decorator_signature);
-            }
-            self.end(frame);
+            decorator_signature = self.finish(frame, slot, decorator_signature);
         }
         if decorator_signature == self.any_signature {
             return SignatureId::NIL;
@@ -697,8 +690,7 @@ impl Checker {
 
     // Go: checker/checker.go:31051 newClassDecoratorContextType
     pub fn new_class_decorator_context_type(&mut self, class_type: TypeId) -> TypeId {
-        let f = self.get_global_class_decorator_context_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_decorator_context_type();
         self.try_create_type_reference(target, &[class_type])
     }
 
@@ -708,8 +700,7 @@ impl Checker {
         class_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_method_decorator_context_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_method_decorator_context_type();
         self.try_create_type_reference(target, &[class_type, value_type])
     }
 
@@ -719,8 +710,7 @@ impl Checker {
         class_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_getter_decorator_context_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_getter_decorator_context_type();
         self.try_create_type_reference(target, &[class_type, value_type])
     }
 
@@ -730,8 +720,7 @@ impl Checker {
         class_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_setter_decorator_context_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_setter_decorator_context_type();
         self.try_create_type_reference(target, &[class_type, value_type])
     }
 
@@ -741,10 +730,7 @@ impl Checker {
         this_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self
-            .get_global_class_accessor_decorator_context_type
-            .clone();
-        let target = f(self);
+        let target = self.get_global_class_accessor_decorator_context_type();
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
@@ -754,8 +740,7 @@ impl Checker {
         this_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_field_decorator_context_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_field_decorator_context_type();
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
@@ -846,8 +831,7 @@ impl Checker {
         this_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_accessor_decorator_target_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_accessor_decorator_target_type();
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
@@ -857,8 +841,7 @@ impl Checker {
         this_type: TypeId,
         value_type: TypeId,
     ) -> TypeId {
-        let f = self.get_global_class_accessor_decorator_result_type.clone();
-        let target = f(self);
+        let target = self.get_global_class_accessor_decorator_result_type();
         self.try_create_type_reference(target, &[this_type, value_type])
     }
 
@@ -952,8 +935,7 @@ impl Checker {
 
     // Go: checker/checker.go:31168 newTypedPropertyDescriptorType
     pub fn new_typed_property_descriptor_type(&mut self, property_type: TypeId) -> TypeId {
-        let f = self.get_global_typed_property_descriptor_type.clone();
-        let generic_global_type = f(self);
+        let generic_global_type = self.get_global_typed_property_descriptor_type();
         self.create_type_from_generic_global_type(generic_global_type, &[property_type])
     }
 
@@ -1395,12 +1377,13 @@ impl Checker {
             node_id: node,
             type_id: contextual_type,
         };
-        if let Some(&discriminated) = self.discriminated_contextual_types.get(&key) {
-            if discriminated.is_some() {
-                return discriminated;
-            }
+        let slot = DiscriminatedContextualType(key);
+        let mut discriminated = self.get(slot);
+        if discriminated.is_some() {
+            return discriminated;
         }
-        let mut discriminated =
+        let frame = self.begin();
+        discriminated =
             self.get_matching_union_constituent_for_object_literal(contextual_type, node);
         if discriminated.is_nil() {
             let mut discriminant_properties: Vec<Node> = Vec::new();
@@ -1437,9 +1420,7 @@ impl Checker {
             discriminated =
                 self.discriminate_type_by_discriminable_items(contextual_type, &mut discriminator);
         }
-        self.discriminated_contextual_types
-            .insert(key, discriminated);
-        discriminated
+        self.finish(frame, slot, discriminated)
     }
 
     // Go: checker/checker.go:31429 getMatchingUnionConstituentForObjectLiteral

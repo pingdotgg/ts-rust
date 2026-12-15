@@ -556,8 +556,7 @@ impl Checker {
         let mut linked = self.linked_symbol(node);
         if linked.is_nil() {
             let resolved = self.lookup_symbol_for_private_identifier_declaration(node.text(), node);
-            linked = resolved;
-            self.link_symbol(node, linked);
+            linked = self.link_symbol(node, resolved);
         }
         linked
     }
@@ -781,8 +780,7 @@ impl Checker {
         }
         let mut evaluated: Option<LiteralValue> = None;
         if !is_tagged_template_expression(node.parent()) {
-            let ev = self.evaluate.clone();
-            evaluated = ev(self, node, node).value;
+            evaluated = self.evaluate(node, node).value;
         }
         if let Some(value) = evaluated {
             // Go: `evaluated.(string)` type assertion; panics on any other value.

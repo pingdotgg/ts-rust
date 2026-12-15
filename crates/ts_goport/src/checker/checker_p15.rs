@@ -121,8 +121,7 @@ impl Checker {
         if !self.maybe_type_of_kind(source, TypeFlags::UNDEFINED) {
             return false;
         }
-        let contains_missing_type = self.contains_missing_type.clone();
-        contains_missing_type(self, target)
+        self.contains_missing_type(target)
     }
 
     // Go: checker/checker.go:13371 checkReferenceExpression
@@ -1109,9 +1108,10 @@ impl Checker {
         if let Some(answer) = self.const_type_variable_memo.get(key) {
             return answer;
         }
-        let mark = self.const_type_variable_memo.mark;
+        let mark = |c: &Checker| c.const_type_variable_memo.mark + c.unfinished_reads();
+        let before = mark(self);
         let answer = self.is_const_type_variable_walk(t, depth);
-        if self.const_type_variable_memo.mark == mark {
+        if mark(self) == before {
             self.const_type_variable_memo.put(key, answer);
         }
         answer
@@ -1570,8 +1570,7 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        self.link_symbol(node, resolved);
-        resolved
+        self.link_symbol(node, resolved)
     }
 
     // Go: checker/checker.go:14171 getResolvedSymbolOrNil

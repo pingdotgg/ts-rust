@@ -711,8 +711,7 @@ impl Checker {
     fn get_type_from_import_type_node_worker(&mut self, node: Node) -> TypeId {
         if !is_literal_import_type_node(node) {
             self.error(node.argument(), diag::String_literal_expected, args![]);
-            let unknown_symbol = self.unknown_symbol;
-            self.link_symbol(node, unknown_symbol);
+            let _ = self.link_symbol(node, self.unknown_symbol);
             return self.error_type;
         }
         let target_meaning = if node.is_type_of() {
@@ -730,8 +729,7 @@ impl Checker {
             import_attributes_type,
         );
         if inner_module_symbol.is_nil() {
-            let unknown_symbol = self.unknown_symbol;
-            self.link_symbol(node, unknown_symbol);
+            let _ = self.link_symbol(node, self.unknown_symbol);
             return self.error_type;
         }
         let module_symbol = self
@@ -798,9 +796,8 @@ impl Checker {
                     );
                     return self.error_type;
                 }
-                self.link_symbol(current, next);
-                self.link_symbol(current.parent(), next);
-                current_namespace = next;
+                current_namespace = self.link_symbol(current, next);
+                let _ = self.link_symbol(current.parent(), current_namespace);
             }
             self.resolve_import_symbol_type(node, current_namespace, target_meaning)
         } else if self
@@ -815,8 +812,7 @@ impl Checker {
                 diag::Module_0_does_not_refer_to_a_type_but_is_used_as_a_type_here_Did_you_mean_typeof_import_0
             };
             self.error(node, message, args![node.argument().literal().text()]);
-            let unknown_symbol = self.unknown_symbol;
-            self.link_symbol(node, unknown_symbol);
+            let _ = self.link_symbol(node, self.unknown_symbol);
             self.error_type
         }
     }
@@ -838,8 +834,8 @@ impl Checker {
         symbol: SymbolId,
         meaning: SymbolFlags,
     ) -> TypeId {
-        let resolved_symbol = self.resolve_symbol(symbol);
-        self.link_symbol(node, resolved_symbol);
+        let mut resolved_symbol = self.resolve_symbol(symbol);
+        resolved_symbol = self.link_symbol(node, resolved_symbol);
         if meaning == SymbolFlags::VALUE {
             // intentionally doesn't use resolved symbol so type is cached as expected on the alias
             let t = self.get_type_of_symbol(symbol);
@@ -870,28 +866,25 @@ impl Checker {
     }
 
     // Go: checker/checker.go:25254 getGlobalImportMetaExpressionType
-    pub fn get_global_import_meta_expression_type(&mut self) -> TypeId {
-        if self.deferred_global_import_meta_expression_type.is_nil() {
-            // Create a synthetic type `ImportMetaExpression { meta: MetaProperty }`
-            let symbol = self.new_symbol(SymbolFlags::NONE, "ImportMetaExpression");
-            let import_meta_type = (self.get_global_import_meta_type.clone())(self);
-            let meta_property_symbol =
-                self.new_symbol_ex(SymbolFlags::PROPERTY, "meta", CheckFlags::READONLY);
-            meta_property_symbol.set_parent(symbol);
-            self.value_symbol_links(meta_property_symbol)
-                .resolved_type()
-                .init(import_meta_type);
-            let members = self.create_symbol_table(&[meta_property_symbol]);
-            symbol.set_members(members);
-            let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
-            self.deferred_global_import_meta_expression_type = t;
-        }
-        self.deferred_global_import_meta_expression_type
+    // PORT: the function that keeps the type is in `lazy_globals`.
+    pub(super) fn create_import_meta_expression_type(&mut self) -> TypeId {
+        // Create a synthetic type `ImportMetaExpression { meta: MetaProperty }`
+        let symbol = self.new_symbol(SymbolFlags::NONE, "ImportMetaExpression");
+        let import_meta_type = self.get_global_import_meta_type();
+        let meta_property_symbol =
+            self.new_symbol_ex(SymbolFlags::PROPERTY, "meta", CheckFlags::READONLY);
+        meta_property_symbol.set_parent(symbol);
+        self.value_symbol_links(meta_property_symbol)
+            .resolved_type()
+            .init(import_meta_type);
+        let members = self.create_symbol_table(&[meta_property_symbol]);
+        symbol.set_members(members);
+        self.new_anonymous_type(symbol, members, &[], &[], &[])
     }
 
     // Go: checker/checker.go:25269 createIterableType
     pub fn create_iterable_type(&mut self, iterated_type: TypeId) -> TypeId {
-        let iterable = (self.get_global_iterable_type_checked.clone())(self);
+        let iterable = self.get_global_iterable_type_checked();
         let void_type = self.void_type;
         let undefined_type = self.undefined_type;
         self.create_type_from_generic_global_type(
@@ -1196,10 +1189,9 @@ impl Checker {
         let mut combined_flags = ObjectFlags::NONE;
         let flags = t.flags();
         if flags.intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::SUBSTITUTION) {
-            if !t
-                .object_flags()
-                .intersects(ObjectFlags::IS_GENERIC_TYPE_COMPUTED)
-            {
+            let mut known = self.get(GenericKind(t));
+            if known == ObjectFlags::NONE {
+                let frame = self.begin();
                 if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
                     for u in t.types() {
                         combined_flags |= self.get_generic_object_flags(u);
@@ -1209,11 +1201,10 @@ impl Checker {
                     combined_flags = self.get_generic_object_flags(d.base_type())
                         | self.get_generic_object_flags(d.constraint());
                 }
-                t.set_object_flags(
-                    t.object_flags() | ObjectFlags::IS_GENERIC_TYPE_COMPUTED | combined_flags,
-                );
+                known = ObjectFlags::IS_GENERIC_TYPE_COMPUTED | combined_flags;
+                known = self.finish(frame, GenericKind(t), known);
             }
-            return t.object_flags() & ObjectFlags::IS_GENERIC_TYPE;
+            return known & ObjectFlags::IS_GENERIC_TYPE;
         }
         if flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
             || self.is_generic_mapped_type(t)
@@ -1248,7 +1239,7 @@ impl Checker {
     /// The body of `is_generic_mapped_type` for a mapped type.
     #[inline(never)]
     fn is_generic_mapped_type_worker(&mut self, t: TypeId) -> bool {
-        if t.known_not_generic() {
+        if self.get(NotGeneric(t)).is_some() {
             return false;
         }
         let constraint = self.get_constraint_type_from_mapped_type(t);
@@ -1270,9 +1261,9 @@ impl Checker {
             // (Sentry: 0.6 M times for 40,000 types). Go repeats the
             // instantiation, which counts. Fast mode does not keep the count.
             // `any` can come from the instantiation limits, so it is not final.
-            t.set_known_not_generic(
-                crate::fast_mode::enabled() && !instantiated.flags().intersects(TypeFlags::ANY),
-            );
+            if crate::fast_mode::enabled() && !instantiated.flags().intersects(TypeFlags::ANY) {
+                let _ = self.set(NotGeneric(t), t);
+            }
         }
         false
     }

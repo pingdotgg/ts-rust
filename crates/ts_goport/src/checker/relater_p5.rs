@@ -1036,10 +1036,7 @@ impl Checker {
         let matches = (source == self.global_string_type && target == self.string_type)
             || (source == self.global_number_type && target == self.number_type)
             || (source == self.global_boolean_type && target == self.boolean_type)
-            || {
-                let get_global_es_symbol_type = self.get_global_es_symbol_type.clone();
-                source == get_global_es_symbol_type(self) && target == self.es_symbol_type
-            };
+            || { source == self.get_global_es_symbol_type() && target == self.es_symbol_type };
         if matches {
             let target_str = self.type_to_string_exported(target);
             let source_str = self.type_to_string_exported(source);

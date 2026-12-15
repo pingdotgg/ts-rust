@@ -161,7 +161,7 @@ pub struct NarrowedTypeKey {
 // UnionOfUnionKey
 
 // Go: checker/checker.go:165 UnionOfUnionKey
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UnionOfUnionKey {
     pub id1: TypeId,
     pub id2: TypeId,
@@ -401,7 +401,7 @@ impl Default for InferenceContext {
             inferences: Box::default(),
             signature: SignatureId::NIL,
             flags: InferenceFlags::NONE,
-            compare_types: nil_type_comparer(),
+            compare_types: Rc::new(|_, _, _, _| panic!("call of nil func")),
             mapper: MapperId::NIL,
             non_fixing_mapper: MapperId::NIL,
             time: FINAL,
@@ -555,27 +555,6 @@ pub struct IterationTypes {
     pub next_type: TypeId,
 }
 
-// Go: checker/checker.go:525 IterationTypesResolver
-// PORT: Go func fields are `Rc<dyn Fn(&mut Checker, ...)>`. Go
-// `*diagnostics.Message` fields are always set by
-// `initializeIterationResolvers`, so they are plain `&'static Message`.
-#[derive(Clone)]
-pub struct IterationTypesResolver {
-    pub iterator_symbol_name: String,
-    pub get_global_iterator_type: GlobalTypeFn,
-    pub get_global_iterable_type: GlobalTypeFn,
-    pub get_global_iterable_type_checked: GlobalTypeFn,
-    pub get_global_iterable_iterator_type: GlobalTypeFn,
-    pub get_global_iterable_iterator_type_checked: GlobalTypeFn,
-    pub get_global_iterator_object_type: GlobalTypeFn,
-    pub get_global_generator_type: GlobalTypeFn,
-    pub get_global_builtin_iterator_types: GlobalTypesFn,
-    pub resolve_iteration_type: Rc<dyn Fn(&mut Checker, TypeId, Node) -> TypeId>,
-    pub must_have_a_next_method_diagnostic: &'static Message,
-    pub must_be_a_method_diagnostic: &'static Message,
-    pub must_have_a_value_diagnostic: &'static Message,
-}
-
 // Go: checker/checker.go:541 WideningContext
 // PORT: Go `*WideningContext` links become `Rc<RefCell<WideningContext>>`;
 // a nil parent is `None`.
@@ -656,79 +635,6 @@ impl From<PseudoBigInt> for PseudoBigIntKey {
 // symbolaccessibility.go defines its constants and constructors.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SymbolTableID(pub u64);
-
-// PORT: type aliases for the Go func-typed `Checker` fields. They are plain
-// aliases, so code that spells out the `Rc<dyn Fn ...>` type still matches.
-/// Go `func() *Type`.
-pub type GlobalTypeFn = Rc<dyn Fn(&mut Checker) -> TypeId>;
-/// Go `func() *ast.Symbol`.
-pub type GlobalSymbolFn = Rc<dyn Fn(&mut Checker) -> SymbolId>;
-/// Go `func() []*Type`.
-pub type GlobalTypesFn = Rc<dyn Fn(&mut Checker) -> Vec<TypeId>>;
-/// Go `func(*Type) bool`.
-pub type TypeTestFn = Rc<dyn Fn(&mut Checker, TypeId) -> bool>;
-/// Go `func(*ast.Symbol, *ast.Symbol) int`.
-pub type CompareSymbolsFn = Rc<dyn Fn(&mut Checker, SymbolId, SymbolId) -> i32>;
-/// Go `func([]*ast.Symbol, []*ast.Symbol) int`.
-pub type CompareSymbolChainsFn = Rc<dyn Fn(&mut Checker, &[SymbolId], &[SymbolId]) -> i32>;
-
-// PORT: placeholders for Go func fields before `NewChecker` assigns them.
-// Calling one panics, like calling a nil Go func.
-fn nil_global_type_fn() -> GlobalTypeFn {
-    Rc::new(|_: &mut Checker| -> TypeId { panic!("call of nil func") })
-}
-
-fn nil_global_symbol_fn() -> GlobalSymbolFn {
-    Rc::new(|_: &mut Checker| -> SymbolId { panic!("call of nil func") })
-}
-
-fn nil_type_test_fn() -> TypeTestFn {
-    Rc::new(|_: &mut Checker, _: TypeId| -> bool { panic!("call of nil func") })
-}
-
-fn nil_compare_symbols_fn() -> CompareSymbolsFn {
-    Rc::new(|_: &mut Checker, _: SymbolId, _: SymbolId| -> i32 { panic!("call of nil func") })
-}
-
-fn nil_compare_symbol_chains_fn() -> CompareSymbolChainsFn {
-    Rc::new(|_: &mut Checker, _: &[SymbolId], _: &[SymbolId]| -> i32 { panic!("call of nil func") })
-}
-
-fn nil_type_comparer() -> TypeComparer {
-    Rc::new(
-        |_: &mut Checker, _: TypeId, _: TypeId, _: bool| -> Ternary { panic!("call of nil func") },
-    )
-}
-
-fn nil_evaluator() -> Evaluator {
-    Rc::new(|_: &mut Checker, _: Node, _: Node| -> EvaluatorResult { panic!("call of nil func") })
-}
-
-// PORT: stands for a nil `*IterationTypesResolver`. Every func field panics.
-// The message fields need some `&'static Message`; Go never reads them from
-// a nil resolver, so the values are never observed.
-fn nil_iteration_types_resolver() -> Rc<IterationTypesResolver> {
-    Rc::new(IterationTypesResolver {
-        iterator_symbol_name: String::new(),
-        get_global_iterator_type: nil_global_type_fn(),
-        get_global_iterable_type: nil_global_type_fn(),
-        get_global_iterable_type_checked: nil_global_type_fn(),
-        get_global_iterable_iterator_type: nil_global_type_fn(),
-        get_global_iterable_iterator_type_checked: nil_global_type_fn(),
-        get_global_iterator_object_type: nil_global_type_fn(),
-        get_global_generator_type: nil_global_type_fn(),
-        get_global_builtin_iterator_types: Rc::new(|_: &mut Checker| -> Vec<TypeId> {
-            panic!("call of nil func")
-        }),
-        resolve_iteration_type: Rc::new(|_: &mut Checker, _: TypeId, _: Node| -> TypeId {
-            panic!("call of nil func")
-        }),
-        must_have_a_next_method_diagnostic: diag::An_iterator_must_have_a_next_method,
-        must_be_a_method_diagnostic: diag::The_0_property_of_an_iterator_must_be_a_method,
-        must_have_a_value_diagnostic:
-            diag::The_type_returned_by_the_0_method_of_an_iterator_must_have_a_value_property,
-    })
-}
 
 /// The instantiation cache of one active mapper (an entry of Go
 /// `activeTypeMappersCaches`, keyed by a `keyBuilder` hash).
@@ -839,79 +745,22 @@ impl FlatKey for Name {
     }
 }
 
-// Checker
-
-// Go: checker/checker.go:588 Checker
-// PORT: Go fields keep their order and snake names. Differences:
-// - `program Program` is `&'static GoProgram` (the installed `prog()`).
-// - `symbolArena`, `signatureArena`, `indexInfoArena` are replaced by the
-//   object heap of the checker (`heap`), see `checker/type_objects.rs`.
-// - `regExpScanner` (Go scanner) and `mu` are out of scope (scanner object,
-//   concurrency) and are not fields. The nil-able Go `ctx` is
-//   `Option<Context>`. `tracer` is the last field (see `crate::tracing`).
-//   `emitResolverLinks` (ts#64649) is in `links`. The
-//   `emit_resolver` field is not in Go N' (ts#64649 removed `emitResolver`
-//   and `emitResolverOnce`): it keeps the resolver of `get_emit_resolver`,
-//   which the declarations symbol tracker and declaration diagnostics use
-//   (see its note).
-// - `sync.Once` fields become `bool` "done" flags.
-// - `*T` pools and shared structs (`*Relation`, `*Relater`,
-//   `*InferenceState`) are `Rc<RefCell<T>>`; nil-able ones are `Option`.
-//   `*FlowState` is `&mut FlowState` on the walk's stack, with no free list
-//   (see `FlowState`).
-// - `ast.NodeId` map keys are `Node` handles.
-pub struct Checker {
-    pub id: u32,
+/// The part of a checker that its start makes (`Checker::new`) and that
+/// nothing changes later: options, special types, global types. All checkers
+/// that share their types have the same one.
+///
+/// Not in Go. `Checker` gives these fields as its own (`Deref`), but only to
+/// read them.
+#[derive(Clone)]
+pub struct Fixed {
     pub program: &'static GoProgram,
     pub compiler_options: &'static CompilerOptions,
-    pub files: Vec<Node>,
     /// Not in Go: a file of the program is a JS file.
     pub has_js_files: bool,
-    pub file_index_map: FxHashMap<Node, i32>,
-    pub compare_symbols: CompareSymbolsFn,
-    pub compare_symbol_chains: CompareSymbolChainsFn,
-    pub type_count: u32,
-    pub symbol_count: u32,
-    pub signature_count: u32,
-    /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
-    /// every call (`class_local_type_parameters`).
-    pub class_local_type_parameters: HMap<TypeId, List<TypeId>>,
-    /// Go `UnionType.constituentMap`, by union type (`get_key_property_name`).
-    pub constituent_maps: FxHashMap<TypeId, HMap<TypeId, TypeId>>,
-    /// Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`, by
-    /// type. Only the node builder fills it.
-    pub object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
-    pub total_instantiation_count: u32,
-    /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
-    /// since the check of the current file started.
-    pub order_signs: crate::program::OrderSigns,
-    /// Fast mode, not in Go: the types whose base constraint depends on a
-    /// cut (`OrderSigns::cut_constraint`).
-    pub cut_constraints: FxHashSet<TypeId>,
-    /// PERF (identmatch1, not in Go): the count of member resolves of
-    /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
-    /// mapped types) that ended with an empty resolved type. Go's
-    /// IsEmptyAnonymousObjectType (checker.go:27077) reads
-    /// `MEMBERS_RESOLVED` and does not resolve, so its answer for such a
-    /// type goes from false to true at that resolve and at no other time
-    /// outside it. `normalize_for_matching` keeps a normalized type only
-    /// while this count does not move.
-    pub empty_anonymous_resolves: u32,
-    pub instantiation_count: u32,
-    pub instantiation_stack: Vec<TypeId>,
-    pub conditional_constraint_depth: u32,
-    /// PERF (constvar1, not in Go): see `ConstTypeVariableMemo`.
-    pub(crate) const_type_variable_memo: crate::checker::checker_p15::ConstTypeVariableMemo,
-    pub inline_level: i32,
-    pub serialization_level: i32,
-    pub current_node: Node,
-    /// The file that `check_source_file` checks now, or nil. Not in Go.
-    pub checking_file: Node,
-    pub variance_type_parameter: TypeId,
+    pub file_index_map: Arc<FxHashMap<Node, i32>>,
     pub language_version: ScriptTarget,
     pub module_kind: ModuleKind,
     pub module_resolution_kind: ModuleResolutionKind,
-    pub is_inference_partially_blocked: bool,
     pub legacy_decorators: bool,
     pub emit_standard_class_fields: bool,
     pub strict_null_checks: bool,
@@ -924,80 +773,16 @@ pub struct Checker {
     pub use_unknown_in_catch_variables: bool,
     pub exact_optional_property_types: bool,
     pub can_collect_symbol_alias_accessibility_data: bool,
-    pub emit_resolver: Option<Rc<crate::checker::emit_resolver_p1::EmitResolver>>,
-    pub was_canceled: bool,
     pub array_variances: List<VarianceFlags>,
     pub globals: SymbolTable,
-    pub evaluate: Evaluator,
-    pub string_literal_types: FlatMap<Name, TypeId>,
-    pub number_literal_types: FxHashMap<NumberKey, TypeId>,
-    pub nan_type: TypeId,
-    pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
-    pub enum_literal_types: FxHashMap<EnumLiteralKey, TypeId>,
-    pub enum_nan_literal_types: FxHashMap<SymbolId, TypeId>,
-    pub indexed_access_types: CacheKeyMap<TypeId>,
-    pub template_literal_types: CacheKeyMap<TypeId>,
-    pub string_mapping_types: FxHashMap<StringMappingKey, TypeId>,
-    pub unique_es_symbol_types: FxHashMap<SymbolId, TypeId>,
-    pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
-    pub this_expando_locations: FxHashMap<SymbolId, Node>,
-    pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
-    pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
-    /// By the specifier node: the last `location` and its module symbol
-    /// (`resolve_external_module_name`).
-    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
-    /// Only in fast mode: the signature of the intrinsic JSX elements with
-    /// this JSX namespace and attributes type.
-    pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
-    /// Not in Go: the results of `find_applicable_index_info` for the long
-    /// lists, by the list and the key type.
-    pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
-    /// Not in Go: the `resolve_structured_type_members_slow` calls that run
-    /// now. Such a type can have an incomplete member table.
-    pub members_in_progress: u32,
-    pub instantiation_expression_types: FxHashMap<InstantiationExpressionKey, TypeId>,
-    pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
-    pub marker_types: FxHashSet<TypeId>,
-    pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
-    // Go: checker/checker.go:653 constructorOrFunctionChecked (ts#64739)
-    pub constructor_or_function_checked: FxHashSet<SymbolId>,
     pub undefined_symbol: SymbolId,
     pub arguments_symbol: SymbolId,
     pub require_symbol: SymbolId,
     pub unknown_symbol: SymbolId,
-    pub unresolved_symbols: FxHashMap<String, SymbolId>,
-    pub error_types: CacheKeyMap<TypeId>,
     pub global_this_symbol: SymbolId,
-    pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
-    pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
-    /// PORT: port-only memo of the spelling suggestion from the globals
-    /// table, by name id and meaning (`get_suggestion_for_symbol_name_lookup`),
-    /// with the `merge_version` from before its scan. Read and filled only
-    /// when `globals_complete` is set.
-    pub global_spelling_suggestions: FxHashMap<(u32, SymbolFlags), (u64, GlobalSpellingSuggestion)>,
     /// PORT: port-only. Set at the end of `initialize_checker`. After that,
     /// nothing adds names to the globals table or removes them.
     pub globals_complete: bool,
-    pub tuple_types: CacheKeyMap<TypeId>,
-    pub union_types: FxHashMap<CacheHashKey, TypeId>,
-    pub union_of_union_types: FxHashMap<UnionOfUnionKey, TypeId>,
-    /// PERF (unionmemo1, not in Go): see `UnionCalls`.
-    pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
-    /// PERF (not in Go): see `union_runs`.
-    pub(crate) type_order: crate::checker::union_runs::TypeOrder,
-    pub properties_types: FxHashMap<PropertiesTypesKey, TypeId>,
-    pub diagnostics: DiagnosticsCollection,
-    pub suggestion_diagnostics: DiagnosticsCollection,
-    pub merged_symbols: FxHashMap<SymbolId, SymbolId>,
-    // Go N' checker.go:673 mergedExportsChecked (ts#64566)
-    pub merged_exports_checked: FxHashSet<SymbolId>,
-    pub factory: NodeFactory,
-    /// All link stores of Go (`links.rs`).
-    pub links: crate::checker::links::Links,
-    // ts#64469, Go N' checker.go:701. Go nil is `None`.
-    pub external_module_containers:
-        Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
-    pub pattern_for_type: FxHashMap<TypeId, Node>,
     pub any_type: TypeId,
     pub auto_type: TypeId,
     pub wildcard_type: TypeId,
@@ -1036,7 +821,6 @@ pub struct Checker {
     pub numeric_string_type: TypeId,
     pub unique_literal_type: TypeId,
     pub unique_literal_mapper: MapperId,
-    pub reliability_flags: RelationComparisonResult,
     pub report_unreliable_mapper: MapperId,
     pub report_unmeasurable_mapper: MapperId,
     pub restrictive_mapper: MapperId,
@@ -1062,28 +846,19 @@ pub struct Checker {
     pub unknown_signature: SignatureId,
     pub resolving_signature: SignatureId,
     pub silent_never_signature: SignatureId,
-    pub cached_arguments_referenced: FxHashMap<Node, bool>,
     pub enum_number_index_info: IndexInfoId,
     pub any_base_type_index_info: IndexInfoId,
-    pub pattern_ambient_modules: Vec<PatternAmbientModule>,
+    pub pattern_ambient_modules: Arc<[PatternAmbientModule]>,
     /// PORT: the Go bytes (`go_string_bytes`) of the prefix and suffix of each
-    /// `pattern_ambient_modules` entry, in the same order. Written with the list
-    /// (checker_p02 `initialize_checker` and `merge_pattern_ambient_modules`), so a
-    /// pattern test does not convert them again.
-    pub pattern_ambient_module_go_bytes: Vec<(Vec<u8>, Vec<u8>)>,
+    /// `pattern_ambient_modules` entry, in the same order, so that a pattern
+    /// test does not convert them again.
+    pub pattern_ambient_module_go_bytes: Arc<[(Vec<u8>, Vec<u8>)]>,
     pub pattern_ambient_module_augmentations: SymbolTable,
     pub pattern_ambient_module_augmentation_targets: SymbolTable,
-    pub module_import_attributes_types: FxHashMap<SymbolId, TypeId>,
     pub global_object_type: TypeId,
     pub global_function_type: TypeId,
     pub global_callable_function_type: TypeId,
     pub global_newable_function_type: TypeId,
-    /// PERF: `get_property_of_type_ex`'s filters of the member
-    /// names of the 4 types above (`augment_lookups_miss`). A type's filter
-    /// is built when its members are set (`augment_members_set`), dropped
-    /// at the base types reset (`drop_augment_filter_of`), and built again
-    /// after each module augmentation merge (`rebuild_augment_filters`).
-    pub augment_filters: AugmentFilters,
     pub global_array_type: TypeId,
     pub global_readonly_array_type: TypeId,
     pub global_string_type: TypeId,
@@ -1094,12 +869,293 @@ pub struct Checker {
     pub any_array_type: TypeId,
     pub auto_array_type: TypeId,
     pub any_readonly_array_type: TypeId,
-    pub deferred_global_import_meta_expression_type: TypeId,
-    pub contextual_binding_patterns: Vec<(Node, Time)>,
     pub empty_string_type: TypeId,
     pub zero_type: TypeId,
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
+    /// nevfast1: `GOPORT_FAST_NEVER_ORDER=1` (`fast_never_order_from_env`).
+    /// Not in Go. Set once at creation; on, `some_property_reduces_to_never`
+    /// tests the names in the port's faster order.
+    pub(crate) fast_never_order: bool,
+    /// The global types and symbols that are looked up later.
+    pub(crate) lazy_globals: LazyGlobals,
+}
+
+impl std::ops::Deref for Checker {
+    type Target = Fixed;
+    #[inline(always)]
+    fn deref(&self) -> &Fixed {
+        &self.fixed
+    }
+}
+
+impl Fixed {
+    fn new(program: &'static GoProgram, files: &[Node]) -> Self {
+        let compiler_options = &program.options;
+        Self {
+            program,
+            compiler_options,
+            has_js_files: files.iter().any(|&file| is_source_file_js(file)),
+            file_index_map: Arc::new(create_file_index_map(files)),
+            language_version: compiler_options.get_emit_script_target(),
+            module_kind: compiler_options.get_emit_module_kind(),
+            module_resolution_kind: compiler_options.get_module_resolution_kind(),
+            legacy_decorators: compiler_options.experimental_decorators == Tristate::True,
+            emit_standard_class_fields: compiler_options.get_emit_standard_class_fields(),
+            strict_null_checks: compiler_options
+                .get_strict_option_value(compiler_options.strict_null_checks),
+            strict_function_types: compiler_options
+                .get_strict_option_value(compiler_options.strict_function_types),
+            strict_bind_call_apply: compiler_options
+                .get_strict_option_value(compiler_options.strict_bind_call_apply),
+            strict_property_initialization: compiler_options
+                .get_strict_option_value(compiler_options.strict_property_initialization),
+            strict_builtin_iterator_return: compiler_options
+                .get_strict_option_value(compiler_options.strict_builtin_iterator_return),
+            no_implicit_any: compiler_options
+                .get_strict_option_value(compiler_options.no_implicit_any),
+            no_implicit_this: compiler_options
+                .get_strict_option_value(compiler_options.no_implicit_this),
+            use_unknown_in_catch_variables: compiler_options
+                .get_strict_option_value(compiler_options.use_unknown_in_catch_variables),
+            exact_optional_property_types: compiler_options.exact_optional_property_types
+                == Tristate::True,
+            can_collect_symbol_alias_accessibility_data: compiler_options
+                .verbatim_module_syntax
+                .is_false_or_unknown(),
+            array_variances: List::NIL,
+            globals: SymbolTable::NIL,
+            undefined_symbol: SymbolId::NIL,
+            arguments_symbol: SymbolId::NIL,
+            require_symbol: SymbolId::NIL,
+            unknown_symbol: SymbolId::NIL,
+            global_this_symbol: SymbolId::NIL,
+            globals_complete: false,
+            any_type: TypeId::NIL,
+            auto_type: TypeId::NIL,
+            wildcard_type: TypeId::NIL,
+            blocked_string_type: TypeId::NIL,
+            error_type: TypeId::NIL,
+            unresolved_type: TypeId::NIL,
+            non_inferrable_any_type: TypeId::NIL,
+            intrinsic_marker_type: TypeId::NIL,
+            unknown_type: TypeId::NIL,
+            undefined_type: TypeId::NIL,
+            undefined_widening_type: TypeId::NIL,
+            missing_type: TypeId::NIL,
+            undefined_or_missing_type: TypeId::NIL,
+            optional_type: TypeId::NIL,
+            null_type: TypeId::NIL,
+            null_widening_type: TypeId::NIL,
+            string_type: TypeId::NIL,
+            number_type: TypeId::NIL,
+            bigint_type: TypeId::NIL,
+            regular_false_type: TypeId::NIL,
+            false_type: TypeId::NIL,
+            regular_true_type: TypeId::NIL,
+            true_type: TypeId::NIL,
+            boolean_type: TypeId::NIL,
+            es_symbol_type: TypeId::NIL,
+            void_type: TypeId::NIL,
+            never_type: TypeId::NIL,
+            silent_never_type: TypeId::NIL,
+            implicit_never_type: TypeId::NIL,
+            unreachable_never_type: TypeId::NIL,
+            non_primitive_type: TypeId::NIL,
+            string_or_number_type: TypeId::NIL,
+            string_number_symbol_type: TypeId::NIL,
+            number_or_big_int_type: TypeId::NIL,
+            template_constraint_type: TypeId::NIL,
+            numeric_string_type: TypeId::NIL,
+            unique_literal_type: TypeId::NIL,
+            unique_literal_mapper: MapperId::NIL,
+            report_unreliable_mapper: MapperId::NIL,
+            report_unmeasurable_mapper: MapperId::NIL,
+            restrictive_mapper: MapperId::NIL,
+            permissive_mapper: MapperId::NIL,
+            empty_object_type: TypeId::NIL,
+            empty_jsx_object_type: TypeId::NIL,
+            empty_fresh_jsx_object_type: TypeId::NIL,
+            empty_type_literal_type: TypeId::NIL,
+            unknown_empty_object_type: TypeId::NIL,
+            unknown_union_type: TypeId::NIL,
+            empty_generic_type: TypeId::NIL,
+            any_function_type: TypeId::NIL,
+            no_constraint_type: TypeId::NIL,
+            circular_constraint_type: TypeId::NIL,
+            resolving_default_type: TypeId::NIL,
+            marker_super_type: TypeId::NIL,
+            marker_sub_type: TypeId::NIL,
+            marker_other_type: TypeId::NIL,
+            marker_super_type_for_check: TypeId::NIL,
+            marker_sub_type_for_check: TypeId::NIL,
+            no_type_predicate: TypePredicateId::NIL,
+            any_signature: SignatureId::NIL,
+            unknown_signature: SignatureId::NIL,
+            resolving_signature: SignatureId::NIL,
+            silent_never_signature: SignatureId::NIL,
+            enum_number_index_info: IndexInfoId::NIL,
+            any_base_type_index_info: IndexInfoId::NIL,
+            pattern_ambient_modules: Arc::default(),
+            pattern_ambient_module_go_bytes: Arc::default(),
+            pattern_ambient_module_augmentations: SymbolTable::NIL,
+            pattern_ambient_module_augmentation_targets: SymbolTable::NIL,
+            global_object_type: TypeId::NIL,
+            global_function_type: TypeId::NIL,
+            global_callable_function_type: TypeId::NIL,
+            global_newable_function_type: TypeId::NIL,
+            global_array_type: TypeId::NIL,
+            global_readonly_array_type: TypeId::NIL,
+            global_string_type: TypeId::NIL,
+            global_number_type: TypeId::NIL,
+            global_boolean_type: TypeId::NIL,
+            global_reg_exp_type: TypeId::NIL,
+            global_this_type: TypeId::NIL,
+            any_array_type: TypeId::NIL,
+            auto_array_type: TypeId::NIL,
+            any_readonly_array_type: TypeId::NIL,
+            empty_string_type: TypeId::NIL,
+            zero_type: TypeId::NIL,
+            zero_big_int_type: TypeId::NIL,
+            typeof_type: TypeId::NIL,
+            fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
+            lazy_globals: LazyGlobals::NIL,
+        }
+    }
+}
+
+// Checker
+
+// Go: checker/checker.go:588 Checker
+// PORT: Go fields keep their order and snake names. Differences:
+// - `program Program` is `&'static GoProgram` (the installed `prog()`).
+// - What does not change after `NewChecker` is in `Fixed`.
+// - `symbolArena`, `signatureArena`, `indexInfoArena` are replaced by the
+//   object heap of the checker (`heap`), see `checker/type_objects.rs`.
+// - `regExpScanner` (Go scanner) and `mu` are out of scope (scanner object,
+//   concurrency) and are not fields. The nil-able Go `ctx` is
+//   `Option<Context>`. `tracer` is the last field (see `crate::tracing`).
+//   `emitResolverLinks` (ts#64649) is in `links`. The
+//   `emit_resolver` field is not in Go N' (ts#64649 removed `emitResolver`
+//   and `emitResolverOnce`): it keeps the resolver of `get_emit_resolver`,
+//   which the declarations symbol tracker and declaration diagnostics use
+//   (see its note).
+// - `sync.Once` fields become `bool` "done" flags.
+// - `*T` pools and shared structs (`*Relation`, `*Relater`,
+//   `*InferenceState`) are `Rc<RefCell<T>>`; nil-able ones are `Option`.
+//   `*FlowState` is `&mut FlowState` on the walk's stack, with no free list
+//   (see `FlowState`).
+// - `ast.NodeId` map keys are `Node` handles.
+pub struct Checker {
+    pub id: u32,
+    pub(crate) fixed: Fixed,
+    pub type_count: u32,
+    pub symbol_count: u32,
+    pub signature_count: u32,
+    /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
+    /// every call (`class_local_type_parameters`).
+    pub class_local_type_parameters: HMap<TypeId, List<TypeId>>,
+    /// Go `UnionType.constituentMap`, by union type (`get_key_property_name`).
+    pub constituent_maps: FxHashMap<TypeId, HMap<TypeId, TypeId>>,
+    /// Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`, by
+    /// type. Only the node builder fills it.
+    pub object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
+    pub total_instantiation_count: u32,
+    /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
+    /// since the check of the current file started.
+    pub order_signs: crate::program::OrderSigns,
+    /// Fast mode, not in Go: the types whose base constraint depends on a
+    /// cut (`OrderSigns::cut_constraint`).
+    pub cut_constraints: FxHashSet<TypeId>,
+    /// PERF (identmatch1, not in Go): the count of member resolves of
+    /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
+    /// mapped types) that ended with an empty resolved type. Go's
+    /// IsEmptyAnonymousObjectType (checker.go:27077) reads
+    /// `MEMBERS_RESOLVED` and does not resolve, so its answer for such a
+    /// type goes from false to true at that resolve and at no other time
+    /// outside it. `normalize_for_matching` keeps a normalized type only
+    /// while this count does not move.
+    pub empty_anonymous_resolves: u32,
+    pub instantiation_count: u32,
+    pub instantiation_stack: Vec<TypeId>,
+    pub conditional_constraint_depth: u32,
+    /// PERF (constvar1, not in Go): see `ConstTypeVariableMemo`.
+    pub(crate) const_type_variable_memo: crate::checker::checker_p15::ConstTypeVariableMemo,
+    pub inline_level: i32,
+    pub serialization_level: i32,
+    pub current_node: Node,
+    /// The file that `check_source_file` checks now, or nil. Not in Go.
+    pub checking_file: Node,
+    pub variance_type_parameter: TypeId,
+    pub is_inference_partially_blocked: bool,
+    pub emit_resolver: Option<Rc<crate::checker::emit_resolver_p1::EmitResolver>>,
+    pub was_canceled: bool,
+    pub string_literal_types: FlatMap<Name, TypeId>,
+    pub number_literal_types: FxHashMap<NumberKey, TypeId>,
+    pub nan_type: TypeId,
+    pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
+    pub enum_literal_types: FxHashMap<EnumLiteralKey, TypeId>,
+    pub enum_nan_literal_types: FxHashMap<SymbolId, TypeId>,
+    pub indexed_access_types: CacheKeyMap<TypeId>,
+    pub template_literal_types: CacheKeyMap<TypeId>,
+    pub string_mapping_types: FxHashMap<StringMappingKey, TypeId>,
+    pub unique_es_symbol_types: FxHashMap<SymbolId, TypeId>,
+    pub this_expando_kinds: FxHashMap<SymbolId, ThisAssignmentDeclarationKind>,
+    pub this_expando_locations: FxHashMap<SymbolId, Node>,
+    pub undefined_properties: FxHashMap<SymbolId, SymbolId>,
+    /// By the specifier node: the last `location` and its module symbol
+    /// (`resolve_external_module_name`).
+    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
+    /// Only in fast mode: the signature of the intrinsic JSX elements with
+    /// this JSX namespace and attributes type.
+    pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
+    /// Not in Go: the results of `find_applicable_index_info` for the long
+    /// lists, by the list and the key type.
+    pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
+    /// Not in Go: the `resolve_structured_type_members_slow` calls that run
+    /// now. Such a type can have an incomplete member table.
+    pub members_in_progress: u32,
+    pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
+    pub marker_types: FxHashSet<TypeId>,
+    pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
+    // Go: checker/checker.go:653 constructorOrFunctionChecked (ts#64739)
+    pub constructor_or_function_checked: FxHashSet<SymbolId>,
+    pub unresolved_symbols: FxHashMap<String, SymbolId>,
+    pub error_types: CacheKeyMap<TypeId>,
+    pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
+    pub class_expression_name_tables: FxHashMap<Node, SymbolTable>,
+    /// PORT: port-only memo of the spelling suggestion from the globals
+    /// table, by name id and meaning (`get_suggestion_for_symbol_name_lookup`),
+    /// with the `merge_version` from before its scan. Read and filled only
+    /// when `globals_complete` is set.
+    pub global_spelling_suggestions: FxHashMap<(u32, SymbolFlags), (u64, GlobalSpellingSuggestion)>,
+    pub tuple_types: CacheKeyMap<TypeId>,
+    pub union_types: FxHashMap<CacheHashKey, TypeId>,
+    /// PERF (unionmemo1, not in Go): see `UnionCalls`.
+    pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
+    /// PERF (not in Go): see `union_runs`.
+    pub(crate) type_order: crate::checker::union_runs::TypeOrder,
+    pub diagnostics: DiagnosticsCollection,
+    pub suggestion_diagnostics: DiagnosticsCollection,
+    pub merged_symbols: FxHashMap<SymbolId, SymbolId>,
+    // Go N' checker.go:673 mergedExportsChecked (ts#64566)
+    pub merged_exports_checked: FxHashSet<SymbolId>,
+    pub factory: NodeFactory,
+    /// All link stores of Go (`links.rs`).
+    pub links: crate::checker::links::Links,
+    // ts#64469, Go N' checker.go:701. Go nil is `None`.
+    pub external_module_containers:
+        Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
+    pub pattern_for_type: FxHashMap<TypeId, Node>,
+    pub reliability_flags: RelationComparisonResult,
+    pub cached_arguments_referenced: FxHashMap<Node, bool>,
+    /// PERF: `get_property_of_type_ex`'s filters of the member
+    /// names of the 4 types above (`augment_lookups_miss`). A type's filter
+    /// is built when its members are set (`augment_members_set`), dropped
+    /// at the base types reset (`drop_augment_filter_of`), and built again
+    /// after each module augmentation merge (`rebuild_augment_filters`).
+    pub augment_filters: AugmentFilters,
+    pub contextual_binding_patterns: Vec<(Node, Time)>,
     pub type_resolutions: Vec<TypeResolution>,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
@@ -1157,71 +1213,6 @@ pub struct Checker {
     pub assignable_relation: Rc<RefCell<Relation>>,
     pub comparable_relation: Rc<RefCell<Relation>>,
     pub identity_relation: Rc<RefCell<Relation>>,
-    pub enum_relation: FxHashMap<EnumRelationKey, RelationComparisonResult>,
-    pub get_global_es_symbol_type: GlobalTypeFn,
-    pub get_global_big_int_type: GlobalTypeFn,
-    pub get_global_import_meta_type: GlobalTypeFn,
-    pub get_global_import_attributes_type: GlobalTypeFn,
-    pub get_global_import_attributes_type_checked: GlobalTypeFn,
-    pub get_global_non_nullable_type_alias_or_nil: GlobalSymbolFn,
-    pub get_global_extract_symbol: GlobalSymbolFn,
-    pub get_global_disposable_type: GlobalTypeFn,
-    pub get_global_async_disposable_type: GlobalTypeFn,
-    pub get_global_awaited_symbol: GlobalSymbolFn,
-    pub get_global_awaited_symbol_or_nil: GlobalSymbolFn,
-    pub get_global_na_n_symbol_or_nil: GlobalSymbolFn,
-    pub get_global_record_symbol: GlobalSymbolFn,
-    pub get_global_template_strings_array_type: GlobalTypeFn,
-    pub get_global_es_symbol_constructor_symbol_or_nil: GlobalSymbolFn,
-    pub get_global_es_symbol_constructor_type_symbol_or_nil: GlobalSymbolFn,
-    pub get_global_import_call_options_type: GlobalTypeFn,
-    pub get_global_import_call_options_type_checked: GlobalTypeFn,
-    pub get_global_promise_type: GlobalTypeFn,
-    pub get_global_promise_type_checked: GlobalTypeFn,
-    pub get_global_promise_like_type: GlobalTypeFn,
-    // ts#63915, Go N' checker.go:854
-    pub get_global_abstract_module_source_type: GlobalTypeFn,
-    pub get_global_promise_constructor_symbol: GlobalSymbolFn,
-    pub get_global_promise_constructor_symbol_or_nil: GlobalSymbolFn,
-    pub get_global_omit_symbol: GlobalSymbolFn,
-    pub get_global_no_infer_symbol_or_nil: GlobalSymbolFn,
-    pub get_global_iterator_type: GlobalTypeFn,
-    pub get_global_iterable_type: GlobalTypeFn,
-    pub get_global_iterable_type_checked: GlobalTypeFn,
-    pub get_global_iterable_iterator_type: GlobalTypeFn,
-    pub get_global_iterable_iterator_type_checked: GlobalTypeFn,
-    pub get_global_iterator_object_type: GlobalTypeFn,
-    pub get_global_generator_type: GlobalTypeFn,
-    pub get_global_async_iterator_type: GlobalTypeFn,
-    pub get_global_async_iterable_type: GlobalTypeFn,
-    pub get_global_async_iterable_type_checked: GlobalTypeFn,
-    pub get_global_async_iterable_iterator_type: GlobalTypeFn,
-    pub get_global_async_iterable_iterator_type_checked: GlobalTypeFn,
-    pub get_global_async_iterator_object_type: GlobalTypeFn,
-    pub get_global_async_generator_type: GlobalTypeFn,
-    pub get_global_iterator_yield_result_type: GlobalTypeFn,
-    pub get_global_iterator_return_result_type: GlobalTypeFn,
-    pub get_global_typed_property_descriptor_type: GlobalTypeFn,
-    pub get_global_class_decorator_context_type: GlobalTypeFn,
-    pub get_global_class_method_decorator_context_type: GlobalTypeFn,
-    pub get_global_class_getter_decorator_context_type: GlobalTypeFn,
-    pub get_global_class_setter_decorator_context_type: GlobalTypeFn,
-    /// Go field with a typo; Go never assigns it.
-    pub get_global_class_accessor_decorator_contxt_type: GlobalTypeFn,
-    pub get_global_class_accessor_decorator_context_type: GlobalTypeFn,
-    pub get_global_class_accessor_decorator_target_type: GlobalTypeFn,
-    pub get_global_class_accessor_decorator_result_type: GlobalTypeFn,
-    pub get_global_class_field_decorator_context_type: GlobalTypeFn,
-    /// Go `*IterationTypesResolver`. PORT: not an `Option`; Go reads these
-    /// only after `initializeIterationResolvers`, so a placeholder whose func
-    /// fields panic (see `nil_iteration_types_resolver`) stands for nil.
-    pub sync_iteration_types_resolver: Rc<IterationTypesResolver>,
-    pub async_iteration_types_resolver: Rc<IterationTypesResolver>,
-    pub is_primitive_or_object_or_empty_type: TypeTestFn,
-    pub contains_missing_type: TypeTestFn,
-    // PORT: Go field `couldContainTypeVariables` is the `#[inline]` method
-    // `Checker::could_contain_type_variables` (fnfields.rs), not a stored fn.
-    pub is_string_index_signature_only_type: TypeTestFn,
     pub compare_types_assignable: TypeComparer,
     pub _jsx_namespace: Name,
     pub _jsx_factory_entity: Node,
@@ -1268,10 +1259,6 @@ pub struct Checker {
     pub(crate) weak_bits_off: bool,
     /// PERF: not in Go. See `is_type_subset_of_union`.
     pub(crate) union_subset_answers: FxHashMap<(TypeId, TypeId), bool>,
-    /// nevfast1: `GOPORT_FAST_NEVER_ORDER=1` (`fast_never_order_from_env`).
-    /// Not in Go. Set once at creation; on, `some_property_reduces_to_never`
-    /// tests the names in the port's faster order.
-    pub(crate) fast_never_order: bool,
     /// Go `freePropertyCounts` (checker.go:694): the empty count maps that
     /// `some_property_reduces_to_never` reuses
     /// (`get_temporary_property_counts`).
@@ -1340,20 +1327,12 @@ impl Checker {
     pub fn new(checker_index: usize) -> Checker {
         bind_all();
         let program = prog();
-        let compiler_options = &program.options;
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
-        let file_index_map = create_file_index_map(&files);
         let links = crate::checker::links::Links::default();
         let flow_bit = crate::ast::checker_bit(links.number());
         let mut c = Checker {
             id: u32::try_from(checker_index + 1).expect("checker id overflow"),
-            program,
-            compiler_options,
-            files,
-            has_js_files: false,
-            file_index_map,
-            compare_symbols: nil_compare_symbols_fn(),
-            compare_symbol_chains: nil_compare_symbol_chains_fn(),
+            fixed: Fixed::new(program, &files),
             type_count: 0,
             symbol_count: 0,
             signature_count: 0,
@@ -1373,38 +1352,9 @@ impl Checker {
             current_node: Node::NIL,
             checking_file: Node::NIL,
             variance_type_parameter: TypeId::NIL,
-            language_version: compiler_options.get_emit_script_target(),
-            module_kind: compiler_options.get_emit_module_kind(),
-            module_resolution_kind: compiler_options.get_module_resolution_kind(),
             is_inference_partially_blocked: false,
-            legacy_decorators: compiler_options.experimental_decorators == Tristate::True,
-            emit_standard_class_fields: compiler_options.get_emit_standard_class_fields(),
-            strict_null_checks: compiler_options
-                .get_strict_option_value(compiler_options.strict_null_checks),
-            strict_function_types: compiler_options
-                .get_strict_option_value(compiler_options.strict_function_types),
-            strict_bind_call_apply: compiler_options
-                .get_strict_option_value(compiler_options.strict_bind_call_apply),
-            strict_property_initialization: compiler_options
-                .get_strict_option_value(compiler_options.strict_property_initialization),
-            strict_builtin_iterator_return: compiler_options
-                .get_strict_option_value(compiler_options.strict_builtin_iterator_return),
-            no_implicit_any: compiler_options
-                .get_strict_option_value(compiler_options.no_implicit_any),
-            no_implicit_this: compiler_options
-                .get_strict_option_value(compiler_options.no_implicit_this),
-            use_unknown_in_catch_variables: compiler_options
-                .get_strict_option_value(compiler_options.use_unknown_in_catch_variables),
-            exact_optional_property_types: compiler_options.exact_optional_property_types
-                == Tristate::True,
-            can_collect_symbol_alias_accessibility_data: compiler_options
-                .verbatim_module_syntax
-                .is_false_or_unknown(),
             emit_resolver: None,
             was_canceled: false,
-            array_variances: List::NIL,
-            globals: SymbolTable::NIL,
-            evaluate: nil_evaluator(),
             string_literal_types: FlatMap::default(),
             number_literal_types: FxHashMap::default(),
             nan_type: TypeId::NIL,
@@ -1418,33 +1368,23 @@ impl Checker {
             this_expando_kinds: FxHashMap::default(),
             this_expando_locations: FxHashMap::default(),
             undefined_properties: FxHashMap::default(),
-            discriminated_contextual_types: FxHashMap::default(),
             resolved_specifiers: FxHashMap::default(),
             jsx_intrinsic_signatures: FxHashMap::default(),
             applicable_index_infos: FxHashMap::default(),
             members_in_progress: 0,
-            instantiation_expression_types: FxHashMap::default(),
             substitution_types: FxHashMap::default(),
             marker_types: FxHashSet::default(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
             constructor_or_function_checked: FxHashSet::default(),
-            undefined_symbol: SymbolId::NIL,
-            arguments_symbol: SymbolId::NIL,
-            require_symbol: SymbolId::NIL,
-            unknown_symbol: SymbolId::NIL,
             unresolved_symbols: FxHashMap::default(),
             error_types: CacheKeyMap::default(),
-            global_this_symbol: SymbolId::NIL,
             symbol_table_alias_cache: FxHashMap::default(),
             class_expression_name_tables: FxHashMap::default(),
             global_spelling_suggestions: FxHashMap::default(),
-            globals_complete: false,
             tuple_types: CacheKeyMap::default(),
             union_types: FxHashMap::default(),
-            union_of_union_types: FxHashMap::default(),
             union_calls: Default::default(),
             type_order: Default::default(),
-            properties_types: FxHashMap::default(),
             diagnostics: DiagnosticsCollection::default(),
             suggestion_diagnostics: DiagnosticsCollection::default(),
             merged_symbols: FxHashMap::default(),
@@ -1454,99 +1394,10 @@ impl Checker {
             links,
             external_module_containers: None,
             pattern_for_type: FxHashMap::default(),
-            any_type: TypeId::NIL,
-            auto_type: TypeId::NIL,
-            wildcard_type: TypeId::NIL,
-            blocked_string_type: TypeId::NIL,
-            error_type: TypeId::NIL,
-            unresolved_type: TypeId::NIL,
-            non_inferrable_any_type: TypeId::NIL,
-            intrinsic_marker_type: TypeId::NIL,
-            unknown_type: TypeId::NIL,
-            undefined_type: TypeId::NIL,
-            undefined_widening_type: TypeId::NIL,
-            missing_type: TypeId::NIL,
-            undefined_or_missing_type: TypeId::NIL,
-            optional_type: TypeId::NIL,
-            null_type: TypeId::NIL,
-            null_widening_type: TypeId::NIL,
-            string_type: TypeId::NIL,
-            number_type: TypeId::NIL,
-            bigint_type: TypeId::NIL,
-            regular_false_type: TypeId::NIL,
-            false_type: TypeId::NIL,
-            regular_true_type: TypeId::NIL,
-            true_type: TypeId::NIL,
-            boolean_type: TypeId::NIL,
-            es_symbol_type: TypeId::NIL,
-            void_type: TypeId::NIL,
-            never_type: TypeId::NIL,
-            silent_never_type: TypeId::NIL,
-            implicit_never_type: TypeId::NIL,
-            unreachable_never_type: TypeId::NIL,
-            non_primitive_type: TypeId::NIL,
-            string_or_number_type: TypeId::NIL,
-            string_number_symbol_type: TypeId::NIL,
-            number_or_big_int_type: TypeId::NIL,
-            template_constraint_type: TypeId::NIL,
-            numeric_string_type: TypeId::NIL,
-            unique_literal_type: TypeId::NIL,
-            unique_literal_mapper: MapperId::NIL,
             reliability_flags: RelationComparisonResult::default(),
-            report_unreliable_mapper: MapperId::NIL,
-            report_unmeasurable_mapper: MapperId::NIL,
-            restrictive_mapper: MapperId::NIL,
-            permissive_mapper: MapperId::NIL,
-            empty_object_type: TypeId::NIL,
-            empty_jsx_object_type: TypeId::NIL,
-            empty_fresh_jsx_object_type: TypeId::NIL,
-            empty_type_literal_type: TypeId::NIL,
-            unknown_empty_object_type: TypeId::NIL,
-            unknown_union_type: TypeId::NIL,
-            empty_generic_type: TypeId::NIL,
-            any_function_type: TypeId::NIL,
-            no_constraint_type: TypeId::NIL,
-            circular_constraint_type: TypeId::NIL,
-            resolving_default_type: TypeId::NIL,
-            marker_super_type: TypeId::NIL,
-            marker_sub_type: TypeId::NIL,
-            marker_other_type: TypeId::NIL,
-            marker_super_type_for_check: TypeId::NIL,
-            marker_sub_type_for_check: TypeId::NIL,
-            no_type_predicate: TypePredicateId::NIL,
-            any_signature: SignatureId::NIL,
-            unknown_signature: SignatureId::NIL,
-            resolving_signature: SignatureId::NIL,
-            silent_never_signature: SignatureId::NIL,
             cached_arguments_referenced: FxHashMap::default(),
-            enum_number_index_info: IndexInfoId::NIL,
-            any_base_type_index_info: IndexInfoId::NIL,
-            pattern_ambient_modules: Vec::new(),
-            pattern_ambient_module_go_bytes: Vec::new(),
-            pattern_ambient_module_augmentations: SymbolTable::NIL,
-            pattern_ambient_module_augmentation_targets: SymbolTable::NIL,
-            module_import_attributes_types: FxHashMap::default(),
-            global_object_type: TypeId::NIL,
-            global_function_type: TypeId::NIL,
-            global_callable_function_type: TypeId::NIL,
-            global_newable_function_type: TypeId::NIL,
             augment_filters: Default::default(),
-            global_array_type: TypeId::NIL,
-            global_readonly_array_type: TypeId::NIL,
-            global_string_type: TypeId::NIL,
-            global_number_type: TypeId::NIL,
-            global_boolean_type: TypeId::NIL,
-            global_reg_exp_type: TypeId::NIL,
-            global_this_type: TypeId::NIL,
-            any_array_type: TypeId::NIL,
-            auto_array_type: TypeId::NIL,
-            any_readonly_array_type: TypeId::NIL,
-            deferred_global_import_meta_expression_type: TypeId::NIL,
             contextual_binding_patterns: Vec::new(),
-            empty_string_type: TypeId::NIL,
-            zero_type: TypeId::NIL,
-            zero_big_int_type: TypeId::NIL,
-            typeof_type: TypeId::NIL,
             type_resolutions: Vec::new(),
             resolution_start: 0,
             variance_stack: Vec::new(),
@@ -1590,65 +1441,9 @@ impl Checker {
             assignable_relation: Rc::new(RefCell::new(Relation::default())),
             comparable_relation: Rc::new(RefCell::new(Relation::default())),
             identity_relation: Rc::new(RefCell::new(Relation::default())),
-            enum_relation: FxHashMap::default(),
-            get_global_es_symbol_type: nil_global_type_fn(),
-            get_global_big_int_type: nil_global_type_fn(),
-            get_global_import_meta_type: nil_global_type_fn(),
-            get_global_import_attributes_type: nil_global_type_fn(),
-            get_global_import_attributes_type_checked: nil_global_type_fn(),
-            get_global_non_nullable_type_alias_or_nil: nil_global_symbol_fn(),
-            get_global_extract_symbol: nil_global_symbol_fn(),
-            get_global_disposable_type: nil_global_type_fn(),
-            get_global_async_disposable_type: nil_global_type_fn(),
-            get_global_awaited_symbol: nil_global_symbol_fn(),
-            get_global_awaited_symbol_or_nil: nil_global_symbol_fn(),
-            get_global_na_n_symbol_or_nil: nil_global_symbol_fn(),
-            get_global_record_symbol: nil_global_symbol_fn(),
-            get_global_template_strings_array_type: nil_global_type_fn(),
-            get_global_es_symbol_constructor_symbol_or_nil: nil_global_symbol_fn(),
-            get_global_es_symbol_constructor_type_symbol_or_nil: nil_global_symbol_fn(),
-            get_global_import_call_options_type: nil_global_type_fn(),
-            get_global_import_call_options_type_checked: nil_global_type_fn(),
-            get_global_promise_type: nil_global_type_fn(),
-            get_global_promise_type_checked: nil_global_type_fn(),
-            get_global_promise_like_type: nil_global_type_fn(),
-            get_global_abstract_module_source_type: nil_global_type_fn(),
-            get_global_promise_constructor_symbol: nil_global_symbol_fn(),
-            get_global_promise_constructor_symbol_or_nil: nil_global_symbol_fn(),
-            get_global_omit_symbol: nil_global_symbol_fn(),
-            get_global_no_infer_symbol_or_nil: nil_global_symbol_fn(),
-            get_global_iterator_type: nil_global_type_fn(),
-            get_global_iterable_type: nil_global_type_fn(),
-            get_global_iterable_type_checked: nil_global_type_fn(),
-            get_global_iterable_iterator_type: nil_global_type_fn(),
-            get_global_iterable_iterator_type_checked: nil_global_type_fn(),
-            get_global_iterator_object_type: nil_global_type_fn(),
-            get_global_generator_type: nil_global_type_fn(),
-            get_global_async_iterator_type: nil_global_type_fn(),
-            get_global_async_iterable_type: nil_global_type_fn(),
-            get_global_async_iterable_type_checked: nil_global_type_fn(),
-            get_global_async_iterable_iterator_type: nil_global_type_fn(),
-            get_global_async_iterable_iterator_type_checked: nil_global_type_fn(),
-            get_global_async_iterator_object_type: nil_global_type_fn(),
-            get_global_async_generator_type: nil_global_type_fn(),
-            get_global_iterator_yield_result_type: nil_global_type_fn(),
-            get_global_iterator_return_result_type: nil_global_type_fn(),
-            get_global_typed_property_descriptor_type: nil_global_type_fn(),
-            get_global_class_decorator_context_type: nil_global_type_fn(),
-            get_global_class_method_decorator_context_type: nil_global_type_fn(),
-            get_global_class_getter_decorator_context_type: nil_global_type_fn(),
-            get_global_class_setter_decorator_context_type: nil_global_type_fn(),
-            get_global_class_accessor_decorator_contxt_type: nil_global_type_fn(),
-            get_global_class_accessor_decorator_context_type: nil_global_type_fn(),
-            get_global_class_accessor_decorator_target_type: nil_global_type_fn(),
-            get_global_class_accessor_decorator_result_type: nil_global_type_fn(),
-            get_global_class_field_decorator_context_type: nil_global_type_fn(),
-            sync_iteration_types_resolver: nil_iteration_types_resolver(),
-            async_iteration_types_resolver: nil_iteration_types_resolver(),
-            is_primitive_or_object_or_empty_type: nil_type_test_fn(),
-            contains_missing_type: nil_type_test_fn(),
-            is_string_index_signature_only_type: nil_type_test_fn(),
-            compare_types_assignable: nil_type_comparer(),
+            compare_types_assignable: Rc::new(|c, source, target, report_errors| {
+                c.compare_types_assignable_worker(source, target, report_errors)
+            }),
             _jsx_namespace: Name::EMPTY,
             _jsx_factory_entity: Node::NIL,
             skip_direct_inference_nodes: FxHashSet::default(),
@@ -1673,7 +1468,6 @@ impl Checker {
             merge_version: 0,
             weak_bits_off: false,
             union_subset_answers: FxHashMap::default(),
-            fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             frames: Frames::new(crate::fast_mode::store()),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
@@ -1687,71 +1481,55 @@ impl Checker {
             effect_relation_errors: FxHashMap::default(),
             binary_frames: Vec::new(),
         };
-        c.array_variances = c.list(&[VarianceFlags::COVARIANT]);
-        // Closure optimization
-        c.compare_symbols = Rc::new(|c: &mut Checker, s1: SymbolId, s2: SymbolId| -> i32 {
-            c.compare_symbols_worker(s1, s2)
-        });
-        // Closure optimization
-        c.compare_symbol_chains =
-            Rc::new(|c: &mut Checker, a: &[SymbolId], b: &[SymbolId]| -> i32 {
-                c.compare_symbol_chains_worker(a, b)
-            });
+        c.fixed.array_variances = c.list(&[VarianceFlags::COVARIANT]);
+        c.fixed.lazy_globals = LazyGlobals::alloc(&c.heap);
         // PORT: Go `make(ast.SymbolTable, n)` sizes the map, and so does this.
         let global_symbol_count =
-            usize::try_from(c.count_global_symbols(&c.files)).expect("negative symbol count");
-        c.globals = SymbolTable::with_capacity(&c.heap, global_symbol_count);
-        c.evaluate = new_evaluator(
-            Rc::new(
-                |c: &mut Checker, expr: Node, location: Node| -> EvaluatorResult {
-                    c.evaluate_entity(expr, location)
-                },
-            ),
-            OuterExpressionKinds::OEK_PARENTHESES,
-        );
-        c.undefined_symbol = c.new_symbol(SymbolFlags::PROPERTY, "undefined");
-        c.arguments_symbol = c.new_symbol(SymbolFlags::PROPERTY, "arguments");
-        c.require_symbol = c.new_symbol(SymbolFlags::PROPERTY, "require");
-        c.unknown_symbol = c.new_symbol(SymbolFlags::PROPERTY, "unknown");
-        c.global_this_symbol =
+            usize::try_from(c.count_global_symbols(&files)).expect("negative symbol count");
+        c.fixed.globals = SymbolTable::with_capacity(&c.heap, global_symbol_count);
+        c.fixed.undefined_symbol = c.new_symbol(SymbolFlags::PROPERTY, "undefined");
+        c.fixed.arguments_symbol = c.new_symbol(SymbolFlags::PROPERTY, "arguments");
+        c.fixed.require_symbol = c.new_symbol(SymbolFlags::PROPERTY, "require");
+        c.fixed.unknown_symbol = c.new_symbol(SymbolFlags::PROPERTY, "unknown");
+        c.fixed.global_this_symbol =
             c.new_symbol_ex(SymbolFlags::MODULE, "globalThis", CheckFlags::READONLY);
         let globals = c.globals;
         let global_this_symbol = c.global_this_symbol;
         global_this_symbol.set_exports(globals);
         let global_this_name = global_this_symbol.name();
         globals.set(&c.heap, global_this_name, global_this_symbol);
-        c.any_type = c.new_intrinsic_type(TypeFlags::ANY, "any");
-        c.auto_type =
+        c.fixed.any_type = c.new_intrinsic_type(TypeFlags::ANY, "any");
+        c.fixed.auto_type =
             c.new_intrinsic_type_ex(TypeFlags::ANY, "any", ObjectFlags::NON_INFERRABLE_TYPE);
-        c.wildcard_type = c.new_intrinsic_type(TypeFlags::ANY, "any");
-        c.blocked_string_type = c.new_intrinsic_type(TypeFlags::ANY, "any");
-        c.error_type = c.new_intrinsic_type(TypeFlags::ANY, "error");
-        c.unresolved_type = c.new_intrinsic_type(TypeFlags::ANY, "unresolved");
-        c.non_inferrable_any_type =
+        c.fixed.wildcard_type = c.new_intrinsic_type(TypeFlags::ANY, "any");
+        c.fixed.blocked_string_type = c.new_intrinsic_type(TypeFlags::ANY, "any");
+        c.fixed.error_type = c.new_intrinsic_type(TypeFlags::ANY, "error");
+        c.fixed.unresolved_type = c.new_intrinsic_type(TypeFlags::ANY, "unresolved");
+        c.fixed.non_inferrable_any_type =
             c.new_intrinsic_type_ex(TypeFlags::ANY, "any", ObjectFlags::CONTAINS_WIDENING_TYPE);
-        c.intrinsic_marker_type = c.new_intrinsic_type(TypeFlags::ANY, "intrinsic");
-        c.unknown_type = c.new_intrinsic_type(TypeFlags::UNKNOWN, "unknown");
-        c.undefined_type = c.new_intrinsic_type(TypeFlags::UNDEFINED, "undefined");
-        c.undefined_widening_type = c.create_widening_type(c.undefined_type);
-        c.missing_type = c.new_intrinsic_type(TypeFlags::UNDEFINED, "undefined");
-        c.undefined_or_missing_type = if c.exact_optional_property_types {
+        c.fixed.intrinsic_marker_type = c.new_intrinsic_type(TypeFlags::ANY, "intrinsic");
+        c.fixed.unknown_type = c.new_intrinsic_type(TypeFlags::UNKNOWN, "unknown");
+        c.fixed.undefined_type = c.new_intrinsic_type(TypeFlags::UNDEFINED, "undefined");
+        c.fixed.undefined_widening_type = c.create_widening_type(c.undefined_type);
+        c.fixed.missing_type = c.new_intrinsic_type(TypeFlags::UNDEFINED, "undefined");
+        c.fixed.undefined_or_missing_type = if c.exact_optional_property_types {
             c.missing_type
         } else {
             c.undefined_type
         };
-        c.optional_type = c.new_intrinsic_type(TypeFlags::UNDEFINED, "undefined");
-        c.null_type = c.new_intrinsic_type(TypeFlags::NULL, "null");
-        c.null_widening_type = c.create_widening_type(c.null_type);
-        c.string_type = c.new_intrinsic_type(TypeFlags::STRING, "string");
-        c.number_type = c.new_intrinsic_type(TypeFlags::NUMBER, "number");
-        c.bigint_type = c.new_intrinsic_type(TypeFlags::BIG_INT, "bigint");
+        c.fixed.optional_type = c.new_intrinsic_type(TypeFlags::UNDEFINED, "undefined");
+        c.fixed.null_type = c.new_intrinsic_type(TypeFlags::NULL, "null");
+        c.fixed.null_widening_type = c.create_widening_type(c.null_type);
+        c.fixed.string_type = c.new_intrinsic_type(TypeFlags::STRING, "string");
+        c.fixed.number_type = c.new_intrinsic_type(TypeFlags::NUMBER, "number");
+        c.fixed.bigint_type = c.new_intrinsic_type(TypeFlags::BIG_INT, "bigint");
         // PORT: Go `value any` is `Option<LiteralValue>` (see `LiteralType`).
-        c.regular_false_type = c.new_literal_type(
+        c.fixed.regular_false_type = c.new_literal_type(
             TypeFlags::BOOLEAN_LITERAL,
             Some(LiteralValue::Bool(false)),
             TypeId::NIL,
         );
-        c.false_type = c.new_literal_type(
+        c.fixed.false_type = c.new_literal_type(
             TypeFlags::BOOLEAN_LITERAL,
             Some(LiteralValue::Bool(false)),
             c.regular_false_type,
@@ -1761,12 +1539,12 @@ impl Checker {
             .as_literal_type()
             .set_fresh_type(false_type);
         false_type.as_literal_type().set_fresh_type(false_type);
-        c.regular_true_type = c.new_literal_type(
+        c.fixed.regular_true_type = c.new_literal_type(
             TypeFlags::BOOLEAN_LITERAL,
             Some(LiteralValue::Bool(true)),
             TypeId::NIL,
         );
-        c.true_type = c.new_literal_type(
+        c.fixed.true_type = c.new_literal_type(
             TypeFlags::BOOLEAN_LITERAL,
             Some(LiteralValue::Bool(true)),
             c.regular_true_type,
@@ -1776,22 +1554,22 @@ impl Checker {
             .as_literal_type()
             .set_fresh_type(true_type);
         true_type.as_literal_type().set_fresh_type(true_type);
-        c.boolean_type = c.get_union_type(&[c.regular_false_type, c.regular_true_type]);
-        c.es_symbol_type = c.new_intrinsic_type(TypeFlags::ES_SYMBOL, "symbol");
-        c.void_type = c.new_intrinsic_type(TypeFlags::VOID, "void");
-        c.never_type = c.new_intrinsic_type(TypeFlags::NEVER, "never");
-        c.silent_never_type =
+        c.fixed.boolean_type = c.get_union_type(&[c.regular_false_type, c.regular_true_type]);
+        c.fixed.es_symbol_type = c.new_intrinsic_type(TypeFlags::ES_SYMBOL, "symbol");
+        c.fixed.void_type = c.new_intrinsic_type(TypeFlags::VOID, "void");
+        c.fixed.never_type = c.new_intrinsic_type(TypeFlags::NEVER, "never");
+        c.fixed.silent_never_type =
             c.new_intrinsic_type_ex(TypeFlags::NEVER, "never", ObjectFlags::NON_INFERRABLE_TYPE);
-        c.implicit_never_type = c.new_intrinsic_type(TypeFlags::NEVER, "never");
-        c.unreachable_never_type = c.new_intrinsic_type(TypeFlags::NEVER, "never");
-        c.non_primitive_type = c.new_intrinsic_type(TypeFlags::NON_PRIMITIVE, "object");
-        c.string_or_number_type = c.get_union_type(&[c.string_type, c.number_type]);
-        c.string_number_symbol_type =
+        c.fixed.implicit_never_type = c.new_intrinsic_type(TypeFlags::NEVER, "never");
+        c.fixed.unreachable_never_type = c.new_intrinsic_type(TypeFlags::NEVER, "never");
+        c.fixed.non_primitive_type = c.new_intrinsic_type(TypeFlags::NON_PRIMITIVE, "object");
+        c.fixed.string_or_number_type = c.get_union_type(&[c.string_type, c.number_type]);
+        c.fixed.string_number_symbol_type =
             c.get_union_type(&[c.string_type, c.number_type, c.es_symbol_type]);
-        c.number_or_big_int_type = c.get_union_type(&[c.number_type, c.bigint_type]);
+        c.fixed.number_or_big_int_type = c.get_union_type(&[c.number_type, c.bigint_type]);
         // The `${number}` type
-        c.numeric_string_type = c.get_template_literal_type(&["", ""], &[c.number_type]);
-        c.template_constraint_type = c.get_union_type(&[
+        c.fixed.numeric_string_type = c.get_template_literal_type(&["", ""], &[c.number_type]);
+        c.fixed.template_constraint_type = c.get_union_type(&[
             c.string_type,
             c.number_type,
             c.boolean_type,
@@ -1800,42 +1578,42 @@ impl Checker {
             c.undefined_type,
         ]);
         // Special `never` flagged by union reduction to behave as a literal
-        c.unique_literal_type = c.new_intrinsic_type(TypeFlags::NEVER, "never");
-        c.unique_literal_mapper =
+        c.fixed.unique_literal_type = c.new_intrinsic_type(TypeFlags::NEVER, "never");
+        c.fixed.unique_literal_mapper =
             c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
                 c.get_unique_literal_type_for_type_parameter(t)
             }));
-        c.report_unreliable_mapper =
+        c.fixed.report_unreliable_mapper =
             c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
                 c.report_unreliable_worker(t)
             }));
-        c.report_unmeasurable_mapper =
+        c.fixed.report_unmeasurable_mapper =
             c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
                 c.report_unmeasurable_worker(t)
             }));
-        c.restrictive_mapper =
+        c.fixed.restrictive_mapper =
             c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
                 c.restrictive_mapper_worker(t)
             }));
-        c.permissive_mapper =
+        c.fixed.permissive_mapper =
             c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
                 c.permissive_mapper_worker(t)
             }));
-        c.empty_object_type = c.new_anonymous_type(
+        c.fixed.empty_object_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
             &[],
             &[],
             &[],
         );
-        c.empty_jsx_object_type = c.new_anonymous_type(
+        c.fixed.empty_jsx_object_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
             &[],
             &[],
             &[],
         );
-        c.empty_fresh_jsx_object_type = c.new_anonymous_type(
+        c.fixed.empty_fresh_jsx_object_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
             &[],
@@ -1844,24 +1622,24 @@ impl Checker {
         );
         let type_literal_symbol =
             c.new_symbol(SymbolFlags::TYPE_LITERAL, INTERNAL_SYMBOL_NAME_TYPE);
-        c.empty_type_literal_type =
+        c.fixed.empty_type_literal_type =
             c.new_anonymous_type(type_literal_symbol, SymbolTable::NIL, &[], &[], &[]);
-        c.unknown_empty_object_type = c.new_anonymous_type(
+        c.fixed.unknown_empty_object_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
             &[],
             &[],
             &[],
         );
-        c.unknown_union_type = c.create_unknown_union_type();
-        c.empty_generic_type = c.new_anonymous_type(
+        c.fixed.unknown_union_type = c.create_unknown_union_type();
+        c.fixed.empty_generic_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
             &[],
             &[],
             &[],
         );
-        c.any_function_type = c.new_anonymous_type(
+        c.fixed.any_function_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
             &[],
@@ -1871,51 +1649,51 @@ impl Checker {
         let any_function_type = c.any_function_type;
         any_function_type
             .set_object_flags(any_function_type.object_flags() | ObjectFlags::NON_INFERRABLE_TYPE);
-        c.no_constraint_type = c.new_anonymous_type(
+        c.fixed.no_constraint_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
             &[],
             &[],
             &[],
         );
-        c.circular_constraint_type = c.new_anonymous_type(
+        c.fixed.circular_constraint_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
             &[],
             &[],
             &[],
         );
-        c.resolving_default_type = c.new_anonymous_type(
+        c.fixed.resolving_default_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
             &[],
             &[],
             &[],
         );
-        c.marker_super_type = c.new_type_parameter(SymbolId::NIL);
-        c.marker_sub_type = c.new_type_parameter(SymbolId::NIL);
+        c.fixed.marker_super_type = c.new_type_parameter(SymbolId::NIL);
+        c.fixed.marker_sub_type = c.new_type_parameter(SymbolId::NIL);
         let (marker_sub_type, marker_super_type) = (c.marker_sub_type, c.marker_super_type);
         marker_sub_type
             .as_type_parameter()
             .type_parameter_constraint()
             .init(marker_super_type);
-        c.marker_other_type = c.new_type_parameter(SymbolId::NIL);
-        c.marker_super_type_for_check = c.new_type_parameter(SymbolId::NIL);
-        c.marker_sub_type_for_check = c.new_type_parameter(SymbolId::NIL);
+        c.fixed.marker_other_type = c.new_type_parameter(SymbolId::NIL);
+        c.fixed.marker_super_type_for_check = c.new_type_parameter(SymbolId::NIL);
+        c.fixed.marker_sub_type_for_check = c.new_type_parameter(SymbolId::NIL);
         let (marker_sub_type_for_check, marker_super_type_for_check) =
             (c.marker_sub_type_for_check, c.marker_super_type_for_check);
         marker_sub_type_for_check
             .as_type_parameter()
             .type_parameter_constraint()
             .init(marker_super_type_for_check);
-        c.no_type_predicate = TypePredicateId::new(
+        c.fixed.no_type_predicate = TypePredicateId::new(
             &c.heap,
             TypePredicateKind::IDENTIFIER,
             0,
             "<<unresolved>>",
             c.any_type,
         );
-        c.any_signature = c.new_signature(
+        c.fixed.any_signature = c.new_signature(
             SignatureFlags::NONE,
             Node::NIL,
             List::NIL,
@@ -1925,7 +1703,7 @@ impl Checker {
             TypePredicateId::NIL,
             0,
         );
-        c.unknown_signature = c.new_signature(
+        c.fixed.unknown_signature = c.new_signature(
             SignatureFlags::NONE,
             Node::NIL,
             List::NIL,
@@ -1935,7 +1713,7 @@ impl Checker {
             TypePredicateId::NIL,
             0,
         );
-        c.resolving_signature = c.new_signature(
+        c.fixed.resolving_signature = c.new_signature(
             SignatureFlags::NONE,
             Node::NIL,
             List::NIL,
@@ -1945,7 +1723,7 @@ impl Checker {
             TypePredicateId::NIL,
             0,
         );
-        c.silent_never_signature = c.new_signature(
+        c.fixed.silent_never_signature = c.new_signature(
             SignatureFlags::NONE,
             Node::NIL,
             List::NIL,
@@ -1956,11 +1734,13 @@ impl Checker {
             0,
         );
         let (number_type, string_type, any_type) = (c.number_type, c.string_type, c.any_type);
-        c.enum_number_index_info = c.new_index_info(number_type, string_type, true, Node::NIL, &[]);
-        c.any_base_type_index_info = c.new_index_info(string_type, any_type, false, Node::NIL, &[]);
-        c.empty_string_type = c.get_string_literal_type("");
-        c.zero_type = c.get_number_literal_type(Number(0.0));
-        c.zero_big_int_type = c.get_big_int_literal_type(PseudoBigInt::default());
+        c.fixed.enum_number_index_info =
+            c.new_index_info(number_type, string_type, true, Node::NIL, &[]);
+        c.fixed.any_base_type_index_info =
+            c.new_index_info(string_type, any_type, false, Node::NIL, &[]);
+        c.fixed.empty_string_type = c.get_string_literal_type("");
+        c.fixed.zero_type = c.get_number_literal_type(Number(0.0));
+        c.fixed.zero_big_int_type = c.get_big_int_literal_type(PseudoBigInt::default());
         // PORT: Go `slices.Sorted(maps.Keys(typeofNEFacts))` (flow.go:623).
         // The sorted keys are written out; they must match that map.
         let typeof_types: Vec<TypeId> = [
@@ -1976,208 +1756,8 @@ impl Checker {
         .into_iter()
         .map(|s| c.get_string_literal_type(s))
         .collect();
-        c.typeof_type = c.get_union_type(&typeof_types);
-        c.get_global_es_symbol_type =
-            c.get_global_type_resolver("Symbol", 0 /*arity*/, false /*reportErrors*/);
-        c.get_global_big_int_type =
-            c.get_global_type_resolver("BigInt", 0 /*arity*/, false /*reportErrors*/);
-        c.get_global_import_meta_type =
-            c.get_global_type_resolver("ImportMeta", 0 /*arity*/, true /*reportErrors*/);
-        c.get_global_import_attributes_type = c.get_global_type_resolver(
-            "ImportAttributes",
-            0,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_import_attributes_type_checked = c.get_global_type_resolver(
-            "ImportAttributes",
-            0,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_non_nullable_type_alias_or_nil = c.get_global_type_alias_resolver(
-            "NonNullable",
-            1,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_extract_symbol = c.get_global_type_alias_resolver(
-            "Extract", 2,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_disposable_type =
-            c.get_global_type_resolver("Disposable", 0 /*arity*/, true /*reportErrors*/);
-        c.get_global_async_disposable_type = c.get_global_type_resolver(
-            "AsyncDisposable",
-            0,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_awaited_symbol = c.get_global_type_alias_resolver(
-            "Awaited", 1,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_awaited_symbol_or_nil = c.get_global_type_alias_resolver(
-            "Awaited", 1,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_na_n_symbol_or_nil =
-            c.get_global_value_symbol_resolver("NaN", false /*reportErrors*/);
-        c.get_global_record_symbol = c
-            .get_global_type_alias_resolver("Record", 2 /*arity*/, true /*reportErrors*/);
-        c.get_global_template_strings_array_type = c.get_global_type_resolver(
-            "TemplateStringsArray",
-            0,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_es_symbol_constructor_symbol_or_nil =
-            c.get_global_value_symbol_resolver("Symbol", false /*reportErrors*/);
-        c.get_global_es_symbol_constructor_type_symbol_or_nil =
-            c.get_global_type_symbol_resolver("SymbolConstructor", false /*reportErrors*/);
-        c.get_global_import_call_options_type = c.get_global_type_resolver(
-            "ImportCallOptions",
-            0,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_import_call_options_type_checked = c.get_global_type_resolver(
-            "ImportCallOptions",
-            0,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_promise_type =
-            c.get_global_type_resolver("Promise", 1 /*arity*/, false /*reportErrors*/);
-        c.get_global_promise_type_checked =
-            c.get_global_type_resolver("Promise", 1 /*arity*/, true /*reportErrors*/);
-        c.get_global_promise_like_type =
-            c.get_global_type_resolver("PromiseLike", 1 /*arity*/, true /*reportErrors*/);
-        // ts#63915, Go N' checker.go:1095
-        c.get_global_abstract_module_source_type = c.get_global_type_resolver(
-            "AbstractModuleSource",
-            0,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_promise_constructor_symbol =
-            c.get_global_value_symbol_resolver("Promise", true /*reportErrors*/);
-        c.get_global_promise_constructor_symbol_or_nil =
-            c.get_global_value_symbol_resolver("Promise", false /*reportErrors*/);
-        c.get_global_omit_symbol =
-            c.get_global_type_alias_resolver("Omit", 2 /*arity*/, true /*reportErrors*/);
-        c.get_global_no_infer_symbol_or_nil = c.get_global_type_alias_resolver(
-            "NoInfer", 1,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_iterator_type =
-            c.get_global_type_resolver("Iterator", 3 /*arity*/, false /*reportErrors*/);
-        c.get_global_iterable_type =
-            c.get_global_type_resolver("Iterable", 3 /*arity*/, false /*reportErrors*/);
-        c.get_global_iterable_type_checked =
-            c.get_global_type_resolver("Iterable", 3 /*arity*/, true /*reportErrors*/);
-        c.get_global_iterable_iterator_type = c.get_global_type_resolver(
-            "IterableIterator",
-            3,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_iterable_iterator_type_checked = c.get_global_type_resolver(
-            "IterableIterator",
-            3,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_iterator_object_type = c.get_global_type_resolver(
-            "IteratorObject",
-            3,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_generator_type =
-            c.get_global_type_resolver("Generator", 3 /*arity*/, false /*reportErrors*/);
-        c.get_global_async_iterator_type = c.get_global_type_resolver(
-            "AsyncIterator",
-            3,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_async_iterable_type = c.get_global_type_resolver(
-            "AsyncIterable",
-            3,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_async_iterable_type_checked = c.get_global_type_resolver(
-            "AsyncIterable",
-            3,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_async_iterable_iterator_type = c.get_global_type_resolver(
-            "AsyncIterableIterator",
-            3,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_async_iterable_iterator_type_checked = c.get_global_type_resolver(
-            "AsyncIterableIterator",
-            3,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_async_iterator_object_type = c.get_global_type_resolver(
-            "AsyncIteratorObject",
-            3,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_async_generator_type = c.get_global_type_resolver(
-            "AsyncGenerator",
-            3,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_iterator_yield_result_type = c.get_global_type_resolver(
-            "IteratorYieldResult",
-            1,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_iterator_return_result_type = c.get_global_type_resolver(
-            "IteratorReturnResult",
-            1,     /*arity*/
-            false, /*reportErrors*/
-        );
-        c.get_global_typed_property_descriptor_type = c.get_global_type_resolver(
-            "TypedPropertyDescriptor",
-            1,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_class_decorator_context_type = c.get_global_type_resolver(
-            "ClassDecoratorContext",
-            1,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_class_method_decorator_context_type = c.get_global_type_resolver(
-            "ClassMethodDecoratorContext",
-            2,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_class_getter_decorator_context_type = c.get_global_type_resolver(
-            "ClassGetterDecoratorContext",
-            2,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_class_setter_decorator_context_type = c.get_global_type_resolver(
-            "ClassSetterDecoratorContext",
-            2,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_class_accessor_decorator_context_type = c.get_global_type_resolver(
-            "ClassAccessorDecoratorContext",
-            2,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_class_accessor_decorator_target_type = c.get_global_type_resolver(
-            "ClassAccessorDecoratorTarget",
-            2,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_class_accessor_decorator_result_type = c.get_global_type_resolver(
-            "ClassAccessorDecoratorResult",
-            2,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.get_global_class_field_decorator_context_type = c.get_global_type_resolver(
-            "ClassFieldDecoratorContext",
-            2,    /*arity*/
-            true, /*reportErrors*/
-        );
-        c.initialize_closures();
-        c.initialize_iteration_resolvers();
-        c.initialize_checker();
+        c.fixed.typeof_type = c.get_union_type(&typeof_types);
+        c.initialize_checker(&files);
         c
     }
 }

@@ -241,8 +241,13 @@ impl Thread<'_> {
                 .map(|private| self.load(private.place).is_some())
                 .collect();
             self.frames.lose(group, head, &known);
+            self.lose_memos();
         }
         true
+    }
+
+    fn lose_memos(&mut self) {
+        self.memo.retain(|_, &mut (_, low)| low == FINAL);
     }
 
     fn publish(&mut self, values: &[Private<Place>]) -> bool {
@@ -302,9 +307,8 @@ impl Thread<'_> {
             self.frames.depends_on(*time);
             return Thing::NIL;
         }
-        if let Some(&(value, low)) = self.memo.get(&i)
-            && self.frames.recall(low)
-        {
+        if let Some(&(value, low)) = self.memo.get(&i) {
+            self.frames.depends_on(low);
             return value;
         }
         let world = self.world;
@@ -362,18 +366,12 @@ impl Thread<'_> {
             let seen = asks.iter().map(|&i| self.ask(i)).collect();
             let good = match self.frames.end_statement(statement) {
                 Ended::Final => true,
-                Ended::Group(group) => {
-                    let won = self.publish(&group.values);
-                    if !won {
-                        self.frames.drop_group(group);
-                    }
-                    won
-                }
+                Ended::Group(group) => self.publish(&group.values),
                 Ended::Lost => false,
             };
+            // A time means nothing after the statement.
+            self.lose_memos();
             if good {
-                // Its times mean nothing after the statement.
-                self.memo.clear();
                 return seen;
             }
         }

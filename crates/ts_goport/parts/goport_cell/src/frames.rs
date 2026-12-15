@@ -23,6 +23,8 @@
 //! that it asked for. When the head has a value now, the caller takes that
 //! one. Else it keeps its own value, and the whole statement is lost: nothing
 //! that it computes after that is final, and it runs again (`end_statement`).
+//! In both cases the caches that keep values with their `low` must drop those
+//! that are not final.
 //!
 //! # Without threads
 //!
@@ -73,8 +75,6 @@ pub struct Private<P> {
 #[derive(Debug)]
 pub struct Group<P> {
     pub values: Vec<Private<P>>,
-    /// The start of the computation.
-    start: Time,
 }
 
 /// A computation between `begin` and `end`.
@@ -100,7 +100,8 @@ pub struct Statement {
 pub enum Ended<P> {
     Final,
     /// These values are final now. When their commit is lost, the statement is
-    /// lost, too (`drop_group`).
+    /// lost, too: it has seen its own values, and perhaps also the ones of the
+    /// other thread.
     Group(Group<P>),
     /// The errors of the statement can be wrong. It must run again.
     Lost,
@@ -122,8 +123,6 @@ pub struct Frames<P> {
     privates: Vec<Private<P>>,
     /// The newest private value of each chain: its number from 1, or 0.
     heads: Box<[u32; CHAINS]>,
-    /// The first and the last time of each lost group.
-    dead: Vec<(Time, Time)>,
 }
 
 impl<P: Copy + PartialEq> Frames<P> {
@@ -140,7 +139,6 @@ impl<P: Copy + PartialEq> Frames<P> {
             running: Vec::new(),
             privates: Vec::new(),
             heads: vec![0; CHAINS].try_into().expect("the length is right"),
-            dead: Vec::new(),
         }
     }
 
@@ -258,7 +256,7 @@ impl<P: Copy + PartialEq> Frames<P> {
                 low >= start
             });
         }
-        (!values.is_empty()).then_some(Group { values, start })
+        (!values.is_empty()).then_some(Group { values })
     }
 
     /// A statement starts: code that has no result but its errors.
@@ -286,7 +284,6 @@ impl<P: Copy + PartialEq> Frames<P> {
         let low = self.low.replace(outer);
         if std::mem::replace(&mut self.lost, statement.outer_lost) {
             let _ = self.take(older, 0, FINAL);
-            self.drop_memos();
             return Ended::Lost;
         }
         // A computation that stopped at a limit is never final, and so is each
@@ -305,7 +302,6 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// has a result that is in no place, because that one can refer to lost
     /// values. The statement is then lost, and also when the head has no value.
     pub fn lose(&mut self, group: Group<P>, head: Option<u64>, known: &[bool]) {
-        self.dead.push((group.start, self.time));
         let values = group.values.into_iter().zip(known);
         if (values.clone()).any(|(private, &known)| known && Some(private.code) == head) {
             return;
@@ -317,45 +313,11 @@ impl<P: Copy + PartialEq> Frames<P> {
         }
     }
 
-    /// The commit of the group of a statement was lost. The statement has seen
-    /// its own values, and perhaps also the ones of the other thread.
-    pub fn drop_group(&mut self, _: Group<P>) {
-        self.drop_memos();
-    }
-
-    /// Each value of a memo that is not final can come from lost values.
-    fn drop_memos(&mut self) {
-        self.dead.clear();
-        self.dead.push((0, self.time));
-    }
-
-    /// The running computation reads a value from a memo: a private table that
-    /// keeps `low` with each value, for one statement. False when the value is
-    /// dead, because it can come from a lost group. The memo must then compute
-    /// it again.
-    #[inline(always)]
-    #[must_use]
-    pub fn recall(&self, low: Time) -> bool {
-        if low != FINAL {
-            if !self.dead.is_empty() && self.is_dead(low) {
-                return false;
-            }
-            self.depends_on(low);
-        }
-        true
-    }
-
-    #[cold]
-    fn is_dead(&self, low: Time) -> bool {
-        (self.dead.iter()).any(|&(first, last)| first <= low && low <= last)
-    }
-
     /// Drops all private values, when no computation runs. The memos must be
     /// empty.
     pub fn clear(&mut self) {
         debug_assert!(self.running.is_empty(), "a computation runs");
         let _ = self.take(0, 0, FINAL);
-        self.dead.clear();
     }
 
     /// The number of private values.

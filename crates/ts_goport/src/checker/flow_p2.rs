@@ -83,8 +83,7 @@ impl Checker {
         if assume_true {
             // If the check is for an unknown property, we intersect the target type with `Record<X, unknown>`,
             // where X is the name of the property.
-            let get_global_record_symbol = self.get_global_record_symbol.clone();
-            let record_symbol = get_global_record_symbol(self);
+            let record_symbol = self.get_global_record_symbol();
             if record_symbol.is_some() {
                 let unknown_type = self.unknown_type;
                 let record = self.get_type_alias_instantiation(
@@ -1025,11 +1024,13 @@ impl Checker {
         if memo.node == source && memo.resolved.is_some() {
             return memo.resolved;
         }
+        let reads = self.unfinished_reads();
         let resolved = self.get_resolved_symbol(source);
         // The first resolution can check other code, which can put another
         // identifier in the memo. Then the answer is not stored.
+        let is_final = reads == self.unfinished_reads();
         let memo = &mut self.matching_reference_memo;
-        if memo.node == source {
+        if memo.node == source && is_final {
             memo.resolved = resolved;
         }
         resolved
@@ -1045,11 +1046,13 @@ impl Checker {
         {
             return memo.export;
         }
+        let reads = self.unfinished_reads();
         let resolved = self.memo_resolved_symbol(source);
         let export = self.get_export_symbol_of_value_symbol_if_exported(resolved);
+        let is_final = reads == self.unfinished_reads();
         let merge_version = self.merge_version;
         let memo = &mut self.matching_reference_memo;
-        if memo.node == source {
+        if memo.node == source && is_final {
             memo.export = export;
             memo.export_merge_version = merge_version;
         }

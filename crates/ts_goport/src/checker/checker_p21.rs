@@ -330,10 +330,9 @@ impl Checker {
                 self.get(slot.resolved_base_constraint()).is_some()
             }
             TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED => match r.target {
-                TypeSystemEntity::Node(n) => self
-                    .find_node_links(n)
-                    .flags()
-                    .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED),
+                TypeSystemEntity::Node(n) => {
+                    self.get(InitializerIsUndefined(n)) != NodeCheckFlags::NONE
+                }
                 _ => panic!("interface conversion: TypeSystemEntity is not *ast.Node"),
             },
             // Go `Get` gives no id here: each push site read the symbol first.
@@ -984,8 +983,11 @@ impl Checker {
         if let Some(&info) = self.applicable_index_infos.get(&key) {
             return info;
         }
+        let reads = self.unfinished_reads();
         let info = self.find_applicable_index_info_worker(index_infos, key_type, ends);
-        if info.is_nil() || info.key_type() != self.unknown_type {
+        if (info.is_nil() || info.key_type() != self.unknown_type)
+            && reads == self.unfinished_reads()
+        {
             self.applicable_index_infos.insert(key, info);
         }
         info
@@ -2504,15 +2506,15 @@ type T2 = new () => {};
             with_checked_a(&[("a.ts", a.to_string())], STRICT, |c, _, types| {
                 build_filter(c, &types);
                 let globals = c.augment_globals();
-                c.global_function_type = TypeId::NIL;
-                c.global_callable_function_type = TypeId::NIL;
-                c.global_newable_function_type = TypeId::NIL;
+                c.fixed.global_function_type = TypeId::NIL;
+                c.fixed.global_callable_function_type = TypeId::NIL;
+                c.fixed.global_newable_function_type = TypeId::NIL;
                 c.augment_filters = AugmentFilters::default();
                 c.build_augment_filter(globals[AUGMENT_OBJECT]);
                 let early_union = c.augment_filters.all.is_some();
-                c.global_function_type = globals[AUGMENT_FUNCTION];
-                c.global_callable_function_type = globals[AUGMENT_CALLABLE];
-                c.global_newable_function_type = globals[AUGMENT_NEWABLE];
+                c.fixed.global_function_type = globals[AUGMENT_FUNCTION];
+                c.fixed.global_callable_function_type = globals[AUGMENT_CALLABLE];
+                c.fixed.global_newable_function_type = globals[AUGMENT_NEWABLE];
                 let function = globals[AUGMENT_FUNCTION].layout_members();
                 let names: Vec<Name> = function.iter().map(|(name, _)| name).collect();
                 let any_function = c.any_function_type;
@@ -2742,10 +2744,7 @@ export = o.s;
         ];
         let options = format!(r#"{STRICT}, "module": "commonjs""#);
         let (a_codes, y_codes) = with_checked_a(&files, &options, |c, codes, _| {
-            let y = c
-                .files
-                .iter()
-                .copied()
+            let y = (c.file_index_map.keys().copied())
                 .find(|&file| source_file_file_name(file).ends_with("/y.ts"))
                 .expect("y.ts is not in the program");
             let ctx = crate::gostd::context::background();
@@ -2795,10 +2794,7 @@ export const o12 = { k0: 0, k1: 0, k2: 0, k3: 0, k4: 0, k5: 0, k6: 0, k7: 0, k8:
         let files = [("a.ts", a.to_string())];
         let options = r#""strict": true, "noEmit": true, "target": "es2022", "module": "commonjs""#;
         let lines = with_checked_a(&files, options, |c, _, _| {
-            let file = c
-                .files
-                .iter()
-                .copied()
+            let file = (c.file_index_map.keys().copied())
                 .find(|&file| source_file_file_name(file).ends_with("/a.ts"))
                 .expect("a.ts is not in the program");
             let ctx = crate::gostd::context::background();

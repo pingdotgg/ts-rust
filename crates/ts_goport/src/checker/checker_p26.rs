@@ -1133,9 +1133,11 @@ impl Checker {
 
     // Go: checker/checker.go:24510 computeEnumMemberValues
     pub fn compute_enum_member_values(&mut self, node: Node) {
-        if self.get(EnumValues(node)) == 0 {
+        let slot = EnumValues(node);
+        if self.get(slot) == NodeCheckFlags::NONE {
             let frame = self.begin();
-            self.set_unfinished(EnumValues(node), 1);
+            // A member can read the values of those before it.
+            self.set_unfinished(slot, NodeCheckFlags::ENUM_VALUES_COMPUTED);
             let mut auto_value: Option<Number> = Some(Number::new(0.0));
             let mut previous = Node::NIL;
             for member in node.members() {
@@ -1153,7 +1155,7 @@ impl Checker {
                 }
                 previous = member;
             }
-            let _ = self.finish(frame, EnumValues(node), 1);
+            let _ = self.finish(frame, slot, NodeCheckFlags::ENUM_VALUES_COMPUTED);
         }
     }
 
@@ -1228,8 +1230,7 @@ impl Checker {
     pub fn compute_constant_enum_member_value(&mut self, member: Node) -> EvaluatorResult {
         let is_const_enum = is_enum_const(member.parent());
         let initializer = member.initializer();
-        let ev = self.evaluate.clone();
-        let result = ev(self, initializer, member);
+        let result = self.evaluate(initializer, member);
         if result.value.is_some() {
             if is_const_enum {
                 if let Some(LiteralValue::Number(num_value)) = &result.value {
@@ -1338,8 +1339,7 @@ impl Checker {
                                     location,
                                 ))
                     {
-                        let ev = self.evaluate.clone();
-                        let result = ev(self, declaration.initializer(), declaration);
+                        let result = self.evaluate(declaration.initializer(), declaration);
                         if location.is_some()
                             && get_source_file_of_node(location)
                                 != get_source_file_of_node(declaration)

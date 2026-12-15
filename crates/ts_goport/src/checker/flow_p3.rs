@@ -380,8 +380,7 @@ impl Checker {
 
     // Go: checker/flow.go:2107 getPropertyNameForKnownSymbolName
     pub fn get_property_name_for_known_symbol_name(&mut self, symbol_name: &str) -> String {
-        let get_ctor = self.get_global_es_symbol_constructor_symbol_or_nil.clone();
-        let ctor_type = get_ctor(self);
+        let ctor_type = self.get_global_es_symbol_constructor_symbol_or_nil();
         if ctor_type.is_some() {
             let ctor_symbol_type = self.get_type_of_symbol(ctor_type);
             let unique_type = self.get_type_of_property_of_type(ctor_symbol_type, symbol_name);
@@ -1019,13 +1018,16 @@ impl Checker {
     // Go: checker/flow.go:2513 isReachableFlowNode
     pub fn is_reachable_flow_node(&mut self, flow: FlowNodeId) -> bool {
         self.note_flow_effect();
+        let reads = self.unfinished_reads();
         let result = self.is_reachable_flow_node_worker(
             &mut FlowState::default(),
             flow,
             false, /*noCacheCheck*/
         );
-        self.last_flow_node = flow;
-        self.last_flow_node_reachable = result;
+        if reads == self.unfinished_reads() {
+            self.last_flow_node = flow;
+            self.last_flow_node_reachable = result;
+        }
         result
     }
 
@@ -1049,9 +1051,12 @@ impl Checker {
                     if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
                         return reachable;
                     }
+                    let reads = self.unfinished_reads();
                     let reachable =
                         self.is_reachable_flow_node_worker(f, flow, true /*noCacheCheck*/);
-                    if reachable && !self.flow_bit.is_empty() {
+                    if reads != self.unfinished_reads() {
+                        // The answer can change.
+                    } else if reachable && !self.flow_bit.is_empty() {
                         flow.set_flags(flow.flags() | self.flow_bit);
                     } else {
                         self.flow_node_reachable.insert(flow, reachable);

@@ -1155,8 +1155,7 @@ impl Checker {
         if self.is_error_type(return_type) {
             return;
         }
-        let get_global_promise_type_checked = self.get_global_promise_type_checked.clone();
-        let global_promise_type = get_global_promise_type_checked(self);
+        let global_promise_type = self.get_global_promise_type_checked();
         if global_promise_type != self.empty_generic_type
             && !self.is_reference_to_type(return_type, global_promise_type)
         {

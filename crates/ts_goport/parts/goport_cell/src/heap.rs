@@ -1188,7 +1188,6 @@ impl Drop for Pages {
             #[cfg(not(target_pointer_width = "64"))]
             {
                 let at = address(chunk);
-                region::release(at, pages as usize * PAGE, true);
                 let layout = std::alloc::Layout::from_size_align(pages as usize * PAGE, PAGE)
                     .expect("chunk layout");
                 let block = std::ptr::with_exposed_provenance_mut::<u8>(at);

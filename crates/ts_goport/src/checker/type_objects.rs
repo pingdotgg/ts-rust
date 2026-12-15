@@ -858,12 +858,13 @@ heap_struct! {
     }
 
     // Go: checker/types.go:1685 IndexInfo
-    pub struct IndexInfoId: (24) {
+    pub struct IndexInfoId: (24) [
+        /// Synthetic property symbol for this index signature.
+        index_symbol: SymbolId = 12;
+    ] {
         key_type, set_key_type: TypeId = 0;
         value_type, set_value_type: TypeId = 4;
         is_readonly, set_is_readonly: bool = 8;
-        /// Synthetic property symbol for this index signature.
-        index_symbol, set_index_symbol: SymbolId = 12;
         /// `ElementWithComputedPropertyName`.
         components, set_components: List<Node> = 16;
         /// `IndexSignatureDeclaration`.
