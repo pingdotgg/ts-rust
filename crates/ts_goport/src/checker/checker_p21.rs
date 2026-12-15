@@ -1051,8 +1051,10 @@ impl Checker {
         let flags = t.flags();
         let object_flags = t.object_flags();
         self.members_in_progress += 1;
-        // The members can be seen before all of them are there.
-        self.infer_memo.open();
+        let shows_part = object_flags.intersects(SHOWS_PART);
+        if shows_part {
+            self.infer_memo.open();
+        }
         if flags.intersects(TypeFlags::OBJECT) {
             if object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.resolve_type_reference_members(t);
@@ -1075,7 +1077,9 @@ impl Checker {
             panic!("Unhandled case in resolveStructuredTypeMembers");
         }
         self.members_in_progress -= 1;
-        self.infer_memo.close();
+        if shows_part {
+            self.infer_memo.close();
+        }
         // PERF (identmatch1, not in Go): `empty_anonymous_resolves`. Go's
         // IsEmptyAnonymousObjectType gives false for `t` before this resolve
         // (unless the TypeLiteral test gives true) and `is_empty_resolved_type`
@@ -1193,7 +1197,7 @@ impl Checker {
             call_signatures.len() as i32,
             index_infos,
         );
-        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+        set_members_resolved(t);
         t.clear_weak_bits();
         self.augment_members_set(t);
     }
@@ -1257,8 +1261,6 @@ impl Checker {
             ) {
                 return data.resolved_base_types();
             }
-            // The base types can be seen one by one.
-            self.infer_memo.open();
             let t_symbol = t.symbol();
             if t.object_flags().intersects(ObjectFlags::TUPLE) {
                 let base = self.get_tuple_base_type(t);
@@ -1287,11 +1289,15 @@ impl Checker {
             // for resolution of type parameter defaults to cause circularity errors, possibly leaving
             // members partially resolved. Here we ensure any such partial resolution is reset.
             // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
+            if data.base_types_resolved()
+                || t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
+            {
+                lazy::change();
+            }
             t.set_object_flags(t.object_flags().without(ObjectFlags::MEMBERS_RESOLVED));
             t.clear_weak_bits();
             self.drop_augment_filter_of(t);
             data.set_base_types_resolved(true);
-            self.infer_memo.close();
         }
         data.resolved_base_types()
     }
@@ -1919,6 +1925,20 @@ pub const AUGMENT_FUNCTION: usize = 0;
 pub const AUGMENT_CALLABLE: usize = 1;
 pub const AUGMENT_NEWABLE: usize = 2;
 pub const AUGMENT_OBJECT: usize = 3;
+
+/// Go sets the members of these types before all of them are there.
+const SHOWS_PART: ObjectFlags = ObjectFlags::ANONYMOUS.union(ObjectFlags::MAPPED);
+
+/// Notes that `t` has its members. Go sets the members of another type than
+/// `SHOWS_PART` again only when their computation asked for them.
+#[inline]
+pub(crate) fn set_members_resolved(t: TypeId) {
+    let flags = t.object_flags();
+    if flags.intersects(ObjectFlags::MEMBERS_RESOLVED) && !flags.intersects(SHOWS_PART) {
+        lazy::change();
+    }
+    t.set_object_flags(flags | ObjectFlags::MEMBERS_RESOLVED);
+}
 
 /// An object type with a complete member table that is its own apparent
 /// type. For it, a lookup in that table is all that `get_property_of_type`

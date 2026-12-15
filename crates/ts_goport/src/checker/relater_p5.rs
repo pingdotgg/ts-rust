@@ -1799,7 +1799,7 @@ impl Checker {
     // The memo gives Go's text and hides no effect of a print:
     // - It is filled only by a print that made no type, symbol, signature or
     //   instantiation, and read only lazy fields that have their value
-    //   (`lazy::touches`). So a repeat makes nothing either.
+    //   (`Checker::touches`). So a repeat makes nothing either.
     // - It ends with the run of `r`. A resolution that is not complete at the
     //   first print started before the run, so it is in the same state at the
     //   repeat.
@@ -1812,7 +1812,7 @@ impl Checker {
     ) -> [String; 2] {
         let state = |c: &Checker| {
             (
-                lazy::touches(),
+                c.touches(),
                 c.type_count,
                 c.symbol_count,
                 c.signature_count,

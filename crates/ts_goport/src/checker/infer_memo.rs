@@ -19,8 +19,8 @@
 //!   change: the type of an inference that is not fixed, the cache of an
 //!   active mapper, a circular answer, an empty variance list.
 //! - No computation was open that shows a part of its result before its end
-//!   (`open`): members, base types, a flag before its answer, a field with a
-//!   first value that is replaced.
+//!   (`open`): the members of an anonymous or mapped type, a flag before its
+//!   answer, a field with a first value that is replaced.
 //! - It made nothing in the heap, instantiated nothing, checked no
 //!   expression, reported nothing and set no reliability flag. All types,
 //!   symbols, signatures, mappers and their lists live in the heap. It took
@@ -212,7 +212,6 @@ impl Checker {
         self.infer_from_types(s, source, target);
         if self.infer_memo.steps.wrapping_sub(steps) >= MIN_STEPS
             && mark == self.infer_memo_mark()
-            && self.infer_memo.partial == 0
             && self.reliability_flags == RelationComparisonResult::NONE
         {
             let mut after = Vec::new();
@@ -266,7 +265,6 @@ impl Checker {
             n.open_action = Some(self.action_mark());
             action(self, n, key.source, key.target);
             if n.open_action == Some(self.action_mark())
-                && self.infer_memo.partial == 0
                 && self.reliability_flags == RelationComparisonResult::NONE
             {
                 let memo = &mut self.infer_memo;

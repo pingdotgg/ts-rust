@@ -1135,9 +1135,9 @@ impl Checker {
         if let Some(answer) = self.const_type_variable_memo.get(key) {
             return answer;
         }
-        let touches = lazy::touches();
+        let touches = self.touches();
         let answer = self.is_const_type_variable_walk(t, depth);
-        if lazy::touches() == touches {
+        if self.touches() == touches {
             self.const_type_variable_memo.put(key, answer);
         }
         answer

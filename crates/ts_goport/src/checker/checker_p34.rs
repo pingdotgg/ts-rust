@@ -143,7 +143,17 @@ impl Checker {
             + self.suggestion_diagnostics.count as u64
             + self.deferred_diagnostic_callbacks.len() as u64
             + self.flow_invocation_count as u64
-            + lazy::touches()
+            + self.touches()
+    }
+
+    /// `lazy::touches`. It is another value each time while a part of a result
+    /// can be seen (`InferMemo::open`).
+    #[inline]
+    pub(crate) fn touches(&self) -> u64 {
+        if self.infer_memo.partial != 0 {
+            lazy::touch();
+        }
+        lazy::touches()
     }
 
     /// PERF, not in Go: drops the kept answers that can read the resolved
