@@ -323,6 +323,10 @@ pub fn keep_garbage() {
 /// thread did not call `keep_garbage`. No Go counterpart: Go's garbage
 /// collector frees old data in the background, never in a request.
 pub fn drop_later(value: Box<dyn Any>) {
+    // No dispatch loop runs on wasm.
+    if cfg!(target_family = "wasm") {
+        return;
+    }
     let value = LOCAL.with(|l| match l.garbage.borrow_mut().as_mut() {
         Some(garbage) => {
             garbage.push_back(value);

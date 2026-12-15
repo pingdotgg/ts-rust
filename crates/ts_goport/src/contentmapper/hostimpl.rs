@@ -1645,9 +1645,15 @@ fn new_with_dial(
     timing: Arc<TimingCollector>,
     dial: DialFunc,
 ) -> Rc<HostImpl> {
-    let (host_ctx, cancel) = context::with_cancel(ctx);
     let processes: Arc<Mutex<Vec<std::sync::Weak<dyn ProcessExitState>>>> =
         Arc::new(Mutex::new(Vec::new()));
+    // Nothing ends `ctx` on wasm, and no process would need it.
+    #[cfg(target_family = "wasm")]
+    let (host_ctx, cancel, stop): (_, context::CancelFunc, context::AfterFuncStop) =
+        (ctx.clone(), Arc::new(|| {}), Arc::new(|| false));
+    #[cfg(not(target_family = "wasm"))]
+    let (host_ctx, cancel) = context::with_cancel(ctx);
+    #[cfg(not(target_family = "wasm"))]
     let stop = {
         let processes = processes.clone();
         context::after_func(ctx, move || {

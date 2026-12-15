@@ -98,9 +98,9 @@ fi
 # offset can move into a load or a store.
 # --flatten --rereloop builds the control flow of each function again from
 # its basic blocks, and the two -Oz runs then shrink it.
-# -ocimfs 0: a function with one caller stays a function. The module is
-# 0.2% larger, but gzip and brotli make it 1% smaller.
-opt="${WASM_OPT:--lmu -Oz --flatten --rereloop -Oz -Oz -ocimfs 0}"
+# -ocimfs 20: a function with one caller stays a function, unless it is very
+# small. gzip and brotli then find more matches.
+opt="${WASM_OPT:--lmu -Oz --flatten --rereloop -Oz -Oz -ocimfs 20}"
 if [[ "$opt" != none && "$(wasm-opt --version 2>/dev/null)" != "wasm-opt version 134"* ]]; then
   binaryen=version_134.a
   case "$(uname -sm)" in
