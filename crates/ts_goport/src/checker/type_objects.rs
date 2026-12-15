@@ -407,6 +407,13 @@ impl TypeId {
             ResolvedMembers::NIL
         }
     }
+
+    /// True when `known_members` has them, or another thread is before the
+    /// second step (`ResolvedMembers::publish`).
+    pub(super) fn has_claimed_members(self) -> bool {
+        let signatures: Fact<List<SignatureId>> = Fact::at(self.bits(), SIGNATURES);
+        signatures.published().is_some()
+    }
 }
 
 impl ResolvedMembers {
