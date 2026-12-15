@@ -1324,7 +1324,7 @@ where
         Q: Hash + Equivalent<K> + ?Sized,
     {
         if Self::SHARED {
-            return self.table.find_value::<Q, S>(k).map(|v| unsafe { v.as_ref() });
+            return self.table.find_key::<Q, S>(k).map(|x| unsafe { &x.as_ref().1 });
         }
         // Avoid `Option::map` because it bloats LLVM IR.
         if self.table.is_empty() {
@@ -1360,7 +1360,8 @@ where
         Q: Hash + Equivalent<K> + ?Sized,
     {
         if Self::SHARED {
-            return self.table.find_key_value::<Q, S>(k);
+            let elem = self.table.find_key::<Q, S>(k);
+            return elem.map(|x| unsafe { (&x.as_ref().0, &x.as_ref().1) });
         }
         // Avoid `Option::map` because it bloats LLVM IR.
         if self.table.is_empty() {
@@ -1433,7 +1434,7 @@ where
         Q: Hash + Equivalent<K> + ?Sized,
     {
         if Self::SHARED {
-            return self.table.find_value::<Q, S>(k).is_some();
+            return self.table.find_key::<Q, S>(k).is_some();
         }
         if self.table.is_empty() {
             false
@@ -1469,7 +1470,8 @@ where
         Q: Hash + Equivalent<K> + ?Sized,
     {
         if Self::SHARED {
-            return self.table.find_value::<Q, S>(k).map(|mut v| unsafe { v.as_mut() });
+            let elem = self.table.find_key::<Q, S>(k);
+            return elem.map(|mut x| unsafe { &mut x.as_mut().1 });
         }
         // Avoid `Option::map` because it bloats LLVM IR.
         if self.table.is_empty() {
