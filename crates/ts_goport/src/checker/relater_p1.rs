@@ -723,7 +723,7 @@ impl Checker {
         {
             let (id, _) =
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
-            let related = self.get(Related(kind, id));
+            let related = self.related(kind, id);
             if related != RelationComparisonResult::NONE {
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
