@@ -24,6 +24,9 @@ impl Checker {
             // PERF: the symbol of this element has the same name, and no name type.
             if is_identifier(element.name()) {
                 let name = element.name().text_name();
+                // Go reads the links of the symbol here: it gets its id now.
+                let symbol = self.get_symbol_of_declaration(element);
+                self.value_symbol_links(symbol);
                 return self.get_type_of_property_of_contextual_type(t, name);
             }
             if self.has_bindable_name(element) {

@@ -251,7 +251,7 @@ impl Resolver for StaticResolver {
 
     // Go: module/staticresolver.go:140 GetPackageScopeForPath (at 673a5f17d713; removed by ts#64519)
     // PORT: kept with `Resolver::get_package_scope_for_path`.
-    fn get_package_scope_for_path(&self, directory: &str) -> Option<Rc<InfoCacheEntry>> {
+    fn get_package_scope_for_path(&self, directory: &str) -> Option<Arc<InfoCacheEntry>> {
         self.fallback.get_package_scope_for_path(directory)
     }
 
