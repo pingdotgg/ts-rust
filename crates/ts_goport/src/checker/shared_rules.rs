@@ -329,7 +329,8 @@ impl Checker {
 
     /// The check of a new file begins. A new checker would have no types of
     /// other files, and no answer that depends on what they asked for.
-    pub fn start_file(&mut self) {
+    pub fn start_file(&mut self, file: Node) {
+        self.file_in_check = file;
         if (self.shared_rules.nesting || self.shared_rules.known || self.shared_rules.depth)
             && self.has_checked_file
         {
@@ -468,6 +469,7 @@ impl Checker {
         let t = stack[stack.len() - 1];
         let nesting = match is_nested {
             true if !self.shared_rules.nesting => Nesting::Yes,
+            true if self.evaluates_other_file() => self.nesting_for_other_file(t, stack, max_depth),
             true => self.nesting(t, stack, max_depth),
             false => Nesting::No,
         };
@@ -491,6 +493,36 @@ impl Checker {
             return nested | ExpandingFlags::READS_ORDER;
         }
         nested
+    }
+
+    /// Is the check in the evaluation of a declaration of another file, such
+    /// as the initializer of a variable without a type?
+    fn evaluates_other_file(&self) -> bool {
+        self.type_resolutions.iter().any(|resolution| {
+            let declaration = match resolution.target {
+                TypeSystemEntity::Node(node) => node,
+                TypeSystemEntity::Symbol(symbol) => symbol.value_declaration(),
+                TypeSystemEntity::Signature(signature) => signature.declaration(),
+                TypeSystemEntity::Type(_) => Node::NIL,
+            };
+            declaration.is_some() && get_source_file_of_node(declaration) != self.file_in_check
+        })
+    }
+
+    /// `nesting` in the evaluation of a declaration of another file. The value
+    /// stays for all files, and each of them would evaluate it with its own
+    /// order. So the order of this file does not count. Where it decides, that
+    /// is a sign, and the second check of this file uses its order. The next
+    /// file does not get that value (`leaves_order`).
+    fn nesting_for_other_file(&mut self, t: TypeId, stack: &[TypeId], max_depth: usize) -> Nesting {
+        if self.checks_again {
+            self.leaves_order.set(true);
+            return self.nesting(t, stack, max_depth);
+        }
+        let file_start = std::mem::replace(&mut self.file_start, u32::MAX);
+        let nesting = self.nesting(t, stack, max_depth);
+        self.file_start = file_start;
+        nesting
     }
 
     /// The end of the test for 10 levels of one conditional type

@@ -213,7 +213,7 @@ impl Checker {
                     true,
                 )
             });
-            self.start_file();
+            self.start_file(source_file);
             // Effect-TS/tsgo patch 002: clear any stale relation errors before type checking.
             self.effect_relation_errors.remove(&source_file);
             // Grammar checking

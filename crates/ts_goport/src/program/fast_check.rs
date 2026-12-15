@@ -281,19 +281,21 @@ impl Pass {
             while let Some((i, renews)) = self.next(me) {
                 let mut needs_new_checker =
                     renews || with_checker_at(me, |checker| checker.leaves_order.get());
+                let mut again = false;
                 loop {
                     if needs_new_checker && !is_new {
                         renew_checker(me);
-                        is_new = true;
                     }
                     let ends = with_checker_at(me, |checker| {
-                        self.check_file(me, checker, i, check, is_new)
+                        checker.checks_again = again;
+                        self.check_file(me, checker, i, check)
                     });
                     is_new = false;
                     if ends {
                         break;
                     }
                     needs_new_checker = true;
+                    again = true;
                 }
                 mine.push(self.files[i]);
             }
@@ -316,21 +318,14 @@ impl Pass {
 
     /// Checks file `i`. False when it needs a new checker: an answer depends
     /// on the files that this one checked before.
-    fn check_file(
-        &self,
-        me: usize,
-        checker: &mut Checker,
-        i: usize,
-        check: Check,
-        is_new: bool,
-    ) -> bool {
+    fn check_file(&self, me: usize, checker: &mut Checker, i: usize, check: Check) -> bool {
         let file = self.files[i];
         let seen = checker.diagnostics.all().len();
         let globals = checker.get_global_diagnostics().len();
         checker.limit_decides = false;
         checker.first_file_decides.set(false);
         let diagnostics = check(checker, file);
-        if checker.first_file_decides.get() && !is_new {
+        if checker.first_file_decides.get() && !checker.checks_again {
             return false;
         }
         let mut depends_on_order = checker.limit_decides || checker.first_file_decides.get();
