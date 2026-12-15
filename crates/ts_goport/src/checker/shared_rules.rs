@@ -127,12 +127,48 @@ impl ExpandingFlags {
     pub fn is_unsure(self) -> bool {
         self.0 > 3 && self.0 & 3 != 3 && (self.0 | self.0 >> 2) & 3 == 3
     }
+
+    /// The flags when the unsure ones are set.
+    #[must_use]
+    pub fn with_unsure(self) -> ExpandingFlags {
+        ExpandingFlags((self.0 | self.0 >> 2) & 3)
+    }
 }
 
 impl InferencePriority {
     /// Not in Go. `CIRCULARITY` or a greater priority: only the first
     /// creators decide (`ExpandingFlags::is_unsure`).
     pub const UNSURE: InferencePriority = InferencePriority(-2);
+}
+
+/// The comparison of a relater depends on an open question
+/// (`Checker::settle_doubt`).
+#[derive(Debug, Default)]
+pub struct Doubt {
+    /// The answer that this run takes.
+    pub is_nested: bool,
+    /// The results of this run since the first open question. They are no
+    /// facts yet.
+    results: FxHashMap<RelationKey, RelationComparisonResult>,
+}
+
+/// True when `a` and `b` print the same.
+fn is_same_error(a: &ErrorState, b: &ErrorState) -> bool {
+    let (infos, other_infos) = (a.related_info.as_slice(), b.related_info.as_slice());
+    let (mut a, mut b) = (a.error_chain.as_deref(), b.error_chain.as_deref());
+    while let (Some(link), Some(other)) = (a, b) {
+        if link.message.code() != other.message.code() || link.args != other.args {
+            return false;
+        }
+        (a, b) = (link.next.as_deref(), other.next.as_deref());
+    }
+    a.is_none()
+        && b.is_none()
+        && infos.len() == other_infos.len()
+        && infos
+            .iter()
+            .zip(other_infos)
+            .all(|(a, b)| equal_diagnostics(a, b))
 }
 
 /// True when the word `default` is in the text of `file`, so that its code
@@ -242,6 +278,97 @@ impl Checker {
         self.first_file_decides |= self.shared_rules.creators;
     }
 
+    /// The end of the outermost comparison `compare` with the relater `r`. It
+    /// has met an open question: only the first creator of a type decides if
+    /// that type is nested too deep (`ExpandingFlags::is_unsure`).
+    ///
+    /// Go takes types that are nested too deep as related and does not look
+    /// at them. So the more of them there are, the more types are related. The
+    /// first run took "no" as the answer of each question, a second one takes
+    /// "yes". When both end with the same answer, flags and error, the
+    /// comparison ends so for each creator. Else the first file decides.
+    ///
+    /// A result inside of them that is not the same stays open
+    /// (`Checker::unsettled`): who asks for it has an open question, too. A
+    /// `FAILED` that only one run has found is no such result: the types can
+    /// be compared again.
+    #[cold]
+    #[inline(never)]
+    pub fn settle_doubt(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        flags_before: RelationComparisonResult,
+        answer: Ternary,
+        compare: impl FnOnce(&mut Checker) -> Ternary,
+    ) {
+        let take = |r: &mut Relater, next| {
+            let results = std::mem::replace(&mut r.doubt, next).map(|doubt| doubt.results);
+            let error = ErrorState {
+                error_chain: r.error_chain.take(),
+                related_info: std::mem::take(&mut r.related_info),
+            };
+            (results.unwrap_or_default(), error)
+        };
+        let nested = Doubt {
+            is_nested: true,
+            ..Doubt::default()
+        };
+        let flags = std::mem::replace(&mut self.reliability_flags, flags_before);
+        let (first, error) = take(&mut r.borrow_mut(), Some(Box::new(nested)));
+        let other_answer = compare(self);
+        let rb = &mut *r.borrow_mut();
+        let (second, other_error) = take(rb, None);
+        if (answer == Ternary::FALSE) != (other_answer == Ternary::FALSE)
+            || self.reliability_flags != flags
+            || !is_same_error(&error, &other_error)
+        {
+            self.first_decides();
+        }
+        self.reliability_flags = flags;
+        (rb.error_chain, rb.related_info) = (error.error_chain, error.related_info);
+        let only_second = second.keys().filter(|&key| !first.contains_key(key));
+        for &key in first.keys().chain(only_second) {
+            let [mut fewest, mut most] = self.unsettled.remove(&(rb.kind, key)).unwrap_or_default();
+            fewest = first.get(&key).copied().unwrap_or(fewest);
+            most = second.get(&key).copied().unwrap_or(most);
+            if fewest == most {
+                let _ = self.set(Related(rb.kind, key), fewest);
+            } else if (fewest | most).intersects(RelationComparisonResult::SUCCEEDED) {
+                self.unsettled.insert((rb.kind, key), [fewest, most]);
+            }
+        }
+    }
+
+    /// The result for `key` in this run of the relater `r`. `known` is the one
+    /// that `Checker::related` has.
+    #[cold]
+    #[inline(never)]
+    pub fn related_in_doubt(
+        &mut self,
+        r: &Rc<RefCell<Relater>>,
+        key: RelationKey,
+        known: RelationComparisonResult,
+    ) -> RelationComparisonResult {
+        let rb = &mut *r.borrow_mut();
+        let own = rb.doubt.as_ref().and_then(|doubt| doubt.results.get(&key));
+        if let Some(&result) = own {
+            return result;
+        }
+        let Some(&[fewest, most]) = self.unsettled.get(&(rb.kind, key)) else {
+            return known;
+        };
+        let result = if rb.doubt.get_or_insert_default().is_nested {
+            most
+        } else {
+            fewest
+        };
+        if result == RelationComparisonResult::NONE {
+            known
+        } else {
+            result
+        }
+    }
+
     /// The file of `specifier` asks for the type of `import()`. `t` is the
     /// type of the module. Whether it gets a synthetic default depends on the
     /// module kind of the file, but in Go all files get what the first one
@@ -338,6 +465,22 @@ impl Checker {
                 .any(|t| self.has_origin(t, origin));
         }
         origin_of_reference(target) == Some(origin)
+    }
+
+    /// Go `relation.set(key, result)` for a result that the relater `r` has
+    /// found. In a doubt only its run knows it.
+    #[inline]
+    pub fn keep_relation(
+        &mut self,
+        r: &mut Relater,
+        key: RelationKey,
+        result: RelationComparisonResult,
+    ) {
+        if let Some(doubt) = &mut r.doubt {
+            doubt.results.insert(key, result);
+        } else {
+            let _ = self.set(Related(r.kind, key), result);
+        }
     }
 
     /// An error at Go's `c.currentNode`: what is checked now, not what is

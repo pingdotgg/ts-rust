@@ -440,6 +440,7 @@ impl Pass {
         let globals = checker.get_global_diagnostics().len();
         checker.limit_decides = false;
         checker.first_file_decides = false;
+        checker.unsettled.clear();
         let diagnostics = check(checker, file);
         if checker.first_file_decides && !is_new {
             return false;

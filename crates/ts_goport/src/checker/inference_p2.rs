@@ -680,21 +680,28 @@ impl Checker {
         relation_size: i32,
     ) -> bool {
         let r = self.get_relater();
-        {
-            let mut rb = r.borrow_mut();
-            rb.kind = RelationKind::Identity;
-            rb.error_node = Node::NIL;
-            rb.relation_count = (16_000_000 - relation_size) / 8;
-        }
         self.trace_unions_or_intersections_too_large(&r, normalized_source, normalized_target);
-        let result = self.recursive_type_related_to(
-            &r,
-            normalized_source,
-            normalized_target,
-            false, /*reportErrors*/
-            IntersectionState::NONE,
-            RecursionFlags::BOTH,
-        );
+        let compare = |c: &mut Checker| {
+            {
+                let mut rb = r.borrow_mut();
+                rb.kind = RelationKind::Identity;
+                rb.error_node = Node::NIL;
+                rb.relation_count = (16_000_000 - relation_size) / 8;
+            }
+            c.recursive_type_related_to(
+                &r,
+                normalized_source,
+                normalized_target,
+                false, /*reportErrors*/
+                IntersectionState::NONE,
+                RecursionFlags::BOTH,
+            )
+        };
+        let flags = self.reliability_flags;
+        let result = compare(self);
+        if r.borrow().doubt.is_some() {
+            self.settle_doubt(&r, flags, result, compare);
+        }
         let (overflow, has_error_chain) = {
             let rb = r.borrow();
             (rb.overflow, rb.error_chain.is_some())

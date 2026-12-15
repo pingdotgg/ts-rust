@@ -1,6 +1,7 @@
 //! Port of typescript-go `checker/relater.go` lines 1827-2795.
 
 use super::checker_p32::as_strs;
+use super::shared_rules::Doubt;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -1402,6 +1403,9 @@ pub struct Relater {
     pub relation_count: i32,
     /// Not in Go: the texts of `Checker::relation_text` in this run.
     pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
+    /// Not in Go: only the first creator of a type decides what this
+    /// comparison finds (`Checker::settle_doubt`).
+    pub doubt: Option<Box<Doubt>>,
 }
 
 // PORT: perf. Up to this many maybe keys, membership is a linear scan of
@@ -1546,6 +1550,7 @@ impl Checker {
             overflow,
             relation_count,
             texts,
+            doubt,
         } = &mut *rb;
         *error_node = Node::NIL;
         *error_chain = None;
@@ -1566,6 +1571,7 @@ impl Checker {
         if !texts.is_empty() {
             *texts = FxHashMap::default();
         }
+        *doubt = None;
     }
 }
 

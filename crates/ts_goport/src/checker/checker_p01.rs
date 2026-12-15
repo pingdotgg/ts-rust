@@ -808,6 +808,9 @@ pub struct Checker {
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: bool,
+    /// Fast mode, not in Go: the comparisons that end in two ways, in the
+    /// check of the current file (`Checker::settle_doubt`).
+    pub unsettled: FxHashMap<(RelationKind, RelationKey), [RelationComparisonResult; 2]>,
     /// Not in Go: the last file that asked for the type of an `import()`, and
     /// whether it names `default` (`Checker::ask_import_default`).
     pub names_default: (Node, bool),
@@ -1083,6 +1086,7 @@ impl Checker {
             total_instantiation_count: 0,
             limit_decides: false,
             first_file_decides: false,
+            unsettled: FxHashMap::default(),
             names_default: (Node::NIL, false),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,

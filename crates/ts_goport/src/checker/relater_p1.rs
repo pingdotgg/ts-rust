@@ -771,7 +771,9 @@ impl Checker {
             let (id, _) =
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
             let related = self.related(kind, id);
-            if related != RelationComparisonResult::NONE {
+            if related != RelationComparisonResult::NONE
+                && !self.unsettled.contains_key(&(kind, id))
+            {
                 if self.has_frames() {
                     // Go computes the relation of two marker types here, so
                     // its variances get the flags. Another thread that needs
@@ -1236,29 +1238,36 @@ impl Checker {
         head_message: Option<&'static Message>,
         diagnostic_output: Option<&mut Vec<Diagnostic>>,
     ) -> bool {
-        let mut error_node = error_node;
         let r = self.get_relater();
-        {
-            let kind = self.relation_kind(relation);
-            let relation_size = relation.borrow().size();
-            let mut rb = r.borrow_mut();
-            rb.kind = kind;
-            rb.error_node = error_node;
-            rb.relation_count = (16_000_000 - relation_size) / 8;
+        let kind = self.relation_kind(relation);
+        let relation_size = relation.borrow().size();
+        let compare = |c: &mut Checker| {
+            {
+                let mut rb = r.borrow_mut();
+                rb.kind = kind;
+                rb.error_node = error_node;
+                rb.relation_count = (16_000_000 - relation_size) / 8;
+            }
+            c.is_related_to_ex(
+                &r,
+                source,
+                target,
+                RecursionFlags::BOTH,
+                error_node.is_some(), /*reportErrors*/
+                head_message,
+                IntersectionState::NONE,
+            )
+        };
+        let flags = self.reliability_flags;
+        let result = compare(self);
+        if r.borrow().doubt.is_some() {
+            self.settle_doubt(&r, flags, result, compare);
         }
-        let result = self.is_related_to_ex(
-            &r,
-            source,
-            target,
-            RecursionFlags::BOTH,
-            error_node.is_some(), /*reportErrors*/
-            head_message,
-            IntersectionState::NONE,
-        );
         let (overflow, has_error_chain) = {
             let rb = r.borrow();
             (rb.overflow, rb.error_chain.is_some())
         };
+        let mut error_node = error_node;
         if overflow {
             // Record this relation as having failed such that we don't attempt the overflowing operation again.
             let is_identity = Rc::ptr_eq(relation, &self.identity_relation);
