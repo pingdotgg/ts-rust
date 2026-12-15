@@ -961,6 +961,8 @@ pub struct Checker {
     pub union_of_union_types: FxHashMap<UnionOfUnionKey, TypeId>,
     /// PERF (unionmemo1, not in Go): see `UnionCalls`.
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
+    /// PERF (not in Go): see `union_runs`.
+    pub(crate) type_order: crate::checker::union_runs::TypeOrder,
     pub intersection_types: CacheKeyMap<TypeId>,
     pub properties_types: FxHashMap<PropertiesTypesKey, TypeId>,
     pub diagnostics: DiagnosticsCollection,
@@ -1445,6 +1447,7 @@ impl Checker {
             union_types: FxHashMap::default(),
             union_of_union_types: FxHashMap::default(),
             union_calls: Default::default(),
+            type_order: Default::default(),
             intersection_types: CacheKeyMap::default(),
             properties_types: FxHashMap::default(),
             diagnostics: DiagnosticsCollection::default(),

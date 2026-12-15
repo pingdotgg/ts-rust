@@ -709,6 +709,11 @@ impl Checker {
         }
         // Fall back to symbol IDs. This is a last resort that should happen only when symbols have
         // no declaration and duplicate names.
+        // PERF: a run merge must not give an id (see `union_runs`).
+        if self.type_order.merging.get() && (s1.go_id() == 0 || s2.go_id() == 0) {
+            self.type_order.needs_id.set(true);
+            return 1;
+        }
         let id1 = get_symbol_id(s1);
         let id2 = get_symbol_id(s2);
         id1.cmp(&id2) as i32
@@ -734,6 +739,9 @@ impl Checker {
         if s1 != s2 {
             let f1 = self.file_index_map.get(&s1).copied().unwrap_or(0);
             let f2 = self.file_index_map.get(&s2).copied().unwrap_or(0);
+            if f1 == f2 {
+                self.type_order.not_transitive.set(true);
+            }
             // Order by index of file in the containing program
             return f1 - f2;
         }
@@ -904,6 +912,19 @@ impl Checker {
                     return c;
                 }
             } else {
+                if (t1.object_flags().0 ^ t2.object_flags().0)
+                    & ObjectFlags::INSTANTIATION_EXPRESSION_TYPE.0
+                    != 0
+                {
+                    // One order by declaration, but another order after it.
+                    let first = |t: TypeId| t.symbol().declarations().first().copied();
+                    let by_declaration = first(t1)
+                        .zip(first(t2))
+                        .is_some_and(|(n1, n2)| self.compare_nodes(n1, n2) != 0);
+                    if !by_declaration {
+                        self.type_order.not_transitive.set(true);
+                    }
+                }
                 let c = self.compare_symbols_worker(t1.symbol(), t2.symbol());
                 if c != 0 {
                     return c;

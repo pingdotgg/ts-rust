@@ -3,6 +3,7 @@
 //! type construction and reduction.
 
 use crate::checker::relater_p3::TemplateLiteralEnds;
+use crate::checker::union_runs::INCLUDES_FRESH_LITERAL;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -1091,7 +1092,12 @@ impl Checker {
         // PORT: the set is built in a stack `TypeSet` and reduced in place.
         // `get_union_type_from_sorted_list` copies it only when it creates
         // the union.
-        let (mut type_set, includes) = self.add_types_to_union(types);
+        let (mut type_set, includes, ordered) = self.add_types_to_union(types);
+        // PERF: the set before the reductions, for `types_not_in_named_unions`.
+        let mut full_set = TypeSet::new();
+        if ordered && origin.is_nil() && includes.intersects(TypeFlags::UNION) {
+            full_set = type_set.clone();
+        }
         if union_reduction != UnionReduction::NONE {
             if includes.intersects(TypeFlags::ANY_OR_UNKNOWN) {
                 if includes.intersects(TypeFlags::ANY) {
@@ -1113,20 +1119,9 @@ impl Checker {
                     type_set.remove(1);
                 }
             }
-            if includes.intersects(
-                TypeFlags::ENUM
-                    | TypeFlags::LITERAL
-                    | TypeFlags::UNIQUE_ES_SYMBOL
-                    | TypeFlags::TEMPLATE_LITERAL
-                    | TypeFlags::STRING_MAPPING,
-            ) || includes.intersects(TypeFlags::VOID)
-                && includes.intersects(TypeFlags::UNDEFINED)
-            {
-                self.remove_redundant_literal_types(
-                    &mut type_set,
-                    includes,
-                    (union_reduction.0 & UnionReduction::SUBTYPE.0) != 0,
-                );
+            let reduce_void_undefined = union_reduction == UnionReduction::SUBTYPE;
+            if Self::may_have_redundant_literal_types(includes, reduce_void_undefined) {
+                self.remove_redundant_literal_types(&mut type_set, includes, reduce_void_undefined);
             }
             if includes.intersects(TypeFlags::STRING_LITERAL)
                 && includes.intersects(TypeFlags::TEMPLATE_LITERAL | TypeFlags::STRING_MAPPING)
@@ -1137,6 +1132,8 @@ impl Checker {
             if includes.intersects(TypeFlags::INCLUDES_CONSTRAINED_TYPE_VARIABLE) {
                 self.union_calls.mark += 1;
                 self.remove_constrained_type_variables(&mut type_set);
+                // This can add a type.
+                full_set.clear();
             }
             if union_reduction == UnionReduction::SUBTYPE
                 && !self.remove_subtypes(&mut type_set, includes.intersects(TypeFlags::OBJECT))
@@ -1160,30 +1157,15 @@ impl Checker {
         }
         if origin.is_nil() && includes.intersects(TypeFlags::UNION) {
             let named_unions = self.add_named_unions(Vec::new(), types);
-            let mut reduced_types: Vec<TypeId> = Vec::new();
-            // Go: checker/checker.go:26311 `containsType(u.Types(), t)` for
-            // each `t` and named union `u`, until one contains `t`.
-            // PERF: unionsort1. The keys of each named union's types are read
-            // once, when it is first searched, and the key of each `t` once.
-            // The keyed searches make Go's comparisons (`search_keyed_types`).
-            // Before, these searches made most of the union comparisons.
-            let mut named_keys: Vec<Vec<(u128, TypeId)>> = vec![Vec::new(); named_unions.len()];
-            for &t in &type_set {
-                let key = self.union_sort_key(t);
-                let mut in_named = false;
-                for (i, &u) in named_unions.iter().enumerate() {
-                    if named_keys[i].is_empty() {
-                        named_keys[i] = self.union_sort_keys(&u.types());
-                    }
-                    if self.search_keyed_types(&named_keys[i], key, t).1 {
-                        in_named = true;
-                        break;
-                    }
-                }
-                if !in_named {
-                    reduced_types.push(t);
-                }
-            }
+            let mut reduced_types: Vec<TypeId> = if full_set.is_empty() {
+                let in_named = |&t: &TypeId| {
+                    let mut named_unions = named_unions.iter();
+                    named_unions.any(|u| self.contains_type(&u.types(), t))
+                };
+                type_set.iter().copied().filter(|t| !in_named(t)).collect()
+            } else {
+                types_not_in_named_unions(&full_set, &type_set, &named_unions)
+            };
             if alias.is_nil() && named_unions.len() == 1 && reduced_types.is_empty() {
                 return named_unions[0];
             }
@@ -1255,7 +1237,12 @@ impl Checker {
     }
 
     // Go: checker/checker.go:26362 addTypesToUnion
-    pub fn add_types_to_union(&mut self, source_types: &[TypeId]) -> (TypeSet, TypeFlags) {
+    // PORT: the last value is true when the types were merged (`union_runs`):
+    // then `CompareTypes` is a strict total order on them.
+    pub fn add_types_to_union(&mut self, source_types: &[TypeId]) -> (TypeSet, TypeFlags, bool) {
+        if let Some((types, includes)) = self.merge_types_of_union(source_types) {
+            return (types, includes, true);
+        }
         let mut types = TypeSet::with_capacity(source_types.len());
         let mut includes = TypeFlags::NONE;
         // PORT: Go closure `addType`; it reads the checker and grows `types` and `includes`.
@@ -1280,6 +1267,9 @@ impl Checker {
             }
             if c.is_error_type(t) {
                 *includes |= TypeFlags::INCLUDES_ERROR;
+            }
+            if c.is_fresh_literal_type(t) {
+                *includes |= INCLUDES_FRESH_LITERAL;
             }
             if !c.strict_null_checks && flags.intersects(TypeFlags::NULLABLE) {
                 if !object_flags.intersects(ObjectFlags::CONTAINS_WIDENING_TYPE) {
@@ -1311,7 +1301,7 @@ impl Checker {
             self.sort_union_types(&mut types);
             types.dedup();
         }
-        (types, includes)
+        (types, includes, false)
     }
 
     // Go: checker/checker.go:26424 addNamedUnions
@@ -1332,6 +1322,21 @@ impl Checker {
             }
         }
         named_unions
+    }
+
+    /// False when `remove_redundant_literal_types` removes nothing.
+    // PERF: Go looks at each member when `includes` has a literal flag.
+    fn may_have_redundant_literal_types(includes: TypeFlags, reduce_void_undefined: bool) -> bool {
+        let has = |flags: TypeFlags| includes.intersects(flags);
+        has(INCLUDES_FRESH_LITERAL)
+            || has(TypeFlags::STRING)
+                && has(TypeFlags::STRING_LITERAL
+                    | TypeFlags::TEMPLATE_LITERAL
+                    | TypeFlags::STRING_MAPPING)
+            || has(TypeFlags::NUMBER) && has(TypeFlags::NUMBER_LITERAL)
+            || has(TypeFlags::BIG_INT) && has(TypeFlags::BIG_INT_LITERAL)
+            || has(TypeFlags::ES_SYMBOL) && has(TypeFlags::UNIQUE_ES_SYMBOL)
+            || reduce_void_undefined && has(TypeFlags::VOID) && has(TypeFlags::UNDEFINED)
     }
 
     // Go: checker/checker.go:26438 removeRedundantLiteralTypes
@@ -1691,6 +1696,33 @@ struct KeptUnionCall {
     alias: SymbolId,
     reduction: i32,
     answer: TypeId,
+}
+
+/// The types of `type_set` that are in none of `named_unions`. `full_set` is
+/// the set before the reductions. It has all members of the named unions.
+// PERF: all lists have one order, so this walks them together. Go searches
+// each named union for each type.
+fn types_not_in_named_unions(
+    full_set: &[TypeId],
+    type_set: &[TypeId],
+    named_unions: &[TypeId],
+) -> Vec<TypeId> {
+    let mut named: SmallVec<[_; 4]> = named_unions
+        .iter()
+        .map(|u| u.types().into_iter().peekable())
+        .collect();
+    let mut kept = type_set.iter().peekable();
+    let mut result = Vec::new();
+    for &t in full_set {
+        let mut in_named = false;
+        for types in &mut named {
+            in_named |= types.next_if_eq(&t).is_some();
+        }
+        if kept.next_if_eq(&&t).is_some() && !in_named {
+            result.push(t);
+        }
+    }
+    result
 }
 
 /// PERF (unionmemo1, not in Go; Bun `UnionCalls`, `check/unions.rs`):
