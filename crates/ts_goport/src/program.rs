@@ -2743,9 +2743,8 @@ pub(crate) fn uses_store() -> bool {
     crate::fast_mode::store()
         && options.no_emit.is_true()
         && !options.is_incremental()
-        // These print or collect what each checker does.
+        // This prints what each checker does.
         && crate::tracing::get().is_none()
-        && crate::effect::rulerunner::enabled_options(options).is_none()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
