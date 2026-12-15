@@ -603,6 +603,84 @@ impl<'a, T: Scalar> IntoIterator for &'a Span<T> {
     }
 }
 
+// ── Slots ─────────────────────────────────────────────────────────────
+
+/// Go `make([]T, n)` whose elements are written later, each one once, from
+/// nil to its value. 4 bytes, and in memory a `List` of the same elements.
+/// It gives no slice, as a slice of memory that changes is not sound.
+#[repr(transparent)]
+pub struct Slots<T>(List<T>);
+
+impl<T> Clone for Slots<T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Copy for Slots<T> {}
+impl<T: 'static> Word for Slots<T> {
+    #[inline(always)]
+    fn to_bits(self) -> u32 {
+        self.0.0
+    }
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        Self(List::from_bits(bits))
+    }
+}
+impl<T: 'static> Scalar for Slots<T> {
+    const SIZE: usize = 4;
+    #[inline(always)]
+    fn load(h: u32, offset: usize) -> Self {
+        Self(List::load(h, offset))
+    }
+    #[inline(always)]
+    fn store(h: u32, offset: usize, value: Self) {
+        List::store(h, offset, value.0);
+    }
+}
+
+impl<T: Word + Scalar> Slots<T> {
+    /// `n` nil elements.
+    #[must_use]
+    pub fn new(heap: &Bump, n: usize) -> Self {
+        Self(List::build(heap, n, |_| T::from_bits(heap::NIL)))
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn is_nil(self) -> bool {
+        self.0.is_nil()
+    }
+    #[inline(always)]
+    #[must_use]
+    pub const fn is_some(self) -> bool {
+        self.0.is_some()
+    }
+
+    /// The element, or nil when it is not set.
+    #[inline(always)]
+    #[must_use]
+    pub fn get(self, i: usize) -> T {
+        debug_assert!(i < self.0.len(), "no slot {i} in {}", self.0.len());
+        T::load(self.0.0, List::<T>::FIRST + i * T::SIZE)
+    }
+
+    /// Sets an element that is nil.
+    #[inline]
+    pub fn set(self, i: usize, value: T) {
+        debug_assert!(self.get(i).to_bits() == heap::NIL, "slot {i} is set");
+        T::store(self.0.0, List::<T>::FIRST + i * T::SIZE, value);
+    }
+
+    /// The elements as a list. Only when each one is set.
+    #[must_use]
+    pub fn as_list(self) -> List<T> {
+        debug_assert!((0..self.0.len()).all(|i| self.get(i).to_bits() != heap::NIL));
+        self.0
+    }
+}
+
 // ── Str ───────────────────────────────────────────────────────────────
 
 /// Go `string` that lives in the heap: the handle of a length word and the
@@ -728,6 +806,11 @@ mod tests {
             big.iter().map(|p| u64::from(p.bits())).sum::<u64>(),
             99_999 * 50_000
         );
+        let slots = Slots::new(&heap, 2);
+        slots.set(1, a);
+        assert_eq!((slots.get(0), slots.get(1)), (Pair::NIL, a));
+        slots.set(0, b);
+        assert_eq!(slots.as_list()[..], [b, a]);
     }
 
     #[test]

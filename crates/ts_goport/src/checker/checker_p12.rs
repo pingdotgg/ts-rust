@@ -743,9 +743,10 @@ impl Checker {
                     ObjectFlags::ANONYMOUS | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE,
                     symbol,
                 );
+                let members = self.get_members(t);
                 self.set_structured_type_members(
                     result,
-                    t.members(),
+                    members,
                     &call_signatures,
                     &construct_signatures,
                     &t.index_infos(),

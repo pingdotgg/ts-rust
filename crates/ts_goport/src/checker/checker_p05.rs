@@ -1168,8 +1168,8 @@ impl Checker {
             if !t.signatures().is_empty() {
                 let result = self.new_object_type(ObjectFlags::ANONYMOUS, t.symbol());
                 result.set_object_flags(result.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
-                result.set_members(t.members());
-                result.set_properties(t.properties());
+                result.set_members(self.get_members(t));
+                result.set_properties(self.get_properties(t));
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::INTERSECTION) {

@@ -984,12 +984,6 @@ pub struct Checker {
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
     pub pattern_for_type: FxHashMap<TypeId, Node>,
-    /// Go `lazyMemberTables` (microsoft/TypeScript#64475, not in the pin;
-    /// lazy_members.rs). Empty unless `lazy_members` is on.
-    pub(crate) lazy_member_tables: crate::checker::lazy_members::LazyMemberTables,
-    /// lazymem1: `GOPORT_LAZY_MEMBERS=1` or fast mode (lazy_members.rs). Not in Go. Set
-    /// once at creation; off, no lazy member table is made.
-    pub lazy_members: bool,
     pub context_free_types: FxHashMap<Node, TypeId>,
     pub any_type: TypeId,
     pub auto_type: TypeId,
@@ -1216,9 +1210,8 @@ pub struct Checker {
     /// PERF: not in Go. The `(symbol, enclosing declaration)` calls of
     /// `get_alternative_containing_modules` whose import loop found nothing.
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
-    /// PERF: not in Go. See `get_named_members_of_instantiation`.
-    pub(crate) named_members_orders:
-        FxHashMap<(SymbolTable, SymbolId), Option<crate::checker::checker_p24::NamedMembersOrder>>,
+    /// Go `memberLayoutCache` (ts#64915).
+    pub(crate) member_layouts: crate::checker::member_layout::MemberLayouts,
     /// PERF: not in Go. See `MatchingReferenceMemo`.
     pub(crate) matching_reference_memo: crate::checker::flow_p2::MatchingReferenceMemo,
     /// flowskip1: the index and state of the flow walk skip (flow_skip.rs).
@@ -1427,8 +1420,6 @@ impl Checker {
             links: Default::default(),
             external_module_containers: None,
             pattern_for_type: FxHashMap::default(),
-            lazy_member_tables: Default::default(),
-            lazy_members: crate::checker::lazy_members::lazy_members_from_env(),
             context_free_types: FxHashMap::default(),
             any_type: TypeId::NIL,
             auto_type: TypeId::NIL,
@@ -1632,7 +1623,7 @@ impl Checker {
             deferred_diagnostic_callbacks: Vec::new(),
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
-            named_members_orders: FxHashMap::default(),
+            member_layouts: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),

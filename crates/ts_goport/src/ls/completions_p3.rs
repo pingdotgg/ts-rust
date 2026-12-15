@@ -626,7 +626,7 @@ pub fn set_member_declared_by_spread_assignment(
     }
     let mut properties: List<SymbolId> = List::NIL;
     if t.is_some() && t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
-        properties = t.as_structured_type().properties();
+        properties = type_checker.get_properties(t);
     }
     for property in properties {
         members.insert(property.name().to_string());

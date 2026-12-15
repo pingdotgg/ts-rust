@@ -531,6 +531,7 @@ impl Checker {
         let mut key = SymbolSortKey {
             order: NO_SORT_ORDER,
             symbol,
+            index: 0,
         };
         if symbol.is_nil() {
             return key;
@@ -637,6 +638,8 @@ pub(crate) struct SymbolSortKey {
     ///   that is not in `file_index_map`.
     pub(crate) order: u64,
     pub(crate) symbol: SymbolId,
+    /// The place in the input of `sort_named_members`.
+    pub(crate) index: u32,
 }
 
 /// `SymbolSortKey::order` of a symbol that only `compareSymbolsWorker` can

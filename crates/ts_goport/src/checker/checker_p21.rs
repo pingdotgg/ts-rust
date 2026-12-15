@@ -3,6 +3,7 @@
 //! and index info lookup, structured member resolution, base types, and
 //! signature instantiation.
 
+use crate::checker::member_layout::{LayoutBase, LazyMembers};
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::borrow::Cow;
@@ -364,7 +365,8 @@ impl Checker {
     // Go: checker/checker.go:19290 getPropertiesOfObjectType
     pub fn get_properties_of_object_type(&mut self, t: TypeId) -> List<SymbolId> {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            return self.resolve_structured_type_members(t).properties();
+            self.resolve_structured_type_members(t);
+            return self.get_properties(t);
         }
         List::NIL
     }
@@ -476,24 +478,8 @@ impl Checker {
         let t = self.get_reduced_apparent_type(t);
         let flags = t.flags();
         if flags.intersects(TypeFlags::OBJECT) {
-            // Go (#64475) reads the member with getMemberOfStructuredType and
-            // the signatures with getSignaturesOfStructuredType. A type with a
-            // ready lazy member table takes that path out of line
-            // (lazy_members.rs); any other type is resolved here, as before.
-            let Some(resolved) = self.resolve_structured_type_members_unless_lazy(t) else {
-                let lazy = crate::checker::lazy_members::opaque(
-                    Self::get_property_of_unresolved_object_type_lazy
-                        as fn(&mut Self, TypeId, TableKey<'a>, bool, bool) -> SymbolId,
-                );
-                return lazy(
-                    self,
-                    t,
-                    name,
-                    skip_object_function_property_augment,
-                    include_type_only_members,
-                );
-            };
-            let mut symbol = resolved.members().get(name);
+            let resolved = self.resolve_structured_type_members(t);
+            let mut symbol = self.get_member(t, name);
             if symbol.is_some() {
                 let t_symbol = t.symbol();
                 if !include_type_only_members
@@ -654,8 +640,10 @@ impl Checker {
     /// and :14414), and a type with no late bound members has that map as
     /// its members (`combineSymbolTables` returns it, :14331-14336).
     /// `initialize_checker` calls this after each module augmentation
-    /// merge. No Go counterpart.
+    /// merge. No Go counterpart. The layouts read the same maps, so they
+    /// are made again too.
     pub fn rebuild_augment_filters(&mut self) {
+        self.member_layouts.clear();
         let of = self.augment_filters.of;
         self.augment_filters = AugmentFilters::default();
         for (slot, g) in of.into_iter().enumerate() {
@@ -678,7 +666,7 @@ impl Checker {
     fn build_augment_filter(&mut self, g: TypeId) {
         let mut bits = [0u64; 4];
         if g.flags().intersects(TypeFlags::OBJECT) {
-            for (name, _) in g.as_structured_type().members() {
+            for (name, _) in g.layout_members() {
                 let (a, b) = augment_filter_bits(&name);
                 bits[a >> 6] |= 1 << (a & 63);
                 bits[b >> 6] |= 1 << (b & 63);
@@ -751,39 +739,7 @@ impl Checker {
         if !t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
             return List::NIL.all();
         }
-        // PERF: Go reads a ready lazy member table first (#64475). A type
-        // with one is not resolved, so a resolved type reads its members
-        // here and the rest is out of line.
-        if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-            return self.get_signatures_of_unresolved_structured_type(t, kind);
-        }
-        Self::signatures_of_resolved(t.as_structured_type(), kind)
-    }
-
-    /// `get_signatures_of_structured_type` of a type whose members are not
-    /// resolved: its lazy member table, else its resolved members.
-    #[inline(never)]
-    fn get_signatures_of_unresolved_structured_type(
-        &mut self,
-        t: TypeId,
-        kind: SignatureKind,
-    ) -> Span<SignatureId> {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::lazy_signatures_of_structured_type
-                    as fn(&mut Self, TypeId, SignatureKind) -> Option<Span<SignatureId>>,
-            );
-            if let Some(signatures) = lazy(self, t, kind) {
-                return signatures;
-            }
-        }
         let resolved = self.resolve_structured_type_members(t);
-        Self::signatures_of_resolved(resolved, kind)
-    }
-
-    /// The signatures of `kind` of resolved members.
-    #[inline(always)]
-    fn signatures_of_resolved(resolved: TypeId, kind: SignatureKind) -> Span<SignatureId> {
         if kind == SignatureKind::CALL {
             return resolved.call_signatures();
         }
@@ -799,29 +755,9 @@ impl Checker {
     // Go: checker/checker.go:19417 getIndexInfosOfStructuredType
     pub fn get_index_infos_of_structured_type(&mut self, t: TypeId) -> List<IndexInfoId> {
         if t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
-            // PERF: as in `get_signatures_of_structured_type`.
-            if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-                return self.get_index_infos_of_unresolved_structured_type(t);
-            }
-            return t.as_structured_type().index_infos();
+            return self.resolve_structured_type_members(t).index_infos();
         }
         List::NIL
-    }
-
-    /// `get_index_infos_of_structured_type` of a type whose members are not
-    /// resolved: its lazy member table, else its resolved members.
-    #[inline(never)]
-    fn get_index_infos_of_unresolved_structured_type(&mut self, t: TypeId) -> List<IndexInfoId> {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::lazy_index_infos_of_structured_type
-                    as fn(&mut Self, TypeId) -> Option<List<IndexInfoId>>,
-            );
-            if let Some(index_infos) = lazy(self, t) {
-                return index_infos;
-            }
-        }
-        self.resolve_structured_type_members(t).index_infos()
     }
 
     // Go: checker/checker.go:19426 getIndexInfoOfType
@@ -953,35 +889,6 @@ impl Checker {
         t.as_structured_type()
     }
 
-    /// `resolve_structured_type_members`, or `None` when `t` has a ready lazy
-    /// member table (lazy_members.rs). Same shape as the former, so the
-    /// resolved case costs the same.
-    #[inline]
-    pub(crate) fn resolve_structured_type_members_unless_lazy(
-        &mut self,
-        t: TypeId,
-    ) -> Option<TypeId> {
-        if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-            return self.resolve_structured_type_members_unless_lazy_slow(t);
-        }
-        Some(t.as_structured_type())
-    }
-
-    #[inline(never)]
-    fn resolve_structured_type_members_unless_lazy_slow(&mut self, t: TypeId) -> Option<TypeId> {
-        if self.lazy_members
-            && crate::checker::lazy_members::opaque(
-                Self::has_ready_lazy_member_table as fn(&mut Self, TypeId) -> bool,
-            )(self, t)
-        {
-            return None;
-        }
-        // The first read can prepare the table, and the prepare step can
-        // resolve `t`: then this reads those members (Go
-        // getMemberOfUnresolvedStructuredType calls resolveStructuredTypeMembers).
-        Some(self.resolve_structured_type_members(t))
-    }
-
     /// The member resolution dispatch of `resolve_structured_type_members`.
     #[inline(never)]
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) {
@@ -1028,14 +935,6 @@ impl Checker {
 
     // Go: checker/checker.go:19534 resolveTypeReferenceMembers
     pub fn resolve_type_reference_members(&mut self, t: TypeId) {
-        // Go (#64475): a ready lazy member table gives the full table.
-        if self.lazy_members
-            && crate::checker::lazy_members::opaque(
-                Self::resolve_type_reference_members_lazy as fn(&mut Self, TypeId) -> bool,
-            )(self, t)
-        {
-            return;
-        }
         let source = t.target();
         let type_parameters = source.as_interface_type().all_type_parameters();
         let type_arguments = self.get_type_arguments(t);
@@ -1054,89 +953,86 @@ impl Checker {
         type_parameters: List<TypeId>,
         type_arguments: List<TypeId>,
     ) {
-        let mut mapper = MapperId::NIL;
-        let mut members: SymbolTable;
-        let mut call_signatures: List<SignatureId>;
-        let mut construct_signatures: List<SignatureId>;
-        let mut index_infos: List<IndexInfoId>;
-        let mut instantiated = false;
-        // PERF: an instantiated table reuses the named members order of
-        // `declared_members` (`get_named_members_of_instantiation`) until
-        // inherited members are added to it.
-        let mut instantiated_from = SymbolTable::NIL;
         let resolved = self.resolve_declared_members(source);
-        if *type_parameters == *type_arguments {
-            members = resolved.declared_members();
-            call_signatures = resolved.declared_call_signatures();
-            construct_signatures = resolved.declared_construct_signatures();
-            index_infos = resolved.declared_index_infos();
-        } else {
-            instantiated = true;
-            instantiated_from = resolved.declared_members();
+        let declared_members = resolved.declared_members();
+        let mut call_signatures = resolved.declared_call_signatures();
+        let mut construct_signatures = resolved.declared_construct_signatures();
+        let mut index_infos = resolved.declared_index_infos();
+        let mut mapper = MapperId::NIL;
+        let mut named_members = List::NIL;
+        let mut lazy = LazyMembers::NIL;
+        if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);
-            members = self.instantiate_symbol_table(resolved.declared_members(), mapper);
+            named_members = self.declared_named_members(declared_members);
+            lazy = self.new_lazy_members(named_members, mapper);
             call_signatures = self.instantiate_shared_list(
-                resolved.declared_call_signatures(),
+                call_signatures,
                 mapper,
                 Checker::instantiate_signature,
             );
             construct_signatures = self.instantiate_shared_list(
-                resolved.declared_construct_signatures(),
+                construct_signatures,
                 mapper,
                 Checker::instantiate_signature,
             );
-            index_infos = self.instantiate_shared_list(
-                resolved.declared_index_infos(),
-                mapper,
-                Checker::instantiate_index_info,
-            );
+            index_infos =
+                self.instantiate_shared_list(index_infos, mapper, Checker::instantiate_index_info);
         }
         let base_types = self.get_base_types(source);
-        if !base_types.is_empty() {
-            instantiated_from = SymbolTable::NIL;
-            if !instantiated {
-                members = members.copy(&self.heap);
+        if lazy.is_nil() {
+            if base_types.is_empty() {
+                // The type shares the declared table.
+                self.set_structured_type_members_ex(
+                    t,
+                    declared_members,
+                    self.concat_lists(call_signatures, construct_signatures),
+                    call_signatures.len(),
+                    index_infos,
+                );
+                self.augment_members_set(t);
+                return;
             }
-            let this_argument = type_arguments.last().copied().unwrap_or(TypeId::NIL);
-            for base_type in base_types {
-                let mut instantiated_base_type = base_type;
-                if this_argument.is_some() {
-                    let instantiated_type = self.instantiate_type(base_type, mapper);
-                    instantiated_base_type = self.get_type_with_this_argument(
-                        instantiated_type,
-                        this_argument,
-                        false, /*needsApparentType*/
-                    );
-                }
-                let base_properties = self.get_properties_of_type(instantiated_base_type);
-                members = self.add_inherited_members(members, &base_properties);
-                let inherited_calls =
-                    self.get_signatures_of_type(instantiated_base_type, SignatureKind::CALL);
-                call_signatures = self.append_to_list(call_signatures, &inherited_calls);
-                let inherited_constructs =
-                    self.get_signatures_of_type(instantiated_base_type, SignatureKind::CONSTRUCT);
-                construct_signatures =
-                    self.append_to_list(construct_signatures, &inherited_constructs);
-                let inherited_index_infos = if instantiated_base_type != self.any_type {
-                    self.get_index_infos_of_type(instantiated_base_type)
-                } else {
-                    self.list(&[self.any_base_type_index_info])
-                };
-                let new_index_infos: Vec<IndexInfoId> = inherited_index_infos
-                    .into_iter()
-                    .filter(|info| self.find_index_info(&index_infos, info.key_type()).is_nil())
-                    .collect();
-                index_infos = self.append_to_list(index_infos, &new_index_infos);
-            }
+            named_members = self.declared_named_members(declared_members);
+            lazy = LazyMembers::alloc(&self.heap);
         }
-        self.set_structured_type_members_ex(
-            t,
-            members,
-            instantiated_from,
+        let this_argument = type_arguments.last().copied().unwrap_or(TypeId::NIL);
+        let mut bases: SmallVec<[LayoutBase; 4]> = SmallVec::new();
+        for base_type in base_types {
+            let mut instantiated_base_type = base_type;
+            if this_argument.is_some() {
+                let instantiated_type = self.instantiate_type(base_type, mapper);
+                instantiated_base_type = self.get_type_with_this_argument(
+                    instantiated_type,
+                    this_argument,
+                    false, /*needsApparentType*/
+                );
+            }
+            bases.push(self.layout_base(instantiated_base_type));
+            let inherited_calls =
+                self.get_signatures_of_type(instantiated_base_type, SignatureKind::CALL);
+            call_signatures = self.append_to_list(call_signatures, &inherited_calls);
+            let inherited_constructs =
+                self.get_signatures_of_type(instantiated_base_type, SignatureKind::CONSTRUCT);
+            construct_signatures = self.append_to_list(construct_signatures, &inherited_constructs);
+            let inherited_index_infos = if instantiated_base_type != self.any_type {
+                self.get_index_infos_of_type(instantiated_base_type)
+            } else {
+                self.list(&[self.any_base_type_index_info])
+            };
+            let new_index_infos: Vec<IndexInfoId> = inherited_index_infos
+                .into_iter()
+                .filter(|info| self.find_index_info(&index_infos, info.key_type()).is_nil())
+                .collect();
+            index_infos = self.append_to_list(index_infos, &new_index_infos);
+        }
+        self.set_lazy_members(t, source, lazy, named_members, &bases);
+        t.set_signatures(
             self.concat_lists(call_signatures, construct_signatures),
-            call_signatures.len(),
+            call_signatures.len() as i32,
             index_infos,
         );
+        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+        t.clear_weak_bits();
         self.augment_members_set(t);
     }
 
@@ -1526,55 +1422,20 @@ impl Checker {
         allow_members: bool,
     ) -> SignatureId {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            // PERF: a resolved type reads its members here; the rest is out
-            // of line (with the switch on, the Go body of #64475).
-            if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-                return self.get_single_signature_of_unresolved(t, kind, allow_members);
-            }
-            return Self::single_signature_of_resolved(t.as_structured_type(), kind, allow_members);
-        }
-        SignatureId::NIL
-    }
-
-    /// `get_single_signature` of an object type whose members are not
-    /// resolved.
-    #[inline(never)]
-    fn get_single_signature_of_unresolved(
-        &mut self,
-        t: TypeId,
-        kind: SignatureKind,
-        allow_members: bool,
-    ) -> SignatureId {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::get_single_signature_lazy
-                    as fn(&mut Self, TypeId, SignatureKind, bool) -> SignatureId,
-            );
-            return lazy(self, t, kind, allow_members);
-        }
-        let resolved = self.resolve_structured_type_members(t);
-        Self::single_signature_of_resolved(resolved, kind, allow_members)
-    }
-
-    /// The object type case of `get_single_signature` on resolved members.
-    #[inline(always)]
-    fn single_signature_of_resolved(
-        resolved: TypeId,
-        kind: SignatureKind,
-        allow_members: bool,
-    ) -> SignatureId {
-        if allow_members || resolved.properties().is_empty() && resolved.index_infos().is_empty() {
-            if kind == SignatureKind::CALL
-                && resolved.call_signatures().len() == 1
-                && resolved.construct_signatures().is_empty()
-            {
-                return resolved.call_signatures()[0];
-            }
-            if kind == SignatureKind::CONSTRUCT
-                && resolved.construct_signatures().len() == 1
-                && resolved.call_signatures().is_empty()
-            {
-                return resolved.construct_signatures()[0];
+            let resolved = self.resolve_structured_type_members(t);
+            if allow_members || !resolved.has_properties() && resolved.index_infos().is_empty() {
+                if kind == SignatureKind::CALL
+                    && resolved.call_signatures().len() == 1
+                    && resolved.construct_signatures().is_empty()
+                {
+                    return resolved.call_signatures()[0];
+                }
+                if kind == SignatureKind::CONSTRUCT
+                    && resolved.construct_signatures().len() == 1
+                    && resolved.call_signatures().is_empty()
+                {
+                    return resolved.construct_signatures()[0];
+                }
             }
         }
         SignatureId::NIL
@@ -1907,7 +1768,7 @@ pub(crate) fn augment_filter_has(filter: &[u64; 4], (a, b): (usize, usize)) -> b
 }
 
 #[cfg(test)]
-mod augment_filter_tests {
+pub(super) mod augment_filter_tests {
     use super::*;
 
     /// The types of the type aliases of `a.ts`, in source order. Each
@@ -1928,14 +1789,25 @@ type T8 = {};
 type T9 = string;
 "#;
 
-    /// Loads `files` with the `compilerOptions` body `options`, checks
-    /// `a.ts`, and calls `f` on its checker with the codes of its
-    /// diagnostics and the types of its type aliases. Each call writes its
-    /// files in a temp dir of its own.
+    /// `with_diagnostics_of_a`, but only the codes of the diagnostics.
     pub(super) fn with_checked_a<R: Send + 'static>(
         files: &[(&str, String)],
         options: &str,
         f: impl FnOnce(&mut Checker, Vec<i32>, Vec<TypeId>) -> R + Send + 'static,
+    ) -> R {
+        with_diagnostics_of_a(files, options, |c, diagnostics, types| {
+            f(c, diagnostics.iter().map(|d| d.code).collect(), types)
+        })
+    }
+
+    /// Loads `files` with the `compilerOptions` body `options`, checks
+    /// `a.ts`, and calls `f` on its checker with its diagnostics and the
+    /// types of its type aliases. Each call writes its files in a temp dir
+    /// of its own.
+    pub(in crate::checker) fn with_diagnostics_of_a<R: Send + 'static>(
+        files: &[(&str, String)],
+        options: &str,
+        f: impl FnOnce(&mut Checker, Vec<Diagnostic>, Vec<TypeId>) -> R + Send + 'static,
     ) -> R {
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1966,18 +1838,14 @@ type T9 = string;
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
             let ctx = crate::gostd::context::background();
-            let codes = checker
-                .get_diagnostics_exported(&ctx, file)
-                .iter()
-                .map(|d| d.code)
-                .collect();
+            let diagnostics = checker.get_diagnostics_exported(&ctx, file);
             let types = file
                 .statements()
                 .iter()
                 .filter(|s| s.kind() == SyntaxKind::TypeAliasDeclaration)
                 .map(|alias| checker.get_type_from_type_node(alias.type_()))
                 .collect();
-            f(checker, codes, types)
+            f(checker, diagnostics, types)
         });
         drop(scope);
         crate::program::release_program(program);
@@ -2034,7 +1902,7 @@ type T9 = string;
             c.global_newable_function_type,
             c.global_object_type,
         ] {
-            for (name, _) in g.as_structured_type().members().iter() {
+            for (name, _) in g.layout_members() {
                 add(name);
             }
         }
@@ -2421,7 +2289,7 @@ type T2 = new () => {};
                 c.global_function_type = globals[AUGMENT_FUNCTION];
                 c.global_callable_function_type = globals[AUGMENT_CALLABLE];
                 c.global_newable_function_type = globals[AUGMENT_NEWABLE];
-                let function = globals[AUGMENT_FUNCTION].as_structured_type().members();
+                let function = globals[AUGMENT_FUNCTION].layout_members();
                 let names: Vec<Name> = function.iter().map(|(name, _)| name).collect();
                 let any_function = c.any_function_type;
                 let skipped: Vec<String> = names

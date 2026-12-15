@@ -1643,13 +1643,9 @@ impl Checker {
         links.set_target(symbol);
         links.set_originating_import(reference_parent);
         self.resolve_structured_type_members(module_type);
-        let resolved_type = self.new_anonymous_type(
-            result,
-            module_type.members(),
-            &[],
-            &[],
-            &module_type.index_infos(),
-        );
+        let members = self.get_members(module_type);
+        let resolved_type =
+            self.new_anonymous_type(result, members, &[], &[], &module_type.index_infos());
         self.value_symbol_links(result)
             .set_resolved_type(resolved_type);
         result
