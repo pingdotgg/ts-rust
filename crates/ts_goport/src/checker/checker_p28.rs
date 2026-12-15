@@ -69,8 +69,8 @@ impl Checker {
         t
     }
 
-    /// Keeps from what the checker made `t` (`compare_made_types`,
-    /// `highest_part`).
+    /// Keeps from what the checker made `t`, for `compare_made_types` and
+    /// `for_each_part`.
     pub fn keep_sources(&self, t: TypeId, left: TypeId, right: TypeId, place: u32) {
         if self.shared_rules.type_order || self.shared_rules.heights {
             let made_from = MadeFrom::alloc(&self.heap);
@@ -1014,9 +1014,7 @@ impl Checker {
                 || types[1].flags().intersects(TypeFlags::UNION))
         {
             let (mut id1, mut id2) = (types[0], types[1]);
-            // Go swaps by id. The two only have to come in one order in each
-            // call.
-            if id1.bits() > id2.bits() {
+            if id1.id() > id2.id() {
                 std::mem::swap(&mut id1, &mut id2);
             }
             let key = UnionOfUnionKey {
@@ -1092,7 +1090,6 @@ impl Checker {
         // `get_union_type_from_sorted_list` copies it only when it creates
         // the union.
         let (mut type_set, includes, ordered) = self.add_types_to_union(types);
-        self.log_union(&type_set);
         // PERF: the set before the reductions, for `types_not_in_named_unions`.
         let mut full_set = TypeSet::new();
         if ordered && origin.is_nil() && includes.intersects(TypeFlags::UNION) {

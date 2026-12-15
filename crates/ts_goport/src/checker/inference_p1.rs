@@ -1160,7 +1160,6 @@ impl Checker {
     // Go: checker/relater.go:766 isDeeplyNestedType
     #[inline]
     fn is_deeply_nested_inference_top(&mut self, stack: &InferenceStack, max_depth: i32) -> bool {
-        self.log_deep_scan(*stack.types.last().unwrap(), &stack.types, max_depth, "inference");
         let fast = stack.top_deeply_nested(max_depth);
         if let Some(nested) = fast
             && !cfg!(debug_assertions)

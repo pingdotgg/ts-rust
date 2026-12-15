@@ -646,8 +646,13 @@ impl Checker {
                 {
                     let mut new_types = types.to_vec();
                     let last = new_types.len() - 1;
-                    new_types[last] =
-                        self.get_spread_type_worker(last_left, right, symbol, object_flags, readonly);
+                    new_types[last] = self.get_spread_type_worker(
+                        last_left,
+                        right,
+                        symbol,
+                        object_flags,
+                        readonly,
+                    );
                     return self.get_intersection_type(&new_types);
                 }
             }

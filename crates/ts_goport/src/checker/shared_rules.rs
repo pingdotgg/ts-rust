@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 /// The rules that a checker follows.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SharedRules {
-    /// `TypeId::id` holds a height, not a creation number
-    /// (`Checker::type_height`).
+    /// `TypeId::number` holds a height, not a creation number
+    /// (`Checker::type_height`), and `TypeId::id` gives the handle.
     pub(crate) heights: bool,
     /// `compare_types` ends with the structure of the types, not with their
     /// ids (`Checker::compare_type_structure`).

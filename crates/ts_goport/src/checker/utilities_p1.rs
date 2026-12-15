@@ -554,7 +554,6 @@ impl Checker {
         // no declaration and duplicate names.
         if self.shared_rules.symbol_order {
             // Such symbols have one text, so their order cannot be seen.
-            self.log_symbols(s1, s2);
             let place = |s: SymbolId| self.shared_rules.place(s.bits());
             return place(s1).cmp(&place(s2)) as i32;
         }
@@ -597,7 +596,7 @@ impl Checker {
         compare_strings(&name1, &name2)
     }
 
-    /// Go `strings.Compare` of two names (utilities.go:384), without the
+    /// Go `strings.Compare` of two names (utilities.go:385), without the
     /// symbol ids in them. The name of a member with a unique symbol as its
     /// name is `__@<name>@<id>` (checker.go:23519). When all before the id
     /// is equal, Go compares the digits of the ids. Here the two unique
@@ -749,7 +748,7 @@ impl Checker {
     /// `SharedRules::type_order` it is 0 when no difference is known. Then the
     /// caller still compares the other parts, before an arbitrary answer.
     #[inline]
-    pub(crate) fn compare_type_parts(&self, t1: TypeId, t2: TypeId) -> i32 {
+    fn compare_type_parts(&self, t1: TypeId, t2: TypeId) -> i32 {
         if t1 == t2 {
             return 0;
         }
@@ -1092,11 +1091,7 @@ impl Checker {
     /// name are equal here, so that the structure of the types decides.
     fn compare_symbols_of_types(&self, s1: SymbolId, s2: SymbolId) -> i32 {
         if self.shared_rules.type_order {
-            let c = self.compare_symbols_by_declaration(s1, s2);
-            if c == 0 && s1 != s2 {
-                self.log_symbols(s1, s2);
-            }
-            c
+            self.compare_symbols_by_declaration(s1, s2)
         } else {
             self.compare_symbols_worker(s1, s2)
         }
@@ -1112,10 +1107,6 @@ impl Checker {
     #[cold]
     #[inline(never)]
     fn compare_type_structure(&self, t1: TypeId, t2: TypeId) -> i32 {
-        self.log_structure();
-        if self.log_wants_go_order(t1, t2) {
-            return t1.bits().cmp(&t2.bits()) as i32;
-        }
         // Each run makes the types of the start in Go's order, before all
         // others.
         let start = |t: TypeId| self.start_number(t).unwrap_or(u32::MAX);
@@ -1123,7 +1114,12 @@ impl Checker {
         if c != 0 {
             return c;
         }
-        // The answer never changes, and many types can have the same parts.
+        // Most pairs are type parameters that have no parts.
+        if t1.kind() == TypeKind::TypeParameter && t1.target().is_nil() {
+            return self.compare_given_parts(t1, t2);
+        }
+        // PERF: equal parts do not change, and two types can meet the same
+        // parts many times.
         let pair = (t1.bits().min(t2.bits()), t1.bits().max(t2.bits()));
         if self.type_order.equal_parts.borrow().contains(&pair) {
             return 0;
@@ -1136,7 +1132,7 @@ impl Checker {
     }
 
     /// The number of `t` if the start of the checker made it.
-    pub(crate) fn start_number(&self, t: TypeId) -> Option<u32> {
+    fn start_number(&self, t: TypeId) -> Option<u32> {
         let number = t.number() & !TypeId::IS_HEIGHT;
         let is_start = number != 0 && number <= self.start_type_count;
         (is_start || self.start_type_count == 0).then_some(number)
@@ -1172,7 +1168,7 @@ impl Checker {
             }
             TypeKind::TypeReference => {
                 // Go makes the type of an array literal from the plain
-                // reference (`createArrayLiteralType`, checker.go:7990).
+                // reference (`createArrayLiteralType`, checker.go:8301).
                 let of_literal =
                     |t: TypeId| t.object_flags().intersects(ObjectFlags::ARRAY_LITERAL);
                 let c = of_literal(t1).cmp(&of_literal(t2)) as i32;
@@ -1270,8 +1266,8 @@ impl Checker {
     /// Such types are in Go's unions in the order in which Go made them, and
     /// messages, declaration files and inference show that order. Go makes
     /// them when it walks the members of a union (`mapType` in
-    /// `getSpreadType`, checker.go:13662 and 13671, and in `getRestType`,
-    /// 18221; `SameMap` in `getWidenedTypeWithContext`, 18818). One thread
+    /// `getSpreadType`, checker.go:13654 and 13663, and in `getRestType`,
+    /// 18230; `SameMap` in `getWidenedTypeWithContext`, 18813). One thread
     /// makes one walk, so a type can keep its number in it. A type comes
     /// after the types that it is made from. Types that are not of one walk
     /// are in the order of their source types.
@@ -2332,6 +2328,34 @@ type T70 = (A & B) | (A & { z: 1 }) | (Abcdefghijklmn1 & B) | (B & Abcdefghijklm
 type T71 = "abcdefghijklmnop1" | "abcdefghijklmnop2" | `x${string}` | `x${number}`;
 type T72 = { x: 1 } | { y: 2 } | ReturnType<typeof f<string>> | ReturnType<typeof f<number>>;
 "#;
+
+    /// With `SharedRules::type_order` two types can be equal in all that their
+    /// constructors set. The arbitrary order of two such parts must not decide
+    /// the order of two types that differ in another part: a user can see that
+    /// order in a message, and it would change from run to run.
+    #[test]
+    fn equal_parts_do_not_decide_the_order_of_types() {
+        with_alias_types("type A = { a: 1 }; type B = { b: 1 };", |c, types| {
+            let symbol = c.new_symbol(
+                SymbolFlags::TYPE_LITERAL,
+                crate::ast::INTERNAL_SYMBOL_NAME_TYPE,
+            );
+            let twins =
+                [0, 1].map(|_| c.new_anonymous_type(symbol, SymbolTable::NIL, &[], &[], &[]));
+            let a = c.create_tuple_type(&[twins[0], types[0]]);
+            let b = c.create_tuple_type(&[twins[1], types[1]]);
+            let mut twin_orders = FxHashSet::default();
+            for seed in 0..8 {
+                c.shared_rules.type_order = true;
+                c.shared_rules.scramble = seed;
+                assert!(c.compare_types(a, b) < 0 && c.compare_types(b, a) > 0);
+                let order = c.compare_types(twins[0], twins[1]).signum();
+                assert_eq!(order, -c.compare_types(twins[1], twins[0]).signum());
+                twin_orders.insert(order);
+            }
+            assert_eq!(twin_orders.len(), 2, "the seed changes nothing");
+        });
+    }
 
     /// `compare_types` is a strict total order on the types of `SOURCE`, and
     /// `order_of_types` has its signs. A run merge needs both.

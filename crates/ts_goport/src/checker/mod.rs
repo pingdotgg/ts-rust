@@ -59,7 +59,6 @@ pub mod member_layout;
 pub mod nameresolver;
 pub mod node_copy;
 pub mod nodebuilder;
-pub mod order_log;
 pub mod nodebuilder_hover;
 pub mod nodebuilder_impl_p1;
 pub mod nodebuilder_impl_p2;

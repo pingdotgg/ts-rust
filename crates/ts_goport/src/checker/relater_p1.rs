@@ -2125,26 +2125,6 @@ impl Checker {
         }
     }
 
-    /// `part` is a part of `whole`, or a part of a part of it.
-    pub(crate) fn is_part_of(&self, part: TypeId, whole: TypeId) -> bool {
-        let low = self.type_height(part);
-        let mut seen = FxHashSet::default();
-        let mut queue = vec![whole];
-        let mut found = false;
-        while let Some(t) = queue.pop() {
-            self.for_each_part(t, &mut |p| {
-                found |= p == part;
-                if self.type_height(p) > low && seen.insert(p) {
-                    queue.push(p);
-                }
-            });
-            if found {
-                return true;
-            }
-        }
-        false
-    }
-
     // PORT: perf. The recursion id kept for each entry of the relater stacks
     // (`is_deeply_nested_relater_type`; the inference stacks keep
     // `inference_stack_ids`), as one word. `RecursionKey::NONE` marks an
@@ -2188,7 +2168,6 @@ impl Checker {
     ) -> bool {
         debug_assert_eq!(stack.len(), ids.len());
         debug_assert!(probe_key == RecursionKey::NONE || probe_key == self.stack_recursion_key(t));
-        self.log_deep_scan(t, stack, max_depth, "relation");
         if stack.len() as i32 >= max_depth {
             let (identity, key) = if probe_key != RecursionKey::NONE {
                 let identity: Option<RecursionId> = probe_key.into();
