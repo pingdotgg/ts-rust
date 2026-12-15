@@ -842,6 +842,78 @@ impl<'a> Scanner<'a> {
     }
 }
 
+/// Reads the ASCII name at `start`, whose first byte is `first::NAME`. `None`
+/// when it is not all ASCII, has an escape or is near the end of the text.
+#[inline(always)]
+fn scan_name(
+    state: &mut ScannerState<'_>,
+    names: &mut NameCache,
+    text: &str,
+    start: usize,
+) -> Option<SyntaxKind> {
+    let bytes = text.as_bytes();
+    let word = window::read(bytes, start)?;
+    let len = window::name_len(word);
+    if len == WINDOW {
+        return scan_long_name(state, names, text, start);
+    }
+    // Go: `ch < utf8.RuneSelf && ch != '\\'`.
+    let next = bytes.get(start + len)?;
+    if *next >= 0x80 || *next == b'\\' {
+        return None;
+    }
+    let (lo, hi) = WORD_MASKS[len];
+    let (lo, hi) = (word as u64 & lo, (word >> 64) as u64 & hi);
+    let name = names.short(lo, hi, || &text[start..start + len]);
+    state.token_start = start as i32;
+    state.pos = (start + len) as i32;
+    state.token = name.kind;
+    state.token_name = name.name;
+    Some(name.kind)
+}
+
+/// `scan_name` for a name whose first 16 bytes are at `start`.
+#[inline(never)]
+fn scan_long_name(
+    state: &mut ScannerState<'_>,
+    names: &mut NameCache,
+    text: &str,
+    start: usize,
+) -> Option<SyntaxKind> {
+    let bytes = text.as_bytes();
+    let first = window::read(bytes, start)?;
+    let mut end = start + WINDOW;
+    let mut word = window::read(bytes, end)?;
+    let mut len = window::name_len(word);
+    let is_short = len < WINDOW;
+    while len == WINDOW {
+        end += WINDOW;
+        word = window::read(bytes, end)?;
+        len = window::name_len(word);
+    }
+    end += len;
+    if bytes[end] >= 0x80 || bytes[end] == b'\\' {
+        return None;
+    }
+    let text = &text[start..end];
+    state.token_name = if is_short {
+        let (lo, hi) = WORD_MASKS[len];
+        let words = [
+            first as u64,
+            (first >> 64) as u64,
+            word as u64 & lo,
+            (word >> 64) as u64 & hi,
+        ];
+        names.long(words, text)
+    } else {
+        names.very_long(text)
+    };
+    state.token_start = start as i32;
+    state.pos = end as i32;
+    state.token = SyntaxKind::Identifier;
+    Some(SyntaxKind::Identifier)
+}
+
 // Go: scanner/scanner.go:380 hasJSDocTag
 // hasJSDocTag reports whether text starts with one of the given tag names followed
 // by a valid JSDoc tag terminator (whitespace, '}', '*', or end-of-string).
@@ -965,27 +1037,41 @@ impl<'a> Scanner<'a> {
     }
 
     /// The position of the first `*/` at or after `pos`, and the position
-    /// after the last line break before it, when the text up to it is
-    /// ASCII. `None` sends the multi-line comment scan to its byte loop.
+    /// after the last line break before it. `None` sends the multi-line
+    /// comment scan to its byte loop: the text up to the `*/` is not ASCII,
+    /// or it is near the end.
     fn ascii_comment_end(&self) -> Option<(i32, Option<i32>)> {
+        let bytes = self.text.as_bytes();
         let start = self.scanner_state.pos as usize;
-        let bytes = &self.text.as_bytes()[start..self.end as usize];
-        let close = memchr::memmem::find(bytes, b"*/")?;
-        let body = &bytes[..close];
-        if !body.is_ascii() {
-            return None;
+        let mut pos = start;
+        let mut line_start = None;
+        loop {
+            let word = window::read(bytes, pos)?;
+            let mut slashes = window::find(word, [b'/']);
+            let mut before = u32::MAX;
+            let mut close = None;
+            while slashes != 0 {
+                let i = slashes.trailing_zeros();
+                let slash = pos + i as usize;
+                if slash > start && bytes[slash - 1] == b'*' {
+                    before = (1 << i) - 1;
+                    close = Some(slash as i32 - 1);
+                    break;
+                }
+                slashes &= slashes - 1;
+            }
+            if window::non_ascii(word) & before != 0 {
+                return None;
+            }
+            let lines = window::find(word, [b'\n', b'\r']) & before;
+            if lines != 0 {
+                line_start = Some((pos + 32 - lines.leading_zeros() as usize) as i32);
+            }
+            if let Some(close) = close {
+                return Some((close, line_start));
+            }
+            pos += WINDOW;
         }
-        let line_start = memchr::memrchr2(b'\n', b'\r', body).map(|i| (start + i + 1) as i32);
-        Some(((start + close) as i32, line_start))
-    }
-
-    /// The length of the single-line comment body at `pos`, up to the next
-    /// `\n` or `\r` or the end, when that body is ASCII. `None` sends the
-    /// single-line comment scan to its byte loop.
-    fn ascii_line_comment_len(&self) -> Option<i32> {
-        let rest = &self.text.as_bytes()[self.scanner_state.pos as usize..self.end as usize];
-        let body = &rest[..memchr::memchr2(b'\n', b'\r', rest).unwrap_or(rest.len())];
-        body.is_ascii().then_some(body.len() as i32)
     }
 
     // Go: scanner/scanner.go:464 scanASCIIWhile
@@ -1042,7 +1128,7 @@ impl<'a> Scanner<'a> {
         let mut start = usize::try_from(self.scanner_state.pos).ok()?;
         let mut byte = *bytes.get(start)?;
         if byte == b'\n' || byte == b'\r' {
-            self.scanner_state.token_flags = TokenFlags::PRECEDING_LINE_BREAK;
+            self.scanner_state.token_flags |= TokenFlags::PRECEDING_LINE_BREAK;
             start = window::skip_blanks(bytes, start + 1);
             byte = *bytes.get(start)?;
         } else {
@@ -1052,56 +1138,82 @@ impl<'a> Scanner<'a> {
         }
         let kind = FIRST[usize::from(byte)];
         if kind == first::NAME {
-            let word = window::read(bytes, start)?;
-            let len = window::name_len(word);
-            if len == WINDOW {
-                return self.scan_long_name(start);
-            }
-            // Go: `ch < utf8.RuneSelf && ch != '\\'`.
-            let next = bytes.get(start + len)?;
-            if *next >= 0x80 || *next == b'\\' {
+            return scan_name(&mut self.scanner_state, names, self.text, start);
+        }
+        let mut kind = SyntaxKind(u16::from(kind));
+        if kind.0 <= u16::from(first::DOT) {
+            let next = bytes.get(start + 1).copied().unwrap_or(b'0');
+            if byte != b'.' || next == b'.' || next.is_ascii_digit() {
+                self.scanner_state.pos = start as i32;
                 return None;
             }
-            let (lo, hi) = WORD_MASKS[len];
-            let (lo, hi) = (word as u64 & lo, (word >> 64) as u64 & hi);
-            let name = names.short(lo, hi, || &self.text[start..start + len]);
-            self.scanner_state.token_start = start as i32;
-            self.scanner_state.pos = (start + len) as i32;
-            self.scanner_state.token = name.kind;
-            self.scanner_state.token_name = name.name;
-            return Some(name.kind);
-        }
-        if kind == first::OTHER {
-            self.scanner_state.pos = start as i32;
-            return None;
+            kind = SyntaxKind::DotToken;
         }
         self.scanner_state.token_start = start as i32;
         self.scanner_state.pos = start as i32 + 1;
-        self.scanner_state.token = SyntaxKind(u16::from(kind));
-        Some(self.scanner_state.token)
+        self.scanner_state.token = kind;
+        Some(kind)
     }
 
-    /// `scan_short` for a name whose first 16 bytes are at `start`.
+    /// `scan_short` after a comment.
     #[inline(never)]
-    fn scan_long_name(&mut self, start: usize) -> Option<SyntaxKind> {
-        let bytes = self.text.as_bytes();
-        let mut end = start + WINDOW;
-        loop {
-            // The end of the text is near: `scan_any`.
-            let len = window::name_len(window::read(bytes, end)?);
-            end += len;
-            if len < WINDOW {
-                break;
-            }
-        }
-        if bytes[end] >= 0x80 || bytes[end] == b'\\' {
+    fn scan_short_again(&mut self) -> Option<SyntaxKind> {
+        self.scan_short()
+    }
+
+    /// Reads the name at `pos` for `scan_js_doc_token`, where a name can have
+    /// a `-`: then it is `None`, as for a name that is not all ASCII.
+    pub(super) fn scan_js_doc_name(&mut self) -> Option<SyntaxKind> {
+        let names = self.names.as_deref_mut()?;
+        let start = self.scanner_state.pos;
+        let byte = *self.text.as_bytes().get(start as usize)?;
+        if FIRST[usize::from(byte)] != first::NAME {
             return None;
         }
-        self.scanner_state.token_name = self.names.as_deref_mut()?.long(&self.text[start..end]);
-        self.scanner_state.token_start = start as i32;
-        self.scanner_state.pos = end as i32;
-        self.scanner_state.token = SyntaxKind::Identifier;
-        Some(SyntaxKind::Identifier)
+        let kind = scan_name(&mut self.scanner_state, names, self.text, start as usize)?;
+        if self.char() == i32::from(b'-') {
+            self.scanner_state.pos = start;
+            return None;
+        }
+        Some(kind)
+    }
+
+    /// The first position at or after `pos` with a byte of `stops`. The end
+    /// of the text when there is none.
+    #[inline(always)]
+    pub(super) fn find_byte<const N: usize>(&self, pos: i32, stops: [u8; N]) -> i32 {
+        self.find_stop(pos, stops, |_| 0)
+    }
+
+    /// `find_byte` that also stops at a byte that is not ASCII.
+    #[inline(always)]
+    pub(super) fn find_byte_or_non_ascii<const N: usize>(&self, pos: i32, stops: [u8; N]) -> i32 {
+        self.find_stop(pos, stops, window::non_ascii)
+    }
+
+    #[inline(always)]
+    fn find_stop<const N: usize>(
+        &self,
+        pos: i32,
+        stops: [u8; N],
+        others: impl Fn(u128) -> u32,
+    ) -> i32 {
+        let bytes = self.text.as_bytes();
+        let mut pos = pos as usize;
+        while let Some(word) = window::read(bytes, pos) {
+            let found = window::find(word, stops) | others(word);
+            if found != 0 {
+                return (pos + found.trailing_zeros() as usize) as i32;
+            }
+            pos += WINDOW;
+        }
+        // The last bytes, with zeros after them.
+        let rest = &bytes[pos.min(bytes.len())..];
+        let mut last = [0; WINDOW];
+        last[..rest.len()].copy_from_slice(rest);
+        let word = u128::from_le_bytes(last);
+        let found = window::find(word, stops) | others(word);
+        (pos + (found.trailing_zeros() as usize).min(rest.len())) as i32
     }
 
     /// `scan` from `pos` on: every token, also after the blanks that
@@ -1287,13 +1399,10 @@ impl<'a> Scanner<'a> {
                         if self.char_at(1) == i32::from(b'/') {
                             self.scanner_state.pos += 2;
 
-                            // PORT: fast path for an ASCII comment; the loop
-                            // below gives the same result byte by byte.
-                            if let Some(len) = self.ascii_line_comment_len() {
-                                self.scanner_state.pos += len;
-                            }
                             loop {
-                                self.scan_ascii_while(|b| b != b'\n' && b != b'\r');
+                                // PORT: Go `scanASCIIWhile`, 16 bytes at a time.
+                                self.scanner_state.pos =
+                                    self.find_byte_or_non_ascii(self.scanner_state.pos, *b"\n\r");
                                 let (ch1, size) = self.char_and_size();
                                 if size == 0 || is_line_break(rune_to_char(ch1)) {
                                     break;
@@ -1308,6 +1417,9 @@ impl<'a> Scanner<'a> {
                             );
 
                             if self.skip_trivia {
+                                if let Some(token) = self.scan_short_again() {
+                                    return token;
+                                }
                                 continue 'scan;
                             }
                             self.scanner_state.token = SyntaxKind::SingleLineCommentTrivia;
@@ -1374,6 +1486,9 @@ impl<'a> Scanner<'a> {
                             }
 
                             if self.skip_trivia {
+                                if let Some(token) = self.scan_short_again() {
+                                    return token;
+                                }
                                 continue 'scan;
                             }
 
@@ -1392,6 +1507,9 @@ impl<'a> Scanner<'a> {
                         }
                     }
                     Some(b'0'..=b'9') => {
+                        if self.scan_short_number() {
+                            break 'sw;
+                        }
                         if ch == i32::from(b'0') {
                             if self.char_at(1) == i32::from(b'X')
                                 || self.char_at(1) == i32::from(b'x')

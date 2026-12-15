@@ -276,6 +276,9 @@ impl<'a> Scanner<'a> {
             return self.scanner_state.token;
         }
         self.scanner_state.token_start = self.scanner_state.pos;
+        // PERF: the loop below stops at none of the bytes before `skip`.
+        let skip = |s: &Self| s.find_byte_or_non_ascii(s.scanner_state.pos, *b"\n\r`{@");
+        self.scanner_state.pos = skip(self);
         let (mut ch, mut size) = self.char_and_size();
         while self.scanner_state.pos < self.text.len() as i32
             && !is_line_break(rune_to_char(ch))
@@ -302,6 +305,7 @@ impl<'a> Scanner<'a> {
                 }
             }
             self.scanner_state.pos += size;
+            self.scanner_state.pos = skip(self);
             (ch, size) = self.char_and_size();
         }
         if self.scanner_state.pos == self.scanner_state.token_start {
@@ -338,6 +342,9 @@ impl<'a> Scanner<'a> {
         }
 
         self.scanner_state.token_start = self.scanner_state.pos;
+        if let Some(token) = self.scan_js_doc_name() {
+            return token;
+        }
         let (ch, size) = self.char_and_size();
         let ch = rune_to_char(ch);
         self.scanner_state.pos += size;
@@ -444,9 +451,8 @@ impl<'a> Scanner<'a> {
         let identifier_start = self.scanner_state.pos;
         let ch = self.char();
         // Fast path for simple ASCII identifiers
-        if variant != IdentifierVariant::JSX
-            && (is_ascii_letter(rune_to_char(ch)) || ch == '_' as i32 || ch == '$' as i32)
-        {
+        // PORT: Go has it for no JSX variant. There a name can have a `-`.
+        if is_ascii_letter(rune_to_char(ch)) || ch == '_' as i32 || ch == '$' as i32 {
             self.scanner_state.pos += 1;
             let rest = &self.text.as_bytes()[self.scanner_state.pos as usize..self.end as usize];
             let len = rest
@@ -455,7 +461,8 @@ impl<'a> Scanner<'a> {
                 .unwrap_or(rest.len());
             self.scanner_state.pos += len as i32;
             let ch = self.char();
-            if ch < RUNE_SELF && ch != '\\' as i32 {
+            let goes_on = variant == IdentifierVariant::JSX && ch == '-' as i32;
+            if ch < RUNE_SELF && ch != '\\' as i32 && !goes_on {
                 self.put_token_value(
                     self.text_token_value(start as usize, self.scanner_state.pos as usize),
                 );
@@ -476,12 +483,13 @@ impl<'a> Scanner<'a> {
                     break;
                 }
             }
-            let mut value = self.text[start as usize..self.scanner_state.pos as usize].to_string();
+            let value = self.text_token_value(start as usize, self.scanner_state.pos as usize);
             if ch == '\\' as i32 {
                 let parts = self.scan_identifier_parts(variant);
-                value.push_str(&parts);
+                self.set_token_value(&format!("{value}{parts}"));
+            } else {
+                self.put_token_value(value);
             }
-            self.set_token_value(&value);
             return true;
         }
         if ch == '\\' as i32
@@ -583,24 +591,15 @@ impl<'a> Scanner<'a> {
         self.scanner_state.pos += 1;
         // Fast path for simple strings without escape sequences.
         // `quote` is `"` or `'` here, so it fits in a byte.
-        let str_len: i32 = memchr::memchr(
-            quote as u8,
-            &self.text.as_bytes()[self.scanner_state.pos as usize..],
-        )
-        .map_or(-1, |i| i as i32);
-        if str_len == 0 {
-            self.scanner_state.pos += 1;
-            return "";
-        }
-        if str_len > 0 {
-            let from = self.scanner_state.pos as usize;
-            let to = from + str_len as usize;
-            if jsx_attribute_string
-                || memchr::memchr3(b'\\', b'\r', b'\n', &self.text.as_bytes()[from..to]).is_none()
-            {
-                self.scanner_state.pos += str_len + 1;
-                return self.string_token_value(from, to);
-            }
+        let from = self.scanner_state.pos;
+        let to = if jsx_attribute_string {
+            self.find_byte(from, [quote as u8])
+        } else {
+            self.find_byte(from, [quote as u8, b'\\', b'\r', b'\n'])
+        };
+        if self.char_at(to - from) == quote {
+            self.scanner_state.pos = to + 1;
+            return self.string_token_value(from as usize, to as usize);
         }
         let mut sb = String::new();
         let mut start = self.scanner_state.pos;
@@ -667,7 +666,7 @@ impl<'a> Scanner<'a> {
         let value_end;
         let token;
         loop {
-            self.scan_ascii_while(|b: u8| b != b'`' && b != b'$' && b != b'\\' && b != b'\r');
+            self.scanner_state.pos = self.find_byte(self.scanner_state.pos, *b"`$\\\r");
             let ch = self.char();
             if ch < 0 || ch == '`' as i32 {
                 value_end = self.scanner_state.pos;
@@ -1239,6 +1238,28 @@ impl<'a> Scanner<'a> {
             self.scanner_state.pos = id_start;
         }
         result
+    }
+
+    /// The scan of a decimal integer of at most 15 digits, with no leading
+    /// zero and nothing after it that is part of a number or a name.
+    // PERF: it covers most numbers. False: Go's scan reads the number.
+    pub(super) fn scan_short_number(&mut self) -> bool {
+        let start = self.scanner_state.pos as usize;
+        let rest = &self.text.as_bytes()[start..];
+        let len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        let next = rest.get(len).copied().unwrap_or(b' ');
+        if len > 15
+            || (len > 1 && rest[0] == b'0')
+            || next >= 0x80
+            || next.is_ascii_alphabetic()
+            || matches!(next, b'.' | b'_' | b'$' | b'\\')
+        {
+            return false;
+        }
+        self.scanner_state.pos += len as i32;
+        self.put_token_value(self.text_token_value(start, start + len));
+        self.scanner_state.token = SyntaxKind::NumericLiteral;
+        true
     }
 
     // Go: scanner/scanner.go:2043 scanNumberFragment

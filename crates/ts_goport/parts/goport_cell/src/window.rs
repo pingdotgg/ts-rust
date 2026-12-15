@@ -22,6 +22,20 @@ pub fn name_len(window: u128) -> usize {
     step::name(window)
 }
 
+/// One bit for each byte of `window` that is in `set`, from the low end.
+#[inline(always)]
+#[must_use]
+pub fn find<const N: usize>(window: u128, set: [u8; N]) -> u32 {
+    step::find(window, set)
+}
+
+/// One bit for each byte of `window` that is not ASCII, from the low end.
+#[inline(always)]
+#[must_use]
+pub fn non_ascii(window: u128) -> u32 {
+    step::non_ascii(window)
+}
+
 /// The position of the first byte at or after `pos` that is no ASCII white
 /// space or line break.
 #[inline(always)]
@@ -45,7 +59,7 @@ pub fn skip_blanks(bytes: &[u8], mut pos: usize) -> usize {
 mod step {
     use std::arch::x86_64::{
         __m128i, _mm_cmpeq_epi8, _mm_min_epu8, _mm_movemask_epi8, _mm_or_si128, _mm_set_epi64x,
-        _mm_set1_epi8, _mm_sub_epi8,
+        _mm_set1_epi8, _mm_setzero_si128, _mm_sub_epi8,
     };
 
     #[inline]
@@ -96,9 +110,44 @@ mod step {
         run(_mm_or_si128(equal(v, b' '), range(v, b'\t', 4)))
     }
 
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn find_sse2<const N: usize>(window: u128, set: [u8; N]) -> u32 {
+        let v = vector(window);
+        let mut found = _mm_setzero_si128();
+        for byte in set {
+            found = _mm_or_si128(found, equal(v, byte));
+        }
+        _mm_movemask_epi8(found).cast_unsigned()
+    }
+
+    #[inline]
+    #[target_feature(enable = "sse2")]
+    fn non_ascii_sse2(window: u128) -> u32 {
+        _mm_movemask_epi8(vector(window)).cast_unsigned()
+    }
+
+    #[inline(always)]
+    pub fn find<const N: usize>(window: u128, set: [u8; N]) -> u32 {
+        // SAFETY: the process runs on x86-64, so it has SSE2.
+        #[allow(unsafe_code)]
+        unsafe {
+            find_sse2(window, set)
+        }
+    }
+
+    #[inline(always)]
+    pub fn non_ascii(window: u128) -> u32 {
+        // SAFETY: as above.
+        #[allow(unsafe_code)]
+        unsafe {
+            non_ascii_sse2(window)
+        }
+    }
+
     #[inline(always)]
     pub fn name(window: u128) -> usize {
-        // SAFETY: the process runs on x86-64, so it has SSE2.
+        // SAFETY: as above.
         #[allow(unsafe_code)]
         unsafe {
             name_sse2(window)
@@ -117,7 +166,9 @@ mod step {
 
 /// 8 bytes in one word. The high bit of a byte is the result for it.
 #[cfg(not(target_arch = "x86_64"))]
-mod step {
+use words as step;
+#[cfg(any(test, not(target_arch = "x86_64")))]
+mod words {
     const ONES: u64 = 0x0101_0101_0101_0101;
     const HIGH: u64 = 0x80 * ONES;
 
@@ -140,6 +191,28 @@ mod step {
         8 + stop((window >> 64) as u64).trailing_zeros() as usize / 8
     }
 
+    /// The high bits of the bytes of both words as one bit each.
+    #[inline(always)]
+    fn bits(window: u128, set: impl Fn(u64) -> u64) -> u32 {
+        let pack = |word: u64| ((set(word) & HIGH) >> 7).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+        (pack(window as u64) | pack((window >> 64) as u64) << 8) as u32
+    }
+
+    #[inline(always)]
+    pub fn find<const N: usize>(window: u128, set: [u8; N]) -> u32 {
+        bits(window, |w| {
+            set.iter().fold(0, |found, &byte| {
+                let other = w ^ (ONES * u64::from(byte));
+                found | !(((other & !HIGH) + !HIGH) | other)
+            })
+        })
+    }
+
+    #[inline(always)]
+    pub fn non_ascii(window: u128) -> u32 {
+        bits(window, |w| w)
+    }
+
     #[inline(always)]
     pub fn name(window: u128) -> usize {
         run(window, |w| {
@@ -158,9 +231,9 @@ mod step {
 
 #[cfg(test)]
 mod tests {
-    use super::{WINDOW, name_len, skip_blanks};
+    use super::{WINDOW, skip_blanks, step, words};
 
-    /// Every byte at every place of the window.
+    /// Every byte at every place of the window, with both forms of the steps.
     #[test]
     fn steps_match_the_tests_of_one_byte() {
         let is_name = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
@@ -170,7 +243,20 @@ mod tests {
                 let mut bytes = [b'x'; WINDOW];
                 bytes[at] = b;
                 let len = bytes.iter().position(|&b| !is_name(b)).unwrap_or(WINDOW);
-                assert_eq!(name_len(u128::from_le_bytes(bytes)), len, "{b} at {at}");
+                let window = u128::from_le_bytes(bytes);
+                assert_eq!(step::name(window), len, "{b} at {at}");
+                assert_eq!(words::name(window), len, "{b} at {at}");
+                let found = |is: fn(u8) -> bool| {
+                    let bit = |(i, &b): (usize, &u8)| u32::from(is(b)) << i;
+                    bytes.iter().enumerate().map(bit).sum::<u32>()
+                };
+                let quotes = found(|b| matches!(b, b'"' | b'\\' | 0x80 | 0));
+                assert_eq!(step::find(window, [b'"', b'\\', 0x80, 0]), quotes);
+                assert_eq!(words::find(window, [b'"', b'\\', 0x80, 0]), quotes);
+                assert_eq!(step::non_ascii(window), found(|b| b >= 0x80));
+                assert_eq!(words::non_ascii(window), found(|b| b >= 0x80));
+                let blanks = u128::from_le_bytes(bytes.map(|x| if x == b'x' { b' ' } else { x }));
+                assert_eq!(words::blanks(blanks), step::blanks(blanks), "{b} at {at}");
                 let mut bytes = [b' '; WINDOW + 5];
                 bytes[at] = b;
                 let len = bytes.iter().position(|&b| !is_blank(b));
