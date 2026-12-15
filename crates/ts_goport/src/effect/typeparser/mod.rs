@@ -99,3 +99,31 @@ impl<'c> TypeParser<'c> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn node_cache_slots_keep_cached_nil() {
+        let f = NodeFactory::new();
+        let nodes = [f.new_identifier("a"), f.new_identifier("b")];
+
+        let mut types: LinkStore<TypeId> = LinkStore::default();
+        for node in nodes {
+            assert!(types.try_get(node).is_none());
+            *types.get(node) = TypeId::NIL;
+            assert_eq!(types.try_get(node), Some(&TypeId::NIL));
+        }
+
+        let mut table = LinkTable::default();
+        for node in nodes {
+            let key = LinkKey::new(Topic::Opportunity, node, 0);
+            assert_eq!(table.get(&key), None);
+            table.insert(key, 1);
+            assert_eq!(table.get(&key), Some(&1));
+            table.insert(key, 0);
+            assert_eq!(table.get(&key), Some(&0));
+        }
+    }
+}

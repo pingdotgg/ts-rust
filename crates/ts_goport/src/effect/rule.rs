@@ -79,7 +79,7 @@ pub struct RuleContext<'a, 'c> {
     pub program: &'static GoProgram,
     pub tp: &'a mut TypeParser<'c>,
     pub source_file: Node,
-    pub options: &'a ResolvedEffectPluginOptions,
+    pub options: &'a ResolvedEffectPluginOptions<'a>,
     pub rule: &'static Rule,
     /// What the rules of the file reported.
     pub found: &'a mut Vec<RuleDiagnostic>,

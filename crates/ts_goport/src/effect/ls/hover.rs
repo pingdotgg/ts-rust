@@ -3,7 +3,7 @@
 //! `isDeclarationName` and `formatEffectTypeParams`. Option `quickinfo`
 //! (default true).
 
-use crate::effect::etscore::EffectPluginOptions;
+use crate::effect::etscore::{EffectPluginOptions, Switch};
 use crate::effect::layergraph::*;
 use crate::effect::rulerunner::enabled_options;
 use crate::effect::typeparser::*;
@@ -30,7 +30,7 @@ pub fn after_quick_info(
 ) -> (String, String, Node) {
     let mut range_node = Node::NIL;
     let options = enabled_options(c.compiler_options);
-    if let Some(options) = options.filter(|options| options.get_quickinfo_enabled()) {
+    if let Some(options) = options.filter(|options| options.is_on(Switch::Quickinfo)) {
         let tp = &mut TypeParser::new(c.program, c);
         let yielded = yielded_at(tp, node);
         let t = tp.get_type_at_location(yielded);
@@ -101,7 +101,7 @@ fn layer_text(
     if !services.is_empty() {
         text = format!("{fence}{services}\n{fence}");
     }
-    if options.no_external {
+    if options.is_on(Switch::NoExternal) {
         return text;
     }
     let nested = format_nested_layer_graph(tp, &graph, sf);

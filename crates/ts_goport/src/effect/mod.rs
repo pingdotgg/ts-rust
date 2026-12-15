@@ -60,18 +60,7 @@ pub fn after_check_source_file(ctx: &Context, c: &mut Checker, source_file: Node
     };
     let min = rulerunner::min_visible_severity(Some(&effect_config));
     let program = c.program;
-    let Ok(diagnostics) = rulerunner::run(
-        ctx,
-        program,
-        c,
-        source_file,
-        Some(&effect_config),
-        None,
-        min,
-    ) else {
-        return;
-    };
-    for diag in diagnostics {
+    for diag in rulerunner::run(ctx, program, c, source_file, &effect_config, min) {
         c.diagnostics.add(diag);
     }
 }
@@ -123,10 +112,13 @@ fn should_ignore_for_exit_code(
     category: crate::diagnostics::Category,
 ) -> bool {
     use crate::diagnostics::Category;
+    use etscore::Switch;
     match category {
-        Category::Suggestion | Category::Message => opts.ignore_effect_suggestions_in_tsc_exit_code,
-        Category::Warning => opts.ignore_effect_warnings_in_tsc_exit_code,
-        Category::Error => opts.ignore_effect_errors_in_tsc_exit_code,
+        Category::Suggestion | Category::Message => {
+            opts.is_on(Switch::IgnoreSuggestionsInExitCode)
+        }
+        Category::Warning => opts.is_on(Switch::IgnoreWarningsInExitCode),
+        Category::Error => opts.is_on(Switch::IgnoreErrorsInExitCode),
         _ => false,
     }
 }

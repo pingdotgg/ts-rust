@@ -67,7 +67,7 @@ pub struct ActionContext<'a, 'c> {
     pub span: TextRange,
     /// The code of the diagnostic. 0 for a refactor.
     pub error_code: i32,
-    pub options: &'a ResolvedEffectPluginOptions,
+    pub options: &'a ResolvedEffectPluginOptions<'a>,
     pub program: &'a compiler::NewProgram,
     pub tp: &'a mut TypeParser<'c>,
     pub context: &'a Context,
@@ -87,7 +87,7 @@ impl<'a, 'c> ActionContext<'a, 'c> {
     pub fn of_fix(
         context: &'a Context,
         request: &CodeFixContext<'a>,
-        options: &'a ResolvedEffectPluginOptions,
+        options: &'a ResolvedEffectPluginOptions<'a>,
         tp: &'a mut TypeParser<'c>,
     ) -> Self {
         Self {
@@ -111,7 +111,7 @@ impl<'a, 'c> ActionContext<'a, 'c> {
         span: TextRange,
         program: &'a compiler::NewProgram,
         service: &LanguageService,
-        options: &'a ResolvedEffectPluginOptions,
+        options: &'a ResolvedEffectPluginOptions<'a>,
         tp: &'a mut TypeParser<'c>,
     ) -> Self {
         Self {

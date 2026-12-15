@@ -47,7 +47,7 @@ impl EffectFnForm {
 
 /// The forms that the options allow, the best one first.
 pub fn forms(
-    options: &ResolvedEffectPluginOptions,
+    options: &ResolvedEffectPluginOptions<'_>,
     function: EffectFnOpportunity,
 ) -> Vec<EffectFnForm> {
     let has_span = function.explicit_trace().is_some();

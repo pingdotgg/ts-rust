@@ -131,7 +131,7 @@ pub fn compute_service_tag_key(
         &program.options().config_file_path,
         use_case_sensitive_file_names(),
     );
-    let key_patterns = resolved_options.get_key_patterns();
+    let key_patterns = resolved_options.key_patterns();
 
     let key = keybuilder::create_string(
         source_file_file_name(sf),

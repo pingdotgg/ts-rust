@@ -29,11 +29,11 @@ pub static MISSED_PIPEABLE_OPPORTUNITY: Rule = Rule {
 /// them are nested calls now.
 pub fn pipeable_steps(
     tp: &mut TypeParser<'_>,
-    options: &ResolvedEffectPluginOptions,
+    options: &ResolvedEffectPluginOptions<'_>,
     flow: PipingFlow,
 ) -> Option<Range<usize>> {
     let steps = flow.transformations();
-    let needed = options.get_pipeable_min_arg_count();
+    let needed = options.pipeable_min_arg_count();
     let result = steps.last()?.out_type();
     if (steps.len() as i64) < needed || tp.is_callable(result) {
         return None;

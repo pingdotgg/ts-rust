@@ -3,8 +3,7 @@
 
 use crate::diagnostics::Category;
 use crate::effect::etscore::Severity;
-use crate::gostd::strings;
-use rustc_hash::FxHashMap;
+use goport_cell::atom::Atom;
 
 // Go: directives/parser.go ToCategory
 #[must_use]
@@ -18,10 +17,16 @@ pub fn to_category(s: Severity) -> Category {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RuleSeverity {
-    pub rule: String,
+    pub rule: &'static str,
     pub severity: Severity,
+}
+
+impl RuleSeverity {
+    fn is_for(self, rule: &str) -> bool {
+        self.rule == "*" || self.rule.eq_ignore_ascii_case(rule)
+    }
 }
 
 /// One directive comment. `line` is 0-based; `pos` and `end` are the byte
@@ -36,12 +41,16 @@ pub struct Directive {
 }
 
 impl Directive {
-    #[must_use]
-    pub fn affected_line(&self) -> i32 {
-        if self.is_next_line {
-            return self.line + 1;
-        }
-        self.line
+    /// The severity that the directive gives the rule.
+    fn severity_of(&self, rule: &str) -> Option<Severity> {
+        let first = self.rules.iter().find(|rs| rs.is_for(rule));
+        first.map(|rs| rs.severity)
+    }
+
+    /// Whether it sets severities from its line on. One with `skip-file`
+    /// does not.
+    fn is_section(&self) -> bool {
+        !self.is_next_line && !self.rules.iter().any(|rs| rs.severity == Severity::SkipFile)
     }
 }
 
@@ -82,34 +91,20 @@ fn find_directive(line: &[u8]) -> Option<(usize, usize, bool, usize, usize)> {
         let start = from + off;
         let after = start + DIRECTIVE.len();
         // Leftmost-first: the optional group is tried before its absence.
-        let mut candidates = Vec::with_capacity(2);
-        if line[after..].starts_with(NEXT_LINE) {
-            candidates.push((after + NEXT_LINE.len(), true));
-        }
-        candidates.push((after, false));
-        for (at, next_line) in candidates {
-            let spaces_end = span_while(line, at, is_space);
-            if spaces_end == at {
+        for (word, next_line) in [(NEXT_LINE, true), (&b""[..], false)] {
+            if !line[after..].starts_with(word) {
                 continue;
             }
-            let first_end = span_while(line, spaces_end, is_rule_char);
-            if first_end == spaces_end {
-                continue;
+            let at = after + word.len();
+            let rules = span_while(line, at, is_space);
+            // `[\w:\-*]+(?:\s+[\w:\-*]+)*`, greedy: up to the last rule.
+            let mut end = span_while(line, rules, |b| is_rule_char(b) || is_space(b));
+            while end > rules && is_space(line[end - 1]) {
+                end -= 1;
             }
-            // `(?:\s+[\w:\-*]+)*`, greedy.
-            let mut end = first_end;
-            loop {
-                let ws_end = span_while(line, end, is_space);
-                if ws_end == end {
-                    break;
-                }
-                let tok_end = span_while(line, ws_end, is_rule_char);
-                if tok_end == ws_end {
-                    break;
-                }
-                end = tok_end;
+            if rules > at && end > rules {
+                return Some((start, end, next_line, rules, end));
             }
-            return Some((start, end, next_line, spaces_end, end));
         }
         from = start + 1;
     }
@@ -118,37 +113,34 @@ fn find_directive(line: &[u8]) -> Option<(usize, usize, bool, usize, usize)> {
 
 /// Go `ruleSeverityPattern.FindAllStringSubmatch` for
 /// `(\w+|\*):(\w+(?:-\w+)?)`.
-fn find_rule_severities(s: &[u8]) -> Vec<(String, String)> {
+fn find_rule_severities(s: &[u8]) -> Vec<RuleSeverity> {
     let mut result = Vec::new();
     let mut i = 0;
     while i < s.len() {
-        let name_end = if is_word(s[i]) {
-            span_while(s, i, is_word)
-        } else if s[i] == b'*' {
-            i + 1
-        } else {
-            i += 1;
-            continue;
+        let name_end = match s[i] {
+            b'*' => i + 1,
+            _ => span_while(s, i, is_word),
         };
-        if name_end >= s.len() || s[name_end] != b':' {
+        let start = name_end + 1;
+        let mut end = start;
+        if name_end > i && s.get(name_end) == Some(&b':') {
+            end = span_while(s, start, is_word);
+        }
+        if end == start {
             i += 1;
             continue;
         }
-        let sev_start = name_end + 1;
-        let mut sev_end = span_while(s, sev_start, is_word);
-        if sev_end == sev_start {
-            i += 1;
-            continue;
-        }
-        if sev_end < s.len() && s[sev_end] == b'-' {
-            let tail_end = span_while(s, sev_end + 1, is_word);
-            if tail_end > sev_end + 1 {
-                sev_end = tail_end;
+        if s.get(end) == Some(&b'-') {
+            let tail_end = span_while(s, end + 1, is_word);
+            if tail_end > end + 1 {
+                end = tail_end;
             }
         }
-        let text = |a: usize, b: usize| String::from_utf8_lossy(&s[a..b]).into_owned();
-        result.push((text(i, name_end), text(sev_start, sev_end)));
-        i = sev_end;
+        result.push(RuleSeverity {
+            rule: Atom::new(&String::from_utf8_lossy(&s[i..name_end])).as_str(),
+            severity: Severity::parse(&String::from_utf8_lossy(&s[start..end])),
+        });
+        i = end;
     }
     result
 }
@@ -177,13 +169,7 @@ pub fn collect_effect_directives(source_text: &str) -> Vec<Directive> {
         if let Some((match_start, match_end, is_next_line, rules_start, rules_end)) =
             find_directive(bytes)
         {
-            let rules: Vec<RuleSeverity> = find_rule_severities(&bytes[rules_start..rules_end])
-                .into_iter()
-                .map(|(rule, severity)| RuleSeverity {
-                    rule,
-                    severity: Severity::parse(&severity),
-                })
-                .collect();
+            let rules = find_rule_severities(&bytes[rules_start..rules_end]);
             if !rules.is_empty() {
                 directives.push(Directive {
                     line: i32::try_from(line_num).unwrap_or(i32::MAX),
@@ -199,166 +185,81 @@ pub fn collect_effect_directives(source_text: &str) -> Vec<Directive> {
     directives
 }
 
-/// Go `DirectiveSet`.
+/// Go `DirectiveSet`: the directives of a file, in their order.
 #[derive(Debug, Default)]
 pub struct DirectiveSet {
-    by_line: FxHashMap<i32, Vec<Directive>>,
-    file_level: Vec<RuleSeverity>,
-    section_directives: Vec<Directive>,
-    used_directives: FxHashMap<i32, bool>,
-}
-
-fn rule_matches(rule: &str, rule_lower: &str) -> bool {
-    let name = strings::to_lower(rule);
-    name == rule_lower || name == "*"
+    all: Vec<Directive>,
+    /// The lines of the `-next-line` directives that gave a severity.
+    used: Vec<i32>,
 }
 
 // Go: directives/parser.go BuildDirectiveSet
 #[must_use]
-pub fn build_directive_set(directives: &[Directive]) -> DirectiveSet {
-    let mut ds = DirectiveSet::default();
-    for d in directives {
-        let mut has_skip_file = false;
-        for rs in &d.rules {
-            if rs.severity == Severity::SkipFile {
-                ds.file_level.push(rs.clone());
-                has_skip_file = true;
-            }
-        }
-        if d.is_next_line {
-            ds.by_line
-                .entry(d.affected_line())
-                .or_default()
-                .push(d.clone());
-        } else if !has_skip_file {
-            let section_rules: Vec<RuleSeverity> = d
-                .rules
-                .iter()
-                .filter(|rs| rs.severity != Severity::SkipFile)
-                .cloned()
-                .collect();
-            if !section_rules.is_empty() {
-                ds.section_directives.push(Directive {
-                    line: d.line,
-                    is_next_line: false,
-                    rules: section_rules,
-                    ..Default::default()
-                });
-            }
-        }
-    }
-    ds
+pub fn build_directive_set(all: Vec<Directive>) -> DirectiveSet {
+    let used = Vec::new();
+    DirectiveSet { all, used }
 }
 
 impl DirectiveSet {
-    // Go: GetEffectiveSeverity
-    #[must_use]
-    pub fn get_effective_severity(
-        &self,
-        rule_name: &str,
-        line: i32,
-        default_severity: Severity,
-    ) -> Severity {
-        self.effective_severity(rule_name, line, default_severity).0
-    }
-
     // Go: IsSkipFile
     #[must_use]
-    pub fn is_skip_file(&self, rule_name: &str) -> bool {
-        let rule_lower = strings::to_lower(rule_name);
-        self.file_level
-            .iter()
-            .any(|rs| rule_matches(&rs.rule, &rule_lower))
+    pub fn is_skip_file(&self, rule: &str) -> bool {
+        self.has_any(rule, |_, rs| rs.severity == Severity::SkipFile)
+    }
+
+    // Go: HasEnablingDirective
+    #[must_use]
+    pub fn has_enabling_directive(&self, rule: &str) -> bool {
+        self.has_any(rule, |d, rs| {
+            !rs.severity.is_off() && (d.is_next_line || d.is_section())
+        })
+    }
+
+    // Go: HasAnyDirectiveForRule
+    #[must_use]
+    pub fn has_any_directive_for_rule(&self, rule: &str) -> bool {
+        self.has_any(rule, |d, rs| {
+            rs.severity == Severity::SkipFile || d.is_next_line || d.is_section()
+        })
+    }
+
+    /// Whether `test` holds for a directive and its severity of the rule.
+    fn has_any(&self, rule: &str, test: fn(&Directive, RuleSeverity) -> bool) -> bool {
+        let any = |d: &Directive| d.rules.iter().any(|rs| rs.is_for(rule) && test(d, *rs));
+        self.all.iter().any(any)
     }
 
     // Go: GetEffectiveSeverityAndMarkUsed
     pub fn get_effective_severity_and_mark_used(
         &mut self,
-        rule_name: &str,
+        rule: &str,
         line: i32,
         default_severity: Severity,
     ) -> Severity {
-        let (severity, used_line) = self.effective_severity(rule_name, line, default_severity);
-        if let Some(used_line) = used_line {
-            self.used_directives.insert(used_line, true);
+        if self.is_skip_file(rule) {
+            return Severity::SkipFile;
         }
-        severity
-    }
-
-    fn effective_severity(
-        &self,
-        rule_name: &str,
-        line: i32,
-        default_severity: Severity,
-    ) -> (Severity, Option<i32>) {
-        let rule_lower = strings::to_lower(rule_name);
-        if self
-            .file_level
-            .iter()
-            .any(|rs| rule_matches(&rs.rule, &rule_lower))
-        {
-            return (Severity::SkipFile, None);
-        }
-        if let Some(directives) = self.by_line.get(&line) {
-            for d in directives {
-                for rs in &d.rules {
-                    if rule_matches(&rs.rule, &rule_lower) {
-                        return (rs.severity, Some(d.line));
-                    }
-                }
+        for d in &self.all {
+            if d.is_next_line
+                && d.line + 1 == line
+                && let Some(severity) = d.severity_of(rule)
+            {
+                self.used.push(d.line);
+                return severity;
             }
         }
-        for sd in self.section_directives.iter().rev() {
-            if sd.line > line {
-                continue;
-            }
-            for rs in &sd.rules {
-                if rule_matches(&rs.rule, &rule_lower) {
-                    return (rs.severity, None);
-                }
-            }
-        }
-        (default_severity, None)
-    }
-
-    // Go: HasEnablingDirective
-    #[must_use]
-    pub fn has_enabling_directive(&self, rule_name: &str) -> bool {
-        let rule_lower = strings::to_lower(rule_name);
-        let enables =
-            |rs: &RuleSeverity| rule_matches(&rs.rule, &rule_lower) && !rs.severity.is_off();
-        self.section_directives
-            .iter()
-            .any(|sd| sd.rules.iter().any(enables))
-            || self
-                .by_line
-                .values()
-                .flatten()
-                .any(|d| d.rules.iter().any(enables))
-    }
-
-    // Go: HasAnyDirectiveForRule
-    #[must_use]
-    pub fn has_any_directive_for_rule(&self, rule_name: &str) -> bool {
-        let rule_lower = strings::to_lower(rule_name);
-        let matches =
-            |rules: &[RuleSeverity]| rules.iter().any(|rs| rule_matches(&rs.rule, &rule_lower));
-        matches(&self.file_level)
-            || self.section_directives.iter().any(|sd| matches(&sd.rules))
-            || self.by_line.values().flatten().any(|d| matches(&d.rules))
+        let mut sections = self.all.iter().rev().filter(|d| d.is_section() && d.line <= line);
+        let severity = sections.find_map(|d| d.severity_of(rule));
+        severity.unwrap_or(default_severity)
     }
 
     // Go: GetUnusedNextLineDirectives
-    #[must_use]
-    pub fn get_unused_next_line_directives(&self, all: &[Directive]) -> Vec<Directive> {
-        all.iter()
-            .filter(|d| {
-                d.is_next_line
-                    && !self.used_directives.get(&d.line).copied().unwrap_or(false)
-                    && !d.rules.iter().any(|rs| rs.rule == "*")
-            })
-            .cloned()
-            .collect()
+    pub fn get_unused_next_line_directives(&self) -> impl Iterator<Item = &Directive> {
+        self.all.iter().filter(|d| {
+            d.is_next_line
+                && !self.used.contains(&d.line)
+                && !d.rules.iter().any(|rs| rs.rule == "*")
+        })
     }
 }
 
@@ -369,7 +270,7 @@ mod tests {
     fn rules(d: &Directive) -> Vec<(&str, Severity)> {
         d.rules
             .iter()
-            .map(|r| (r.rule.as_str(), r.severity))
+            .map(|r| (r.rule, r.severity))
             .collect()
     }
 
@@ -403,13 +304,7 @@ mod tests {
             if let Some((match_start, match_end, is_next_line, rules_start, rules_end)) =
                 find_directive(bytes)
             {
-                let rules: Vec<RuleSeverity> = find_rule_severities(&bytes[rules_start..rules_end])
-                    .into_iter()
-                    .map(|(rule, severity)| RuleSeverity {
-                        rule,
-                        severity: Severity::parse(&severity),
-                    })
-                    .collect();
+                let rules = find_rule_severities(&bytes[rules_start..rules_end]);
                 if !rules.is_empty() {
                     directives.push(Directive {
                         line: line_num as i32,
@@ -454,22 +349,20 @@ mod tests {
     #[test]
     fn next_line_and_section_severity() {
         let src = "// @effect-diagnostics-next-line floatingEffect:off\nx\n// @effect-diagnostics FloatingEffect:warning\ny";
-        let mut set = build_directive_set(&collect_effect_directives(src));
+        let mut set = build_directive_set(collect_effect_directives(src));
+        // PORT: Go asks with `GetEffectiveSeverity`, which marks nothing. No
+        // code of the port uses it.
+        for (line, want) in [(0, Severity::Error), (3, Severity::Warning)] {
+            assert_eq!(
+                set.get_effective_severity_and_mark_used("floatingEffect", line, Severity::Error),
+                want
+            );
+        }
+        assert_eq!(set.get_unused_next_line_directives().count(), 1);
         assert_eq!(
-            set.get_effective_severity("floatingEffect", 1, Severity::Error),
+            set.get_effective_severity_and_mark_used("floatingEffect", 1, Severity::Error),
             Severity::Off
         );
-        assert_eq!(
-            set.get_effective_severity("floatingEffect", 0, Severity::Error),
-            Severity::Error
-        );
-        assert_eq!(
-            set.get_effective_severity("floatingEffect", 3, Severity::Error),
-            Severity::Warning
-        );
-        let all = collect_effect_directives(src);
-        assert_eq!(set.get_unused_next_line_directives(&all).len(), 1);
-        set.get_effective_severity_and_mark_used("floatingEffect", 1, Severity::Error);
-        assert!(set.get_unused_next_line_directives(&all).is_empty());
+        assert_eq!(set.get_unused_next_line_directives().count(), 0);
     }
 }

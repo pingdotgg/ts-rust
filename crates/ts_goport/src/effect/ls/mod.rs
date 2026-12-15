@@ -32,7 +32,7 @@
 
 use std::sync::LazyLock;
 
-use crate::effect::etscore::ResolvedEffectPluginOptions;
+use crate::effect::etscore::{ResolvedEffectPluginOptions, Switch};
 use crate::effect::ls::action::ActionContext;
 use crate::effect::pluginoptions::resolve_effect_plugin_options_for_source_file;
 use crate::effect::rulerunner::enabled_options;
@@ -127,7 +127,7 @@ fn get_effect_refactor_actions(
     let Some(effect_config) = enabled_options(program.options()) else {
         return Ok(Vec::new());
     };
-    if !effect_config.get_refactors_enabled() {
+    if !effect_config.is_on(Switch::Refactors) {
         return Ok(Vec::new());
     }
 
@@ -170,7 +170,7 @@ pub fn after_completion(
     let Some(effect_config) = enabled_options(program.options()) else {
         return items;
     };
-    if !effect_config.get_completions_enabled() {
+    if !effect_config.is_on(Switch::Completions) {
         return items;
     }
 

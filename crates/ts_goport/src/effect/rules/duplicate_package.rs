@@ -17,7 +17,7 @@ pub static DUPLICATE_PACKAGE: Rule = Rule {
         names.dedup();
         let first = ctx.source_file.statements().at(0);
         let place = if first.is_some() { first } else { ctx.source_file };
-        let allowed = ctx.options.get_allowed_duplicated_packages();
+        let allowed = ctx.options.allowed_duplicated_packages();
         for name in names {
             let versions = packages.iter().filter(|package| package.name == name);
             let versions = versions.map(|package| {
@@ -26,11 +26,11 @@ pub static DUPLICATE_PACKAGE: Rule = Rule {
                 [version, " @ ", package.directory].concat()
             });
             let versions: Vec<String> = versions.collect();
-            if versions.len() < 2 || allowed.iter().any(|allowed| allowed == name) {
+            if versions.len() < 2 || allowed.contains(&name) {
                 continue;
             }
             // The option that allows this one too.
-            let option = allowed.iter().map(String::as_str).chain([name]).map(json_string);
+            let option = allowed.iter().copied().chain([name]).map(json_string);
             let option = ["[", &option.collect::<Vec<_>>().join(","), "]"].concat();
             ctx.report_node(place, diag::Multiple_versions_of_package_0_were_detected_Colon_1_Package_duplication_can_change_runtime_identity_and_type_equality_across_Effect_modules_If_this_is_intentional_set_the_LSP_config_allowedDuplicatedPackages_to_2_effect_duplicatePackage, &[name, &versions.join(", "), &option]);
         }

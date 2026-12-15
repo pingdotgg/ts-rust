@@ -8,6 +8,7 @@
 //! only the type parser. Go `*lsproto.DocumentSymbol` is `DocSymbol`
 //! (`ls/symbols.rs`).
 
+use crate::effect::etscore::Switch;
 use crate::effect::rulerunner::enabled_options;
 use crate::effect::typeparser::*;
 use crate::ls::prelude::*;
@@ -44,7 +45,7 @@ pub(crate) fn after_document_symbols(
     let error_children = collect_error_document_symbols(&mut tp, sf, lang_service);
     let schema_children = collect_schema_document_symbols(&mut tp, sf, lang_service);
     let mut flow_children: Vec<DocSymbol> = Vec::new();
-    if effect_config.get_debug_enabled() {
+    if effect_config.is_on(Switch::Debug) {
         flow_children = collect_flow_document_symbols(&mut tp, sf, lang_service);
     }
     if layer_children.is_empty()

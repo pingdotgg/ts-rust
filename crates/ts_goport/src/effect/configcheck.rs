@@ -3,7 +3,7 @@
 
 use crate::effect::diag;
 use crate::effect::directives::to_category;
-use crate::effect::etscore::{EFFECT_PLUGIN_NAME, Severity, diagnostics_enabled};
+use crate::effect::etscore::{EFFECT_PLUGIN_NAME, OverrideOptions, Severity, diagnostics_enabled};
 use crate::effect::rule::{UNKNOWN_RULE_NAME_NAME, UNUSED_DIRECTIVE_NAME, by_name};
 use crate::effect::rules;
 use crate::frontend::tsoptions::errors::create_diagnostic_for_node_in_source_file_or_compiler_diagnostic;
@@ -23,29 +23,23 @@ pub fn validate(options: &CompilerOptions, source_file: Node) -> Vec<Diagnostic>
     if !diagnostics_enabled(Some(config)) {
         return Vec::new();
     }
-    let severity = config
-        .diagnostic_severity
-        .as_ref()
-        .and_then(|m| m.get(UNKNOWN_RULE_NAME_NAME).copied())
-        .unwrap_or(Severity::Warning);
+    let severities = config.base.diagnostic_severity.as_ref();
+    let severity = severities.and_then(|severities| severities.get(UNKNOWN_RULE_NAME_NAME));
+    let severity = severity.unwrap_or(Severity::Warning);
     if severity.is_off() {
         return Vec::new();
     }
 
     let plugin = effect_plugin_syntax(source_file);
     let mut result = Vec::new();
-    let mut check = |severities: Option<&IndexMap<String, Severity>>, syntax: Node| {
-        let Some(severities) = severities else {
-            return;
-        };
-        let mut unknown: Vec<&String> = severities
-            .keys()
-            .filter(|name| {
-                name.as_str() != UNUSED_DIRECTIVE_NAME
-                    && name.as_str() != UNKNOWN_RULE_NAME_NAME
-                    && by_name(rules::ALL, name).is_none()
-            })
-            .collect();
+    let mut check = |options: &OverrideOptions, syntax: Node| {
+        let severities = options.diagnostic_severity.iter();
+        let names = severities.flat_map(|severities| severities.entries().map(|entry| entry.0));
+        let known = [UNUSED_DIRECTIVE_NAME, UNKNOWN_RULE_NAME_NAME];
+        let unknown = names.filter(|name| {
+            !known.contains(name) && by_name(rules::ALL, name).is_none()
+        });
+        let mut unknown: Vec<&str> = unknown.collect();
         crate::gostd::slices::stable_sort_by(&mut unknown, Ord::cmp);
         for name in unknown {
             let property = find_property(syntax, name);
@@ -58,14 +52,14 @@ pub fn validate(options: &CompilerOptions, source_file: Node) -> Vec<Diagnostic>
                 source_file,
                 node,
                 diag::Unknown_Effect_diagnostic_rule_0_in_diagnosticSeverity_effect_unknownRuleName,
-                vec![name.clone()],
+                vec![name.to_string()],
             );
             diagnostic.category = to_category(severity);
             result.push(diagnostic);
         }
     };
     check(
-        config.diagnostic_severity.as_ref(),
+        &config.base,
         property_value(plugin, "diagnosticSeverity"),
     );
 
@@ -80,7 +74,7 @@ pub fn validate(options: &CompilerOptions, source_file: Node) -> Vec<Diagnostic>
             let local = local_overrides[(i as i64 - local_start) as usize];
             syntax = property_value(property_value(local, "options"), "diagnosticSeverity");
         }
-        check(o.options.diagnostic_severity.as_ref(), syntax);
+        check(&o.options, syntax);
     }
     result
 }

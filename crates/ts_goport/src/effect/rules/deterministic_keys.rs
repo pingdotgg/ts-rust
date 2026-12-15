@@ -22,14 +22,14 @@ pub static DETERMINISTIC_KEYS: Rule = Rule {
 /// The key of the class, and the key that it must have, when they differ.
 pub fn deterministic_key(
     tp: &mut TypeParser<'_>,
-    options: &ResolvedEffectPluginOptions,
+    options: &ResolvedEffectPluginOptions<'_>,
     sf: Node,
     class: Node,
 ) -> Option<(Node, String)> {
     if class.name().is_nil() {
         return None;
     }
-    let (literal, target) = key_of_class(tp, class, options.extended_key_detection)?;
+    let (literal, target) = key_of_class(tp, class, options.extended_key_detection())?;
     if literal.is_nil() {
         return None;
     }
@@ -44,7 +44,7 @@ pub fn deterministic_key(
         &directory,
         &get_text_of_node(class.name()),
         target,
-        &options.get_key_patterns(),
+        &options.key_patterns(),
     );
     (!expected.is_empty() && expected != literal.text()).then_some((literal, expected))
 }

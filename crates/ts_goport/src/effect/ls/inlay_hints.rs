@@ -2,6 +2,7 @@
 //! the inlay hint filter. Option `inlays` (default false).
 
 use crate::astnav;
+use crate::effect::etscore::Switch;
 use crate::effect::rulerunner::enabled_options;
 use crate::effect::typeparser::TypeParser;
 use crate::ls::{lsconv, lsutil};
@@ -26,7 +27,7 @@ pub fn after_inlay_hints(
     let Some(effect_config) = enabled_options(c.compiler_options) else {
         return hints;
     };
-    if !effect_config.inlays {
+    if !effect_config.is_on(Switch::Inlays) {
         return hints;
     }
 

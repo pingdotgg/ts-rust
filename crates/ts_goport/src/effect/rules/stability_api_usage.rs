@@ -19,7 +19,7 @@ pub static EXPERIMENTAL_API_USAGE: Rule = Rule {
             ctx,
             node,
             ApiStabilityLevel::Experimental,
-            &ctx.options.allowed_experimental_apis,
+            ctx.options.allowed_experimental_apis(),
             diag::X_0_is_an_experimental_API_effect_experimentalApiUsage,
         );
     }),
@@ -35,7 +35,7 @@ pub static UNSTABLE_API_USAGE: Rule = Rule {
             ctx,
             node,
             ApiStabilityLevel::Unstable,
-            &ctx.options.allowed_unstable_apis,
+            ctx.options.allowed_unstable_apis(),
             diag::X_0_is_an_unstable_API_Breaking_changes_may_happen_between_versions_effect_unstableApiUsage,
         );
     }),
@@ -48,7 +48,7 @@ fn check_usage(
     ctx: &mut RuleContext<'_, '_>,
     node: Node,
     level: ApiStabilityLevel,
-    allowed: &[String],
+    allowed: &[&str],
     message: &'static Message,
 ) {
     if is_declaration_name_or_import_property_name(node) {
@@ -103,7 +103,7 @@ fn check_usage(
 fn find_api(
     tp: &mut TypeParser<'_>,
     declaration: Node,
-    allowed: &[String],
+    allowed: &[&str],
 ) -> (bool, &'static str) {
     let source_file = get_source_file_of_node(declaration);
     let module_name = api_module_name(tp, source_file);
@@ -131,7 +131,7 @@ fn find_api(
     }
     let is_allowed = allowed.iter().any(|entry| {
         let Some((entry_module, member)) = entry.split_once('#') else {
-            let rest = module_name.strip_prefix(entry.as_str());
+            let rest = module_name.strip_prefix(entry);
             return !entry.is_empty()
                 && rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
         };
