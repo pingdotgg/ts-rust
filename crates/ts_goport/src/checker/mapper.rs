@@ -57,18 +57,7 @@ pub enum MapperData {
 }
 
 crate::checker::type_objects::scalar_enum!(
-    MapperData,
-    [
-        MapperData::Base,
-        MapperData::Simple,
-        MapperData::Array,
-        MapperData::ArrayToSingle,
-        MapperData::Deferred,
-        MapperData::Function,
-        MapperData::Merged,
-        MapperData::Composite,
-        MapperData::Inference,
-    ]
+    MapperData: Base Simple Array ArrayToSingle Deferred Function Merged Composite; Inference
 );
 
 goport_cell::heap_struct! {

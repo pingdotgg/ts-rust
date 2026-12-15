@@ -20,7 +20,9 @@
 //!   it can change the text of a `&str`, which is undefined behavior, and the
 //!   compiler does not find it: an owner must live longer than its handles;
 //! - each field access is one atomic operation of the field's size, so two
-//!   threads never race. `Relaxed` is a plain `mov` or `ldr`.
+//!   threads never race. `Relaxed` is a plain `mov` or `ldr`. Only a field
+//!   that never changes after its handle is known is read plain
+//!   (`raw::constant8`, `raw::elements`).
 //!
 //! Handle 0 is Go `nil`. It reads as zeros: all flags 0, all handles nil.
 //! `EMPTY` is the empty list and the empty string that is not nil.
@@ -715,6 +717,21 @@ pub mod raw {
     access!(AtomicU16, u16, at16, load16, store16);
     access!(AtomicU32, u32, at32, load32, store32);
     access!(AtomicU64, u64, at64, load64, store64);
+
+    /// The value of a byte that is written before its handle is known and
+    /// never again: the kind of an object.
+    // PERF: a compiler puts a plain read into the instruction that uses it
+    // (`cmpb $2, mem`). It does not do that with an atomic one.
+    #[inline(always)]
+    #[must_use]
+    pub fn constant8(h: u32, offset: usize) -> u8 {
+        // SAFETY: the module doc. The only write is before the handle is
+        // known, so no write runs at the same time (as in `elements`).
+        #[allow(unsafe_code)]
+        unsafe {
+            std::ptr::with_exposed_provenance::<u8>(address(h) + offset).read()
+        }
+    }
 
     /// The value of a field that another thread can publish (`publish32`):
     /// when it is not 0, everything it refers to is visible.

@@ -7,12 +7,26 @@
 //!
 //! PORT: Go has one struct for each kind of type, with embedded structs, and
 //! a cast (`t.AsUnionType()`) that panics for a type of another kind. Here
-//! all kinds share `TypeId`. A field name has one offset in every kind that
-//! has the field, so a cast only checks the kind in a debug build, and
+//! all kinds share `TypeId`, and a field name has one offset in every kind
+//! that has the field. So a cast checks the kind and gives the same type, and
 //! `t.as_union_type().origin()` and `t.origin()` are the same read. Do not
 //! read a field that the kind of the type does not have: it gives the value
 //! of another field. `KINDS` in the comments below lists the kinds of each
 //! field.
+//!
+//! PERF: a cast is 2 instructions, and the call that panics keeps some small
+//! functions from being inlined. So a hot place reads the field without the
+//! cast when the same path has just tested the kind: with another cast, or
+//! with a flag that only this kind has. These flags decide the kind:
+//! - `UNION`, `INTERSECTION`, `TYPE_PARAMETER`, `INDEX`, `INDEXED_ACCESS`,
+//!   `TEMPLATE_LITERAL`, `STRING_MAPPING`, `CONDITIONAL`, `SUBSTITUTION` and
+//!   `UNIQUE_ES_SYMBOL`: the kind of that name;
+//! - `FRESHABLE` and the literal flags: `Literal`. Not `ENUM_LITERAL`: a
+//!   union can have it;
+//! - `OBJECT`: `is_object`. Its `REFERENCE`: `is_reference`. Its `MAPPED`:
+//!   `Mapped`. `MEMBERS_RESOLVED`: `is_structured`. Not `TUPLE`,
+//!   `CLASS_OR_INTERFACE`: a clone of a tuple target has them, and its kind
+//!   is `TypeReference`.
 
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
@@ -346,6 +360,12 @@ impl TypeKind {
         Self::ALL[self as usize].2
     }
 
+    /// The kind embeds Go `ConstrainedType`.
+    #[inline]
+    #[must_use]
+    pub const fn is_constrained(self) -> bool {
+        self as u8 >= Self::TypeParameter as u8
+    }
     /// The kind embeds Go `ObjectType`.
     #[inline]
     #[must_use]
@@ -388,17 +408,21 @@ const _: () = {
     }
 };
 
-/// A `u8` enum as a heap field: its number, and the first variant for a
-/// number that no variant has.
+/// A `u8` enum as a heap field that is written before the handle is known and
+/// never again. The last variant is after the `;`.
 macro_rules! scalar_enum {
-    ($ty:ty, $all:expr) => {
+    ($ty:ident: $($variant:ident)*; $last:ident) => {
         impl goport_cell::list::Scalar for $ty {
             const SIZE: usize = 1;
+            // PERF: the tests of the caller become tests of the number.
             #[inline(always)]
             fn load(h: u32, offset: usize) -> Self {
-                let n = goport_cell::heap::raw::load8(h, offset) as usize;
-                const ALL: &[$ty] = &$all;
-                if n < ALL.len() { ALL[n] } else { ALL[0] }
+                const { assert!([$(Self::$variant),*].len() == Self::$last as usize) };
+                let n = goport_cell::heap::raw::constant8(h, offset);
+                $(if n == Self::$variant as u8 {
+                    return Self::$variant;
+                })*
+                Self::$last
             }
             #[inline(always)]
             fn store(h: u32, offset: usize, value: Self) {
@@ -409,15 +433,9 @@ macro_rules! scalar_enum {
 }
 pub(crate) use scalar_enum;
 
-scalar_enum!(TypeKind, {
-    let mut all = [TypeKind::Nil; TypeKind::ALL.len()];
-    let mut i = 0;
-    while i < all.len() {
-        all[i] = TypeKind::ALL[i].0;
-        i += 1;
-    }
-    all
-});
+scalar_enum!(TypeKind: Nil Intrinsic Literal UniqueESSymbol TypeParameter Index IndexedAccess
+    TemplateLiteral StringMapping Substitution Conditional Union Intersection Object
+    InstantiationExpression Mapped ReverseMapped EvolvingArray TypeReference Interface; Tuple);
 
 /// The Go type of `LiteralType.value`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -433,18 +451,7 @@ pub enum LiteralKind {
     BigInt,
     NegativeBigInt,
 }
-scalar_enum!(
-    LiteralKind,
-    [
-        LiteralKind::None,
-        LiteralKind::String,
-        LiteralKind::Number,
-        LiteralKind::False,
-        LiteralKind::True,
-        LiteralKind::BigInt,
-        LiteralKind::NegativeBigInt,
-    ]
-);
+scalar_enum!(LiteralKind: None String Number False True BigInt; NegativeBigInt);
 
 /// Go `LiteralType.value`: string | jsnum.Number | bool | PseudoBigInt.
 // PORT: Go has nil for a computed enum; here that is `Option::None`.
@@ -474,28 +481,40 @@ impl std::fmt::Display for LiteralValue {
 
 // ── Casts ─────────────────────────────────────────────────────────────
 
+/// Go panics on a cast to the struct of another kind.
 // Go: checker/types.go:820 castType
-/// Go panics on a cast to the struct of another kind, and on a nil type.
 #[cold]
 #[inline(never)]
 fn invalid_type_cast(t: TypeId) -> ! {
     if t.is_nil() {
-        crate::core::go_nil_dereference();
+        // Go reads `t.kind`, at 0xc.
+        crate::core::go_nil_dereference_at(0xc);
     }
     crate::core::go_panic("Invalid type cast".to_owned())
 }
 
+/// Go gives a nil pointer when the kind does not embed the struct, and the
+/// caller then reads a field of it. (Where Go tests the pointer, the port
+/// tests `kind()`.)
+#[cold]
+#[inline(never)]
+fn nil_struct(t: TypeId) -> ! {
+    if t.is_nil() {
+        crate::core::go_nil_dereference_at(0xc);
+    }
+    crate::core::go_nil_dereference()
+}
+
 /// Go's casts to the struct of a kind. They return the same type.
 macro_rules! casts {
-    ($($(#[$meta:meta])* $name:ident: $test:expr;)*) => {
+    ($wrong:ident: $($name:ident: $test:expr;)*) => {
         impl TypeId {
             $(
-                $(#[$meta])*
                 #[inline(always)]
                 #[must_use]
                 pub fn $name(self) -> TypeId {
                     if !($test)(self.kind()) {
-                        invalid_type_cast(self);
+                        $wrong(self);
                     }
                     self
                 }
@@ -503,8 +522,8 @@ macro_rules! casts {
         }
     };
 }
-casts! {
-    // Go: checker/types.go:841-934
+casts! { invalid_type_cast:
+    // Go: checker/types.go:841-888
     as_intrinsic_type: |k| k == TypeKind::Intrinsic;
     as_literal_type: |k| k == TypeKind::Literal;
     as_unique_es_symbol_type: |k| k == TypeKind::UniqueESSymbol;
@@ -522,7 +541,10 @@ casts! {
     as_string_mapping_type: |k| k == TypeKind::StringMapping;
     as_substitution_type: |k| k == TypeKind::Substitution;
     as_conditional_type: |k| k == TypeKind::Conditional;
-    as_constrained_type: |k: TypeKind| !matches!(k, TypeKind::Nil | TypeKind::Intrinsic | TypeKind::Literal | TypeKind::UniqueESSymbol);
+}
+casts! { nil_struct:
+    // Go: checker/types.go:892-934
+    as_constrained_type: TypeKind::is_constrained;
     as_structured_type: TypeKind::is_structured;
     as_object_type: TypeKind::is_object;
     as_type_reference: TypeKind::is_reference;
