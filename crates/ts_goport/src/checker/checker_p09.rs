@@ -3,13 +3,7 @@
 
 use super::checker_p32::as_strs;
 use crate::prelude::*;
-
-// PORT: Go `hasInferenceCandidates(info)` (inference.go) inlined as a local
-// helper on the Rust `InferenceInfo` value, because the Go `[]*InferenceInfo`
-// slices used here are not all owned by one inference context.
-fn info_has_inference_candidates(info: &InferenceInfo) -> bool {
-    !info.candidates().is_empty() || !info.contra_candidates().is_empty()
-}
+use smallvec::SmallVec;
 
 /// What `enter_check_expression` saved for `exit_check_expression`: the
 /// trace event (it ends when this drops) and Go `saveCurrentNode`.
@@ -235,7 +229,7 @@ impl Checker {
         // if some of the outer function type parameters have no inferences so far. If so, we can
         // potentially add inferred type parameters to the outer function return type.
         let mut return_signature = SignatureId::NIL;
-        let context_signature = self.inference_context(context).signature;
+        let context_signature = context.signature();
         if context_signature.is_some() {
             let return_type = self.get_return_type_of_signature(context_signature);
             if return_type.is_some() {
@@ -244,11 +238,7 @@ impl Checker {
         }
         if return_signature.is_some()
             && return_signature.type_parameters().is_empty()
-            && !self
-                .inference_context(context)
-                .inferences
-                .iter()
-                .all(info_has_inference_candidates)
+            && !context.inferences().iter().all(has_inference_candidates)
         {
             // Instantiate the signature with its own type parameters as type arguments, possibly
             // renaming the type parameters to ensure they have unique names.
@@ -261,20 +251,12 @@ impl Checker {
                 );
             // Infer from the parameters of the instantiated signature to the parameters of the
             // contextual signature starting with an empty set of inference candidates.
-            let fresh_inferences: Vec<InferenceInfo> = self
-                .inference_context(context)
-                .inferences
+            let type_parameters: SmallVec<[TypeId; 8]> = context
+                .inferences()
                 .iter()
-                .map(|info| new_inference_info(info.type_parameter))
+                .map(InferenceInfo::type_parameter)
                 .collect();
-            // PORT: Go passes a fresh `[]*InferenceInfo` slice to `inferTypes`. Rust
-            // `inferTypes` takes an inference context id and infers into its
-            // `inferences`, so the fresh list lives in a scratch context cloned from
-            // `context`. `inferTypes` reads only the inference list.
-            let mut scratch = self.inference_context(context).clone();
-            scratch.inferences = fresh_inferences.into_boxed_slice();
-            let inferences = InferenceContextId(self.inference_contexts.len() as u32);
-            self.inference_contexts.push(scratch);
+            let inferences = self.new_inferences(&type_parameters);
             self.apply_to_parameter_types(
                 instantiated_signature,
                 contextual_signature,
@@ -288,12 +270,7 @@ impl Checker {
                     );
                 },
             );
-            if self
-                .inference_context(inferences)
-                .inferences
-                .iter()
-                .any(info_has_inference_candidates)
-            {
+            if inferences.iter().any(has_inference_candidates) {
                 // We have inference candidates, indicating that one or more type parameters are referenced
                 // in the parameter types of the contextual signature. Now also infer from the return type.
                 self.apply_to_return_types(
@@ -306,40 +283,12 @@ impl Checker {
                 // If the type parameters for which we produced candidates do not have any inferences yet,
                 // we adopt the new inference candidates and add the type parameters of the expression type
                 // to the set of inferred type parameters for the outer function return type.
-                // PORT: Go `hasOverlappingInferences(context.inferences, inferences)` inlined.
-                let has_overlapping = {
-                    let a = &self.inference_context(context).inferences;
-                    let b = &self.inference_context(inferences).inferences;
-                    (0..a.len()).any(|i| {
-                        info_has_inference_candidates(&a[i]) && info_has_inference_candidates(&b[i])
-                    })
-                };
-                if !has_overlapping {
-                    // PORT: Go `c.mergeInferences(context.inferences, inferences)` inlined.
-                    // Go shares the `*InferenceInfo` pointer; the scratch context is
-                    // discarded, so a clone of the value is equivalent.
-                    let source_infos = self.inference_context(inferences).inferences.clone();
-                    {
-                        let target_infos = &mut self.inference_context_mut(context).inferences;
-                        for i in 0..target_infos.len() {
-                            if !info_has_inference_candidates(&target_infos[i])
-                                && info_has_inference_candidates(&source_infos[i])
-                            {
-                                target_infos[i] = source_infos[i].clone();
-                            }
-                        }
-                    }
-                    // An empty append leaves the list as it is, so it makes no
-                    // `rare` box.
-                    if !unique_type_parameters.is_empty() {
-                        let inferred = self.concat_lists(
-                            self.inference_context(context).inferred_type_parameters(),
-                            self.list(&unique_type_parameters),
-                        );
-                        self.inference_context_mut(context)
-                            .rare_mut()
-                            .inferred_type_parameters = inferred;
-                    }
+                if !has_overlapping_inferences(context.inferences(), inferences) {
+                    self.merge_inferences(context.inferences(), inferences);
+                    context.set_inferred_type_parameters(self.concat_lists(
+                        context.inferred_type_parameters(),
+                        self.list(&unique_type_parameters),
+                    ));
                     return self.get_or_create_type_from_signature(instantiated_signature);
                 }
             }
@@ -352,7 +301,7 @@ impl Checker {
             signature,
             contextual_signature,
             context,
-            None,
+            TypeComparer::Assignable,
         );
         self.get_or_create_type_from_signature(instantiated)
     }
@@ -368,8 +317,7 @@ impl Checker {
         let mut result: Vec<TypeId> = Vec::with_capacity(type_parameters.len());
         for &tp in type_parameters {
             let name = tp.symbol().name();
-            let inferred_type_parameters =
-                self.inference_context(context).inferred_type_parameters();
+            let inferred_type_parameters = context.inferred_type_parameters();
             if self.has_type_parameter_by_name(&inferred_type_parameters, &name)
                 || self.has_type_parameter_by_name(&result, &name)
             {

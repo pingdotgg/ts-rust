@@ -1070,7 +1070,7 @@ impl Checker {
     // Check that source is related to target according to the given relation. When errorNode is non-nil, errors are
     // reported to the checker's diagnostic collection or through diagnosticOutput when non-nil. Callers can assume that
     // this function only reports zero or one error to diagnosticOutput (unlike checkTypeRelatedToAndOptionallyElaborate).
-    // PORT: `Relater` is `Rc<RefCell<Relater>>` (see `Checker::free_relater`).
+    // PORT: `Relater` is `Rc<RefCell<Relater>>` (see `Checker::relaters`).
     // Relater methods take the checker as their first argument, since the
     // Go `r.c` back pointer cannot be stored.
     pub fn check_type_related_to_ex(
