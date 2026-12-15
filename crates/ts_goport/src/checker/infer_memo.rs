@@ -7,8 +7,10 @@
 //! - `InferMemo::walks` has the inferences after a whole walk. Its key is
 //!   the source, the target, the start priority and the inferences before
 //!   the walk.
-//! - `InferMemo::actions` has the calls that an action of `invoke_once`
-//!   made, by the `InferenceKey` of the action.
+//! - `InferMemo::actions` has the calls of `invoke_once` that the action of
+//!   such a call made. Two actions can have the same `InferenceKey`: an alias
+//!   compares its type arguments, but when it is the constraint of the source,
+//!   its members.
 //!
 //! Work is kept only when it left the checker as it was and read only values
 //! that are final. Then Go takes the same path the next time:
@@ -52,7 +54,7 @@ const MAX_INFERENCES: usize = 8;
 
 /// The action of `invoke_once`.
 pub type InferenceAction = fn(&mut Checker, &mut InferenceState, TypeId, TypeId);
-/// A call of `invoke_once`.
+/// A call of `invoke_once`. The state of the walk is that of the key.
 pub type InferenceCall = (InferenceKey, InferenceAction);
 
 /// `Checker::infer_memo`.
@@ -63,8 +65,8 @@ pub struct InferMemo {
     walks: FxHashMap<Box<[u32]>, Box<[u32]>>,
     /// The buffer of the last key of `walks`.
     key: Vec<u32>,
-    /// The key of an action to its calls: a range of `calls`.
-    actions: FxHashMap<InferenceKey, (u32, u32)>,
+    /// A call to the calls that its action made: a range of `calls`.
+    actions: FxHashMap<InferenceCall, (u32, u32)>,
     calls: Vec<InferenceCall>,
     /// The `ConstTypeVariableMemo::overwrites` of `actions`.
     overwrites: u32,
@@ -211,19 +213,15 @@ impl Checker {
 
     /// Runs the action of `invoke_once`, or makes the calls that it made the
     /// last time.
-    pub fn infer_action(
-        &mut self,
-        n: &mut InferenceState,
-        key: InferenceKey,
-        action: InferenceAction,
-    ) {
+    pub fn infer_action(&mut self, n: &mut InferenceState, call: InferenceCall) {
+        let (key, action) = call;
         let caller = n.open_action.take();
         let overwrites = self.const_type_variable_memo.overwrites;
         if self.infer_memo.overwrites != overwrites {
             self.infer_memo.overwrites = overwrites;
             self.infer_memo.actions.clear();
         }
-        if let Some(&(start, end)) = self.infer_memo.actions.get(&key) {
+        if let Some(&(start, end)) = self.infer_memo.actions.get(&call) {
             for i in start..end {
                 let (call, action) = self.infer_memo.calls[i as usize];
                 (n.priority, n.contravariant, n.bivariant) =
@@ -243,7 +241,7 @@ impl Checker {
                 let memo = &mut self.infer_memo;
                 let first = memo.calls.len() as u32;
                 memo.calls.extend_from_slice(&n.calls[start..]);
-                memo.actions.insert(key, (first, memo.calls.len() as u32));
+                memo.actions.insert(call, (first, memo.calls.len() as u32));
             }
             n.calls.truncate(start);
         }

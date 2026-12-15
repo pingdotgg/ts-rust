@@ -1146,7 +1146,7 @@ impl Checker {
         }
         let expanding_flags = n.expanding_flags;
         if expanding_flags != ExpandingFlags::BOTH {
-            self.infer_action(n, key, action);
+            self.infer_action(n, (key, action));
         } else {
             n.inference_priority = InferencePriority::CIRCULARITY;
         }
