@@ -1,8 +1,8 @@
 //! Port of Effect-TS/tsgo `internal/codegen` (the `Codegen` type) and
 //! `internal/codegens` (the registry), effect-tsgo 0.51.1 (`47cb1ed7`).
 //! In 0.51.1 only the `@effect-codegens` comment completion
-//! (`effect::ls::completions::effect_codegens_comment`) reads them: there is
-//! no codegen diagnostic or fix.
+//! (`effect::ls::completions::effect_diagnostics_comment`) reads them: there
+//! is no codegen diagnostic or fix.
 
 // Go: codegen/codegen.go:5 Codegen
 /// Codegen defines a code generation directive.

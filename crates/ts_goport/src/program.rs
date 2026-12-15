@@ -1265,9 +1265,6 @@ where
     if REFUSE_HELPER_THREADS.get() {
         return None;
     }
-    // SIZE: in a box, so all helpers with one result type share the thread
-    // start of std (about 1 KB).
-    let f: Box<dyn FnOnce() -> T + Send + 'scope> = Box::new(f);
     std::thread::Builder::new()
         .name(name.to_string())
         .spawn_scoped(scope, crate::core::thread_main(f))
@@ -2743,7 +2740,9 @@ pub(crate) fn uses_store() -> bool {
     crate::fast_mode::store()
         && options.no_emit.is_true()
         && !options.is_incremental()
-        // This prints what each checker does.
+        // These print or collect what each checker does.
+        && !options.diagnostics.is_true()
+        && !options.extended_diagnostics.is_true()
         && crate::tracing::get().is_none()
 }
 
