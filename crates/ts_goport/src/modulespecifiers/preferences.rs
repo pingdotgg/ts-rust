@@ -39,7 +39,7 @@ fn infer_preference(
     module_resolution_is_node_next: bool,
 ) -> ModuleSpecifierEnding {
     let mut uses_js_extensions = false;
-    let mut specifiers: Vec<Node> = Vec::new();
+    let mut specifiers = NodeSlice::default();
     if let Some(sf) = source_file.filter(|sf| !sf.imports().is_empty()) {
         specifiers = sf.imports();
     } else if source_file.is_some_and(|sf| sf.is_js()) {
@@ -201,7 +201,7 @@ pub fn get_allowed_endings_in_preferred_order(
     let module_resolution_is_node_next = ModuleResolutionKind::NODE16 <= module_resolution
         && module_resolution <= ModuleResolutionKind::NODE_NEXT;
     let allow_importing_ts_extension =
-        should_allow_importing_ts_extension(compiler_options, &importing_source_file.file_name());
+        should_allow_importing_ts_extension(compiler_options, importing_source_file.file_name());
     // TypeScript uses `(syntaxImpliedNodeFormat ?? impliedNodeFormat)` here - fall back to the
     // file's default resolution mode when no syntax-implied mode is given.
     let mut effective_syntax_mode = syntax_implied_node_format;

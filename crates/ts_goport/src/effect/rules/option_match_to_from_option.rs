@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// Effect.fail.
 pub static OPTION_MATCH_TO_FROM_OPTION: Rule = Rule {
     name: "optionMatchToFromOption",
-    group: "style",
-    description: "Suggests Effect.fromOption when Option.match or an Option tag conditional only converts Some to Effect.succeed and None to Effect.fail",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377118],
     run: run_option_match_to_from_option,
 };
@@ -123,36 +120,34 @@ fn analyze_option_match_handlers(tp: &mut TypeParser<'_>, node: Node) -> (Node, 
     if node.is_nil() || node.kind() != SyntaxKind::ObjectLiteralExpression {
         return (Node::NIL, Node::NIL, false, false);
     }
-    let object = node;
-    if object.property_list().is_nil() || object.property_list().nodes().len() != 2 {
+    if node.property_list().is_nil() || node.property_list().nodes().len() != 2 {
         return (Node::NIL, Node::NIL, false, false);
     }
 
     let mut on_none = Node::NIL;
     let mut on_some = Node::NIL;
-    for property_node in object.property_list().nodes().iter() {
+    for property_node in node.property_list().nodes().iter() {
         if property_node.is_nil() || property_node.kind() != SyntaxKind::PropertyAssignment {
             return (Node::NIL, Node::NIL, false, false);
         }
-        let property = property_node;
-        if property.name().is_nil()
-            || property.name().kind() != SyntaxKind::Identifier
-            || property.initializer().is_nil()
+        if property_node.name().is_nil()
+            || property_node.name().kind() != SyntaxKind::Identifier
+            || property_node.initializer().is_nil()
         {
             return (Node::NIL, Node::NIL, false, false);
         }
-        match get_text_of_node(property.name()).as_str() {
+        match get_text_of_node(property_node.name()).as_str() {
             "onNone" => {
                 if on_none.is_some() {
                     return (Node::NIL, Node::NIL, false, false);
                 }
-                on_none = property.initializer();
+                on_none = property_node.initializer();
             }
             "onSome" => {
                 if on_some.is_some() {
                     return (Node::NIL, Node::NIL, false, false);
                 }
-                on_some = property.initializer();
+                on_some = property_node.initializer();
             }
             _ => return (Node::NIL, Node::NIL, false, false),
         }
@@ -188,11 +183,10 @@ fn analyze_effect_fail_handler(tp: &mut TypeParser<'_>, node: Node) -> (Node, No
     let Some(lazy) = parse_lazy_expression(node, LazyExpressionFlags::THUNK) else {
         return (Node::NIL, Node::NIL, false, false);
     };
-    let expression = skip_parentheses(lazy.expression);
-    if expression.is_nil() || expression.kind() != SyntaxKind::CallExpression {
+    let call = skip_parentheses(lazy.expression);
+    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
         return (Node::NIL, Node::NIL, false, false);
     }
-    let call = expression;
     if call.expression().is_nil()
         || call.argument_list().is_nil()
         || call.argument_list().nodes().len() != 1
@@ -215,8 +209,7 @@ pub fn is_synchronous_function(node: Node) -> bool {
         return false;
     }
     if node.kind() == SyntaxKind::FunctionExpression {
-        let function = node;
-        return function.asterisk_token().is_nil();
+        return node.asterisk_token().is_nil();
     }
     node.kind() == SyntaxKind::ArrowFunction
 }
@@ -227,11 +220,10 @@ pub fn effect_module_expression(node: Node) -> Node {
     if node.is_nil() || node.kind() != SyntaxKind::PropertyAccessExpression {
         return Node::NIL;
     }
-    let property = node;
-    if property.question_dot_token().is_some() {
+    if node.question_dot_token().is_some() {
         return Node::NIL;
     }
-    let receiver = skip_parentheses(property.expression());
+    let receiver = skip_parentheses(node.expression());
     if receiver.is_nil() || receiver.kind() != SyntaxKind::Identifier {
         return Node::NIL;
     }
@@ -245,7 +237,7 @@ fn analyze_option_conditionals(
 ) -> Vec<OptionMatchToFromOptionMatch> {
     let mut matches = Vec::new();
     // PERF: Go walks the tree under the file; the node order has the same
-    // nodes in the same order after the file node (effperf4).
+    // nodes in the same order after the file node.
     for &node in tp.node_order(sf).nodes().iter().skip(1) {
         if node.kind() == SyntaxKind::ConditionalExpression {
             let (m, ok) = analyze_option_conditional(tp, sf, node);
@@ -281,24 +273,27 @@ fn analyze_option_conditional(
     if condition_node.is_nil() || condition_node.kind() != SyntaxKind::CallExpression {
         return (OptionMatchToFromOptionMatch::default(), false);
     }
-    let condition = condition_node;
-    if condition.expression().is_nil()
-        || condition.argument_list().is_nil()
-        || condition.argument_list().nodes().len() != 1
-        || condition.type_argument_list().is_some()
-            && !condition.type_argument_list().nodes().is_empty()
+    if condition_node.expression().is_nil()
+        || condition_node.argument_list().is_nil()
+        || condition_node.argument_list().nodes().len() != 1
+        || condition_node.type_argument_list().is_some()
+            && !condition_node.type_argument_list().nodes().is_empty()
     {
         return (OptionMatchToFromOptionMatch::default(), false);
     }
 
-    let is_some =
-        tp.is_node_reference_to_effect_option_module_api(condition.expression(), member!("isSome"));
-    let is_none =
-        tp.is_node_reference_to_effect_option_module_api(condition.expression(), member!("isNone"));
+    let is_some = tp.is_node_reference_to_effect_option_module_api(
+        condition_node.expression(),
+        member!("isSome"),
+    );
+    let is_none = tp.is_node_reference_to_effect_option_module_api(
+        condition_node.expression(),
+        member!("isNone"),
+    );
     if is_some == is_none {
         return (OptionMatchToFromOptionMatch::default(), false);
     }
-    let option_node = skip_parentheses(condition.argument_list().nodes().get(0));
+    let option_node = skip_parentheses(condition_node.argument_list().nodes().get(0));
     if option_node.is_nil() || option_node.kind() != SyntaxKind::Identifier {
         return (OptionMatchToFromOptionMatch::default(), false);
     }
@@ -324,7 +319,7 @@ fn analyze_option_conditional(
     (
         OptionMatchToFromOptionMatch {
             source_file: sf,
-            location: get_error_range_for_node(sf, condition.expression()),
+            location: get_error_range_for_node(sf, condition_node.expression()),
             transformation: None,
             replacement_node: dispatch.node,
             effect_module_node: effect_module,
@@ -343,11 +338,10 @@ fn analyze_conditional_succeed(
     option_node: Node,
     node: Node,
 ) -> (Node, bool) {
-    let expression = skip_parentheses(node);
-    if expression.is_nil() || expression.kind() != SyntaxKind::CallExpression {
+    let call = skip_parentheses(node);
+    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
         return (Node::NIL, false);
     }
-    let call = expression;
     if call.expression().is_nil()
         || call.argument_list().is_nil()
         || call.argument_list().nodes().len() != 1
@@ -361,11 +355,10 @@ fn analyze_conditional_succeed(
     if value_node.is_nil() || value_node.kind() != SyntaxKind::PropertyAccessExpression {
         return (Node::NIL, false);
     }
-    let value = value_node;
-    if value.question_dot_token().is_some()
-        || value.name().is_nil()
-        || get_text_of_node(value.name()) != "value"
-        || !same_identifier_reference(tp, option_node, skip_parentheses(value.expression()))
+    if value_node.question_dot_token().is_some()
+        || value_node.name().is_nil()
+        || get_text_of_node(value_node.name()) != "value"
+        || !same_identifier_reference(tp, option_node, skip_parentheses(value_node.expression()))
     {
         return (Node::NIL, false);
     }
@@ -374,11 +367,10 @@ fn analyze_conditional_succeed(
 
 // Go: rules/option_match_to_from_option.go analyzeEffectFailCall
 fn analyze_effect_fail_call(tp: &mut TypeParser<'_>, node: Node) -> (Node, Node, bool) {
-    let expression = skip_parentheses(node);
-    if expression.is_nil() || expression.kind() != SyntaxKind::CallExpression {
+    let call = skip_parentheses(node);
+    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
         return (Node::NIL, Node::NIL, false);
     }
-    let call = expression;
     if call.expression().is_nil()
         || call.argument_list().is_nil()
         || call.argument_list().nodes().len() != 1
@@ -419,16 +411,14 @@ fn is_default_no_such_element_error(tp: &mut TypeParser<'_>, node: Node) -> bool
     if node.is_nil() || node.kind() != SyntaxKind::NewExpression {
         return false;
     }
-    let expression = node;
-    if expression.expression().is_nil()
-        || expression.type_argument_list().is_some()
-            && !expression.type_argument_list().nodes().is_empty()
-        || expression.argument_list().is_some() && !expression.argument_list().nodes().is_empty()
+    if node.expression().is_nil()
+        || node.type_argument_list().is_some() && !node.type_argument_list().nodes().is_empty()
+        || node.argument_list().is_some() && !node.argument_list().nodes().is_empty()
     {
         return false;
     }
     tp.is_node_reference_to_effect_cause_module_api(
-        expression.expression(),
+        node.expression(),
         member!("NoSuchElementError"),
     )
 }

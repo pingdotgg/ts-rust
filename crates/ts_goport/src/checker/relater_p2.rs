@@ -3,6 +3,9 @@
 
 use crate::prelude::*;
 use goport_cell::map::HMap;
+use smallvec::{SmallVec, smallvec};
+
+use super::checker_p21::{augment_filter_add_members, augment_filter_bits, augment_filter_has};
 
 impl Checker {
     // Go: checker/relater.go:909 findBestTypeForInvokable
@@ -203,6 +206,69 @@ impl Checker {
             }
         }
         SymbolId::NIL
+    }
+
+    /// The walk of Go `getUnmatchedProperty` for `properties_related_to`,
+    /// with the property of `source` for each property of `target` that the
+    /// last loop there reads. `Err`: the unmatched property. A nil property
+    /// of `source` is one that Go looks up only in the last loop.
+    ///
+    /// PERF: Go looks a required property up in both loops. And a JSX element
+    /// has some attributes where its props type has hundreds of optional
+    /// properties: the filter drops most of them without a lookup.
+    pub fn pair_properties(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        require_optional_properties: bool,
+    ) -> Result<SmallVec<[(SymbolId, SymbolId); 16]>, SymbolId> {
+        let mut pairs = SmallVec::new();
+        let target_props = self.get_properties_of_type(target);
+        let mut next = 0;
+        let mut filter = None;
+        for target_prop in target_props {
+            let mut source_prop = SymbolId::NIL;
+            if require_optional_properties
+                || !target_prop.flags().intersects(SymbolFlags::OPTIONAL)
+                    && !target_prop.check_flags().intersects(CheckFlags::PARTIAL)
+            {
+                // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
+                if !self.is_static_private_identifier_property(target_prop) {
+                    source_prop =
+                        self.get_property_of_type_in_order(source, target_prop.name(), &mut next);
+                    if source_prop.is_nil() {
+                        return Err(target_prop);
+                    }
+                }
+            } else if filter
+                .get_or_insert_with(|| self.property_name_filter(source, target_props.len()))
+                .is_some_and(|filter| {
+                    !augment_filter_has(&filter, augment_filter_bits(&target_prop.name()))
+                })
+            {
+                continue;
+            }
+            pairs.push((target_prop, source_prop));
+        }
+        Ok(pairs)
+    }
+
+    /// The names that `get_property_of_type` can find in `t`. None when a
+    /// lookup that finds nothing can change the state of the checker, and
+    /// when `t` has so many members that the filter costs more than the
+    /// `count` lookups.
+    fn property_name_filter(&self, t: TypeId, count: usize) -> Option<[u64; 4]> {
+        let object_flags = t.object_flags() & (ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::MAPPED);
+        if !t.flags().intersects(TypeFlags::OBJECT)
+            || object_flags != ObjectFlags::MEMBERS_RESOLVED
+            || self.members_in_progress != 0
+            || t.layout_members().len() >= count
+        {
+            return None;
+        }
+        let mut filter = self.augment_filters.all?;
+        augment_filter_add_members(&mut filter, t);
+        Some(filter)
     }
 
     // PORT: Go package function; it makes a list, so it is a `Checker` method.
@@ -565,7 +631,7 @@ impl Checker {
         discriminator: &mut dyn Discriminator,
     ) -> TypeId {
         let types = target.types();
-        let mut include: Vec<Ternary> = vec![Ternary::FALSE; types.len()];
+        let mut include: SmallVec<[Ternary; 16]> = smallvec![Ternary::FALSE; types.len()];
         for (i, &t) in types.iter().enumerate() {
             if !t.flags().intersects(TypeFlags::PRIMITIVE) && {
                 let reduced = self.get_reduced_type(t);
@@ -748,7 +814,7 @@ impl Checker {
 
     // Go: checker/relater.go:1325 getAliasVariances
     pub fn get_alias_variances(&mut self, symbol: SymbolId) -> List<VarianceFlags> {
-        let type_parameters = self.type_alias_links.get(symbol).type_parameters;
+        let type_parameters = self.find_type_alias_links(symbol).type_parameters();
         self.get_variances_worker(symbol, &type_parameters)
     }
 
@@ -763,7 +829,23 @@ impl Checker {
         symbol: SymbolId,
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
-        if self.variance_links.get(symbol).variances.is_nil() {
+        let links = self.variance_links(symbol);
+        // PERF: in fast mode a checker takes the variances that another checker
+        // of the program computed. They are the same in each checker: Go
+        // restarts a circular computation from its smallest symbol for that
+        // (see below).
+        let shared = crate::fast_mode::enabled()
+            && self.tracer.is_none()
+            && !symbol.declarations().is_empty();
+        if shared && links.variances().is_nil() {
+            let declaration = symbol.declarations()[0];
+            let variances =
+                crate::program::with_shared_variances(|all| all.get(&declaration).cloned());
+            if let Some(variances) = variances {
+                links.set_variances(self.list_non_nil(&variances));
+            }
+        }
+        if links.variances().is_nil() {
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
             let mut trace = self.tracer.map(|tr| {
@@ -798,8 +880,8 @@ impl Checker {
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
-                if self.variance_links.get(symbol).variances.is_nil() {
-                    self.variance_links.get(symbol).variances = self.list_non_nil(&[]);
+                if links.variances().is_nil() {
+                    links.set_variances(self.list_non_nil(&[]));
                 }
             } else {
                 let save_resolution_start = self.resolution_start;
@@ -872,14 +954,20 @@ impl Checker {
                     }
                     // If variance computation was restarted due to a circularity we may have already
                     // computed variances for this generic type. If so, we exit early.
-                    if !self.variance_links.get(symbol).variances.is_empty() {
+                    if !links.variances().is_empty() {
                         break;
                     }
                     variances[i] = variance;
                 }
                 // Store the results unless a restarted computation has already stored them.
-                if self.variance_links.get(symbol).variances.is_empty() {
-                    self.variance_links.get(symbol).variances = self.list_non_nil(&variances);
+                if links.variances().is_empty() {
+                    links.set_variances(self.list_non_nil(&variances));
+                    if shared {
+                        let declaration = symbol.declarations()[0];
+                        crate::program::with_shared_variances(|all| {
+                            all.insert(declaration, variances)
+                        });
+                    }
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -887,18 +975,16 @@ impl Checker {
                 }
             }
             if let Some(args) = trace.as_mut().and_then(crate::tracing::Pop::args_mut) {
-                let formatted: Vec<String> = self
-                    .variance_links
-                    .get(symbol)
-                    .variances
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect();
+                let formatted: Vec<String> =
+                    links.variances().iter().map(ToString::to_string).collect();
                 args.push(("variances", formatted.into()));
             }
             drop(trace);
         }
-        self.variance_links.get(symbol).variances
+        let variances = links.variances();
+        // An open computation can show an empty list.
+        self.infer_memo.unsettled += u32::from(variances.is_empty());
+        variances
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
@@ -923,7 +1009,7 @@ impl Checker {
         }
         let result: TypeId;
         if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-            let type_parameters = self.type_alias_links.get(symbol).type_parameters;
+            let type_parameters = self.find_type_alias_links(symbol).type_parameters();
             let type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.get_type_alias_instantiation(symbol, &type_arguments, TypeAliasId::NIL);
         } else {

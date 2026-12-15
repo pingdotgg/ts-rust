@@ -1,34 +1,60 @@
-//! Port of Go `ast/ast.go` parts that the language service needs:
-//! lines 2405-2450 (`SourceFileDataKey`, `NewSourceFileDataKey`,
-//! `(*SourceFile).GetOrComputeData`, `(*SourceFile).getDataCell`), 2462-2465
-//! (`TokenCacheKey`) and 2776-2838 (`(*SourceFile).GetOrCreateToken`,
-//! `createToken`).
+//! The caches of a file that its readers fill: Go `ast.SourceFile`
+//! `jsdocCache` (`resolveJSDoc`), `tokenCache` (`GetOrCreateToken`) and
+//! `data` (`GetOrComputeData`).
 //!
-//! PORT: Go keeps `data`, `tokenCache` and `tokenFactory` on each
-//! `SourceFile` behind mutexes. Parsed files are immutable here, so these are
-//! thread-local maps keyed by the source file `Node`, like
-//! `source_file_get_declaration_map` in `ast/node.rs`. Created tokens are
-//! synthetic nodes, which are thread-local too. All language-service state
-//! runs on the LSP dispatch thread (PORTING "Language service", Threads).
-//! The maps are keyed first by the file, so they forget a dead file version
-//! with its entries (`PerFileMap`, lsshells M3a).
+//! PORT: Go has a lock for each. One lock guards all of them here.
 
+use super::heaps::{NodeMemory, with_node_memory};
 use crate::prelude::*;
 use std::any::Any;
-use std::cell::OnceCell;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-thread_local! {
-    /// Go `SourceFile.data`, keyed by file, then by data key.
-    static SOURCE_FILE_DATA: RefCell<PerFileMap<FxHashMap<u64, Rc<dyn Any>>>> =
-        const { RefCell::new(PerFileMap::new()) };
-    /// Go `SourceFile.tokenCache`, keyed by file, then by token cache key.
-    static TOKEN_CACHES: RefCell<PerFileMap<FxHashMap<TokenCacheKey, Node>>> =
-        const { RefCell::new(PerFileMap::new()) };
-    /// Go `SourceFile.tokenFactory`, one per file.
-    static TOKEN_FACTORIES: RefCell<PerFileMap<Rc<NodeFactory>>> =
-        const { RefCell::new(PerFileMap::new()) };
+/// The caches of one file. They go with the file.
+#[derive(Debug, Default)]
+pub(super) struct FileCaches {
+    /// Go `jsdocCache`: the comments that the parser left for later
+    /// (`has_lazy_js_doc`) and that `Node::js_doc` parsed.
+    js_docs: FxHashMap<Node, NodeSlice>,
+    /// Go `tokenCache`.
+    tokens: FxHashMap<TokenCacheKey, Node>,
+    /// The memory of the nodes of `js_docs` and `tokens`.
+    nodes: NodeMemory,
+    /// Go `data`.
+    data: FxHashMap<u64, Arc<dyn Any + Send + Sync>>,
+}
+
+impl SourceFile {
+    fn caches(&self) -> MutexGuard<'_, FileCaches> {
+        self.caches
+            .get_or_init(Box::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // Go: ast.go:2672 (*SourceFile).resolveJSDoc
+    pub(super) fn resolve_js_doc(&self, node: Node) -> NodeSlice {
+        let caches = &mut *self.caches();
+        if let Some(&jsdocs) = caches.js_docs.get(&node) {
+            return jsdocs;
+        }
+        let jsdocs = with_node_memory(&mut caches.nodes, || {
+            crate::frontend::parser::parse_js_doc_for_node(self, node)
+        });
+        caches.js_docs.insert(node, jsdocs);
+        jsdocs
+    }
+
+    /// The comments of `node` that `resolve_js_doc` parsed, or nil.
+    // PERF: a file with no such comment takes no lock.
+    pub(super) fn cached_js_doc(&self, node: Node) -> NodeSlice {
+        if self.caches.get().is_none() {
+            return NodeSlice::NIL;
+        }
+        let jsdocs = self.caches().js_docs.get(&node).copied();
+        jsdocs.unwrap_or(NodeSlice::NIL)
+    }
 }
 
 // Go: ast/ast.go:2311 SourceFileDataKey
@@ -63,12 +89,6 @@ impl<T> std::fmt::Debug for SourceFileDataKey<T> {
 // Go: ast/ast.go:2318 sourceFileDataKeyCounter
 static SOURCE_FILE_DATA_KEY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-// Go: ast/ast.go:2320 sourceFileDataCell
-// PORT: Go `once sync.Once` and `value T` are one `OnceCell<T>`.
-pub struct SourceFileDataCell<T> {
-    value: OnceCell<T>,
-}
-
 // Go: ast/ast.go:2325 NewSourceFileDataKey
 pub fn new_source_file_data_key<T>() -> SourceFileDataKey<T> {
     SourceFileDataKey {
@@ -80,48 +100,37 @@ pub fn new_source_file_data_key<T>() -> SourceFileDataKey<T> {
 
 // Go: ast/ast.go:2329 (*SourceFile).GetOrComputeData (ts#63902)
 // PORT: Go `compute func(*SourceFile) T` is `FnOnce(Node) -> T`; the value
-// is returned by clone (Go copies `T`; callers use `Rc` or `Copy` values).
-// `compute` runs without any thread-local borrow held, so it can read other
-// data keys of the same file.
-pub fn source_file_get_or_compute_data<T: Clone + 'static>(
+// is returned by clone (Go copies `T`; callers use `Arc` or `Copy` values).
+// `compute` runs without the lock, so it can read other data keys of the
+// same file.
+pub fn source_file_get_or_compute_data<T: Clone + Send + Sync + 'static>(
     file: Node,
     key: &SourceFileDataKey<T>,
     compute: impl FnOnce(Node) -> T,
 ) -> T {
-    let cell = source_file_get_data_cell(file, key);
-    cell.value.get_or_init(|| compute(file)).clone()
+    let cell = with_source_file(file, |file| file.data_cell(key));
+    cell.get_or_init(|| compute(file)).clone()
 }
 
-// Go: ast/ast.go:2337 (*SourceFile).getDataCell (ts#63902)
-// PORT: a Rust reference cannot be nil, so only `key.key == 0` is checked.
-fn source_file_get_data_cell<T: 'static>(
-    file: Node,
-    key: &SourceFileDataKey<T>,
-) -> Rc<SourceFileDataCell<T>> {
-    if key.key == 0 {
-        panic!("invalid SourceFileDataKey; use NewSourceFileDataKey");
-    }
-
-    SOURCE_FILE_DATA.with(|data| {
-        let mut data = data.borrow_mut();
-        if let Some(cell) = data.get(&file).and_then(|cells| cells.get(&key.key)) {
-            // PORT: Go type assertion `cell.(*sourceFileDataCell[T])`.
-            return Rc::clone(cell)
-                .downcast::<SourceFileDataCell<T>>()
-                .unwrap_or_else(|_| {
-                    panic!("interface conversion: source file data cell has another type")
-                });
+impl SourceFile {
+    // Go: ast/ast.go:2337 (*SourceFile).getDataCell (ts#63902)
+    // PORT: a Rust reference cannot be nil, so only `key.key == 0` is
+    // checked. Go `sourceFileDataCell[T]` (`once` and `value`) is `OnceLock<T>`.
+    fn data_cell<T: Send + Sync + 'static>(&self, key: &SourceFileDataKey<T>) -> Arc<OnceLock<T>> {
+        if key.key == 0 {
+            panic!("invalid SourceFileDataKey; use NewSourceFileDataKey");
         }
-        let cell = Rc::new(SourceFileDataCell {
-            value: OnceCell::new(),
-        });
-        let any_cell: Rc<dyn Any> = cell.clone();
-        data.write()
-            .entry(file)
-            .or_default()
-            .insert(key.key, any_cell);
-        cell
-    })
+        let cell = Arc::clone(
+            self.caches()
+                .data
+                .entry(key.key)
+                .or_insert_with(|| Arc::new(OnceLock::<T>::new())),
+        );
+        // PORT: Go type assertion `cell.(*sourceFileDataCell[T])`.
+        cell.downcast().unwrap_or_else(|_| {
+            panic!("interface conversion: source file data cell has another type")
+        })
+    }
 }
 
 // Go: ast/ast.go:2366 TokenCacheKey
@@ -144,55 +153,45 @@ pub fn source_file_get_or_create_token(
     parent: Node,
     flags: TokenFlags,
 ) -> Node {
-    let loc = TextRange::new(pos, end);
-    let key = TokenCacheKey { parent, loc };
-    if let Some(token) = TOKEN_CACHES.with(|c| {
-        c.borrow()
-            .get(&file)
-            .and_then(|tokens| tokens.get(&key))
-            .copied()
-    }) {
-        if token.kind() != kind {
-            panic!("Token cache mismatch: {:?} != {:?}", token.kind(), kind);
+    with_source_file(file, |file| {
+        let caches = &mut *file.caches();
+        let loc = TextRange::new(pos, end);
+        let key = TokenCacheKey { parent, loc };
+        if let Some(&token) = caches.tokens.get(&key) {
+            if token.kind() != kind {
+                panic!("Token cache mismatch: {:?} != {:?}", token.kind(), kind);
+            }
+            return token;
         }
-        return token;
-    }
-    if parent.flags().intersects(NodeFlags::REPARSED) {
-        panic!(
-            "Cannot create token from reparsed node of kind {:?}",
-            parent.kind()
-        );
-    }
-    // PORT: Go `if node.tokenCache == nil { make(...) }`: the thread-local map
-    // always exists. The cache outlives program versions, so the token
-    // belongs to the thread (`enter_base_synthetic_owner`).
-    let _base = enter_base_synthetic_owner();
-    let token = create_token(kind, file, pos, end, flags);
-    set_node_loc(token, loc);
-    set_node_parent(token, parent);
-    TOKEN_CACHES.with(|c| {
-        c.borrow_mut()
-            .write()
-            .entry(file)
-            .or_default()
-            .insert(key, token)
-    });
-    token
+        if parent.flags().intersects(NodeFlags::REPARSED) {
+            panic!(
+                "Cannot create token from reparsed node of kind {:?}",
+                parent.kind()
+            );
+        }
+        let token = with_node_memory(&mut caches.nodes, || {
+            create_token(kind, file, pos, end, flags)
+        });
+        set_node_loc(token, loc);
+        set_node_parent(token, parent);
+        caches.tokens.insert(key, token);
+        token
+    })
 }
 
 // Go: ast/ast.go:2862 createToken
 /// `kind` should be a token kind.
-fn create_token(kind: SyntaxKind, file: Node, pos: i32, end: i32, flags: TokenFlags) -> Node {
-    // Go: if file.tokenFactory == nil { file.tokenFactory = NewNodeFactory(NodeFactoryHooks{}) }
-    let token_factory =
-        TOKEN_FACTORIES.with(|f| {
-            Rc::clone(f.borrow_mut().write().entry(file).or_insert_with(|| {
-                Rc::new(NodeFactory::new_with_hooks(NodeFactoryHooks::default()))
-            }))
-        });
+fn create_token(
+    kind: SyntaxKind,
+    file: &SourceFile,
+    pos: i32,
+    end: i32,
+    flags: TokenFlags,
+) -> Node {
+    let token_factory = NodeFactory::new();
     // PORT: scanner token boundaries are rune boundaries, so this byte slice
     // is a valid `&str` slice.
-    let text = &source_file_text(file)[pos as usize..end as usize];
+    let text = &file.text[pos as usize..end as usize];
     match kind {
         SyntaxKind::NumericLiteral => token_factory.new_numeric_literal(text, flags),
         SyntaxKind::BigIntLiteral => token_factory.new_big_int_literal(text, flags),

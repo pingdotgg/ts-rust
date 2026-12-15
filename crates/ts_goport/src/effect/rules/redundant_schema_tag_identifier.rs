@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static REDUNDANT_SCHEMA_TAG_IDENTIFIER: Rule = Rule {
     name: "redundantSchemaTagIdentifier",
-    group: "style",
-    description: "Suggests removing redundant identifier argument when it equals the tag value in Schema.TaggedClass/TaggedError/TaggedRequest",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377045],
     run: run_redundant_schema_tag_identifier,
 };
@@ -54,7 +51,7 @@ pub fn analyze_redundant_schema_tag_identifier(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 

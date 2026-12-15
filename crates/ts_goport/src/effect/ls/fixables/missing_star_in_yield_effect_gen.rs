@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/missing_star_in_yield_effect_gen.go:12 MissingStarInYieldEffectGenFix
 pub static MISSING_STAR_IN_YIELD_EFFECT_GEN_FIX: Fixable = Fixable {
-    name: "missingStarInYieldEffectGen",
-    description: "Replace yield with yield* inside Effect generator scopes",
-    // Go: tsdiag.This_uses_yield_for_an_Effect_value_yield_Asterisk_is_the_Effect_aware_form_in_this_context_effect_missingStarInYieldEffectGen
     error_codes: &[377008],
     fix_ids: &["missingStarInYieldEffectGen_fix"],
     run: run_missing_star_in_yield_effect_gen_fix,

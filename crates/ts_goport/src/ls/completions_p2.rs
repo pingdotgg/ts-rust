@@ -79,7 +79,7 @@ impl LanguageService {
             && (context_token.kind() == SyntaxKind::CaseKeyword
                 || is_node_descendant_of(context_token, case_clause.expression()))
         {
-            let clauses = case_clause.parent().clauses().nodes().to_vec();
+            let clauses = case_clause.parent().clauses().nodes();
             let tracker = new_case_clause_tracker(type_checker, &clauses);
             literals = literals
                 .into_iter()
@@ -1427,10 +1427,10 @@ impl LanguageService {
                 return PresentMemberModifiers::default();
             }
 
-            let modifier_nodes = context_token.parent().modifier_nodes().to_vec();
+            let modifier_nodes = context_token.parent().modifier_nodes();
             if !modifier_nodes.is_empty() {
                 modifiers |= modifiers_to_flags(&modifier_nodes) & ModifierFlags::MODIFIER;
-                for &modifier in &modifier_nodes {
+                for modifier in modifier_nodes {
                     if is_decorator(modifier) {
                         decorators.push(modifier);
                     }
@@ -1746,14 +1746,6 @@ pub fn get_dot_accessor(file: Node, position: i32) -> String {
     String::new()
 }
 
-// Go: ls/completions.go:3010 strPtrIsEmpty
-pub fn str_ptr_is_empty(ptr: Option<String>) -> bool {
-    match ptr {
-        None => true,
-        Some(ptr) => ptr.is_empty(),
-    }
-}
-
 // Go: ls/completions.go:3017 strPtrTo
 pub fn str_ptr_to(v: &str) -> Option<String> {
     if v.is_empty() {
@@ -1958,7 +1950,7 @@ pub fn get_completion_entry_display_name_for_symbol(
     let name: String = if origin_includes_symbol_name(origin) {
         origin.unwrap().symbol_name()
     } else {
-        symbol_name(symbol)
+        symbol_name(symbol).to_string()
     };
     let flags = symbol.flags();
     if name.is_empty()
@@ -2932,19 +2924,14 @@ thread_local! {
 
     // Go: ls/completions.go:3851 allKeywordCompletions (sync.OnceValue)
     static ALL_KEYWORD_COMPLETIONS: Vec<lsproto::CompletionItem> = {
-        let first = SyntaxKind::FIRST_KEYWORD as u16;
-        let last = SyntaxKind::LAST_KEYWORD as u16;
-        let mut result = Vec::with_capacity((last - first + 1) as usize);
-        for i in first..=last {
-            let kind = SyntaxKind::try_from(i).expect("keyword kind");
-            result.push(lsproto::CompletionItem {
-                label: token_to_string(kind).to_string(),
+        (SyntaxKind::FIRST_KEYWORD.0..=SyntaxKind::LAST_KEYWORD.0)
+            .map(|kind| lsproto::CompletionItem {
+                label: token_to_string(SyntaxKind(kind)).to_string(),
                 kind: Some(lsproto::CompletionItemKind::KEYWORD),
                 sort_text: Some(SORT_TEXT_GLOBALS_OR_KEYWORDS.to_string()),
                 ..Default::default()
-            });
-        }
-        result
+            })
+            .collect()
     };
 }
 
@@ -3175,11 +3162,12 @@ impl LanguageService {
             if pos == position {
                 continue;
             }
-            if !unique_names.contains(name) && is_identifier_text(name, LanguageVariant::STANDARD) {
-                unique_names.insert(name.clone());
+            if !unique_names.contains(*name) && is_identifier_text(name, LanguageVariant::STANDARD)
+            {
+                unique_names.insert(name.to_string());
                 sorted_entries.push(CompletionItem {
                     completion_item: lsproto::CompletionItem {
-                        label: name.clone(),
+                        label: name.to_string(),
                         kind: Some(lsproto::CompletionItemKind::TEXT),
                         sort_text: Some(SORT_TEXT_JAVASCRIPT_IDENTIFIERS.to_string()),
                         commit_characters: Some(Vec::new()),

@@ -300,10 +300,7 @@ impl MetadataTransformer {
         let metadata = self.get_type_metadata(node, node);
         if !metadata.is_empty() {
             let f = self.emit_context.factory();
-            let mut original_nodes: Vec<Node> = Vec::new();
-            if list.is_some() {
-                original_nodes = list.nodes().to_vec();
-            }
+            let original_nodes = list.nodes();
             if original_nodes.is_empty() {
                 if list.is_some() {
                     return f.new_modifier_list_with_loc(&metadata, list.node_list().loc());
@@ -324,7 +321,7 @@ impl MetadataTransformer {
                 }
             }
             let rest_start = modifiers_array.len();
-            modifiers_array.extend(original_nodes.iter().copied().filter(|&n| is_decorator(n)));
+            modifiers_array.extend(original_nodes.iter().filter(|&n| is_decorator(n)));
             modifiers_array.extend(metadata);
             modifiers_array.extend(
                 original_nodes[rest_start..]
@@ -357,10 +354,7 @@ impl MetadataTransformer {
         let metadata = self.get_type_metadata(node, container);
         if !metadata.is_empty() {
             let f = self.emit_context.factory();
-            let mut original_nodes: Vec<Node> = Vec::new();
-            if list.is_some() {
-                original_nodes = list.nodes().to_vec();
-            }
+            let original_nodes = list.nodes();
             if original_nodes.is_empty() {
                 if list.is_some() {
                     return f.new_modifier_list_with_loc(&metadata, list.node_list().loc());
@@ -368,9 +362,9 @@ impl MetadataTransformer {
                 return f.new_modifier_list(&metadata);
             }
             let mut modifiers_array: Vec<Node> = Vec::new();
-            modifiers_array.extend(original_nodes.iter().copied().filter(|&n| is_decorator(n)));
+            modifiers_array.extend(original_nodes.iter().filter(|&n| is_decorator(n)));
             modifiers_array.extend(metadata);
-            modifiers_array.extend(original_nodes.iter().copied().filter(|&n| is_modifier(n)));
+            modifiers_array.extend(original_nodes.iter().filter(|&n| is_modifier(n)));
             return f.new_modifier_list_with_loc(&modifiers_array, list.node_list().loc());
         }
         list

@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// handlers only lift their result with Effect.succeed.
 pub static MATCH_EFFECT_TO_MATCH: Rule = Rule {
     name: "matchEffectToMatch",
-    group: "style",
-    description: "Suggests Effect.match or Effect.matchCause when both Effect.matchEffect handlers only return Effect.succeed",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377125],
     run: run_match_effect_to_match,
 };

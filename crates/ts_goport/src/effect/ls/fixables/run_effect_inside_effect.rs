@@ -11,8 +11,6 @@ use crate::scanner_util::{get_text_of_node, get_token_pos_of_node};
 
 // Go: fixables/run_effect_inside_effect.go:17 RunEffectInsideEffectFix
 pub static RUN_EFFECT_INSIDE_EFFECT_FIX: Fixable = Fixable {
-    name: "runEffectInsideEffect",
-    description: "Use the current services or a runtime to run the Effect",
     error_codes: &[
         // Go: tsdiag.X_0_is_called_inside_an_Effect_with_a_separate_runtime_invocation_In_this_context_run_child_Effects_with_the_surrounding_runtime_which_can_be_accessed_through_Effect_runtime_and_Runtime_1_effect_runEffectInsideEffect
         377025,

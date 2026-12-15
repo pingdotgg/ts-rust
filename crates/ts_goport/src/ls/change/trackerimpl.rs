@@ -389,14 +389,11 @@ impl Tracker {
             self.format_settings.editor_settings.indent_size,
             Some(Rc::clone(&self.emit_context)),
         );
-        // PORT: Go passes `ast.SourceFileParseOptions{FileName, Path}`; the
-        // Rust function takes the file name and path (see its PORT note).
         let source_file_like = create_synthetic_source_file(
             self.node_factory(),
             node_out,
             &text,
-            source_file_file_name(source_file),
-            &source_file_info(source_file).path,
+            source_file_info(source_file).parse_options(),
         );
         (text, source_file_like)
     }

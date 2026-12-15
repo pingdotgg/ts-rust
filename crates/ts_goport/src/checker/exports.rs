@@ -48,11 +48,6 @@ impl Checker {
         self.any_type
     }
 
-    // Go: checker/exports.go:36 GetErrorType
-    pub fn get_error_type(&self) -> TypeId {
-        self.error_type
-    }
-
     // Go: checker/exports.go:40 GetNeverType
     pub fn get_never_type(&self) -> TypeId {
         self.never_type
@@ -110,10 +105,7 @@ impl Checker {
 
     // Go: checker/exports.go:84 GetNameTypeOfSymbol
     pub fn get_name_type_of_symbol(&self, symbol: SymbolId) -> TypeId {
-        if let Some(links) = self.value_symbol_links.try_get_by_id(symbol) {
-            return links.name_type;
-        }
-        TypeId::NIL
+        self.value_symbol_links(symbol).name_type()
     }
 
     // Go: checker/exports.go:91 IsTypeUsableAsPropertyName
@@ -139,21 +131,6 @@ impl Checker {
     // Go: checker/exports.go:103 GetMergedSymbol
     pub fn get_merged_symbol_exported(&self, symbol: SymbolId) -> SymbolId {
         self.get_merged_symbol(symbol)
-    }
-
-    // Go: checker/exports.go:107 GetSymbolOfNode (ts#64598)
-    pub fn get_symbol_of_node_exported(&mut self, node: Node) -> SymbolId {
-        self.get_symbol_of_node(node)
-    }
-
-    // Go: checker/exports.go:111 GetSymbolOfDeclaration (ts#64598)
-    pub fn get_symbol_of_declaration_exported(&mut self, node: Node) -> SymbolId {
-        self.get_symbol_of_declaration(node)
-    }
-
-    // Go: checker/exports.go:115 GetParentOfSymbol (ts#64598)
-    pub fn get_parent_of_symbol_exported(&mut self, symbol: SymbolId) -> SymbolId {
-        self.get_parent_of_symbol(symbol)
     }
 
     // Go: checker/exports.go:119 TryFindAmbientModule
@@ -188,11 +165,6 @@ impl Checker {
             true, /*ignoreErrors*/
             import_attributes_type,
         )
-    }
-
-    // Go: checker/exports.go:139 ResolveExternalModuleSymbol
-    pub fn resolve_external_module_symbol_exported(&mut self, module_symbol: SymbolId) -> SymbolId {
-        self.resolve_external_module_symbol(module_symbol, false /*dontResolveAlias*/)
     }
 
     // Go: checker/exports.go:143 GetTypeFromTypeNode
@@ -306,15 +278,6 @@ impl Checker {
         self.get_default_from_type_parameter(type_parameter)
     }
 
-    // Go: checker/exports.go:219 GetEffectiveDeclarationFlags
-    pub fn get_effective_declaration_flags_exported(
-        &mut self,
-        n: Node,
-        flags_to_check: ModifierFlags,
-    ) -> ModifierFlags {
-        self.get_effective_declaration_flags(n, flags_to_check)
-    }
-
     // Go: checker/exports.go:223 GetBaseConstraintOfType
     pub fn get_base_constraint_of_type_exported(&mut self, t: TypeId) -> TypeId {
         self.get_base_constraint_of_type(t)
@@ -426,7 +389,7 @@ impl Checker {
     }
 
     // Go: checker/exports.go:296 GetJsxNamespace
-    pub fn get_jsx_namespace_exported(&mut self, location: Node) -> String {
+    pub fn get_jsx_namespace_exported(&mut self, location: Node) -> Name {
         self.get_jsx_namespace(location)
     }
 
@@ -440,11 +403,10 @@ impl Checker {
     }
 
     // Go: checker/exports.go:308 ResolveName
-    // PORT: the unexported twin is the Go function field `resolveName`
-    // (`fnfields.rs` `resolve_name`).
+    // PORT: `resolve_name` is the Go function field `resolveName` (`fnfields.rs`).
     pub fn resolve_name_exported(
         &mut self,
-        name: &str,
+        name: impl Into<Name>,
         location: Node,
         meaning: SymbolFlags,
         exclude_globals: bool,
@@ -509,11 +471,6 @@ impl Checker {
         self.get_index_info_of_type(t, key_type)
     }
 
-    // Go: checker/exports.go:354 GetIndexTypeOfType
-    pub fn get_index_type_of_type_exported(&mut self, t: TypeId, key_type: TypeId) -> TypeId {
-        self.get_index_type_of_type(t, key_type)
-    }
-
     // Go: checker/exports.go:358 GetIndexInfosOfType
     pub fn get_index_infos_of_type_exported(&mut self, t: TypeId) -> Vec<IndexInfoId> {
         self.get_index_infos_of_type(t).to_vec()
@@ -538,11 +495,6 @@ impl Checker {
             min_type_argument_count,
             is_java_script_implicit_any,
         )
-    }
-
-    // Go: checker/exports.go:370 GetMinTypeArgumentCount
-    pub fn get_min_type_argument_count_exported(&mut self, type_parameters: &[TypeId]) -> i32 {
-        self.get_min_type_argument_count(type_parameters)
     }
 
     // Go: checker/exports.go:374 GetWidenedLiteralType

@@ -25,16 +25,12 @@ impl AstDecoder<'_> {
                     .factory
                     .new_jsx_text(text, contains_only_trivia_white_spaces))
             }
-            SyntaxKind::JsDocText => Ok(self.factory.new_js_doc_text(vec![text])),
-            SyntaxKind::JsDocLink => Ok(self.factory.new_js_doc_link(Node::NIL, vec![text])),
-            SyntaxKind::JsDocLinkPlain => {
-                Ok(self.factory.new_js_doc_link_plain(Node::NIL, vec![text]))
-            }
-            SyntaxKind::JsDocLinkCode => {
-                Ok(self.factory.new_js_doc_link_code(Node::NIL, vec![text]))
-            }
+            SyntaxKind::JsDocText => Ok(self.factory.new_js_doc_text(text)),
+            SyntaxKind::JsDocLink => Ok(self.factory.new_js_doc_link(Node::NIL, text)),
+            SyntaxKind::JsDocLinkPlain => Ok(self.factory.new_js_doc_link_plain(Node::NIL, text)),
+            SyntaxKind::JsDocLinkCode => Ok(self.factory.new_js_doc_link_code(Node::NIL, text)),
             _ => Err(errors::errorf(
-                format!("unknown string node kind {}", go_kind_string(kind as i16)),
+                format!("unknown string node kind {}", go_kind_string(kind.0 as i16)),
                 Vec::new(),
             )),
         }
@@ -46,46 +42,40 @@ impl AstDecoder<'_> {
         kind: SyntaxKind,
         data: u32,
         child_indices: &[i64],
-        common_data: u8,
     ) -> Result<Node, GoError> {
-        match kind {
-            SyntaxKind::StringLiteral => {
-                self.decode_extended_data_string_literal(data, child_indices, common_data)
+        // Go: api/encoder/decoder.go:301-329, :368-401 decodeExtendedData_*. The record is the
+        // text, the raw text of a template part, and the flags.
+        let ext_off = i64::from(self.ext_data) + i64::from(data & NODE_DATA_STRING_INDEX_MASK);
+        let field = |i: i64| read_le32(self.raw, ext_off + 4 * i);
+        let text = |i: i64| self.get_string(field(i));
+        let flags = |i: i64| TokenFlags(field(i) as i32);
+        let f = &self.factory;
+        Ok(match kind {
+            SyntaxKind::StringLiteral => f.new_string_literal(text(0), flags(1)),
+            SyntaxKind::NumericLiteral => f.new_numeric_literal(text(0), flags(1)),
+            SyntaxKind::BigIntLiteral => f.new_big_int_literal(text(0), flags(1)),
+            SyntaxKind::RegularExpressionLiteral => {
+                f.new_regular_expression_literal(text(0), flags(1))
             }
-            SyntaxKind::NumericLiteral => {
-                self.decode_extended_data_numeric_literal(data, child_indices, common_data)
+            SyntaxKind::NoSubstitutionTemplateLiteral => {
+                f.new_no_substitution_template_literal(text(0), flags(1))
             }
-            SyntaxKind::BigIntLiteral => {
-                self.decode_extended_data_big_int_literal(data, child_indices, common_data)
-            }
-            SyntaxKind::RegularExpressionLiteral => self
-                .decode_extended_data_regular_expression_literal(data, child_indices, common_data),
-            SyntaxKind::NoSubstitutionTemplateLiteral => self
-                .decode_extended_data_no_substitution_template_literal(
-                    data,
-                    child_indices,
-                    common_data,
-                ),
-            SyntaxKind::TemplateHead => {
-                self.decode_extended_data_template_head(data, child_indices, common_data)
-            }
-            SyntaxKind::TemplateMiddle => {
-                self.decode_extended_data_template_middle(data, child_indices, common_data)
-            }
-            SyntaxKind::TemplateTail => {
-                self.decode_extended_data_template_tail(data, child_indices, common_data)
-            }
+            SyntaxKind::TemplateHead => f.new_template_head(text(0), text(1), flags(2)),
+            SyntaxKind::TemplateMiddle => f.new_template_middle(text(0), text(1), flags(2)),
+            SyntaxKind::TemplateTail => f.new_template_tail(text(0), text(1), flags(2)),
             SyntaxKind::SourceFile => {
-                self.decode_extended_data_source_file(data, child_indices, common_data)
+                return self.decode_extended_data_source_file(data, child_indices);
             }
-            _ => Err(errors::errorf(
-                format!(
-                    "unknown extended data node kind {}",
-                    go_kind_string(kind as i16)
-                ),
-                Vec::new(),
-            )),
-        }
+            _ => {
+                return Err(errors::errorf(
+                    format!(
+                        "unknown extended data node kind {}",
+                        go_kind_string(kind.0 as i16)
+                    ),
+                    Vec::new(),
+                ));
+            }
+        })
     }
 
     // Go: api/encoder/decoder_generated.go:61 (*astDecoder).createChildrenNode
@@ -1255,14 +1245,9 @@ impl AstDecoder<'_> {
                     .factory
                     .new_template_literal_type_span(type_node, literal))
             }
+            // Go: api/encoder/decoder.go:362 decodeNodeCommonData_SyntheticExpression
             SyntaxKind::SyntheticExpression => {
-                let (type_node, is_spread) =
-                    decode_node_common_data_synthetic_expression(common_data);
-                Ok(self.factory.new_synthetic_expression(
-                    type_node,
-                    is_spread,
-                    self.single_child(child_indices),
-                ))
+                panic!("SyntheticExpression should never be decoded")
             }
             SyntaxKind::PartiallyEmittedExpression => Ok(self
                 .factory
@@ -1335,9 +1320,9 @@ impl AstDecoder<'_> {
                     .new_jsx_expression(dot_dot_dot_token, expression))
             }
             SyntaxKind::SyntaxList => {
-                // PORT: `allocNodeSlice` returns an empty slice, so Go panics here (index
-                // out of range) when there is a child. The Rust index panics the same way.
-                let mut nodes = self.alloc_node_slice(child_indices.len() as i64);
+                // Go `allocNodeSlice` returns an empty slice, so Go panics here (index out
+                // of range) when there is a child.
+                let mut nodes = Vec::new();
                 for (i, &ci) in child_indices.iter().enumerate() {
                     nodes[i] = self.nodes[ci as usize];
                 }
@@ -1655,9 +1640,9 @@ impl AstDecoder<'_> {
             }
             SyntaxKind::JsDocTypeLiteral => {
                 let is_array_type = common_data & 1 != 0;
-                // PORT: `allocNodeSlice` returns an empty slice, so Go panics here (index
-                // out of range) when there is a child. The Rust index panics the same way.
-                let mut nodes = self.alloc_node_slice(child_indices.len() as i64);
+                // Go `allocNodeSlice` returns an empty slice, so Go panics here (index out
+                // of range) when there is a child.
+                let mut nodes = Vec::new();
                 for (i, &ci) in child_indices.iter().enumerate() {
                     nodes[i] = self.nodes[ci as usize];
                 }
@@ -1684,7 +1669,7 @@ impl AstDecoder<'_> {
             _ => Err(errors::errorf(
                 format!(
                     "unhandled node kind {} with {} children",
-                    go_kind_string(kind as i16),
+                    go_kind_string(kind.0 as i16),
                     child_indices.len()
                 ),
                 Vec::new(),

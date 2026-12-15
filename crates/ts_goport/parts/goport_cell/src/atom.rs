@@ -169,8 +169,14 @@ struct Shard {
     /// lock. A larger table replaces a full one, which is not freed, so such
     /// a read is always of a table. When it misses, the lock decides.
     table: AtomicU32,
-    lock: Mutex<ShardHeap>,
+    lock: Line<Mutex<ShardHeap>>,
 }
+
+/// A value with a cache line of its own.
+// PERF: a lookup reads only `table`, so it does not wait for a thread that
+// adds a name to this shard or to the one before.
+#[repr(align(64))]
+struct Line<T>(T);
 
 struct ShardHeap {
     heap: Bump,
@@ -180,10 +186,10 @@ struct ShardHeap {
 static SHARDS: [Shard; 1 << SHARD_BITS] = [const {
     Shard {
         table: AtomicU32::new(NIL),
-        lock: Mutex::new(ShardHeap {
+        lock: Line(Mutex::new(ShardHeap {
             heap: Bump::new(),
             len: 0,
-        }),
+        })),
     }
 }; 1 << SHARD_BITS];
 
@@ -228,7 +234,7 @@ impl Shard {
 
     /// Adds the name `text`, which is at `atom` when that is not nil.
     fn add_as(&self, hash: u32, text: &str, mut atom: u32) -> Atom {
-        let mut state = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = (self.lock.0.lock()).unwrap_or_else(PoisonError::into_inner);
         let mut table = self.table.load(Ordering::Relaxed);
         // Another thread can have added it before this one got the lock.
         if let Some(found) = find(table, hash, text) {
@@ -358,7 +364,7 @@ pub fn known_atom(index: usize) -> Atom {
     #[cfg(target_pointer_width = "64")]
     let first = heap::KNOWN_AT;
     #[cfg(not(target_pointer_width = "64"))]
-    let first = KNOWN_DATA.as_ptr().expose_provenance() as u32;
+    let first = heap::handle(KNOWN_DATA.as_ptr());
     Atom(heap::after(first, KNOWN_OFFSETS[index] as usize))
 }
 
@@ -437,11 +443,12 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_known_names_are_constants() {
+        const LENGTH: Known = Known::new("length");
+        let _one = crate::heap::ONE_TEST.lock();
         assert_eq!(Atom::new(""), Atom::EMPTY);
         assert_eq!(Atom::EMPTY.as_str(), "");
         assert_eq!(Atom::get("nothing interned this"), None);
         assert_eq!(Atom::get("default"), Some(known!("default")));
-        const LENGTH: Known = Known::new("length");
         assert_eq!((LENGTH.atom(), &*LENGTH), (Atom::new("length"), "length"));
         let default = known!("default");
         assert_eq!(Atom::new("default"), default);
@@ -460,6 +467,15 @@ mod tests {
         assert!(all.iter().all(|one| *one == all[0]));
         for (i, a) in all[0].iter().enumerate() {
             assert_eq!(a.as_str(), format!("{}{i}", "é".repeat(i % 12)));
+        }
+    }
+
+    /// Each known name is in the table at its own place, once.
+    #[test]
+    fn known_names_find_themselves() {
+        for (index, text) in KNOWN.iter().enumerate() {
+            let atom = known_atom(index);
+            assert_eq!((atom.as_str(), Atom::get(text)), (*text, Some(atom)));
         }
     }
 

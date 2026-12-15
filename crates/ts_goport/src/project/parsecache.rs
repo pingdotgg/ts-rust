@@ -8,34 +8,13 @@ use crate::frontend::parser;
 use xxhash_rust::xxh3::xxh3_128;
 
 // Go: project/parsecache.go:16 ParseCacheKey
-// PORT: Go embeds `ast.SourceFileParseOptions` (with its
-// `ExternalModuleIndicatorOptions`). The parser structs do not derive `Hash`
-// and the plan keeps the parser unchanged, so the key copies their fields:
-// `file_name`, `path` and the `jsx` and `force` fields of
-// `ExternalModuleIndicatorOptions`. `source_file_parse_options` rebuilds the
-// Go embedded value. Go `xxh3.Uint128` is `u128`.
+// PORT: `options` is Go's embedded `ast.SourceFileParseOptions`. Go
+// `xxh3.Uint128` is `u128`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ParseCacheKey {
-    pub file_name: String,
-    pub path: tspath::Path,
-    pub jsx: bool,
-    pub force: bool,
+    pub options: parser::SourceFileParseOptions,
     pub script_kind: ScriptKind,
     pub hash: u128,
-}
-
-impl ParseCacheKey {
-    /// Go `key.SourceFileParseOptions` (the embedded value).
-    pub fn source_file_parse_options(&self) -> parser::SourceFileParseOptions {
-        parser::SourceFileParseOptions {
-            file_name: self.file_name.clone(),
-            path: self.path.clone(),
-            external_module_indicator_options: parser::ExternalModuleIndicatorOptions {
-                jsx: self.jsx,
-                force: self.force,
-            },
-        }
-    }
 }
 
 // Go: project/parsecache.go:22 NewParseCacheKey
@@ -49,10 +28,7 @@ pub fn new_parse_cache_key(
         script_kind = ensure_script_kind_from_file_name(&options.file_name);
     }
     ParseCacheKey {
-        file_name: options.file_name.clone(),
-        path: options.path.clone(),
-        jsx: options.external_module_indicator_options.jsx,
-        force: options.external_module_indicator_options.force,
+        options: options.clone(),
         hash,
         script_kind,
     }
@@ -61,40 +37,10 @@ pub fn new_parse_cache_key(
 // Go: project/parsecache.go:39 ContentMappedParseCacheKey (tsgo#4712)
 // ContentMappedParseCacheKey identifies the complete output bundle for one mapped input. Hash folds the
 // original content, mapper transform identity, and diagnostic locale together.
-// PORT: the embedded `ast.SourceFileParseOptions` is copied field by field,
-// as in `ParseCacheKey`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ContentMappedParseCacheKey {
-    pub file_name: String,
-    pub path: tspath::Path,
-    pub jsx: bool,
-    pub force: bool,
+    pub options: parser::SourceFileParseOptions,
     pub hash: u128,
-}
-
-impl ContentMappedParseCacheKey {
-    /// Go `ContentMappedParseCacheKey{SourceFileParseOptions: options, Hash: hash}`.
-    pub fn new(options: &parser::SourceFileParseOptions, hash: u128) -> ContentMappedParseCacheKey {
-        ContentMappedParseCacheKey {
-            file_name: options.file_name.clone(),
-            path: options.path.clone(),
-            jsx: options.external_module_indicator_options.jsx,
-            force: options.external_module_indicator_options.force,
-            hash,
-        }
-    }
-
-    /// Go `key.SourceFileParseOptions` (the embedded value).
-    pub fn source_file_parse_options(&self) -> parser::SourceFileParseOptions {
-        parser::SourceFileParseOptions {
-            file_name: self.file_name.clone(),
-            path: self.path.clone(),
-            external_module_indicator_options: parser::ExternalModuleIndicatorOptions {
-                jsx: self.jsx,
-                force: self.force,
-            },
-        }
-    }
 }
 
 // Go: project/parsecache.go:44 contentMappedParseCacheKey (tsgo#4712)
@@ -113,20 +59,24 @@ pub fn content_mapped_parse_cache_key(
     buf.extend_from_slice(&((transform_identity >> 64) as u64).to_le_bytes());
     buf.extend_from_slice(&(transform_identity as u64).to_le_bytes());
     buf.extend_from_slice(diagnostic_locale.as_bytes());
-    ContentMappedParseCacheKey::new(options, xxh3_128(&buf))
+    ContentMappedParseCacheKey {
+        options: options.clone(),
+        hash: xxh3_128(&buf),
+    }
 }
 
 // Go: project/parsecache.go:55 parseCacheKeyForFile (tsgo#4712)
 // parseCacheKeyForFile reconstructs the ordinary parse-cache key for a source file held by a program.
-pub fn parse_cache_key_for_file(file: &parser::ParsedSourceFile) -> ParseCacheKey {
+pub fn parse_cache_key_for_file(file: &SourceFile) -> ParseCacheKey {
     new_parse_cache_key(file.parse_options(), file.source_hash(), file.script_kind)
 }
 
 // Go: project/parsecache.go:59 contentMappedParseCacheKeyForFile (tsgo#4712)
-pub fn content_mapped_parse_cache_key_for_file(
-    file: &parser::ParsedSourceFile,
-) -> ContentMappedParseCacheKey {
-    ContentMappedParseCacheKey::new(file.content_mapper_parse_options(), file.source_hash())
+pub fn content_mapped_parse_cache_key_for_file(file: &SourceFile) -> ContentMappedParseCacheKey {
+    ContentMappedParseCacheKey {
+        options: file.content_mapper_parse_options().clone(),
+        hash: file.source_hash(),
+    }
 }
 
 // Go: project/parsecache.go:64 parseCacheKeyForDuplicate (tsgo#4712)
@@ -139,91 +89,44 @@ pub fn parse_cache_key_for_duplicate(file: &compiler::DuplicateSourceFile) -> Pa
 pub fn content_mapped_parse_cache_key_for_duplicate(
     file: &compiler::DuplicateSourceFile,
 ) -> ContentMappedParseCacheKey {
-    ContentMappedParseCacheKey::new(&file.content_mapper_parse_options, file.source_hash())
-}
-
-/// The value the parse cache holds: Go `*ast.SourceFile` after
-/// `file.Hash = fh.Hash()`. The file has the hash too
-/// (`ParsedSourceFile::hash`).
-#[derive(Clone, Debug)]
-pub struct HashedSourceFile {
-    pub file: Rc<parser::ParsedSourceFile>,
-    pub hash: u128,
-    /// The references of `file` for the parse workers, made on first use
-    /// (`refs`). The clones of one cache entry share it.
-    // PORT: not in Go (see `compiler::CompilerHost::cached_source_file_refs`).
-    pub file_refs: Rc<std::cell::OnceCell<std::sync::Arc<compiler::FileRefs>>>,
-}
-
-impl HashedSourceFile {
-    /// The references of the file for the parse workers
-    /// (`compiler::FileRefs::of_file`), made once per cache entry.
-    pub fn refs(&self) -> std::sync::Arc<compiler::FileRefs> {
-        self.file_refs
-            .get_or_init(|| std::sync::Arc::new(compiler::FileRefs::of_file(&self.file)))
-            .clone()
+    ContentMappedParseCacheKey {
+        options: file.content_mapper_parse_options.clone(),
+        hash: file.source_hash(),
     }
 }
 
 // Go: project/parsecache.go:72 ParseCache
-pub type ParseCache = RefCountCache<ParseCacheKey, HashedSourceFile, Rc<dyn FileHandle>>;
+pub type ParseCache = RefCountCache<ParseCacheKey, Arc<SourceFile>, Rc<dyn FileHandle>>;
 
 // Go: project/parsecache.go:74 NewParseCache
 pub fn new_parse_cache(options: RefCountCacheOptions) -> Rc<ParseCache> {
     new_ref_count_cache(
         options,
-        |key: &ParseCacheKey, fh: Rc<dyn FileHandle>| -> HashedSourceFile {
-            // Program versions share the parse, so its nodes belong to the thread.
+        |key: &ParseCacheKey, fh: Rc<dyn FileHandle>| -> Arc<SourceFile> {
+            // The nodes that a factory makes here belong to the thread:
+            // program versions share the parse.
             let _base = crate::ast::enter_base_synthetic_owner();
-            // Not in Go: a new version of a published path can be freed
-            // (lsshells M3a). Its parse keeps its nodes in its store, not in
-            // the leaked AST arena, so they are freed with it (M3c). A
-            // prefetched parse keeps its leaked nodes.
-            let freeable = crate::ast::freeable_path(&key.path.0);
-            let _owned_nodes = freeable.then(crate::ast::enter_freeable_parse);
-            let opts = key.source_file_parse_options();
+            // Not in Go: a new version of a file is freed with its last
+            // holder (`ast/file_version.rs`).
+            let path = &key.options.path.0;
+            let freeable = crate::ast::freeable_path(path);
+            let _freeable = freeable.then(crate::ast::enter_freeable_parse);
+            crate::ast::note_published_path(path);
             let content = fh.content();
             // PORT: during a program load a parse worker (`FilesParser`
             // prefetch) may have read and parsed this text already, as in
             // compiler/host.rs. A worker result is used only for the same
             // text, and its parse only when it equals the parse below.
             let prefetched =
-                compiler::take_prefetched(&opts, key.script_kind, Some(content.as_str()));
+                compiler::take_prefetched(&key.options, key.script_kind, Some(content.as_str()));
+            let parse = |text| parser::parse_source_file(&key.options, text, key.script_kind);
             let file = match prefetched {
                 compiler::Prefetched::Parse(file) => file,
-                // The worker text has the same bytes (a static text: this
-                // host's worker parses are static, see
-                // `CompilerHost::freeable_worker_parses`).
-                compiler::Prefetched::Text(text) => {
-                    parser::parse_source_file(&opts, text, key.script_kind)
-                }
-                compiler::Prefetched::Nothing => {
-                    // The text of a freeable version is shared with its
-                    // store and goes with the version; another text is
-                    // leaked, as in compiler/host.rs (`FileText::new`).
-                    let text = FileText::new(content, freeable);
-                    parser::parse_source_file(&opts, text, key.script_kind)
-                }
+                compiler::Prefetched::Text(text) => parse(text),
+                compiler::Prefetched::Nothing => parse(FileText::new(content, freeable)),
             };
-            // Not in Go: a new version of a published path can be freed. The
-            // holders of the parse (programs, cache entries) keep it alive
-            // (lsshells M3a, `ast/file_version.rs`).
-            if freeable {
-                assert!(
-                    file.version
-                        .set(crate::ast::FileVersion::new(file.store))
-                        .is_ok()
-                );
-            }
             // Go: file.Hash = fh.Hash()
-            let hash = fh.hash();
-            file.hash.set(Some(hash));
-            let file = Rc::new(file);
-            // PORT: the next program version publishes the file's store. A
-            // version that does not include the file (a package duplicate, an
-            // auto-import entrypoint) must still publish its parser fields,
-            // so a later version can share the file.
-            crate::program::note_parsed_source_file(&file);
+            set_source_file_hash(&file, fh.hash());
             // Go: binder.BindSourceFile(file) (ts#63952). PORT: not here, see
             // `acquire_bound`. A file is bound when a program binds its files
             // together (`program::bind_all`), or when the auto-import alias
@@ -232,20 +135,15 @@ pub fn new_parse_cache(options: RefCountCacheOptions) -> Rc<ParseCache> {
             // the program files. There is one dispatch thread, so the Go race
             // (two programs binding one shared file at once) does not exist
             // here.
-            HashedSourceFile {
-                file,
-                hash,
-                file_refs: Rc::default(),
-            }
+            file
         },
     )
 }
 
 /// Go `ParseCache.Acquire` with the bind of Go `NewParseCache`
-/// (parsecache.go:80, ts#63952): the file is published with no program and
-/// bound before it is returned, on a new entry and on a reused one.
-/// `current_directory` is the caller host's. Use it for a file that a caller
-/// reads outside a program load (Go `SnapshotHost.AcquireSourceFile`).
+/// (parsecache.go:80, ts#63952): the file is bound before it is returned, on
+/// a new entry and on a reused one. Use it for a file that a caller reads
+/// outside a program load (Go `SnapshotHost.AcquireSourceFile`).
 // PORT: a program load and the auto-import registry use `acquire`, and
 // their files bind later (see `new_parse_cache`). A file that is bound
 // already is not bound again (Go `BindOnce`), so a later program that
@@ -254,12 +152,10 @@ pub fn acquire_bound(
     cache: &ParseCache,
     key: ParseCacheKey,
     fh: Rc<dyn FileHandle>,
-    current_directory: &str,
-) -> HashedSourceFile {
-    let result = cache.acquire(key, fh);
-    crate::program::publish_parsed_files(current_directory);
-    crate::program::bind_file_outside_program(result.file.root);
-    result
+) -> Arc<SourceFile> {
+    let file = cache.acquire(key, fh);
+    crate::program::bind_file_outside_program(file.root);
+    file
 }
 
 // Go: project/parsecache.go:86 ContentMappedParseCache (tsgo#4712)
@@ -284,47 +180,10 @@ pub fn new_content_mapped_parse_cache(
     )
 }
 
-/// Go `file.Hash = hash` for a file that the content-mapped parse cache
-/// holds (project/compilerhost.go GetContentMappedSourceFiles). A
-/// content-mapped file's Go `Hash` is the hash of its cache key, not of its
-/// text.
-pub fn set_source_file_hash(file: &parser::ParsedSourceFile, hash: u128) {
-    file.hash.set(Some(hash));
-}
-
-/// Go `contentMappedParseCache.Deref(key)` for a program file or a
-/// duplicate source file.
-pub fn deref_content_mapped_file(
-    cache: &ContentMappedParseCache,
-    key: &ContentMappedParseCacheKey,
-) {
-    // PORT: called by path so `std::ops::Deref::deref` can not win.
-    ContentMappedParseCache::deref(cache, key);
-}
-
-/// Go `parseCache.Ref(NewParseCacheKey(file.ParseOptions(), file.Hash,
-/// file.ScriptKind))` for a program file or a duplicate source file.
-/// `hash` is Go `file.Hash` (`ParsedSourceFile::source_hash`).
-pub fn ref_program_file(
-    cache: &ParseCache,
-    options: &parser::SourceFileParseOptions,
-    hash: u128,
-    script_kind: ScriptKind,
-) {
-    cache.ref_(&new_parse_cache_key(options, hash, script_kind));
-}
-
-/// Go `parseCache.Deref(NewParseCacheKey(file.ParseOptions(), file.Hash,
-/// file.ScriptKind))` for a program file or a duplicate source file.
-pub fn deref_program_file(
-    cache: &ParseCache,
-    options: &parser::SourceFileParseOptions,
-    hash: u128,
-    script_kind: ScriptKind,
-) {
-    let key = new_parse_cache_key(options, hash, script_kind);
-    // PORT: called by path so `std::ops::Deref::deref` can not win.
-    ParseCache::deref(cache, &key);
+/// Go `file.Hash = hash` for a new file of a parse cache. The hash of a
+/// content-mapped file is that of its cache key, not of its text.
+pub fn set_source_file_hash(file: &SourceFile, hash: u128) {
+    file.hash.set(hash).expect("the hash of a file is set once");
 }
 
 /// One slot of `ProgramFileRefs`, for one file of `program.source_files()`.
@@ -334,7 +193,7 @@ enum FileRef {
     None,
     /// The parse cache entry of a plain file. The program holds one count
     /// on it, so it stays the entry that the cache has for the file's key.
-    Entry(Rc<RefCountCacheEntry<HashedSourceFile>>),
+    Entry(Rc<RefCountCacheEntry<Arc<SourceFile>>>),
     /// A content-mapped file, or a plain file whose entry was not in the
     /// cache: refs and derefs go through the key, as in Go.
     Key,
@@ -363,10 +222,10 @@ impl ProgramFileRefs {
     pub fn new(
         parse_cache: &ParseCache,
         content_mapped_parse_cache: &ContentMappedParseCache,
-        files: &[Rc<parser::ParsedSourceFile>],
+        files: &[Arc<SourceFile>],
         take_refs: bool,
-        acquired: Option<&Rc<parser::ParsedSourceFile>>,
-        old: Option<(&[Rc<parser::ParsedSourceFile>], &ProgramFileRefs)>,
+        acquired: Option<&Arc<SourceFile>>,
+        old: Option<(&[Arc<SourceFile>], &ProgramFileRefs)>,
     ) -> ProgramFileRefs {
         let slots = files
             .iter()
@@ -377,7 +236,7 @@ impl ProgramFileRefs {
                 }
                 // Use pointer identity: `acquired` is the exact instance UpdateProgram acquired,
                 // and it is the only file whose refcount is already accounted for.
-                let take_ref = take_refs && !acquired.is_some_and(|f| Rc::ptr_eq(f, file));
+                let take_ref = take_refs && !acquired.is_some_and(|f| Arc::ptr_eq(f, file));
                 if !file.content_mapper().is_empty() {
                     if take_ref {
                         content_mapped_parse_cache
@@ -388,7 +247,7 @@ impl ProgramFileRefs {
                 let shared = old.and_then(|(old_files, old_refs)| {
                     match (old_files.get(index), old_refs.slots.get(index)) {
                         (Some(old_file), Some(FileRef::Entry(entry)))
-                            if Rc::ptr_eq(old_file, file) =>
+                            if Arc::ptr_eq(old_file, file) =>
                         {
                             Some(entry.clone())
                         }
@@ -423,7 +282,7 @@ impl ProgramFileRefs {
         &self,
         parse_cache: &ParseCache,
         content_mapped_parse_cache: &ContentMappedParseCache,
-        files: &[Rc<parser::ParsedSourceFile>],
+        files: &[Arc<SourceFile>],
     ) {
         // `zip` stops at the shorter list: a length mismatch would skip
         // derefs, so it must be the same program's files.
@@ -446,19 +305,10 @@ impl ProgramFileRefs {
                     }
                 }
                 FileRef::Key if !file.content_mapper().is_empty() => {
-                    deref_content_mapped_file(
-                        content_mapped_parse_cache,
-                        &content_mapped_parse_cache_key_for_file(file),
-                    );
+                    content_mapped_parse_cache
+                        .deref(&content_mapped_parse_cache_key_for_file(file));
                 }
-                FileRef::Key => {
-                    deref_program_file(
-                        parse_cache,
-                        file.parse_options(),
-                        file.source_hash(),
-                        file.script_kind,
-                    );
-                }
+                FileRef::Key => parse_cache.deref(&parse_cache_key_for_file(file)),
             }
         }
     }

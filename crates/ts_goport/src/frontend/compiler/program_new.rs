@@ -7,6 +7,7 @@ use crate::contentmapper::{Mapper, Project};
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 /// Go `compiler.ProgramOptions`.
 // Go: program.go:38 ProgramOptions (ts#64519: it embeds ProgramConfig,
@@ -136,18 +137,6 @@ impl<T: Clone> LazyValue<T> {
     }
 }
 
-// Go: fileloader.go:109 (*redirectsFile).FileName, fileloader.go:113 (*redirectsFile).PathKey
-// PORT: Go `*redirectsFile` implements `ast.HasFileName`. The inherent
-// methods are in file_loader.rs; no other unit adds the trait impl.
-impl HasFileName for RedirectsFile {
-    fn file_name(&self) -> String {
-        RedirectsFile::file_name(self)
-    }
-    fn path(&self) -> Path {
-        RedirectsFile::path(self)
-    }
-}
-
 /// Go `compiler.Program`.
 // PORT: Go embeds `processedFiles`. Rust holds it in `processed_files` and
 // derefs to it, so `self.files` works as in Go.
@@ -179,10 +168,10 @@ pub struct NewProgram {
     pub program_diagnostics: Vec<Diagnostic>,
     pub has_emit_blocking_diagnostics: FxHashSet<Path>,
     // Go `sourceFilesToEmit` plus `sourceFilesToEmitOnce`.
-    pub source_files_to_emit: OnceCell<Vec<Rc<ParsedSourceFile>>>,
+    pub source_files_to_emit: OnceCell<Vec<Arc<SourceFile>>>,
     // Cached unresolved imports for ATA
     pub unresolved_imports: LazyValue<FxHashSet<String>>,
-    pub known_symlinks: LazyValue<Rc<KnownSymlinks>>,
+    pub known_symlinks: LazyValue<Arc<KnownSymlinks>>,
     // Used by auto-imports
     pub package_names: LazyValue<Rc<PackageNamesInfo>>,
     // Go `hasTSFileOnce` plus `hasTSFile`.
@@ -312,11 +301,11 @@ impl NewProgram {
         if let Some(source) = self
             .output_file_to_project_reference_source
             .as_ref()
-            .and_then(|sources| sources.get(&file.path()))
+            .and_then(|sources| sources.get(file.path()))
         {
             return source.clone();
         }
-        file.file_name()
+        file.file_name().to_string()
     }
 
     // Go: program.go:215 (*Program).GetProjectReferenceFromSource
@@ -418,71 +407,77 @@ impl NewProgram {
     }
 
     // Go: program.go:276 (*Program).GetSourceFileFromReference
-    /** This should have similar behavior to 'processSourceFile' without diagnostics or mutation. */
     pub fn get_source_file_from_reference(
         &self,
-        origin: &ParsedSourceFile,
+        origin: &SourceFile,
         r: &FileReference,
-    ) -> Option<Rc<ParsedSourceFile>> {
-        // TODO: The module loader in corsa is fairly different than strada, it should probably be able to expose this functionality at some point,
-        // rather than redoing the logic approximately here, since most of the related logic now lives in module.Resolver
-        // Still, without the failed lookup reporting that only the loader does, this isn't terribly complicated
-
-        // ts#64159 (program.go:280): Go `ResolveFile` drops a trailing
-        // separator (N: `ResolvePath` kept it).
-        let file_name = resolve_path_without_trailing_directory_separator(
-            &get_directory_path(origin.file_name()),
-            &[&r.file_name],
-        );
-        let supported_extensions_base = get_supported_extensions(
+    ) -> Option<Arc<SourceFile>> {
+        find_source_file_from_reference(
+            origin.file_name(),
+            r,
             self.options(),
             &self.command_line().content_mapper_extensions(),
-        );
-        let supported_extensions = get_supported_extensions_with_json_if_resolve_json_module(
-            Some(self.options()),
-            supported_extensions_base,
-        );
-        let allow_non_ts_extensions = self.options().allow_non_ts_extensions.is_true();
-        if has_extension(&file_name) {
-            if !allow_non_ts_extensions {
-                let canonical_file_name =
-                    get_canonical_file_name(&file_name, self.use_case_sensitive_file_names());
-                let mut supported = false;
-                for group in &supported_extensions {
-                    let group: Vec<&str> = group.iter().map(|ext| &**ext).collect();
-                    if file_extension_is_one_of(&canonical_file_name, &group) {
-                        supported = true;
-                        break;
-                    }
-                }
-                if !supported {
-                    return None; // unsupported extensions are forced to fail
-                }
-            }
-
-            return self.get_source_file_with_redirect(&file_name, &self.to_path(&file_name));
-        }
-        if allow_non_ts_extensions {
-            let extensionless =
-                self.get_source_file_with_redirect(&file_name, &self.to_path(&file_name));
-            if extensionless.is_some() {
-                return extensionless;
-            }
-        }
-
-        // Only try adding extensions from the first supported group (which should be .ts/.tsx/.d.ts)
-        for ext in &supported_extensions[0] {
-            let file_name_with_extension = format!("{file_name}{ext}");
-            let result = self.get_source_file_with_redirect(
-                &file_name_with_extension,
-                &self.to_path(&file_name_with_extension),
-            );
-            if result.is_some() {
-                return result;
-            }
-        }
-        None
+            self.use_case_sensitive_file_names(),
+            |file_name| self.get_source_file_with_redirect(file_name, &self.to_path(file_name)),
+        )
     }
+}
+
+// Go: program.go:276 (*Program).GetSourceFileFromReference
+// PORT: a function of the inputs, for this program and for its shared state
+// on the checker threads (`program/go_frontend.rs`). `get_source_file` is Go
+// `getSourceFileWithRedirect`.
+/** This should have similar behavior to 'processSourceFile' without diagnostics or mutation. */
+pub(crate) fn find_source_file_from_reference<T>(
+    origin_file_name: &str,
+    r: &FileReference,
+    options: &CompilerOptions,
+    content_mapper_extensions: &[String],
+    use_case_sensitive_file_names: bool,
+    get_source_file: impl Fn(&str) -> Option<T>,
+) -> Option<T> {
+    // TODO: The module loader in corsa is fairly different than strada, it should probably be able to expose this functionality at some point,
+    // rather than redoing the logic approximately here, since most of the related logic now lives in module.Resolver
+    // Still, without the failed lookup reporting that only the loader does, this isn't terribly complicated
+
+    // ts#64159 (program.go:280): Go `ResolveFile` drops a trailing
+    // separator (N: `ResolvePath` kept it).
+    let file_name = resolve_path_without_trailing_directory_separator(
+        &get_directory_path(origin_file_name),
+        &[&r.file_name],
+    );
+    let supported_extensions_base = get_supported_extensions(options, content_mapper_extensions);
+    let supported_extensions = get_supported_extensions_with_json_if_resolve_json_module(
+        Some(options),
+        supported_extensions_base,
+    );
+    let allow_non_ts_extensions = options.allow_non_ts_extensions.is_true();
+    if has_extension(&file_name) {
+        if !allow_non_ts_extensions {
+            let canonical_file_name =
+                get_canonical_file_name(&file_name, use_case_sensitive_file_names);
+            let supported = supported_extensions.iter().any(|group| {
+                let group: Vec<&str> = group.iter().map(|ext| &**ext).collect();
+                file_extension_is_one_of(&canonical_file_name, &group)
+            });
+            if !supported {
+                return None; // unsupported extensions are forced to fail
+            }
+        }
+
+        return get_source_file(&file_name);
+    }
+    if allow_non_ts_extensions {
+        let extensionless = get_source_file(&file_name);
+        if extensionless.is_some() {
+            return extensionless;
+        }
+    }
+
+    // Only try adding extensions from the first supported group (which should be .ts/.tsx/.d.ts)
+    supported_extensions[0]
+        .iter()
+        .find_map(|ext| get_source_file(&format!("{file_name}{ext}")))
 }
 
 // Go: program.go:314 NewProgram
@@ -555,7 +550,7 @@ impl NewProgram {
         changed_file_path: &Path,
         new_host: Rc<dyn CompilerHost>,
         create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (NewProgram, Option<Rc<ParsedSourceFile>>, bool) {
+    ) -> (NewProgram, Option<Arc<SourceFile>>, bool) {
         match self.reuse_program(
             changed_file_path,
             new_host.clone(),
@@ -597,7 +592,7 @@ impl NewProgram {
         changed_file_path: &Path,
         new_host: Rc<dyn CompilerHost>,
         _create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (Option<NewProgram>, Option<Rc<ParsedSourceFile>>, bool) {
+    ) -> (Option<NewProgram>, Option<Arc<SourceFile>>, bool) {
         // PORT: Go dereferences a nil old file and panics; so does this.
         let old_file = self
             .files_by_path
@@ -606,8 +601,8 @@ impl NewProgram {
             .expect("changed file is not in the program");
         // tsgo#4712
         let new_file;
-        let mut old_supplemental_files: Vec<Rc<ParsedSourceFile>> = Vec::new();
-        let mut new_supplemental_files: Vec<Rc<ParsedSourceFile>> = Vec::new();
+        let mut old_supplemental_files: Vec<Arc<SourceFile>> = Vec::new();
+        let mut new_supplemental_files: Vec<Arc<SourceFile>> = Vec::new();
         if !old_file.content_mapper().is_empty() {
             // Content-mapped files are produced by running an external transform, which a plain reparse can't
             // reproduce. Re-run the transform through the host; any failure (or a missing file) falls back to
@@ -625,13 +620,13 @@ impl NewProgram {
             match new_host.get_content_mapped_source_files(old_file.parse_options(), &mapper) {
                 Ok(files) => {
                     new_file = files.canonical;
-                    old_supplemental_files = old_file.supplemental_source_files();
+                    old_supplemental_files = old_file.supplemental_source_files().to_vec();
                     new_supplemental_files = files.supplemental;
                 }
                 Err(_) => return (None, None, false),
             }
         } else {
-            new_file = new_host.get_source_file(old_file.parse_options());
+            new_file = new_host.get_source_file(&self.parse_options_of(&old_file));
         }
 
         // If this file is part of a package redirect group (same package installed in multiple
@@ -725,26 +720,21 @@ impl NewProgram {
             .iter()
             .position(|file| file.path() == new_file.path())
             .expect("changed file is not in the file list");
-        result.processed_files.files[index] = new_file.clone();
-        result
-            .processed_files
-            .files_by_path
-            .insert(new_file.path().clone(), new_file.clone());
+        let files = Arc::make_mut(&mut result.processed_files.files);
+        let files_by_path = Arc::make_mut(&mut result.processed_files.files_by_path);
+        files[index] = new_file.clone();
+        files_by_path.insert(new_file.path().clone(), new_file.clone());
         // tsgo#4712
         for (old_supplemental, new_supplemental) in
             old_supplemental_files.iter().zip(&new_supplemental_files)
         {
             // PORT: Go `core.FindIndex` returns -1 and the index panics; so does this.
-            let supplemental_index = result
-                .files
+            let supplemental_index = files
                 .iter()
-                .position(|file| Rc::ptr_eq(file, old_supplemental))
+                .position(|file| Arc::ptr_eq(file, old_supplemental))
                 .expect("supplemental file is not in the file list");
-            result.processed_files.files[supplemental_index] = new_supplemental.clone();
-            result
-                .processed_files
-                .files_by_path
-                .insert(new_supplemental.path().clone(), new_supplemental.clone());
+            files[supplemental_index] = new_supplemental.clone();
+            files_by_path.insert(new_supplemental.path().clone(), new_supplemental.clone());
         }
         // Go: includeprocessor.go:28 updateFileIncludeProcessor (at
         // 673a5f17d713; removed by ts#64519: each program has its own
@@ -763,21 +753,38 @@ impl NewProgram {
         }
     }
 
+    /// Go `file.ParseOptions()` of a file of this program: the options that
+    /// `FileLoader::parse_source_file` gave the host. A watch build can keep
+    /// a parse with older module indicator options that it did not read
+    /// (`SourceFileInfo::is_parse_with`).
+    #[must_use]
+    pub fn parse_options_of(&self, file: &SourceFile) -> SourceFileParseOptions {
+        let mut options = file.parse_options().clone();
+        if file.content_mapper().is_empty() {
+            options.external_module_indicator_options = get_external_module_indicator_options(
+                file.file_name(),
+                &self.mapper().get_compiler_options_for_file(file),
+                &self.get_source_file_meta_data(file.path()),
+            );
+        }
+        options
+    }
+
     // Go: program.go:475 (*Program).canReplaceFileInProgram
     // #4792: a method, so each import also compares its resolution mode.
     pub fn can_replace_file_in_program(
         &self,
-        file1: &ParsedSourceFile,
-        file2: Option<&ParsedSourceFile>,
+        file1: &SourceFile,
+        file2: Option<&SourceFile>,
     ) -> bool {
         let Some(file2) = file2 else {
             return false;
         };
-        file1.parse_options() == file2.parse_options()
+        self.parse_options_of(file1) == *file2.parse_options()
             // tsgo#4712
             && file1.script_kind == file2.script_kind
-            && is_external_or_common_js_module_of(file1)
-                == is_external_or_common_js_module_of(file2)
+            && is_external_or_common_js_module(file1.root)
+                == is_external_or_common_js_module(file2.root)
             && file1.uses_uri_style_node_core_modules == file2.uses_uri_style_node_core_modules
             && slices_equal_func(&file1.imports, &file2.imports, |n1, n2| {
                 equal_module_specifiers(*n1, *n2)
@@ -814,27 +821,6 @@ impl NewProgram {
     }
 }
 
-/// Go `ast.IsExternalOrCommonJSModule(file)` for a file of the loader
-/// (tsgo#4712 `canReplaceFileInProgram`, and the file format lines of
-/// `explainRedirectAndImpliedFormat`).
-// PORT: the binder sets Go `SourceFile.CommonJSModuleIndicator`. A
-// published file reads the indicators from its `source_file_info`, which has
-// the bind result once the file is bound (nil before, as in Go). A file that
-// is not published yet is not bound; its parse has both indicators. A file
-// that `tsc --watch` or the project system keeps has the bind of an earlier
-// program, as in Go. `tsc -b --watch` also keeps parses
-// (`BuildHost::watch_source_file`), where Go gives each build program a new,
-// unbound `.ts` or `.js` file: the include processor reads this only after
-// this program's bind (`IncludeProcessor::program_bound`).
-// `can_replace_file_in_program` reads an old file of the old program and a
-// new parse, as Go does.
-pub(crate) fn is_external_or_common_js_module_of(file: &ParsedSourceFile) -> bool {
-    if crate::ast::is_published(file.store) {
-        return is_external_or_common_js_module(file.root);
-    }
-    file.external_module_indicator.is_some() || file.common_js_module_indicator.is_some()
-}
-
 /// Go `slices.EqualFunc`.
 fn slices_equal_func<T>(s1: &[T], s2: &[T], eq: impl Fn(&T, &T) -> bool) -> bool {
     s1.len() == s2.len() && s1.iter().zip(s2).all(|(v1, v2)| eq(v1, v2))
@@ -842,7 +828,7 @@ fn slices_equal_func<T>(s1: &[T], s2: &[T], eq: impl Fn(&T, &T) -> bool) -> bool
 
 impl NewProgram {
     // Go: program.go:494 (*Program).needsImportHelpersImportSpecifier
-    pub fn needs_import_helpers_import_specifier(&self, file: &ParsedSourceFile) -> bool {
+    pub fn needs_import_helpers_import_specifier(&self, file: &SourceFile) -> bool {
         let (redirect, _) = self.mapper().get_redirect_for_resolution(file);
         let options_for_file = get_compiler_options_with_redirect(
             self.opts.config.compiler_options(),
@@ -853,9 +839,6 @@ impl NewProgram {
         if !options_for_file.import_helpers.is_true() {
             return false;
         }
-        // PORT: Go `ast.IsSourceFileJS` and `ast.IsExternalModule` take the
-        // source file. `prog()` is not set during program construction, so
-        // this reads the `ParsedSourceFile` fields.
         let is_java_script_file = file.is_js();
         let is_external_module_file = file.external_module_indicator.is_some();
         if !is_java_script_file
@@ -883,9 +866,7 @@ impl NewProgram {
     }
 
     // Go: program.go:508 (*Program).jsxRuntimeImportSpecifier (tsgo#4712)
-    // PORT: as `needs_import_helpers_import_specifier`, this reads the
-    // `ParsedSourceFile` fields (`get_jsx_implicit_import_base_of_file`).
-    pub fn jsx_runtime_import_specifier(&self, file: &ParsedSourceFile) -> String {
+    pub fn jsx_runtime_import_specifier(&self, file: &SourceFile) -> String {
         if !file.is_js() && file.script_kind != ScriptKind::TSX {
             return String::new();
         }
@@ -897,7 +878,7 @@ impl NewProgram {
                 .map(|r| r as &dyn ModuleResolvedProjectReference),
         );
         get_jsx_runtime_import(
-            &super::file_loader::get_jsx_implicit_import_base_of_file(&options_for_file, file),
+            &get_jsx_implicit_import_base(&options_for_file, file),
             &options_for_file,
         )
     }
@@ -934,7 +915,7 @@ pub fn equal_check_js_directives(
 
 impl NewProgram {
     // Go: program.go:533 (*Program).SourceFiles
-    pub fn source_files(&self) -> &[Rc<ParsedSourceFile>] {
+    pub fn source_files(&self) -> &[Arc<SourceFile>] {
         &self.files
     }
 
@@ -951,7 +932,7 @@ impl NewProgram {
     // Go: program.go:539 (*Program).GetContentMapper (tsgo#4712)
     // GetContentMapper returns the content mapper that produced the given source file, or nil if the
     // file was not produced by a content mapper.
-    pub fn get_content_mapper(&self, file: &ParsedSourceFile) -> Option<Rc<Mapper>> {
+    pub fn get_content_mapper(&self, file: &SourceFile) -> Option<Rc<Mapper>> {
         if file.content_mapper().is_empty() {
             return None;
         }
@@ -1020,7 +1001,7 @@ impl NewProgram {
     fn extract_unresolved_imports(&self) -> FxHashSet<String> {
         let mut unresolved_set = FxHashSet::default();
 
-        for source_file in &self.files {
+        for source_file in self.files.iter() {
             let unresolved_imports = self.extract_unresolved_imports_from_source_file(source_file);
             for imp in unresolved_imports {
                 unresolved_set.insert(imp);
@@ -1031,7 +1012,7 @@ impl NewProgram {
     }
 
     // Go: program.go:581 (*Program).extractUnresolvedImportsFromSourceFile
-    fn extract_unresolved_imports_from_source_file(&self, file: &ParsedSourceFile) -> Vec<String> {
+    fn extract_unresolved_imports_from_source_file(&self, file: &SourceFile) -> Vec<String> {
         let mut unresolved_imports = Vec::new();
 
         if let Some(resolved_modules) = self.resolved_modules.get(file.path()) {

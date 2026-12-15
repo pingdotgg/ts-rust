@@ -5,7 +5,6 @@
 
 use crate::ls::prelude::*;
 
-use crate::frontend::parser::ParsedSourceFile;
 use crate::spanmap::{Feature, Fidelity};
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -453,11 +452,9 @@ impl<P: ProgramView> LanguageService<P> {
 pub fn quote(file: Node, preferences: &lsutil::UserPreferences, text: &str) -> String {
     // Editors can pass in undefined or empty string - we want to infer the preference in those cases.
     let quote_preference = lsutil::get_quote_preference(file, preferences);
-    // PORT: Go `core.StringifyJson(text, "", "")` ignores the error, which
-    // leaves "" on failure.
-    let mut quoted =
-        crate::frontend::json::json_marshal_indent(&text, "" /*prefix*/, "" /*indent*/)
-            .unwrap_or_default();
+    // Go `core.StringifyJson(text, "", "")`
+    let mut quoted = String::new();
+    crate::frontend::json::append_json_quote(&mut quoted, text);
     if quote_preference == lsutil::QuotePreference::SINGLE {
         quoted = "'".to_string() + &quote_replacer_replace(&strip_quotes(&quoted)) + "'";
     }
@@ -1051,23 +1048,6 @@ pub fn get_adjusted_location_for_export_declaration(node: Node, for_rename: bool
     Node::NIL
 }
 
-// Go: ls/utilities.go:791 symbolFlagsHaveMeaning
-pub fn symbol_flags_have_meaning(flags: SymbolFlags, meaning: SemanticMeaning) -> bool {
-    if meaning == SemanticMeaning::ALL {
-        return true;
-    }
-    if meaning.intersects(SemanticMeaning::VALUE) {
-        return flags.intersects(SymbolFlags::VALUE);
-    }
-    if meaning.intersects(SemanticMeaning::TYPE) {
-        return flags.intersects(SymbolFlags::TYPE);
-    }
-    if meaning.intersects(SemanticMeaning::NAMESPACE) {
-        return flags.intersects(SymbolFlags::NAMESPACE);
-    }
-    false
-}
-
 // Go: ls/utilities.go:807 getMeaningFromLocation
 pub fn get_meaning_from_location(node: Node) -> SemanticMeaning {
     // todo: check if this function needs to be changed for jsdoc updates
@@ -1235,7 +1215,7 @@ pub fn get_intersecting_meaning_from_declarations(
 // or TypeReference nodes, tsgo#4797).
 pub fn get_all_super_type_nodes(node: Node) -> Vec<Node> {
     if is_interface_declaration(node) {
-        return get_heritage_elements(node, SyntaxKind::ExtendsKeyword);
+        return get_heritage_elements(node, SyntaxKind::ExtendsKeyword).to_vec();
     }
     if is_class_like(node) {
         // Go: append(core.SingleElementSlice(extends), implements...)
@@ -1645,14 +1625,12 @@ pub fn find_containing_list(node: Node, file: Node) -> NodeList {
     // The node might be a list element (nonsynthetic) or a comma (synthetic). Either way, it will
     // be parented by the container of the SyntaxList, not the SyntaxList itself.
     let list: Cell<NodeList> = Cell::new(NodeList::NIL);
-    let visit_node = |n: Node, _visitor: &mut NodeVisitor<'_, ()>| -> Node { n };
-    let visit_nodes = |nodes: NodeList, _visitor: &mut NodeVisitor<'_, ()>| -> NodeList {
-        if nodes.is_some() && range_contains_range(nodes.loc(), node.loc()) {
+    let visit_nodes = |nodes: NodeList| {
+        if range_contains_range(nodes.loc(), node.loc()) {
             list.set(nodes);
         }
-        nodes
     };
-    astnav::visit_each_child_and_js_doc(node.parent(), file, Some(&visit_node), Some(&visit_nodes));
+    astnav::visit_each_child_and_js_doc(node.parent(), file, |_| {}, visit_nodes);
     list.get()
 }
 
@@ -1805,16 +1783,6 @@ pub fn to_context_range(
     None
 }
 
-/// Go passes the `*ast.SourceFile` to `*compiler.Program` methods that read
-/// its parser fields.
-// PORT: `NewProgram` methods take the program's `ParsedSourceFile`; the file
-// root `Node` maps to the program file with the same path.
-fn parsed_source_file(program: &compiler::NewProgram, file: Node) -> Rc<ParsedSourceFile> {
-    program
-        .get_source_file_by_path(&tspath::Path(source_file_info(file).path.clone()))
-        .expect("source file is not in the program")
-}
-
 // Go: ls/utilities.go:1312 getReferenceAtPosition
 // PORT: Go returns `*refInfo`; nil is `None`.
 pub fn get_reference_at_position(
@@ -1824,7 +1792,7 @@ pub fn get_reference_at_position(
 ) -> Option<RefInfo> {
     let info = source_file_info(source_file);
     if let Some(reference_path) = find_reference_in_position(&info.referenced_files, position) {
-        let origin = parsed_source_file(program, source_file);
+        let origin = crate::ast::source_file(source_file);
         if let Some(file) = program.get_source_file_from_reference(&origin, reference_path) {
             return Some(RefInfo {
                 reference: Some(reference_path.clone()),
@@ -1839,7 +1807,7 @@ pub fn get_reference_at_position(
     if let Some(type_reference_directive) =
         find_reference_in_position(&info.type_reference_directives, position)
     {
-        let origin = parsed_source_file(program, source_file);
+        let origin = crate::ast::source_file(source_file);
         if let Some(reference) = program
             .get_resolved_type_reference_directive_from_type_reference_directive(
                 type_reference_directive,
@@ -1881,11 +1849,9 @@ pub fn get_reference_at_position(
         return None;
     }
 
-    // PORT: Go passes the `*ast.SourceFile` as an `ast.HasFileName`.
-    if let Some(resolution) = program.get_resolved_module_from_module_specifier(
-        &new_has_file_name(source_file_file_name(source_file), &info.path),
-        node,
-    ) {
+    if let Some(resolution) = program
+        .get_resolved_module_from_module_specifier(&*crate::ast::source_file(source_file), node)
+    {
         let verified_file_name = resolution.resolved_file_name.clone();
         let mut file_name = resolution.resolved_file_name.clone();
         if file_name.is_empty() {

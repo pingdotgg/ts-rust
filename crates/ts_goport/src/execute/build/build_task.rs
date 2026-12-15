@@ -380,8 +380,8 @@ impl TaskResult {
 /// Go drops the task's program when the task is built (outside tests) or
 /// `t.result` after `report`.
 /// This frees the checker pool and the frontend of the program. Its static
-/// files stay published, and the task holds the freeable file versions
-/// that `t.errors` point at (`BuildTask::held_file_versions`), so the
+/// files stay, and the task holds the freeable file versions that
+/// `t.errors` point at (`BuildTask::held_file_versions`), so the
 /// diagnostics in `t.errors` can still be written.
 // PORT: Go frees the program in the background GC. The checker threads
 // free their checkers while the build goes on
@@ -427,6 +427,11 @@ impl<T: Send + 'static> Drop for DropInBackground<T> {
 /// here when that thread cannot start. A value still queued at exit is not
 /// freed.
 pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
+    drop_box_in_background(Box::new(value));
+}
+
+/// `drop_in_background` with one copy for all types.
+fn drop_box_in_background(value: Box<dyn Send>) {
     // wasm32-wasip1 has no threads, so the thread cannot start. Saying so
     // leaves the thread out of the wasm module.
     if cfg!(target_family = "wasm") {
@@ -434,10 +439,10 @@ pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
         return;
     }
     type Garbage = Box<dyn Send>;
-    static QUEUE: std::sync::OnceLock<Option<Mutex<std::sync::mpsc::Sender<Garbage>>>> =
+    static QUEUE: std::sync::OnceLock<Option<Mutex<crate::gostd::chan::Sender<Garbage>>>> =
         std::sync::OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
-        let (send, receive) = std::sync::mpsc::channel::<Garbage>();
+        let (send, receive) = crate::gostd::chan::channel::<Garbage>();
         std::thread::Builder::new()
             .name("goport-free".to_string())
             .spawn(move || {
@@ -448,7 +453,6 @@ pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
             .ok()
             .map(|_| Mutex::new(send))
     });
-    let value: Garbage = Box::new(value);
     let unsent = match queue {
         Some(send) => send
             .lock()
@@ -542,7 +546,7 @@ pub struct BuildTask {
     /// `errors` (`tsc -b --watch`; watchfree1). It is set after the
     /// compile, and cleared with `errors` (`compile_and_emit_start`,
     /// `reset_status`).
-    held_file_versions: Vec<std::sync::Arc<crate::ast::FileVersion>>,
+    held_file_versions: Vec<Arc<SourceFile>>,
     pub pending: bool,
     pub is_initial_cycle: bool,
     pub dirty: bool,
@@ -1031,10 +1035,9 @@ impl BuildTask {
         // a program that loads while the build host caches no parse (the
         // first one of a build cycle): later programs take the lib files
         // from that cache, and the workers would parse them for nothing.
-        // Not when the load gets no parse workers (`BuildHost::prefetch`):
-        // the workers' parses would stay unused in their AST arenas. And
-        // not in a watch cycle after the first build: a lib parse there is a
-        // freeable file version, which these early workers cannot make
+        // Not when the load gets no parse workers (`BuildHost::prefetch`). And
+        // not in a watch cycle after the first build: a lib parse there is
+        // freeable, which these early workers cannot make
         // (`FilesParser::parse` drops them), and a cycle with a config
         // change keeps the lib parses anyway.
         let mut host_has_parses = host
@@ -1089,10 +1092,9 @@ impl BuildTask {
         let parse_start = sys.now();
         // Go: compiler.NewProgram(compiler.ProgramOptions{Config, Host})
         // PORT: in `tsc -b --watch` the new parses of files that an earlier
-        // build published are freeable file versions (watchfree1,
+        // build parsed are freeable file versions (watchfree1,
         // `ast::set_watch_process`).
         let np = crate::execute::execute_tsc::new_frontend_program(compiler_host, resolved);
-        crate::program::mark_freeable_parses(&np);
         let program = crate::program::new_program_version(&np, None);
         drop(np);
         compile_times.borrow_mut().parse_time = elapsed(&*sys, parse_start);

@@ -350,17 +350,6 @@ pub fn create_completion_details(
     item
 }
 
-// Go: completions.go:5731 codeAction
-// PORT: Go's unexported `codeAction` is unused. It stays private because the
-// exported `CodeAction` (codeactions.go) has the same Rust name in package `ls`.
-#[allow(dead_code)]
-struct CodeAction {
-    // Description of the code action to display in the UI of the editor
-    description: String,
-    // Text changes to apply to each file as part of the code action
-    changes: Vec<lsproto::TextEdit>,
-}
-
 impl LanguageService {
     // Go: completions.go:5738 createCompletionDetailsForSymbol
     pub fn create_completion_details_for_symbol(
@@ -493,7 +482,9 @@ impl LanguageService {
         let source_file = get_source_file_of_node(node);
         // Use token position (excluding JSDoc/trivia) instead of node.Pos() to avoid including JSDoc comments
         let token_pos = get_token_pos_of_node(node, source_file, false /*includeJSDoc*/);
-        if get_lines_between_positions(source_file, token_pos, node.end()) == 0 {
+        if get_lines_between_positions(&crate::ast::source_file(source_file), token_pos, node.end())
+            == 0
+        {
             let (lsp_range, fidelity) = self.create_lsp_range_from_node(node, source_file);
             if !fidelity.is_exact() {
                 return None;
@@ -544,7 +535,7 @@ impl LanguageService {
         // assume that the "module specifier" is actually just another statement, and return
         // the single-line range of the import excluding that probable statement.
         if get_lines_between_positions(
-            source_file,
+            &crate::ast::source_file(source_file),
             without_module_specifier.pos(),
             without_module_specifier.end(),
         ) == 0
@@ -887,11 +878,8 @@ pub fn get_js_doc_parameter_completions(
     // isSnippet := clientSupportsItemSnippet(clientOptions)
     let is_snippet = false; // !!! need snippet printer
     let mut param_tag_count = 0;
-    let mut tags: Vec<Node> = Vec::new();
-    if !js_doc.tags().is_nil() {
-        tags = js_doc.tags().nodes().to_vec();
-    }
-    for &tag in &tags {
+    let tags = js_doc.tags().nodes();
+    for tag in tags {
         if is_js_doc_parameter_tag(tag)
             && astnav::get_start_of_node(tag, file, false /*includeJSDoc*/) < position
             && is_identifier(tag.name())
@@ -1283,9 +1271,9 @@ pub fn js_doc_param_element_worker(
     if is_identifier(element.name()) {
         // `{ b }` or `{ b: newB }`
         let property_name = if element.property_name().is_some() {
-            try_get_text_of_property_name(element.property_name()).0
+            get_text_of_property_name(element.property_name())
         } else {
-            element.name().text().to_string()
+            element.name().text()
         };
         if property_name.is_empty() {
             return Vec::new();
@@ -1339,10 +1327,7 @@ pub fn get_js_doc_parameter_name_completions(tag: Node) -> Vec<CompletionItem> {
         return Vec::new();
     }
 
-    let mut tags: Vec<Node> = Vec::new();
-    if !js_doc.tags().is_nil() {
-        tags = js_doc.tags().nodes().to_vec();
-    }
+    let tags = js_doc.tags().nodes();
 
     // Go: core.MapNonNil(fn.Parameters(), func(param) *CompletionItem { ... })
     let mut result: Vec<CompletionItem> = Vec::new();
@@ -1352,7 +1337,7 @@ pub fn get_js_doc_parameter_name_completions(tag: Node) -> Vec<CompletionItem> {
         }
 
         let name = param.name().text();
-        if tags.iter().any(|&t| {
+        if tags.iter().any(|t| {
             t != tag
                 && is_js_doc_parameter_tag(t)
                 && is_identifier(t.name())
@@ -1388,14 +1373,13 @@ impl LanguageService {
         program: &compiler::NewProgram,
         c: &mut Checker,
     ) -> Result<Option<lsproto::CompletionItem>, GoError> {
-        let clauses = case_block.clauses().nodes().to_vec();
         let switch_type = c.get_type_at_location(case_block.parent().expression());
         if switch_type.is_some()
             && switch_type.is_union()
             && switch_type.types().iter().all(|&t| is_literal(t))
         {
             // Collect constant values in existing clauses.
-            let mut tracker = new_case_clause_tracker(c, &clauses);
+            let mut tracker = new_case_clause_tracker(c, &case_block.clauses().nodes());
             let target = options.get_emit_script_target();
             let quote_preference = lsutil::get_quote_preference(file, &self.user_preferences());
             // Tolerate a nil import adder in untitled files.
@@ -1755,14 +1739,11 @@ impl SnippetPrinter {
             .borrow()
             .change_tracker_writer
             .assign_positions_to_node(node, self.factory());
-        // PORT: Go passes `sourceFile.ParseOptions()`; the Rust function
-        // takes the file name and path (see its PORT note).
         let synthetic_file = create_synthetic_source_file(
             self.factory(),
             node_with_pos,
             &text,
-            source_file_file_name(source_file),
-            &source_file_info(source_file).path,
+            source_file_info(source_file).parse_options(),
         );
         let ctx = crate::format::with_format_code_settings(
             ctx,

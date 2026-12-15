@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// CatchToOrElseSucceed suggests using Effect.orElseSucceed instead of Effect.catch + Effect.succeed.
 pub static CATCH_TO_OR_ELSE_SUCCEED: Rule = Rule {
     name: "catchToOrElseSucceed",
-    group: "style",
-    description: "Suggests using Effect.orElseSucceed instead of Effect.catch + Effect.succeed",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377095],
     run: run_catch_to_or_else_succeed,
 };
@@ -82,12 +79,11 @@ pub fn analyze_catch_to_or_else_succeed(
             if expr.is_nil() || expr.kind() != SyntaxKind::CallExpression {
                 continue;
             }
-            let call = expr;
-            if call.expression().is_nil() {
+            if expr.expression().is_nil() {
                 continue;
             }
 
-            if !tp.is_node_reference_to_effect_module_api(call.expression(), member!("succeed")) {
+            if !tp.is_node_reference_to_effect_module_api(expr.expression(), member!("succeed")) {
                 continue;
             }
 
@@ -101,7 +97,7 @@ pub fn analyze_catch_to_or_else_succeed(
                 }
             }
 
-            if call.arguments().len() < 1 {
+            if expr.arguments().len() < 1 {
                 continue;
             }
 
@@ -112,7 +108,7 @@ pub fn analyze_catch_to_or_else_succeed(
                 callee_name_node,
                 catch_method_name,
                 succeed_call_expression: expr,
-                succeed_argument: call.arguments().get(0),
+                succeed_argument: expr.arguments().get(0),
             });
         }
     }

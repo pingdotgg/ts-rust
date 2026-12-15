@@ -20,8 +20,6 @@ use crate::prelude::*;
 // PORT: a `LazyLock` because its codes are `rule.AllCodes(rules.All)`. The
 // list is made once and lives for the process.
 pub static EFFECT_DISABLE: LazyLock<Fixable> = LazyLock::new(|| Fixable {
-    name: "effectDisable",
-    description: "Disable Effect diagnostics via directive comments",
     error_codes: all_codes(rules::ALL).leak(),
     fix_ids: &["effectDisableNextLine", "effectDisableFile"],
     run: run_effect_disable,

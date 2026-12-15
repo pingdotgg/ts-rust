@@ -145,7 +145,7 @@ fn may_have_js_doc_parameter_tag(node: Node) -> bool {
 }
 
 // Go: checker/jsdoc.go:87 getAllJSDocTags
-pub fn get_all_js_doc_tags(node: Node) -> Vec<Node> {
+pub fn get_all_js_doc_tags(node: Node) -> NodeSlice {
     if !node.flags().intersects(NodeFlags::JS_DOC) {
         let mut current = node;
         while current.is_some() {
@@ -154,11 +154,11 @@ pub fn get_all_js_doc_tags(node: Node) -> Vec<Node> {
                 let last_js_doc = jsdocs.get(jsdocs.len() - 1);
                 let tags = last_js_doc.tags();
                 if !tags.is_nil() {
-                    return tags.nodes().to_vec();
+                    return tags.nodes();
                 }
             }
             current = get_next_js_doc_comment_location(current);
         }
     }
-    Vec::new()
+    NodeSlice::NIL
 }

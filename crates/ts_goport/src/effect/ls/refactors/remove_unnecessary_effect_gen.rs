@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: refactors/remove_unnecessary_effect_gen.go:13 RemoveUnnecessaryEffectGen
 pub static REMOVE_UNNECESSARY_EFFECT_GEN: Refactor = Refactor {
-    name: "removeUnnecessaryEffectGen",
-    description: "Remove unnecessary Effect.gen",
-    kind: "rewrite.effect.removeUnnecessaryEffectGen",
     run: run_remove_unnecessary_effect_gen,
 };
 

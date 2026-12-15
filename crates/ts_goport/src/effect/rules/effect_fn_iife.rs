@@ -9,10 +9,7 @@ use crate::prelude::*;
 // EffectFnIife detects Effect.fn or Effect.fnUntraced calls that are immediately invoked (IIFE pattern).
 pub static EFFECT_FN_IIFE: Rule = Rule {
     name: "effectFnIife",
-    group: "antipattern",
-    description: "Effect.fn or Effect.fnUntraced is called as an IIFE; use Effect.gen instead",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377011],
     run: run_effect_fn_iife,
 };
@@ -82,7 +79,7 @@ pub fn analyze_effect_fn_iife(tp: &mut TypeParser<'_>, sf: Node) -> Vec<EffectFn
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }
@@ -95,22 +92,19 @@ fn parse_effect_fn_iife(tp: &mut TypeParser<'_>, node: Node) -> Option<Rc<Effect
         return None;
     }
 
-    let outer_call = node;
-    if outer_call.expression().is_nil() {
+    if node.expression().is_nil() {
         return None;
     }
 
-    let inner_node = outer_call.expression();
+    let inner_node = node.expression();
     if inner_node.kind() != SyntaxKind::CallExpression {
         return None;
     }
 
-    let inner_call = inner_node;
-
     if let Some(result) = tp.effect_fn_call(inner_node) {
         return Some(Rc::new(EffectFnIifeResult {
-            outer_call,
-            inner_call,
+            outer_call: node,
+            inner_call: inner_node,
             effect_module: result.effect_module,
             variant: result.variant.as_str().to_string(),
             generator_function: result.generator_function(),

@@ -19,21 +19,14 @@
     non_snake_case
 )]
 
-// jemalloc does not build for wasm (see Cargo.toml).
-#[cfg(all(feature = "jemalloc", target_family = "wasm"))]
-compile_error!("build ts_goport for wasm with --no-default-features, as crates/ts_wasm does");
-
 // The port below the language service (crate split step 2): each module keeps its path.
 pub use goport_core::{
-    ast, astdata, astnav, baseline, binder, checker, contentmapper, core, declarations, diag,
-    diagnostics, diagnostics_loc, emitter, evaluator, execute, fast_mode, flags, frontend, fswatch,
-    gostd, ipc, jsnum, jsonrpc, leak_arena, locale, modulespecifiers, options, options_json, pprof,
-    prelude, printer, program, pseudochecker, scanner_util, sourcemap, spanmap, thp_guard, tracing,
+    alloc, ast, astdata, astnav, baseline, binder, checker, contentmapper, core, declarations,
+    diag, diagnostics, diagnostics_loc, emitter, evaluator, execute, fast_mode, flags, frontend,
+    fswatch, gostd, ipc, jsnum, jsonrpc, locale, modulespecifiers, options, options_json, pprof,
+    prelude, printer, program, pseudochecker, scanner_util, sourcemap, spanmap, tracing,
     transformers, transpile,
 };
-// The jemalloc arena layout at start: Linux only (THP).
-#[cfg(all(feature = "jemalloc", target_os = "linux"))]
-pub use goport_core::jemalloc_layout;
 /// `go_enum!` and `go_flags!` (`#[macro_export]` in goport_util).
 mod flags_macros {
     pub(crate) use goport_util::{go_enum, go_flags};

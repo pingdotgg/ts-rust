@@ -9,7 +9,7 @@
 //!
 //! At the Go pin (ts#64711) a `valueSymbolLinks` read gives a symbol that
 //! has no id a block id (2^48 + n, 15 digits); only explicit
-//! `ast.GetSymbolId` calls give global ids (`ValueSymbolLinkStore`,
+//! `ast.GetSymbolId` calls give global ids (`Checker::value_symbol_links`,
 //! `ast::SymbolIdGenerator`). The first id of `k4` (and of `u` and `C.s`
 //! below) comes from a link read, so its name always has 15 digits, and
 //! every case here shows the members up to `w12`. Before ts#64711 the key
@@ -23,8 +23,8 @@
 //! followups38 added the ids that `NewChecker` gives to binder symbols
 //! (merge errors) and the programs of one process with `--singleThreaded`
 //! (`tsc -b`, watch), whose counters run on from one program to the next
-//! (`program::CheckerPool::carry_symbol_ids`). idcarry1 added the same for
-//! the default checkers and `--checkers N`.
+//! (`ast::get_symbol_id`). idcarry1 added the same for the default checkers
+//! and `--checkers N`.
 
 use ts_goport::execute::tsc::ExitStatus;
 use ts_goport::fswatch::{Event, EventKind};

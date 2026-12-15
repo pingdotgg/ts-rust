@@ -17,18 +17,12 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Once;
-use ts_goport::ast::{source_file_ecma_line_map, source_file_text};
+use ts_goport::ast::{FileText, source_file_ecma_line_map, source_file_text};
 use ts_goport::astdata::SyntaxKind;
 use ts_goport::astnav;
 use ts_goport::core::Node;
 use ts_goport::flags::ScriptKind;
-use ts_goport::frontend::json::{
-    JsonDecoder, JsonError, MarshalerTo, UnmarshalerFrom, json_marshal_indent,
-    json_unmarshal_decode,
-};
-use ts_goport::frontend::json_ext::{
-    marshal_field, unmarshal_struct_fields, write_object_end, write_object_start,
-};
+use ts_goport::frontend::json::json_marshal_indent;
 use ts_goport::frontend::parser::{SourceFileParseOptions, parse_source_file};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::scanner_util::{go_string_bytes, go_string_from_bytes};
@@ -48,25 +42,24 @@ fn base_name(file_name: &std::path::Path) -> String {
 
 /// Go `parser.ParseSourceFile(ast.SourceFileParseOptions{FileName: name,
 /// Path: name}, text, kind)`.
-// PORT: the parser takes `&'static str`; callers leak read file text.
-fn parse(name: &str, text: &'static str, kind: ScriptKind) -> Node {
+fn parse(name: &str, text: &str, kind: ScriptKind) -> Node {
     parse_source_file(
         &SourceFileParseOptions {
             file_name: name.to_string(),
             path: Path(name.to_string()),
             ..Default::default()
         },
-        text,
+        FileText::Shared(text.into()),
         kind,
     )
     .root
 }
 
-/// Go `string(fileText)` of `os.ReadFile`, leaked for the parser.
-fn read_file_text(file_name: &std::path::Path) -> &'static str {
+/// Go `string(fileText)` of `os.ReadFile`.
+fn read_file_text(file_name: &std::path::Path) -> String {
     let bytes = std::fs::read(file_name)
         .unwrap_or_else(|err| panic!("assertion failed: error is not nil: {err}"));
-    go_string_from_bytes(bytes).leak()
+    go_string_from_bytes(bytes)
 }
 
 // Go: astnav/tokens_test.go:26 TestGetTokenAtPosition
@@ -198,7 +191,7 @@ fn baseline_tokens(
     for file_name in test_files() {
         let base = base_name(&file_name);
         t.run(&format!("{prefix}{base}"), || {
-            let file_text = read_file_text(&file_name);
+            let file_text = &read_file_text(&file_name);
             let text_len = go_string_bytes(file_text).len();
 
             let positions: Vec<i32> = (0..text_len + usize::from(include_eof))
@@ -268,19 +261,10 @@ struct TokenRun {
 }
 
 // PORT: Go marshals the struct through its json tags.
-impl MarshalerTo for TokenRun {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        write_object_start(enc);
-        let mut first = true;
-        marshal_field(enc, &mut first, "startPos", &self.start_pos)?;
-        marshal_field(enc, &mut first, "endPos", &self.end_pos)?;
-        marshal_field(enc, &mut first, "kind", &self.kind)?;
-        marshal_field(enc, &mut first, "nodePos", &self.node_pos)?;
-        marshal_field(enc, &mut first, "nodeEnd", &self.node_end)?;
-        write_object_end(enc);
-        Ok(())
-    }
-}
+goport_util::json_struct!(struct TokenRun {
+    start_pos: "startPos" plain, end_pos: "endPos" plain, kind: "kind" plain,
+    node_pos: "nodePos" plain, node_end: "nodeEnd" plain,
+});
 
 // Go: astnav/tokens_test.go:196 baselineGoTokensJSON
 fn baseline_go_tokens_json(
@@ -292,7 +276,7 @@ fn baseline_go_tokens_json(
     for file_name in test_files() {
         let base = base_name(&file_name);
         t.run(&format!("{prefix}{base}"), || {
-            let file_text = read_file_text(&file_name);
+            let file_text = &read_file_text(&file_name);
 
             let file = parse("/file.ts", file_text, ScriptKind::TS);
 
@@ -361,23 +345,9 @@ struct TokenInfo {
 
 // PORT: Go unmarshals the struct through its json tags (Go json v2 default
 // struct unmarshal: exact names, unknown names skipped, null is the zero value).
-impl UnmarshalerFrom for TokenInfo {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let is_object = unmarshal_struct_fields(dec, "astnav_test.tokenInfo", |name, dec| {
-            match name {
-                "kind" => json_unmarshal_decode(dec, &mut self.kind)?,
-                "pos" => json_unmarshal_decode(dec, &mut self.pos)?,
-                "end" => json_unmarshal_decode(dec, &mut self.end)?,
-                _ => return Ok(false),
-            }
-            Ok(true)
-        })?;
-        if !is_object {
-            *self = TokenInfo::default();
-        }
-        Ok(())
-    }
-}
+goport_util::json_struct!("astnav_test" "tokenInfo" TokenInfo {
+    kind: "kind" plain, pos: "pos" plain, end: "end" plain,
+});
 
 // Go: astnav/tokens_test.go:262 toTokenInfo
 fn to_token_info(node: Node) -> Option<TokenInfo> {

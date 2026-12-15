@@ -536,36 +536,30 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
         mut hooks: FinalizationHooks<'_, K, V>,
     ) -> (Rc<FxHashMap<K, V>>, bool) {
         let mut changed = false;
-        let mut result: Option<FxHashMap<K, V>> = None;
+        let mut result = self.base.clone(); // no changes, return base map
 
-        let dirty: Vec<(K, Rc<SyncMapEntry<K, V>>)> = self
-            .dirty
-            .borrow()
-            .iter()
-            .map(|(k, e)| (k.clone(), e.clone()))
-            .collect();
-        for (key, entry) in dirty {
+        let dirty: Vec<Rc<SyncMapEntry<K, V>>> = self.dirty.borrow().values().cloned().collect();
+        for entry in dirty {
             // Go: entry.mu.Lock() (PORT: no lock).
-            let (delete, dirty, original, value) = {
-                let e = entry.map_entry.borrow();
-                (e.delete, e.dirty, e.original.clone(), e.value.clone())
-            };
+            let MapEntryImpl {
+                key,
+                original,
+                value,
+                dirty,
+                delete,
+            } = entry.map_entry.borrow().clone();
+            if !(delete || dirty) {
+                continue;
+            }
+            // Go: ensureCloned() (the first `make_mut` clones: `base` holds the map).
+            changed = true;
+            let result = Rc::make_mut(&mut result);
             if delete {
-                // Go: ensureCloned()
-                if !changed {
-                    result = Some((*self.base).clone());
-                    changed = true;
-                }
                 if let Some(on_delete) = hooks.on_delete.as_mut() {
                     on_delete(&key, value.as_ref());
                 }
-                result.as_mut().expect("cloned above").remove(&key);
-            } else if dirty {
-                // Go: ensureCloned()
-                if !changed {
-                    result = Some((*self.base).clone());
-                    changed = true;
-                }
+                result.remove(&key);
+            } else {
                 if hooks.on_change.is_some() || hooks.on_add.is_some() {
                     if self.base.contains_key(&key) {
                         if let Some(on_change) = hooks.on_change.as_mut() {
@@ -577,16 +571,13 @@ impl<K: Eq + Hash + Clone, V: Cloneable + Clone> SyncMap<K, V> {
                 }
                 // PORT: a dirty entry that is not deleted holds a value; Go
                 // would store nil.
-                result.as_mut().expect("cloned above").insert(
+                result.insert(
                     key,
                     value.unwrap_or_else(|| crate::core::go_nil_dereference()),
                 );
             }
         }
-        match result {
-            Some(result) => (Rc::new(result), changed),
-            None => (self.base.clone(), changed), // no changes, return base map
-        }
+        (result, changed)
     }
 
     // Go: project/dirty/syncmap.go:349 Finalize

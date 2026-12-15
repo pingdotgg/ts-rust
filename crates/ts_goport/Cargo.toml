@@ -8,17 +8,15 @@ license.workspace = true
 # Parts of this crate built as their own crates. Their files stay in src/
 # (see src/goport_core_root.rs, src/goport_util_root.rs and
 # src/goport_lsproto_root.rs).
-goport_core = { path = "parts/goport_core", default-features = false }
+goport_core = { path = "parts/goport_core" }
 goport_lsproto = { path = "parts/goport_lsproto" }
+goport_cell = { path = "parts/goport_cell" }
 goport_util = { path = "parts/goport_util" }
 rustc-hash = "=2.1.2"
 indexmap = "=2.14.0"
 memchr = "=2.8.2"
 smallvec = "=1.15.1"
-bumpalo = "=3.20.3"
 xxhash-rust = { version = "=0.8.15", features = ["xxh3"] }
-flate2 = "=1.1.10"
-jiff = { version = "=0.2.37", default-features = false, features = ["std"] }
 
 # Native only: wasm has no processes, signals, terminals or pipes (see
 # crates/ts_wasm).
@@ -27,40 +25,22 @@ rustix = { version = "=1.1.5", features = ["event", "fs", "pipe", "process", "st
 # Go `os/signal` Notify for `signal.NotifyContext` in cmd/tsc (--watch, --lsp).
 signal-hook = "=0.4.4"
 
-# jemalloc does not build for Windows (msvc, or gnu through zig) or wasm; the
-# `jemalloc` feature does nothing there.
-[target.'cfg(not(any(windows, target_family = "wasm")))'.dependencies]
-# `stats`: jemalloc keeps the statistics that `--diagnostics` prints
-# (execute/tsc/statistics.rs `read_mem_stats`).
-tikv-jemallocator = { version = "=0.7.0", optional = true, features = ["stats"] }
-# `thread.arena` through its safe `Access` API (program.rs
-# `jemalloc_thread_arena`): the one checker of `--singleThreaded` allocates
-# in the arena of the loading thread.
-tikv-jemalloc-ctl = { version = "=0.7.0", optional = true }
-
 # ipc/transport.rs: Windows named pipes for `--pipe` (Go `winio.ListenPipe`),
 # through miow's safe `NamedPipe` API. execute/tsc/compile.rs: Go
 # `os.SameFile` in the Windows `LookPath`. No `unsafe` here (D-W1).
 [target.'cfg(windows)'.dependencies]
-# Go `time.Local` on Windows (time/zoneinfo_windows.go) asks the system for
-# its zone. jiff does the same with `tz-system`; Windows has no zoneinfo
-# files, so the zone data comes with the binary. See
-# execute/tsc/diagnostics.rs `init_local`.
-jiff = { version = "=0.2.37", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 miow = "=0.6.1"
 same-file = "=1.0.6"
 
-# `process`: prctl(PR_SET_THP_DISABLE) in thp_guard.rs. `signal`: the
-# signal mask at start in bin/tsgo.rs (`unblock_go_signals`).
+# `signal`: the signal mask at start in bin/tsgo.rs (`unblock_go_signals`).
 [target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "=0.31.3", default-features = false, features = ["process", "signal"] }
+nix = { version = "=0.31.3", default-features = false, features = ["signal"] }
+
+# Tests only: they inflate what `gostd::compress` and node wrote.
+[dev-dependencies]
+flate2 = "=1.1.10"
 
 [features]
-default = ["jemalloc"]
-# jemalloc as the global allocator of the goport binaries (default; the
-# shipped build). `--no-default-features` gives glibc malloc with its
-# tunables. See bin/goport.rs `set_malloc_tunables`.
-jemalloc = ["goport_core/jemalloc", "dep:tikv-jemallocator", "dep:tikv-jemalloc-ctl"]
 # Go build tag `noembed`, as in Go's release builds and npm packages: the
 # lib files are not in the binary. The binaries read them from their own
 # directory and print their real paths, not `bundled:///libs/...`. Put them

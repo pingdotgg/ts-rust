@@ -180,16 +180,17 @@ fn server_outgoing_queue_does_not_block_without_writer() {
 #[derive(Debug)]
 struct UnserializableResult;
 
-impl ts_goport::frontend::json::MarshalerTo for UnserializableResult {
-    fn marshal_json_to(
-        &self,
-        _enc: &mut String,
-    ) -> Result<(), ts_goport::frontend::json::JsonError> {
+impl ts_goport::frontend::json_shape::Custom<ts_goport::frontend::json_shape::Json>
+    for UnserializableResult
+{
+    const NAME: &'static str = "UnserializableResult";
+    fn write(&self, _enc: &mut String) -> Result<(), ts_goport::frontend::json::JsonError> {
         Err(ts_goport::frontend::json::JsonError {
             message: "exceeded max depth".to_string(),
         })
     }
 }
+goport_cell::shape_custom!(ts_goport::frontend::json_shape::Json, text_only UnserializableResult);
 
 // Go: server_test.go:24 cancelingTestWriter (ts#64215)
 // PORT: `lsproto::Message` is not `Clone`, so the writer records what the
@@ -243,7 +244,9 @@ fn write_loop_recovers_from_unserializable_response() {
     if let Err(err) = server.shared.send(
         lsproto::ResponseMessage {
             id: Some(bad_id.clone()),
-            result: Some(Box::new(UnserializableResult)),
+            result: Some(ts_goport::frontend::json_ext::AnyValue::new(
+                UnserializableResult,
+            )),
             ..Default::default()
         }
         .message(),
@@ -256,7 +259,9 @@ fn write_loop_recovers_from_unserializable_response() {
     if let Err(err) = server.shared.send(
         lsproto::ResponseMessage {
             id: Some(good_id.clone()),
-            result: Some(Box::new(lsproto::SelectionRangesOrNull::default())),
+            result: Some(ts_goport::frontend::json_ext::AnyValue::new(
+                lsproto::SelectionRangesOrNull::default(),
+            )),
             ..Default::default()
         }
         .message(),

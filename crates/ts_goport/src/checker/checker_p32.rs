@@ -13,6 +13,13 @@ use std::borrow::Cow;
 const MAX_TEMPLATE_LITERAL_TYPE_LENGTH: usize = 50_000_000;
 const MAX_TEMPLATE_LITERAL_TYPE_SPANS: usize = 100_000;
 
+/// The texts for `get_template_literal_type` from a caller that owns them.
+// SIZE: the function has a copy for each type of text (2 KB). With this it
+// has two: `Name`, which is hot, and `&str`.
+pub(super) fn as_strs<T: AsRef<str>>(texts: &[T]) -> SmallVec<[&str; 8]> {
+    texts.iter().map(AsRef::as_ref).collect()
+}
+
 impl Checker {
     // Go: checker/checker.go:29625 getTypeOfFirstParameterOfSignature
     pub fn get_type_of_first_parameter_of_signature(&mut self, signature: SignatureId) -> TypeId {
@@ -195,7 +202,7 @@ impl Checker {
                     | TypeFlags::ANY_OR_UNKNOWN,
             )
             || flags.intersects(TypeFlags::STRING_LITERAL)
-                && self.get_string_literal_value_ref(t).is_empty()
+                && self.get_string_literal_value(t).is_empty()
             || flags.intersects(TypeFlags::NUMBER_LITERAL)
                 && self.get_number_literal_value(t).0 == 0.0
             || flags.intersects(TypeFlags::BIG_INT_LITERAL) && self.is_zero_big_int(t)
@@ -231,15 +238,29 @@ impl Checker {
             .iter()
             .position(|t| t.flags().intersects(TypeFlags::NEVER | TypeFlags::UNION));
         if let Some(union_index) = union_index {
+            // PERF: Go makes the cross product again on each call. A repeat
+            // has no effect when the call had no error and each of its union
+            // calls can be kept without a count (`UnionCalls`). No other
+            // entry of the map has a union in its key.
+            let key = get_template_type_key(texts, types);
+            if let Some(&t) = self.template_literal_types.get(&key) {
+                return t;
+            }
+            let effects = |c: &Checker| (c.union_calls.mark, c.union_calls.origins);
+            let before = effects(self);
             if !self.check_cross_product_union(types) {
                 return self.error_type;
             }
-            return self.map_type(types[union_index], &mut |c: &mut Checker, t: TypeId| {
-                // Go: core.ReplaceElement(types, unionIndex, t)
-                let mut replaced = types.to_vec();
+            // Go: core.ReplaceElement(types, unionIndex, t)
+            let mut replaced: SmallVec<[TypeId; 4]> = SmallVec::from_slice(types);
+            let t = self.map_type(types[union_index], &mut |c: &mut Checker, t: TypeId| {
                 replaced[union_index] = t;
                 c.get_template_literal_type(texts, &replaced)
             });
+            if effects(self) == before && t != self.error_type {
+                self.template_literal_types.insert(key, t);
+            }
+            return t;
         }
         if types.contains(&self.wildcard_type) {
             return self.wildcard_type;
@@ -251,10 +272,10 @@ impl Checker {
         // new type. The texts, the key and the created type are the same.
         let mut new_types: SmallVec<[TypeId; 4]> = SmallVec::new();
         let mut ends: SmallVec<[usize; 5]> = SmallVec::new();
-        // PERF (tcsplit1): reserve the texts and the direct string literal
+        // PERF: reserve the texts and the direct string literal
         // spans once, so a long joined text is not copied as it grows. The
         // reserve stops at the length limit: past it the type is an error.
-        // PERF (perffu1): a span type with one of these flags is not a
+        // PERF: a span type with one of these flags is not a
         // literal, a template, a generic index type or a placeholder, so
         // `add_spans` returns `string` there. Then only the first text,
         // which is written before the spans, is reserved.
@@ -272,7 +293,7 @@ impl Checker {
                 break;
             }
             if t.flags().intersects(TypeFlags::STRING_LITERAL) {
-                capacity += self.get_string_literal_value_ref(t).len();
+                capacity += self.get_string_literal_value(t).len();
             }
         }
         let mut buf = String::with_capacity(capacity.min(MAX_TEMPLATE_LITERAL_TYPE_LENGTH + 1));
@@ -363,7 +384,7 @@ impl Checker {
         // PORT: Go joins the texts by bytes. `go_value` gives the port form
         // of the joined Go bytes (see `scanner_util::GO_STRING_MARKER`).
         if new_types.is_empty() {
-            // PERF (tcsplit1): without a marker, `go_value` and
+            // PERF: without a marker, `go_value` and
             // `combine_surrogate_pairs_cow` return `buf` as is, so one scan
             // is enough.
             if !crate::scanner_util::contains_go_string_marker(&buf) {
@@ -446,7 +467,7 @@ impl Checker {
             });
         }
         if flags.intersects(TypeFlags::STRING_LITERAL) {
-            let mapped = self.apply_string_mapping(symbol, self.get_string_literal_value_ref(t));
+            let mapped = self.apply_string_mapping(symbol, self.get_string_literal_value(t));
             return self.get_string_literal_type(mapped);
         }
         if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
@@ -455,7 +476,7 @@ impl Checker {
                 &t.as_template_literal_type().texts(),
                 &t.types(),
             );
-            return self.get_template_literal_type(&new_texts, &new_types);
+            return self.get_template_literal_type(&as_strs(&new_texts), &new_types);
         }
         if flags.intersects(TypeFlags::STRING_MAPPING) && symbol == t.symbol() {
             return t;
@@ -653,12 +674,8 @@ impl Checker {
      * @param node the expression whose contextual type will be returned.
      * @returns the contextual type of an expression.
      */
-    // PERF: deferbody1. Go reads `node.Flags`, `node.Parent` and
-    // `parent.Kind` as fields. Here each read was a registry lookup, so they
-    // are read through the node's view (`NodeRef`): one lookup.
     pub fn get_contextual_type(&mut self, node: Node, context_flags: ContextFlags) -> TypeId {
-        let view = NodeRef::new(node);
-        if view.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
+        if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return TypeId::NIL;
         }
@@ -671,9 +688,12 @@ impl Checker {
         if index >= 0 {
             return self.contextual_infos[index as usize].t;
         }
-        let parent_view = view.parent();
-        let parent = parent_view.node();
-        match parent_view.kind() {
+        let parent = node.parent();
+        if parent.is_nil() {
+            // An API client can ask for the source file. Go reads `parent.Kind`.
+            crate::core::go_nil_dereference_at(0x0);
+        }
+        match parent.kind() {
             SyntaxKind::VariableDeclaration
             | SyntaxKind::Parameter
             | SyntaxKind::PropertyDeclaration
@@ -850,7 +870,6 @@ impl Checker {
                 .map_or(-1, |i| i as i32);
             if has_dot_dot_dot_token(parameter) {
                 let any_type = self.any_type;
-                let args: Vec<Node> = args.iter().collect();
                 return self.get_spread_argument_type(
                     &args,
                     index_of_parameter,
@@ -860,9 +879,9 @@ impl Checker {
                     CheckMode::NORMAL,
                 );
             }
-            let cached = self.signature_links.get(iife).resolved_signature;
+            let cached = self.linked_signature(iife);
             let any_signature = self.any_signature;
-            self.signature_links.get(iife).resolved_signature = any_signature;
+            self.link_signature(iife, any_signature);
             let t;
             if index_of_parameter < args.len() as i32 {
                 let arg_type = self.check_expression(args.get(index_of_parameter as usize));
@@ -872,7 +891,7 @@ impl Checker {
             } else {
                 t = self.undefined_widening_type;
             }
-            self.signature_links.get(iife).resolved_signature = cached;
+            self.link_signature(iife, cached);
             return t;
         }
         let contextual_signature = self.get_contextual_signature(fn_);
@@ -921,7 +940,7 @@ impl Checker {
                 // and the argument are ...x forms.
                 let spread_type;
                 if is_synthetic_expression(arg) {
-                    spread_type = synthetic_expression_type(arg);
+                    spread_type = arg.synthetic_type();
                 } else {
                     spread_type = self.check_expression_with_contextual_type(
                         arg.expression(),
@@ -956,7 +975,7 @@ impl Checker {
             if is_spread_argument(arg) {
                 let spread_type;
                 if is_synthetic_expression(arg) {
-                    spread_type = synthetic_expression_type(arg);
+                    spread_type = arg.synthetic_type();
                 } else {
                     spread_type = self.check_expression(arg.expression());
                 }
@@ -1107,9 +1126,8 @@ impl Checker {
             let index = declaration
                 .parent()
                 .elements()
-                .to_vec()
                 .iter()
-                .position(|&e| e == declaration)
+                .position(|e| e == declaration)
                 .map_or(-1, |i| i as i32);
             if index < 0 {
                 return TypeId::NIL;
@@ -1450,7 +1468,9 @@ impl Checker {
         // If we're already in the process of resolving the given signature, don't resolve again as
         // that could cause infinite recursion. Instead, return anySignature.
         let signature;
-        if self.signature_links.get(call_target).resolved_signature == self.resolving_signature {
+        if self.linked_signature(call_target) == self.resolving_signature {
+            // The answer is another one after the resolution.
+            self.infer_memo.unsettled += 1;
             signature = self.resolving_signature;
         } else {
             signature = self.get_resolved_signature(call_target, None, CheckMode::NORMAL);

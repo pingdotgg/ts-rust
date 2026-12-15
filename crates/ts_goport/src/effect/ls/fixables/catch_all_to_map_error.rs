@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/catch_all_to_map_error.go:12 CatchAllToMapErrorFix
 pub static CATCH_ALL_TO_MAP_ERROR_FIX: Fixable = Fixable {
-    name: "catchAllToMapError",
-    description: "Replace Effect.catch + Effect.fail with Effect.mapError",
-    // Go: tsdiag.Effect_mapError_expresses_the_same_error_type_transformation_more_directly_than_Effect_0_followed_by_Effect_fail_effect_catchAllToMapError
     error_codes: &[377010],
     fix_ids: &["catchAllToMapError_fix"],
     run: run_catch_all_to_map_error_fix,

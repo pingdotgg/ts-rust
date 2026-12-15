@@ -1,12 +1,12 @@
-//! Names, symbols, symbol tables and flow nodes: the objects that the binder
-//! makes. They live in the object heap (`goport_cell::heap`), in the memory
+//! Names, symbols and symbol tables. They live in the object heap (`goport_cell::heap`), in the memory
 //! of their file or, for the symbols that a checker makes, of the checker.
 
-use super::{FlowFlags, Node};
+use super::Node;
+use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
-use goport_cell::list::List;
+use goport_cell::list::{List, Word};
 use goport_cell::table::{NameMap, NameMapIter};
 use goport_cell::{heap_struct, scalar_newtype};
 
@@ -21,7 +21,7 @@ pub struct Name(pub(crate) Atom);
 
 scalar_newtype!(Name: Atom;);
 
-impl goport_cell::list::Word for Name {
+impl Word for Name {
     #[inline(always)]
     fn to_bits(self) -> u32 {
         self.id()
@@ -226,6 +226,17 @@ pub struct SymbolTable(NameMap<SymbolId>);
 
 scalar_newtype!(SymbolTable: NameMap<SymbolId>;);
 
+impl Word for SymbolTable {
+    #[inline(always)]
+    fn to_bits(self) -> u32 {
+        self.0.bits()
+    }
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        Self(NameMap::from_bits(bits))
+    }
+}
+
 impl std::hash::Hash for SymbolTable {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         state.write_u32(self.0.bits());
@@ -319,6 +330,15 @@ impl SymbolTable {
         Self(NameMap::new(heap, room))
     }
 
+    /// Puts `n` symbols, each with another name, into a new table
+    /// (`NameMap::fill`).
+    pub fn fill(self, heap: &Bump, n: usize, mut symbol: impl FnMut(usize) -> SymbolId) {
+        self.0.fill(heap, n, |i| {
+            let symbol = symbol(i);
+            (symbol.name().0, symbol)
+        });
+    }
+
     #[inline(always)]
     #[must_use]
     pub const fn is_nil(self) -> bool {
@@ -369,6 +389,28 @@ impl SymbolTable {
         self.0.lacks(name.0)
     }
 
+    /// The place of the name in insert order, for `symbol_at`. Only for a
+    /// table from which nothing is deleted.
+    #[inline]
+    #[must_use]
+    pub fn position<'a>(self, name: impl Into<TableKey<'a>>) -> Option<usize> {
+        self.0.position(name.into().name()?.0)
+    }
+
+    /// The symbol that was inserted as number `i`, from 0.
+    #[inline]
+    #[must_use]
+    pub fn symbol_at(self, i: usize) -> SymbolId {
+        self.0.entry_at(i).1
+    }
+
+    /// The number of entries, with deleted ones. PERF: `len` counts them.
+    #[inline(always)]
+    #[must_use]
+    pub fn slots(self) -> usize {
+        self.0.slots()
+    }
+
     /// Go `_, ok := table[name]`.
     #[inline]
     #[must_use]
@@ -394,14 +436,6 @@ impl SymbolTable {
     #[must_use]
     pub fn len(self) -> usize {
         self.0.len()
-    }
-
-    /// The number of entries with the removed ones, read at once: it changes
-    /// when a name is added.
-    #[inline(always)]
-    #[must_use]
-    pub fn slots(self) -> usize {
-        self.0.slots()
     }
 
     #[inline]
@@ -458,12 +492,11 @@ heap_struct! {
     // Go: ast/symbol.go:10 Symbol
     /// Go `*ast.Symbol`. A checker does not write to a symbol that a binder
     /// made: other checkers read it.
-    pub struct SymbolId: (40 + size_of::<Node>()) [
+    pub struct SymbolId: (60) [
         /// The Go id (`ast::get_symbol_id`), or 0 before the first use.
         go_id, publish_go_id: u32 = 32;
-        /// The place of the links of this symbol in the stores of a checker
-        /// (`LinkKey`), or 0 before the first use.
-        link_index, publish_link_index: u32 = 36;
+        /// `ValueSymbolLinks::state`: 0 until a checker takes `links`.
+        links_state, publish_links_state: u32 = 36;
     ] {
         flags, set_flags: SymbolFlags = 0;
         /// Non-zero only in transient symbols created by Checker.
@@ -474,7 +507,8 @@ heap_struct! {
         exports, set_exports: SymbolTable = 20;
         parent, set_parent: SymbolId = 24;
         export_symbol, set_export_symbol: SymbolId = 28;
-        value_declaration, set_value_declaration: Node = 40;
+        // 32 to 56: `links`.
+        value_declaration, set_value_declaration: Node = 56;
     }
 }
 
@@ -489,6 +523,14 @@ impl SymbolId {
         symbol
     }
 
+    /// The links that are a part of the symbol, for the checker that has
+    /// them. Use it only through the methods of `checker/links.rs`.
+    #[inline(always)]
+    #[must_use]
+    pub const fn links(self) -> ValueSymbolLinks {
+        ValueSymbolLinks::of(goport_cell::heap::after(self.bits(), 32))
+    }
+
     /// Go `symbol != nil`, as an `Option`.
     #[inline(always)]
     #[must_use]
@@ -499,39 +541,5 @@ impl SymbolId {
     #[inline]
     pub fn add_flags(self, flags: SymbolFlags) {
         self.set_flags(self.flags() | flags);
-    }
-}
-
-// ── Flow node ─────────────────────────────────────────────────────────
-
-heap_struct! {
-    // Go: ast/flow.go:43 FlowNode
-    /// Go `*ast.FlowNode`. A binder makes it in the memory of its file, or a
-    /// checker in its own.
-    pub struct FlowNodeId: (16 + size_of::<Node>()) {
-        flags, set_flags: FlowFlags = 0;
-        antecedent, set_antecedent: FlowNodeId = 4;
-        /// PORT: Go has a linked list. Here a list in the same order. The
-        /// binder adds with `List::push`.
-        antecedents, set_antecedents: List<FlowNodeId> = 8;
-        /// Rust-only: the place in `FileBindData::flow_nodes`.
-        index, set_index: u32 = 12;
-        node, set_node: Node = 16;
-    }
-}
-
-impl FlowNodeId {
-    /// The file whose binder made this flow node. None for one that a
-    /// checker made.
-    #[inline]
-    #[must_use]
-    pub fn file(self) -> Option<u32> {
-        goport_cell::heap::owner(self.bits()).checked_sub(1)
-    }
-
-    #[inline(always)]
-    #[must_use]
-    pub const fn get(self) -> Option<Self> {
-        if self.is_nil() { None } else { Some(self) }
     }
 }

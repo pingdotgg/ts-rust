@@ -156,7 +156,7 @@ fn go_string_marker_at(bytes: &[u8], i: usize) -> bool {
 /// `contains`), then `memchr` for it and a compare of the other two bytes,
 /// is cheaper.
 ///
-/// PERF (tcsplit1): text of `LONG_TEXT_SCAN` bytes or more skips the
+/// PERF: text of `LONG_TEXT_SCAN` bytes or more skips the
 /// `contains` check. The `memchr` crate (AVX2) is several times faster than
 /// core's `contains` (2 words a step) on long text, and one scan is enough.
 /// Go does one `strings.IndexByte` scan. Short text keeps the check.
@@ -305,6 +305,11 @@ pub fn go_to_valid_utf8(s: &str) -> Cow<'_, str> {
 /// byte that Go `utf8.DecodeRuneInString` reads as RuneError of size 1
 /// becomes one invalid byte unit, and each real U+FDD0 becomes M + M.
 pub fn go_string_from_bytes(bytes: Vec<u8>) -> String {
+    // PERF: one pass for a file that is all ASCII, as most files are.
+    let bytes = match goport_cell::window::ascii_text(bytes) {
+        Ok(text) => return text,
+        Err(bytes) => bytes,
+    };
     match String::from_utf8(bytes) {
         Ok(text) => go_string_from_utf8(text),
         Err(err) => {

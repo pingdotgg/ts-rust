@@ -459,6 +459,8 @@ go_enum!(CachedTypeKind, i32 {
     DECORATOR_CONTEXT_STATIC = 19; // CachedTypeKindDecoratorContextStatic
     DECORATOR_CONTEXT_PRIVATE = 20; // CachedTypeKindDecoratorContextPrivate
     DECORATOR_CONTEXT_PRIVATE_STATIC = 21; // CachedTypeKindDecoratorContextPrivateStatic
+    SIMPLIFIED_CONDITIONAL_TYPE_FOR_READING = 22; // CachedTypeKindSimplifiedConditionalTypeForReading
+    SIMPLIFIED_CONDITIONAL_TYPE_FOR_WRITING = 23; // CachedTypeKindSimplifiedConditionalTypeForWriting
 });
 
 go_flags!(InferenceFlags, u32 {
@@ -811,6 +813,7 @@ go_flags!(NodeCheckFlags, u32 {
     IN_CHECK_IDENTIFIER = 0x400000; // NodeCheckFlagsInCheckIdentifier
     INITIALIZER_IS_UNDEFINED = 0x1000000; // NodeCheckFlagsInitializerIsUndefined
     INITIALIZER_IS_UNDEFINED_COMPUTED = 0x2000000; // NodeCheckFlagsInitializerIsUndefinedComputed
+    SIGNATURE_DEFERRED = 0x4000000; // PORT: not in Go (`Checker::is_foreign_file_node`)
 });
 
 go_flags!(TypeFlags, u32 {

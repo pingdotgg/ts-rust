@@ -23,10 +23,7 @@ static GLOBAL_CONSOLE_METHOD_ALTERNATIVES: &[(&str, &str)] = &[
 // Go: rules/global_console.go GlobalConsole
 pub static GLOBAL_CONSOLE: Rule = Rule {
     name: "globalConsole",
-    group: "effectNative",
-    description: "Warns when using console methods outside Effect generators instead of Effect.log/Logger",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377064],
     run: run_global_console_rule,
 };
@@ -38,10 +35,7 @@ fn run_global_console_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 // Go: rules/global_console.go GlobalConsoleInEffect
 pub static GLOBAL_CONSOLE_IN_EFFECT: Rule = Rule {
     name: "globalConsoleInEffect",
-    group: "effectNative",
-    description: "Warns when using console methods inside Effect generators instead of Effect.log/Logger",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377065],
     run: run_global_console_in_effect,
 };
@@ -94,7 +88,7 @@ fn run_global_console(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> V
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, message, check_in_effect, n);
     }

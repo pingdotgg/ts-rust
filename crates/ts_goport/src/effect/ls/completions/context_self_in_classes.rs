@@ -14,8 +14,6 @@ use crate::ls::prelude::*;
 /// contextSelfInClasses provides completion items for Effect context/service class
 /// constructors when the cursor is in the extends clause of a class declaration.
 pub static CONTEXT_SELF_IN_CLASSES: Completion = Completion {
-    name: "contextSelfInClasses",
-    description: "Provides Context.Tag / Context.Service completions in extends clauses",
     run: run_context_self_in_classes,
 };
 
@@ -166,6 +164,6 @@ pub fn compute_service_tag_key(
 // hook's checker lease enters the program), as
 // `rules::deterministic_keys::get_package_json_directory` does.
 fn get_completion_package_json_directory(sf: Node) -> String {
-    let meta = get_source_file_meta_data(&source_file_info(sf).path);
+    let meta = get_source_file_meta_data(source_file_info(sf).path());
     meta.package_json_directory
 }

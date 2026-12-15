@@ -6,9 +6,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/unsafe_effect_type_assertion.go:11 UnsafeEffectTypeAssertionFix
 pub static UNSAFE_EFFECT_TYPE_ASSERTION_FIX: Fixable = Fixable {
-    name: "unsafeEffectTypeAssertion",
-    description: "Remove the unsafe assertion",
-    // Go: tsdiag.This_type_assertion_unsafely_narrows_the_error_or_requirements_channels_effect_unsafeEffectTypeAssertion
     error_codes: &[377075],
     fix_ids: &["unsafeEffectTypeAssertion_fix"],
     run: run_unsafe_effect_type_assertion_fix,

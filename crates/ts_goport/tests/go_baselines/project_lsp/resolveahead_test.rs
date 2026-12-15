@@ -411,10 +411,8 @@ os_child_test! {
 }
 
 os_child_test! {
-    /// A load keeps the module names and their usages of each parse for the
-    /// next loads (compiler/file_loader.rs `import_names`): an import edit
-    /// in another file resolves the names of `src/modes.ts` with the modes
-    /// of a load that reads the nodes (a serial load keeps none).
+    /// An import edit in another file resolves the names of `src/modes.ts`,
+    /// whose parse stays, with the modes of a serial load.
     fn keeps_the_module_names_and_modes_of_an_unchanged_file() {
         same_with_and_without("modes", &|session, root| {
             write(

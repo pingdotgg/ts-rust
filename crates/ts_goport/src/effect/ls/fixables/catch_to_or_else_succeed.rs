@@ -7,9 +7,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/catch_to_or_else_succeed.go:11 CatchToOrElseSucceedFix
 pub static CATCH_TO_OR_ELSE_SUCCEED_FIX: Fixable = Fixable {
-    name: "catchToOrElseSucceed",
-    description: "Replace Effect.catch + Effect.succeed with Effect.orElseSucceed",
-    // Go: tsdiag.Effect_orElseSucceed_expresses_the_same_recovery_more_directly_than_Effect_0_followed_by_Effect_succeed_effect_catchToOrElseSucceed
     error_codes: &[377095],
     fix_ids: &["catchToOrElseSucceed_fix"],
     run: run_catch_to_or_else_succeed_fix,

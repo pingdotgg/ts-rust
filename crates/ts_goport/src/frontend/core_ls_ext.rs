@@ -7,9 +7,10 @@
 use crate::frontend::prelude::*;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash};
+use std::sync::Arc;
 
 // PORT: Go `==` on a `comparable` value. Go compares pointers by address, so
-// `Rc` compares with `Rc::ptr_eq` (map-project decision 2), while strings,
+// `Rc` and `Arc` compare with `ptr_eq` (map-project decision 2), while strings,
 // numbers and handles compare by value. `DiffMaps` and `DiffOrderedMaps`
 // use it for their values.
 pub trait GoComparable {
@@ -47,6 +48,12 @@ go_comparable_by_value!(
 impl<T: ?Sized> GoComparable for Rc<T> {
     fn go_eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(self, other)
+    }
+}
+
+impl<T: ?Sized> GoComparable for Arc<T> {
+    fn go_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(self, other)
     }
 }
 

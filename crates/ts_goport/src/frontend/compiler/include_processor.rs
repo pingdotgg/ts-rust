@@ -359,7 +359,7 @@ impl IncludeProcessor {
     ) -> Option<Vec<Diagnostic>> {
         // PORT: Go `file ast.HasFileName` is the redirect file or the source
         // file. Both are kept, and `file_name`/`path` read the one that is set.
-        let mut source_file: Option<Rc<ParsedSourceFile>> = None;
+        let mut source_file: Option<Arc<SourceFile>> = None;
         let redirects_file: Option<&RedirectsFile> = program
             .redirect_files_by_path
             .as_ref()
@@ -409,9 +409,9 @@ impl IncludeProcessor {
         if let Some(source_file) = &source_file
             && (source_file.external_module_indicator.is_some()
                 || (self.program_bound.load(Ordering::Acquire)
-                    && super::program_new::is_external_or_common_js_module_of(source_file)))
+                    && source_file.common_js_module_indicator().is_some()))
         {
-            let meta_data = program.get_source_file_meta_data(&file.path());
+            let meta_data = program.get_source_file_meta_data(file.path());
             // ts#64159 (includeprocessor.go:168): the package.json name is
             // `PackageJsonDirectory.ResolveFile("package.json")`, so one in
             // the root is "/package.json" (N: "//package.json").

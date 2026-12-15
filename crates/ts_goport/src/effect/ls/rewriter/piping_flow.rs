@@ -486,8 +486,7 @@ fn is_piping_flow_argument(kind: TransformationKind) -> bool {
 }
 
 // Go: rewriter/piping_flow.go:385 nodeWithin
-fn node_within(node: Node, ancestor: Node) -> bool {
-    let mut node = node;
+fn node_within(mut node: Node, ancestor: Node) -> bool {
     while node.is_some() {
         if node == ancestor {
             return true;

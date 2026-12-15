@@ -14,8 +14,8 @@ type Nb = Rc<RefCell<NodeBuilderImpl>>;
 // PORT: small readers for `b.ctx` and `b.e`. Each one takes and drops the
 // borrow, so callers never hold it across a Checker call.
 // Go `b.ctx.<field>`. The context is its own `Rc<RefCell<..>>`. The readers
-// borrow `b`, then `b.ctx`, in one expression, with no `Rc` clone (nbctx1).
-// Rule (nbctx1): inside a `let b = b.borrow();` block, and inside an
+// borrow `b`, then `b.ctx`, in one expression, with no `Rc` clone.
+// Rule: inside a `let b = b.borrow();` block, and inside an
 // `nb_ctx` or `nb_ctx_mut` closure, touch ctx fields only. Make no Checker,
 // tracker or builder call there. The borrows of `b` and `b.ctx` live to the
 // end of the block. A Checker call can reach the cached to-string builder
@@ -459,17 +459,20 @@ impl Checker {
             };
         }
 
-        let context_file = enclosing_file;
         let mut resolution_mode = override_import_mode;
         if resolution_mode == ResolutionMode::NONE && original_module_specifier.is_some() {
-            resolution_mode = get_mode_for_usage_location(context_file, original_module_specifier);
-        } else if resolution_mode == ResolutionMode::NONE && context_file.is_some() {
-            resolution_mode = get_default_resolution_mode_for_file(context_file);
+            resolution_mode =
+                get_mode_for_usage_location(enclosing_file, original_module_specifier);
+        } else if resolution_mode == ResolutionMode::NONE && enclosing_file.is_some() {
+            resolution_mode = get_default_resolution_mode_for_file(enclosing_file);
         }
-        let cache_key = (source_file_info(context_file).path.clone(), resolution_mode);
+        let cache_key = (
+            source_file_info(enclosing_file).path().0.clone(),
+            resolution_mode,
+        );
         let cached = {
             let mut nb = b.borrow_mut();
-            let links = nb.symbol_links.get(symbol);
+            let links = nb.symbol_links.entry(symbol).or_default();
             let cache = links.specifier_cache.get_or_insert_with(FxHashMap::default);
             cache.get(&cache_key).cloned()
         };
@@ -500,7 +503,7 @@ impl Checker {
                 symbol,
                 self,
                 specifier_compiler_options,
-                &context_file,
+                &enclosing_file,
                 &host,
                 &ms::UserPreferences {
                     import_module_specifier_preference: specifier_pref,
@@ -525,7 +528,8 @@ impl Checker {
         }
         b.borrow_mut()
             .symbol_links
-            .get(symbol)
+            .entry(symbol)
+            .or_default()
             .specifier_cache
             .get_or_insert_with(FxHashMap::default)
             .insert(cache_key, result.clone());
@@ -673,9 +677,9 @@ impl Checker {
                 name_node = self.nb_new_string_literal(b, &name);
                 nb_add_approximate_length(b, 2);
             }
-            let value_node = self.nb_new_string_literal(b, &value);
+            let value_node = self.nb_new_string_literal(b, value);
             attributes.push(f.new_import_attribute(name_node, value_node));
-            nb_add_approximate_length(b, (go_len(&name) + go_len(&value) + 4) as i32); // `name: "value"`
+            nb_add_approximate_length(b, (go_len(&name) + go_len(value) + 4) as i32); // `name: "value"`
         }
         if attributes.is_empty() {
             return Node::NIL;
@@ -1741,7 +1745,8 @@ impl Checker {
             } else {
                 t
             };
-            self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
+            self.value_symbol_links(symbol)
+                .set_resolved_type(resolved_type);
             rest_params.push(symbol);
         }
         let mut result = sig_parameters[0..rest_index].to_vec();

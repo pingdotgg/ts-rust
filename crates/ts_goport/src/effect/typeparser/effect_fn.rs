@@ -123,8 +123,7 @@ pub fn is_generator_function_node(node: Node) -> bool {
     if node.is_nil() || node.kind() != SyntaxKind::FunctionExpression {
         return false;
     }
-    let fn_ = node;
-    fn_.asterisk_token().is_some()
+    node.asterisk_token().is_some()
 }
 
 impl TypeParser<'_> {
@@ -140,12 +139,11 @@ impl TypeParser<'_> {
             return out_types;
         }
 
-        let call_node = call;
         for i in 0..pipe_args.len() {
             let arg_index = trailing_start_index + i;
             let contextual_type = self
                 .checker
-                .get_contextual_type_for_argument_at_index_exported(call_node, arg_index as i32);
+                .get_contextual_type_for_argument_at_index_exported(call, arg_index as i32);
             if contextual_type.is_nil() {
                 continue;
             }
@@ -227,12 +225,11 @@ impl TypeParser<'_> {
         }
 
         cached!(self, effect_fn_call, node, 'compute: {
-            let call = node;
-            if call.argument_list().is_nil() || call.arguments().is_empty() {
+            if node.argument_list().is_nil() || node.arguments().is_empty() {
                 break 'compute None;
             }
 
-            let arguments = call.arguments().to_vec();
+            let arguments = node.arguments();
             let (options_node, body_arg, pipe_args) = split_effect_fn_arguments(&arguments);
             if body_arg.is_nil() {
                 break 'compute None;
@@ -242,7 +239,7 @@ impl TypeParser<'_> {
             // Determine the expression to check for Effect.fn reference.
             // For curried calls like Effect.fn("name")(regularFn), call.Expression is a CallExpression.
             // For direct calls like Effect.fn(regularFn), call.Expression is a PropertyAccessExpression.
-            let expr = call.expression();
+            let expr = node.expression();
             if expr.is_nil() {
                 break 'compute None;
             }
@@ -252,15 +249,14 @@ impl TypeParser<'_> {
             let variant: EffectFnVariant;
 
             if expr.kind() == SyntaxKind::CallExpression {
-                let inner_call = expr;
-                if inner_call.expression().is_nil() {
+                if expr.expression().is_nil() {
                     break 'compute None;
                 }
-                expression_to_check = inner_call.expression();
+                expression_to_check = expr.expression();
 
                 // Extract trace expression from curried form: Effect.fn("name")(...)
-                if !inner_call.argument_list().is_nil() && !inner_call.arguments().is_empty() {
-                    trace_expression = inner_call.arguments().get(0);
+                if !expr.argument_list().is_nil() && !expr.arguments().is_empty() {
+                    trace_expression = expr.arguments().get(0);
                 }
             } else {
                 expression_to_check = expr;
@@ -293,23 +289,22 @@ impl TypeParser<'_> {
 
             let mut effect_module = Node::NIL;
             if expression_to_check.kind() == SyntaxKind::PropertyAccessExpression {
-                let property_access = expression_to_check;
-                effect_module = property_access.expression();
+                effect_module = expression_to_check.expression();
             }
 
             Some(Rc::new(EffectFnCallResult {
-                call,
+                call: node,
                 variant,
                 effect_module,
                 options_node,
                 function_node: body_arg,
                 function_return_type: self.build_effect_fn_function_return_type(
-                    call,
+                    node,
                     trailing_start_index,
                     &pipe_args,
                 ),
                 pipe_args_out_type: self.build_effect_fn_pipe_args_out_type(
-                    call,
+                    node,
                     trailing_start_index,
                     &pipe_args,
                 ),

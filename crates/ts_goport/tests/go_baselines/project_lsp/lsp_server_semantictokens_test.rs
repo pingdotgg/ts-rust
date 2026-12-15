@@ -20,7 +20,7 @@ child_test! {
             if req.method == lsproto::Method::CLIENT_REGISTER_CAPABILITY
                 || req.method == lsproto::Method::CLIENT_UNREGISTER_CAPABILITY
             {
-                return Some(result_response(req, Box::new(lsproto::Null)));
+                return Some(result_response(req, lsproto::Null));
             }
             None
         });

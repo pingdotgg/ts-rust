@@ -6,6 +6,7 @@
 //! struct and its fields are in `parser_p1.rs` (U4).
 
 use crate::frontend::prelude::*;
+use crate::gostd::strings;
 
 impl<'a> Parser<'a> {
     // Go: parser/parser.go:5583 parseTemplateExpression
@@ -550,7 +551,7 @@ impl<'a> Parser<'a> {
             } else {
                 self.node_pos()
             };
-            let text = self.scanner.token_value();
+            let text = self.scanner.token_value_name();
             self.next_token_without_check();
             let node = self.new_identifier(text);
             return self.finish_node(node, pos);
@@ -601,8 +602,8 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser/parser.go:5947 newNodeList
-    // PORT: Go sets `list.Loc` after `NewNodeList`. Rust lists are immutable
-    // once created, so the factory takes the range at creation.
+    // PORT: Go sets `list.Loc` after `NewNodeList`. Here the factory takes
+    // the range.
     pub fn new_node_list(&mut self, loc: TextRange, nodes: &[Node]) -> NodeList {
         let loc = self.jsdoc_tail_range(loc);
         self.factory.new_node_list_with_loc(nodes, loc)
@@ -643,52 +644,17 @@ impl<'a> Parser<'a> {
             flags |= NodeFlags::THIS_NODE_HAS_ERROR;
             self.set_has_parse_error(false);
         }
-        // PORT: one store access for the Go `Loc` and `Flags` writes and
-        // `overrideParentInImmediateChildren` (see there). A node of the
-        // parse store has no binder flags yet, so `Flags |= flags` equals Go
-        // `node.Flags = node.Flags | flags`.
-        match finish_store_node_and_parents(node, loc, flags) {
-            FinishedStoreNode::All => {
-                #[cfg(debug_assertions)]
-                debug_check_store_parents(node);
-            }
-            FinishedStoreNode::LocAndFlags => {
-                self.current_parent = node;
-                set_parent_in_children_generic(node, node);
-                self.current_parent = Node::NIL;
-            }
-            FinishedStoreNode::NotStore => {
-                set_node_loc(node, loc);
-                set_node_flags(node, node.flags() | flags);
-                self.override_parent_in_immediate_children(node);
-            }
+        set_node_loc(node, loc);
+        set_node_flags(node, node.flags() | flags);
+        if !self.factory.sets_parents() {
+            self.override_parent_in_immediate_children(node);
         }
         node
     }
 
     // Go: parser/parser.go:5974 overrideParentInImmediateChildren
-    // PORT: Go calls the `p.setParentFromContext` closure field (set in
-    // initializeClosures: `n.Parent = p.currentParent; return false`). The
-    // closure body is in the two walks below, because the visitor cannot
-    // borrow the parser while `for_each_child` runs.
-    // PERF: R2-5. The same visit writes the binder child links of `node`
-    // (`StoreChildLinks`), while its data is hot, so the binder can walk
-    // the children without loading the node data (`bind_each_child`).
-    // PERF: R3-2. A node of the parse store whose children are all nodes of
-    // that store (nearly every node) takes one store borrow for the whole
-    // visit (`set_parent_in_store_children`). Any other node takes the
-    // generic walk. Debug builds run the generic walk after the fast one
-    // and check that it writes the same parents and links.
     pub fn override_parent_in_immediate_children(&mut self, node: Node) {
-        self.current_parent = node;
-        let parent = self.current_parent;
-        if set_parent_in_store_children(parent) {
-            #[cfg(debug_assertions)]
-            debug_check_store_parents(parent);
-        } else {
-            set_parent_in_children_generic(node, parent);
-        }
-        self.current_parent = Node::NIL;
+        node.set_parent_of_children();
     }
 
     // Go: parser/parser.go:5980 nextTokenIsSlash
@@ -897,7 +863,16 @@ impl<'a> Parser<'a> {
 
     // Go: parser/parser.go:6125 isStartOfDeclaration
     pub fn is_start_of_declaration(&mut self) -> bool {
-        self.look_ahead(Parser::scan_start_of_declaration)
+        // PERF: the first token is enough for these, so no state is saved.
+        matches!(
+            self.token,
+            SyntaxKind::VarKeyword
+                | SyntaxKind::LetKeyword
+                | SyntaxKind::ConstKeyword
+                | SyntaxKind::FunctionKeyword
+                | SyntaxKind::ClassKeyword
+                | SyntaxKind::EnumKeyword
+        ) || self.look_ahead(Parser::scan_start_of_declaration)
     }
 
     // Go: parser/parser.go:6160 scanStartOfDeclaration
@@ -1203,14 +1178,13 @@ impl<'a> Parser<'a> {
         {
             return false;
         }
-        (self.token as u16) > (SyntaxKind::LAST_RESERVED_WORD as u16)
+        self.token > SyntaxKind::LAST_RESERVED_WORD
     }
 
     // Go: parser/parser.go:6321 isBindingIdentifier
     pub fn is_binding_identifier(&self) -> bool {
         // `let await`/`let yield` in [Yield] or [Await] are allowed here and disallowed in the binder.
-        self.token == SyntaxKind::Identifier
-            || (self.token as u16) > (SyntaxKind::LAST_RESERVED_WORD as u16)
+        self.token == SyntaxKind::Identifier || self.token > SyntaxKind::LAST_RESERVED_WORD
     }
 
     // Go: parser/parser.go:6326 isImportAttributeName
@@ -1387,49 +1361,26 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// R3-2, debug builds: runs the generic walk after the store walk set the
-/// parents of the children of `parent`, and checks that it writes the same
-/// parents and links.
-#[cfg(debug_assertions)]
-fn debug_check_store_parents(parent: Node) {
-    let fast = debug_store_child_link_state(parent);
-    set_parent_in_children_generic(parent, parent);
-    debug_assert_eq!(
-        fast,
-        debug_store_child_link_state(parent),
-        "R3-2: the store walk differs from the generic walk"
-    );
-}
-
-/// The body of `override_parent_in_immediate_children` through the node
-/// reads (`StoreChildLinks`): the path for a node that
-/// `set_parent_in_store_children` does not take.
-// PORT: Go calls the `p.setParentFromContext` closure field (set in
-// initializeClosures: `n.Parent = p.currentParent; return false`).
-fn set_parent_in_children_generic(node: Node, parent: Node) {
-    let mut links = StoreChildLinks::new(parent);
-    node.for_each_child(|n| {
-        if !links.set_parent(n) {
-            set_node_parent(n, parent);
-        }
-        false
-    });
-}
-
 // Go: parser/parser.go:6447 isReservedWord
 pub fn is_reserved_word(token: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_RESERVED_WORD as u16) <= (token as u16)
-        && (token as u16) <= (SyntaxKind::LAST_RESERVED_WORD as u16)
+    SyntaxKind::FIRST_RESERVED_WORD <= token && token <= SyntaxKind::LAST_RESERVED_WORD
 }
 
 // Go: parser/parser.go:6451 attachFileToDiagnostics
 // PORT: Go sets the file on shared diagnostic pointers and returns the same
 // slice. Rust diagnostics are owned, so the vector is taken and returned.
-pub fn attach_file_to_diagnostics(mut diagnostics: Vec<Diagnostic>, file: Node) -> Vec<Diagnostic> {
-    for d in &mut diagnostics {
-        d.set_file(file);
-        for r in &mut d.related_information {
-            r.set_file(file);
+pub fn attach_file_to_diagnostics(
+    mut diagnostics: Vec<Diagnostic>,
+    file: Node,
+    file_name: &str,
+) -> Vec<Diagnostic> {
+    if !diagnostics.is_empty() {
+        let name = Name::from(file_name).as_str();
+        for d in &mut diagnostics {
+            d.set_file(file, name);
+            for r in &mut d.related_information {
+                r.set_file(file, name);
+            }
         }
     }
     diagnostics
@@ -1542,7 +1493,7 @@ pub fn extract_pragmas(comment_range: CommentRange, text: &str) -> Vec<Pragma> {
                 continue;
             }
             let line_end = line_end_pos(text, pos);
-            let pragma_name = go_to_lower(&text[name_pos as usize..name_end as usize]);
+            let pragma_name = strings::to_lower(&text[name_pos as usize..name_end as usize]);
             if pragma_name == "jsx"
                 || pragma_name == "jsxfrag"
                 || pragma_name == "jsximportsource"
@@ -1571,23 +1522,6 @@ pub fn extract_pragmas(comment_range: CommentRange, text: &str) -> Vec<Pragma> {
         return pragmas;
     }
     Vec::new()
-}
-
-/// Go `strings.ToLower`.
-// PORT: Go maps each rune with `unicode.ToLower`, a one-rune mapping. Rust
-// `str::to_lowercase` uses multi-rune and context rules (U+0130, final
-// sigma). Map each char to its first lowercase char, and U+0130 to 'i' as Go
-// does.
-fn go_to_lower(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c == '\u{130}' {
-                'i'
-            } else {
-                c.to_lowercase().next().unwrap_or(c)
-            }
-        })
-        .collect()
 }
 
 // Go: parser/parser.go:6573 match
@@ -1676,10 +1610,10 @@ fn extract_quoted_string(text: &str, mut pos: i32) -> Option<&str> {
 
 impl<'a> Parser<'a> {
     // Go: parser/parser.go:6640 processPragmasIntoFields
-    // PORT: Go `context *ast.SourceFile` is the U4 `ParsedSourceFile` field
+    // PORT: Go `context *ast.SourceFile` is the `SourceFileInfo` field
     // struct. Go `[]*ast.FileReference` is `Vec<FileReference>` and the nil
     // `CheckJsDirective` is `None`.
-    pub fn process_pragmas_into_fields(&mut self, context: &mut ParsedSourceFile) {
+    pub fn process_pragmas_into_fields(&mut self, context: &mut SourceFileInfo) {
         context.check_js_directive = None;
         context.referenced_files = Vec::new();
         context.type_reference_directives = Vec::new();
@@ -1858,30 +1792,20 @@ impl<'a> Parser<'a> {
     // PORT: Go `fallthrough` from the Parameter, PropertyDeclaration and
     // MethodDeclaration case (first switch) and from the class and function
     // case (second switch) is written as a shared follow-up block.
-    // PERF: parsefast2. A node flag read is a store access here. A node
-    // gets JAVA_SCRIPT_FILE only from the context flags, which have it for
-    // the whole parse of a JS file (`initialize_state`) and never in another
-    // parse, so a non-JS parse returns with no read. That test is inline;
-    // the rest of the check is out of line.
     #[inline]
     pub fn check_js_syntax(&mut self, node: Node) -> Node {
-        if !self.context_flags.intersects(NodeFlags::JAVA_SCRIPT_FILE) {
-            debug_assert!(!node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE));
-            return node;
-        }
-        self.check_js_syntax_in_js_file(node)
-    }
-
-    /// `check_js_syntax` in the parse of a JS file.
-    #[inline(never)]
-    fn check_js_syntax_in_js_file(&mut self, node: Node) -> Node {
-        if !node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE)
-            || node
+        if node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE)
+            && !node
                 .flags()
                 .intersects(NodeFlags::JS_DOC | NodeFlags::REPARSED)
         {
-            return node;
+            self.check_js_node_syntax(node);
         }
+        node
+    }
+
+    /// `check_js_syntax` of a node that was written in a JS file.
+    fn check_js_node_syntax(&mut self, node: Node) {
         let kind = node.kind();
         let mut check_signature_or_type = false;
         match kind {
@@ -2118,7 +2042,6 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        node
     }
 }
 

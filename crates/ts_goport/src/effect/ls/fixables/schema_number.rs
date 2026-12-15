@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/schema_number.go:13 SchemaNumberFix
 pub static SCHEMA_NUMBER_FIX: Fixable = Fixable {
-    name: "schemaNumber",
-    description: "Replace Schema.Number APIs with finite variants",
-    // Go: tsdiag.This_Schema_number_API_accepts_NaN_Infinity_and_Infinity_Use_0_for_finite_domain_numbers_If_non_finite_values_are_intentional_disable_this_diagnostic_for_that_line_effect_schemaNumber
     error_codes: &[377098],
     fix_ids: &["schemaNumber_fix"],
     run: run_schema_number_fix,

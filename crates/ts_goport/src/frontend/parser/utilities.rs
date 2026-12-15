@@ -12,22 +12,6 @@ use crate::frontend::prelude::*;
 
 // ── parser/utilities.go ────────────────────────────────────────────────
 
-/// Go `node.Kind` and `node.Flags` of a node of this parse, with one store
-/// read. The parser's own nodes are in the active store of this thread
-/// (`active_store_header`), where `Node::kind` and `Node::flags` read the
-/// same header twice. Any other node takes those two reads.
-// PERF: parsefast2. Go reads two fields; each read is a store access here.
-#[inline]
-pub(crate) fn parsed_kind_and_flags(node: Node) -> (SyntaxKind, NodeFlags) {
-    match crate::ast::active_store_header(node) {
-        Some(header) => {
-            debug_assert_eq!((header.kind, header.flags), (node.kind(), node.flags()));
-            (header.kind, header.flags)
-        }
-        None => (node.kind(), node.flags()),
-    }
-}
-
 // Go: parser/utilities.go:11 getLanguageVariant
 pub fn get_language_variant(script_kind: ScriptKind) -> LanguageVariant {
     match script_kind {
@@ -103,7 +87,7 @@ pub(super) fn is_js_doc_like_text(text: &str) -> bool {
 
 /// Go `ast.SourceFileParseOptions`.
 // Go: ast/parseoptions.go:8 SourceFileParseOptions
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SourceFileParseOptions {
     pub file_name: String,
     pub path: Path,
@@ -112,7 +96,7 @@ pub struct SourceFileParseOptions {
 
 /// Go `ast.ExternalModuleIndicatorOptions`.
 // Go: ast/parseoptions.go:14 ExternalModuleIndicatorOptions
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ExternalModuleIndicatorOptions {
     pub jsx: bool,
     pub force: bool,
@@ -166,39 +150,25 @@ fn is_file_forced_to_be_module_by_format(
 }
 
 // Go: ast/parseoptions.go:56 SetExternalModuleIndicator
-// PORT: Go takes `*ast.SourceFile`. The SourceFile fields live in
-// `ParsedSourceFile` (plan contract 6).
 pub fn set_external_module_indicator(
-    file: &mut ParsedSourceFile,
+    root: Node,
+    file: &mut SourceFileInfo,
     opts: ExternalModuleIndicatorOptions,
 ) {
-    file.external_module_indicator = get_external_module_indicator(file, opts);
-}
-
-thread_local! {
-    /// Set when `get_external_module_indicator` reads its options. A
-    /// detached parse reports it (`parse_source_file_detached`).
-    static MODULE_INDICATOR_OPTIONS_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(crate) fn reset_module_indicator_options_read() {
-    MODULE_INDICATOR_OPTIONS_READ.with(|read| read.set(false));
-}
-
-pub(crate) fn module_indicator_options_read() -> bool {
-    MODULE_INDICATOR_OPTIONS_READ.with(std::cell::Cell::get)
+    file.external_module_indicator = get_external_module_indicator(root, file, opts);
 }
 
 // Go: ast/parseoptions.go:60 getExternalModuleIndicator
 fn get_external_module_indicator(
-    file: &ParsedSourceFile,
+    root: Node,
+    file: &mut SourceFileInfo,
     opts: ExternalModuleIndicatorOptions,
 ) -> Node {
     if file.script_kind == ScriptKind::JSON {
         return Node::NIL;
     }
 
-    let node = is_file_probably_external_module(file.root);
+    let node = is_file_probably_external_module(root);
     if node.is_some() {
         return node;
     }
@@ -207,63 +177,19 @@ fn get_external_module_indicator(
         return Node::NIL;
     }
 
-    MODULE_INDICATOR_OPTIONS_READ.with(|read| read.set(true));
+    file.reads_module_indicator_options = true;
     if opts.jsx {
-        let node = is_file_module_from_using_jsx_tag(file.root);
+        let node = is_file_module_from_using_jsx_tag(root);
         if node.is_some() {
             return node;
         }
     }
 
     if opts.force {
-        return file.root;
+        return root;
     }
 
     Node::NIL
-}
-
-/// PORT: not in Go (perf). `file` as a parse of its text with `opts` gives
-/// it, so a watch build can keep a parse after a config change: `file`
-/// itself for its own options, a copy with `opts` when the two differ only
-/// in module indicator options that its parse did not read, else `None`.
-/// Go parses the file again. A parse reads its module indicator options
-/// only in `get_external_module_indicator`, and only when the file has no
-/// import, export or `import.meta` and is not a declaration or JSON file:
-/// the parse worker rule (`read_module_indicator_options`). The copy has
-/// the same nodes and the new options, which a later `UpdateProgram` and
-/// the watch fast path read (Go `oldFile.ParseOptions()`).
-#[must_use]
-pub fn parse_with_options(
-    file: &Rc<ParsedSourceFile>,
-    opts: &SourceFileParseOptions,
-) -> Option<Rc<ParsedSourceFile>> {
-    let own = file.parse_options();
-    if own == opts {
-        return Some(file.clone());
-    }
-    if own.file_name != opts.file_name
-        || own.path != opts.path
-        || reads_module_indicator_options(file)
-        || !file.content_mapper().is_empty()
-    {
-        return None;
-    }
-    Some(Rc::new(ParsedSourceFile {
-        parse_options: opts.clone(),
-        ..(**file).clone()
-    }))
-}
-
-/// PORT: not in Go (see `parse_with_options`). True when the parse of
-/// `file` read its module indicator options (`get_external_module_indicator`):
-/// a file that is not JSON or a declaration file and has no import, export
-/// or `import.meta`.
-#[must_use]
-// PERF: the statement walk goes last, so a lib file needs none.
-pub fn reads_module_indicator_options(file: &ParsedSourceFile) -> bool {
-    file.script_kind != ScriptKind::JSON
-        && !file.is_declaration_file
-        && is_file_probably_external_module(file.root).is_nil()
 }
 
 // Go: ast/parseoptions.go:86 isFileProbablyExternalModule

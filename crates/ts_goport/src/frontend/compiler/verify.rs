@@ -258,18 +258,17 @@ impl NewProgram {
                         key,
                         |key_props: Node| {
                             let initializer = key_props.initializer();
-                            if is_array_literal_expression(initializer) {
-                                let elements = initializer.element_list();
-                                if elements.is_some() && elements.nodes().len() > value_index {
-                                    let diag = create_diagnostic_for_node_in_source_file(
-                                        syntax.source_file,
-                                        elements.nodes().get(value_index),
-                                        message,
-                                        args.to_vec(),
-                                    );
-                                    self.program_diagnostics.push(diag);
-                                    return Some(self.program_diagnostics.len() - 1);
-                                }
+                            if is_array_literal_expression(initializer)
+                                && initializer.elements().len() > value_index
+                            {
+                                let diag = create_diagnostic_for_node_in_source_file(
+                                    syntax.source_file,
+                                    initializer.elements()[value_index],
+                                    message,
+                                    args.to_vec(),
+                                );
+                                self.program_diagnostics.push(diag);
+                                return Some(self.program_diagnostics.len() - 1);
                             }
                             None
                         },
@@ -474,7 +473,7 @@ impl NewProgram {
             // PORT: the diagnostics are collected first, then added, so the
             // loop over `self.files` does not overlap the mutable borrow.
             let mut not_listed: Vec<Rc<ProcessingDiagnostic>> = Vec::new();
-            for file in &self.files {
+            for file in self.files.iter() {
                 // ts#64407
                 let root_path = match file.canonical_source_file() {
                     Some(canonical) => canonical.path().clone(),
@@ -692,7 +691,7 @@ impl NewProgram {
             // Check if rootDir inferred changed and issue diagnostic
             let dir = self.common_source_directory();
             let mut emitted_files: Vec<String> = Vec::new();
-            for file in &self.files {
+            for file in self.files.iter() {
                 // #4699: Go `sourceFileMayBeEmitted(file, p, false, false)`.
                 if !file.is_declaration_file && source_file_may_be_emitted(file, self, false, false)
                 {
@@ -969,7 +968,7 @@ impl NewProgram {
             let mut emit_file_names: Vec<String> = Vec::new();
             // ts#64581: the content-mapped files of this project whose mapper
             // writes a runtime output.
-            let external_output_source_files: Vec<Rc<ParsedSourceFile>> = self
+            let external_output_source_files: Vec<Arc<SourceFile>> = self
                 .source_files()
                 .iter()
                 .filter(|source_file| {
@@ -986,8 +985,7 @@ impl NewProgram {
             for_each_emitted_file(
                 self,
                 &options,
-                |emit_file_names_of_file: &OutputPaths,
-                 _source_file: Option<&Rc<ParsedSourceFile>>| {
+                |emit_file_names_of_file: &OutputPaths, _source_file: Option<&Arc<SourceFile>>| {
                     emit_file_names.push(emit_file_names_of_file.js_file_path().to_string());
                     emit_file_names
                         .push(emit_file_names_of_file.source_map_file_path().to_string());

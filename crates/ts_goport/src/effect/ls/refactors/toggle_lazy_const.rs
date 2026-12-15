@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: refactors/toggle_lazy_const.go:12 ToggleLazyConst
 pub static TOGGLE_LAZY_CONST: Refactor = Refactor {
-    name: "toggleLazyConst",
-    description: "Toggle lazy const",
-    kind: "rewrite.effect.toggleLazyConst",
     run: run_toggle_lazy_const,
 };
 
@@ -69,10 +66,9 @@ fn run_toggle_lazy_const(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeAction> {
 
     // Check if this is a zero-param arrow with expression body → unwrap
     if initializer.kind() == SyntaxKind::ArrowFunction {
-        let af = initializer;
-        if af.parameters().is_empty() && af.body().is_some() {
+        if initializer.parameters().is_empty() && initializer.body().is_some() {
             // Unwrap: remove the `() => ` prefix and any trailing content
-            let body = af.body();
+            let body = initializer.body();
             let action = ctx.new_refactor_action("Toggle lazy const", |tracker| {
                 // Delete from body.end to initializer.end (trailing content after body)
                 if body.end() != initializer.end() {

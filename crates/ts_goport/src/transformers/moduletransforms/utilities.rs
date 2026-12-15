@@ -155,16 +155,6 @@ pub(crate) fn try_get_module_name_from_declaration(
     )
 }
 
-// Go: transformers/moduletransforms/utilities.go:101 getExternalModuleNameFromPath
-/// Resolves a local path to a path which is absolute to the base of the emit
-pub(crate) fn get_external_module_name_from_path(
-    _file_name: &str,
-    _reference_path: &str,
-) -> String {
-    // !!!
-    String::new()
-}
-
 // Go: transformers/moduletransforms/utilities.go:108 tryRenameExternalModule
 /// Some bundlers (SystemJS builder) sometimes want to rename dependencies.
 /// Here we check if alternative name was provided for a given moduleName and return it if possible.
@@ -199,48 +189,4 @@ pub(crate) fn is_file_level_reserved_generated_identifier(
 pub(crate) fn is_simple_inlineable_expression(expression: Node) -> bool {
     !is_identifier(expression)
         && crate::transformers::utilities::is_simple_copiable_expression(expression)
-}
-
-/// Go `ast.IsExternalModule(file)` for a parsed or factory-made SourceFile.
-// PORT: `ast::is_external_module` reads `SourceFileInfo`, which only parsed
-// files have. Earlier transforms hand this unit factory SourceFiles, so read
-// the indicator through `source_file_parser_fields`.
-pub(crate) fn is_external_module_file(file: Node) -> bool {
-    external_module_indicator_of(file).is_some()
-}
-
-/// Go `file.ExternalModuleIndicator` for a parsed or factory-made SourceFile.
-pub(crate) fn external_module_indicator_of(file: Node) -> Node {
-    if is_synthetic_node(file) {
-        return source_file_parser_fields(file).external_module_indicator;
-    }
-    source_file_info(file).external_module_indicator
-}
-
-/// Go `file.CommonJSModuleIndicator` for a parsed or factory-made SourceFile.
-pub(crate) fn common_js_module_indicator_of(file: Node) -> Node {
-    if is_synthetic_node(file) {
-        return source_file_parser_fields(file).common_js_module_indicator;
-    }
-    source_file_info(file).common_js_module_indicator
-}
-
-/// Go `file.IsDeclarationFile` for a parsed or factory-made SourceFile.
-pub(crate) fn is_declaration_file_of(file: Node) -> bool {
-    if is_synthetic_node(file) {
-        return source_file_parser_fields(file).is_declaration_file;
-    }
-    source_file_info(file).is_declaration_file
-}
-
-// Go: ast/utilities.go IsEffectiveExternalModule
-/// Go `ast.IsEffectiveExternalModule` for a parsed or factory-made SourceFile.
-// PORT: see `is_external_module_file`.
-pub(crate) fn is_effective_external_module_file(
-    node: Node,
-    compiler_options: &CompilerOptions,
-) -> bool {
-    is_external_module_file(node)
-        || (is_common_js_containing_module_kind(compiler_options.get_emit_module_kind())
-            && common_js_module_indicator_of(node).is_some())
 }

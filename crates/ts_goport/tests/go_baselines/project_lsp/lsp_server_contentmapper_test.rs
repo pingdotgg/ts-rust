@@ -68,7 +68,7 @@ child_test! {
                 if req.method == lsproto::Method::WORKSPACE_CONFIGURATION {
                     return Some(result_response(
                         req,
-                        Box::new(vec![LspAny::Null, LspAny::Null, LspAny::Null, LspAny::Null]),
+                        vec![LspAny::Null, LspAny::Null, LspAny::Null, LspAny::Null],
                     ));
                 }
                 if req.method == lsproto::Method::CLIENT_REGISTER_CAPABILITY {
@@ -78,7 +78,7 @@ child_test! {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .extend(params.registrations);
-                    return Some(result_response(req, Box::new(lsproto::Null)));
+                    return Some(result_response(req, lsproto::Null));
                 }
                 if req.method == lsproto::Method::CLIENT_UNREGISTER_CAPABILITY {
                     let params = lsproto::unmarshal_params::<lsproto::UnregistrationParams>(req)
@@ -88,7 +88,7 @@ child_test! {
                         .unwrap_or_else(PoisonError::into_inner)
                         .extend(params.unregisterations);
                     let _ = unregistered_tx.try_send(());
-                    return Some(result_response(req, Box::new(lsproto::Null)));
+                    return Some(result_response(req, lsproto::Null));
                 }
                 None
             })

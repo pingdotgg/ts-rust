@@ -12,12 +12,11 @@
 //!   jobs. It drops the checker after `CHECKER_IDLE_TIMEOUT` with no job,
 //!   and ends when the program is released (`release_search_thread`).
 //! - A job gets plain data (`SearchJob`) and returns plain data
-//!   (`ItemOutcome`). The thread makes its own language service over a copy
-//!   of the program data (`SearchProgramData`, `SearchView`) and a host
-//!   (`WorkerHost`) that reads program files from the AST store. The text in
-//!   the store is the text the program was parsed from, which is the
-//!   snapshot's text of that file.
-//! - The reads that the copy does not hold (files outside the program,
+//!   (`ItemOutcome`). The thread makes its own language service over the
+//!   shared program data (`SearchProgramData`, `SearchView`) and a host
+//!   (`WorkerHost`) that reads the text of a program file from its
+//!   `SourceFile`, which is the snapshot's text of that file.
+//! - The reads that this data does not hold (files outside the program,
 //!   directories, triple-slash resolutions) go to the dispatch thread
 //!   (`HostQuery`). It answers them from the item's language service while it
 //!   waits for the results (`answer_query`).
@@ -25,9 +24,11 @@
 
 use crate::ls::prelude::*;
 
+use crate::frontend::json_ext::AnyValue;
+use crate::gostd::chan;
 use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 /// A search thread drops its checker after this long with no job.
@@ -59,9 +60,9 @@ pub struct SearchItem {
 }
 
 /// What phase 2 of an item needs on a search thread (plain data).
-struct SearchJob<Req> {
+struct SearchJob {
     item: SearchItem,
-    params: Req,
+    to_resp: OnSearchThread,
     project_id: crate::ls::autoimport::ProjectID,
     preferences: lsutil::UserPreferences,
     use_case_sensitive_file_names: bool,
@@ -69,17 +70,17 @@ struct SearchJob<Req> {
 }
 
 /// The result of phases 1 and 2 of an item, for its commit.
-pub struct ItemOutcome<Resp> {
+pub struct ItemOutcome {
     /// The original definition locations, in search order.
     pub locations: Vec<(lsproto::DocumentUri, lsproto::Position)>,
     /// The response or error; None where Go returns with neither (no
     /// language service, a canceled request, or a panic).
-    pub result: Option<Result<Resp, GoError>>,
+    pub result: Option<Result<AnyValue, GoError>>,
     /// Go `panicOccured` of the item.
     pub panic: Option<String>,
 }
 
-impl<Resp> ItemOutcome<Resp> {
+impl ItemOutcome {
     /// An item that returned before its search.
     pub fn skipped() -> Self {
         ItemOutcome {
@@ -99,14 +100,26 @@ impl<Resp> ItemOutcome<Resp> {
     }
 }
 
-/// Starts phase 2 of item number `item` on the search thread of the
-/// language service's program: `start_search::<K>`. The request's params come
-/// first.
-pub type StartSearch<Req, Resp> =
-    fn(&Req, &LanguageService, usize, SearchItem, mpsc::Sender<ToDispatch<Resp>>);
+/// The `CrossProjectSearch::to_resp` of a request with its params, for a
+/// search thread.
+pub type OnSearchThread = Box<
+    dyn Fn(
+            &LanguageService<SearchView>,
+            &Context,
+            SymbolAndEntriesData,
+            SymbolEntryTransformOptions,
+        ) -> Result<AnyValue, GoError>
+        + Send,
+>;
 
-/// Phase 2 of an item on a search thread: `run_search::<K>`.
-type SearchOnThread<Req, Resp> = fn(&Rc<SearchView>, SearchJob<Req>) -> ItemOutcome<Resp>;
+/// The `OnSearchThread` of request kind `K`: the `search` argument of
+/// `handle_cross_project`.
+pub fn on_search_thread<K: CrossProjectSearch>(params: &K::Req) -> OnSearchThread {
+    let params = params.clone();
+    Box::new(move |ls, ctx, data, options| {
+        K::to_resp(ls, ctx, &params, data, options).map(AnyValue::new)
+    })
+}
 
 /// A read that a search thread asks the dispatch thread for.
 pub enum HostQuery {
@@ -150,15 +163,15 @@ pub enum HostAnswer {
 }
 
 /// A message from a search thread to the dispatch thread.
-pub enum ToDispatch<Resp> {
+pub enum ToDispatch {
     Query {
         item: usize,
         query: HostQuery,
-        reply: mpsc::Sender<HostAnswer>,
+        reply: chan::Sender<HostAnswer>,
     },
     Done {
         item: usize,
-        outcome: ItemOutcome<Resp>,
+        outcome: ItemOutcome,
     },
 }
 
@@ -171,13 +184,13 @@ type Job = Box<dyn FnOnce(&Rc<SearchView>) + Send>;
 /// Sends the result of a job once. If the job is dropped before it runs (its
 /// thread stopped), it sends a panic, so that the dispatch thread never waits
 /// for it forever.
-struct JobReply<Resp> {
-    sender: Option<mpsc::Sender<ToDispatch<Resp>>>,
+struct JobReply {
+    sender: Option<chan::Sender<ToDispatch>>,
     item: usize,
 }
 
-impl<Resp> JobReply<Resp> {
-    fn send(mut self, outcome: ItemOutcome<Resp>) {
+impl JobReply {
+    fn send(mut self, outcome: ItemOutcome) {
         if let Some(sender) = self.sender.take() {
             let _ = sender.send(ToDispatch::Done {
                 item: self.item,
@@ -187,7 +200,7 @@ impl<Resp> JobReply<Resp> {
     }
 }
 
-impl<Resp> Drop for JobReply<Resp> {
+impl Drop for JobReply {
     fn drop(&mut self) {
         if let Some(sender) = self.sender.take() {
             let _ = sender.send(ToDispatch::Done {
@@ -206,42 +219,31 @@ impl<Resp> Drop for JobReply<Resp> {
 
 thread_local! {
     /// The job queue of each search thread, by program (`ProgramView::identity`).
-    static SEARCH_THREADS: RefCell<FxHashMap<usize, mpsc::Sender<Job>>> =
+    static SEARCH_THREADS: RefCell<FxHashMap<usize, chan::Sender<Job>>> =
         RefCell::new(FxHashMap::default());
 }
 
-/// `StartSearch` of request kind `K`. The result arrives on `sender` as
-/// `ToDispatch::Done`, after the host reads (`ToDispatch::Query`) that the
-/// search needs.
-pub fn start_search<K: CrossProjectSearch>(
-    params: &K::Req,
+/// Starts phase 2 of item number `item` on the search thread of the program
+/// of `ls`. The result arrives on `sender` as `ToDispatch::Done`, after the
+/// host reads (`ToDispatch::Query`) that the search needs.
+pub fn start_search(
     ls: &LanguageService,
     item: usize,
     search: SearchItem,
-    sender: mpsc::Sender<ToDispatch<K::Resp>>,
+    to_resp: OnSearchThread,
+    sender: chan::Sender<ToDispatch>,
 ) {
     let job = SearchJob {
         item: search,
-        params: params.clone(),
+        to_resp,
         project_id: ls.project_id.clone(),
         preferences: ls.active_config.clone(),
         use_case_sensitive_file_names: ls.use_case_sensitive_file_names(),
         position_encoding: ls.converters.position_encoding(),
     };
-    send_job(ls, item, job, run_search::<K>, sender);
-}
-
-/// Sends phase 2 of item `item` to the search thread of `ls`'s program.
-fn send_job<Req: Send + 'static, Resp: Send + 'static>(
-    ls: &LanguageService,
-    item: usize,
-    job: SearchJob<Req>,
-    search: SearchOnThread<Req, Resp>,
-    sender: mpsc::Sender<ToDispatch<Resp>>,
-) {
     let query_sender = sender.clone();
     let query: QueryFn = Box::new(move |query: HostQuery| -> HostAnswer {
-        let (reply, answer) = mpsc::channel();
+        let (reply, answer) = chan::channel();
         if query_sender
             .send(ToDispatch::Query { item, query, reply })
             .is_err()
@@ -256,7 +258,7 @@ fn send_job<Req: Send + 'static, Resp: Send + 'static>(
     };
     let task: Job = Box::new(move |view: &Rc<SearchView>| {
         view.begin_job(query);
-        let outcome = match std::panic::catch_unwind(AssertUnwindSafe(|| search(view, job))) {
+        let outcome = match std::panic::catch_unwind(AssertUnwindSafe(|| run_search(view, job))) {
             Ok(outcome) => outcome,
             Err(payload) => ItemOutcome::panicked(panic_occured_text(payload)),
         };
@@ -269,7 +271,7 @@ fn send_job<Req: Send + 'static, Resp: Send + 'static>(
         let jobs = threads
             .entry(program.identity())
             .or_insert_with(|| spawn_search_thread(program));
-        if let Err(mpsc::SendError(task)) = jobs.send(task) {
+        if let Err(chan::SendError(task)) = jobs.send(task) {
             // The thread stopped outside a job; start a new one.
             let new_jobs = spawn_search_thread(program);
             new_jobs.send(task).expect("a new search thread takes jobs");
@@ -335,7 +337,7 @@ pub fn answer_query(ls: &LanguageService, query: HostQuery) -> HostAnswer {
 }
 
 /// Starts the search thread of `program` and returns its job queue.
-fn spawn_search_thread(program: &compiler::NewProgram) -> mpsc::Sender<Job> {
+fn spawn_search_thread(program: &compiler::NewProgram) -> chan::Sender<Job> {
     // Go binds every file before it makes a checker (`BindSourceFiles`).
     // Bind here, so that the seed holds what binding made on this thread.
     ls_program::bind_source_files(program);
@@ -344,7 +346,7 @@ fn spawn_search_thread(program: &compiler::NewProgram) -> mpsc::Sender<Job> {
         let _program = ls_program::enter(program);
         crate::program::WorkerSeed::take()
     };
-    let (jobs, receiver) = mpsc::channel::<Job>();
+    let (jobs, receiver) = chan::channel::<Job>();
     crate::core::GoThread::new()
         .name("ls-search".to_string())
         .stack_size(crate::gostd::stack::max_stack_size())
@@ -359,7 +361,7 @@ fn spawn_search_thread(program: &compiler::NewProgram) -> mpsc::Sender<Job> {
 fn search_thread_main(
     seed: crate::program::WorkerSeed,
     data: Arc<SearchProgramData>,
-    jobs: mpsc::Receiver<Job>,
+    jobs: chan::Receiver<Job>,
 ) {
     seed.install();
     let _program = ls_program::enter_version(data.version);
@@ -368,11 +370,11 @@ fn search_thread_main(
         let job = if view.has_checker() {
             match jobs.recv_timeout(CHECKER_IDLE_TIMEOUT) {
                 Ok(job) => job,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
+                Err(chan::RecvTimeoutError::Timeout) => {
                     view.drop_checker();
                     continue;
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(chan::RecvTimeoutError::Disconnected) => break,
             }
         } else {
             match jobs.recv() {
@@ -384,12 +386,8 @@ fn search_thread_main(
     }
 }
 
-/// Phase 2 of an item of request kind `K` on a search thread
-/// (`SearchOnThread`).
-fn run_search<K: CrossProjectSearch>(
-    view: &Rc<SearchView>,
-    job: SearchJob<K::Req>,
-) -> ItemOutcome<K::Resp> {
+/// Phase 2 of an item on a search thread.
+fn run_search(view: &Rc<SearchView>, job: SearchJob) -> ItemOutcome {
     let item = &job.item;
     // Go: the queued function returns at once when the request is canceled.
     if item.ctx.err().is_some() {
@@ -409,13 +407,12 @@ fn run_search<K: CrossProjectSearch>(
         search_item(
             &ls,
             &item.ctx,
-            &job.params,
             &item.uri,
             item.position,
             item.is_rename,
             item.implementations,
             item.options,
-            |ls, ctx, params, data, options| K::to_resp(ls, ctx, params, data, options),
+            &*job.to_resp,
             &mut |_| {},
             &mut locations,
         )
@@ -439,84 +436,39 @@ fn run_search<K: CrossProjectSearch>(
     }
 }
 
-/// The program data that a search reads (see `ProgramView`), copied from a
-/// `NewProgram` on the dispatch thread. All of it is plain data.
+/// The program data that a search reads (see `ProgramView`): the tables of a
+/// `NewProgram` that threads can share.
 pub struct SearchProgramData {
     version: &'static GoProgram,
     current_directory: String,
     use_case_sensitive_file_names: bool,
-    /// Go `GetSourceFiles()`, as file roots.
-    roots: Vec<Node>,
-    /// The first index of each root in `roots`.
-    root_indexes: FxHashMap<Node, i32>,
-    /// Go `filesByPath`, as file roots.
-    by_path: FxHashMap<tspath::Path, Node>,
-    /// The paths of `by_path` that are sources of a project reference.
+    files: Arc<Vec<Arc<SourceFile>>>,
+    files_by_path: Arc<FxHashMap<tspath::Path, Arc<SourceFile>>>,
+    lib_files: Arc<FxHashMap<tspath::Path, Arc<compiler::LibFile>>>,
+    jsx_runtime_import_specifiers:
+        Option<Arc<FxHashMap<tspath::Path, compiler::JsxRuntimeImportSpecifier>>>,
+    import_helpers_import_specifiers: Option<Arc<FxHashMap<tspath::Path, Node>>>,
+    /// The paths of `files_by_path` that are sources of a project reference.
     project_reference_sources: FxHashSet<tspath::Path>,
-    /// Go `libFiles` keys.
-    default_libraries: FxHashSet<tspath::Path>,
-    /// Go `jsxRuntimeImportSpecifiers`, the specifier nodes.
-    jsx_runtime_import_specifiers: FxHashMap<tspath::Path, Node>,
-    /// Go `importHelpersImportSpecifiers`.
-    import_helpers_import_specifiers: FxHashMap<tspath::Path, Node>,
-    /// The roots of the files that have `<reference path>` or
-    /// `<reference types>` directives.
-    files_with_references: FxHashSet<Node>,
 }
 
 impl SearchProgramData {
     fn new(p: &compiler::NewProgram) -> Self {
-        let roots: Vec<Node> = p.get_source_files().iter().map(|f| f.root).collect();
-        let mut root_indexes: FxHashMap<Node, i32> = FxHashMap::default();
-        for (i, &root) in roots.iter().enumerate() {
-            root_indexes.entry(root).or_insert(i as i32);
-        }
-        let mut by_path: FxHashMap<tspath::Path, Node> = FxHashMap::default();
-        let mut project_reference_sources: FxHashSet<tspath::Path> = FxHashSet::default();
-        for (path, file) in &p.files_by_path {
-            by_path.insert(path.clone(), file.root);
-            if p.is_source_from_project_reference(path) {
-                project_reference_sources.insert(path.clone());
-            }
-        }
-        let jsx_runtime_import_specifiers: FxHashMap<tspath::Path, Node> = p
-            .jsx_runtime_import_specifiers
-            .as_ref()
-            .map(|specifiers| {
-                specifiers
-                    .iter()
-                    .map(|(path, specifier)| (path.clone(), specifier.specifier))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let import_helpers_import_specifiers: FxHashMap<tspath::Path, Node> = p
-            .import_helpers_import_specifiers
-            .as_ref()
-            .map(|specifiers| {
-                specifiers
-                    .iter()
-                    .map(|(path, &specifier)| (path.clone(), specifier))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let files_with_references: FxHashSet<Node> = p
-            .get_source_files()
-            .iter()
-            .filter(|f| !f.referenced_files.is_empty() || !f.type_reference_directives.is_empty())
-            .map(|f| f.root)
-            .collect();
         SearchProgramData {
             version: ls_program::program_version(p),
             current_directory: p.get_current_directory(),
             use_case_sensitive_file_names: p.use_case_sensitive_file_names(),
-            roots,
-            root_indexes,
-            by_path,
-            project_reference_sources,
-            default_libraries: p.lib_files.keys().cloned().collect(),
-            jsx_runtime_import_specifiers,
-            import_helpers_import_specifiers,
-            files_with_references,
+            files: Arc::clone(&p.files),
+            files_by_path: Arc::clone(&p.files_by_path),
+            lib_files: Arc::clone(&p.lib_files),
+            jsx_runtime_import_specifiers: p.jsx_runtime_import_specifiers.clone(),
+            import_helpers_import_specifiers: p.import_helpers_import_specifiers.clone(),
+            project_reference_sources: p
+                .files_by_path
+                .keys()
+                .filter(|path| p.is_source_from_project_reference(path))
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -588,27 +540,28 @@ impl SearchView {
         }
     }
 
-    /// The root of the program file named `file_name`, if the program has a
-    /// file with that path (not a redirect to another path).
-    fn program_file(&self, file_name: &str) -> Node {
-        let path = tspath::to_path(
+    fn to_path(&self, file_name: &str) -> tspath::Path {
+        tspath::to_path(
             file_name,
             &self.data.current_directory,
             self.data.use_case_sensitive_file_names,
-        );
-        match self.data.by_path.get(&path) {
-            Some(&root) if source_file_info(root).path == path.0 => root,
-            _ => Node::NIL,
-        }
+        )
+    }
+
+    /// The program file named `file_name`, if the program has a file with
+    /// that path (not a redirect to another path).
+    fn program_file(&self, file_name: &str) -> Option<&SourceFile> {
+        let path = self.to_path(file_name);
+        let file = self.data.files_by_path.get(&path)?;
+        (*file.path() == path).then_some(file)
     }
 
     // Go: project/snapshot.go ReadFile
     fn read_file(&self, file_name: &str) -> (FileText, bool) {
-        let root = self.program_file(file_name);
-        if root.is_some() {
-            return (source_file_text(root), true);
+        match self.program_file(file_name) {
+            Some(file) => (file.text.clone(), true),
+            None => self.read_other_file(file_name),
         }
-        self.read_other_file(file_name)
     }
 
     /// A file outside the program, from the item's snapshot.
@@ -632,13 +585,12 @@ impl SearchView {
 
     // Go: project/snapshot.go:97 (*Snapshot).LSPLineMap
     fn lsp_line_map(&self, file_name: &str) -> Option<Rc<lsconv::LSPLineMap>> {
-        let root = self.program_file(file_name);
-        if root.is_some() {
+        if let Some(file) = self.program_file(file_name) {
             let line_map = self
                 .line_maps
                 .borrow_mut()
-                .entry(root)
-                .or_insert_with(|| lsconv::compute_lsp_line_starts(&source_file_text(root)))
+                .entry(file.root)
+                .or_insert_with(|| lsconv::compute_lsp_line_starts(&file.text))
                 .clone();
             return Some(line_map);
         }
@@ -648,29 +600,23 @@ impl SearchView {
 
     // Go: project/snapshot.go GetECMALineInfo
     fn ecma_line_info(&self, file_name: &str) -> Option<Rc<sourcemap::lineinfo::ECMALineInfo>> {
-        let root = self.program_file(file_name);
-        if root.is_some() {
+        let line_info = |text: &FileText| {
+            Rc::new(sourcemap::lineinfo::create_ecma_line_info(
+                text,
+                compute_ecma_line_starts(text),
+            ))
+        };
+        if let Some(file) = self.program_file(file_name) {
             let line_info = self
                 .line_infos
                 .borrow_mut()
-                .entry(root)
-                .or_insert_with(|| {
-                    let text = source_file_text(root);
-                    Rc::new(sourcemap::lineinfo::create_ecma_line_info(
-                        &text,
-                        compute_ecma_line_starts(&text),
-                    ))
-                })
+                .entry(file.root)
+                .or_insert_with(|| line_info(&file.text))
                 .clone();
             return Some(line_info);
         }
         let (text, ok) = self.read_other_file(file_name);
-        ok.then(|| {
-            Rc::new(sourcemap::lineinfo::create_ecma_line_info(
-                &text,
-                compute_ecma_line_starts(&text),
-            ))
-        })
+        ok.then(|| line_info(&text))
     }
 
     fn query_bool(&self, query: HostQuery) -> bool {
@@ -694,54 +640,43 @@ impl ProgramView for SearchView {
         self.data.current_directory.clone()
     }
 
-    fn source_file_root(&self, file_name: &str) -> Node {
-        let path = tspath::to_path(
-            file_name,
-            &self.data.current_directory,
-            self.data.use_case_sensitive_file_names,
-        );
-        self.data.by_path.get(&path).copied().unwrap_or(Node::NIL)
+    fn get_source_file(&self, file_name: &str) -> Option<Arc<SourceFile>> {
+        let path = self.to_path(file_name);
+        self.data.files_by_path.get(&path).cloned()
     }
 
-    fn source_file_roots(&self) -> Vec<Node> {
-        self.data.roots.clone()
-    }
-
-    fn source_file_index(&self, file: Node) -> i32 {
-        self.data.root_indexes.get(&file).copied().unwrap_or(-1)
+    fn get_source_files(&self) -> &[Arc<SourceFile>] {
+        &self.data.files
     }
 
     fn is_source_from_project_reference(&self, path: &tspath::Path) -> bool {
-        if self.data.by_path.contains_key(path) {
+        if self.data.files_by_path.contains_key(path) {
             return self.data.project_reference_sources.contains(path);
         }
         self.query_bool(HostQuery::IsSourceFromProjectReference(path.clone()))
     }
 
     fn is_source_file_default_library(&self, path: &tspath::Path) -> bool {
-        self.data.default_libraries.contains(path)
+        self.data.lib_files.contains_key(path)
     }
 
     fn jsx_runtime_import_specifier(&self, path: &tspath::Path) -> Node {
-        self.data
-            .jsx_runtime_import_specifiers
-            .get(path)
-            .copied()
-            .unwrap_or(Node::NIL)
+        let specifiers = self.data.jsx_runtime_import_specifiers.as_ref();
+        specifiers
+            .and_then(|specifiers| specifiers.get(path))
+            .map_or(Node::NIL, |specifier| specifier.specifier)
     }
 
     fn import_helpers_import_specifier(&self, path: &tspath::Path) -> Node {
-        self.data
-            .import_helpers_import_specifiers
-            .get(path)
-            .copied()
+        let specifiers = self.data.import_helpers_import_specifiers.as_ref();
+        specifiers
+            .and_then(|specifiers| specifiers.get(path).copied())
             .unwrap_or(Node::NIL)
     }
 
     fn references_to_file(&self, referencing_file: Node, target: Node) -> Vec<FileReference> {
-        if self.data.root_indexes.contains_key(&referencing_file)
-            && !self.data.files_with_references.contains(&referencing_file)
-        {
+        let info = source_file_info(referencing_file);
+        if info.referenced_files.is_empty() && info.type_reference_directives.is_empty() {
             return Vec::new();
         }
         match self.query(HostQuery::ReferencesToFile {
@@ -774,7 +709,7 @@ impl ProgramView for SearchView {
 }
 
 /// The `ls::Host` of a search thread language service: program files from
-/// the AST store, other reads from the item's snapshot on the dispatch
+/// the program, other reads from the item's snapshot on the dispatch
 /// thread.
 struct WorkerHost {
     view: Rc<SearchView>,
@@ -784,7 +719,7 @@ struct WorkerHost {
 }
 
 impl WorkerHost {
-    fn new<Req>(view: &Rc<SearchView>, job: &SearchJob<Req>) -> Self {
+    fn new(view: &Rc<SearchView>, job: &SearchJob) -> Self {
         let line_map_view = Rc::clone(view);
         WorkerHost {
             view: Rc::clone(view),

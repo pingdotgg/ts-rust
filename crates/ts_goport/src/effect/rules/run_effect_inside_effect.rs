@@ -18,10 +18,7 @@ static RUN_EFFECT_APIS: [ExportMember; 4] = [
 /// Effect.runCallback call expressions inside Effect generator contexts and suggests alternatives.
 pub static RUN_EFFECT_INSIDE_EFFECT: Rule = Rule {
     name: "runEffectInsideEffect",
-    group: "antipattern",
-    description: "Suggests using Runtime or Effect.run*With methods instead of Effect.run* inside Effect contexts",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377024, 377025, 377074],
     run: run_run_effect_inside_effect,
 };
@@ -107,7 +104,7 @@ pub fn analyze_run_effect_inside_effect(
 
     let mut matches = Vec::new();
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }
@@ -124,14 +121,13 @@ fn analyze_run_effect_inside_effect_node(
     if node.kind() != SyntaxKind::CallExpression {
         return (RunEffectInsideEffectMatch::default(), false);
     }
-    let call = node;
 
     // Must have at least one argument (matching the TS reference: node.arguments.length === 0 => continue)
-    if call.argument_list().is_nil() || call.arguments().is_empty() {
+    if node.argument_list().is_nil() || node.arguments().is_empty() {
         return (RunEffectInsideEffectMatch::default(), false);
     }
 
-    let callee = call.expression();
+    let callee = node.expression();
 
     // Check if the callee is one of the Effect.run* APIs
     let method_name = match_run_effect_api(tp, callee);

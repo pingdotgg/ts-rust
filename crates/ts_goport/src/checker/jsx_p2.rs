@@ -1,18 +1,7 @@
-use crate::prelude::*;
+//! Port of `checker/jsx.go` lines 929-1482.
 
-// Port of checker/jsx.go lines 929-1482.
-//
-// PORT: Go `JsxNames.X` fields are constant strings. This file uses the
-// string values directly ("JSX", "IntrinsicElements", "ElementClass",
-// "ElementAttributesProperty", "ElementChildrenAttribute", "Element",
-// "ElementType", "IntrinsicAttributes", "IntrinsicClassAttributes",
-// "LibraryManagedAttributes"), so it does not depend on how the first JSX
-// file names the `JsxNames` struct.
-//
-// PORT: `JsxElementLinks` (defined with the first part of jsx.go) is assumed
-// to have the Go fields in snake case: `jsx_flags: JsxFlags`,
-// `resolved_jsx_element_attributes_type: TypeId`, `jsx_namespace: SymbolId`,
-// `jsx_implicit_import_container: SymbolId`.
+use crate::prelude::*;
+use goport_cell::atom::Known;
 
 impl Checker {
     // Go: checker/jsx.go:925 getEffectiveFirstArgumentForJsxSignature
@@ -41,7 +30,7 @@ impl Checker {
         let ns = self.get_jsx_namespace_at(context);
         props_type =
             self.get_jsx_managed_attributes_from_located_attributes(context, ns, props_type);
-        let intrinsic_attribs = self.get_jsx_type("IntrinsicAttributes", context);
+        let intrinsic_attribs = self.get_jsx_type(jsx_names::INTRINSIC_ATTRIBUTES, context);
         if !self.is_error_type(intrinsic_attribs) {
             props_type = self.intersect_types(intrinsic_attribs, props_type);
         }
@@ -57,26 +46,22 @@ impl Checker {
         let ns = self.get_jsx_namespace_at(context);
         let forced_lookup_location = self.get_jsx_element_properties_name(ns);
         let mut attributes_type;
-        match forced_lookup_location.as_str() {
-            name if name == INTERNAL_SYMBOL_NAME_MISSING.as_str() => {
-                let unknown_type = self.unknown_type;
-                attributes_type =
-                    self.get_type_of_first_parameter_of_signature_with_fallback(sig, unknown_type);
-            }
-            "" => {
-                attributes_type = self.get_return_type_of_signature(sig);
-            }
-            _ => {
-                attributes_type =
-                    self.get_jsx_props_type_for_signature_from_member(sig, &forced_lookup_location);
-                if attributes_type.is_nil() && !context.attributes().properties().is_empty() {
-                    // There is no property named 'props' on this instance type
-                    self.error(
-                        context,
-                        diag::JSX_element_class_does_not_support_attributes_because_it_does_not_have_a_0_property,
-                        args![forced_lookup_location],
-                    );
-                }
+        if forced_lookup_location == INTERNAL_SYMBOL_NAME_MISSING {
+            let unknown_type = self.unknown_type;
+            attributes_type =
+                self.get_type_of_first_parameter_of_signature_with_fallback(sig, unknown_type);
+        } else if forced_lookup_location.is_empty() {
+            attributes_type = self.get_return_type_of_signature(sig);
+        } else {
+            attributes_type =
+                self.get_jsx_props_type_for_signature_from_member(sig, forced_lookup_location);
+            if attributes_type.is_nil() && !context.attributes().properties().is_empty() {
+                // There is no property named 'props' on this instance type
+                self.error(
+                    context,
+                    diag::JSX_element_class_does_not_support_attributes_because_it_does_not_have_a_0_property,
+                    args![forced_lookup_location],
+                );
             }
         }
         if attributes_type.is_nil() {
@@ -90,7 +75,8 @@ impl Checker {
         }
         // Normal case -- add in IntrinsicClassAttributes<T> and IntrinsicAttributes
         let mut apparent_attributes_type = attributes_type;
-        let intrinsic_class_attribs = self.get_jsx_type("IntrinsicClassAttributes", context);
+        let intrinsic_class_attribs =
+            self.get_jsx_type(jsx_names::INTRINSIC_CLASS_ATTRIBUTES, context);
         if !self.is_error_type(intrinsic_class_attribs) {
             let intrinsic_class_attribs_symbol = intrinsic_class_attribs.symbol();
             let type_params = self.get_local_type_parameters_of_class_or_interface_or_type_alias(
@@ -117,7 +103,7 @@ impl Checker {
             apparent_attributes_type =
                 self.intersect_types(library_managed_attribute_type, apparent_attributes_type);
         }
-        let intrinsic_attribs = self.get_jsx_type("IntrinsicAttributes", context);
+        let intrinsic_attribs = self.get_jsx_type(jsx_names::INTRINSIC_ATTRIBUTES, context);
         if !self.is_error_type(intrinsic_attribs) {
             apparent_attributes_type =
                 self.intersect_types(intrinsic_attribs, apparent_attributes_type);
@@ -129,7 +115,7 @@ impl Checker {
     pub fn get_jsx_props_type_for_signature_from_member(
         &mut self,
         sig: SignatureId,
-        forced_lookup_location: &str,
+        forced_lookup_location: Name,
     ) -> TypeId {
         let composite = sig.composite();
         if composite.is_some() {
@@ -192,7 +178,7 @@ impl Checker {
         let declared_managed_type = self.get_declared_type_of_symbol(managed_sym);
         // fetches interface type, or initializes symbol links type parameters
         if managed_sym.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-            let params = self.type_alias_links.get(managed_sym).type_parameters;
+            let params = self.find_type_alias_links(managed_sym).type_parameters();
             if params.len() >= type_arguments.len() {
                 let args = self.fill_missing_type_arguments(
                     type_arguments,
@@ -226,7 +212,11 @@ impl Checker {
     pub fn get_jsx_library_managed_attributes(&mut self, jsx_namespace: SymbolId) -> SymbolId {
         if jsx_namespace.is_some() {
             let exports = jsx_namespace.exports();
-            return self.get_symbol(exports, "LibraryManagedAttributes", SymbolFlags::TYPE);
+            return self.get_symbol(
+                exports,
+                jsx_names::LIBRARY_MANAGED_ATTRIBUTES,
+                SymbolFlags::TYPE,
+            );
         }
         SymbolId::NIL
     }
@@ -236,7 +226,7 @@ impl Checker {
         // JSX.ElementType [symbol]
         if jsx_namespace.is_some() {
             let exports = jsx_namespace.exports();
-            return self.get_symbol(exports, "ElementType", SymbolFlags::TYPE);
+            return self.get_symbol(exports, jsx_names::ELEMENT_TYPE, SymbolFlags::TYPE);
         }
         SymbolId::NIL
     }
@@ -250,23 +240,23 @@ impl Checker {
     //
     //	non-intrinsic elements' attributes type is the element instance type)
     // Go: checker/jsx.go:1073 getJsxElementPropertiesName
-    pub fn get_jsx_element_properties_name(&mut self, jsx_namespace: SymbolId) -> String {
+    pub fn get_jsx_element_properties_name(&mut self, jsx_namespace: SymbolId) -> Name {
         self.get_name_from_jsx_element_attributes_container(
-            "ElementAttributesProperty",
+            jsx_names::ELEMENT_ATTRIBUTES_PROPERTY_NAME_CONTAINER,
             jsx_namespace,
         )
     }
 
     // Go: checker/jsx.go:1077 getJsxElementChildrenPropertyName
-    pub fn get_jsx_element_children_property_name(&mut self, jsx_namespace: SymbolId) -> String {
+    pub fn get_jsx_element_children_property_name(&mut self, jsx_namespace: SymbolId) -> Name {
         if self.compiler_options.jsx == JsxEmit::REACT_JSX
             || self.compiler_options.jsx == JsxEmit::REACT_JSX_DEV
         {
             // In these JsxEmit modes the children property is fixed to 'children'
-            return "children".to_string();
+            return jsx_names::CHILDREN.into();
         }
         self.get_name_from_jsx_element_attributes_container(
-            "ElementChildrenAttribute",
+            jsx_names::ELEMENT_CHILDREN_ATTRIBUTE_NAME_CONTAINER,
             jsx_namespace,
         )
     }
@@ -280,9 +270,9 @@ impl Checker {
     // Go: checker/jsx.go:1091 getNameFromJsxElementAttributesContainer
     pub fn get_name_from_jsx_element_attributes_container(
         &mut self,
-        name_of_attrib_prop_container: &str,
+        name_of_attrib_prop_container: Known,
         jsx_namespace: SymbolId,
-    ) -> String {
+    ) -> Name {
         // JSX.ElementAttributesProperty | JSX.ElementChildrenAttribute [symbol]
         if jsx_namespace.is_some() {
             let exports = jsx_namespace.exports();
@@ -295,12 +285,10 @@ impl Checker {
                     self.get_properties_of_type(jsx_element_attrib_prop_interface_type);
                 // Element Attributes has zero properties, so the element attributes type will be the class instance type
                 if properties_of_jsx_element_attrib_prop_interface.is_empty() {
-                    return String::new();
+                    return Name::EMPTY;
                 }
                 if properties_of_jsx_element_attrib_prop_interface.len() == 1 {
-                    return properties_of_jsx_element_attrib_prop_interface[0]
-                        .name()
-                        .to_string();
+                    return properties_of_jsx_element_attrib_prop_interface[0].name();
                 }
                 if properties_of_jsx_element_attrib_prop_interface.len() > 1
                     && !jsx_element_attrib_prop_interface_sym
@@ -312,12 +300,12 @@ impl Checker {
                     self.error(
                         declaration,
                         diag::The_global_type_JSX_0_may_not_have_more_than_one_property,
-                        args![name_of_attrib_prop_container],
+                        args![name_of_attrib_prop_container.as_str()],
                     );
                 }
             }
         }
-        INTERNAL_SYMBOL_NAME_MISSING.to_string()
+        INTERNAL_SYMBOL_NAME_MISSING.into()
     }
 
     // Go: checker/jsx.go:1114 getStaticTypeOfReferencedJsxConstructor
@@ -353,11 +341,11 @@ impl Checker {
         // For example:
         //      var CustomTag: "h1" = "h1";
         //      <CustomTag> Hello World </CustomTag>
-        let intrinsic_elements_type = self.get_jsx_type("IntrinsicElements", location);
+        let intrinsic_elements_type = self.get_jsx_type(jsx_names::INTRINSIC_ELEMENTS, location);
         if !self.is_error_type(intrinsic_elements_type) {
             let string_literal_type_name = self.get_string_literal_value(t);
             let intrinsic_prop =
-                self.get_property_of_type(intrinsic_elements_type, &string_literal_type_name);
+                self.get_property_of_type(intrinsic_elements_type, string_literal_type_name);
             if intrinsic_prop.is_some() {
                 return self.get_type_of_symbol(intrinsic_prop);
             }
@@ -420,9 +408,8 @@ impl Checker {
         // returnNode := typeSymbol && c.nodeBuilder.symbolToEntityName(typeSymbol, ast.SymbolFlagsType, node)
         // declaration := factory.createFunctionTypeNode(nil, []ParameterDeclaration{factory.createParameterDeclaration(nil, nil /*dotDotDotToken*/, "props", nil /*questionToken*/, c.nodeBuilder.typeToTypeNode(result, node))}, ifElse(returnNode != nil, factory.createTypeReferenceNode(returnNode, nil /*typeArguments*/), factory.createKeywordTypeNode(ast.KindAnyKeyword)))
         let parameter_symbol = self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, "props");
-        self.value_symbol_links
-            .get_by_id(parameter_symbol)
-            .resolved_type = result;
+        self.value_symbol_links(parameter_symbol)
+            .set_resolved_type(result);
         let parameters = self.list(&[parameter_symbol]);
         let signature = self.new_signature(
             SignatureFlags::NONE,
@@ -449,45 +436,35 @@ impl Checker {
         node: Node,
     ) -> TypeId {
         debug_assert!(is_jsx_intrinsic_tag_name(node.tag_name()));
-        let resolved = self
-            .jsx_element_links
-            .get(node)
-            .resolved_jsx_element_attributes_type;
+        let links = self.jsx_element_links(node);
+        let resolved = links.resolved_jsx_element_attributes_type();
         if resolved.is_some() {
             return resolved;
         }
         let symbol = self.get_intrinsic_tag_symbol(node);
-        // PORT: Go holds the links pointer across calls; re-fetch after each call.
-        let jsx_flags = self.jsx_element_links.get(node).jsx_flags;
+        let jsx_flags = links.jsx_flags();
         if jsx_flags.intersects(JsxFlags::INTRINSIC_NAMED_ELEMENT) {
             let mut t = self.get_type_of_symbol(symbol);
             if t.is_nil() {
                 t = self.error_type;
             }
-            self.jsx_element_links
-                .get(node)
-                .resolved_jsx_element_attributes_type = t;
+            links.set_resolved_jsx_element_attributes_type(t);
             return t;
         }
         if jsx_flags.intersects(JsxFlags::INTRINSIC_INDEXED_ELEMENT) {
-            let intrinsic_elements_type = self.get_jsx_type("IntrinsicElements", node);
+            let intrinsic_elements_type = self.get_jsx_type(jsx_names::INTRINSIC_ELEMENTS, node);
             let index_info = self.get_applicable_index_info_for_name(
                 intrinsic_elements_type,
                 node.tag_name().text(),
             );
             if index_info.is_some() {
                 let value_type = index_info.value_type();
-                self.jsx_element_links
-                    .get(node)
-                    .resolved_jsx_element_attributes_type = value_type;
+                links.set_resolved_jsx_element_attributes_type(value_type);
                 return value_type;
             }
         }
-        let error_type = self.error_type;
-        self.jsx_element_links
-            .get(node)
-            .resolved_jsx_element_attributes_type = error_type;
-        error_type
+        links.set_resolved_jsx_element_attributes_type(self.error_type);
+        self.error_type
     }
 
     // Looks up an intrinsic tag name and returns a symbol that either points to an intrinsic
@@ -496,11 +473,12 @@ impl Checker {
     // May also return unknownSymbol if both of these lookups fail.
     // Go: checker/jsx.go:1214 getIntrinsicTagSymbol
     pub fn get_intrinsic_tag_symbol(&mut self, node: Node) -> SymbolId {
-        let resolved_symbol = self.symbol_node_links.get(node).resolved_symbol;
+        let resolved_symbol = self.linked_symbol(node);
         if resolved_symbol.is_some() {
             return resolved_symbol;
         }
-        let intrinsic_elements_type = self.get_jsx_type("IntrinsicElements", node);
+        let links = self.jsx_element_links(node);
+        let intrinsic_elements_type = self.get_jsx_type(jsx_names::INTRINSIC_ELEMENTS, node);
         if !self.is_error_type(intrinsic_elements_type) {
             // Property case
             let tag_name = node.tag_name();
@@ -510,8 +488,8 @@ impl Checker {
             let prop_name = tag_name.text();
             let intrinsic_prop = self.get_property_of_type(intrinsic_elements_type, prop_name);
             if intrinsic_prop.is_some() {
-                self.jsx_element_links.get(node).jsx_flags |= JsxFlags::INTRINSIC_NAMED_ELEMENT;
-                self.symbol_node_links.get(node).resolved_symbol = intrinsic_prop;
+                links.set_jsx_flags(links.jsx_flags() | JsxFlags::INTRINSIC_NAMED_ELEMENT);
+                self.link_symbol(node, intrinsic_prop);
                 return intrinsic_prop;
             }
             // Intrinsic string indexer case
@@ -519,17 +497,17 @@ impl Checker {
             let index_symbol =
                 self.get_applicable_index_symbol(intrinsic_elements_type, prop_name_type);
             if index_symbol.is_some() {
-                self.jsx_element_links.get(node).jsx_flags |= JsxFlags::INTRINSIC_INDEXED_ELEMENT;
-                self.symbol_node_links.get(node).resolved_symbol = index_symbol;
+                links.set_jsx_flags(links.jsx_flags() | JsxFlags::INTRINSIC_INDEXED_ELEMENT);
+                self.link_symbol(node, index_symbol);
                 return index_symbol;
             }
             if self
                 .get_type_of_property_or_index_signature_of_type(intrinsic_elements_type, prop_name)
                 .is_some()
             {
-                self.jsx_element_links.get(node).jsx_flags |= JsxFlags::INTRINSIC_INDEXED_ELEMENT;
+                links.set_jsx_flags(links.jsx_flags() | JsxFlags::INTRINSIC_INDEXED_ELEMENT);
                 let s = intrinsic_elements_type.symbol();
-                self.symbol_node_links.get(node).resolved_symbol = s;
+                self.link_symbol(node, s);
                 return s;
             }
             // Wasn't found
@@ -539,18 +517,18 @@ impl Checker {
                 args![tag_name.text(), "JSX.IntrinsicElements"],
             );
             let unknown_symbol = self.unknown_symbol;
-            self.symbol_node_links.get(node).resolved_symbol = unknown_symbol;
+            self.link_symbol(node, unknown_symbol);
             return unknown_symbol;
         }
         if self.no_implicit_any {
             self.error(
                 node,
                 diag::JSX_element_implicitly_has_type_any_because_no_interface_JSX_0_exists,
-                args!["IntrinsicElements"],
+                args![jsx_names::INTRINSIC_ELEMENTS.as_str()],
             );
         }
         let unknown_symbol = self.unknown_symbol;
-        self.symbol_node_links.get(node).resolved_symbol = unknown_symbol;
+        self.link_symbol(node, unknown_symbol);
         unknown_symbol
     }
 
@@ -566,7 +544,7 @@ impl Checker {
 
     // Go: checker/jsx.go:1265 getJsxElementClassTypeAt
     pub fn get_jsx_element_class_type_at(&mut self, location: Node) -> TypeId {
-        let t = self.get_jsx_type("ElementClass", location);
+        let t = self.get_jsx_type(jsx_names::ELEMENT_CLASS, location);
         if self.is_error_type(t) {
             return TypeId::NIL;
         }
@@ -575,7 +553,7 @@ impl Checker {
 
     // Go: checker/jsx.go:1273 getJsxElementTypeAt
     pub fn get_jsx_element_type_at(&mut self, location: Node) -> TypeId {
-        self.get_jsx_type("Element", location)
+        self.get_jsx_type(jsx_names::ELEMENT, location)
     }
 
     // Go: checker/jsx.go:1277 getJsxElementTypeTypeAt
@@ -597,7 +575,7 @@ impl Checker {
     }
 
     // Go: checker/jsx.go:1293 getJsxType
-    pub fn get_jsx_type(&mut self, name: &str, location: Node) -> TypeId {
+    pub fn get_jsx_type(&mut self, name: Known, location: Node) -> TypeId {
         let namespace = self.get_jsx_namespace_at(location);
         if namespace.is_some() {
             let exports = self.get_exports_of_symbol(namespace);
@@ -614,15 +592,15 @@ impl Checker {
 
     // Go: checker/jsx.go:1304 getJsxNamespaceAt
     pub fn get_jsx_namespace_at(&mut self, location: Node) -> SymbolId {
-        // PORT: Go `links` is nil only when `location` is nil. Links are
-        // re-fetched from the store instead of holding a pointer.
-        let has_links = location.is_some();
-        let unknown_symbol = self.unknown_symbol;
-        let links_jsx_namespace = if has_links {
-            self.jsx_element_links.get(location).jsx_namespace
+        // Go `links` is nil only when `location` is nil.
+        let links = if location.is_some() {
+            self.jsx_element_links(location)
         } else {
-            SymbolId::NIL
+            JsxElementLinks::NIL
         };
+        let has_links = links.is_some();
+        let unknown_symbol = self.unknown_symbol;
+        let links_jsx_namespace = links.jsx_namespace();
         if has_links && links_jsx_namespace.is_some() && links_jsx_namespace != unknown_symbol {
             return links_jsx_namespace;
         }
@@ -631,11 +609,9 @@ impl Checker {
                 self.get_jsx_namespace_container_for_implicit_import(location);
             if resolved_namespace.is_nil() || resolved_namespace == unknown_symbol {
                 let namespace_name = self.get_jsx_namespace(location);
-                let resolve_name = self.resolve_name.clone();
-                resolved_namespace = resolve_name(
-                    self,
+                resolved_namespace = self.resolve_name(
                     location,
-                    &namespace_name,
+                    namespace_name,
                     SymbolFlags::NAMESPACE,
                     None,  /*nameNotFoundMessage*/
                     false, /*isUse*/
@@ -645,22 +621,25 @@ impl Checker {
             if resolved_namespace.is_some() {
                 let resolved = self.resolve_symbol(resolved_namespace);
                 let exports = self.get_exports_of_symbol(resolved);
-                let jsx_symbol = self.get_symbol(exports, "JSX", SymbolFlags::NAMESPACE);
+                let jsx_symbol = self.get_symbol(exports, jsx_names::JSX, SymbolFlags::NAMESPACE);
                 let candidate = self.resolve_symbol(jsx_symbol);
                 if candidate.is_some() && candidate != unknown_symbol {
                     if has_links {
-                        self.jsx_element_links.get(location).jsx_namespace = candidate;
+                        links.set_jsx_namespace(candidate);
                     }
                     return candidate;
                 }
             }
             if has_links {
-                self.jsx_element_links.get(location).jsx_namespace = unknown_symbol;
+                links.set_jsx_namespace(unknown_symbol);
             }
         }
         // JSX global fallback
-        let global =
-            self.get_global_symbol("JSX", SymbolFlags::NAMESPACE, None /*diagnostic*/);
+        let global = self.get_global_symbol(
+            jsx_names::JSX,
+            SymbolFlags::NAMESPACE,
+            None, /*diagnostic*/
+        );
         let s = self.resolve_symbol(global);
         if s == unknown_symbol {
             return SymbolId::NIL;
@@ -669,16 +648,13 @@ impl Checker {
     }
 
     // Go: checker/jsx.go:1339 getJsxNamespace
-    pub fn get_jsx_namespace(&mut self, location: Node) -> String {
+    pub fn get_jsx_namespace(&mut self, location: Node) -> Name {
         if location.is_some() {
             let file = get_source_file_of_node(location);
             if file.is_some() {
                 if is_jsx_opening_fragment(location) {
-                    let local_jsx_fragment_namespace = self
-                        .source_file_links
-                        .get(file)
-                        .local_jsx_fragment_namespace
-                        .clone();
+                    let local_jsx_fragment_namespace =
+                        self.source_file_links(file).local_jsx_fragment_namespace;
                     if !local_jsx_fragment_namespace.is_empty() {
                         return local_jsx_fragment_namespace;
                     }
@@ -688,61 +664,56 @@ impl Checker {
                         let factory =
                             get_pragma_argument(jsx_fragment_pragma.as_deref(), "factory");
                         let local_jsx_fragment_factory = self.parse_isolated_entity_name(&factory);
-                        self.source_file_links.get(file).local_jsx_fragment_factory =
+                        self.source_file_links(file).local_jsx_fragment_factory =
                             local_jsx_fragment_factory;
                         if local_jsx_fragment_factory.is_some() {
-                            let namespace = get_first_identifier(local_jsx_fragment_factory)
-                                .text()
-                                .to_string();
-                            self.source_file_links
-                                .get(file)
-                                .local_jsx_fragment_namespace = namespace.clone();
+                            let namespace =
+                                get_first_identifier(local_jsx_fragment_factory).text_name();
+                            self.source_file_links(file).local_jsx_fragment_namespace = namespace;
                             return namespace;
                         }
                     }
                     let entity = self.get_jsx_fragment_factory_entity(location);
                     if entity.is_some() {
-                        let namespace = get_first_identifier(entity).text().to_string();
-                        let links = self.source_file_links.get(file);
+                        let namespace = get_first_identifier(entity).text_name();
+                        let links = self.source_file_links(file);
                         links.local_jsx_fragment_factory = entity;
-                        links.local_jsx_fragment_namespace = namespace.clone();
+                        links.local_jsx_fragment_namespace = namespace;
                         return namespace;
                     }
                 } else {
                     let local_jsx_namespace = self.get_local_jsx_namespace(file);
                     if !local_jsx_namespace.is_empty() {
-                        self.source_file_links.get(file).local_jsx_namespace =
-                            local_jsx_namespace.clone();
+                        self.source_file_links(file).local_jsx_namespace = local_jsx_namespace;
                         return local_jsx_namespace;
                     }
                 }
             }
         }
         if self._jsx_namespace.is_empty() {
-            self._jsx_namespace = "React".to_string();
+            self._jsx_namespace = Name::from("React");
             if !self.compiler_options.jsx_factory.is_empty() {
                 let jsx_factory = self.compiler_options.jsx_factory.clone();
                 self._jsx_factory_entity = self.parse_isolated_entity_name(&jsx_factory);
                 if self._jsx_factory_entity.is_some() {
-                    self._jsx_namespace = get_first_identifier(self._jsx_factory_entity)
-                        .text()
-                        .to_string();
+                    self._jsx_namespace =
+                        get_first_identifier(self._jsx_factory_entity).text_name();
                 }
             } else if !self.compiler_options.react_namespace.is_empty() {
-                self._jsx_namespace = self.compiler_options.react_namespace.clone();
+                self._jsx_namespace = Name::from(&self.compiler_options.react_namespace);
             }
         }
         if self._jsx_factory_entity.is_nil() {
-            let left = self.factory.new_identifier(self._jsx_namespace.clone());
+            let left = self.factory.new_identifier(self._jsx_namespace);
             let right = self.factory.new_identifier("createElement");
             self._jsx_factory_entity = self.factory.new_qualified_name(left, right);
         }
-        self._jsx_namespace.clone()
+        self._jsx_namespace
     }
 
     // Go: checker/jsx.go:1388 getLocalJsxNamespace
-    pub fn get_local_jsx_namespace(&mut self, file: Node) -> String {
-        let local_jsx_namespace = self.source_file_links.get(file).local_jsx_namespace.clone();
+    pub fn get_local_jsx_namespace(&mut self, file: Node) -> Name {
+        let local_jsx_namespace = self.source_file_links(file).local_jsx_namespace;
         if !local_jsx_namespace.is_empty() {
             return local_jsx_namespace;
         }
@@ -751,14 +722,14 @@ impl Checker {
             // PORT: Go `pragma.Args["factory"].Value` (zero value when absent).
             let factory = get_pragma_argument(jsx_pragma.as_deref(), "factory");
             let local_jsx_factory = self.parse_isolated_entity_name(&factory);
-            self.source_file_links.get(file).local_jsx_factory = local_jsx_factory;
+            self.source_file_links(file).local_jsx_factory = local_jsx_factory;
             if local_jsx_factory.is_some() {
-                let namespace = get_first_identifier(local_jsx_factory).text().to_string();
-                self.source_file_links.get(file).local_jsx_namespace = namespace.clone();
+                let namespace = get_first_identifier(local_jsx_factory).text_name();
+                self.source_file_links(file).local_jsx_namespace = namespace;
                 return namespace;
             }
         }
-        String::new()
+        Name::EMPTY
     }
 
     // Go: checker/jsx.go:1404 getJsxFactoryEntity
@@ -766,8 +737,7 @@ impl Checker {
         if location.is_some() {
             self.get_jsx_namespace(location);
             let local_jsx_factory = self
-                .source_file_links
-                .get(get_source_file_of_node(location))
+                .source_file_links(get_source_file_of_node(location))
                 .local_jsx_factory;
             if local_jsx_factory.is_some() {
                 return local_jsx_factory;
@@ -782,7 +752,7 @@ impl Checker {
             let file = get_source_file_of_node(location);
             if file.is_some() {
                 let local_jsx_fragment_factory =
-                    self.source_file_links.get(file).local_jsx_fragment_factory;
+                    self.source_file_links(file).local_jsx_fragment_factory;
                 if local_jsx_fragment_factory.is_some() {
                     return local_jsx_fragment_factory;
                 }
@@ -791,7 +761,7 @@ impl Checker {
                     // PORT: Go `pragma.Args["factory"].Value` (zero value when absent).
                     let factory = get_pragma_argument(jsx_frag_pragma.as_deref(), "factory");
                     let local_jsx_fragment_factory = self.parse_isolated_entity_name(&factory);
-                    self.source_file_links.get(file).local_jsx_fragment_factory =
+                    self.source_file_links(file).local_jsx_fragment_factory =
                         local_jsx_fragment_factory;
                     return local_jsx_fragment_factory;
                 }
@@ -816,10 +786,8 @@ impl Checker {
     // Go: checker/jsx.go:1449 getJsxNamespaceContainerForImplicitImport
     pub fn get_jsx_namespace_container_for_implicit_import(&mut self, location: Node) -> SymbolId {
         let file = get_source_file_of_node(location);
-        let container = self
-            .jsx_element_links
-            .get(file)
-            .jsx_implicit_import_container;
+        let links = self.jsx_element_links(file);
+        let container = links.jsx_implicit_import_container();
         if container.is_some() {
             return if container == self.unknown_symbol {
                 SymbolId::NIL
@@ -827,7 +795,7 @@ impl Checker {
                 container
             };
         }
-        let mut canonical_error_tag = self.jsx_element_links.get(file).first_jsx_tag_in_file;
+        let mut canonical_error_tag = links.first_jsx_tag_in_file();
         if canonical_error_tag.is_nil() {
             fn visit(node: Node, first_jsx_tag_in_file: &mut Node) -> bool {
                 if is_jsx_element(node) || is_jsx_self_closing_element(node) {
@@ -842,7 +810,7 @@ impl Checker {
             }
             let mut first_jsx_tag_in_file = Node::NIL;
             file.for_each_child(|child| visit(child, &mut first_jsx_tag_in_file));
-            self.jsx_element_links.get(file).first_jsx_tag_in_file = first_jsx_tag_in_file;
+            links.set_first_jsx_tag_in_file(first_jsx_tag_in_file);
             canonical_error_tag = first_jsx_tag_in_file;
         }
         let (module_reference, specifier) = self.get_jsx_runtime_import_specifier(file);
@@ -873,9 +841,7 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        self.jsx_element_links
-            .get(file)
-            .jsx_implicit_import_container = container;
+        links.set_jsx_implicit_import_container(container);
         result
     }
 
@@ -883,13 +849,11 @@ impl Checker {
     pub fn get_jsx_runtime_import_specifier(&mut self, file: Node) -> (String, Node) {
         // PORT: Go `c.program.GetJSXRuntimeImportSpecifier(file.Path())` is the
         // program.rs free function of the same snake name.
-        crate::program::get_jsx_runtime_import_specifier(&source_file_info(file).path)
+        crate::program::get_jsx_runtime_import_specifier(&source_file_info(file).path())
     }
 }
 
 // Go: checker/jsx.go:1443 markAsSynthetic
-// PORT: the isolated parse has no file store, so its nodes are factory
-// nodes and `set_node_loc` can write them.
 pub fn mark_as_synthetic(node: Node) -> bool {
     set_node_loc(node, TextRange::new(-1, -1));
     node.for_each_child(mark_as_synthetic);

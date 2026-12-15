@@ -4,9 +4,7 @@ use super::contract::{TransformOptions, TransformerBox};
 use super::named_evaluation::{is_named_evaluation, transform_named_evaluation};
 use super::utilities::{
     TxVisitors, convert_class_declaration_to_class_expression, impl_es_transformer,
-    source_file_is_declaration_file,
 };
-use crate::ast::visitor::syntax_list_children;
 use crate::prelude::*;
 use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};
 use crate::transformers::utilities::{
@@ -49,12 +47,11 @@ pub(super) enum UsingKind {
 
 /// Go `printer.AutoGenerateOptions{Flags: ReservedInNestedScopes | FileLevel | Optimistic}`.
 fn default_export_binding_options() -> AutoGenerateOptions {
-    AutoGenerateOptions {
-        flags: GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES
+    AutoGenerateOptions::of(
+        GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES
             | GeneratedIdentifierFlags::FILE_LEVEL
             | GeneratedIdentifierFlags::OPTIMISTIC,
-        ..Default::default()
-    }
+    )
 }
 
 impl UsingDeclarationTransformer {
@@ -78,14 +75,14 @@ impl UsingDeclarationTransformer {
 
     // Go: transformers/estransforms/using.go:54 usingDeclarationTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if source_file_is_declaration_file(node) {
+        if source_file_info(node).is_declaration_file {
             return node;
         }
 
         let ec = self.ec();
         let f = ec.factory();
         let visited;
-        let node_statements = node.statements().to_vec();
+        let node_statements = node.statements();
         let using_kind = get_using_kind_of_statements(&node_statements);
         if using_kind != UsingKind::None {
             // Imports and exports must stay at the top level. This means we must hoist all imports, exports, and
@@ -228,7 +225,7 @@ impl UsingDeclarationTransformer {
 
     // Go: transformers/estransforms/using.go:192 usingDeclarationTransformer.visitBlock
     fn visit_block(&mut self, node: Node) -> Node {
-        let node_statements = node.statements().to_vec();
+        let node_statements = node.statements();
         let using_kind = get_using_kind_of_statements(&node_statements);
         if using_kind != UsingKind::None {
             let ec = self.ec();
@@ -485,7 +482,7 @@ impl UsingDeclarationTransformer {
             let result = self.visit(statement);
             if result.is_some() {
                 if result.kind() == SyntaxKind::SyntaxList {
-                    for node in syntax_list_children(result) {
+                    for node in result.syntax_children() {
                         hoist_or_append_node(
                             self,
                             node,

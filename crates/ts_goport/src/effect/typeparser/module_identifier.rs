@@ -14,18 +14,17 @@ pub fn find_effect_module_identifier(sf: Node) -> String {
         if stmt.kind() != SyntaxKind::ImportDeclaration {
             continue;
         }
-        let import_decl = stmt;
-        if import_decl.module_specifier().is_nil() || import_decl.import_clause().is_nil() {
+        if stmt.module_specifier().is_nil() || stmt.import_clause().is_nil() {
             continue;
         }
-        let mut module_name = get_text_of_node(import_decl.module_specifier());
+        let mut module_name = get_text_of_node(stmt.module_specifier());
         if module_name.len() >= 2
             && (module_name.as_bytes()[0] == b'"' || module_name.as_bytes()[0] == b'\'')
         {
             module_name = module_name[1..module_name.len() - 1].to_string();
         }
 
-        let clause = import_decl.import_clause();
+        let clause = stmt.import_clause();
         let named_bindings = clause.named_bindings();
         if named_bindings.is_nil() {
             continue;
@@ -33,25 +32,22 @@ pub fn find_effect_module_identifier(sf: Node) -> String {
 
         // Check namespace import: import * as X from "effect/Effect"
         if module_name == "effect/Effect" && named_bindings.kind() == SyntaxKind::NamespaceImport {
-            let ns_import = named_bindings;
-            if ns_import.name().is_some() {
-                return get_text_of_node(ns_import.name());
+            if named_bindings.name().is_some() {
+                return get_text_of_node(named_bindings.name());
             }
         }
 
         // Check named imports: import { Effect } from "effect"
         if module_name == "effect" && named_bindings.kind() == SyntaxKind::NamedImports {
-            let named_imports = named_bindings;
             // PORT: Go skips a nil Elements list; a nil list has no elements here.
-            for elem in named_imports.elements().iter() {
-                let spec = elem;
-                let imported_name = if spec.property_name().is_some() {
-                    get_text_of_node(spec.property_name())
+            for elem in named_bindings.elements().iter() {
+                let imported_name = if elem.property_name().is_some() {
+                    get_text_of_node(elem.property_name())
                 } else {
-                    get_text_of_node(spec.name())
+                    get_text_of_node(elem.name())
                 };
                 if imported_name == "Effect" {
-                    return get_text_of_node(spec.name());
+                    return get_text_of_node(elem.name());
                 }
             }
         }
@@ -70,21 +66,20 @@ pub fn find_module_identifier(sf: Node, export_name: &str) -> String {
         if stmt.kind() != SyntaxKind::ImportDeclaration {
             continue;
         }
-        let import_decl = stmt;
-        if import_decl.module_specifier().is_nil() {
+        if stmt.module_specifier().is_nil() {
             continue;
         }
-        let mut module_name = get_text_of_node(import_decl.module_specifier());
+        let mut module_name = get_text_of_node(stmt.module_specifier());
         if module_name.len() >= 2
             && (module_name.as_bytes()[0] == b'"' || module_name.as_bytes()[0] == b'\'')
         {
             module_name = module_name[1..module_name.len() - 1].to_string();
         }
 
-        if import_decl.import_clause().is_nil() {
+        if stmt.import_clause().is_nil() {
             continue;
         }
-        let clause = import_decl.import_clause();
+        let clause = stmt.import_clause();
         let named_bindings = clause.named_bindings();
         if named_bindings.is_nil() {
             continue;
@@ -94,24 +89,21 @@ pub fn find_module_identifier(sf: Node, export_name: &str) -> String {
         if module_name == format!("effect/{export_name}")
             && named_bindings.kind() == SyntaxKind::NamespaceImport
         {
-            let ns_import = named_bindings;
-            if ns_import.name().is_some() {
-                return get_text_of_node(ns_import.name());
+            if named_bindings.name().is_some() {
+                return get_text_of_node(named_bindings.name());
             }
         }
 
         // Check named imports: import { ExportName as Alias } from "effect"
         if module_name == "effect" && named_bindings.kind() == SyntaxKind::NamedImports {
-            let named_imports = named_bindings;
-            for elem in named_imports.elements().iter() {
-                let spec = elem;
-                let imported_name = if spec.property_name().is_some() {
-                    get_text_of_node(spec.property_name())
+            for elem in named_bindings.elements().iter() {
+                let imported_name = if elem.property_name().is_some() {
+                    get_text_of_node(elem.property_name())
                 } else {
-                    get_text_of_node(spec.name())
+                    get_text_of_node(elem.name())
                 };
                 if imported_name == export_name {
-                    return get_text_of_node(spec.name());
+                    return get_text_of_node(elem.name());
                 }
             }
         }
@@ -137,21 +129,20 @@ pub fn find_module_identifier_for_package(
         if stmt.kind() != SyntaxKind::ImportDeclaration {
             continue;
         }
-        let import_decl = stmt;
-        if import_decl.module_specifier().is_nil() {
+        if stmt.module_specifier().is_nil() {
             continue;
         }
-        let mut specifier = get_text_of_node(import_decl.module_specifier());
+        let mut specifier = get_text_of_node(stmt.module_specifier());
         if specifier.len() >= 2
             && (specifier.as_bytes()[0] == b'"' || specifier.as_bytes()[0] == b'\'')
         {
             specifier = specifier[1..specifier.len() - 1].to_string();
         }
 
-        if import_decl.import_clause().is_nil() {
+        if stmt.import_clause().is_nil() {
             continue;
         }
-        let clause = import_decl.import_clause();
+        let clause = stmt.import_clause();
         let named_bindings = clause.named_bindings();
         if named_bindings.is_nil() {
             continue;
@@ -161,24 +152,21 @@ pub fn find_module_identifier_for_package(
         if specifier == format!("{package_name}/{module_name}")
             && named_bindings.kind() == SyntaxKind::NamespaceImport
         {
-            let ns_import = named_bindings;
-            if ns_import.name().is_some() {
-                return get_text_of_node(ns_import.name());
+            if named_bindings.name().is_some() {
+                return get_text_of_node(named_bindings.name());
             }
         }
 
         // Check named imports: import { <moduleName> as X } from "<packageName>"
         if specifier == package_name && named_bindings.kind() == SyntaxKind::NamedImports {
-            let named_imports = named_bindings;
-            for elem in named_imports.elements().iter() {
-                let spec = elem;
-                let imported_name = if spec.property_name().is_some() {
-                    get_text_of_node(spec.property_name())
+            for elem in named_bindings.elements().iter() {
+                let imported_name = if elem.property_name().is_some() {
+                    get_text_of_node(elem.property_name())
                 } else {
-                    get_text_of_node(spec.name())
+                    get_text_of_node(elem.name())
                 };
                 if imported_name == module_name {
-                    return get_text_of_node(spec.name());
+                    return get_text_of_node(elem.name());
                 }
             }
         }

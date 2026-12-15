@@ -43,7 +43,7 @@ impl EsDecoratorTransformer {
             let invocation = ec.factory().new_function_call_call(
                 expression,
                 self.class_this,
-                &arguments_list.nodes().to_vec(),
+                &arguments_list.nodes(),
             );
             ec.set_original(invocation, node);
             set_node_loc(invocation, node.loc());

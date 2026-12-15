@@ -13,8 +13,6 @@ use crate::ls::prelude::*;
 /// schemaBrand provides a `brand("varName")` completion when dot-accessing the
 /// Schema identifier inside a variable declaration. V3-only.
 pub static SCHEMA_BRAND: Completion = Completion {
-    name: "schemaBrand",
-    description: "Provides brand(\"varName\") completion when dot-accessing Schema in variable declarations",
     run: run_schema_brand,
 };
 

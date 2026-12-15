@@ -4,6 +4,7 @@
 //! object flags, and the basic type constructors (`newType` ...
 //! `newLiteralType`).
 
+use super::checker_p32::as_strs;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -40,7 +41,8 @@ impl Checker {
 
     // Go: checker/checker.go:24736 getTypeFromNamedTupleTypeNode
     pub fn get_type_from_named_tuple_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let resolved = if node.dot_dot_dot_token().is_some() {
                 self.get_type_from_rest_type_node(node)
             } else {
@@ -51,9 +53,10 @@ impl Checker {
                     node.question_token().is_some(),
                 )
             };
-            self.type_node_links.get(node).resolved_type = resolved;
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:24748 getTypeFromRestTypeNode
@@ -101,7 +104,8 @@ impl Checker {
 
     // Go: checker/checker.go:24781 getTypeFromUnionTypeNode
     pub fn get_type_from_union_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -114,14 +118,16 @@ impl Checker {
                 alias,
                 TypeId::NIL, /*origin*/
             );
-            self.type_node_links.get(node).resolved_type = resolved;
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:24790 getTypeFromIntersectionTypeNode
     pub fn get_type_from_intersection_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -150,46 +156,49 @@ impl Checker {
                 IntersectionFlags::NONE
             };
             let resolved = self.get_intersection_type_ex(&types, flags, alias);
-            self.type_node_links.get(node).resolved_type = resolved;
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:24811 getTypeFromTemplateTypeNode
     pub fn get_type_from_template_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
-            let spans = node.template_spans().nodes().to_vec();
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
+            let spans = node.template_spans().nodes();
             let mut texts: Vec<String> = vec![String::new(); spans.len() + 1];
             let mut types: Vec<TypeId> = vec![TypeId::NIL; spans.len()];
             texts[0] = node.head().text().to_string();
-            for (i, span) in spans.iter().copied().enumerate() {
+            for (i, span) in spans.iter().enumerate() {
                 texts[i + 1] = span.literal().text().to_string();
                 types[i] = self.get_type_from_type_node(span.type_());
             }
-            let resolved = self.get_template_literal_type(&texts, &types);
-            self.type_node_links.get(node).resolved_type = resolved;
+            let resolved = self.get_template_literal_type(&as_strs(&texts), &types);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:24827 getTypeFromMappedTypeNode
     pub fn get_type_from_mapped_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        if self.linked_type(node).is_nil() {
             let t = self.new_object_type(ObjectFlags::MAPPED, node.symbol());
             t.as_mapped_type().set_declaration(node);
             let alias = self.get_alias_for_type_node(node);
             t.set_alias(alias);
-            self.type_node_links.get(node).resolved_type = t;
+            self.link_type(node, t);
             // Eagerly resolve the constraint type which forces an error if the constraint type circularly
             // references itself through one or more type aliases.
             self.get_constraint_type_from_mapped_type(t);
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Go: checker/checker.go:24841 getTypeFromConditionalTypeNode
     pub fn get_type_from_conditional_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        if self.linked_type(node).is_nil() {
             let check_type = self.get_type_from_type_node(node.check_type());
             let alias = self.get_alias_for_type_node(node);
             let mut outer_type_parameters =
@@ -216,7 +225,7 @@ impl Checker {
                 false,         /*forConstraint*/
                 TypeAliasId::NIL,
             );
-            self.type_node_links.get(node).resolved_type = resolved;
+            self.link_type(node, resolved);
             // PORT: Go tests `outerTypeParameters != nil`. A non-nil empty list only
             // creates a map that is never read (instantiations are only used when
             // there are outer type parameters), so testing for non-empty is equivalent.
@@ -230,20 +239,17 @@ impl Checker {
                     .insert(instantiation_key(root.bits(), key), resolved);
             }
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Go: checker/checker.go:24872 getConditionalType
     pub fn get_conditional_type(
         &mut self,
-        root: ConditionalRootId,
-        mapper: MapperId,
+        mut root: ConditionalRootId,
+        mut mapper: MapperId,
         for_constraint: bool,
-        alias: TypeAliasId,
+        mut alias: TypeAliasId,
     ) -> TypeId {
-        let mut root = root;
-        let mut mapper = mapper;
-        let mut alias = alias;
         let mut result: TypeId;
         let mut extra_types: Vec<TypeId> = Vec::new();
         let mut tail_count = 0;
@@ -663,27 +669,28 @@ impl Checker {
 
     // Go: checker/checker.go:25139 getTypeFromInferTypeNode
     pub fn get_type_from_infer_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let symbol = self.get_symbol_of_declaration(node.type_parameter());
             let resolved = self.get_declared_type_of_type_parameter(symbol);
-            self.type_node_links.get(node).resolved_type = resolved;
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.type_node_links.get(node).resolved_type
+        linked
     }
 
     // Go: checker/checker.go:25147 getTypeFromImportTypeNode
     pub fn get_type_from_import_type_node(&mut self, node: Node) -> TypeId {
-        if self.type_node_links.get(node).resolved_type.is_nil() {
-            let n = node;
+        if self.linked_type(node).is_nil() {
             if !is_literal_import_type_node(node) {
-                self.error(n.argument(), diag::String_literal_expected, args![]);
+                self.error(node.argument(), diag::String_literal_expected, args![]);
                 let unknown_symbol = self.unknown_symbol;
-                self.symbol_node_links.get(node).resolved_symbol = unknown_symbol;
+                self.link_symbol(node, unknown_symbol);
                 let error_type = self.error_type;
-                self.type_node_links.get(node).resolved_type = error_type;
+                self.link_type(node, error_type);
                 return error_type;
             }
-            let target_meaning = if n.is_type_of() {
+            let target_meaning = if node.is_type_of() {
                 SymbolFlags::VALUE
             } else {
                 SymbolFlags::TYPE
@@ -693,23 +700,23 @@ impl Checker {
                 self.get_type_from_import_attributes(get_import_attributes(node));
             let inner_module_symbol = self.resolve_external_module_name(
                 node,
-                n.argument().literal(),
+                node.argument().literal(),
                 false, /*ignoreErrors*/
                 import_attributes_type,
             );
             if inner_module_symbol.is_nil() {
                 let unknown_symbol = self.unknown_symbol;
-                self.symbol_node_links.get(node).resolved_symbol = unknown_symbol;
+                self.link_symbol(node, unknown_symbol);
                 let error_type = self.error_type;
-                self.type_node_links.get(node).resolved_type = error_type;
+                self.link_type(node, error_type);
                 return error_type;
             }
             let module_symbol = self.resolve_external_module_symbol(
                 inner_module_symbol,
                 false, /*dontResolveAlias*/
             );
-            if !node_is_missing(n.qualifier()) {
-                let name_chain = self.get_identifier_chain(n.qualifier());
+            if !node_is_missing(node.qualifier()) {
+                let name_chain = self.get_identifier_chain(node.qualifier());
                 let mut current_namespace = module_symbol;
                 let chain_len = name_chain.len();
                 for (i, current) in name_chain.into_iter().enumerate() {
@@ -724,7 +731,7 @@ impl Checker {
                     let merged_resolved_symbol = self.get_merged_symbol(resolved_namespace);
                     let mut symbol_from_variable = SymbolId::NIL;
                     let mut symbol_from_module = SymbolId::NIL;
-                    if n.is_type_of() {
+                    if node.is_type_of() {
                         let t = self.get_type_of_symbol(merged_resolved_symbol);
                         symbol_from_variable = self.get_property_of_type_ex(
                             t,
@@ -769,36 +776,36 @@ impl Checker {
                             args![namespace_name, declaration_name_to_string(current)],
                         );
                         let error_type = self.error_type;
-                        self.type_node_links.get(node).resolved_type = error_type;
+                        self.link_type(node, error_type);
                         return error_type;
                     }
-                    self.symbol_node_links.get(current).resolved_symbol = next;
-                    self.symbol_node_links.get(current.parent()).resolved_symbol = next;
+                    self.link_symbol(current, next);
+                    self.link_symbol(current.parent(), next);
                     current_namespace = next;
                 }
                 let resolved =
                     self.resolve_import_symbol_type(node, current_namespace, target_meaning);
-                self.type_node_links.get(node).resolved_type = resolved;
+                self.link_type(node, resolved);
             } else if self
                 .get_symbol_flags(module_symbol)
                 .intersects(target_meaning)
             {
                 let resolved = self.resolve_import_symbol_type(node, module_symbol, target_meaning);
-                self.type_node_links.get(node).resolved_type = resolved;
+                self.link_type(node, resolved);
             } else {
                 let message = if target_meaning == SymbolFlags::VALUE {
                     diag::Module_0_does_not_refer_to_a_value_but_is_used_as_a_value_here
                 } else {
                     diag::Module_0_does_not_refer_to_a_type_but_is_used_as_a_type_here_Did_you_mean_typeof_import_0
                 };
-                self.error(node, message, args![n.argument().literal().text()]);
+                self.error(node, message, args![node.argument().literal().text()]);
                 let unknown_symbol = self.unknown_symbol;
-                self.symbol_node_links.get(node).resolved_symbol = unknown_symbol;
+                self.link_symbol(node, unknown_symbol);
                 let error_type = self.error_type;
-                self.type_node_links.get(node).resolved_type = error_type;
+                self.link_type(node, error_type);
             }
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Go: checker/checker.go:25222 getIdentifierChain
@@ -819,7 +826,7 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> TypeId {
         let resolved_symbol = self.resolve_symbol(symbol);
-        self.symbol_node_links.get(node).resolved_symbol = resolved_symbol;
+        self.link_symbol(node, resolved_symbol);
         if meaning == SymbolFlags::VALUE {
             // intentionally doesn't use resolved symbol so type is cached as expected on the alias
             let t = self.get_type_of_symbol(symbol);
@@ -858,9 +865,8 @@ impl Checker {
             let meta_property_symbol =
                 self.new_symbol_ex(SymbolFlags::PROPERTY, "meta", CheckFlags::READONLY);
             meta_property_symbol.set_parent(symbol);
-            self.value_symbol_links
-                .get_by_id(meta_property_symbol)
-                .resolved_type = import_meta_type;
+            self.value_symbol_links(meta_property_symbol)
+                .set_resolved_type(import_meta_type);
             let members = self.create_symbol_table(&[meta_property_symbol]);
             symbol.set_members(members);
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
@@ -1030,7 +1036,8 @@ impl Checker {
                         CheckFlags::NONE
                     };
                     let property = self.new_symbol_ex(symbol_flags, &i.to_string(), check_flags);
-                    self.value_symbol_links.get_by_id(property).resolved_type = type_parameter;
+                    self.value_symbol_links(property)
+                        .set_resolved_type(type_parameter);
                     // c.valueSymbolLinks.get(property).tupleLabelDeclaration = elementInfos[i].labeledDeclaration
                     members.set(&self.heap, property.name(), property);
                 }
@@ -1046,20 +1053,16 @@ impl Checker {
                 CheckFlags::NONE
             },
         );
+        let length_links = self.value_symbol_links(length_symbol);
         if combined_flags.intersects(ElementFlags::VARIABLE) {
-            let number_type = self.number_type;
-            self.value_symbol_links
-                .get_by_id(length_symbol)
-                .resolved_type = number_type;
+            length_links.set_resolved_type(self.number_type);
         } else {
             let mut literal_types: Vec<TypeId> = Vec::new();
             for i in min_length..=(arity as i32) {
                 literal_types.push(self.get_number_literal_type(Number(i as f64)));
             }
             let union = self.get_union_type(&literal_types);
-            self.value_symbol_links
-                .get_by_id(length_symbol)
-                .resolved_type = union;
+            length_links.set_resolved_type(union);
         }
         members.set(&self.heap, length_symbol.name(), length_symbol);
         let t = self.new_object_type(ObjectFlags::TUPLE | ObjectFlags::REFERENCE, SymbolId::NIL);
@@ -1300,86 +1303,37 @@ impl Checker {
     }
 
     // Go: checker/checker.go:25524 getConditionalFlowTypeOfType
-    pub fn get_conditional_flow_type_of_type(&mut self, t: TypeId, node: Node) -> TypeId {
-        // PORT: from the SourceFile or its EndOfFile token, Go's walk reaches
-        // the nil parent of the SourceFile, and `IsParameterDeclaration(nil)`
-        // dereferences it. The shortcuts below skip that walk.
-        if matches!(node.kind(), SyntaxKind::SourceFile | SyntaxKind::EndOfFile) {
-            // Go loads `node.Kind` of the nil parent (offset 0): addr=0x0
-            // (ast_generated.go:1949).
-            crate::core::go_nil_dereference_at(0x0);
-        }
-        if let Some(facts) = frozen_node_store_facts(node) {
-            // PERF: hono P7-C7. The loop adds a constraint only under a
-            // ConditionalType or MappedType parent, and its other tests have no
-            // side effects. From a node of an alias-free store with local
-            // parents, the parent walk stays in that store, so a store with
-            // neither kind gives `t`.
-            if facts.alias_free && facts.parents_local && !facts.has_flow_constraint_kind {
-                return t;
-            }
-            // PERF: the walk reads only the parents and child fields of
-            // frozen nodes, and with local parents it stays in this frozen
-            // store, so its steps are the same on every call. A node with
-            // type node links keeps them (it never gets links here); each
-            // call then runs only the tests on `t` and the same calls in the
-            // same order.
-            if facts.parents_local
-                && let Some(links) = self.type_node_links.try_get(node)
-            {
-                let steps = if links.flow_steps_known {
-                    links.flow_steps.clone()
-                } else {
-                    let mut found: SmallVec<[FlowStep; 4]> = SmallVec::new();
-                    for_each_conditional_flow_step(node, |step| found.push(step));
-                    let steps: Option<Rc<[FlowStep]>> =
-                        (!found.is_empty()).then(|| Rc::from(&found[..]));
-                    let links = self.type_node_links.get(node);
-                    links.flow_steps_known = true;
-                    links.flow_steps = steps.clone();
-                    steps
-                };
-                let Some(steps) = steps else {
-                    return t;
-                };
-                let mut constraints: SmallVec<[TypeId; 4]> = SmallVec::new();
-                for &step in steps.iter() {
-                    self.add_conditional_flow_constraint(t, step, &mut constraints);
-                }
-                return self.conditional_flow_type(t, &constraints);
-            }
-        }
+    pub fn get_conditional_flow_type_of_type(&mut self, t: TypeId, mut node: Node) -> TypeId {
         let mut constraints: SmallVec<[TypeId; 4]> = SmallVec::new();
-        for_each_conditional_flow_step(node, |step| {
-            self.add_conditional_flow_constraint(t, step, &mut constraints);
-        });
-        self.conditional_flow_type(t, &constraints)
-    }
-
-    /// The part of the `getConditionalFlowTypeOfType` loop body that reads
-    /// `t`, at one step of the walk (`for_each_conditional_flow_step`).
-    fn add_conditional_flow_constraint(
-        &mut self,
-        t: TypeId,
-        step: FlowStep,
-        constraints: &mut SmallVec<[TypeId; 4]>,
-    ) {
-        match step {
-            FlowStep::Conditional { parent, covariant } => {
-                // Always substitute on type parameters, regardless of variance, since even
-                // in contravariant positions, they may rely on substituted constraints to be valid
-                if covariant || t.flags().intersects(TypeFlags::TYPE_VARIABLE) {
-                    let constraint =
-                        self.get_implied_constraint(t, parent.check_type(), parent.extends_type());
-                    if constraint.is_some() {
-                        constraints.push(constraint);
-                    }
-                }
+        let mut covariant = true;
+        while node.is_some() && !is_statement(node) && !is_js_doc(node) {
+            let parent = node.parent();
+            if parent.is_nil() {
+                // Go loads `node.Kind` of the nil parent (offset 0): addr=0x0
+                // (ast_generated.go:1949).
+                crate::core::go_nil_dereference_at(0x0);
             }
-            FlowStep::Mapped { parent } => {
-                if !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-                    return;
+            // only consider variance flipped by parameter locations - `keyof` types would usually be considered variance inverting, but
+            // often get used in indexed accesses where they behave sortof invariantly, but our checking is lax
+            if is_parameter_declaration(parent) {
+                covariant = !covariant;
+            }
+            // Always substitute on type parameters, regardless of variance, since even
+            // in contravariant positions, they may rely on substituted constraints to be valid
+            if (covariant || t.flags().intersects(TypeFlags::TYPE_VARIABLE))
+                && is_conditional_type_node(parent)
+                && node == parent.true_type()
+            {
+                let constraint =
+                    self.get_implied_constraint(t, parent.check_type(), parent.extends_type());
+                if constraint.is_some() {
+                    constraints.push(constraint);
                 }
+            } else if t.flags().intersects(TypeFlags::TYPE_PARAMETER)
+                && is_mapped_type_node(parent)
+                && parent.name_type().is_nil()
+                && node == parent.type_()
+            {
                 let mapped_type = self.get_type_from_type_node(parent);
                 let mapped_type_parameter = self.get_type_parameter_from_mapped_type(mapped_type);
                 if mapped_type_parameter == self.get_actual_type_variable(t) {
@@ -1399,14 +1353,10 @@ impl Checker {
                     }
                 }
             }
+            node = parent;
         }
-    }
-
-    /// The end of `getConditionalFlowTypeOfType`: `t`, or its substitution
-    /// type when the walk found constraints.
-    fn conditional_flow_type(&mut self, t: TypeId, constraints: &[TypeId]) -> TypeId {
         if !constraints.is_empty() {
-            let intersection = self.get_intersection_type(constraints);
+            let intersection = self.get_intersection_type(&constraints);
             return self.get_substitution_type(t, intersection);
         }
         t
@@ -1438,42 +1388,6 @@ impl Checker {
 // Go: checker/checker.go:25571 isUnaryTupleTypeNode
 pub fn is_unary_tuple_type_node(node: Node) -> bool {
     is_tuple_type_node(node) && node.elements().len() == 1
-}
-
-/// The parent walk of Go `getConditionalFlowTypeOfType`, without the tests
-/// on the type: calls `f` with each step where a branch of the loop body
-/// can fire, in walk order. It reads only the AST. The loop body at other
-/// steps adds nothing for any type, and a conditional step never takes the
-/// mapped branch (its parent is not a MappedType).
-// PERF: noderef1 G2. The walk reads each node through a view (`NodeRef`):
-// no registry lookup for a parent in the same store, where the Go reads
-// made about six per step.
-fn for_each_conditional_flow_step(node: Node, mut f: impl FnMut(FlowStep)) {
-    let mut covariant = true;
-    let mut node = NodeRef::new(node);
-    while node.is_some() && !is_statement_ref(node) && node.kind() != SyntaxKind::JsDoc {
-        let parent = node.parent();
-        let parent_kind = parent.kind();
-        // only consider variance flipped by parameter locations - `keyof` types would usually be considered variance inverting, but
-        // often get used in indexed accesses where they behave sortof invariantly, but our checking is lax
-        if parent_kind == SyntaxKind::Parameter {
-            covariant = !covariant;
-        }
-        if parent_kind == SyntaxKind::ConditionalType && node.node() == parent.node().true_type() {
-            f(FlowStep::Conditional {
-                parent: parent.node(),
-                covariant,
-            });
-        } else if parent_kind == SyntaxKind::MappedType
-            && parent.node().name_type().is_nil()
-            && node.node() == parent.type_()
-        {
-            f(FlowStep::Mapped {
-                parent: parent.node(),
-            });
-        }
-        node = parent;
-    }
 }
 
 impl Checker {

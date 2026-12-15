@@ -1,5 +1,6 @@
 use crate::diagnostics::Message;
 use crate::frontend::prelude::*;
+use crate::gostd::strings;
 use std::sync::LazyLock;
 
 // ---------------------------------------------------------------------------
@@ -50,7 +51,7 @@ pub fn get_compiler_option_value_type_string(option: &CommandLineOption) -> Stri
             )
         }
         CommandLineOptionKind::LIST => "Array".to_string(),
-        _ => option.kind.0.to_string(),
+        _ => option.kind.as_str().to_string(),
     }
 }
 
@@ -97,7 +98,7 @@ pub fn create_unknown_option_error(
     if let Some(alternate_mode) = alternate_mode
         && let Some(options_name_map) = alternate_mode.options_name_map
     {
-        let other_option = options_name_map.get(&super::decls::strings_to_lower(unknown_option));
+        let other_option = options_name_map.get(&strings::to_lower(unknown_option));
         if let Some(other_option) = other_option {
             // tscbuildoption
             let mut diagnostic = alternate_mode.diagnostic;

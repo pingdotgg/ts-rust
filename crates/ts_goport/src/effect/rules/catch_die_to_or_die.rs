@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// handler that forwards the typed failure unchanged to Effect.die.
 pub static CATCH_DIE_TO_OR_DIE: Rule = Rule {
     name: "catchDieToOrDie",
-    group: "style",
-    description: "Suggests using Effect.orDie instead of Effect.catch or Effect.catchAll with an identity-forwarding Effect.die handler",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377115],
     run: run_catch_die_to_or_die,
 };

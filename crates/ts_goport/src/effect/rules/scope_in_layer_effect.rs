@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// Scope is detected in the layer's requirements.
 pub static SCOPE_IN_LAYER_EFFECT: Rule = Rule {
     name: "scopeInLayerEffect",
-    group: "antipattern",
-    description: "Suggests using Layer.scoped instead of Layer.effect when Scope is in requirements",
     default_severity: Severity::Warning,
-    supported_effect: &["v3"],
     codes: &[377031],
     run: run_scope_in_layer_effect,
 };
@@ -61,7 +58,7 @@ pub fn analyze_scope_in_layer_effect(
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
@@ -100,8 +97,7 @@ fn match_layer_effect_call(
     if node.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let call = node;
-    if call.expression().is_nil() {
+    if node.expression().is_nil() {
         return None;
     }
 
@@ -114,7 +110,7 @@ fn match_layer_effect_call(
         member!("effectDiscard"),
         member!("effectContext"),
     ] {
-        if tp.is_node_reference_to_effect_layer_module_api(call.expression(), candidate) {
+        if tp.is_node_reference_to_effect_layer_module_api(node.expression(), candidate) {
             method_name = candidate.name;
             break;
         }
@@ -138,13 +134,13 @@ fn match_layer_effect_call(
     }
 
     let mut method_identifier = Node::NIL;
-    if call.expression().kind() == SyntaxKind::PropertyAccessExpression {
-        method_identifier = call.expression().name();
+    if node.expression().kind() == SyntaxKind::PropertyAccessExpression {
+        method_identifier = node.expression().name();
     }
     Some(ScopeInLayerEffectMatch {
         source_file: sf,
         location: get_error_range_for_node(sf, node),
-        callee: call.expression(),
+        callee: node.expression(),
         method_identifier,
     })
 }
@@ -159,10 +155,9 @@ fn match_class_with_default_layer(
     if node.kind() != SyntaxKind::ClassDeclaration {
         return None;
     }
-    let class_decl = node;
 
     // Must have a name and heritage clauses
-    if node.name().is_nil() || class_decl.heritage_clauses().is_nil() {
+    if node.name().is_nil() || node.heritage_clauses().is_nil() {
         return None;
     }
 

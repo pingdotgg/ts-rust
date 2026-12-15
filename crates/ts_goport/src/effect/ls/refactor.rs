@@ -16,16 +16,9 @@ use crate::prelude::*;
 /// Refactor defines a selection-based refactoring action.
 /// Unlike Fixable, refactors are not tied to a specific diagnostic error code —
 /// they apply based on the user's selection.
+// PORT: no field for Go `Name`, `Description` and `Kind`: nothing in tsgo reads
+// them (each refactor gives its action a description and a kind).
 pub struct Refactor {
-    /// Name is the unique identifier for this refactor (e.g., "wrapWithPipe").
-    pub name: &'static str,
-
-    /// Description explains what this refactor does (shown in the editor's refactor menu).
-    pub description: &'static str,
-
-    /// Kind is the CodeActionKind suffix (e.g., "rewrite.effect.wrapWithPipe").
-    pub kind: &'static str,
-
     /// Run executes the refactor and returns code actions for the given context.
     /// The Context provides access to the source file, span, type checker,
     /// and tracker lifecycle helpers.
@@ -100,6 +93,19 @@ impl RefactorContext<'_, '_> {
         &self,
         description: &str,
         run: impl FnOnce(&mut Tracker),
+    ) -> Option<CodeAction> {
+        let mut run = Some(run);
+        self.new_refactor_action_dyn(description, &mut |tracker| {
+            (run.take().expect("the edit runs once"))(tracker);
+        })
+    }
+
+    /// `new_refactor_action` with one copy for all refactors.
+    #[inline(never)]
+    fn new_refactor_action_dyn(
+        &self,
+        description: &str,
+        run: &mut dyn FnMut(&mut Tracker),
     ) -> Option<CodeAction> {
         let raw_tracker = change::new_tracker(
             self.context,

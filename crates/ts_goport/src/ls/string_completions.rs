@@ -9,9 +9,6 @@ use crate::ls::prelude::*;
 // - Go passes `program` where a `modulespecifiers.ModuleSpecifierGenerationHost`
 //   is needed. The host for the installed program is
 //   `modulespecifiers::ProgramHost` (installed program, plan D-LS1).
-// - Go `*ast.SourceFile` passed as an `ast.HasFileName` is
-//   `new_has_file_name(file name, path)` (Go `ast.NewHasFileName`).
-// - Go `file.Path()` is `source_file_info(file).path` (a `String`).
 // - `*checker.StringLiteralType` is `TypeId`. Go `t.AsLiteralType().Value().(string)`
 //   panics when the value is not a string; so does the Rust `let ... else`.
 // - Go `moduleCompletionNameAndKindSet.names` is a Go map, and the results are
@@ -491,7 +488,7 @@ impl LanguageService {
                 )
             }
             SyntaxKind::CaseClause => {
-                let clauses = parent.parent().clauses().nodes().to_vec();
+                let clauses = parent.parent().clauses().nodes();
                 let tracker = new_case_clause_tracker(type_checker, &clauses);
                 let contextual_types =
                     from_contextual_type(ContextFlags::IGNORE_NODE_INFERENCES, node, type_checker);
@@ -521,12 +518,11 @@ impl LanguageService {
             }
             SyntaxKind::ImportSpecifier | SyntaxKind::ExportSpecifier => {
                 // Complete string aliases in `import { "|" } from` and `export { "|" } from`
-                let specifier = parent;
-                let property_name = specifier.property_name();
+                let property_name = parent.property_name();
                 if property_name.is_some() && node != property_name {
                     return None; // Don't complete in `export { "..." as "|" } from`
                 }
-                let named_imports_or_exports = specifier.parent();
+                let named_imports_or_exports = parent.parent();
                 let module_specifier =
                     if named_imports_or_exports.kind() == SyntaxKind::NamedImports {
                         named_imports_or_exports.parent().parent()
@@ -931,13 +927,10 @@ impl LanguageService {
         let literal_value = tspath::normalize_slashes(node.text());
         let mut mode = RESOLUTION_MODE_NONE;
         if is_string_literal_like(node) {
-            mode = program.get_mode_for_usage_location(
-                &new_has_file_name(source_file_file_name(file), &source_file_info(file).path),
-                node,
-            );
+            mode = program.get_mode_for_usage_location(&*source_file(file), node);
         }
 
-        let script_path = tspath::Path(source_file_info(file).path.clone());
+        let script_path = source_file_info(file).path().clone();
         // ts#64159: the directory of the file name, not of the path key
         // (Go N' string_completions.go:676).
         let script_directory = tspath::get_directory_path(source_file_file_name(file));
@@ -3004,7 +2997,7 @@ impl LanguageService {
                     &extension_options,
                     program,
                     true, /*moduleSpecifierIsRelative*/
-                    &source_file_info(file).path,
+                    source_file_info(file).path(),
                     &mut result,
                 );
                 // PORT: Go map order is random; the oracle compares that output without order.

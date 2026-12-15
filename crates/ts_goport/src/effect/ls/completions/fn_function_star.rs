@@ -13,8 +13,6 @@ use crate::ls::prelude::*;
 /// the Effect module identifier (e.g., `Effect.fn|`). This is AST-based and does
 /// not require the type checker.
 pub static FN_FUNCTION_STAR: Completion = Completion {
-    name: "fnFunctionStar",
-    description: "Provides fn(function*(){}) completion when accessing the Effect module",
     run: run_fn_function_star,
 };
 

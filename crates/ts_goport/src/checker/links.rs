@@ -1,170 +1,769 @@
-//! Port of `checker/links.go` (tsgo#4329, ts#64711).
+//! The links of a checker: what it knows about each symbol and node. Port
+//! of `checker/links.go` (tsgo#4329, ts#64711) and of the link stores of
+//! `checker.go`.
 //!
-//! PORT: Go adds `core.PagedLinkStore` (pages of 256 values in an arena)
-//! and the two dense stores below on top of it; its other link stores are
-//! hash maps (`core.LinkStore`). A dense store keys a node or symbol that
-//! has no id by a block id from its own generator (ts#64711), so its links
-//! of one page sit together. `core::LinkStore` is paged for every store:
-//! node keys use per-file page tables of 64-key pages, arena keys (symbols)
-//! use one page table. A dense page holds a place for the value of every
-//! key; a sparse page (`SparseLinkStore`) only the values that its keys
-//! have (the `Checker` fields say which stores are sparse). `has` and
-//! `try_get` answer "a record exists", as Go's `TryGet` does.
+//! PORT: Go has a map from the symbol or node to a struct for each kind of
+//! links. Here a struct is an object of the checker's heap, and `Links`
+//! finds it in one of three ways:
+//! - `ValueSymbolLinks` is a part of the symbol object. The first checker
+//!   that asks for the links of a symbol takes them (`SymbolId::links_state`
+//!   has its number). Another checker keeps a record of its own, as a Go
+//!   checker has no links for a symbol of another checker;
+//! - the symbol, type and signature of a node are entries of three tables,
+//!   by the id of the node (`Node::id`). Only a node with links has an id;
+//! - each other struct is a `LinkRecord` in the chain of its symbol
+//!   (`ValueSymbolLinks::extra`) or node (`Links::node_records`). A chain
+//!   has one or two records.
+//!
+//! A `find_` method gives a nil handle when the struct does not exist, and
+//! a nil handle reads as zeros. The other methods make the struct, as Go
+//! `Get` does. All access is through the methods of `Checker` here.
 
+use crate::checker::emit_resolver_p1::JSXLinks;
 use crate::prelude::*;
+use goport_cell::index::IndexTable;
+use goport_cell::list::Word;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-// Go: checker/links.go:16 nodeLinkStore
-/// A links store keyed by node references (Go stores the values in the pages).
-// PORT: sparse pages: about 20% of the keys of a page have a record. Go's
-// store gives each node it reads a block node id (`NodeIdGenerator`); the
-// port gives none, as no node id reaches output.
-pub type NodeLinkStore<V> = SparseLinkStore<Node, V>;
+// ── Records ───────────────────────────────────────────────────────────
 
-// Go: checker/links.go:42 symbolLinkStore
-/// `Checker::value_symbol_links`, Go's one `symbolLinkStore`. Go keys the
-/// store by the symbol's id, so each `Get`, `TryGet` and `Has` gives a
-/// symbol that has no id a block id of the store's generator first
-/// (`SymbolIdGenerator`, `BLOCK_ID_OFFSET` + n). Only the explicit
-/// `ast.GetSymbolId` calls give global ids. A late-bound name holds the id
-/// of its unique symbol (`__@k@<id>`, Go `getESSymbolLikeTypeForNode`): the
-/// node builder counts the length of that name toward truncation, and
-/// `compare_symbols` compares such names as text. So each read must give
-/// the id that Go's gives, in Go's order.
-// PORT: the store is keyed by the arena index; only the ids are Go's. A
-// record notes that its symbol has an id (`has_id`), so later reads skip the
-// id call (each read with the call cost 1.3% (query) to 4.9% (zod) more user
-// instructions). No other id is given between the read and the id. The
-// store is a type of its own, so a read that gives no id
-// (`LinkStore::get`) does not compile: each read is one of the methods
-// below.
-#[derive(Default)]
-pub struct ValueSymbolLinkStore {
+goport_cell::heap_struct! {
+    /// The start of every `LinkRecord`.
+    pub struct LinkChain: (8) {
+        next, set_next: LinkChain = 0;
+        kind, set_kind: u8 = 4;
+        // Bytes 5 to 7 are for small fields of the record.
+    }
+}
+
+/// A struct that hangs on a symbol or a node. Its first 8 bytes are a
+/// `LinkChain`.
+pub trait LinkRecord: Word {
+    /// Tells the records of one chain apart. Not 0.
+    const KIND: u8;
+    const SIZE: usize;
+}
+
+macro_rules! link_records {
+    ($($name:ident = $kind:literal,)*) => {$(
+        impl LinkRecord for $name {
+            const KIND: u8 = $kind;
+            const SIZE: usize = $name::BYTES;
+        }
+    )*};
+}
+
+link_records! {
+    // Of a symbol.
+    ValueSymbolExtra = 1,
+    DeferredSymbolLinks = 2,
+    AliasSymbolLinks = 3,
+    ModuleSymbolLinks = 4,
+    ReverseMappedSymbolLinks = 5,
+    LateBoundLinks = 6,
+    ExportTypeLinks = 7,
+    MembersAndExportsLinks = 8,
+    TypeAliasLinks = 9,
+    DeclaredTypeLinks = 10,
+    SpreadLinks = 11,
+    VarianceLinks = 12,
+    MarkedAssignmentSymbolLinks = 13,
+    ContainingSymbolPlace = 14,
+    // Of a node.
+    NodeLinks = 20,
+    TypeNodeLinks = 21,
+    SignatureLinks = 22,
+    AssertionLinks = 23,
+    ArrayLiteralLinks = 24,
+    SwitchStatementLinks = 25,
+    JsxElementLinks = 26,
+    ComputedNameNodeLinks = 27,
+    EnumMemberPlace = 28,
+    SourceFilePlace = 29,
+    JSXLinks = 30,
+}
+
+/// The record of type `T` in `chain`, or nil.
+#[inline]
+fn find<T: LinkRecord>(chain: LinkChain) -> T {
+    // PERF: most symbols and nodes have no record, or one.
+    let record = if chain.is_nil() || chain.kind() == T::KIND {
+        chain
+    } else {
+        find_next(chain, T::KIND)
+    };
+    T::from_bits(record.bits())
+}
+
+#[inline(never)]
+fn find_next(mut record: LinkChain, kind: u8) -> LinkChain {
+    while record.is_some() && record.kind() != kind {
+        record = record.next();
+    }
+    record
+}
+
+/// A new record of zeros before `next`.
+#[inline(never)]
+fn add(heap: &Bump, next: LinkChain, kind: u8, size: usize) -> LinkChain {
+    let record = LinkChain::of(heap.alloc_bytes(size));
+    record.set_next(next);
+    record.set_kind(kind);
+    record
+}
+
+/// `links.extra` gets a record of type `T` when it has none.
+#[inline]
+fn find_or_add<T: LinkRecord>(heap: &Bump, links: ValueSymbolLinks) -> T {
+    let found: T = find(links.extra());
+    if found.to_bits() != 0 {
+        return found;
+    }
+    let record = add(heap, links.extra(), T::KIND, T::SIZE);
+    links.set_extra(record);
+    T::from_bits(record.bits())
+}
+
+impl MembersAndExportsLinks {
+    /// Go `links[kind]`.
+    #[must_use]
+    pub fn table(self, kind: MembersOrExportsResolutionKind) -> SymbolTable {
+        if kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS {
+            self.exports()
+        } else {
+            self.members()
+        }
+    }
+
+    pub fn set_table(self, kind: MembersOrExportsResolutionKind, table: SymbolTable) {
+        if kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS {
+            self.set_exports(table);
+        } else {
+            self.set_members(table);
+        }
+    }
+}
+
+impl ModuleSymbolLinks {
+    /// Go `links.typeOnlyExportStarMap[name]`.
+    #[must_use]
+    pub fn type_only_export_star(self, name: &str) -> Node {
+        self.type_only_export_star_map().get_str(name).declaration()
+    }
+}
+
+impl ValueSymbolLinks {
+    // Go: checker/types.go:203 getNameType
+    #[inline]
+    #[must_use]
+    pub fn name_type(self) -> TypeId {
+        find::<ValueSymbolExtra>(self.extra()).name_type()
+    }
+
+    // Go: checker/types.go:196 getWriteType
+    #[inline]
+    #[must_use]
+    pub fn write_type(self) -> TypeId {
+        find::<ValueSymbolExtra>(self.extra()).write_type()
+    }
+
+    // Go: checker/types.go:210 getContainingType
+    #[inline]
+    #[must_use]
+    pub fn containing_type(self) -> TypeId {
+        find::<ValueSymbolExtra>(self.extra()).containing_type()
+    }
+
+    // Go: checker/types.go:227 setNameType
+    pub fn set_name_type(self, heap: &Bump, t: TypeId) {
+        if let Some(extra) = self.extra_for(heap, t) {
+            extra.set_name_type(t);
+        }
+    }
+
+    // Go: checker/types.go:217 setWriteType
+    pub fn set_write_type(self, heap: &Bump, t: TypeId) {
+        if let Some(extra) = self.extra_for(heap, t) {
+            extra.set_write_type(t);
+        }
+    }
+
+    // Go: checker/types.go:237 setContainingType
+    pub fn set_containing_type(self, heap: &Bump, t: TypeId) {
+        if let Some(extra) = self.extra_for(heap, t) {
+            extra.set_containing_type(t);
+        }
+    }
+
+    /// The extra record to write `t` to: none when it has no record and `t`
+    /// is nil.
+    fn extra_for(self, heap: &Bump, t: TypeId) -> Option<ValueSymbolExtra> {
+        if t.is_some() {
+            return Some(find_or_add(heap, self));
+        }
+        let extra: ValueSymbolExtra = find(self.extra());
+        extra.is_some().then_some(extra)
+    }
+}
+
+// ── Links ─────────────────────────────────────────────────────────────
+
+// The state of `ValueSymbolLinks`: the number of its checker times
+// `CHECKER`, and these bits.
+const CHECKER: u32 = 1 << 6;
+/// The symbol has its id (`Checker::value_symbol_links`).
+const HAS_ID: u32 = 1 << 5;
+/// Go `SymbolReferenceLinks.referenceKinds`. PORT: Go keeps all flags of
+/// the references, but its readers only ask for these three groups.
+const REFERENCE_KINDS: [(u32, SymbolFlags); 3] = [
+    (1 << 2, SymbolFlags::VARIABLE),
+    (1 << 3, SymbolFlags::TYPE_PARAMETER),
+    (1 << 4, OTHER_REFERENCES),
+];
+const OTHER_REFERENCES: SymbolFlags =
+    SymbolFlags(!(SymbolFlags::VARIABLE.0 | SymbolFlags::TYPE_PARAMETER.0));
+/// `Checker::optional_parameter`, a `Tristate`.
+const OPTIONAL_PARAMETER: u32 = 3;
+
+/// The number of the last checker. A number is not used again, so the links
+/// of a dead checker stay with their symbols and no other checker reads them.
+static LAST_CHECKER: AtomicU32 = AtomicU32::new(0);
+
+/// The links of one checker (see the module doc).
+pub struct Links {
+    /// `ValueSymbolLinks::state` of a symbol of this checker that has its id.
+    state: u32,
     ids: SymbolIdGenerator,
-    links: LinkStore<SymbolId, ValueSymbolLinks>,
+    /// The `ValueSymbolLinks` of each symbol whose own links another checker
+    /// has (`other_index`). Their `id` is the state of the owner.
+    others: IndexTable,
+    /// Go `symbolNodeLinks`: `SymbolNodeLinks.resolvedSymbol`.
+    node_symbols: IndexTable,
+    /// Go `typeNodeLinks`: `TypeNodeLinks.resolvedType`.
+    node_types: IndexTable,
+    /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`.
+    node_signatures: IndexTable,
+    /// The `LinkChain` of each node.
+    node_records: IndexTable,
+    /// Links with data that Rust owns. A record of the symbol or node has
+    /// their place (`place_in`).
+    source_files: Vec<SourceFileLinks>,
+    enum_members: Vec<EnumMemberLinks>,
+    containers: Vec<ContainingSymbolLinks>,
 }
 
-impl ValueSymbolLinkStore {
-    /// Go `symbolLinkStore.Get`.
-    #[inline]
-    pub fn get_by_id(&mut self, symbol: SymbolId) -> &mut ValueSymbolLinks {
-        let links = self.links.get(symbol);
-        if !links.has_id {
-            give_id(&self.ids, symbol, links);
+/// The index of `symbol` in `Links::others`. Nil has one too: 0 is no index.
+// PERF: from the handle, so it needs no field and no hash. A symbol takes 64
+// bytes (8 units), so two symbols never start in the same 8 units.
+#[inline(always)]
+fn other_index(symbol: SymbolId) -> u32 {
+    const { assert!(SymbolId::BYTES.next_multiple_of(8) >= 64) };
+    symbol.bits() / 8 + 1
+}
+
+impl Default for Links {
+    fn default() -> Self {
+        let number = LAST_CHECKER.fetch_add(1, Ordering::Relaxed) + 1;
+        assert!(number < u32::MAX / CHECKER, "too many checkers");
+        Self {
+            state: number * CHECKER + HAS_ID,
+            ids: SymbolIdGenerator::default(),
+            others: IndexTable::default(),
+            node_symbols: IndexTable::default(),
+            node_types: IndexTable::default(),
+            node_signatures: IndexTable::default(),
+            node_records: IndexTable::default(),
+            source_files: Vec::new(),
+            enum_members: Vec::new(),
+            containers: Vec::new(),
         }
+    }
+}
+
+impl Links {
+    /// The links of `symbol`. Gives no id: Go's other stores have the
+    /// pointer of the symbol as the key.
+    #[inline]
+    fn of(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        let links = symbol.links();
+        // The same number, with any bits.
+        if links.state() ^ self.state < CHECKER {
+            links
+        } else {
+            self.other(heap, symbol)
+        }
+    }
+
+    /// Go `symbolLinkStore.Get` (`Checker::value_symbol_links`).
+    #[inline]
+    fn value(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        let links = symbol.links();
+        // PERF: one test for the number and `HAS_ID`.
+        if links.state() ^ self.state < HAS_ID {
+            links
+        } else {
+            self.other_value(heap, symbol)
+        }
+    }
+
+    /// `of` for a symbol whose links this checker does not have.
+    // PERF: a checker of `--fast` reads such a symbol as often as its own.
+    #[inline(never)]
+    fn other(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        let links = self.find_other(symbol);
+        if links.state() ^ self.state < CHECKER {
+            links
+        } else {
+            self.take(heap, symbol)
+        }
+    }
+
+    /// `value` for a symbol whose links this checker does not have, or that
+    /// has no id.
+    #[inline(never)]
+    fn other_value(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        let links = self.find_other(symbol);
+        if links.state() ^ self.state < HAS_ID {
+            links
+        } else {
+            self.first_value(heap, symbol)
+        }
+    }
+
+    /// The record of `symbol` in `others`, or nil.
+    #[inline(always)]
+    fn find_other(&self, symbol: SymbolId) -> ValueSymbolLinks {
+        let links = ValueSymbolLinks::of(self.others.get(other_index(symbol)));
+        // Another owner: this memory was a symbol of a checker that is gone.
+        if links.id() ^ symbol.links_state() < CHECKER {
+            links
+        } else {
+            ValueSymbolLinks::NIL
+        }
+    }
+
+    /// The first `of` for `symbol`: takes its links when no checker has
+    /// them, else makes a record in `others`.
+    #[cold]
+    #[inline(never)]
+    fn take(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        let state = self.state - HAS_ID;
+        if symbol.is_some()
+            && symbol.links_state() == 0
+            && symbol.publish_links_state(state) == state
+        {
+            return symbol.links();
+        }
+        // The nil symbol has links in Go too.
+        let links = ValueSymbolLinks::alloc(heap);
+        links.set_id(symbol.links_state());
+        links.set_state(state);
+        self.others.set(heap, other_index(symbol), links.bits());
         links
     }
 
-    /// Go `symbolLinkStore.Get` followed by writes to the new record
-    /// (`LinkStore::insert_new`).
-    #[inline]
-    pub fn insert_new_by_id(
-        &mut self,
-        symbol: SymbolId,
-        value: ValueSymbolLinks,
-    ) -> &mut ValueSymbolLinks {
+    #[cold]
+    #[inline(never)]
+    fn first_value(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        let links = self.of(heap, symbol);
         self.ids.get_symbol_id(symbol);
-        let links = self.links.insert_new(symbol, value);
-        links.has_id = true;
+        links.set_state(links.state() | HAS_ID);
         links
     }
 
-    /// Go `symbolLinkStore.TryGet`.
+    /// `symbol` is a new symbol of this checker. PERF: `of` needs no
+    /// compare-and-swap for it.
     #[inline]
-    pub fn try_get_by_id(&self, symbol: SymbolId) -> Option<&ValueSymbolLinks> {
-        let links = self.links.try_get(symbol);
-        if !links.is_some_and(|links| links.has_id) {
-            give_id_without_record(&self.ids, symbol);
+    fn own(&self, symbol: SymbolId) {
+        symbol.links().set_state(self.state - HAS_ID);
+    }
+
+    /// Go `symbolLinkStore.Get` of a new symbol of this checker, with an id
+    /// of `ids`.
+    #[inline]
+    fn own_value(&self, symbol: SymbolId, id: u32) -> ValueSymbolLinks {
+        let links = symbol.links();
+        links.set_id(id);
+        links.set_state(self.state);
+        links
+    }
+}
+
+// ── The stores of a checker ───────────────────────────────────────────
+
+/// Go `c.<name>.Get(symbol)` and, for a reader, `find_<name>`.
+macro_rules! symbol_records {
+    ($($(#[$meta:meta])* $get:ident, $find:ident: $record:ty;)*) => {
+        impl Checker {$(
+            $(#[$meta])*
+            pub fn $get(&self, symbol: SymbolId) -> $record {
+                find_or_add(&self.heap, self.links.of(&self.heap, symbol))
+            }
+            #[inline]
+            pub fn $find(&self, symbol: SymbolId) -> $record {
+                find(self.links.of(&self.heap, symbol).extra())
+            }
+        )*}
+    };
+}
+
+symbol_records! {
+    /// PORT: in one record with the extra fields of `ValueSymbolLinks`.
+    mapped_symbol_links, find_mapped_symbol_links: ValueSymbolExtra;
+    deferred_symbol_links, find_deferred_symbol_links: DeferredSymbolLinks;
+    alias_symbol_links, find_alias_symbol_links: AliasSymbolLinks;
+    module_symbol_links, find_module_symbol_links: ModuleSymbolLinks;
+    reverse_mapped_symbol_links, find_reverse_mapped_symbol_links: ReverseMappedSymbolLinks;
+    late_bound_links, find_late_bound_links: LateBoundLinks;
+    export_type_links, find_export_type_links: ExportTypeLinks;
+    members_and_exports_links, find_members_and_exports_links: MembersAndExportsLinks;
+    type_alias_links, find_type_alias_links: TypeAliasLinks;
+    declared_type_links, find_declared_type_links: DeclaredTypeLinks;
+    spread_links, find_spread_links: SpreadLinks;
+    variance_links, find_variance_links: VarianceLinks;
+    marked_assignment_symbol_links, find_marked_assignment_symbol_links:
+        MarkedAssignmentSymbolLinks;
+}
+
+/// As `symbol_records!`, for nodes.
+macro_rules! node_records {
+    ($($(#[$meta:meta])* $get:ident, $find:ident: $record:ty;)*) => {
+        impl Checker {$(
+            $(#[$meta])*
+            pub fn $get(&mut self, node: Node) -> $record {
+                self.node_record(node)
+            }
+            #[inline]
+            pub fn $find(&self, node: Node) -> $record {
+                find(self.node_chain(node))
+            }
+        )*}
+    };
+}
+
+node_records! {
+    node_links, find_node_links: NodeLinks;
+    /// Not `resolvedType`: see `linked_type`.
+    type_node_links, find_type_node_links: TypeNodeLinks;
+    /// Not `resolvedSignature`: see `linked_signature`.
+    signature_links, find_signature_links: SignatureLinks;
+    assertion_links, find_assertion_links: AssertionLinks;
+    array_literal_links, find_array_literal_links: ArrayLiteralLinks;
+    switch_statement_links, find_switch_statement_links: SwitchStatementLinks;
+    jsx_element_links, find_jsx_element_links: JsxElementLinks;
+    computed_name_links, find_computed_name_links: ComputedNameNodeLinks;
+    /// Go `EmitResolverLinks.jsxLinks`.
+    jsx_links, find_jsx_links: JSXLinks;
+}
+
+impl Checker {
+    // Go: checker/links.go:42 symbolLinkStore
+    /// Go `valueSymbolLinks.Get(symbol)`. Go keys this store by the symbol's
+    /// id, so each `Get`, `TryGet` and `Has` gives a symbol that has no id a
+    /// block id of the store's generator first (`SymbolIdGenerator`,
+    /// `BLOCK_ID_OFFSET` + n). Only the explicit `ast.GetSymbolId` calls give
+    /// global ids. A late-bound name holds the id of its unique symbol
+    /// (`__@k@<id>`, Go `getESSymbolLikeTypeForNode`): the node builder
+    /// counts the length of that name toward truncation, and
+    /// `compare_symbols` compares such names as text. So call this where Go
+    /// reads the store, in Go's order, also when only the id is needed.
+    #[inline]
+    pub fn value_symbol_links(&self, symbol: SymbolId) -> ValueSymbolLinks {
+        self.links.value(&self.heap, symbol)
+    }
+
+    /// `value_symbol_links` that gives no id: for a read that Go does not
+    /// make, or that Go makes after another one of the same symbol.
+    #[inline]
+    pub fn value_symbol_links_without_id(&self, symbol: SymbolId) -> ValueSymbolLinks {
+        self.links.of(&self.heap, symbol)
+    }
+
+    /// Go `valueSymbolLinks.Get` of a symbol that this checker made just now.
+    #[inline]
+    pub(crate) fn new_value_symbol_links(&self, symbol: SymbolId) -> ValueSymbolLinks {
+        self.new_value_symbol_links_with_id(symbol, self.take_symbol_id())
+    }
+
+    /// `new_value_symbol_links` with an id that `take_symbol_id` gave.
+    #[inline]
+    pub(crate) fn new_value_symbol_links_with_id(
+        &self,
+        symbol: SymbolId,
+        id: u32,
+    ) -> ValueSymbolLinks {
+        self.links.own_value(symbol, id)
+    }
+
+    /// The id that the next new symbol gets. For a symbol that is made later
+    /// than in Go: call this where Go makes it.
+    #[inline]
+    pub(crate) fn take_symbol_id(&self) -> u32 {
+        self.links.ids.next_id()
+    }
+
+    /// Notes that `symbol` is a new symbol of this checker.
+    #[inline]
+    pub(crate) fn own_symbol(&self, symbol: SymbolId) {
+        self.links.own(symbol);
+    }
+
+    /// Go `symbolReferenceLinks.Get(symbol).referenceKinds`.
+    #[must_use]
+    pub fn reference_kinds(&self, symbol: SymbolId) -> SymbolFlags {
+        let state = self.links.of(&self.heap, symbol).state();
+        let mut kinds = SymbolFlags::NONE;
+        for (bit, flags) in REFERENCE_KINDS {
+            if state & bit != 0 {
+                kinds |= flags;
+            }
         }
-        links
+        kinds
     }
 
-    /// Go `symbolLinkStore.Has`.
-    #[inline]
-    pub fn has_by_id(&self, symbol: SymbolId) -> bool {
-        self.try_get_by_id(symbol).is_some()
+    /// Go `symbolReferenceLinks.Get(symbol).referenceKinds |= meaning`.
+    pub fn add_reference_kinds(&self, symbol: SymbolId, meaning: SymbolFlags) {
+        let links = self.links.of(&self.heap, symbol);
+        let mut state = links.state();
+        for (bit, flags) in REFERENCE_KINDS {
+            if meaning.intersects(flags) {
+                state |= bit;
+            }
+        }
+        links.set_state(state);
     }
 
-    /// Go `symbolLinkStore.Get` of a symbol whose record exists and notes
-    /// its id (`has_id`): the read gives no id, as Go's gives none.
-    /// `type_resolution_has_property` reads the record of a pushed type
-    /// resolution, and each push site reads the symbol with `get_by_id`
-    /// first.
+    /// PORT: no Go counterpart. The memo of
+    /// `parameter_declaration_is_optional`.
     #[inline]
-    pub fn get_noted(&mut self, symbol: SymbolId) -> &mut ValueSymbolLinks {
-        let links = self.links.get(symbol);
-        debug_assert!(links.has_id, "a noted read of a symbol with no id");
-        links
+    pub(crate) fn optional_parameter(&self, symbol: SymbolId) -> Tristate {
+        match self.links.of(&self.heap, symbol).state() & OPTIONAL_PARAMETER {
+            0 => Tristate::Unknown,
+            1 => Tristate::False,
+            _ => Tristate::True,
+        }
     }
 
-    /// The record of `symbol`, if any, with no id: a read of a port memo
-    /// where Go reads no links. A record exists only for a symbol that has
-    /// its id: each read that adds one gives it.
+    pub(crate) fn set_optional_parameter(&self, symbol: SymbolId, value: Tristate) {
+        let links = self.links.of(&self.heap, symbol);
+        links.set_state(links.state() & !OPTIONAL_PARAMETER | value as u32);
+    }
+
+    /// Go `nodeLinks.Get(node).flags |= flags`.
+    pub fn add_node_check_flags(&mut self, node: Node, flags: NodeCheckFlags) {
+        let links = self.node_links(node);
+        links.set_flags(links.flags() | flags);
+    }
+
+    // Go: checker/links.go:16 nodeLinkStore
+    // PORT: Go gives each node of a read an id (`NodeIdGenerator`). Here only
+    // a node that gets links has one: no node id reaches output. Nil has no
+    // links.
+    /// Go `symbolNodeLinks.Get(node).resolvedSymbol`: the symbol that the
+    /// node refers to, or nil.
     #[inline]
-    pub fn try_get_without_id(&self, symbol: SymbolId) -> Option<&ValueSymbolLinks> {
-        self.links.try_get(symbol)
+    pub fn linked_symbol(&self, node: Node) -> SymbolId {
+        SymbolId::of(self.links.node_symbols.get(node.known_id()))
+    }
+
+    pub fn link_symbol(&mut self, node: Node, symbol: SymbolId) {
+        self.links
+            .node_symbols
+            .set(&self.heap, node.id(), symbol.bits());
+    }
+
+    /// Go `typeNodeLinks.Get(node).resolvedType`.
+    #[inline]
+    pub fn linked_type(&self, node: Node) -> TypeId {
+        TypeId::of(self.links.node_types.get(node.known_id()))
+    }
+
+    pub fn link_type(&mut self, node: Node, t: TypeId) {
+        self.links.node_types.set(&self.heap, node.id(), t.bits());
+    }
+
+    /// Go `signatureLinks.Get(node).resolvedSignature`.
+    #[inline]
+    pub fn linked_signature(&self, node: Node) -> SignatureId {
+        SignatureId::of(self.links.node_signatures.get(node.known_id()))
+    }
+
+    pub fn link_signature(&mut self, node: Node, signature: SignatureId) {
+        self.links
+            .node_signatures
+            .set(&self.heap, node.id(), signature.bits());
+    }
+
+    #[inline]
+    fn node_chain(&self, node: Node) -> LinkChain {
+        LinkChain::of(self.links.node_records.get(node.known_id()))
+    }
+
+    #[inline]
+    fn node_record<T: LinkRecord>(&mut self, node: Node) -> T {
+        let found: T = find(self.node_chain(node));
+        if found.to_bits() != 0 {
+            return found;
+        }
+        T::from_bits(self.add_node_record(node, T::KIND, T::SIZE).bits())
+    }
+
+    #[inline(never)]
+    fn add_node_record(&mut self, node: Node, kind: u8, size: usize) -> LinkChain {
+        let record = add(&self.heap, self.node_chain(node), kind, size);
+        self.links
+            .node_records
+            .set(&self.heap, node.id(), record.bits());
+        record
+    }
+
+    /// Go `sourceFileLinks.Get(file)`.
+    pub fn source_file_links(&mut self, file: Node) -> &mut SourceFileLinks {
+        let place: SourceFilePlace = self.node_record(file);
+        place_in(&mut self.links.source_files, place.place(), |new| {
+            place.set_place(new);
+        })
+    }
+
+    /// Go `sourceFileLinks.TryGet(file)`.
+    #[must_use]
+    pub fn find_source_file_links(&self, file: Node) -> Option<&SourceFileLinks> {
+        let place = find::<SourceFilePlace>(self.node_chain(file)).place();
+        self.links
+            .source_files
+            .get((place as usize).checked_sub(1)?)
+    }
+
+    /// Go `enumMemberLinks.Get(member)`.
+    pub fn enum_member_links(&mut self, member: Node) -> &mut EnumMemberLinks {
+        let place: EnumMemberPlace = self.node_record(member);
+        place_in(&mut self.links.enum_members, place.place(), |new| {
+            place.set_place(new);
+        })
+    }
+
+    /// Go `symbolContainerLinks.Get(symbol)`.
+    pub fn symbol_container_links(&mut self, symbol: SymbolId) -> &mut ContainingSymbolLinks {
+        let place: ContainingSymbolPlace =
+            find_or_add(&self.heap, self.links.of(&self.heap, symbol));
+        place_in(&mut self.links.containers, place.place(), |new| {
+            place.set_place(new);
+        })
     }
 }
 
-/// The first read of `symbol` in `get_by_id`: gives it its id and notes it.
-// PERF: out of line, so each inlined read adds only the test.
-#[cold]
-#[inline(never)]
-fn give_id(ids: &SymbolIdGenerator, symbol: SymbolId, links: &mut ValueSymbolLinks) {
-    ids.get_symbol_id(symbol);
-    links.has_id = true;
-}
-
-/// `try_get_by_id` and `has_by_id` of `symbol` without a noted id: gives it
-/// its id (a no-op when it has one).
-#[cold]
-#[inline(never)]
-fn give_id_without_record(ids: &SymbolIdGenerator, symbol: SymbolId) {
-    ids.get_symbol_id(symbol);
+/// The element of `list` with this place (from 1), or a new one for place 0.
+fn place_in<T: Default>(list: &mut Vec<T>, place: u32, set_place: impl FnOnce(u32)) -> &mut T {
+    let mut place = place as usize;
+    if place == 0 {
+        list.push(T::default());
+        place = list.len();
+        set_place(place as u32);
+    }
+    &mut list[place - 1]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Each read of `ValueSymbolLinkStore` that Go makes gives the symbol
-    /// an id once, also when no record exists (`try_get_by_id`,
-    /// `has_by_id`: Go `TryGet` and `Has` key by the id). At the Go pin
-    /// (ts#64711) that id is a block id of the store's generator, not a
-    /// global id. A symbol with a global id keeps it. The port memo read
-    /// gives none. A second store (another checker) takes another block.
+    fn symbols<const N: usize>(heap: &Bump) -> [SymbolId; N] {
+        std::array::from_fn(|_| SymbolId::new(heap, SymbolFlags::NONE, "s"))
+    }
+
+    /// Each read that Go makes gives the symbol an id once. At the Go pin
+    /// (ts#64711) that id is a block id of the checker's generator, not a
+    /// global id. A symbol with a global id keeps it. A read that Go does
+    /// not make gives none. A second checker takes another block.
     #[test]
     fn each_go_read_gives_the_symbol_its_id_once() {
         let heap = Bump::new();
-        let [tried, had, got, inserted, memo, global, other] =
-            ["tried", "had", "got", "inserted", "memo", "global", "other"]
-                .map(|name| SymbolId::new(&heap, SymbolFlags::NONE, name));
-        let mut store = ValueSymbolLinkStore::default();
-        assert!(store.try_get_by_id(tried).is_none());
-        assert!(!store.has_by_id(had));
-        store.get_by_id(got);
-        store.get_by_id(got);
-        assert!(store.try_get_by_id(got).is_some());
-        store.insert_new_by_id(inserted, ValueSymbolLinks::default());
-        assert!(store.try_get_without_id(memo).is_none());
+        let [first, second, new, memo, global, other] = symbols(&heap);
+        let links = Links::default();
+        links.value(&heap, first);
+        links.value(&heap, second);
+        links.value(&heap, first);
+        links.own_value(new, links.ids.next_id());
+        links.of(&heap, memo);
         assert_eq!(memo.go_id(), 0, "the memo read gave none");
         let explicit = get_symbol_id(global);
         assert!((1..BLOCK_ID_OFFSET).contains(&explicit), "an explicit call");
-        store.get_by_id(global);
+        links.value(&heap, global);
         assert_eq!(get_symbol_id(global), explicit);
-        let first = get_symbol_id(tried);
-        assert!(first >= BLOCK_ID_OFFSET && (first - BLOCK_ID_OFFSET).is_multiple_of(256));
+        links.value(&heap, memo);
+        let id = get_symbol_id(first);
+        assert!(id >= BLOCK_ID_OFFSET && (id - BLOCK_ID_OFFSET).is_multiple_of(256));
         assert_eq!(
-            [had, got, inserted].map(get_symbol_id),
-            [first + 1, first + 2, first + 3],
-            "Get, TryGet and Has give block ids in read order"
+            [second, new, memo].map(get_symbol_id),
+            [id + 1, id + 2, id + 3],
+            "block ids in read order"
         );
-        let second = ValueSymbolLinkStore::default();
-        second.has_by_id(other);
+        let checker = Links::default();
+        checker.value(&heap, first);
+        checker.value(&heap, other);
+        assert_eq!(get_symbol_id(first), id);
         let other = get_symbol_id(other);
         assert!(other > BLOCK_ID_OFFSET && (other - BLOCK_ID_OFFSET).is_multiple_of(256));
-        assert_ne!(other, first);
+        assert_ne!(other, id);
         // The text of a block id has 15 digits (late-bound names).
         assert_eq!(BLOCK_ID_OFFSET.to_string(), "281474976710656");
+    }
+
+    /// Each checker has its own links of a symbol, also of nil. The record
+    /// of a symbol that is gone is not read for a new symbol in its memory.
+    #[test]
+    fn two_checkers_have_their_own_links_of_a_symbol() {
+        let heap = Bump::new();
+        let [a, b] = symbols(&heap);
+        let checkers = [Links::default(), Links::default()];
+        let t = |i: usize| TypeId::of(i as u32 + 7);
+        for (i, links) in checkers.iter().enumerate() {
+            for symbol in [a, b, SymbolId::NIL] {
+                assert!(links.of(&heap, symbol).resolved_type().is_nil());
+                links.of(&heap, symbol).set_resolved_type(t(i));
+            }
+        }
+        for (i, links) in checkers.iter().enumerate() {
+            for symbol in [a, b, SymbolId::NIL] {
+                assert_eq!(links.of(&heap, symbol).resolved_type(), t(i));
+            }
+        }
+        assert_eq!(a.links().resolved_type(), t(0), "the first checker");
+        // As a new symbol that a third checker made in the memory of `a`.
+        a.links().set_state(0);
+        Links::default().own(a);
+        assert!(checkers[1].of(&heap, a).resolved_type().is_nil());
+        assert_eq!(checkers[1].of(&heap, b).resolved_type(), t(1));
+    }
+
+    /// The records of one symbol: each kind has its own, `find` makes none,
+    /// and a nil extra field makes none.
+    #[test]
+    fn a_chain_has_one_record_of_each_kind() {
+        let heap = Bump::new();
+        let [symbol] = symbols(&heap);
+        let links = Links::default().of(&heap, symbol);
+        links.set_name_type(&heap, TypeId::NIL);
+        assert!(links.extra().is_nil());
+        assert!(find::<LateBoundLinks>(links.extra()).is_nil());
+        links.set_name_type(&heap, TypeId::of(7));
+        let late: LateBoundLinks = find_or_add(&heap, links);
+        late.set_late_symbol(symbol);
+        links.set_write_type(&heap, TypeId::of(8));
+        assert_eq!(find::<LateBoundLinks>(links.extra()), late);
+        assert_eq!(find_or_add::<LateBoundLinks>(&heap, links), late);
+        assert_eq!(late.late_symbol(), symbol);
+        assert_eq!(
+            [
+                links.name_type(),
+                links.write_type(),
+                links.containing_type()
+            ],
+            [7, 8, 0].map(TypeId::of)
+        );
+        links.set_name_type(&heap, TypeId::NIL);
+        assert!(links.name_type().is_nil());
+        assert!(find::<SpreadLinks>(links.extra()).is_nil());
     }
 
     /// The TS2322 message texts of `a.ts` (`source`) with `options`, in a
@@ -192,7 +791,7 @@ mod tests {
                 let scope = crate::core::enter_program(Some(program));
                 let messages: Vec<String> = program
                     .source_files()
-                    .filter(|file| file.info.file_name.ends_with("/a.ts"))
+                    .filter(|file| file.info.file_name().ends_with("/a.ts"))
                     .flat_map(|file| crate::program::get_semantic_diagnostics(file.root))
                     .map(|d| crate::program::format_diagnostic(&d))
                     .collect();

@@ -16,7 +16,7 @@ use crate::printer::{EmitContext, EmitFlags, SymbolAccessibility};
 
 use super::emit_resolver_p1::get_meaning_of_entity_name_reference;
 
-// PORT: private accessors for NodeBuilderImpl fields (owned by U11). Clone
+// PORT: private accessors for NodeBuilderImpl fields. Clone
 // the handle out, then drop the borrow before any Checker call.
 fn nb_ctx(b: &Rc<RefCell<NodeBuilderImpl>>) -> Rc<RefCell<NodeBuilderContext>> {
     b.borrow().ctx.clone()
@@ -511,11 +511,10 @@ impl Checker {
     ) -> Node {
         let mut enc = b.borrow().ctx.borrow().enclosing_declaration;
         while enc.is_some()
-            && b.borrow_mut()
+            && b.borrow()
                 .links
-                .get(enc)
-                .fake_scope_for_signature_declaration
-                .is_some()
+                .get(&enc)
+                .is_some_and(|links| links.fake_scope_for_signature_declaration.is_some())
         {
             enc = enc.parent();
         }
@@ -756,10 +755,7 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
 
         if sym.is_some() {
             // If a parameter is resolvable in the current context it is also visible, so no need to go to symbol accesibility
-            let (sym_flags, value_declaration) = {
-                let s = sym;
-                (s.flags(), s.value_declaration())
-            };
+            let (sym_flags, value_declaration) = (sym.flags(), sym.value_declaration());
             if sym_flags.intersects(SymbolFlags::FUNCTION_SCOPED_VARIABLE)
                 && value_declaration.is_some()
             {
@@ -1455,11 +1451,7 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
             // PORT: Go clones the list when unchanged and then sets Loc in
             // place. NodeList Loc is fixed at creation, so always build a new
             // list with the (-1, -1) range.
-            res = self
-                .ctx
-                .e
-                .factory()
-                .new_synthetic_node_list(&res.nodes().to_vec(), TextRange::new(-1, -1));
+            res = self.ctx.e.factory().new_node_list(&res.nodes());
         }
         res
     }

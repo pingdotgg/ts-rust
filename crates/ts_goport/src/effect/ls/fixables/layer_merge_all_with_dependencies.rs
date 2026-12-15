@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: fixables/layer_merge_all_with_dependencies.go:14 LayerMergeAllWithDependenciesFix
 pub static LAYER_MERGE_ALL_WITH_DEPENDENCIES_FIX: Fixable = Fixable {
-    name: "layerMergeAllWithDependencies",
-    description: "Move layer to Layer.provideMerge",
-    // Go: tsdiag.This_layer_provides_0_which_is_required_by_another_layer_in_the_same_Layer_mergeAll_call_Layer_mergeAll_creates_layers_in_parallel_so_dependencies_between_layers_will_not_be_satisfied_Consider_moving_this_layer_into_a_Layer_provideMerge_after_the_Layer_mergeAll_effect_layerMergeAllWithDependencies
     error_codes: &[377035],
     fix_ids: &["layerMergeAllWithDependencies_fix"],
     run: run_layer_merge_all_with_dependencies_fix,

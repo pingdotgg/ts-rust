@@ -547,7 +547,7 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
         let mut computed_temp_variables: Vec<Node> = Vec::new();
         let rest_facts = SubtreeFacts::SUBTREE_CONTAINS_REST_OR_SPREAD
             | SubtreeFacts::SUBTREE_CONTAINS_OBJECT_REST_OR_SPREAD;
-        for (i, &element) in elements.iter().enumerate() {
+        for (i, element) in elements.iter().enumerate() {
             if get_rest_indicator_of_binding_or_assignment_element(element).is_nil() {
                 let property_name = try_get_property_name_of_binding_or_assignment_element(element);
                 if self.level >= FlattenLevel::ObjectRest
@@ -620,7 +620,7 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
         let elements = get_elements_of_binding_or_assignment_pattern(pattern);
         let num_elements = elements.len();
         if num_elements != 1 && (self.level < FlattenLevel::ObjectRest || num_elements == 0)
-            || elements.iter().all(|&e| is_omitted_expression(e))
+            || elements.iter().all(is_omitted_expression)
         {
             let reuse_identifier_expressions =
                 !is_declaration_binding_element(parent) || num_elements != 0;
@@ -629,7 +629,7 @@ impl<'a, C> Flattener<'_, '_, 'a, C> {
         let mut binding_elements: Vec<Node> = Vec::new();
         // Go `restIdElemPair{id, element}`.
         let mut rest_containing_elements: Vec<(Node, Node)> = Vec::new();
-        for (i, &element) in elements.iter().enumerate() {
+        for (i, element) in elements.iter().enumerate() {
             if self.level >= FlattenLevel::ObjectRest {
                 if element
                     .subtree_facts()

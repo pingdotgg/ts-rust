@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules.GlobalDate
 pub static GLOBAL_DATE: Rule = Rule {
     name: "globalDate",
-    group: "effectNative",
-    description: "Warns when using Date.now() or new Date() outside Effect generators instead of Clock/DateTime",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377066, 377068],
     run: run_global_date_rule,
 };
@@ -24,10 +21,7 @@ fn run_global_date_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 // Go: rules.GlobalDateInEffect
 pub static GLOBAL_DATE_IN_EFFECT: Rule = Rule {
     name: "globalDateInEffect",
-    group: "effectNative",
-    description: "Warns when using Date.now() or new Date() inside Effect generators instead of Clock/DateTime",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377067, 377069],
     run: run_global_date_in_effect_rule,
 };
@@ -49,7 +43,7 @@ fn run_global_date(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec<
     let mut diags = Vec::new();
     let source_file = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(source_file).nodes() {
         visit(ctx, check_in_effect, date_symbol, &mut diags, n);
     }
@@ -75,10 +69,9 @@ fn visit(
 
         match node.kind() {
             SyntaxKind::CallExpression => {
-                let call = node;
                 matched =
                     ctx.tp
-                        .is_node_reference_to_global_member(call.expression(), "Date", "now");
+                        .is_node_reference_to_global_member(node.expression(), "Date", "now");
                 if matched && check_in_effect {
                     message = diag::This_Effect_code_uses_Date_now_time_access_in_Effect_code_is_represented_through_Clock_from_Effect_effect_globalDateInEffect;
                 }

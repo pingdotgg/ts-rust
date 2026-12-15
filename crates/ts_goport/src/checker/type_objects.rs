@@ -26,12 +26,6 @@ use smallvec::SmallVec;
 /// stack. The created type has its own `List`.
 pub type TypeSet = SmallVec<[TypeId; 16]>;
 
-/// The place of the node of a type reference, mapped type or instantiation
-/// expression. The fields after it depend on the size of `Node`.
-const NODE: usize = if size_of::<Node>() == 4 { 60 } else { 64 };
-/// The first field after the node.
-const AFTER: usize = NODE + size_of::<Node>();
-
 heap_struct! {
     /// Go `*checker.Type`. The size here is the common part. `TypeKind::bytes`
     /// gives the size of each kind.
@@ -109,8 +103,7 @@ kind_fields! {
 
     // Go: checker/types.go:1115 StructuredType. KINDS: Object and the kinds
     // that embed it, Union, Intersection.
-    members, set_members: SymbolTable = 40;
-    properties, set_properties: List<SymbolId> = 44;
+    // 40 and 44: the members and the properties (`member_layout.rs`).
     /// Signatures (call + construct).
     signatures, set_signatures_list: List<SignatureId> = 48;
     index_infos, set_index_infos: List<IndexInfoId> = 52;
@@ -122,49 +115,54 @@ kind_fields! {
     /// `TypeReferenceNode | ArrayTypeNode | TupleTypeNode` of a deferred
     /// reference, else nil. KINDS: TypeReference, Interface, Tuple,
     /// InstantiationExpression.
-    node, set_node: Node = NODE;
+    node, set_node: Node = 60;
+    /// PERF: no Go field. Go `typeNodeLinks.outerTypeParameters` of the
+    /// declaration, from the first instantiation of the type on
+    /// (`get_object_type_instantiation`). KINDS: Object,
+    /// InstantiationExpression, Mapped, ReverseMapped.
+    instantiation_parameters, set_instantiation_parameters: List<TypeId> = 36;
 
     // Go: checker/types.go:1225 InterfaceType. KINDS: Interface, Tuple.
     /// Type parameters (outer + local + thisType).
-    all_type_parameters, set_all_type_parameters: List<TypeId> = AFTER;
+    all_type_parameters, set_all_type_parameters: List<TypeId> = 64;
     /// Count of outer type parameters.
-    outer_type_parameter_count, set_outer_type_parameter_count: i32 = AFTER + 4;
+    outer_type_parameter_count, set_outer_type_parameter_count: i32 = 68;
     /// The "this" type (nil if none).
-    this_type, set_this_type: TypeId = AFTER + 8;
-    resolved_base_constructor_type, set_resolved_base_constructor_type: TypeId = AFTER + 12;
-    resolved_base_types, set_resolved_base_types: List<TypeId> = AFTER + 16;
-    declared_members, set_declared_members: SymbolTable = AFTER + 20;
-    declared_call_signatures, set_declared_call_signatures: List<SignatureId> = AFTER + 24;
-    declared_construct_signatures, set_declared_construct_signatures: List<SignatureId> = AFTER + 28;
-    declared_index_infos, set_declared_index_infos: List<IndexInfoId> = AFTER + 32;
+    this_type, set_this_type: TypeId = 72;
+    resolved_base_constructor_type, set_resolved_base_constructor_type: TypeId = 76;
+    resolved_base_types, set_resolved_base_types: List<TypeId> = 80;
+    declared_members, set_declared_members: SymbolTable = 84;
+    declared_call_signatures, set_declared_call_signatures: List<SignatureId> = 88;
+    declared_construct_signatures, set_declared_construct_signatures: List<SignatureId> = 92;
+    declared_index_infos, set_declared_index_infos: List<IndexInfoId> = 96;
 
     // Go: checker/types.go:1291 TupleType
-    element_infos, set_element_infos: List<TupleElementInfo> = AFTER + 36;
+    element_infos, set_element_infos: List<TupleElementInfo> = 100;
     /// Number of required or variadic elements.
-    min_length, set_min_length: i32 = AFTER + 40;
+    min_length, set_min_length: i32 = 104;
     /// Number of initial required or optional elements.
-    fixed_length, set_fixed_length: i32 = AFTER + 44;
-    combined_flags, set_combined_flags: ElementFlags = AFTER + 48;
+    fixed_length, set_fixed_length: i32 = 108;
+    combined_flags, set_combined_flags: ElementFlags = 112;
 
     // Go: checker/types.go:1320 MappedType
     /// `*ast.MappedTypeNode`. The offset of `node`.
-    declaration, set_declaration: Node = NODE;
-    type_parameter, set_type_parameter: TypeId = AFTER;
+    declaration, set_declaration: Node = 60;
+    type_parameter, set_type_parameter: TypeId = 64;
     /// KINDS: Mapped, ReverseMapped.
-    constraint_type, set_constraint_type: TypeId = AFTER + 4;
-    name_type, set_name_type: TypeId = AFTER + 8;
-    template_type, set_template_type: TypeId = AFTER + 12;
-    modifiers_type, set_modifiers_type: TypeId = AFTER + 16;
+    constraint_type, set_constraint_type: TypeId = 68;
+    name_type, set_name_type: TypeId = 72;
+    template_type, set_template_type: TypeId = 76;
+    modifiers_type, set_modifiers_type: TypeId = 80;
     /// KINDS: Mapped, Intersection.
-    resolved_apparent_type, set_resolved_apparent_type: TypeId = AFTER + 20;
+    resolved_apparent_type, set_resolved_apparent_type: TypeId = 84;
 
     // Go: checker/types.go:1345 ReverseMappedType
-    source, set_source: TypeId = AFTER;
-    mapped_type, set_mapped_type: TypeId = AFTER + 8;
+    source, set_source: TypeId = 64;
+    mapped_type, set_mapped_type: TypeId = 72;
 
     // Go: checker/types.go:1354 EvolvingArrayType
-    element_type, set_element_type: TypeId = AFTER;
-    final_array_type, set_final_array_type: TypeId = AFTER + 4;
+    element_type, set_element_type: TypeId = 64;
+    final_array_type, set_final_array_type: TypeId = 68;
 
     // Go: checker/types.go:1362 UnionOrIntersectionType
     /// KINDS: Union, Intersection, TemplateLiteral.
@@ -186,6 +184,10 @@ kind_fields! {
     /// in union type. Empty when it is not known or there is none
     /// (`has_key_property`).
     key_property_name, set_key_property_name: Name = 80;
+    /// PERF: no Go field. What the members add to `includes` in Go
+    /// `addTypesToUnion` (`includes_of_union_members`), or none before it is
+    /// known.
+    member_includes, set_member_includes: TypeFlags = 84;
 
     // Go: checker/types.go:1389 IntersectionType
     /// Instantiation with type parameters mapped to never type.
@@ -210,6 +212,10 @@ kind_fields! {
     // Go: checker/types.go:1443 TemplateLiteralType
     /// Always one element longer than types.
     texts, set_texts: List<Name> = 32;
+    /// PERF: no Go field. `text_ends` of the first and the last text, and a
+    /// mask of its bytes that are in the texts.
+    text_ends, set_text_ends: u64 = 40;
+    text_ends_mask, set_text_ends_mask: u64 = 48;
 
     // Go: checker/types.go:1459 SubstitutionType
     base_type, set_base_type: TypeId = 24;
@@ -255,6 +261,11 @@ heap_bits! {
     go_plain, set_go_plain = 11;
     /// Union: Go `keyPropertyName` is computed.
     key_property_known, set_key_property_known = 12;
+    /// PORT: the type has `LazyMembers` (`member_layout.rs`).
+    has_lazy_members, set_has_lazy_members = 13;
+    /// PERF: no Go field. An inference walk to this type was long
+    /// (`infer_memo.rs`).
+    long_inference, set_long_inference = 14;
     /// Mapped: `is_generic_mapped_type` is known to be false (fast mode).
     known_not_generic, set_known_not_generic = 15;
 }
@@ -290,7 +301,7 @@ pub enum TypeKind {
     Tuple,
 }
 
-const MAX_TYPE_BYTES: usize = AFTER + 56;
+const MAX_TYPE_BYTES: usize = 120;
 
 impl TypeKind {
     const ALL: [(Self, usize, &'static str); 21] = [
@@ -302,23 +313,23 @@ impl TypeKind {
         (Self::TypeParameter, 48, "TypeParameter"),
         (Self::Index, 40, "IndexType"),
         (Self::IndexedAccess, 40, "IndexedAccessType"),
-        (Self::TemplateLiteral, 40, "TemplateLiteralType"),
+        (Self::TemplateLiteral, 56, "TemplateLiteralType"),
         (Self::StringMapping, 32, "StringMappingType"),
         (Self::Substitution, 40, "SubstitutionType"),
         (Self::Conditional, 72, "ConditionalType"),
         (Self::Union, 88, "UnionType"),
-        (Self::Intersection, AFTER + 24, "IntersectionType"),
+        (Self::Intersection, 88, "IntersectionType"),
         (Self::Object, 64, "ObjectType"),
         (
             Self::InstantiationExpression,
-            AFTER,
+            64,
             "InstantiationExpressionType",
         ),
-        (Self::Mapped, AFTER + 24, "MappedType"),
-        (Self::ReverseMapped, AFTER + 16, "ReverseMappedType"),
-        (Self::EvolvingArray, AFTER + 8, "EvolvingArrayType"),
-        (Self::TypeReference, AFTER, "TypeReference"),
-        (Self::Interface, AFTER + 40, "InterfaceType"),
+        (Self::Mapped, 88, "MappedType"),
+        (Self::ReverseMapped, 80, "ReverseMappedType"),
+        (Self::EvolvingArray, 72, "EvolvingArrayType"),
+        (Self::TypeReference, 64, "TypeReference"),
+        (Self::Interface, 104, "InterfaceType"),
         (Self::Tuple, MAX_TYPE_BYTES, "TupleType"),
     ];
 
@@ -757,29 +768,29 @@ heap_struct! {
     // Go: checker/types.go:1283 TupleElementInfo
     /// PORT: Go stores the struct in the slice. Here the slice holds handles.
     /// Do not change one after it is made: lists share it.
-    pub struct TupleElementInfo: (8 + size_of::<Node>()) {
+    pub struct TupleElementInfo: (8) {
         flags, set_flags: ElementFlags = 0;
         /// `NamedTupleMember | ParameterDeclaration | nil`.
-        labeled_declaration, set_labeled_declaration: Node = 8;
+        labeled_declaration, set_labeled_declaration: Node = 4;
     }
 
     // Go: checker/types.go:1468 ConditionalRoot
     /// Go `*ConditionalRoot`: a conditional type and all its instantiations
     /// share it.
-    pub struct ConditionalRootId: (40) {
+    pub struct ConditionalRootId: (28) {
         /// `*ast.ConditionalTypeNode`.
         node, set_node: Node = 0;
-        check_type, set_check_type: TypeId = 8;
-        extends_type, set_extends_type: TypeId = 12;
-        infer_type_parameters, set_infer_type_parameters: List<TypeId> = 16;
-        outer_type_parameters, set_outer_type_parameters: List<TypeId> = 20;
-        alias, set_alias: TypeAliasId = 24;
-        // 32: the bits below.
+        check_type, set_check_type: TypeId = 4;
+        extends_type, set_extends_type: TypeId = 8;
+        infer_type_parameters, set_infer_type_parameters: List<TypeId> = 12;
+        outer_type_parameters, set_outer_type_parameters: List<TypeId> = 16;
+        alias, set_alias: TypeAliasId = 20;
+        // 24: the bits below.
     }
 
     // Go: checker/types.go:1523 Signature
     /// Go `*Signature`.
-    pub struct SignatureId: (56 + size_of::<Node>()) {
+    pub struct SignatureId: (56) {
         flags, set_flags: SignatureFlags = 0;
         /// The number of this signature in its checker, from 1.
         id, set_id: u32 = 4;
@@ -796,7 +807,7 @@ heap_struct! {
         mapper, set_mapper: MapperId = 40;
         isolated_signature_type, set_isolated_signature_type: TypeId = 44;
         composite, set_composite: CompositeSignature = 48;
-        declaration, set_declaration: Node = 56;
+        declaration, set_declaration: Node = 52;
     }
 
     // Go: checker/types.go:1646 CompositeSignature
@@ -817,7 +828,7 @@ heap_struct! {
     }
 
     // Go: checker/types.go:1685 IndexInfo
-    pub struct IndexInfoId: (24 + size_of::<Node>()) {
+    pub struct IndexInfoId: (24) {
         key_type, set_key_type: TypeId = 0;
         value_type, set_value_type: TypeId = 4;
         is_readonly, set_is_readonly: bool = 8;
@@ -826,12 +837,12 @@ heap_struct! {
         /// `ElementWithComputedPropertyName`.
         components, set_components: List<Node> = 16;
         /// `IndexSignatureDeclaration`.
-        declaration, set_declaration: Node = 24;
+        declaration, set_declaration: Node = 20;
     }
 }
 
 heap_bits! {
-    ConditionalRootId at 32:
+    ConditionalRootId at 24:
     is_distributive, set_is_distributive = 0;
     /// PERF: no Go field. `distribution_dependent` holds the answer of
     /// `is_distribution_dependent`.

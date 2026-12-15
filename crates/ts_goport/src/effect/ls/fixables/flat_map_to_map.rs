@@ -7,9 +7,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/flat_map_to_map.go:11 FlatMapToMapFix
 pub static FLAT_MAP_TO_MAP_FIX: Fixable = Fixable {
-    name: "flatMapToMap",
-    description: "Replace Effect.flatMap + Effect.succeed with Effect.map",
-    // Go: tsdiag.Effect_map_expresses_this_success_value_transformation_more_directly_than_Effect_flatMap_followed_by_Effect_succeed_effect_flatMapToMap
     error_codes: &[377100],
     fix_ids: &["flatMapToMap_fix"],
     run: run_flat_map_to_map_fix,

@@ -42,7 +42,7 @@ impl Checker {
     ) -> TypeId {
         let target = self.get_reference_candidate(expr.right());
         let reference = f.reference;
-        if !self.is_matching_flow_reference(f, target) {
+        if !self.is_matching_reference(f.reference, target) {
             return t;
         }
         let symbol = self.get_symbol_for_private_identifier_expression(expr.left());
@@ -67,7 +67,7 @@ impl Checker {
         name_type: TypeId,
         assume_true: bool,
     ) -> TypeId {
-        // PERF: namekeys1. The interned name, so the lookup in each
+        // PERF: The interned name, so the lookup in each
         // constituent (`is_type_presence_possible`) goes by id.
         let name = self.get_property_name_from_type_as_name(name_type);
         let is_known_property = self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
@@ -167,10 +167,10 @@ impl Checker {
         let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
         let mut t = flow_type.t;
         let reference = f.reference;
-        if self.is_matching_flow_reference(f, expr) {
+        if self.is_matching_reference(f.reference, expr) {
             t = self.narrow_type_by_switch_on_discriminant(t, &data);
         } else if expr.kind() == SyntaxKind::TypeOfExpression
-            && self.is_matching_flow_reference(f, expr.expression())
+            && self.is_matching_reference(f.reference, expr.expression())
         {
             t = self.narrow_type_by_switch_on_type_of(t, &data);
         } else if expr.kind() == SyntaxKind::TrueKeyword {
@@ -195,7 +195,7 @@ impl Checker {
                         &mut |c: &mut Checker, t: TypeId| {
                             !(t.flags().intersects(TypeFlags::NEVER)
                                 || t.flags().intersects(TypeFlags::STRING_LITERAL)
-                                    && c.get_string_literal_value_ref(t) == "undefined")
+                                    && c.get_string_literal_value(t) == "undefined")
                         },
                     );
                 }
@@ -303,18 +303,13 @@ impl Checker {
     ) -> TypeId {
         let witnesses = self.get_switch_clause_type_of_witnesses(data.switch_statement);
         // PORT: Go distinguishes a nil witness slice (a non-string case exists) from an
-        // empty one (no clauses). `SwitchStatementLinks.witnesses` is a `Vec`, so both
-        // read as empty. With no clauses Go takes the default-clause path with no
-        // facts, which keeps every constituent and so also yields `t`.
+        // empty one (no clauses). Here both are empty. With no clauses Go takes the
+        // default-clause path with no facts, which keeps every constituent and so also
+        // yields `t`.
         if witnesses.is_empty() {
             return t;
         }
-        let clauses = data
-            .switch_statement
-            .case_block()
-            .clauses()
-            .nodes()
-            .to_vec();
+        let clauses = data.switch_statement.case_block().clauses().nodes();
         // Equal start and end denotes implicit fallthrough; undefined marks explicit default clause.
         let default_index = clauses
             .iter()
@@ -333,12 +328,11 @@ impl Checker {
             });
         }
         // In the non-default cause we create a union of the type narrowed by each of the listed cases.
-        let clause_witnesses: Vec<String> =
-            witnesses[clause_start as usize..clause_end as usize].to_vec();
+        let clause_witnesses = &witnesses[clause_start as usize..clause_end as usize];
         let mut types = Vec::with_capacity(clause_witnesses.len());
-        for text in &clause_witnesses {
+        for text in clause_witnesses {
             if !text.is_empty() {
-                types.push(self.narrow_type_by_type_name(t, text));
+                types.push(self.narrow_type_by_type_name(t, text.as_str()));
             } else {
                 types.push(self.never_type);
             }
@@ -353,12 +347,7 @@ impl Checker {
         mut t: TypeId,
         data: &FlowSwitchClauseData,
     ) -> TypeId {
-        let clauses = data
-            .switch_statement
-            .case_block()
-            .clauses()
-            .nodes()
-            .to_vec();
+        let clauses = data.switch_statement.case_block().clauses().nodes();
         let default_index = clauses
             .iter()
             .position(|clause| clause.kind() == SyntaxKind::DefaultClause)
@@ -462,7 +451,7 @@ impl Checker {
     pub fn get_type_at_flow_branch_label(
         &mut self,
         f: &mut FlowState,
-        antecedents: Span<FlowNodeId>,
+        antecedents: List<FlowNodeId>,
     ) -> FlowType {
         let antecedent_start = self.antecedent_types.len();
         let mut subtype_reduction = false;
@@ -727,7 +716,7 @@ impl Checker {
             };
             let reference = f.reference;
             let candidate = self.get_reference_candidate(expr);
-            if self.is_matching_flow_reference(f, candidate) {
+            if self.is_matching_reference(f.reference, candidate) {
                 let flow_type = self.get_type_at_flow_node(f, flow.antecedent());
                 if flow_type
                     .t
@@ -799,17 +788,9 @@ impl Checker {
         expr: Node,
     ) -> Node {
         let reference = f.reference;
-        // PERF: flowcost1. Go `IsBindingPattern`, `IsFunctionExpressionOrArrowFunction`
-        // and `IsObjectLiteralMethod` of the reference on the kind that the
-        // walk has read (`FlowState::reference_kind`).
-        if matches!(
-            f.reference_kind,
-            SyntaxKind::ObjectBindingPattern
-                | SyntaxKind::ArrayBindingPattern
-                | SyntaxKind::FunctionExpression
-                | SyntaxKind::ArrowFunction
-        ) || f.reference_kind == SyntaxKind::MethodDeclaration
-            && reference.parent().kind() == SyntaxKind::ObjectLiteralExpression
+        if is_binding_pattern(reference)
+            || is_function_expression_or_arrow_function(reference)
+            || is_object_literal_method(reference)
         {
             // When the reference is a binding pattern or function or arrow expression, we are narrowing a pseudo-reference in
             // getNarrowedTypeOfSymbol. An identifier for a destructuring variable declared in the same binding pattern or
@@ -829,7 +810,7 @@ impl Checker {
             }
         } else if is_access_expression(expr) {
             // An access expression is a candidate if the reference matches the left hand expression.
-            if self.is_matching_flow_reference(f, expr.expression()) {
+            if self.is_matching_reference(f.reference, expr.expression()) {
                 return expr;
             }
         } else if is_identifier(expr) {
@@ -840,7 +821,7 @@ impl Checker {
                 // Given 'const x = obj.kind', allow 'x' as an alias for 'obj.kind'
                 if initializer.is_some()
                     && is_access_expression(initializer)
-                    && self.is_matching_flow_reference(f, initializer.expression())
+                    && self.is_matching_reference(f.reference, initializer.expression())
                 {
                     return initializer;
                 }
@@ -851,7 +832,7 @@ impl Checker {
                     );
                     if initializer.is_some()
                         && (is_identifier(initializer) || is_access_expression(initializer))
-                        && self.is_matching_flow_reference(f, initializer)
+                        && self.is_matching_reference(f.reference, initializer)
                     {
                         return declaration;
                     }
@@ -1061,31 +1042,19 @@ impl Checker {
         export
     }
 
-    // Go: checker/flow.go:1597 isMatchingReference
-    // PERF: the kind of `target` is read once (`target_kind`). This runs
-    // about 2.2M times on effect, mostly with an identifier `source`.
-    pub fn is_matching_reference(&mut self, source: Node, target: Node) -> bool {
-        self.is_matching_reference_kind(source, target, target.kind())
-    }
-
     /// True when the memo already shows that `is_matching_reference(source,
     /// target)` is false for a variable or binding declaration `target` (see
-    /// the declaration test in `is_matching_reference_kind`): the memo holds
+    /// the declaration test in `is_matching_reference`): the memo holds
     /// `source` with its export symbol, and `target` is not one of that
     /// symbol's declarations. It only reads; any other case is false, and the
     /// caller makes the full call.
-    // PERF: chkA. `get_type_at_flow_assignment` tests each assignment of a
-    // walk against one reference, so after the first call the memo holds it.
+    // PERF: `get_type_at_flow_assignment` tests each assignment of a walk
+    // against one reference, so after the first call the memo holds it.
     #[inline]
-    pub fn matching_reference_memo_says_no(
-        &self,
-        source: Node,
-        target: Node,
-        target_kind: SyntaxKind,
-    ) -> bool {
+    pub fn matching_reference_memo_says_no(&self, source: Node, target: Node) -> bool {
         let memo = &self.matching_reference_memo;
         let says_no = matches!(
-            target_kind,
+            target.kind(),
             SyntaxKind::VariableDeclaration | SyntaxKind::BindingElement
         ) && memo.node == source
             && source.is_some()
@@ -1097,40 +1066,8 @@ impl Checker {
         says_no
     }
 
-    /// True when the access memo already shows that `is_matching_reference(
-    /// source, target)` is false: `source` is the synthetic property access in
-    /// the memo (`SyntheticAccessMemo`), `target` is a property access, and the
-    /// two names differ. It only reads; any other case is false, and the
-    /// caller makes the full call.
-    // PERF: this8000. The same answer as the two-property-access arm of
-    // `is_matching_reference_kinds` (Go checker/flow.go:1621-1625: a
-    // PropertyAccessExpression name is `Name().Text()`, flow.go:1728-1729,
-    // and different names give false before the expressions are compared),
-    // without the call. A constructor walk compares its one synthetic
-    // `this.<name>` with each assignment. Whether PGO inlines that call
-    // changed with unrelated code (int103: +16.6% st instructions on
-    // js-this-8000 and ts-this-8000).
-    #[inline(always)]
-    pub fn synthetic_access_memo_says_no(
-        &self,
-        source: Node,
-        source_kind: SyntaxKind,
-        target: Node,
-        target_kind: SyntaxKind,
-    ) -> bool {
-        let memo = &self.matching_reference_memo.access;
-        let says_no = source_kind == SyntaxKind::PropertyAccessExpression
-            && target_kind == SyntaxKind::PropertyAccessExpression
-            && memo.node == source
-            && memo.name != target.name().text_name();
-        debug_assert!(!says_no || is_synthetic_node(source));
-        debug_assert!(!says_no || memo.name == source.name().text_name());
-        says_no
-    }
-
-    /// The merge rule that the chkA early returns depend on (the declaration
-    /// test in `is_matching_reference_kind` and
-    /// `matching_reference_memo_says_no`): when `export_symbol` is the merged
+    /// The merge rule that the early returns depend on (the declaration test
+    /// in `is_matching_reference` and `matching_reference_memo_says_no`): when `export_symbol` is the merged
     /// symbol of `target` (Go `getMergedSymbol(target.Symbol())`), `target`
     /// is one of the declarations of `export_symbol`. Only `debug_assert!`
     /// calls it.
@@ -1141,37 +1078,9 @@ impl Checker {
             || export_symbol.declarations().contains(&target)
     }
 
-    /// `is_matching_reference` for a caller that has read `target_kind`
-    /// (`target.kind()`).
-    #[inline]
-    pub fn is_matching_reference_kind(
-        &mut self,
-        source: Node,
-        target: Node,
-        target_kind: SyntaxKind,
-    ) -> bool {
-        self.is_matching_reference_kinds(source, source.kind(), target, target_kind)
-    }
-
-    /// Go `c.isMatchingReference(f.reference, target)` with the reference
-    /// kind that the walk has read (`FlowState::reference_kind`).
-    #[inline]
-    pub fn is_matching_flow_reference(&mut self, f: &FlowState, target: Node) -> bool {
-        self.is_matching_reference_kinds(f.reference, f.reference_kind, target, target.kind())
-    }
-
-    /// `is_matching_reference` for a caller that has read `source_kind`
-    /// (`source.kind()`) and `target_kind` (`target.kind()`).
-    // PERF: flowcost1. A flow walk compares its one reference with each
-    // flow node on its path; the walk reads the reference kind once.
-    pub fn is_matching_reference_kinds(
-        &mut self,
-        source: Node,
-        source_kind: SyntaxKind,
-        target: Node,
-        target_kind: SyntaxKind,
-    ) -> bool {
-        debug_assert_eq!(source_kind, source.kind());
+    // Go: checker/flow.go:1597 isMatchingReference
+    pub fn is_matching_reference(&mut self, source: Node, target: Node) -> bool {
+        let target_kind = target.kind();
         match target_kind {
             SyntaxKind::ParenthesizedExpression | SyntaxKind::NonNullExpression => {
                 return self.is_matching_reference(source, target.expression());
@@ -1185,7 +1094,7 @@ impl Checker {
             }
             _ => {}
         }
-        match source_kind {
+        match source.kind() {
             SyntaxKind::MetaProperty => {
                 return is_meta_property(target)
                     && source.keyword_token() == target.keyword_token()
@@ -1228,7 +1137,7 @@ impl Checker {
                     || target_kind == SyntaxKind::BindingElement
                 {
                     let export_symbol = self.memo_export_symbol(source);
-                    // PERF: chkA. Go compares `export_symbol` with
+                    // PERF: Go compares `export_symbol` with
                     // `getMergedSymbol(target.Symbol())`. The binder puts
                     // `target` in the declarations of its symbol, and only a
                     // merge (`merge_symbol`, `clone_symbol`) gives a symbol
@@ -1289,36 +1198,10 @@ impl Checker {
             {
                 return false;
             }
-            // PERF: flowcost1. Two property accesses: Go compares the two
-            // `getAccessedPropertyName` texts (`Name().Text()` of each), and
-            // equal texts are equal interned names, so the name ids are
-            // compared (`Node::text_name`) without reading either text.
+            // PERF: two property accesses. Equal texts are equal interned names.
             SyntaxKind::PropertyAccessExpression
                 if target_kind == SyntaxKind::PropertyAccessExpression =>
             {
-                debug_assert_eq!(
-                    source.name().text_name() == target.name().text_name(),
-                    source.name().text() == target.name().text()
-                );
-                // PERF: synthref1. A synthetic `source` (Go
-                // `getFlowTypeInConstructor` and
-                // `isPropertyInitializedInConstructor`) reads its name and
-                // expression from the memo (`SyntheticAccessMemo`).
-                if is_synthetic_node(source) {
-                    self.fill_synthetic_access_memo(source);
-                    let memo = &self.matching_reference_memo.access;
-                    if memo.name != target.name().text_name() {
-                        return false;
-                    }
-                    let (expression, expression_kind) = (memo.expression, memo.expression_kind);
-                    let target_expression = target.expression();
-                    return self.is_matching_reference_kinds(
-                        expression,
-                        expression_kind,
-                        target_expression,
-                        target_expression.kind(),
-                    );
-                }
                 return source.name().text_name() == target.name().text_name()
                     && self.is_matching_reference(source.expression(), target.expression());
             }
@@ -1373,8 +1256,7 @@ impl Checker {
 }
 
 /// PERF: not in Go. What `is_matching_reference` read about its last
-/// identifier `source`, and (in `access`) about its last synthetic property
-/// access `source`. Flow analysis compares one reference with each flow
+/// identifier `source`. Flow analysis compares one reference with each flow
 /// node on its path, so the same `source` comes again and again.
 ///
 /// Each value is stable once read: `is_this_in_type_query` only reads the
@@ -1396,54 +1278,6 @@ pub struct MatchingReferenceMemo {
     pub export: SymbolId,
     /// `Checker::merge_version` when `export` was read.
     pub export_merge_version: u64,
-    /// The last synthetic property access `source`. A new identifier
-    /// `source` keeps it.
-    pub access: SyntheticAccessMemo,
-}
-
-/// PERF: synthref1, not in Go. What `is_matching_reference` and
-/// `contains_matching_reference` read about their last synthetic property
-/// access `source`: the `this.<name>` reference of a constructor or static
-/// block walk (Go `getFlowTypeInConstructor`, `getFlowTypeInStaticBlocks`,
-/// `isPropertyInitializedInConstructor` and
-/// `isPropertyInitializedInStaticBlocks`). The walk compares it with each
-/// assignment of the constructor or the static blocks, and each read of a
-/// synthetic node goes through the synthetic arena (its name text is also
-/// interned again), where Go reads a field.
-///
-/// The values are tree reads, so they are stable: the checker does not
-/// change the data of its own reference nodes, and a synthetic handle never
-/// names another node while the checker lives (`ast::synthetic`: a freed
-/// chunk leaves a hole that is never used again). That last rule holds
-/// because of two rules that no code checks: a checker never moves to
-/// another thread (the arena is thread-local), and no call replaces the
-/// thread's arena (`install_synthetic_seed`, `install_twin_synthetic_arena`,
-/// `forget_synthetic_nodes`, `free_synthetic_nodes`) while a checker lives
-/// on the thread. All 4 creators pass a `this` expression, so `expression`
-/// is never nil (with a nil expression Go's walk returns false, and
-/// `fill_synthetic_access_memo` would panic on the kind read).
-#[derive(Clone, Debug)]
-pub struct SyntheticAccessMemo {
-    /// The synthetic property access (so its kind is
-    /// `PropertyAccessExpression`); nil when the memo is empty.
-    pub node: Node,
-    /// Go `node.Name().Text()`, interned.
-    pub name: Name,
-    /// Go `node.Expression()`.
-    pub expression: Node,
-    /// The kind of `expression`.
-    pub expression_kind: SyntaxKind,
-}
-
-impl Default for SyntheticAccessMemo {
-    fn default() -> Self {
-        SyntheticAccessMemo {
-            node: Node::NIL,
-            name: Name::default(),
-            expression: Node::NIL,
-            expression_kind: SyntaxKind::Unknown,
-        }
-    }
 }
 
 // Go: checker/flow.go:1651 nonDottedNameCacheKey
@@ -1589,10 +1423,9 @@ impl Checker {
     }
 
     // Go: checker/flow.go:1727 getAccessedPropertyName
-    // PERF: namekeys1. Returns the interned `Name` of Go's string, so the
-    // callers look properties up by id (`TableKey::Name`) and compare names
-    // by id. A property access reads the name that its store node keeps
-    // (`text_name`); other names are interned here.
+    // PERF: Returns the interned `Name` of Go's string, so the callers look
+    // properties up and compare names by id. An identifier has its name; a
+    // text is interned here.
     pub fn get_accessed_property_name(&mut self, access: Node) -> (Name, bool) {
         if is_property_access_expression(access) {
             return (access.name().text_name(), true);
@@ -1609,9 +1442,8 @@ impl Checker {
             let index = access
                 .parent()
                 .parameters()
-                .to_vec()
                 .iter()
-                .position(|&p| p == access)
+                .position(|p| p == access)
                 .map_or(-1, |i| i as i32);
             return (Name::from(index.to_string()), true);
         }
@@ -1679,7 +1511,7 @@ impl Checker {
                 }
             } else if is_enum_member(declaration) {
                 let (name, ok) = try_get_text_of_property_name(declaration.name());
-                return (Cow::Owned(name), ok);
+                return (Cow::Borrowed(name), ok);
             }
         }
         (Cow::Borrowed(""), false)
@@ -1725,9 +1557,8 @@ impl Checker {
         if is_array_literal_expression(parent) || is_array_binding_pattern(parent) {
             let index = parent
                 .elements()
-                .to_vec()
                 .iter()
-                .position(|&e| e == node)
+                .position(|e| e == node)
                 .map_or(-1, |i| i as i32);
             return (Cow::Owned(index.to_string()), true);
         }
@@ -1789,59 +1620,14 @@ impl Checker {
     }
 
     // Go: checker/flow.go:1841 containsMatchingReference
-    // PERF: synthref1. The first step of a synthetic property access
-    // `source` reads its kind and expression from the memo
-    // (`SyntheticAccessMemo`), and the kind of each `source` is read once.
     pub fn contains_matching_reference(&mut self, mut source: Node, target: Node) -> bool {
-        let mut source_kind =
-            if is_synthetic_node(source) && self.matching_reference_memo.access.node == source {
-                debug_assert_eq!(source.kind(), SyntaxKind::PropertyAccessExpression);
-                SyntaxKind::PropertyAccessExpression
-            } else {
-                source.kind()
-            };
-        while matches!(
-            source_kind,
-            SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression
-        ) {
-            if source_kind == SyntaxKind::PropertyAccessExpression && is_synthetic_node(source) {
-                self.fill_synthetic_access_memo(source);
-                let memo = &self.matching_reference_memo.access;
-                (source, source_kind) = (memo.expression, memo.expression_kind);
-            } else {
-                source = source.expression();
-                source_kind = source.kind();
-            }
-            if self.is_matching_reference_kinds(source, source_kind, target, target.kind()) {
+        while is_access_expression(source) {
+            source = source.expression();
+            if self.is_matching_reference(source, target) {
                 return true;
             }
         }
         false
-    }
-
-    /// Puts the synthetic property access `source` in the access memo
-    /// (`SyntheticAccessMemo`) unless it is there.
-    fn fill_synthetic_access_memo(&mut self, source: Node) {
-        debug_assert!(is_synthetic_node(source));
-        debug_assert_eq!(source.kind(), SyntaxKind::PropertyAccessExpression);
-        if self.matching_reference_memo.access.node == source {
-            debug_assert_eq!(
-                self.matching_reference_memo.access.name,
-                source.name().text_name()
-            );
-            debug_assert_eq!(
-                self.matching_reference_memo.access.expression,
-                source.expression()
-            );
-            return;
-        }
-        let expression = source.expression();
-        self.matching_reference_memo.access = SyntheticAccessMemo {
-            node: source,
-            name: source.name().text_name(),
-            expression,
-            expression_kind: expression.kind(),
-        };
     }
 
     // Go: checker/flow.go:1851 optionalChainContainsReference

@@ -1025,7 +1025,7 @@ impl ParsedCommandLine {
     pub fn get_config_file_parsing_diagnostics(&self) -> Vec<Diagnostic> {
         if let Some(config_file) = &self.config_file {
             // todo: !!! should be ConfigFile.ParseDiagnostics, check if they are the same
-            let mut result = parsed_source_file_diagnostics(config_file.source_file).to_vec();
+            let mut result = source_file_diagnostics(config_file.source_file).to_vec();
             result.extend(self.errors_with_common_source_directory_errors());
             return result;
         }
@@ -1159,6 +1159,7 @@ impl ParsedCommandLine {
             Some(&**self.compiler_options()),
             fs,
             &self.content_mapper_extensions(),
+            1,
         );
         parsed_config.file_names = file_names;
         ParsedCommandLine {

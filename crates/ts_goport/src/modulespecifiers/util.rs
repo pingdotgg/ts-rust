@@ -445,7 +445,7 @@ pub fn get_node_modules_package_name(
     preferences: &UserPreferences,
     options: ModuleSpecifierOptions,
 ) -> String {
-    let info = get_info(&importing_source_file.file_name(), host);
+    let info = get_info(source_file_file_name(importing_source_file), host);
     let module_paths = get_all_module_paths(
         &info,
         node_modules_file_name,

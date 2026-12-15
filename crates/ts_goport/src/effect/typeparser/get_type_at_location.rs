@@ -15,11 +15,11 @@ impl TypeParser<'_> {
         }
 
         // Go `Cached(&tp.links.TypeAtLocation, node, ..)`.
-        if let Some(cached) = self.links().type_at_location.try_get(node) {
-            return TypeId::of(cached.get());
+        if let Some(&cached) = self.links().type_at_location.try_get(node) {
+            return cached;
         }
         let t = self.get_type_at_location_uncached(node);
-        *self.links().type_at_location.get(node) = CachedId::new(t.bits());
+        *self.links().type_at_location.get(node) = t;
         t
     }
 
@@ -119,7 +119,6 @@ pub fn is_type_only_heritage_clause(node: Node) -> bool {
         return false;
     }
 
-    let heritage_clause = node;
     let container = node.parent();
     if container.is_nil() {
         return false;
@@ -129,5 +128,5 @@ pub fn is_type_only_heritage_clause(node: Node) -> bool {
         return true;
     }
 
-    is_class_like(container) && heritage_clause.token() == SyntaxKind::ImplementsKeyword
+    is_class_like(container) && node.token() == SyntaxKind::ImplementsKeyword
 }

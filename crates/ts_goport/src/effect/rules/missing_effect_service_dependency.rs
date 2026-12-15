@@ -13,10 +13,7 @@ use crate::prelude::*;
 // Go: rules/missing_effect_service_dependency.go MissingEffectServiceDependency
 pub static MISSING_EFFECT_SERVICE_DEPENDENCY: Rule = Rule {
     name: "missingEffectServiceDependency",
-    group: "style",
-    description: "Checks that Effect.Service dependencies satisfy all required layer inputs",
     default_severity: Severity::Off,
-    supported_effect: &["v3"],
     codes: &[377039, 377040],
     run: run_missing_effect_service_dependency,
 };
@@ -31,7 +28,7 @@ fn run_missing_effect_service_dependency(ctx: &mut RuleContext<'_, '_>) -> Vec<D
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = ctx.tp.node_order(ctx.source_file);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 

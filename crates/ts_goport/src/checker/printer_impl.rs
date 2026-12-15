@@ -105,21 +105,6 @@ pub fn create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_e
     )
 }
 
-// Go: checker/printer.go:36 createPrinterWithRemoveCommentsNeverAsciiEscape
-pub fn create_printer_with_remove_comments_never_ascii_escape(
-    emit_context: Rc<EmitContext>,
-) -> Printer {
-    new_printer(
-        PrinterOptions {
-            remove_comments: true,
-            never_ascii_escape: true,
-            ..Default::default()
-        },
-        PrintHandlers::default(),
-        Some(emit_context),
-    )
-}
-
 // Go: checker/printer.go:51 toNodeBuilderFlags
 pub fn to_node_builder_flags(flags: TypeFormatFlags) -> NodeBuilderFlags {
     NodeBuilderFlags((flags & TypeFormatFlags::NODE_BUILDER_FLAGS_MASK).0)
@@ -232,7 +217,7 @@ impl Checker {
         };
         let source_file = source_file_of_enclosing(enclosing_declaration);
         p.write_exported(type_node, source_file, writer.clone(), None);
-        // PERF: printfast1. Go `writer.String()` hands out the builder's
+        // PERF: Go `writer.String()` hands out the builder's
         // bytes with no copy (strings.Builder); the writer is not used again.
         let result = writer.borrow_mut().take_string();
 
@@ -535,7 +520,7 @@ impl Checker {
         // keeps the node. Inside a to-string call the to-string factory puts
         // it in the print owner, so the call keeps its nodes.
         let node_builder = self.get_node_builder();
-        crate::ast::synthetic::pin_print_scope();
+        crate::ast::pin_print_scope();
         self.node_builder_signature_to_signature_declaration(
             &node_builder,
             signature,
@@ -620,26 +605,6 @@ impl Checker {
         result
     }
 
-    // Go: checker/printer.go:348 TypeToTypeNodeEx
-    pub fn type_to_type_node_ex_exported(
-        &mut self,
-        t: TypeId,
-        enclosing_declaration: Node,
-        flags: NodeBuilderFlags,
-        internal_flags: InternalNodeBuilderFlags,
-        id_to_symbol: Option<FxHashMap<Node, SymbolId>>,
-    ) -> Node {
-        let node_builder = self.get_node_builder_ex(id_to_symbol);
-        self.node_builder_type_to_type_node(
-            &node_builder,
-            t,
-            enclosing_declaration,
-            flags,
-            internal_flags,
-            None,
-        )
-    }
-
     // Go: checker/printer.go:353 TypePredicateToTypePredicateNode
     // PORT: `_exported` suffix, as for type_to_type_node_exported.
     pub fn type_predicate_to_type_predicate_node_exported(
@@ -663,102 +628,62 @@ impl Checker {
 
 /// The print scope of a to-string call. Go `getNodeBuilder` returns
 /// `release` (`Factory.ReleaseArenas`), which each caller defers. While the
-/// outermost scope is open, the nodes and lists that the to-string factory
-/// makes belong to the print owner (`ast::synthetic::enter_print_scope`).
-/// The end of that scope frees them, with the side data that the builder
-/// keeps for them: emit records, original links, idToSymbol entries, the
-/// cache records of fake scopes, and the serialized types under the nil key.
+/// outermost scope is open, the nodes of the to-string factory go to the
+/// print memory (`ast::enter_print_scope`). The end of that scope frees them,
+/// with the side data that the builder keeps for them: emit records, original
+/// links, idToSymbol entries, the cache records of fake scopes, and the
+/// serialized types under the nil key.
 // PORT: Go keeps these side tables, and the nodes that they reach, for the
 // life of the checker, but no Go code reads them for a node of an ended
 // call. The one later reader is the serialized type cache under an
 // enclosing declaration, and a store there pins the call
-// (`visit_and_transform_type`). `GOPORT_N1=0` turns print scopes off (an A/B
-// switch).
-struct PrintScope(Option<Rc<RefCell<NodeBuilder>>>);
+// (`visit_and_transform_type`).
+struct PrintScope(Rc<RefCell<NodeBuilder>>);
 
 impl PrintScope {
     fn open(nb: &Rc<RefCell<NodeBuilder>>) -> Self {
-        static ON: std::sync::LazyLock<bool> =
-            std::sync::LazyLock::new(|| std::env::var("GOPORT_N1").as_deref() != Ok("0"));
-        if !*ON {
-            return Self(None);
-        }
-        crate::ast::synthetic::enter_print_scope();
-        Self(Some(nb.clone()))
+        enter_print_scope();
+        Self(nb.clone())
     }
-}
 
-impl Drop for PrintScope {
-    fn drop(&mut self) {
-        let Some(nb) = self.0.take() else {
-            return;
-        };
-        // `None` for a nested scope, a pinned call and a panic.
-        let Some(ranges) = crate::ast::synthetic::exit_print_scope() else {
-            return;
-        };
-        if ranges.is_empty() {
-            return;
-        }
-        // `try_borrow`, so a drop never panics. A borrow that is still held
-        // only leaves records of freed handles, which no read can name.
-        let Ok(b) = nb.try_borrow() else {
-            return;
-        };
-        let (e, imp) = (b.emit_context(), b.impl_.clone());
-        drop(b);
-        e.forget_synthetic_slots(&ranges);
-        let Ok(mut imp) = imp.try_borrow_mut() else {
-            return;
-        };
-        let imp = &mut *imp;
-        forget_print_keys(&mut imp.id_to_symbol, &ranges);
-        if !imp.links.map_is_empty() {
-            for n in crate::ast::synthetic::print_range_nodes(&ranges) {
-                imp.links.remove(n);
-            }
+    /// Removes the side data of `nodes`, which the end of the scope frees.
+    fn forget(&self, nodes: &[Node]) {
+        let b = self.0.borrow();
+        b.emit_context().forget_nodes(nodes);
+        let mut imp = b.impl_.borrow_mut();
+        for n in nodes {
+            imp.id_to_symbol.remove(n);
+            imp.links.remove(n);
         }
         // Read only under an enclosing declaration (`visit_and_transform_type`).
-        if imp.links.has(Node::NIL) {
-            let types = &mut imp.links.get(Node::NIL).serialized_types;
+        if let Some(links) = imp.links.get_mut(&Node::NIL) {
+            let types = &mut links.serialized_types;
             if types.capacity() > 1024 {
                 *types = FxHashMap::default();
             } else {
                 types.clear();
             }
         }
+        // A big call leaves a big empty table.
+        if imp.id_to_symbol.is_empty() && imp.id_to_symbol.capacity() > 1024 {
+            imp.id_to_symbol = FxHashMap::default();
+        }
     }
 }
 
-/// Removes the entries of the freed nodes in `ranges` (from
-/// `ast::synthetic::exit_print_scope`) from `map`: one removal per node of
-/// the call, or one walk of the table when that is smaller, so the cost
-/// follows the size of the call, not of the map.
-fn forget_print_keys<V>(map: &mut FxHashMap<Node, V>, ranges: &[(u32, u32)]) {
-    if map.is_empty() {
-        return;
-    }
-    let nodes: usize = ranges.iter().map(|&(lo, hi)| (hi - lo) as usize).sum();
-    if map.capacity() <= nodes {
-        map.retain(|&n, _| !crate::ast::synthetic::in_print_ranges(ranges, n));
-    } else {
-        for n in crate::ast::synthetic::print_range_nodes(ranges) {
-            map.remove(&n);
-        }
-    }
-    // A big call leaves a big empty table.
-    if map.is_empty() && map.capacity() > 1024 {
-        *map = FxHashMap::default();
+impl Drop for PrintScope {
+    fn drop(&mut self) {
+        exit_print_scope(|nodes| self.forget(nodes));
     }
 }
 
 #[cfg(test)]
 mod print_scope_tests {
-    use crate::ast::synthetic::is_print_node;
+    use crate::ast::is_print_node;
     use crate::checker::utilities_p1::union_sort_tests::with_alias_types;
     use crate::prelude::*;
 
-    /// n1free: a to-string call that stores a serialized type under an
+    /// A to-string call that stores a serialized type under an
     /// enclosing declaration pins its print scope (`pin_print_scope` in
     /// `visit_and_transform_type`). The cached node outlives the call: it
     /// left the print owner, and a later call with that declaration clones
@@ -778,7 +703,7 @@ mod print_scope_tests {
             let cached: Vec<Node> = impl_
                 .borrow()
                 .links
-                .try_get(declaration)
+                .get(&declaration)
                 .map(|links| links.serialized_types.values().map(|e| e.node).collect())
                 .unwrap_or_default();
             let kept: Vec<(bool, SyntaxKind)> = cached

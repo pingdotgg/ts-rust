@@ -11,9 +11,9 @@ use crate::api::prelude::*;
 // PORT notes for both files:
 // - Go's garbage collector keeps each object that a registry holds. Here
 //   the checker owns the memory of its types, signatures and symbols, so
-//   `SnapshotData` keeps the checkers (`keep_checker`). The version of a
-//   source file owns its binder symbols. The snapshot keeps the versions of
-//   its programs, and a source file lease keeps the version of its file.
+//   `SnapshotData` keeps the checkers (`keep_checker`). A parsed file owns
+//   its nodes and binder symbols. The snapshot keeps the files of its
+//   programs, and a source file lease keeps its file.
 // - Handlers call a checker method in its own statement
 //   (`setup.checker.borrow_mut().x(..)`), so no borrow is held when
 //   `new_type_response` borrows the checker again.
@@ -39,10 +39,10 @@ use crate::execute::incremental::emit_files::ClientWrites;
 use crate::frontend::compiler;
 use crate::frontend::core_context::{self, CheckerLifetime};
 use crate::frontend::json_ext::{AnyValue, JsonValue};
+use crate::frontend::json_shape::{Json, Shaped};
 use crate::frontend::tsoptions;
 use crate::frontend::tspath;
 use crate::frontend::vfs;
-use crate::frontend::vfs::Fs as _;
 use crate::gostd::{self, Context, GoError, errors};
 use crate::ls;
 use crate::ls::autoimport;
@@ -50,6 +50,7 @@ use crate::program::ls_program;
 use crate::project;
 use crate::transpile;
 use std::cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // Go: api/session.go:51 sessionIDCounter
@@ -57,12 +58,12 @@ pub static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // Go: api/session.go:52 sourceFileSymbolIndexKey (ts#64518)
 static SOURCE_FILE_SYMBOL_INDEX_KEY: std::sync::LazyLock<
-    crate::ast::source_file_ls::SourceFileDataKey<Rc<FxHashMap<SymbolID, SymbolId>>>,
+    crate::ast::source_file_ls::SourceFileDataKey<Arc<FxHashMap<SymbolID, SymbolId>>>,
 > = std::sync::LazyLock::new(crate::ast::source_file_ls::new_source_file_data_key);
 
 // Go: api/session.go:55 getSourceFileSymbolIndex (ts#64518, ts#64691)
 // The binder symbols that a source file owns, by handle.
-pub fn get_source_file_symbol_index(source_file: Node) -> Rc<FxHashMap<SymbolID, SymbolId>> {
+pub fn get_source_file_symbol_index(source_file: Node) -> Arc<FxHashMap<SymbolID, SymbolId>> {
     crate::ast::source_file_ls::source_file_get_or_compute_data(
         source_file,
         &*SOURCE_FILE_SYMBOL_INDEX_KEY,
@@ -85,12 +86,10 @@ pub fn get_source_file_symbol_index(source_file: Node) -> Rc<FxHashMap<SymbolID,
                     index.insert(id, symbol);
                     // Go visits the parent, the export symbol, then the
                     // members and exports; the stack pops them in that order.
-                    let children: Vec<SymbolId> = symbol
-                        .members()
-                        .values()
-                        .chain(symbol.exports().values())
-                        .collect();
-                    work.extend(children.into_iter().rev());
+                    let children = work.len();
+                    work.extend(symbol.members().values());
+                    work.extend(symbol.exports().values());
+                    work[children..].reverse();
                     work.push(symbol.export_symbol());
                     work.push(symbol.parent());
                 }
@@ -117,7 +116,7 @@ pub fn get_source_file_symbol_index(source_file: Node) -> Rc<FxHashMap<SymbolID,
                 work.push(module.symbol);
                 add_symbols(&mut work);
             }
-            Rc::new(index)
+            Arc::new(index)
         },
     )
 }
@@ -583,7 +582,7 @@ pub fn resolve_symbol_reference_for_checker(
         };
         let source_file = program.get_source_file_by_path(&tspath::Path(file.path.clone()));
         let Some(source_file) =
-            source_file.filter(|parsed| new_parsed_source_file_descriptor(parsed) == *file)
+            source_file.filter(|parsed| new_source_file_descriptor(parsed.root) == *file)
         else {
             return client_error("source file is not part of the requested program".to_string());
         };
@@ -641,38 +640,13 @@ pub fn symbol_owner_file(symbol: SymbolId) -> Option<Node> {
 
 // Go: api/session.go:241 newFileSymbolResponse (ts#64518)
 pub fn new_file_symbol_response(symbol: SymbolId) -> SymbolResponse {
-    file_symbol_response(symbol, new_source_file_descriptor)
-}
-
-/// `new_file_symbol_response` of a symbol of the file that a lease holds.
-/// PORT: Go reads the descriptor from the `*ast.SourceFile`. A leased file
-/// can be in no program (`createSourceFile`), so the descriptor comes from
-/// the lease's parse record, as in `handle_get_cached_source_file`.
-pub fn new_leased_file_symbol_response(
-    symbol: SymbolId,
-    parsed: &crate::frontend::parser::ParsedSourceFile,
-) -> SymbolResponse {
-    file_symbol_response(symbol, |file| {
-        go_assert!(
-            file == parsed.root,
-            "File-owned symbol belongs to another source file"
-        );
-        new_parsed_source_file_descriptor(parsed)
-    })
-}
-
-fn file_symbol_response(
-    symbol: SymbolId,
-    descriptor_of: impl FnOnce(Node) -> SourceFileDescriptor,
-) -> SymbolResponse {
     let file = symbol_owner_file(symbol);
     go_assert!(file.is_some(), "Expected a file-owned symbol");
     let file = file.unwrap_or(Node::NIL);
-    let descriptor = descriptor_of(file);
     let reference = SymbolReference {
         id: symbol_handle(symbol),
         kind: SymbolOwnerKind::FILE,
-        file: Some(descriptor),
+        file: Some(new_source_file_descriptor(file)),
         ..Default::default()
     };
     build_symbol_response(symbol, reference, file)
@@ -756,39 +730,24 @@ pub fn node_handle_from(node: Node) -> NodeHandle {
     let source_file = get_source_file_of_node(node);
     let table = encoder::get_node_index_table(source_file);
     let idx = table.get_index(node);
-    let path = source_file_info(source_file).path.clone();
-    NodeHandle(format!("{}.{}.{}", idx, node.kind() as i16, path))
+    let info = source_file_info(source_file);
+    NodeHandle(format!("{idx}.{}.{}", node.kind().0, info.path().0))
 }
 
 // Go: api/session.go:2180 newSourceFileDescriptor (ts#64518)
-// PORT: Go reads `ParseOptions()` and `ScriptKind` from the
-// `*ast.SourceFile`; here they come from its parsed-file record.
 pub fn new_source_file_descriptor(source_file: Node) -> SourceFileDescriptor {
-    let parsed = ls_program::parsed_source_file(source_file)
-        .unwrap_or_else(|| unported!("newSourceFileDescriptor of a file with no parse record"));
-    new_parsed_source_file_descriptor(&parsed)
-}
-
-/// `new_source_file_descriptor` of the file of a parse record that the
-/// caller holds (a lease).
-pub fn new_parsed_source_file_descriptor(
-    parsed: &crate::frontend::parser::ParsedSourceFile,
-) -> SourceFileDescriptor {
-    let parse_options = &parsed.parse_options;
-    let mut parse_options_key: u32 = 0;
-    if parse_options.external_module_indicator_options.jsx {
-        parse_options_key |= 1;
-    }
-    if parse_options.external_module_indicator_options.force {
-        parse_options_key |= 2;
-    }
+    let file = source_file_info(source_file);
+    let parse_options = file.parse_options();
+    let indicator_options = parse_options.external_module_indicator_options;
+    let parse_options_key =
+        u32::from(indicator_options.jsx) | u32::from(indicator_options.force) << 1;
     SourceFileDescriptor {
         file_name: parse_options.file_name.clone(),
         path: parse_options.path.0.clone(),
-        content_hash: encoder::parsed_source_file_hash(parsed),
+        content_hash: encoder::source_file_hash(source_file),
         parse_options_key: parse_options_key.to_string(),
-        script_kind: parsed.script_kind,
-        node_id: source_file_node_id(parsed.root).to_string(),
+        script_kind: file.script_kind,
+        node_id: source_file_node_id(source_file).to_string(),
     }
 }
 
@@ -982,11 +941,8 @@ pub fn new_standalone_session(
     init: &project::SessionInit,
     options: Option<&SessionOptions>,
 ) -> Rc<Session> {
-    // Not in Go: the API process frees the file versions that it publishes
-    // again and owns the nodes of their parses, as `project::new_session`
-    // sets for the language server (`ast::free_file_versions`), so a
-    // released source file lease or program frees its parse, as Go's GC
-    // does.
+    // Not in Go: a later parse of a file is freed with its last program or
+    // lease, as in the language server (`project::new_session`).
     crate::ast::set_editor_process();
     // Not in Go: a standalone API process answers as plain tsgo, without
     // the Effect rules, unless TSGO_EFFECT_API=1 (`effect::rulerunner`).
@@ -1199,8 +1155,8 @@ impl CheckerSetup {
 /// PORT: Go returns a typed handler result as `any`. A typed nil pointer or
 /// slice is still a non-nil `any` (it marshals as `null` or `[]`), so every
 /// typed result is `Some`.
-pub fn to_any<T: AnyValue>(v: T) -> Option<Box<dyn AnyValue>> {
-    Some(Box::new(v))
+pub fn to_any<T: Shaped<Json> + Send + 'static>(v: T) -> Option<AnyValue> {
+    Some(AnyValue::new(v))
 }
 
 /// Go's cast of a type to the struct of `kind`. The client names the type, so
@@ -1253,14 +1209,16 @@ fn types_of_type(t: TypeId) -> List<TypeId> {
 
 /// PORT: Go `parsed.(*T)`. `unmarshallerFor[T]` always returns a `*T`, so the
 /// assertion holds; a failed one panics as in Go.
-fn assert_params<T: 'static>(parsed: &Option<Box<dyn AnyValue>>) -> &T {
-    match parsed.as_deref().and_then(|p| p.downcast_ref::<T>()) {
-        Some(p) => p,
-        None => panic!(
-            "interface conversion: interface {{}} is not *{}",
-            std::any::type_name::<T>()
-        ),
+fn assert_params<T: 'static>(parsed: &Option<AnyValue>) -> &T {
+    #[cold]
+    #[inline(never)]
+    fn wrong_type(name: &str) -> ! {
+        panic!("interface conversion: interface {{}} is not *{name}")
     }
+    parsed
+        .as_ref()
+        .and_then(|p| p.downcast_ref::<T>())
+        .unwrap_or_else(|| wrong_type(std::any::type_name::<T>()))
 }
 
 impl Session {
@@ -1428,7 +1386,7 @@ impl ipc::Handler for Session {
         ctx: &Context,
         method: &str,
         params: JsonValue,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         // ts#64163
         let ctx = &(self.with_locale)(ctx);
         // Handle simple methods that don't need param parsing
@@ -2152,7 +2110,7 @@ impl Session {
         if is_source_file_response_method(&request.method)
             && let Some(data) = response
                 .result
-                .as_deref()
+                .as_ref()
                 .and_then(|result| result.downcast_ref::<RawBinary>())
         {
             if data.0.is_empty() {
@@ -2201,7 +2159,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: Option<&ProfileParams>,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let Some(params) = params.filter(|params| !params.dir.is_empty()) else {
             return Err(errors::errorf(
                 format!("{}: dir is required", *ERR_CLIENT_ERROR),
@@ -2983,7 +2941,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: &DisposeBuildOrchestratorParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let removed = self
             .build_orchestrators
             .borrow_mut()
@@ -3112,7 +3070,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: Option<&ReleaseParams>,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let Some(params) = params.filter(|params| params.snapshot.0 != 0) else {
             return Err(errors::errorf(
                 format!("{}: empty handle", *ERR_CLIENT_ERROR),
@@ -3279,7 +3237,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: &CreateSourceFileParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         // ts#64544
         let file_name = self.resolve_create_source_file_name(&params.file_name)?;
         let lease = self.create_source_file(&file_name, &params.source_text, &params.options)?;
@@ -3291,7 +3249,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: &CreateSourceFileFromFileParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         // ts#64544
         let file_name = self.resolve_create_source_file_name(&params.file_name)?;
         let (source_text, ok) = self.snapshot_host.fs().read_file(&file_name);
@@ -3375,12 +3333,11 @@ impl Session {
     pub fn encode_leased_source_file(
         &self,
         lease: Rc<project::SourceFileLease>,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
-        let mut data = match encoder::encode_parsed_source_file(lease.parsed_source_file()) {
+    ) -> Result<Option<AnyValue>, GoError> {
+        let mut data = match encoder::encode_source_file(lease.source_file()) {
             Ok((data, _)) => data,
             Err(err) => {
                 lease.release();
-                project::drop_released_lease(lease);
                 return Err(errors::errorf(
                     format!("failed to encode source file: {err}"),
                     vec![err],
@@ -3391,12 +3348,7 @@ impl Session {
         encoder::set_source_file_id(&mut data, source_file_node_id(lease.source_file()));
         let id = self.register_source_file_lease(lease);
         encoder::set_source_file_lease(&mut data, id.0);
-        if self.use_binary_responses {
-            return Ok(to_any(RawBinary(data)));
-        }
-        Ok(to_any(SourceFileResponse {
-            data: base64_std_encoding_encode_to_string(&data),
-        }))
+        Ok(self.source_file_data_response(data))
     }
 
     // Go: api/session.go:2069 handleRetainSourceFile (ts#64518)
@@ -3412,43 +3364,19 @@ impl Session {
 
     // Go: api/session.go:2080 handleGetCachedSourceFile (ts#64518)
     // @gen-proto-result: SourceFileResponse
-    // PORT: Go encodes `lease.SourceFile()`. The lease's file may be in no
-    // program, so the encoder reads the lease's parse record
-    // (`encode_parsed_source_file`, as `encode_leased_source_file`).
     pub fn handle_get_cached_source_file(
         &self,
         params: &GetCachedSourceFileParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
-        let lease = self.acquire_cached_source_file(&params.file)?;
-        // Go: defer lease.Release()
-        let result = match encoder::encode_parsed_source_file(lease.parsed_source_file()) {
-            Ok((mut data, _)) => {
-                encoder::set_source_file_id(&mut data, source_file_node_id(lease.source_file()));
-                Ok(self.source_file_data_response(data))
-            }
-            Err(err) => Err(errors::errorf(
-                format!("failed to encode source file: {err}"),
-                vec![err],
-            )),
-        };
-        lease.release();
-        project::drop_released_lease(lease);
-        result
+    ) -> Result<Option<AnyValue>, GoError> {
+        let lease = LeaseGuard(self.acquire_cached_source_file(&params.file)?);
+        self.encode_source_file_response(lease.0.source_file())
     }
 
     // Go: api/session.go:2091 acquireCachedSourceFile (ts#64518)
     // acquireCachedSourceFile holds a reference to the exact ordinary cached AST identified by a
     // descriptor. It never parses; the caller must release the returned lease.
-    // PORT: Go calls `SnapshotHost.AcquireExistingSourceFile(key)`
-    // (project/snapshothost.go:65, ts#64518), which the server lane ports
-    // in step 2. Until then this looks up the live entry of `key` in the
-    // parse cache (Go `RefCountCache.AcquireExisting`,
-    // project/refcountcache.go:64) and acquires it through
-    // `acquire_source_file` with the entry's own text: that text has the
-    // key's hash, so the acquire finds the same entry and does not parse.
-    // PORT: the key hash is the descriptor's content hash, as in Go. For a
-    // text with a Go string marker the port's content hash is the hash of
-    // Go's bytes (`encoder::go_content_hash`), not the cache key's, so such
+    // PORT: the content hash of a text with a Go string marker is the hash of
+    // Go's bytes (`encoder::source_file_hash`), not the cache key's, so such
     // a file is "not available".
     pub fn acquire_cached_source_file(
         &self,
@@ -3466,28 +3394,17 @@ impl Session {
                 ));
             }
         };
-        let cache = &self.snapshot_host.parse_cache;
-        let existing = cache.entries.borrow().get(&key).cloned().and_then(|entry| {
-            let live = entry.ref_count.get() > 0 || cache.options.disable_deletion;
-            live.then(|| entry.value.borrow().clone()).flatten()
-        });
-        let Some(existing) = existing else {
+        let Some(lease) = self.snapshot_host.acquire_existing_source_file(key) else {
             return Err(errors::errorf(
                 format!("{}: source file is not available", *ERR_CLIENT_ERROR),
                 vec![ERR_CLIENT_ERROR.clone()],
             ));
         };
-        let lease = self.snapshot_host.acquire_source_file(
-            key.source_file_parse_options(),
-            &existing.file.text,
-            key.script_kind,
-        );
         // The parse-cache key addresses a live ordinary file, but an equal key can identify a new
         // AST after the original entry is evicted. The node ID verifies that this is the exact AST
         // observed by the client; it is not used to address or retain the file.
-        if new_parsed_source_file_descriptor(lease.parsed_source_file()) != *descriptor {
+        if new_source_file_descriptor(lease.source_file()) != *descriptor {
             lease.release();
-            project::drop_released_lease(lease);
             return Err(errors::errorf(
                 format!(
                     "{}: source file descriptor no longer identifies the cached source file",
@@ -3515,7 +3432,7 @@ impl Session {
     pub fn handle_release_source_file(
         &self,
         params: Option<&ReleaseSourceFileParams>,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let Some(params) = params.filter(|params| params.lease.0 != 0) else {
             return Err(errors::errorf(
                 format!("{}: empty source file lease", *ERR_CLIENT_ERROR),
@@ -3533,21 +3450,13 @@ impl Session {
             ));
         };
         lease.release();
-        project::drop_released_lease(lease);
         Ok(to_any(true))
     }
 
     // Go: api/session.go releaseSourceFileLeases (ts#64434)
     pub fn release_source_file_leases(&self) {
-        let leases: Vec<Rc<project::SourceFileLease>> = self
-            .source_file_leases
-            .borrow_mut()
-            .drain()
-            .map(|(_, lease)| lease)
-            .collect();
-        for lease in leases {
+        for lease in self.source_file_leases.take().values() {
             lease.release();
-            project::drop_released_lease(lease);
         }
     }
 
@@ -3734,7 +3643,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: &GetSourceFileParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
         let program = &sd.get_program(&params.project)?;
@@ -3743,7 +3652,7 @@ impl Session {
 
         self.encode_source_file_response(
             program
-                .get_source_file(&params.file.to_file_name(&program_base_directory(&program)))
+                .get_source_file(&params.file.to_file_name(&program_base_directory(program)))
                 .map_or(Node::NIL, |f| f.root),
         )
     }
@@ -3771,7 +3680,7 @@ impl Session {
 
         let extended_files = command_line.extended_source_files();
         let mut config_files = Vec::with_capacity(extended_files.len() + 1);
-        config_files.push(config_file.file_name.clone());
+        config_files.push(source_file_file_name(config_file.source_file).to_string());
         config_files.extend(extended_files.iter().map(|f| f.to_string()));
         Ok(config_files)
     }
@@ -3782,7 +3691,7 @@ impl Session {
         &self,
         _ctx: &Context,
         params: &GetSourceFileParams,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         let sd = self.get_snapshot_data(params.snapshot)?;
 
         let program = sd.get_program(&params.project)?;
@@ -3805,7 +3714,7 @@ impl Session {
             &program.get_current_directory(),
             program.use_case_sensitive_file_names(),
         );
-        if root_config_source_file.path == requested_path {
+        if *source_file_info(root_config_source_file.source_file).path() == requested_path {
             return self.encode_source_file_response(root_config_source_file.source_file);
         }
 
@@ -3840,7 +3749,7 @@ impl Session {
     pub fn encode_source_file_response(
         &self,
         source_file: Node,
-    ) -> Result<Option<Box<dyn AnyValue>>, GoError> {
+    ) -> Result<Option<AnyValue>, GoError> {
         if source_file.is_nil() {
             if self.use_binary_responses {
                 return Ok(to_any(RawBinary(Vec::new())));
@@ -3866,7 +3775,7 @@ impl Session {
 
     /// The tail of Go `encodeSourceFileResponse`: the encoded file as raw
     /// binary or base64 JSON.
-    fn source_file_data_response(&self, data: Vec<u8>) -> Option<Box<dyn AnyValue>> {
+    fn source_file_data_response(&self, data: Vec<u8>) -> Option<AnyValue> {
         if self.use_binary_responses {
             return to_any(RawBinary(data));
         }
@@ -3907,7 +3816,7 @@ impl Session {
         let program = &sd.get_program(&params.project)?;
 
         let Some(source_file) =
-            program.get_source_file(&params.file.to_file_name(&program_base_directory(&program)))
+            program.get_source_file(&params.file.to_file_name(&program_base_directory(program)))
         else {
             return Ok(None);
         };
@@ -3955,16 +3864,6 @@ pub fn new_resolved_type_reference_directive_response(
     })
 }
 
-/// Go passes an `*ast.SourceFile` where a program method takes an
-/// `ast.HasFileName`; the Rust methods take `&dyn HasFileName`, which a file
-/// root `Node` does not implement, so its file name and path are copied.
-fn file_of(source_file: Node) -> HasFileNameImpl {
-    new_has_file_name(
-        source_file_file_name(source_file),
-        &source_file_info(source_file).path,
-    )
-}
-
 impl Session {
     // Go: api/session.go handleGetModeForUsageLocation (ts#64292)
     pub fn handle_get_mode_for_usage_location(
@@ -3987,7 +3886,7 @@ impl Session {
                 vec![ERR_CLIENT_ERROR.clone()],
             ));
         }
-        Ok(program.get_mode_for_usage_location(&file_of(source_file), usage))
+        Ok(program.get_mode_for_usage_location(&*crate::ast::source_file(source_file), usage))
     }
 
     // Go: api/session.go handleGetModeForResolutionAtIndex (ts#64292)
@@ -4004,7 +3903,7 @@ impl Session {
         let resolution_count = {
             let info = source_file_info(source_file);
             let mut resolution_count = info.imports.len() as i32;
-            for &augmentation in &info.module_augmentations {
+            for augmentation in info.module_augmentations {
                 if augmentation.kind() == SyntaxKind::StringLiteral {
                     resolution_count += 1;
                 }
@@ -4032,8 +3931,11 @@ impl Session {
         // Current for the whole handler (file header).
         let _program = ls_program::enter(program);
         let source_file = self.resolve_optional_source_file(program, Some(&params.file))?;
-        let resolution =
-            program.get_resolved_module(&file_of(source_file), &params.module_name, params.mode);
+        let resolution = program.get_resolved_module(
+            &*crate::ast::source_file(source_file),
+            &params.module_name,
+            params.mode,
+        );
         Ok(new_resolved_module_response(resolution.as_deref()))
     }
 
@@ -4071,10 +3973,10 @@ impl Session {
                 vec![ERR_CLIENT_ERROR.clone()],
             ));
         }
-        let file = file_of(source_file);
+        let file = &*crate::ast::source_file(source_file);
         // ts#63915 (Go N' api/session.go:2628): the program's lookup, which
         // gives nil for a source phase import.
-        let resolution = program.get_resolved_module_from_module_specifier(&file, node);
+        let resolution = program.get_resolved_module_from_module_specifier(file, node);
         Ok(new_resolved_module_response(resolution.as_deref()))
     }
 
@@ -4090,7 +3992,7 @@ impl Session {
         let _program = ls_program::enter(program);
         let source_file = self.resolve_optional_source_file(program, Some(&params.file))?;
         let resolution = program.get_resolved_type_reference_directive(
-            &file_of(source_file),
+            &*crate::ast::source_file(source_file),
             &params.type_directive_name,
             params.mode,
         );
@@ -4110,13 +4012,13 @@ impl Session {
         // Current for the whole handler (file header).
         let _program = ls_program::enter(program);
         let source_file = self.resolve_optional_source_file(program, Some(&params.source_file))?;
-        let file = file_of(source_file);
+        let file = &*crate::ast::source_file(source_file);
         let mut mode = params.resolution_mode;
         if mode == RESOLUTION_MODE_NONE {
-            mode = program.get_default_resolution_mode_for_file(&file);
+            mode = program.get_default_resolution_mode_for_file(file);
         }
         let resolution =
-            program.get_resolved_type_reference_directive(&file, &params.type_directive_name, mode);
+            program.get_resolved_type_reference_directive(file, &params.type_directive_name, mode);
         Ok(new_resolved_type_reference_directive_response(
             resolution.as_deref(),
         ))
@@ -5218,12 +5120,9 @@ mod textedit_tests {
     use crate::frontend::parser::{self, SourceFileParseOptions};
 
     // Go: api/session_textedit_test.go:14 TestToAPITextEditsUsesOriginalCoordinates
-    // PORT: Go sets the info on the parsed `*ast.SourceFile`. Here the parse
-    // is recorded (`program::note_parsed_source_file`) and the info is set on
-    // the `ParsedSourceFile`, as the content mapper transform does.
     #[test]
     fn test_to_api_text_edits_uses_original_coordinates() {
-        let source_file = Rc::new(parser::parse_source_file(
+        let source_file = parser::parse_source_file(
             &SourceFileParseOptions {
                 file_name: "/app.vue".to_string(),
                 path: tspath::Path("/app.vue".to_string()),
@@ -5231,8 +5130,7 @@ mod textedit_tests {
             },
             "const transformed = true;",
             ScriptKind::TS,
-        ));
-        crate::program::note_parsed_source_file(&source_file);
+        );
         source_file.set_content_mapper_info(ContentMapperSourceFileInfo {
             original_text: "😀\nabc".to_string(),
             content_mapper: "mapper".to_string(),
@@ -5300,7 +5198,7 @@ mod textedit_tests {
         ];
         for (bytes, line, start, end, want) in cases {
             let original_text = crate::scanner_util::go_string_from_bytes(bytes.to_vec());
-            let source_file = Rc::new(parser::parse_source_file(
+            let source_file = parser::parse_source_file(
                 &SourceFileParseOptions {
                     file_name: "/app.vue".to_string(),
                     path: tspath::Path("/app.vue".to_string()),
@@ -5308,8 +5206,7 @@ mod textedit_tests {
                 },
                 "const transformed = true;",
                 ScriptKind::TS,
-            ));
-            crate::program::note_parsed_source_file(&source_file);
+            );
             source_file.set_content_mapper_info(ContentMapperSourceFileInfo {
                 original_text,
                 content_mapper: "mapper".to_string(),

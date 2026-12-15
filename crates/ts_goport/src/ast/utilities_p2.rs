@@ -1,12 +1,7 @@
 //! Port of typescript-go `internal/ast/utilities.go` lines 906-1805.
 
-use crate::astdata::NodeData;
 use crate::prelude::*;
-
-// Go: ast/utilities.go:955 SetImportsOfSourceFile
-// PORT: skipped. Go documents it as "should never be called outside the
-// parser". Parser data (`imports`) is fixed in `SourceFileInfo` when the
-// program is installed, so there is nothing to set here.
+use goport_cell::known;
 
 // Go: ast/utilities.go:960 FindAncestor
 /// Walks up the parents of a node to find the ancestor that matches the callback.
@@ -20,58 +15,12 @@ pub fn find_ancestor(mut node: Node, mut callback: impl FnMut(Node) -> bool) -> 
     Node::NIL
 }
 
-/// `find_ancestor` whose callback gets the view of each node (`NodeRef`):
-/// a parent in the same store, and the kind and parent reads of the
-/// callback, cost no registry lookup. Same nodes, same order.
-// PERF: checkid1. For the hot walks of the identifier and property access
-// checks, which go to the root or near it.
-#[inline]
-pub fn find_ancestor_ref(node: Node, mut callback: impl FnMut(NodeRef) -> bool) -> Node {
-    let mut node = NodeRef::new(node);
-    while node.is_some() {
-        if callback(node) {
-            return node.node();
-        }
-        node = node.parent();
-    }
-    Node::NIL
-}
-
-/// `find_ancestor(node, |n| callback(n, n.kind()))`: the callback also gets
-/// the node's Go `Kind`.
-// PERF: U4 (CH7). The steps inside a published store read its records,
-// found once (`frozen_find_ancestor`), not through the registry lookup of
-// every `kind()` and `parent()` read. Same nodes, same order.
-pub fn find_ancestor_with_kind(
-    mut node: Node,
-    mut callback: impl FnMut(Node, SyntaxKind) -> bool,
-) -> Node {
-    loop {
-        match frozen_find_ancestor(node, &mut callback) {
-            Some(AncestorWalk::Found(found)) => return found,
-            Some(AncestorWalk::Next(next)) => node = next,
-            None => {
-                if node.is_nil() {
-                    return Node::NIL;
-                }
-                if callback(node, node.kind()) {
-                    return node;
-                }
-                node = node.parent();
-            }
-        }
-    }
-}
-
 // Go: ast/utilities.go:990 FindAncestorKind
 /// Walks up the parents of a node to find the ancestor that matches the kind.
-// PERF: noderef1 G2. Through views (`NodeRef`): no registry lookup for a
-// parent in the same store.
-pub fn find_ancestor_kind(node: Node, kind: SyntaxKind) -> Node {
-    let mut node = NodeRef::new(node);
+pub fn find_ancestor_kind(mut node: Node, kind: SyntaxKind) -> Node {
     while node.is_some() {
         if node.kind() == kind {
-            return node.node();
+            return node;
         }
         node = node.parent();
     }
@@ -104,32 +53,10 @@ pub fn find_ancestor_or_quit(
     Node::NIL
 }
 
-/// `find_ancestor_or_quit` whose callback gets the view of each node
-/// (`NodeRef`), as `find_ancestor_ref`.
-#[inline]
-pub fn find_ancestor_or_quit_ref(
-    node: Node,
-    mut callback: impl FnMut(NodeRef) -> FindAncestorResult,
-) -> Node {
-    let mut node = NodeRef::new(node);
-    while node.is_some() {
-        let result = callback(node);
-        if result == FindAncestorResult::FIND_ANCESTOR_QUIT {
-            return Node::NIL;
-        } else if result == FindAncestorResult::FIND_ANCESTOR_TRUE {
-            return node.node();
-        }
-        node = node.parent();
-    }
-    Node::NIL
-}
-
 // Go: ast/utilities.go:1029 IsNodeDescendantOf
-// PERF: checkid1. Parent steps through views, as `find_ancestor_ref`.
-pub fn is_node_descendant_of(node: Node, ancestor: Node) -> bool {
-    let mut node = NodeRef::new(node);
+pub fn is_node_descendant_of(mut node: Node, ancestor: Node) -> bool {
     while node.is_some() {
-        if node.node() == ancestor {
+        if node == ancestor {
             return true;
         }
         node = node.parent();
@@ -172,19 +99,6 @@ pub fn modifiers_to_flags(modifiers: &[Node]) -> ModifierFlags {
 // Go: ast/utilities.go:1085 HasSyntacticModifier
 pub fn has_syntactic_modifier(node: Node, flags: ModifierFlags) -> bool {
     node.modifier_flags().intersects(flags)
-}
-
-/// `has_syntactic_modifier` on `d`, the data of `node` that the caller
-/// already loaded with `parsed_node_data` (query Q7-3, see `Node::modifiers_in`).
-// PERF: U4 (bind A). A published store node reads the U1 (b) modifier column
-// (`frozen_store_modifier_flags`), as `Node::modifier_flags` does, not its
-// modifier list.
-pub fn has_syntactic_modifier_in(node: Node, d: LoadedData, flags: ModifierFlags) -> bool {
-    if let Some(modifier_flags) = frozen_store_modifier_flags(node) {
-        debug_assert_eq!(modifier_flags, node.modifiers_in(d).modifier_flags());
-        return modifier_flags.intersects(flags);
-    }
-    node.modifiers_in(d).modifier_flags().intersects(flags)
 }
 
 // Go: ast/utilities.go:1089 HasAccessorModifier
@@ -406,103 +320,35 @@ pub fn get_root_declaration(mut node: Node) -> Node {
 }
 
 // Go: ast/utilities.go:1229 GetCombinedModifierFlags
-// PERF: `get_root_declaration` is inlined here and each node kind is read
-// once (it was read in `get_root_declaration` and again for the
-// VariableDeclaration test, each read with the store bounds checks). The
-// walk and the flag reads are the same as Go. A nil node fails the Go
-// `node != nil` tests, so it returns early. The same holds for
-// `get_combined_node_flags` and `get_combined_parser_flags`.
-// PERF: checkid1. The nodes, kinds, parents and modifier flags are read
-// through views (`NodeRef`): a parent in the same store costs no registry
-// lookup. The same holds for `get_combined_parser_flags`.
 pub fn get_combined_modifier_flags(node: Node) -> ModifierFlags {
-    let mut node = NodeRef::new(node);
-    let mut kind = node.kind();
-    while kind == SyntaxKind::BindingElement {
-        node = node.parent().parent();
-        kind = node.kind();
-    }
+    let mut node = get_root_declaration(node);
     let mut flags = node.modifier_flags();
-    if kind == SyntaxKind::VariableDeclaration {
+    if node.kind() == SyntaxKind::VariableDeclaration {
         node = node.parent();
-        if node.is_nil() {
-            return flags;
-        }
-        kind = node.kind();
     }
-    if kind == SyntaxKind::VariableDeclarationList {
+    if node.kind() == SyntaxKind::VariableDeclarationList {
         flags |= node.modifier_flags();
         node = node.parent();
-        if node.is_nil() {
-            return flags;
-        }
-        kind = node.kind();
     }
-    if kind == SyntaxKind::VariableStatement {
+    if node.kind() == SyntaxKind::VariableStatement {
         flags |= node.modifier_flags();
     }
     flags
 }
 
 // Go: ast/utilities.go:1245 GetCombinedNodeFlags
-pub fn get_combined_node_flags(mut node: Node) -> NodeFlags {
-    let mut kind = node.kind();
-    while kind == SyntaxKind::BindingElement {
-        node = node.parent().parent();
-        kind = node.kind();
-    }
+pub fn get_combined_node_flags(node: Node) -> NodeFlags {
+    let mut node = get_root_declaration(node);
     let mut flags = node.flags();
-    if kind == SyntaxKind::VariableDeclaration {
+    if node.kind() == SyntaxKind::VariableDeclaration {
         node = node.parent();
-        if node.is_nil() {
-            return flags;
-        }
-        kind = node.kind();
     }
-    if kind == SyntaxKind::VariableDeclarationList {
+    if node.kind() == SyntaxKind::VariableDeclarationList {
         flags |= node.flags();
         node = node.parent();
-        if node.is_nil() {
-            return flags;
-        }
-        kind = node.kind();
     }
-    if kind == SyntaxKind::VariableStatement {
+    if node.kind() == SyntaxKind::VariableStatement {
         flags |= node.flags();
-    }
-    flags
-}
-
-/// Go `GetCombinedNodeFlags(node) & mask` for a `mask` without a binder bit
-/// (see `Node::parser_flags`).
-// PERF: U4 (CH7). The same walk as `get_combined_node_flags`, without the
-// binder data of each node. `(a | b | c) & mask` is
-// `(a & mask) | (b & mask) | (c & mask)`.
-pub fn get_combined_parser_flags(node: Node, mask: NodeFlags) -> NodeFlags {
-    let mut node = NodeRef::new(node);
-    let mut kind = node.kind();
-    while kind == SyntaxKind::BindingElement {
-        node = node.parent().parent();
-        kind = node.kind();
-    }
-    let mut flags = node.parser_flags(mask);
-    if kind == SyntaxKind::VariableDeclaration {
-        node = node.parent();
-        if node.is_nil() {
-            return flags;
-        }
-        kind = node.kind();
-    }
-    if kind == SyntaxKind::VariableDeclarationList {
-        flags |= node.parser_flags(mask);
-        node = node.parent();
-        if node.is_nil() {
-            return flags;
-        }
-        kind = node.kind();
-    }
-    if kind == SyntaxKind::VariableStatement {
-        flags |= node.parser_flags(mask);
     }
     flags
 }
@@ -510,25 +356,22 @@ pub fn get_combined_parser_flags(node: Node, mask: NodeFlags) -> NodeFlags {
 // Go: ast/utilities.go:1262 IsVarAwaitUsing
 /// Gets whether a bound `VariableDeclaration` or `VariableDeclarationList` is part of an `await using` declaration.
 pub fn is_var_await_using(node: Node) -> bool {
-    get_combined_parser_flags(node, NodeFlags::BLOCK_SCOPED) == NodeFlags::AWAIT_USING
+    get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED == NodeFlags::AWAIT_USING
 }
 
 // Go: ast/utilities.go:1267 IsVarUsing
 /// Gets whether a bound `VariableDeclaration` or `VariableDeclarationList` is part of a `using` declaration.
 pub fn is_var_using(node: Node) -> bool {
-    get_combined_parser_flags(node, NodeFlags::BLOCK_SCOPED) == NodeFlags::USING
+    get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED == NodeFlags::USING
 }
 
 // Go: ast/utilities.go:1272 GetJSDocDeprecatedTag
 /// Returns the first @deprecated JSDoc tag for the given node, or nil if none exists.
 pub fn get_js_doc_deprecated_tag(node: Node) -> Node {
-    for jsdoc in node.js_doc(Node::NIL).to_vec() {
-        let tags = jsdoc.tags();
-        if !tags.is_nil() {
-            for tag in tags.nodes().to_vec() {
-                if is_js_doc_deprecated_tag(tag) {
-                    return tag;
-                }
+    for jsdoc in node.js_doc(Node::NIL) {
+        for tag in jsdoc.tags().nodes() {
+            if is_js_doc_deprecated_tag(tag) {
+                return tag;
             }
         }
     }
@@ -539,20 +382,8 @@ pub fn get_js_doc_deprecated_tag(node: Node) -> Node {
 /// Reports whether the given declaration is marked as @deprecated.
 /// It checks NodeFlagsPossiblyContainsDeprecatedTag on combined node flags, then confirms
 /// by walking up to find the node with the flag and performing a JSDoc lookup.
-// PERF: U4 (CH7). A node of a store without the flag is not deprecated
-// (`frozen_store_lacks_deprecated_tag`). Otherwise only the flag bit of the
-// combined flags is read, which is a parser bit.
 pub fn is_deprecated_declaration(declaration: Node) -> bool {
-    if frozen_store_lacks_deprecated_tag(declaration) {
-        debug_assert!(
-            !get_combined_node_flags(declaration)
-                .intersects(NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG)
-        );
-        return false;
-    }
-    let combined =
-        get_combined_parser_flags(declaration, NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG);
-    is_deprecated_declaration_with_cached_flags(declaration, combined)
+    is_deprecated_declaration_with_cached_flags(declaration, get_combined_node_flags(declaration))
 }
 
 // Go: ast/utilities.go:1295 IsDeprecatedDeclarationWithCachedFlags
@@ -569,9 +400,8 @@ pub fn is_deprecated_declaration_with_cached_flags(
     // attached to that node (e.g. VariableStatement, not VariableDeclaration).
     let mut n = declaration;
     while n.is_some() {
-        if !n
-            .parser_flags(NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG)
-            .is_empty()
+        if n.flags()
+            .intersects(NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG)
         {
             return get_js_doc_deprecated_tag(n).is_some();
         }
@@ -583,20 +413,20 @@ pub fn is_deprecated_declaration_with_cached_flags(
 // Go: ast/utilities.go:1310 IsVarConst
 /// Gets whether a bound `VariableDeclaration` or `VariableDeclarationList` is part of a `const` declaration.
 pub fn is_var_const(node: Node) -> bool {
-    get_combined_parser_flags(node, NodeFlags::BLOCK_SCOPED) == NodeFlags::CONST
+    get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED == NodeFlags::CONST
 }
 
 // Go: ast/utilities.go:1315 IsVarConstLike
 /// Gets whether a bound `VariableDeclaration` or `VariableDeclarationList` is part of a `const`, `using` or `await using` declaration.
 pub fn is_var_const_like(node: Node) -> bool {
-    let flags = get_combined_parser_flags(node, NodeFlags::BLOCK_SCOPED);
+    let flags = get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED;
     flags == NodeFlags::CONST || flags == NodeFlags::USING || flags == NodeFlags::AWAIT_USING
 }
 
 // Go: ast/utilities.go:1324 IsVarLet
 /// Gets whether a bound `VariableDeclaration` or `VariableDeclarationList` is part of a `let` declaration.
 pub fn is_var_let(node: Node) -> bool {
-    get_combined_parser_flags(node, NodeFlags::BLOCK_SCOPED) == NodeFlags::LET
+    get_combined_node_flags(node) & NodeFlags::BLOCK_SCOPED == NodeFlags::LET
 }
 
 // Go: ast/utilities.go:1328 IsImportMeta
@@ -623,53 +453,34 @@ pub fn is_source_file_js(file: Node) -> bool {
 }
 
 // Go: ast/utilities.go:1347 IsInJSFile
-// PERF: U4 (CH7). `JAVA_SCRIPT_FILE` is a parser bit (`Node::parser_flags`).
 pub fn is_in_js_file(node: Node) -> bool {
-    node.is_some() && !node.parser_flags(NodeFlags::JAVA_SCRIPT_FILE).is_empty()
+    node.flags().intersects(NodeFlags::JAVA_SCRIPT_FILE)
 }
 
 // Go: ast/utilities.go:1351 IsDeclaration
-pub fn is_declaration(node: Node) -> bool {
-    is_declaration_ref(NodeRef::new(node))
-}
-
-/// `is_declaration` on the view of the node.
-// PERF: noderef1 G1. The predicates of the declaration-name family read
-// the kind, the parent and the data of a node through one view
-// (`NodeRef`), with one registry lookup per node.
 #[inline]
-pub fn is_declaration_ref(node: NodeRef) -> bool {
+pub fn is_declaration(node: Node) -> bool {
     if node.kind() == SyntaxKind::TypeParameter {
         return node.parent().is_some();
     }
-    is_declaration_node_ref(node)
+    is_declaration_node(node)
 }
 
 // Go: ast/utilities.go:1359 IsDeclarationName
 /// True if `name` is the name of a declaration node.
 pub fn is_declaration_name(name: Node) -> bool {
-    is_declaration_name_ref(NodeRef::new(name))
-}
-
-/// `is_declaration_name` on the view of the name.
-pub fn is_declaration_name_ref(name: NodeRef) -> bool {
     !matches!(
         name.kind(),
         SyntaxKind::SourceFile | SyntaxKind::ObjectBindingPattern | SyntaxKind::ArrayBindingPattern
     ) && {
         let parent = name.parent();
-        is_declaration_ref(parent) && parent.name() == name.node()
+        is_declaration(parent) && parent.name() == name
     }
 }
 
 // Go: ast/utilities.go:1364 IsDeclarationNameOrImportPropertyName
 /// Like 'isDeclarationName', but returns true for LHS of `import { x as y }` or `export { x as y }`.
 pub fn is_declaration_name_or_import_property_name(name: Node) -> bool {
-    is_declaration_name_or_import_property_name_ref(NodeRef::new(name))
-}
-
-/// `is_declaration_name_or_import_property_name` on the view of the name.
-pub fn is_declaration_name_or_import_property_name_ref(name: NodeRef) -> bool {
     match name.parent().kind() {
         SyntaxKind::ImportSpecifier | SyntaxKind::ExportSpecifier => {
             matches!(
@@ -677,18 +488,12 @@ pub fn is_declaration_name_or_import_property_name_ref(name: NodeRef) -> bool {
                 SyntaxKind::Identifier | SyntaxKind::StringLiteral
             )
         }
-        _ => is_declaration_name_ref(name),
+        _ => is_declaration_name(name),
     }
 }
 
 // Go: ast/utilities.go:1373 IsLiteralComputedPropertyDeclarationName
 pub fn is_literal_computed_property_declaration_name(node: Node) -> bool {
-    is_literal_computed_property_declaration_name_ref(NodeRef::new(node))
-}
-
-/// `is_literal_computed_property_declaration_name` on the view of the
-/// node.
-pub fn is_literal_computed_property_declaration_name_ref(node: NodeRef) -> bool {
     matches!(
         node.kind(),
         SyntaxKind::StringLiteral
@@ -696,7 +501,7 @@ pub fn is_literal_computed_property_declaration_name_ref(node: NodeRef) -> bool 
             | SyntaxKind::NumericLiteral
     ) && {
         let parent = node.parent();
-        parent.kind() == SyntaxKind::ComputedPropertyName && is_declaration_ref(parent.parent())
+        parent.kind() == SyntaxKind::ComputedPropertyName && is_declaration(parent.parent())
     }
 }
 
@@ -720,17 +525,11 @@ pub fn is_literal_import_type_node(node: Node) -> bool {
 
 // Go: ast/utilities.go:1391 IsJsxTagName
 pub fn is_jsx_tag_name(node: Node) -> bool {
-    is_jsx_tag_name_of(node, NodeRef::new(node).parent())
-}
-
-/// `is_jsx_tag_name(node)`, where `parent` is the view of the parent of
-/// `node`.
-#[inline]
-pub fn is_jsx_tag_name_of(node: Node, parent: NodeRef) -> bool {
+    let parent = node.parent();
     match parent.kind() {
         SyntaxKind::JsxOpeningElement
         | SyntaxKind::JsxClosingElement
-        | SyntaxKind::JsxSelfClosingElement => parent.node().tag_name() == node,
+        | SyntaxKind::JsxSelfClosingElement => parent.tag_name() == node,
         _ => false,
     }
 }
@@ -740,40 +539,19 @@ pub fn is_import_or_export_specifier(node: Node) -> bool {
     is_import_specifier(node) || is_export_specifier(node)
 }
 
-// Go: ast/utilities.go:1404 IsVoidZero
-pub fn is_void_zero(node: Node) -> bool {
-    is_void_expression(node)
-        && is_numeric_literal(node.expression())
-        && node.expression().text() == "0"
-}
-
-/// `exports` and `module`, interned once for `is_exports_identifier` and
-/// `is_module_identifier`.
-static EXPORTS_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("exports"));
-static MODULE_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("module"));
-
 // Go: ast/utilities.go:1408 IsExportsIdentifier
-// PERF: compares name ids (`Node::text_is`), with no text load.
 pub fn is_exports_identifier(node: Node) -> bool {
-    is_identifier(node) && node.text_is(&EXPORTS_NAME)
+    is_identifier(node) && node.name_text().0 == known!("exports")
 }
 
 // Go: ast/utilities.go:1412 IsModuleIdentifier
-// PERF: compares name ids (`Node::text_is`), with no text load.
-// `is_module_exports_access_expression` calls this first, also for TS
-// files (`check_testing_known_truthy_types`).
 pub fn is_module_identifier(node: Node) -> bool {
-    is_identifier(node) && node.text_is(&MODULE_NAME)
+    is_identifier(node) && node.name_text().0 == known!("module")
 }
 
-/// `this`, interned once for `is_this_identifier`.
-static THIS_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("this"));
-
 // Go: ast/utilities.go:1416 IsThisIdentifier
-// PERF: U1 (a). Compares name ids (`Node::text_is`), with no text load.
-// `is_this_in_type_query` calls this first.
 pub fn is_this_identifier(node: Node) -> bool {
-    is_identifier(node) && node.text_is(&THIS_NAME)
+    is_identifier(node) && node.name_text().0 == known!("this")
 }
 
 // Go: ast/utilities.go:1420 IsThisParameter
@@ -853,16 +631,6 @@ pub fn get_element_or_property_access_name(node: Node) -> Node {
     panic!("Unhandled case in GetElementOrPropertyAccessName")
 }
 
-// Go: ast/utilities.go:1472 GetInitializerOfBinaryExpression
-/// PORT: Go takes `*BinaryExpression`; this takes the BinaryExpression node.
-pub fn get_initializer_of_binary_expression(expr: Node) -> Node {
-    let mut expr = expr;
-    while is_binary_expression(expr.right()) {
-        expr = expr.right();
-    }
-    expr.right().expression()
-}
-
 // Go: ast/utilities.go:1479 IsExpressionWithTypeArgumentsInClassExtendsClause
 pub fn is_expression_with_type_arguments_in_class_extends_clause(node: Node) -> bool {
     try_get_class_extending_expression_with_type_arguments(node).is_some()
@@ -901,21 +669,7 @@ pub fn get_name_of_declaration(declaration: Node) -> Node {
     if declaration.is_nil() {
         return Node::NIL;
     }
-    name_of_declaration(declaration, || declaration.name())
-}
-
-/// `get_name_of_declaration` on `d`, the data of the non-nil `declaration`
-/// that the caller already loaded with `parsed_node_data` (query Q7-3, see
-/// `Node::name_in`).
-pub fn get_name_of_declaration_in(declaration: Node, d: LoadedData) -> Node {
-    name_of_declaration(declaration, || declaration.name_in(d))
-}
-
-/// The body of `get_name_of_declaration` for a non-nil declaration.
-/// `read_name` reads `declaration.name()`, so the `_in` variant can read it
-/// from loaded data.
-fn name_of_declaration(declaration: Node, read_name: impl FnOnce() -> Node) -> Node {
-    let non_assigned_name = non_assigned_name_of_declaration(declaration, read_name);
+    let non_assigned_name = get_non_assigned_name_of_declaration(declaration);
     if non_assigned_name.is_some() {
         return non_assigned_name;
     }
@@ -930,12 +684,6 @@ fn name_of_declaration(declaration: Node, read_name: impl FnOnce() -> Node) -> N
 
 // Go: ast/utilities.go:1516 GetNonAssignedNameOfDeclaration
 pub fn get_non_assigned_name_of_declaration(declaration: Node) -> Node {
-    non_assigned_name_of_declaration(declaration, || declaration.name())
-}
-
-/// The body of `get_non_assigned_name_of_declaration`. `read_name` reads
-/// `declaration.name()` (see `name_of_declaration`).
-fn non_assigned_name_of_declaration(declaration: Node, read_name: impl FnOnce() -> Node) -> Node {
     // !!!
     match declaration.kind() {
         SyntaxKind::BinaryExpression | SyntaxKind::CallExpression => {
@@ -966,7 +714,7 @@ fn non_assigned_name_of_declaration(declaration: Node, read_name: impl FnOnce() 
         }
         _ => {}
     }
-    read_name()
+    declaration.name()
 }
 
 // Go: ast/utilities.go:1541 GetAssignedName
@@ -1016,7 +764,33 @@ pub fn get_assigned_name(node: Node) -> Node {
 pub fn get_assignment_declaration_kind(node: Node) -> JSDeclarationKind {
     match node.kind() {
         SyntaxKind::BinaryExpression => {
-            return get_binary_assignment_declaration_kind(&BinaryView::new(node));
+            let left = node.left();
+            if node.operator_token().kind() == SyntaxKind::EqualsToken && is_access_expression(left)
+            {
+                let expression = left.expression();
+                if is_in_js_file(left) {
+                    if is_module_exports_access_expression(left)
+                        && !is_exports_identifier(node.right())
+                    {
+                        return JSDeclarationKind::MODULE_EXPORTS;
+                    }
+                    if (is_module_exports_access_expression(expression)
+                        || is_exports_identifier(expression))
+                        && get_element_or_property_access_name(left).is_some()
+                    {
+                        return JSDeclarationKind::EXPORTS_PROPERTY;
+                    }
+                    if expression.kind() == SyntaxKind::ThisKeyword {
+                        return JSDeclarationKind::THIS_PROPERTY;
+                    }
+                }
+                if (left.kind() == SyntaxKind::ElementAccessExpression
+                    || is_identifier(left.name()))
+                    && is_entity_name_expression_ex(expression, is_in_js_file(left))
+                {
+                    return JSDeclarationKind::PROPERTY;
+                }
+            }
         }
         SyntaxKind::CallExpression => {
             if is_in_js_file(node) && is_bindable_object_define_property_call(node) {
@@ -1032,77 +806,6 @@ pub fn get_assignment_declaration_kind(node: Node) -> JSDeclarationKind {
         _ => {}
     }
     JSDeclarationKind::NONE
-}
-
-/// `get_assignment_declaration_kind` of a BinaryExpression, on its fields
-/// that the caller already read (`BinaryView`): Go's `KindBinaryExpression`
-/// case.
-// PERF: binderview1. Every test is pure, so the kind, the expression and
-// the JS file bit of `bin.Left` are read once each, and the expression's
-// kind once for the identifier and access tests on it.
-pub fn get_binary_assignment_declaration_kind(bin: &BinaryView) -> JSDeclarationKind {
-    if bin.operator != SyntaxKind::EqualsToken {
-        return JSDeclarationKind::NONE;
-    }
-    let left = bin.left;
-    let left_kind = left.kind();
-    // Go `IsAccessExpression(bin.Left)`.
-    if !matches!(
-        left_kind,
-        SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression
-    ) {
-        return JSDeclarationKind::NONE;
-    }
-    let in_js = is_in_js_file(left);
-    let expression = left.expression();
-    let expression_kind = expression.kind();
-    let expression_is_identifier = expression_kind == SyntaxKind::Identifier;
-    if in_js {
-        // Go `IsModuleExportsAccessExpression(bin.Left)` on an access
-        // expression: its expression is the `module` identifier and its
-        // name is `exports`.
-        if expression_is_identifier
-            && expression.text_is(&MODULE_NAME)
-            && is_exports_access_name(left)
-            && !is_exports_identifier(bin.right)
-        {
-            return JSDeclarationKind::MODULE_EXPORTS;
-        }
-        // Go `IsModuleExportsAccessExpression(e) || IsExportsIdentifier(e)`
-        // of `e = bin.Left.Expression()`.
-        let module_exports_or_exports = if expression_is_identifier {
-            expression.text_is(&EXPORTS_NAME)
-        } else {
-            matches!(
-                expression_kind,
-                SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression
-            ) && is_module_exports_access_expression(expression)
-        };
-        if module_exports_or_exports && get_element_or_property_access_name(left).is_some() {
-            return JSDeclarationKind::EXPORTS_PROPERTY;
-        }
-        if expression_kind == SyntaxKind::ThisKeyword {
-            return JSDeclarationKind::THIS_PROPERTY;
-        }
-    }
-    // Go `IsEntityNameExpressionEx(bin.Left.Expression(), IsInJSFile(bin.Left))`,
-    // whose first test is `IsIdentifier`.
-    let entity_name = expression_is_identifier || is_entity_name_expression_ex(expression, in_js);
-    if left_kind == SyntaxKind::PropertyAccessExpression
-        && entity_name
-        && is_identifier(left.name())
-        || left_kind == SyntaxKind::ElementAccessExpression && entity_name
-    {
-        return JSDeclarationKind::PROPERTY;
-    }
-    JSDeclarationKind::NONE
-}
-
-/// The tail of Go `IsModuleExportsAccessExpression(node)` for an access
-/// expression `node`: its access name is `exports`.
-fn is_exports_access_name(node: Node) -> bool {
-    let name = get_element_or_property_access_name(node);
-    name.is_some() && name.text() == "exports"
 }
 
 // Go: ast/utilities.go:1630 IsBindableObjectDefinePropertyCall
@@ -1132,13 +835,6 @@ pub fn is_bindable_object_define_property_call(node: Node) -> bool {
 ///      immediately followed by a NumericLiteral.
 pub fn has_dynamic_name(declaration: Node) -> bool {
     let name = get_name_of_declaration(declaration);
-    name.is_some() && is_dynamic_name(name)
-}
-
-/// `has_dynamic_name` on `d`, the data of the non-nil `declaration` that
-/// the caller already loaded with `parsed_node_data` (query Q7-3).
-pub fn has_dynamic_name_in(declaration: Node, d: LoadedData) -> bool {
-    let name = get_name_of_declaration_in(declaration, d);
     name.is_some() && is_dynamic_name(name)
 }
 
@@ -1246,11 +942,14 @@ pub fn is_external_module(file: Node) -> bool {
     with_source_file_info(file, |info| info.external_module_indicator.is_some())
 }
 
+/// Go `file.CommonJSModuleIndicator != nil`.
+fn is_common_js_module(file: Node) -> bool {
+    source_file(file).common_js_module_indicator().is_some()
+}
+
 // Go: ast/utilities.go:1739 IsExternalOrCommonJSModule
 pub fn is_external_or_common_js_module(file: Node) -> bool {
-    with_source_file_info(file, |info| {
-        info.external_module_indicator.is_some() || info.common_js_module_indicator.is_some()
-    })
+    is_external_module(file) || is_common_js_module(file)
 }
 
 // Go: ast/utilities.go:1744 IsEffectiveExternalModule
@@ -1258,7 +957,7 @@ pub fn is_external_or_common_js_module(file: Node) -> bool {
 pub fn is_effective_external_module(node: Node, compiler_options: &CompilerOptions) -> bool {
     is_external_module(node)
         || (is_common_js_containing_module_kind(compiler_options.get_emit_module_kind())
-            && with_source_file_info(node, |info| info.common_js_module_indicator.is_some()))
+            && is_common_js_module(node))
 }
 
 // Go: ast/utilities.go:1748 isCommonJSContainingModuleKind
@@ -1317,24 +1016,20 @@ pub fn get_containing_class(node: Node) -> Node {
 }
 
 // Go: ast/utilities.go:1791 GetExtendsHeritageClauseElements
-pub fn get_extends_heritage_clause_elements(node: Node) -> Vec<Node> {
+pub fn get_extends_heritage_clause_elements(node: Node) -> NodeSlice {
     get_heritage_elements(node, SyntaxKind::ExtendsKeyword)
 }
 
 // Go: ast/utilities.go:1795 GetImplementsHeritageClauseElements
-pub fn get_implements_heritage_clause_elements(node: Node) -> Vec<Node> {
+pub fn get_implements_heritage_clause_elements(node: Node) -> NodeSlice {
     get_heritage_elements(node, SyntaxKind::ImplementsKeyword)
 }
 
 // Go: ast/utilities.go:1799 GetHeritageElements
 /// Go returns `[]*HeritageClauseElement`: ExpressionWithTypeArguments or
 /// TypeReference nodes (tsgo#4797).
-pub fn get_heritage_elements(node: Node, kind: SyntaxKind) -> Vec<Node> {
-    let clause = get_heritage_clause(node, kind);
-    if clause.is_some() {
-        return clause.types().nodes().to_vec();
-    }
-    Vec::new()
+pub fn get_heritage_elements(node: Node, kind: SyntaxKind) -> NodeSlice {
+    get_heritage_clause(node, kind).types().nodes()
 }
 
 // Go: ast/utilities.go:1808 GetHeritageClauseElementName
@@ -1347,30 +1042,22 @@ pub fn get_heritage_clause_element_name(node: Node) -> Node {
 }
 
 // Go: ast/utilities.go:1815 IsNameOfHeritageClauseTypeReference
-pub fn is_name_of_heritage_clause_type_reference(node: Node) -> bool {
-    is_name_of_heritage_clause_type_reference_ref(NodeRef::new(node))
-}
-
-/// `is_name_of_heritage_clause_type_reference` on the view of the node.
-pub fn is_name_of_heritage_clause_type_reference_ref(mut node: NodeRef) -> bool {
+pub fn is_name_of_heritage_clause_type_reference(mut node: Node) -> bool {
     let mut parent = node.parent();
     while parent.kind() == SyntaxKind::QualifiedName {
         node = parent;
         parent = node.parent();
     }
     parent.kind() == SyntaxKind::TypeReference
-        && parent.type_name() == node.node()
+        && parent.type_name() == node
         && parent.parent().kind() == SyntaxKind::HeritageClause
 }
 
 // Go: ast/utilities.go:1824 GetHeritageClause
 pub fn get_heritage_clause(node: Node, kind: SyntaxKind) -> Node {
-    let clauses = get_heritage_clauses(node);
-    if !clauses.is_nil() {
-        for clause in clauses.nodes().to_vec() {
-            if clause.token() == kind {
-                return clause;
-            }
+    for clause in get_heritage_clauses(node).nodes() {
+        if clause.token() == kind {
+            return clause;
         }
     }
     Node::NIL

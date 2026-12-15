@@ -9,10 +9,7 @@ use crate::prelude::*;
 /// EffectSucceedWithVoid suggests using Effect.void instead of Effect.succeed(undefined) or Effect.succeed(void 0).
 pub static EFFECT_SUCCEED_WITH_VOID: Rule = Rule {
     name: "effectSucceedWithVoid",
-    group: "style",
-    description: "Suggests using Effect.void instead of Effect.succeed(undefined) or Effect.succeed(void 0)",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377016],
     run: run_effect_succeed_with_void,
 };
@@ -82,16 +79,15 @@ pub fn analyze_effect_succeed_with_void(
         n: Node,
     ) {
         if n.kind() == SyntaxKind::CallExpression {
-            let call = n;
-            if call.expression().is_some()
-                && tp.is_node_reference_to_effect_module_api(call.expression(), member!("succeed"))
+            if n.expression().is_some()
+                && tp.is_node_reference_to_effect_module_api(n.expression(), member!("succeed"))
             {
-                if call.argument_list().is_some() && !call.arguments().is_empty() {
-                    let arg = call.arguments().get(0);
+                if n.argument_list().is_some() && !n.arguments().is_empty() {
+                    let arg = n.arguments().get(0);
                     if is_void_expression(arg) {
                         let mut effect_module = Node::NIL;
-                        if call.expression().kind() == SyntaxKind::PropertyAccessExpression {
-                            effect_module = call.expression().expression();
+                        if n.expression().kind() == SyntaxKind::PropertyAccessExpression {
+                            effect_module = n.expression().expression();
                         }
                         matches.push(EffectSucceedWithVoidMatch {
                             source_file: sf,
@@ -106,7 +102,7 @@ pub fn analyze_effect_succeed_with_void(
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }

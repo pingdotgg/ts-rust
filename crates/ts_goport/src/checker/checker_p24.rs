@@ -21,8 +21,7 @@ use std::sync::OnceLock;
 // and the API server), as `GOPORT_FLOWSKIP` does. That can also change the
 // output near the TS2589 limit (5,000,000 instantiations in one statement or
 // expression, `instantiate_type_with_alias`): with fewer instantiations, a
-// TS2589 that Go reports can go away, and the types after it can change
-// (nevfast1 skeptic repro r02-ts2589-count).
+// TS2589 that Go reports can go away, and the types after it can change.
 pub fn fast_never_order_from_env() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
@@ -38,26 +37,15 @@ pub(crate) type TemporaryPropertyCounts = FxIndexMap<u32, i32>;
 /// `named_members_scratch`), so a call allocates only its result.
 #[derive(Default)]
 pub(crate) struct NamedMembersScratch {
-    /// Candidate members, then the sorted result.
-    symbols: Vec<SymbolId>,
-    /// Sort keys: contained members first when the container is a class or
-    /// interface, else all members.
-    keys: Vec<SymbolSortKey>,
+    /// The named members, the input of `sort_named_members`.
+    pub(crate) symbols: Vec<SymbolId>,
+    /// Its result. Contained members come first when the container is a
+    /// class or interface.
+    pub(crate) keys: Vec<SymbolSortKey>,
     /// Sort keys of the members that are not contained.
     other_keys: Vec<SymbolSortKey>,
     /// Ranges of the container's declarations, read once per call.
     container_ranges: Vec<TextRange>,
-}
-
-/// The `get_named_members` order of the member tables that
-/// `instantiate_symbol_table` makes from one declared member table, for one
-/// container (the `Checker` field `named_members_orders`, see
-/// `get_named_members_of_instantiation`).
-pub(crate) struct NamedMembersOrder {
-    /// Entry count of such a table.
-    len: u32,
-    /// Table positions of the result, in result order.
-    positions: Box<[u32]>,
 }
 
 impl Checker {
@@ -130,8 +118,8 @@ impl Checker {
     /// ids and hashes no text.
     pub fn get_property_of_object_type_key(&mut self, t: TypeId, name: TableKey<'_>) -> SymbolId {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            let members = self.resolve_structured_type_members(t).members();
-            let symbol = members.get(name);
+            self.resolve_structured_type_members(t);
+            let symbol = self.get_member(t, name);
             if symbol.is_some() && self.symbol_is_value(symbol) {
                 return symbol;
             }
@@ -433,9 +421,9 @@ impl Checker {
             let mut single_prop_type = TypeId::NIL;
             let mut single_prop_mapper = MapperId::NIL;
             if single_prop.flags().intersects(SymbolFlags::TRANSIENT) {
-                let links = self.value_symbol_links.get_by_id(single_prop);
-                single_prop_type = links.resolved_type;
-                single_prop_mapper = links.mapper;
+                let links = self.value_symbol_links(single_prop);
+                single_prop_type = links.resolved_type();
+                single_prop_mapper = links.mapper();
             }
             let clone = self.create_symbol_with_type(single_prop, single_prop_type);
             let value_declaration = single_prop.value_declaration();
@@ -449,12 +437,12 @@ impl Checker {
             // id (Go's does too, checker.go:22170), so that read gives no
             // id, and the write type does not read `clone`. Go's order needs
             // a second read of the links here, which cost zod 0.012% more
-            // --singleThreaded instructions (followups76).
+            // --singleThreaded instructions.
             let write_type = self.get_write_type_of_symbol(single_prop);
-            let links = self.value_symbol_links.get_by_id(clone);
-            links.containing_type = containing_type;
-            links.mapper = single_prop_mapper;
-            links.write_type = write_type;
+            let links = self.value_symbol_links(clone);
+            links.set_containing_type(&self.heap, containing_type);
+            links.set_mapper(single_prop_mapper);
+            links.set_write_type(&self.heap, write_type);
             return clone;
         }
         // PORT: Go reads the flags of each property in the loop above, and
@@ -570,7 +558,7 @@ impl Checker {
             let t = self.get_type_of_symbol(prop);
             if first_type.is_nil() {
                 first_type = t;
-                name_type = self.value_symbol_links.get_by_id(prop).name_type;
+                name_type = self.value_symbol_links(prop).name_type();
             }
             let write_type = self.get_write_type_of_symbol(prop);
             if write_types.is_some() || write_type != t {
@@ -603,16 +591,16 @@ impl Checker {
             let parent = first_value_declaration.symbol().parent();
             result.set_parent(parent);
         }
-        let links = self.value_symbol_links.get_by_id(result);
-        links.containing_type = containing_type;
-        links.name_type = name_type;
+        let links = self.new_value_symbol_links(result);
+        links.set_containing_type(&self.heap, containing_type);
+        links.set_name_type(&self.heap, name_type);
         if prop_types.len() > 2 {
             // When `propTypes` has the potential to explode in size when normalized, defer normalization until absolutely needed
             result.set_check_flags(result.check_flags() | CheckFlags::DEFERRED_TYPE);
-            let deferred = self.deferred_symbol_links.get(result);
-            deferred.parent = containing_type;
-            deferred.constituents = prop_types.into_vec();
-            deferred.write_constituents = write_types.unwrap_or_default();
+            let deferred = self.deferred_symbol_links(result);
+            deferred.set_parent(containing_type);
+            deferred.set_constituents(self.list(&prop_types));
+            deferred.set_write_constituents(self.list(&write_types.unwrap_or_default()));
             return result;
         }
         let resolved_type = if is_union {
@@ -620,14 +608,14 @@ impl Checker {
         } else {
             self.get_intersection_type(&prop_types)
         };
-        self.value_symbol_links.get_by_id(result).resolved_type = resolved_type;
+        links.set_resolved_type(resolved_type);
         if let Some(write_types) = write_types {
             let write_type = if is_union {
                 self.get_union_type(&write_types)
             } else {
                 self.get_intersection_type(&write_types)
             };
-            self.value_symbol_links.get_by_id(result).write_type = write_type;
+            links.set_write_type(&self.heap, write_type);
         }
         result
     }
@@ -637,7 +625,7 @@ impl Checker {
         // if symbol is instantiated its flags are not copied from the 'target'
         // so we'll need to get back original 'target' symbol to work with correct set of flags
         if s.is_some() && s.check_flags().intersects(CheckFlags::INSTANTIATED) {
-            return self.value_symbol_links.get_by_id(s).target;
+            return self.value_symbol_links(s).target();
         }
         s
     }
@@ -687,11 +675,11 @@ impl Checker {
         symbol.set_parent(source.parent());
         symbol.set_value_declaration(source.value_declaration());
         // Go reads the links of `symbol` before those of `source`.
-        let links = self.value_symbol_links.get_by_id(symbol);
-        links.resolved_type = t;
-        links.target = source;
-        let source_name_type = self.value_symbol_links.get_by_id(source).name_type;
-        self.value_symbol_links.get_by_id(symbol).name_type = source_name_type;
+        let links = self.new_value_symbol_links(symbol);
+        links.set_resolved_type(t);
+        links.set_target(source);
+        let source_name_type = self.value_symbol_links(source).name_type();
+        links.set_name_type(&self.heap, source_name_type);
         symbol
     }
 
@@ -734,9 +722,8 @@ impl Checker {
     }
 
     #[inline(never)]
-    fn get_apparent_type_worker(&mut self, t: TypeId) -> TypeId {
+    fn get_apparent_type_worker(&mut self, mut t: TypeId) -> TypeId {
         let original_type = t;
-        let mut t = t;
         if t.flags().intersects(TypeFlags::INSTANTIABLE) {
             t = self.get_base_constraint_of_type(t);
             if t.is_nil() {
@@ -759,6 +746,9 @@ impl Checker {
                 original_type,
                 false, /*needsApparentType*/
             );
+        } else if flags.intersects(TypeFlags::OBJECT) {
+            // PERF: the most frequent type, and no test below is true for it.
+            return t;
         } else if flags.intersects(TypeFlags::INTERSECTION) {
             return self.get_apparent_type_of_intersection_type(t, original_type);
         } else if flags.intersects(TypeFlags::STRING_LIKE) {
@@ -865,9 +855,8 @@ impl Checker {
      * no constituent property has type 'never', but the intersection of the constituent property types is 'never'.
      */
     // Go: checker/checker.go:22281 getReducedType
-    // PORT: split in two. This part returns `t` for the common case (not a
-    // union with intersections and not an intersection) without the frame of
-    // the slow part. The slow part repeats the same tests.
+    // PORT: split in two. This part has the answers that need no work and no
+    // frame. The slow part repeats the same tests.
     #[inline]
     pub fn get_reduced_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::UNION) {
@@ -877,7 +866,15 @@ impl Checker {
             {
                 return t;
             }
-        } else if !t.flags().intersects(TypeFlags::INTERSECTION) {
+            let reduced_type = t.as_union_type().resolved_reduced_type();
+            if reduced_type.is_some() {
+                return reduced_type;
+            }
+        } else if !t.flags().intersects(TypeFlags::INTERSECTION)
+            || t.object_flags()
+                & (ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED | ObjectFlags::IS_NEVER_INTERSECTION)
+                == ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED
+        {
             return t;
         }
         self.get_reduced_type_slow(t)
@@ -905,11 +902,14 @@ impl Checker {
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED)
             {
                 t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED);
+                // The flag can be seen before the answer.
+                self.infer_memo.partial += 1;
                 if !self.is_mapping_of_same_object_type(&t.types())
                     && self.some_property_reduces_to_never(t)
                 {
                     t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION);
                 }
+                self.infer_memo.partial -= 1;
             }
             if t.object_flags()
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
@@ -1166,7 +1166,7 @@ impl Checker {
                 return self.get_reduced_type(cached);
             }
         }
-        // PERF (sentdisc1): an intersection whose never test is done and
+        // PERF: an intersection whose never test is done and
         // false is its own reduced type, and its apparent type is its cached
         // one (an intersection is not instantiable, so getApparentType reads
         // getApparentTypeOfIntersectionType). Both reads change no state, so
@@ -1567,43 +1567,56 @@ impl Checker {
         if members.is_empty() {
             return List::NIL;
         }
-        // For classes and interfaces, we store explicitly declared members ahead of inherited members. This ensures we process
-        // explicitly declared members first in type relations, which is beneficial because explicitly declared members are more
-        // likely to contain discriminating differences. See for example https://github.com/microsoft/typescript-go/issues/1968.
-        //
-        // PORT: one pass over the table in table order does all the Go
-        // tests. `is_named_member` is `!is_reserved_member_name(id)` and then
-        // `symbol_is_value`. The first test only reads the table, so it runs
-        // while the snapshot of candidates is built. `symbol_is_value` can
-        // resolve aliases, so it runs on the snapshot, in table order as in
-        // Go, and the containment test follows it as in the Go first loop.
-        // The Go second loop repeats both tests and gets the same answers
-        // (alias resolution is cached, containment only reads), so each
-        // symbol is tested once and its sort key goes to the contained or
-        // the other list. Both lists keep table order and get the stable
-        // sort and comparator of `sort_symbols`, so the lazy
-        // `get_symbol_id` calls in the comparisons happen in the same order.
-        //
         // The buffers are reused across calls. They are taken out of the
-        // checker so the loop can call `&mut self` methods; a nested call
-        // (through alias resolution) finds them empty and uses its own.
+        // checker so `symbol_is_value` can take it; a nested call (through
+        // alias resolution) finds them empty and uses its own.
         let mut scratch = std::mem::take(&mut self.named_members_scratch);
+        scratch.symbols.clear();
+        // PORT: `is_named_member` is `!is_reserved_member_name(id)` and then
+        // `symbol_is_value`. The second one only calls something for an
+        // alias, and runs then on the finished list, in table order as in
+        // Go. Go calls both again in its second loop, with the same answers.
+        let mut has_alias = false;
+        for (id, symbol) in members {
+            let flags = symbol.flags();
+            if flags.intersects(SymbolFlags::VALUE | SymbolFlags::ALIAS)
+                && !is_reserved_member_name(&id)
+            {
+                scratch.symbols.push(symbol);
+                has_alias |= flags.intersects(SymbolFlags::ALIAS);
+            }
+        }
+        if has_alias {
+            scratch.symbols.retain(|&s| self.symbol_is_value(s));
+        }
+        self.sort_named_members(container, &mut scratch);
+        let NamedMembersScratch { symbols, keys, .. } = &mut scratch;
+        symbols.clear();
+        symbols.extend(keys.iter().map(|key| key.symbol));
+        let result = self.list(symbols);
+        self.named_members_scratch = scratch;
+        result
+    }
+
+    /// The order of Go `getNamedMembers` for `scratch.symbols`, which are
+    /// all named members: sets `scratch.keys`.
+    pub(crate) fn sort_named_members(
+        &self,
+        container: SymbolId,
+        scratch: &mut NamedMembersScratch,
+    ) {
         let NamedMembersScratch {
-            symbols: candidates,
+            symbols,
             keys,
             other_keys,
             container_ranges,
-        } = &mut scratch;
-        candidates.clear();
+        } = scratch;
         keys.clear();
         other_keys.clear();
         container_ranges.clear();
-        candidates.extend(
-            members
-                .iter()
-                .filter(|(id, _)| !is_reserved_member_name(id))
-                .map(|(_, symbol)| symbol),
-        );
+        // For classes and interfaces, we store explicitly declared members ahead of inherited members. This ensures we process
+        // explicitly declared members first in type relations, which is beneficial because explicitly declared members are more
+        // likely to contain discriminating differences. See for example https://github.com/microsoft/typescript-go/issues/1968.
         let is_class_or_interface_container = container.is_some()
             && container
                 .flags()
@@ -1615,11 +1628,9 @@ impl Checker {
             container_ranges.extend(container.declarations().iter().map(|d| d.loc()));
         }
         let mut last_file = (Node::NIL, 0);
-        for &symbol in candidates.iter() {
-            if !self.symbol_is_value(symbol) {
-                continue;
-            }
-            let key = self.symbol_sort_key(symbol, &mut last_file);
+        for (index, &symbol) in symbols.iter().enumerate() {
+            let mut key = self.symbol_sort_key(symbol, &mut last_file);
+            key.index = index as u32;
             if is_class_or_interface_container
                 && !self.is_declaration_contained_in(symbol, container_ranges)
             {
@@ -1628,144 +1639,12 @@ impl Checker {
                 keys.push(key);
             }
         }
-        let contained_count = if is_class_or_interface_container {
-            keys.len()
-        } else {
-            0
-        };
+        // PORT: both lists have table order and get the stable sort and the
+        // comparator of `sort_symbols`, so the lazy `get_symbol_id` calls in
+        // the comparisons happen in the same order.
+        self.sort_symbol_sort_keys(keys);
+        self.sort_symbol_sort_keys(other_keys);
         keys.append(other_keys);
-        self.sort_symbol_sort_keys(&mut keys[..contained_count]);
-        self.sort_symbol_sort_keys(&mut keys[contained_count..]);
-        candidates.clear();
-        candidates.extend(keys.iter().map(|key| key.symbol));
-        let result = self.list(candidates.as_slice());
-        self.named_members_scratch = scratch;
-        result
-    }
-
-    /// `get_named_members(members, container)` for a table `members` that
-    /// `instantiate_symbol_table` made from the declared member table
-    /// `declared` (Go `resolveObjectTypeMembers`).
-    // PERF: not in Go. Such a table holds, in the order of `declared`, the
-    // named members of `declared` or their instantiations. An instantiation
-    // keeps the flags, name, declarations and value declaration of its
-    // member, so each position of every such table has the same
-    // `get_named_members` inputs, except the symbol id. When no member is an
-    // alias (then `symbol_is_value` reads only the flags) and each sorted part
-    // is in strictly increasing sort order (`SymbolSortKey::order`: the
-    // packed declaration position, or for a member with no declaration the
-    // name prefix; then the sort compares only those orders: no name text
-    // and no `get_symbol_id`), every such table gives the same result
-    // positions. The first table runs `get_named_members` and keeps its
-    // positions for `(declared, container)`. Later tables read their result
-    // at those positions: the same list, with none of the reads and no sort.
-    // Debug builds compare it with `get_named_members`.
-    pub(crate) fn get_named_members_of_instantiation(
-        &mut self,
-        members: SymbolTable,
-        declared: SymbolTable,
-        container: SymbolId,
-    ) -> List<SymbolId> {
-        let key = (declared, container);
-        match self.named_members_orders.get(&key) {
-            Some(Some(order)) if order.len as usize == members.len() => {
-                let values: SmallVec<[SymbolId; 32]> = members.values().collect();
-                let symbols: SmallVec<[SymbolId; 32]> = order
-                    .positions
-                    .iter()
-                    .map(|&position| values[position as usize])
-                    .collect();
-                let result = self.list(&symbols);
-                debug_assert_eq!(
-                    &result[..],
-                    &self.get_named_members(members, container)[..],
-                    "named members order of an instantiated table"
-                );
-                result
-            }
-            Some(_) => self.get_named_members(members, container),
-            None => {
-                let result = self.get_named_members(members, container);
-                let order = self.named_members_order(members, container, &result);
-                self.named_members_orders.insert(key, order);
-                result
-            }
-        }
-    }
-
-    /// The table positions of `result`, the `get_named_members(members,
-    /// container)` of an instantiated table, when every table instantiated
-    /// from the same declared table gives the same positions (see
-    /// `get_named_members_of_instantiation`); `None` otherwise.
-    fn named_members_order(
-        &self,
-        members: SymbolTable,
-        container: SymbolId,
-        result: &[SymbolId],
-    ) -> Option<NamedMembersOrder> {
-        let len = members.len();
-        let mut positions_of: FxHashMap<SymbolId, u32> = FxHashMap::default();
-        for (position, (_, symbol)) in members.iter().enumerate() {
-            if symbol.flags().intersects(SymbolFlags::ALIAS)
-                || positions_of
-                    .insert(symbol, u32::try_from(position).ok()?)
-                    .is_some()
-            {
-                return None;
-            }
-        }
-        let is_class_or_interface_container = container.is_some()
-            && container
-                .flags()
-                .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE);
-        let container_ranges: Vec<TextRange> = if is_class_or_interface_container {
-            container.declarations().iter().map(|d| d.loc()).collect()
-        } else {
-            Vec::new()
-        };
-        let mut last_file = (Node::NIL, 0);
-        let mut previous: Option<(bool, u64)> = None;
-        let mut positions = Vec::with_capacity(result.len());
-        for &symbol in result {
-            let contained = !is_class_or_interface_container
-                || self.is_declaration_contained_in(symbol, &container_ranges);
-            let order = self.symbol_sort_key(symbol, &mut last_file).order;
-            if order == NO_SORT_ORDER {
-                return None;
-            }
-            match previous {
-                // A new part starts where the contained members end.
-                Some((was_contained, previous_order)) => {
-                    if was_contained == contained {
-                        if previous_order >= order {
-                            return None;
-                        }
-                    } else if !(was_contained && !contained) {
-                        return None;
-                    }
-                }
-                None => {}
-            }
-            previous = Some((contained, order));
-            positions.push(*positions_of.get(&symbol)?);
-        }
-        Some(NamedMembersOrder {
-            len: u32::try_from(len).ok()?,
-            positions: positions.into(),
-        })
-    }
-
-    // Go: checker/checker.go:22573 isDeclarationContainedBy
-    pub fn is_declaration_contained_by(&self, symbol: SymbolId, container: SymbolId) -> bool {
-        let declaration = symbol.value_declaration();
-        if declaration.is_some() {
-            for d in container.declarations() {
-                if declaration.loc().contained_by(d.loc()) {
-                    return true;
-                }
-            }
-        }
-        false
     }
 
     /// `is_declaration_contained_by` with the container's declaration ranges
@@ -1812,7 +1691,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:22597 instantiateType
-    // PERF (instfast1): a copy of `instantiate_type_with_alias` with no
+    // PERF: a copy of `instantiate_type_with_alias` with no
     // alias (all but a few hundred calls on T3 server), so it has no alias
     // tests.
     #[inline(never)]
@@ -1875,7 +1754,7 @@ impl Checker {
             b.write_alias(alias);
             b.hash()
         });
-        // PERF (instfast1): a mapper that was not active got a new cache at
+        // PERF: a mapper that was not active got a new cache at
         // the top, and the caches past the active length are always empty
         // (`pop_active_mapper`), so Go's lookup in it always misses and is
         // skipped. Only an active mapper's cache gets the result.
@@ -1892,6 +1771,8 @@ impl Checker {
                 Some(key) => cache.aliased.get(key),
             };
             if let Some(&cached_type) = cached {
+                // The cache ends with the mapper: a later call counts.
+                self.infer_memo.unsettled += 1;
                 return cached_type;
             }
             cache_key = Some((cache_index, alias_key));
@@ -1899,7 +1780,7 @@ impl Checker {
         self.total_instantiation_count += 1;
         self.instantiation_count += 1;
         self.instantiation_stack.push(t);
-        // PERF (instfast1): a type parameter (about 43% of the misses on T3
+        // PERF: a type parameter (about 43% of the misses on T3
         // server) is the first case of `instantiate_type_worker`, done here
         // without its frame. The alias is not used there either.
         let result = if is_type_parameter {
@@ -2147,9 +2028,8 @@ impl Checker {
         &mut self,
         t: TypeId,
         m: MapperId,
-        alias: TypeAliasId,
+        mut alias: TypeAliasId,
     ) -> TypeId {
-        let mut alias = alias;
         let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
             return self.get_mapped_type(t, m);
@@ -2327,8 +2207,8 @@ impl DeclarationSet {
     fn insert(&mut self, node: Node) -> bool {
         let mask = self.slots.len() - 1;
         // Fibonacci hashing: the top bits of the product pick the first slot.
-        let shift = 64 - self.slots.len().trailing_zeros();
-        let mut i = (node.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> shift) as usize;
+        let shift = 32 - self.slots.len().trailing_zeros();
+        let mut i = (node.bits().wrapping_mul(0x9E37_79B9) >> shift) as usize;
         loop {
             let slot = self.slots[i];
             if slot.is_nil() {
@@ -2484,7 +2364,7 @@ type I<T extends A<string> | A<number>> = A<string> & T & { kind: "b" };
         let got = with_alias_types(SOURCE, |c, types| {
             c.fast_never_order = true;
             let (d, i) = (types[0], types[1]);
-            let constituents = i.types().to_vec();
+            let constituents = i.types();
             let props: Vec<SymbolId> = constituents[..2]
                 .iter()
                 .map(|&u| {
@@ -2782,8 +2662,7 @@ type I = A & M;
     }
 
     /// `DeclarationSet::add` gives the list of Go `core.AppendIfUnique`
-    /// (a scan per add), before and after the table takes over, for nodes
-    /// of several files.
+    /// (a scan per add), before and after the table takes over.
     #[test]
     fn declaration_set_keeps_the_append_if_unique_list() {
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
@@ -2800,13 +2679,13 @@ type I = A & M;
                 .map(|_| {
                     seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                     let k = (seed >> 33) % distinct;
-                    Node(((k % 3 + 1) << 32) | (k * 7 + 1))
+                    Node::of((k * 7 + 1) as u32)
                 })
                 .collect();
             cases.push(nodes);
         }
         // Every node distinct: the table is filled to its bound.
-        cases.push((1..=64).map(|k| Node((1 << 32) | k)).collect());
+        cases.push((1..=64).map(Node::of).collect());
         for nodes in cases {
             let mut want: Vec<Node> = Vec::new();
             for &node in &nodes {
@@ -2829,9 +2708,8 @@ type I = A & M;
     /// a free slot, takes the scan and is listed once.
     #[test]
     fn declaration_set_grows_past_its_hint() {
-        let node = |k: u64| Node(((k % 3 + 1) << 32) | k);
-        let mut nodes: Vec<Node> = (1..=300).map(node).collect();
-        nodes.extend((1..=300).step_by(7).map(node));
+        let mut nodes: Vec<Node> = (1..=300).map(Node::of).collect();
+        nodes.extend((1..=300).step_by(7).map(Node::of));
         nodes.insert(40, Node::NIL);
         nodes.push(Node::NIL);
         let mut want: Vec<Node> = Vec::new();
@@ -2856,19 +2734,18 @@ type I = A & M;
     }
 
     /// `Node::NIL` added while the list is scanned, before the table takes
-    /// over (R183 reviewer item 7): the fill puts each other listed node in
+    /// over: the fill puts each other listed node in
     /// the table, NIL stays listed once, and the later adds of NIL and of
     /// listed nodes (the first 20 again) push nothing. NIL as the add that fills the table
     /// (the 16th node) too. Go `core.AppendIfUnique` (core.go:380) lists a
     /// nil element like any other.
     #[test]
     fn declaration_set_lists_nil_added_before_the_table() {
-        let node = |k: u64| Node(((k % 3 + 1) << 32) | k);
         for nil_at in [0, 3, DeclarationSet::SCAN - 1] {
-            let mut nodes: Vec<Node> = (1..=100).map(node).collect();
+            let mut nodes: Vec<Node> = (1..=100).map(Node::of).collect();
             nodes.insert(nil_at, Node::NIL);
-            nodes.extend([Node::NIL, node(50), Node::NIL, node(100)]);
-            nodes.extend((1..=20).map(node));
+            nodes.extend([Node::NIL, Node::of(50), Node::NIL, Node::of(100)]);
+            nodes.extend((1..=20).map(Node::of));
             let mut want: Vec<Node> = Vec::new();
             for &node in &nodes {
                 if !want.contains(&node) {
