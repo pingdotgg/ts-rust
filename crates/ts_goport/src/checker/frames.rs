@@ -183,6 +183,7 @@ slot_kinds! {
     Discriminant
     // Of a node.
     NodeType NodeSignature NodeSymbol ContextChecked InitializerIsUndefined EnumValues
+    AssignmentsMarked
 }
 
 /// `Kind(key) -> value` for each map, and `Slot::code` of a key.
@@ -614,6 +615,9 @@ bit_slots! {
         NodeCheckFlags INITIALIZER_IS_UNDEFINED_COMPUTED | INITIALIZER_IS_UNDEFINED;
     /// The members of an enum declaration have their values.
     EnumValues(Node) = NodeCheckFlags ENUM_VALUES_COMPUTED;
+    /// The assignments in a function or a file are in the links of their
+    /// symbols.
+    AssignmentsMarked(Node) = NodeCheckFlags ASSIGNMENTS_MARKED;
 }
 
 /// Facts of nodes with a table of their own.
@@ -627,11 +631,18 @@ macro_rules! node_slots {
             type Value = $value;
             #[inline(always)]
             fn load(self, c: &Checker) -> Option<$value> {
-                Some($value::of(c.links.$table.get(self.0.known_id())))
+                c.links.$table.find(self.0.known_id()).ready()
             }
             #[inline(always)]
             fn store(self, c: &mut Checker, value: $value) {
-                c.links.$table.set(&c.heap, self.0.id(), value.bits());
+                c.links.$table.make(&c.heap, self.0.id()).init(value);
+            }
+            fn write(self, c: &Checker, value: $value) -> Option<Write<'static>> {
+                Some(c.links.$table.make(&c.heap, self.0.id()).with(value))
+            }
+            fn complete(self, _: &mut Checker, _: $value) {}
+            fn publish(self, c: &mut Checker, value: $value) -> $value {
+                c.links.$table.make(&c.heap, self.0.id()).publish(value)
             }
             #[inline(always)]
             fn place(self) -> Place {
@@ -666,7 +677,11 @@ impl Slot for Related {
     }
     #[inline(always)]
     fn store(self, c: &mut Checker, value: RelationComparisonResult) {
-        c.relation_of(self.0).borrow_mut().set(self.1, value);
+        self.publish(c, value);
+    }
+    fn publish(self, c: &mut Checker, value: RelationComparisonResult) -> RelationComparisonResult {
+        let mut relation = c.relation_of(self.0).borrow_mut();
+        relation.set(&c.heap, self.1, value)
     }
     #[inline(always)]
     fn place(self) -> Place {

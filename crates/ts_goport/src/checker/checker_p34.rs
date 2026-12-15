@@ -299,6 +299,10 @@ impl Checker {
         for v in self.inference_context_infos.iter().rev() {
             if is_node_descendant_of(node, v.node) {
                 self.depends_on(v.time);
+                debug_assert!(
+                    v.context.is_nil() || !self.is_closed(v.context),
+                    "only the running computation changes a context"
+                );
                 return v.context;
             }
         }
