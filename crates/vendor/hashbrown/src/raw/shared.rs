@@ -168,7 +168,7 @@ impl RawTableInner {
                 ptr::swap_nonoverlapping(place, value, pair.value_size);
                 return ptr::null_mut();
             }
-            ptr::copy_nonoverlapping(value, place, pair.value_size);
+            copy_elem(value, place, pair.value_size);
             ptr.add(elem.key)
         }
     }
@@ -245,6 +245,25 @@ impl RawTableInner {
                 .copy_to_nonoverlapping(new.ctrl(0), self.num_ctrl_bytes());
             new.growth_left = self.growth_left;
             ScopeGuard::into_inner(new)
+        }
+    }
+}
+
+/// Copies the bytes of an element. Most elements have 8 to 32: a call of `memcpy` costs more.
+#[inline(always)]
+pub(super) unsafe fn copy_elem(from: *const u8, to: *mut u8, size: usize) {
+    unsafe {
+        // The first and the last 16 or 8 bytes. They can overlap.
+        match size {
+            16..=32 => {
+                ptr::copy_nonoverlapping(from, to, 16);
+                ptr::copy_nonoverlapping(from.add(size - 16), to.add(size - 16), 16);
+            }
+            8..16 => {
+                ptr::copy_nonoverlapping(from, to, 8);
+                ptr::copy_nonoverlapping(from.add(size - 8), to.add(size - 8), 8);
+            }
+            _ => ptr::copy_nonoverlapping(from, to, size),
         }
     }
 }
