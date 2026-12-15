@@ -5,6 +5,7 @@ use std::rc::{Rc, Weak};
 
 use indexmap::IndexMap;
 use rustc_hash::FxHashSet;
+use ts_goport::core::{Diagnostic, live_bytes};
 use ts_goport::frontend::compiler::{self, NewProgram};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::frontend::vfs::Fs;
@@ -243,7 +244,7 @@ fn test_project_id_narrowing() {
     assert!(ok);
     assert_eq!(
         configured_id,
-        ConfiguredProjectID(Path("/project/tsconfig.json".to_string()))
+        ConfiguredProjectID(Path::from("/project/tsconfig.json"))
     );
     let (_, ok) = configured.inferred();
     assert!(!ok);
@@ -271,9 +272,9 @@ fn test_project_id_narrowing() {
     let (_, ok) = ID("/dev/null/synthetic/invalid".to_string()).configured();
     assert!(ok);
 
-    let (_, ok) = parse_configured_project_id(&Path(INFERRED_PROJECT_NAME.to_string()));
+    let (_, ok) = parse_configured_project_id(&Path::from(INFERRED_PROJECT_NAME.to_string()));
     assert!(!ok);
-    let (_, ok) = parse_configured_project_id(&Path(new_synthetic_project_id(1).0));
+    let (_, ok) = parse_configured_project_id(&Path::from(new_synthetic_project_id(1).0));
     assert!(!ok);
 }
 
@@ -563,13 +564,14 @@ child_test! {
 
 // The memory tests below: one configured project. A body edit of index.ts
 // clones the program; an edit that adds an import loads it again.
+const P1_INDEX_FILE: &str = "/home/projects/TS/p1/index.ts";
 const P1_INDEX_URI: &str = "file:///home/projects/TS/p1/index.ts";
 const P1_INDEX_TEXT: &str = "import { a } from './a';\nexport const x = a + 1;";
 
 fn p1_files() -> FileMap {
     files(&[
         ("/home/projects/TS/p1/tsconfig.json", "{}"),
-        ("/home/projects/TS/p1/index.ts", P1_INDEX_TEXT),
+        (P1_INDEX_FILE, P1_INDEX_TEXT),
         ("/home/projects/TS/p1/a.ts", "export const a = 1;"),
         ("/home/projects/TS/p1/b.ts", "export const b = 1;"),
     ])
@@ -635,8 +637,7 @@ child_test! {
     // program load of a project lets parse workers parse ahead
     // (`compiler::CompilerHost::prefetch_parses`). A later load gets its
     // files from the parse cache, which uses a worker parse only on a miss,
-    // so the workers parsed the whole program again for nothing, and those
-    // parses stayed in the workers' AST arenas.
+    // so the workers would parse the whole program again for nothing.
     fn only_first_program_load_of_project_prefetches_parses() {
         let session = setup(p1_files());
         open(&session, P1_INDEX_URI, P1_INDEX_TEXT);
@@ -722,14 +723,39 @@ child_test! {
     }
 }
 
+/// Adds an empty line after the last line of the file `uri` nine times, and
+/// runs `read` on each new program. Only the first edits may add memory: the
+/// memory of two dead versions waits.
+fn check_edits_add_no_memory(
+    session: &Rc<Session>,
+    uri: &str,
+    text: &str,
+    read: impl Fn(&NewProgram),
+) {
+    let end = (text.lines().count() as u32, 0);
+    let live: Vec<usize> = (2..=10)
+        .map(|version| {
+            edit(session, uri, version, end, end, "\n");
+            // They hold the old snapshot until they run.
+            session.wait_for_background_tasks();
+            read(&program(session, uri));
+            live_bytes()
+        })
+        .collect();
+    assert!(live[3..].iter().all(|&bytes| bytes == live[3]), "{live:?}");
+}
+
+/// The declaration diagnostics of `P1_INDEX_FILE`.
+fn declaration_diagnostics(p: &NewProgram) -> Vec<Diagnostic> {
+    let file = p.get_source_file(P1_INDEX_FILE).expect("a program file");
+    ls_program::get_declaration_diagnostics(p, &with_request_id(&bg()), file.root)
+}
+
 child_test! {
     // PORT: no Go counterpart (the GC frees the nodes). A released program
     // version frees the synthetic nodes that the dispatch thread made for
-    // it. Declaration diagnostics make node builder nodes for each version,
-    // and the live synthetic slots stay flat across edits.
+    // it. Declaration diagnostics make node builder nodes for each version.
     fn released_program_frees_its_synthetic_nodes() {
-        let file = "/home/projects/TS/p1/index.ts";
-        let file_uri = "file:///home/projects/TS/p1/index.ts";
         let props: String = (0..80).map(|i| format!("p{i}: {i}, ")).collect();
         let text = format!(
             "function make() {{ return {{ {props}}}; }}\n\
@@ -738,113 +764,55 @@ child_test! {
         );
         let session = setup(files(&[
             ("/home/projects/TS/p1/tsconfig.json", r#"{ "compilerOptions": { "declaration": true } }"#),
-            (file, text.as_str()),
+            (P1_INDEX_FILE, text.as_str()),
         ]));
-        open(&session, file_uri, &text);
-        // Code, start and end of the declaration diagnostics of the file.
-        let declaration_diagnostics = |p: &NewProgram| -> Vec<(i32, i32, i32)> {
-            let root = p.get_source_file(file).expect("index.ts is in the program").root;
-            ls_program::get_declaration_diagnostics(p, &with_request_id(&bg()), root)
-                .iter()
-                .map(|d| (d.code, d.pos, d.end))
-                .collect()
+        open(&session, P1_INDEX_URI, &text);
+        // An edit after the last line keeps the positions.
+        let diagnostics = |p: &NewProgram| {
+            let all = declaration_diagnostics(p).into_iter();
+            all.map(|d| (d.code, d.pos, d.end)).collect::<Vec<_>>()
         };
-        let live = ts_goport::ast::synthetic_live_slot_count;
-
-        let p1 = program(&session, file_uri);
-        let before = live();
-        let first = declaration_diagnostics(&p1);
-        let made = live() - before;
+        let first = diagnostics(&program(&session, P1_INDEX_URI));
         // TS4094: the private member of the exported class expression.
         assert!(first.iter().any(|&(code, _, _)| code == 4094), "{first:?}");
-
-        // Each edit makes a new program version, and the snapshot update
-        // releases the one before. An edit after the last line keeps the
-        // diagnostic positions.
-        let end_line = text.lines().count() as u32;
-        let mut live_after_release = Vec::new();
-        for version in 2..=5 {
-            edit(&session, file_uri, version, (end_line, 0), (end_line, 0), "\n");
-            let p = program(&session, file_uri);
-            live_after_release.push(live());
-            assert_eq!(declaration_diagnostics(&p), first);
-        }
-        let growth = live_after_release[3].saturating_sub(live_after_release[0]);
-        assert!(
-            growth < made / 2,
-            "live synthetic slots grew by {growth} over 3 released versions, one version made {made}: {live_after_release:?}"
-        );
+        check_edits_add_no_memory(&session, P1_INDEX_URI, &text, |p| {
+            assert_eq!(diagnostics(p), first);
+        });
     }
 }
 
 child_test! {
     // PORT: no Go counterpart (the GC frees the nodes). The declaration
-    // transform gives the parsed nodes that it keeps alias slots, and those
-    // go with their file version. So over many edits of one file the live
-    // synthetic slots stop growing once the first versions die.
+    // transform makes new nodes around the parsed nodes that it keeps, and
+    // those go with their program version.
     fn dead_file_versions_free_their_alias_slots() {
-        let file = "/home/projects/TS/p1/index.ts";
-        let file_uri = "file:///home/projects/TS/p1/index.ts";
         let members: String = (0..80).map(|i| format!("  m{i}(a: string, b: number): void;\n")).collect();
         let text = format!("export interface I {{\n{members}}}\n");
         let session = setup(files(&[
             ("/home/projects/TS/p1/tsconfig.json", r#"{ "compilerOptions": { "declaration": true } }"#),
-            (file, text.as_str()),
+            (P1_INDEX_FILE, text.as_str()),
         ]));
-        open(&session, file_uri, &text);
-        let declaration_diagnostics = |p: &NewProgram| {
-            let root = p.get_source_file(file).expect("index.ts is in the program").root;
-            ls_program::get_declaration_diagnostics(p, &with_request_id(&bg()), root)
-        };
-        let live = ts_goport::ast::synthetic_live_slot_count;
-
-        let end_line = text.lines().count() as u32;
-        let mut live_after = Vec::new();
-        for version in 2..=10 {
-            edit(&session, file_uri, version, (end_line, 0), (end_line, 0), "\n");
-            session.wait_for_background_tasks();
-            let p = program(&session, file_uri);
-            assert!(declaration_diagnostics(&p).is_empty());
-            live_after.push(live());
-        }
-        // Each version makes about 320 alias slots, and they go when it dies.
-        assert!(
-            live_after[8] <= live_after[2],
-            "live synthetic slots grew after the first versions died: {live_after:?}"
-        );
+        open(&session, P1_INDEX_URI, &text);
+        check_edits_add_no_memory(&session, P1_INDEX_URI, &text, |p| {
+            assert!(declaration_diagnostics(p).is_empty());
+        });
     }
 }
 
 child_test! {
-    // PORT: no Go counterpart (the GC frees the nodes). A lazy JSDoc parse
-    // gives its nodes to the file version of the node it parses for, so
-    // over many edits of one file the live synthetic slots stop growing
-    // once the first versions die.
+    // PORT: no Go counterpart (the GC frees the nodes). The nodes of a lazy
+    // JSDoc parse are in the memory of their file version.
     fn dead_file_versions_free_their_lazy_jsdoc() {
-        let file = "/home/projects/TS/p1/index.ts";
-        let file_uri = "file:///home/projects/TS/p1/index.ts";
         let text: String = (0..40)
             .map(|i| format!("/**\n * Doc {i}.\n * @param a The a.\n */\nexport function f{i}(a: string) {{}}\n"))
             .collect();
-        let session = setup(files(&[("/home/projects/TS/p1/tsconfig.json", "{}"), (file, text.as_str())]));
-        open(&session, file_uri, &text);
-        let live = ts_goport::ast::synthetic_live_slot_count;
-
-        let end_line = text.lines().count() as u32;
-        let mut live_after = Vec::new();
-        for version in 2..=10 {
-            edit(&session, file_uri, version, (end_line, 0), (end_line, 0), "\n");
-            session.wait_for_background_tasks();
-            let p = program(&session, file_uri);
-            let root = p.get_source_file(file).expect("index.ts is in the program").root;
-            let _program = ls_program::enter(&p);
+        let session = setup(files(&[("/home/projects/TS/p1/tsconfig.json", "{}"), (P1_INDEX_FILE, text.as_str())]));
+        open(&session, P1_INDEX_URI, &text);
+        check_edits_add_no_memory(&session, P1_INDEX_URI, &text, |p| {
+            let root = p.get_source_file(P1_INDEX_FILE).expect("a program file").root;
+            let _program = ls_program::enter(p);
             let docs: usize = root.statements().iter().map(|s| s.js_doc(root).len()).sum();
             assert_eq!(docs, 40, "each function has one JSDoc comment");
-            live_after.push(live());
-        }
-        assert!(
-            live_after[8] <= live_after[2],
-            "live synthetic slots grew after the first versions died: {live_after:?}"
-        );
+        });
     }
 }

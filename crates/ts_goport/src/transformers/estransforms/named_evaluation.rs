@@ -254,11 +254,11 @@ pub(crate) fn inject_class_named_evaluation_helper_block_if_missing(
         );
     }
 
-    let node_members = node.members().to_vec();
+    let node_members = node.members();
     // PORT: Go `slices.IndexFunc(...) + 1`; -1 + 1 is 0.
     let insertion_index = node_members
         .iter()
-        .position(|&n| is_class_this_assignment_block(emit_context, n))
+        .position(|n| is_class_this_assignment_block(emit_context, n))
         .map_or(0, |i| i + 1);
     let leading = &node_members[..insertion_index];
     let trailing = &node_members[insertion_index..];

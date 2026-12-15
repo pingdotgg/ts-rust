@@ -10,8 +10,6 @@ use crate::ls::prelude::*;
 /// effectJsdocComment provides completion for @effect-identifier
 /// when typing @ inside a comment.
 pub static EFFECT_JSDOC_COMMENT: Completion = Completion {
-    name: "effectJsdocComment",
-    description: "Provides @effect-identifier completion inside comments",
     run: run_effect_jsdoc_comment,
 };
 

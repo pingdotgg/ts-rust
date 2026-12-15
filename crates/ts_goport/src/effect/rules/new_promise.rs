@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static NEW_PROMISE: Rule = Rule {
     name: "newPromise",
-    group: "effectNative",
-    description: "Warns when constructing promises with new Promise instead of using Effect APIs",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377080],
     run: run_new_promise,
 };
@@ -32,8 +29,7 @@ fn run_new_promise(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
         node: Node,
     ) {
         if node.kind() == SyntaxKind::NewExpression {
-            let new_expr = node;
-            let sym = ctx.tp.get_symbol_at_location(new_expr.expression());
+            let sym = ctx.tp.get_symbol_at_location(node.expression());
             if ctx.tp.resolve_to_global_symbol(sym) == promise_symbol {
                 diags.push(ctx.new_diagnostic(
                     ctx.source_file,
@@ -49,7 +45,7 @@ fn run_new_promise(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, promise_symbol, n);
     }

@@ -1,91 +1,75 @@
 //! The goport program loader: Go tsc config parsing
 //! (`tsoptions.GetParsedCommandLineOfConfigFile`), the Go program loader
 //! (`compiler.NewProgram`: scanner, parser, module resolution, file order)
-//! and the `GoProgram` built from its node stores.
+//! and the `GoProgram` of the frontend program that it makes.
 //!
 //! Go: execute/tsc.go:219 (config), tsc.go:307 (host), tsc.go:321 (program).
 
 use super::*;
-use crate::ast::store::{
-    file_store_file_name, file_store_parser_flags, publish_file_stores, unpublished_file_ids,
-};
 use crate::diagnostics::Message;
 use crate::frontend::bundled;
 use crate::frontend::compiler::{
-    NewProgram, ProgramOptions, TraceFn, new_cached_fs_compiler_host, new_program,
+    JsxRuntimeImportSpecifier, LibFile, NewProgram, ProgramOptions, TraceFn,
+    find_source_file_from_reference, new_cached_fs_compiler_host, new_program,
     start_default_lib_prefetch, with_loader_state_forgotten,
 };
-use crate::frontend::parser::{ParsedSourceFile, SourceFileParseOptions};
+use crate::frontend::module::ModeAwareCache;
 use crate::frontend::tsoptions::{
     ParseConfigHost, ParsedCommandLine, get_parsed_command_line_of_config_file,
 };
-use crate::frontend::tspath;
-use crate::frontend::tspath::Path as GoPath;
+use crate::frontend::tspath::{self, Path};
 use crate::frontend::vfs::{Fs, osvfs_fs};
-use rustc_hash::FxHashSet;
-use std::rc::Rc;
 
-/// Thread-safe copies of the Go frontend data that checker code reads.
-/// Built once on the loading thread, before any checker exists.
-// PORT: Go shares the frontend program between checker goroutines. The
-// Rust frontend uses `Rc` and `RefCell`, so the values the checker asks for
-// are copied here instead. The module resolutions are the exception: the
-// frontend keeps them behind `Arc`, so they are shared.
+/// The parts of the frontend program that checker code reads, for every
+/// thread. Made once on the loading thread, before any checker exists.
+// PORT: Go shares the `*Program` between checker goroutines. `NewProgram`
+// has `Rc` and `RefCell` fields, so only its loading thread reads it. The
+// maps of its `ProcessedFiles` are behind `Arc`: this shares them.
 pub(super) struct GoSharedState {
-    /// Go `processedFiles.resolvedModules`: the frontend map itself, which
-    /// clones of the frontend program share too.
-    // PERF: no copy. A lookup borrows the specifier text
-    // (`ModeAwareKey`).
-    resolved_modules: Arc<FrontendResolutions>,
-    /// Go `processedFiles.jsxRuntimeImportSpecifiers`, by file path.
-    jsx_runtime_import_specifiers: FxHashMap<String, (String, Node)>,
-    /// Go `processedFiles.importHelpersImportSpecifiers`, by file path.
-    import_helpers_import_specifiers: FxHashMap<String, Node>,
-    /// Go include processor diagnostics of each program file, by file index.
-    /// Go builds them at the first read (`includeProcessor.getDiagnostics`),
-    /// and their file format lines read the bound CommonJS indicator. The
-    /// loading thread builds them at such a read, or after the bind that
-    /// comes before any checker read (`fill_include_diagnostics`).
-    include_diagnostics: OnceLock<FxHashMap<usize, Vec<Diagnostic>>>,
+    /// Go `processedFiles.filesByPath`. It keeps the program files alive.
+    files_by_path: Arc<FxHashMap<Path, Arc<SourceFile>>>,
+    /// Go `processedFiles.resolvedModules`.
+    resolved_modules: Arc<FxHashMap<Path, ModeAwareCache<Arc<ResolvedModule>>>>,
+    /// Go `processedFiles.sourceFileMetaDatas`.
+    source_file_meta_datas: Arc<FxHashMap<Path, SourceFileMetaData>>,
+    /// Go `processedFiles.jsxRuntimeImportSpecifiers`.
+    jsx_runtime_import_specifiers: Option<Arc<FxHashMap<Path, JsxRuntimeImportSpecifier>>>,
+    /// Go `processedFiles.importHelpersImportSpecifiers`.
+    import_helpers_import_specifiers: Option<Arc<FxHashMap<Path, Node>>>,
+    /// Keeps the nodes of the two maps above alive.
+    _synthetic_imports: Arc<Mutex<crate::ast::NodeMemory>>,
+    /// Go `processedFiles.libFiles`.
+    lib_files: Arc<FxHashMap<Path, Arc<LibFile>>>,
+    /// Go `processedFiles.sourceFilesFoundSearchingNodeModules`.
+    source_files_found_searching_node_modules: Arc<FxHashSet<Path>>,
+    /// Go `processedFiles.outputFileToProjectReferenceSource`.
+    output_file_to_project_reference_source: Option<Arc<FxHashMap<Path, String>>>,
+    /// Go `processedFiles.redirectTargetsMap`.
+    redirect_targets_map: Option<Arc<FxHashMap<Path, Vec<String>>>>,
+    /// Go `projectReferenceFileMapper`.
+    project_references: Arc<ProjectReferences>,
+    /// Go `Program.hasEmitBlockingDiagnostics`.
+    has_emit_blocking_diagnostics: FxHashSet<Path>,
+    /// The include processor diagnostics, by file name (Go
+    /// `includeProcessor.getDiagnostics(p).fileDiagnostics`). Go builds them
+    /// at the first read, and their file format lines read the bound CommonJS
+    /// indicator. The loading thread builds them at such a read, or after the
+    /// bind that comes before any checker read (`fill_include_diagnostics`).
+    include_diagnostics: OnceLock<FxHashMap<&'static str, Vec<Diagnostic>>>,
     /// The frontend `IncludeProcessor::diagnostics_read`: set where Go builds
     /// the include processor diagnostics (`get_include_processor_diagnostics`).
     include_diagnostics_read: Arc<std::sync::atomic::AtomicBool>,
     /// The frontend `IncludeProcessor::program_bound`: set when the bind of
     /// this program ran (`mark_program_bound`).
     program_bound: Arc<std::sync::atomic::AtomicBool>,
-    /// Go `projectReferenceFileMapper.realpathDtsToSource` after the load,
-    /// by path: the entries with a source (`get_parse_file_redirect`).
-    realpath_dts_to_source: FxHashMap<String, Arc<SourceOutputAndProjectReference>>,
-    /// Go `processedFiles.redirectTargetsMap`, by path.
-    redirect_targets: FxHashMap<String, Vec<String>>,
-    /// Go `GetSourceFileFromReference` of each preserved `/// <reference
-    /// path>` of a program file, by file index and reference file name.
-    references: FxHashMap<(usize, String), Node>,
-    /// Go `processedFiles.outputFileToProjectReferenceSource`, by path.
-    output_file_to_project_reference_source: FxHashMap<String, String>,
-    /// Go `projectReferenceFileMapper.sourceToProjectReference`, by path.
-    source_to_project_reference: FxHashMap<String, Arc<SourceOutputAndProjectReference>>,
-    /// Go `projectReferenceFileMapper.outputDtsToProjectReference`, by path.
-    output_dts_to_project_reference: FxHashMap<String, Arc<SourceOutputAndProjectReference>>,
-    /// Go `projectReferenceFileMapper.opts.canUseProjectReferenceSource()`.
-    can_use_project_reference_source: bool,
-    /// Go `GetRedirectForResolution` of each program file, by file index.
-    /// A file with no redirect has no entry.
-    redirects_for_resolution: FxHashMap<usize, Arc<ResolvedProjectReference>>,
-    /// Go `GetResolvedProjectReferences`.
-    resolved_project_references: Vec<Option<Arc<ResolvedProjectReference>>>,
-    /// Go `Program.knownSymlinks`: set on first use (`known_symlinks`).
-    /// Shared with the version this one was updated from when the frontend
-    /// shares the cache (Go `tryReuse`).
+    /// Go `Program.knownSymlinks`: set on first use (`known_symlinks`), or
+    /// taken from the version that this one was updated from (Go `tryReuse`).
     known_symlinks: OnceLock<Arc<crate::modulespecifiers::symlinks::KnownSymlinks>>,
     /// The loading thread's part of `known_symlinks`, when another thread
     /// can finish it (`SymlinkSeed`, `build_lazy_shared_state`).
     symlink_seed: SymlinkSeedSlot,
-    /// Go `processedFiles.sourceFilesFoundSearchingNodeModules`, by path.
-    /// Shared like `resolved_modules`.
-    source_files_found_searching_node_modules: Arc<FxHashSet<String>>,
-    /// Go `Program.hasEmitBlockingDiagnostics`, by path.
-    has_emit_blocking_diagnostics: FxHashSet<String>,
+    /// Go `Program.opts.TypingsLocation`.
+    typings_location: String,
     /// Go `Program.toPath` inputs.
     current_directory: String,
     use_case_sensitive_file_names: bool,
@@ -99,93 +83,90 @@ pub(super) struct GoSharedState {
     // PORT: `NewProgram` has no field for it, so the program version keeps
     // it (see `GoSharedState::new`).
     content_mapper_option_diagnostics: Vec<Diagnostic>,
-    /// Not in Go: true when the tables of this version started from those
-    /// of the version it was updated from (`reused_tables`), false when
-    /// they were built from its files alone (`full_tables`). Tests read it
-    /// (`ls_program::version_tables_reused`).
-    pub(super) from_old_tables: bool,
 }
 
-type FrontendSourceOutput = crate::frontend::tsoptions::SourceOutputAndProjectReference;
-
-/// `GoSharedState::resolved_modules`.
-type FrontendResolutions =
-    FxHashMap<GoPath, crate::frontend::module::ModeAwareCache<Arc<ResolvedModule>>>;
-
-/// Thread-safe copies of the frontend project references. Go shares one
-/// `*ParsedCommandLine` per referenced project, so each is copied once.
-/// PORT: Go reads `CommonSourceDirectory` of a reference only when it needs
-/// it (output names with outDir or declarationDir, the checker for
-/// `rewriteRelativeImportExtensions`), and that call records TS6059 errors
-/// on the reference. The copy needs the value now, so it reads it without
-/// the check (`common_source_directory_unchecked`). The checker's call on
-/// the copy marks the reference (`common_source_directory_read`), and the
-/// next reader of the reference's errors records them, as Go does from the
-/// checker thread.
-#[derive(Default)]
-struct ProjectReferenceCopies {
-    resolved: FxHashMap<*const ParsedCommandLine, Arc<ResolvedProjectReference>>,
+/// Go `projectReferenceFileMapper` after the load, for every thread.
+/// PORT: a thread-safe copy. Go reads `CommonSourceDirectory` of a reference
+/// only when it needs it (output names with outDir or declarationDir, the
+/// checker for `rewriteRelativeImportExtensions`), and that call records
+/// TS6059 errors on the reference. The copy needs the value now, so it reads
+/// it without the check (`common_source_directory_unchecked`). The checker's
+/// call on the copy marks the reference (`common_source_directory_read`), and
+/// the next reader of the reference's errors records them, as Go does from
+/// the checker thread.
+struct ProjectReferences {
+    source_to_project_reference: FxHashMap<Path, Arc<SourceOutputAndProjectReference>>,
+    output_dts_to_project_reference: FxHashMap<Path, Arc<SourceOutputAndProjectReference>>,
+    /// The entries with a source. Only the load adds entries (Go ts#64519,
+    /// projectreferencefilemapper.go:197 resolveSymlink).
+    realpath_dts_to_source: FxHashMap<Path, Arc<SourceOutputAndProjectReference>>,
+    use_source_of_project_reference: bool,
+    /// Go `getResolvedProjectReferences()`.
+    resolved: Vec<Option<Arc<ResolvedProjectReference>>>,
 }
 
-impl ProjectReferenceCopies {
-    fn resolved(&mut self, parsed: &Rc<ParsedCommandLine>) -> Arc<ResolvedProjectReference> {
-        self.resolved
-            .entry(Rc::as_ptr(parsed))
-            .or_insert_with(|| {
+impl ProjectReferences {
+    fn of(p: &NewProgram) -> Self {
+        // Go shares one `*ParsedCommandLine` per referenced project, so each
+        // is copied once.
+        let mut copies: FxHashMap<*const ParsedCommandLine, Arc<ResolvedProjectReference>> =
+            FxHashMap::default();
+        let mut copy = |parsed: &Rc<ParsedCommandLine>| {
+            let copy = copies.entry(Rc::as_ptr(parsed)).or_insert_with(|| {
                 Arc::new(ResolvedProjectReference::new(
                     (**parsed.compiler_options()).clone(),
                     parsed.common_source_directory_unchecked(),
                     parsed.common_source_directory_read.clone(),
                 ))
-            })
-            .clone()
-    }
-
-    fn entry(&mut self, entry: &FrontendSourceOutput) -> Arc<SourceOutputAndProjectReference> {
-        let parsed = entry
-            .resolved
-            .upgrade()
-            .expect("the referenced project command line is alive");
-        Arc::new(SourceOutputAndProjectReference {
-            source: entry.source.clone(),
-            output_dts: entry.output_dts.clone(),
-            resolved: self.resolved(&parsed),
-        })
+            });
+            Arc::clone(copy)
+        };
+        let resolved = p
+            .get_resolved_project_references()
+            .iter()
+            .map(|parsed| parsed.as_ref().map(&mut copy))
+            .collect();
+        let mut entry =
+            |path: &Path, entry: &crate::frontend::tsoptions::SourceOutputAndProjectReference| {
+                let parsed = entry
+                    .resolved
+                    .upgrade()
+                    .expect("the referenced project command line is alive");
+                let entry = Arc::new(SourceOutputAndProjectReference {
+                    source: entry.source.clone(),
+                    output_dts: entry.output_dts.clone(),
+                    resolved: copy(&parsed),
+                });
+                (path.clone(), entry)
+            };
+        let mapper = p.mapper();
+        ProjectReferences {
+            source_to_project_reference: mapper
+                .source_to_project_reference
+                .iter()
+                .map(|(path, reference)| entry(path, reference))
+                .collect(),
+            output_dts_to_project_reference: mapper
+                .output_dts_to_project_reference
+                .iter()
+                .map(|(path, reference)| entry(path, reference))
+                .collect(),
+            realpath_dts_to_source: mapper
+                .realpath_dts_to_source
+                .borrow()
+                .iter()
+                .filter_map(|(path, reference)| Some(entry(path, reference.as_ref()?)))
+                .collect(),
+            use_source_of_project_reference: mapper.use_source_of_project_reference,
+            resolved,
+        }
     }
 }
 
 thread_local! {
-    /// Go `SourceFile.jsdocCache` entries added by lazy JSDoc parses on this
-    /// thread. PORT: the parsed file is shared and read only, so the lazy
-    /// entries live here. The slices are leaked to give `NodeSlice` a static
-    /// borrow. The parsed nodes are synthetic nodes of this thread, so each
-    /// thread keeps its own entries (see `WorkerSeed`). The entries of a
-    /// dead file version go, and so do its JSDoc nodes (a file scope,
-    /// `resolve_lazy_js_doc`).
-    static LAZY_JSDOC: RefCell<PerFileMap<&'static [Node]>> = const { RefCell::new(PerFileMap::new()) };
     /// The file system of a checker worker thread (Go `host.FS()` without
     /// the cache; the program's `HostFsCache` caches its answers).
     static WORKER_FS: Rc<dyn Fs> = bundled::wrap_fs(osvfs_fs());
-}
-
-/// The lazy JSDoc entries of this thread, to seed a checker worker.
-pub(super) fn lazy_jsdoc_seed() -> PerFileMap<&'static [Node]> {
-    LAZY_JSDOC.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        // The copy has no entries of dead file versions.
-        cache.write();
-        cache.clone()
-    })
-}
-
-/// The number of lazy JSDoc entries on this thread.
-pub(super) fn lazy_jsdoc_count() -> usize {
-    LAZY_JSDOC.with(|cache| cache.borrow().len())
-}
-
-/// Installs the entries of `lazy_jsdoc_seed` on a new checker worker.
-pub(super) fn install_lazy_jsdoc_seed(seed: PerFileMap<&'static [Node]>) {
-    LAZY_JSDOC.with(|cache| *cache.borrow_mut() = seed);
 }
 
 /// Go `tsc.System` as `ParseConfigHost` (FS and current directory).
@@ -220,9 +201,7 @@ pub(super) fn try_load_with(
             warning.as_bytes(),
         );
     }
-    // Go: tsc.go:321 NewProgram, timed by :320 `parseStart`. PORT: the
-    // port's `NewProgram` is `install_new_program`, which also builds the
-    // Go files, as the build task times `new_program` and `new_program_version`.
+    // Go: tsc.go:321 NewProgram, timed by :320 `parseStart`.
     let parse_start = std::time::Instant::now();
     // No early bind: a caller such as `astdump` reads node flags with no
     // bind.
@@ -274,34 +253,11 @@ pub(super) fn update_program_version(
         old_np.use_case_sensitive_file_names(),
     );
     let (np, _, reused) = old_np.update_program(&changed_path, host, None);
-    mark_freeable_parses(&np);
     let np = Rc::new(np);
     (build_program(&np, Entry::Version, cwd, Some(old)), reused)
 }
 
-/// Gives each new parse of `np` (its store is not published) of a path
-/// that this thread published before a `FileVersion`, as the language
-/// server parse cache does (`ast::freeable_path`). `tsc --watch` calls it
-/// for each build (`program::mark_freeable_parses`), and
-/// `update_program_version` (`goport_multiprog`) too, where the rule is off
-/// unless `GOPORT_FREE_FILE_VERSIONS=1`, so a measurement can turn it on
-/// (lsshells M3b). A parse that is not a program file gets none: it is
-/// published static.
-pub(super) fn mark_freeable_parses(np: &NewProgram) {
-    if !crate::ast::free_file_versions() {
-        return;
-    }
-    for file in np.get_source_files() {
-        if file.version.get().is_none()
-            && !crate::ast::is_published(file.store)
-            && crate::ast::freeable_path(&file.path().0)
-        {
-            let _ = file.version.set(crate::ast::FileVersion::new(file.store));
-        }
-    }
-}
-
-// Go: compiler/program.go:2343 GetSymlinkCache (`get_go_symlink_cache`)
+// Go: compiler/program.go:2343 GetSymlinkCache (`get_symlink_cache`)
 // PORT: Go builds the cache on first use, on any goroutine. The port
 // builds it from the frontend program, which only the loading thread has,
 // and keeps a thread-safe copy in the program's shared state. The loading
@@ -328,7 +284,7 @@ pub(super) fn known_symlinks() -> Arc<crate::modulespecifiers::symlinks::KnownSy
     // Created event marks the project dirty where Go only clones the
     // snapshot (editfuzz3 H3).
     let copy = match frontend.symlink_cache_if_built() {
-        Some(built) => Arc::new((*built).clone()),
+        Some(built) => built,
         None => {
             let mut built = None;
             frontend
@@ -490,7 +446,6 @@ impl FinishPanic {
         if let Some(panic) = payload.downcast_ref::<crate::core::GoPanic>() {
             return FinishPanic::Go(crate::core::GoPanic {
                 message: panic.message.clone(),
-                go_type: panic.go_type,
                 repanicked: panic.repanicked,
                 recovered_before: panic.recovered_before.clone(),
                 fault_address: panic.fault_address,
@@ -664,9 +619,7 @@ pub(super) fn new_program_version(
     np: &Rc<NewProgram>,
     previous: Option<&'static GoProgram>,
 ) -> &'static GoProgram {
-    // The files are built and published with no current program, like the
-    // first load. `build_program` makes the new version current for its
-    // state.
+    // `build_program` makes the new version current for its state.
     let _scope = crate::core::enter_program(None);
     // The path keys of the frontend program are made against the host's
     // current directory, as the loader made them (`NewProgram::to_path`).
@@ -683,105 +636,7 @@ pub(super) fn new_program_version(
 /// that comes before any checker read (`create_checkers`, and the bind of a
 /// project version). Does nothing when they are built.
 pub(super) fn fill_include_diagnostics(p: &NewProgram) {
-    let tables = held_tables(prog());
-    if let Some(go) = &tables.go {
-        go.fill_include_diagnostics(p, &tables.file_by_path);
-    }
-}
-
-thread_local! {
-    /// Source files that were parsed on this thread outside a program load
-    /// (the language server parse cache) and are not published yet, by
-    /// store id. A program that does not include such a file still
-    /// publishes it, with its parser fields, so a later program can share it.
-    static PARSED_UNPUBLISHED: RefCell<FxHashMap<usize, Rc<ParsedSourceFile>>> =
-        RefCell::new(FxHashMap::default());
-
-    /// The parses of `PARSED_UNPUBLISHED` that a publish kept for good
-    /// (`go_files_of_unpublished_stores`), by store id. A store here is
-    /// published, so `unpublished_parsed_source_file` no longer finds it.
-    // PORT: bump B 2c config hand-off (api ext battery, `getConfigSourceFile`
-    // event 3): the project system parses the root config, and a program
-    // version publishes its store before the api request encodes it.
-    static PUBLISHED_OUTSIDE: RefCell<FxHashMap<usize, &'static Rc<ParsedSourceFile>>> =
-        RefCell::new(FxHashMap::default());
-}
-
-/// `note_parsed_source_file` (program.rs).
-pub(super) fn note_parsed_source_file(file: &Rc<ParsedSourceFile>) {
-    if !crate::ast::is_published(file.store) {
-        PARSED_UNPUBLISHED.with(|parsed| parsed.borrow_mut().insert(file.store, file.clone()));
-    }
-}
-
-/// The parse that `note_parsed_source_file` recorded for store `store` on
-/// this thread, while the store is not published.
-pub(super) fn unpublished_parsed_source_file(store: usize) -> Option<Rc<ParsedSourceFile>> {
-    PARSED_UNPUBLISHED.with(|parsed| parsed.borrow().get(&store).cloned())
-}
-
-/// The parse of store `store` that a publish kept for good: a file parsed
-/// on this thread outside a program load (`note_parsed_source_file`) that
-/// a publish gave no program. None for any other store, and for a freeable
-/// file version (`go_files_of_unpublished_stores` keeps no parse of it).
-pub(super) fn published_outside_parsed_source_file(store: usize) -> Option<Rc<ParsedSourceFile>> {
-    PUBLISHED_OUTSIDE.with(|kept| kept.borrow().get(&store).map(|&file| Rc::clone(file)))
-}
-
-/// `publish_parsed_files` (program.rs).
-pub(super) fn publish_parsed_files(cwd: &str) {
-    let parsed = FxHashMap::default();
-    let files =
-        go_files_of_unpublished_stores(&parsed, cwd, osvfs_fs().use_case_sensitive_file_names());
-    publish_file_stores(files);
-}
-
-// Go: ast/ast.go:2672 (*SourceFile).resolveJSDoc (slow path; the caller
-// has checked the parser cache) and parser/jsdoc.go:19 parseJSDocForNode
-/// The lazy JSDoc of `node` in published file `file`, whose info is
-/// `info`. The result is cached in `LAZY_JSDOC`.
-// PORT: as in Go, the parser inputs come from the file itself: Go
-// `ParseOptions()` (the name, path and module indicator options of
-// `info`), `ScriptKind` and `Text()` (the store text). So every file that
-// a node handle can read parses its JSDoc, with or without a program: a
-// file of the current program, of an alias resolver program, or of a
-// released program version that only the parse cache keeps (editfuzz2
-// P2-1, which reached `unported!` when no live program had the file).
-pub(super) fn resolve_lazy_js_doc(
-    file: Node,
-    info: &SourceFileInfo,
-    node: Node,
-) -> &'static [Node] {
-    if let Some(jsdocs) = cached_lazy_js_doc(node) {
-        return jsdocs;
-    }
-    let parse_options = SourceFileParseOptions {
-        file_name: info.file_name.clone(),
-        path: GoPath(info.path.clone()),
-        external_module_indicator_options: info.external_module_indicator_options,
-    };
-    let text = crate::ast::file_store_text(file.file_index());
-    // The cache outlives program versions and keeps the nodes as long as
-    // `node` lives: they belong to its file version, or to the thread.
-    let _file = crate::ast::enter_file_synthetic_owner(node);
-    let jsdocs: &'static [Node] = Box::leak(
-        crate::frontend::parser::parse_js_doc_for_node(
-            &parse_options,
-            &text,
-            info.script_kind,
-            node,
-        )
-        .into_boxed_slice(),
-    );
-    LAZY_JSDOC.with(|cache| cache.borrow_mut().write().insert(node, jsdocs));
-    jsdocs
-}
-
-/// The entry that `resolve_lazy_js_doc` cached for `node` on this thread,
-/// or `None`. It never parses (Go `EagerJSDoc` reads `jsdocCache`, which
-/// holds such entries; `Node::eager_js_doc`).
-pub(crate) fn cached_lazy_js_doc(node: Node) -> Option<&'static [Node]> {
-    LAZY_JSDOC.with(|cache| cache.borrow().get(&node).copied())
+    with_go(|go| go.fill_include_diagnostics(p));
 }
 
 // Go: compiler/program.go:146 FileExists (the Go frontend program)
@@ -801,70 +656,6 @@ pub(super) fn file_exists(path: &str) -> bool {
             .host_fs_cache
             .file_exists(path, || WORKER_FS.with(|fs| fs.file_exists(path)))
     })
-}
-
-/// The Go files of this thread's unpublished stores, in store id order
-/// (`publish_file_stores`). `parsed` holds the program files by store id.
-/// A store that is not a program file is a file that the language server
-/// parsed outside a program load (`PARSED_UNPUBLISHED`), or a config file.
-/// Each parse that gets its Go file here is kept for good, unless it is a
-/// freeable file version (see the PERF note below).
-fn go_files_of_unpublished_stores(
-    parsed: &FxHashMap<usize, &Rc<ParsedSourceFile>>,
-    cwd: &str,
-    use_case_sensitive_file_names: bool,
-) -> Vec<GoFile> {
-    let outside = PARSED_UNPUBLISHED.with(|outside| std::mem::take(&mut *outside.borrow_mut()));
-    // `files[i]` is the GoFile of store `unpublished_file_ids().start + i`.
-    let stores = unpublished_file_ids();
-    let mut files = Vec::with_capacity(stores.len());
-    for store in stores {
-        // PERF: the `SourceFileInfo` of a static file borrows lists of the
-        // parse. A static published file is never freed, so its parse is
-        // kept for good, whether a program or the parse cache made it. The
-        // frontend program is freed with its last holder; this keeps only
-        // the parses. A file that an earlier publish gave its Go file keeps
-        // the parse of that publish. A freeable file version (lsshells M3a)
-        // keeps no parse: the parse holds the version, so a kept parse would
-        // keep it alive. Its `SourceFileInfo` owns copies of the lists
-        // instead, which are freed with the version (M3b). A freeable parse
-        // can also be outside a program load (`is_outside`): the parse
-        // cache notes its parses in `PARSED_UNPUBLISHED`. It also gets
-        // `KeptLists::copied` and no `PUBLISHED_OUTSIDE` entry, so after
-        // its publish `parsed_source_file` returns None for it (bump B kept
-        // every outside parse). That is correct: keeping it would leak the
-        // version. Only a static outside parse goes to `PUBLISHED_OUTSIDE`.
-        let is_outside = !parsed.contains_key(&store);
-        let file = parsed.get(&store).copied().or_else(|| outside.get(&store));
-        let info = match file {
-            Some(file) => {
-                crate::ast::note_published_path(&file.path().0);
-                let lists = if file.version.get().is_some() {
-                    KeptLists::copied(file)
-                } else {
-                    let kept: &'static Rc<ParsedSourceFile> = Box::leak(Box::new(Rc::clone(file)));
-                    if is_outside {
-                        PUBLISHED_OUTSIDE
-                            .with(|published| published.borrow_mut().insert(store, kept));
-                    }
-                    KeptLists::borrowed(kept)
-                };
-                program_file_info(store, file, lists)
-            }
-            None => other_store_info(store, cwd, use_case_sensitive_file_names),
-        };
-        // PORT: a store that is not a parsed source file (a config file) is
-        // never bound or checked, so its root is not read.
-        let root = file.map_or(Node::NIL, |file| file.root);
-        files.push(GoFile {
-            root,
-            parser_flags: file_store_parser_flags(store),
-            info,
-            node_bind: OnceLock::new(),
-            file_bind: OnceLock::new(),
-        });
-    }
-    files
 }
 
 /// The process current directory, normalized. The error is Go's
@@ -963,10 +754,9 @@ fn load_config(
     })
 }
 
-/// Go `compiler.NewProgram` for a config that is already parsed. It builds
-/// the Go files and installs the program for the process. Call it once.
-/// With `early_bind` the files start to bind when they are published
-/// (`program::start_early_bind`).
+/// Go `compiler.NewProgram` for a config that is already parsed. It installs
+/// the program for the process. Call it once. With `early_bind` the files
+/// start to bind here (`program::start_early_bind`).
 pub(super) fn install_new_program(
     opts: ProgramOptions,
     early_bind: bool,
@@ -989,8 +779,7 @@ pub(super) fn install_new_program(
 /// How `build_program` makes a program known.
 enum Entry {
     /// The program of a one-program process (`core::set_prog`). With
-    /// `early_bind` its files start to bind after the publish
-    /// (`program::start_early_bind`).
+    /// `early_bind` its files start to bind (`program::start_early_bind`).
     Only { early_bind: bool },
     /// A program version of a multi-program process
     /// (`core::register_program_version`). The caller parses and builds it
@@ -998,516 +787,103 @@ enum Entry {
     Version,
 }
 
-/// Builds the Go files of the stores that `np` parsed, publishes them and
-/// makes the `GoProgram` of `np` with its state. Program files that an
-/// earlier version published keep their `GoFile`. `cwd` is the current
-/// directory of the process. `previous` is the version that `np` was
-/// updated from, if it is still loaded; the new state shares its copies of
-/// unchanged frontend data (`GoSharedState::new`). When `np` replaced files
-/// of `previous` in place (Go `ReuseProgram`), the new tables start from
-/// its tables (`reused_tables`). When `np` keeps the frontend resolver of
-/// `previous`, the new tables share its package.json cache
-/// (`VersionTables::package_json_cache`).
+/// Makes the `GoProgram` of `np` with its state. `cwd` is the current
+/// directory of the process. `previous` is the version that `np` was updated
+/// from, if it is still loaded; the new version shares what Go `ReuseProgram`
+/// keeps (`GoSharedState::new`).
 fn build_program(
     np: &Rc<NewProgram>,
     entry: Entry,
     cwd: String,
     previous: Option<&'static GoProgram>,
 ) -> &'static GoProgram {
-    let use_case_sensitive_file_names = osvfs_fs().use_case_sensitive_file_names();
-    let options = crate::program::intern_compiler_options(np.options());
-    let files = np.source_files();
-    let previous = previous.and_then(previous_version);
-    let replaced = previous
-        .as_ref()
-        .and_then(|old| replaced_files(np, &old.np, &old.tables));
-    let check = check_version_tables() && replaced.is_some();
-
-    // PERF: the publish keeps the parse of each new file, so each
-    // `SourceFileInfo` can borrow its fields instead of copying them
-    // (`go_files_of_unpublished_stores`). Only a program file that no
-    // publish has seen is new. The old version published every file it
-    // shares, so with replaced files only those can be new.
-    fn new_files<'a>(
-        files: impl Iterator<Item = &'a Rc<ParsedSourceFile>>,
-    ) -> FxHashMap<usize, &'a Rc<ParsedSourceFile>> {
-        let unpublished = unpublished_file_ids();
-        files
-            .filter(|file| unpublished.contains(&file.store))
-            .map(|file| (file.store, file))
-            .collect()
-    }
+    let one_program = matches!(entry, Entry::Only { .. });
     // PERF (serialgap1): the checker split of a one-program process runs
-    // beside the build and the bind (`start_checker_associations`).
-    if matches!(entry, Entry::Only { .. }) {
+    // beside the rest of the load and the bind (`start_checker_associations`).
+    if one_program {
         super::ls_program::start_checker_associations(np);
     }
-    let parsed = match &replaced {
-        Some(replaced) => new_files(replaced.iter().map(|r| r.file)),
-        None => new_files(files.iter()),
-    };
-    if check {
-        let all = new_files(files.iter());
-        assert!(
-            all.keys().all(|store| parsed.contains_key(store)),
-            "a program file that no publish has seen was not replaced"
-        );
-    }
-    let id = next_program_id();
-    let publish = || {
-        let go_files = go_files_of_unpublished_stores(&parsed, &cwd, use_case_sensitive_file_names);
-        FRONTENDS.with(|frontends| {
-            assert!(
-                frontends.borrow_mut().insert(id, Rc::clone(np)).is_none(),
-                "program {id} already loaded"
-            );
-        });
-        // The stores become read-only here, before the program is installed.
-        publish_file_stores(go_files);
-        // A program file must be published as a source file. A parse that an
-        // earlier publish did not know (see `note_parsed_source_file`) became a
-        // store with no root there, and its bind would fail far from the cause.
-        // The build of the old version checked the files that a new version
-        // shares with it.
-        let assert_published = |file: &Rc<ParsedSourceFile>| {
-            assert!(
-                crate::ast::go_file(file.store).root.is_some(),
-                "program file {} was published as a store that is not a source file",
-                file.file_name()
-            );
-        };
-        match &replaced {
-            Some(replaced) if !check => replaced.iter().for_each(|r| assert_published(r.file)),
-            _ => files.iter().for_each(assert_published),
-        }
-    };
-    // PERF (serialgap1): a program that needs its full tables builds their
-    // per-file part on two threads while this thread makes and publishes
-    // the Go files (`TableParts::build`). Port only: Go has no tables.
-    let parts = if replaced.is_none() {
-        Some(TableParts::build(np, publish))
-    } else {
-        publish();
-        None
-    };
+    let previous = previous.and_then(previous_version);
+    let previous = previous.as_ref().map(|(np, tables)| (&**np, &**tables));
+    note_published_paths(np, previous.map(|(old, _)| old));
     let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
-        id,
-        options,
+        id: next_program_id(),
+        options: crate::program::intern_compiler_options(np.options()),
         state: OnceLock::new(),
     }));
-    let one_program = match entry {
+    FRONTENDS.with(|frontends| {
+        let old = frontends.borrow_mut().insert(program.id, Rc::clone(np));
+        assert!(old.is_none(), "program {} already loaded", program.id);
+    });
+    match entry {
         Entry::Only { early_bind } => {
             set_prog(program);
-            // PERF (bindgap1): the files bind while this thread builds the
-            // tables, only when this program published every file and no
-            // file has a syntactic diagnostic (`start_early_bind`).
-            if early_bind && parsed.len() == files.len() {
-                super::start_early_bind(files);
+            if early_bind {
+                super::start_early_bind(np.source_files());
             }
-            true
         }
-        Entry::Version => {
-            register_program_version(program);
-            false
-        }
-    };
-    // The tables are built with the program current, like the lazy Go
-    // reads they replace.
-    let _scope = (!one_program).then(|| crate::core::enter_program(Some(program)));
-    let previous_shared = previous
-        .as_ref()
-        .and_then(|old| Some((&*old.np, old.tables.go.as_ref()?)));
-    let (mut tables, common_source_directory) = match (&previous, &replaced) {
-        (Some(old), Some(replaced)) => {
-            let tables = reused_tables(np, old, replaced);
-            // Go computes it from the file names and the options, which a
-            // program that replaces files in place keeps.
-            let common_source_directory = old.common_source_directory;
-            if check {
-                let full = full_tables(np, previous_shared);
-                assert_same_tables(&tables, &full);
-                assert_eq!(
-                    common_source_directory,
-                    common_source_directory_of(np),
-                    "common source directory"
-                );
-            }
-            (tables, common_source_directory)
-        }
-        _ => {
-            let parts = parts.unwrap_or_else(|| TableParts::build(np, || ()));
-            let tables = full_tables_of(np, previous_shared, parts);
-            let common_source_directory = intern_program_str(&common_source_directory_of(np));
-            (tables, common_source_directory)
-        }
-    };
-    // Go: compiler/program.go:360 ReuseProgram keeps `processedFiles`, so
-    // the new program keeps the resolver and the package.json lookups of
-    // module specifier generation in its cache (program.go:168-185).
-    if let Some(old) = &previous
-        && let (Some(resolver), Some(old_resolver)) = (&np.resolver, &old.np.resolver)
-        && Rc::ptr_eq(resolver, old_resolver)
-    {
-        tables.package_json_cache = Arc::clone(&old.tables.package_json_cache);
+        Entry::Version => register_program_version(program),
     }
-    drop(replaced);
-    drop(previous);
+    // The state is made with the program current, like the lazy Go reads
+    // that it replaces.
+    let _scope = (!one_program).then(|| crate::core::enter_program(Some(program)));
     let program_state = ProgramState {
         cwd: intern_program_str(&cwd),
-        use_case_sensitive_file_names,
-        common_source_directory: Some(common_source_directory),
+        use_case_sensitive_file_names: osvfs_fs().use_case_sensitive_file_names(),
+        common_source_directory: Some(intern_program_str(&common_source_directory_of(np))),
         alias_resolver: false,
-        tables: TablesSlot::new(tables, one_program),
+        tables: TablesSlot::new(tables_of(np, previous), one_program),
     };
     assert!(program.state.set(program_state).is_ok());
     program
 }
 
-/// True in debug builds, or when `GOPORT_CHECK_VERSION_TABLES=1`:
-/// `build_program` builds the tables of a version that starts from the
-/// tables of an older one (`reused_tables`) again from its files alone
-/// (`full_tables`), and panics when they differ. Read once.
-fn check_version_tables() -> bool {
-    static CHECK: OnceLock<bool> = OnceLock::new();
-    *CHECK.get_or_init(|| {
-        cfg!(debug_assertions)
-            || std::env::var("GOPORT_CHECK_VERSION_TABLES").is_ok_and(|v| v == "1")
-    })
+/// Notes the path of each file of `np` that `old`, the program that `np` was
+/// updated from, does not have: the next parse of the path on this thread is
+/// a freeable file (`ast::freeable_path`).
+fn note_published_paths(np: &NewProgram, old: Option<&NewProgram>) {
+    if !crate::ast::free_file_versions() {
+        return;
+    }
+    let old = old.map_or(&[][..], |old| old.source_files());
+    for (i, file) in np.source_files().iter().enumerate() {
+        if !old.get(i).is_some_and(|old| Arc::ptr_eq(old, file)) {
+            crate::ast::note_published_path(file.path());
+        }
+    }
 }
 
-/// The version that a new program version was updated from, while it is
-/// loaded on this thread (`previous_version`).
-struct PreviousVersion {
-    np: Rc<NewProgram>,
-    tables: Arc<VersionTables>,
-    common_source_directory: &'static str,
-}
-
-/// `old` as a `PreviousVersion`, or None when it is not a Go frontend
-/// program version that this thread loaded, or when it is released.
-fn previous_version(old: &'static GoProgram) -> Option<PreviousVersion> {
+/// The frontend program and the tables of `old`, or None when this thread
+/// did not load it or when it is released.
+fn previous_version(old: &'static GoProgram) -> Option<(Rc<NewProgram>, Arc<VersionTables>)> {
     let np = FRONTENDS.with(|frontends| frontends.borrow().get(&old.id).cloned())?;
-    let state = old.state.get()?;
-    let TablesSlot::Version(slot) = &state.tables else {
+    let TablesSlot::Version(slot) = &old.state.get()?.tables else {
         return None;
     };
     let tables = slot
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()?;
-    tables.go.as_ref()?;
-    Some(PreviousVersion {
-        np,
-        tables,
-        common_source_directory: state.common_source_directory?,
-    })
+    Some((np, tables))
 }
 
-/// A program file that a new program version put in the slot of a file of
-/// the version it was updated from (Go `ReuseProgram`).
-struct Replaced<'a> {
-    slot: usize,
-    old: &'a Rc<ParsedSourceFile>,
-    file: &'a Rc<ParsedSourceFile>,
-}
-
-/// The files of `np` that are not those of `old_np`, when `np` replaced
-/// them in place (Go `ReuseProgram`): the same number of files at the same
-/// paths in the same order, and the same resolutions. `old` holds the tables
-/// of `old_np`. None when `np` is not such a program, or when a replaced
-/// file is in a package redirect group.
-fn replaced_files<'a>(
-    np: &'a NewProgram,
-    old_np: &'a NewProgram,
-    old: &VersionTables,
-) -> Option<Vec<Replaced<'a>>> {
-    let (files, old_files) = (np.source_files(), old_np.source_files());
-    let reused = Arc::ptr_eq(
-        &np.processed_files.resolved_modules,
-        &old_np.processed_files.resolved_modules,
-    ) && files.len() == old_files.len()
-        && old.source_file_order.len() == files.len()
-        && np.files_by_path().len() == old_np.files_by_path().len();
-    if !reused {
-        return None;
-    }
-    let mut replaced = Vec::new();
-    for (slot, (file, old_file)) in files.iter().zip(old_files).enumerate() {
-        if Rc::ptr_eq(file, old_file) {
-            continue;
-        }
-        if file.path() != old_file.path() {
-            return None;
-        }
-        // Go: program.go:388-395 ReuseProgram: it rebuilds when the changed file
-        // is in a package redirect group, but it does not check the
-        // content-mapper supplemental files (:411, :445-450). When one of those
-        // is a redirect target, Go's `filesByPath` keeps the old file at the
-        // redirect paths of its group, and a shared path-to-slot map would
-        // give the new file there. So such a version takes the full build,
-        // which keeps Go's map.
-        // The `redirect_files_by_path` half (Go :391) cannot hold here, and
-        // stays as in Go. A redirect path is the path of a package copy that
-        // the loader leaves out of the program files (Go
-        // filesparser.go:455-484, the `continue`), and `old_file` is a
-        // program file. A changed copy at a redirect path takes the full
-        // build in `reuse_program` (frontend/compiler/program_new.rs, Go
-        // program.go:391), so no reused version gets here with it. Test:
-        // `redirect_paths_are_not_program_files`.
-        let in_redirect_group = old_np
-            .redirect_files_by_path
-            .as_ref()
-            .is_some_and(|redirects| redirects.contains_key(old_file.path()))
-            || old_np
-                .redirect_targets_map
-                .as_ref()
-                .is_some_and(|targets| targets.contains_key(old_file.path()));
-        if in_redirect_group {
-            return None;
-        }
-        replaced.push(Replaced {
-            slot,
-            old: old_file,
-            file,
-        });
-    }
-    Some(replaced)
-}
-
-/// The tables of `np` built from its files alone. `previous` is the
-/// frontend program and shared state of the version that `np` was updated
-/// from (`GoSharedState::new`).
-fn full_tables(np: &NewProgram, previous: Option<(&NewProgram, &GoSharedState)>) -> VersionTables {
-    full_tables_of(np, previous, TableParts::build(np, || ()))
-}
-
-/// `full_tables` of `np` with its per-file part `parts`.
-fn full_tables_of(
-    np: &NewProgram,
-    previous: Option<(&NewProgram, &GoSharedState)>,
-    parts: TableParts,
-) -> VersionTables {
-    let TableParts {
-        source_file_order,
-        other_files,
-        file_by_path,
-        file_meta,
-    } = parts;
-    let go = GoSharedState::new(np, previous, None);
-    VersionTables {
-        go: Some(go),
-        file_versions: np
-            .source_files()
-            .iter()
-            .filter_map(|file| file.version.get().cloned())
-            .collect(),
-        ..VersionTables::from_parts(
-            source_file_order,
-            other_files,
-            Arc::new(file_by_path),
-            Arc::new(file_meta),
-        )
-    }
-}
-
-/// The per-file part of `full_tables`: the file ids in slot order, the
-/// files that are not program files, the slot of each path and the program
-/// fields of each file.
-struct TableParts {
-    source_file_order: Vec<usize>,
-    other_files: Vec<usize>,
-    file_by_path: FxHashMap<String, usize>,
-    file_meta: Vec<FileProgramMeta>,
-}
-
-impl TableParts {
-    /// The table parts of `np`, while this thread runs `beside`. Unless the
-    /// program is single-threaded, the slots of the paths and the program
-    /// fields are built on two threads of their own, from borrowed paths and
-    /// maps that the threads can read (a part whose thread cannot start is
-    /// built on this thread); `beside` must not change the program.
-    // PERF (serialgap1): in build_program `beside` makes and publishes the
-    // Go files (VS Code: the two parts took 6.9 ms of the 16 ms build).
-    fn build(np: &NewProgram, beside: impl FnOnce()) -> TableParts {
-        let files = np.source_files();
-        let source_file_order: Vec<usize> = files.iter().map(|file| file.store).collect();
-        let paths: Vec<&GoPath> = files.iter().map(|file| file.path()).collect();
-        let by_path_len = np.files_by_path().len();
-        // Go: filesparser.go:480 `filesByPath[task.path] = packageIdFile`. A
-        // package dedup redirect path maps to the first file with the same
-        // package id, so `GetSourceFileByPath` finds that file. Every
-        // program file path is in `files_by_path` too (`collect_files`
-        // adds each file at its path), so the map has other paths only when
-        // it has more entries than the program has files.
-        let redirects: Vec<(&str, usize)> = if by_path_len > files.len() {
-            np.files_by_path()
-                .iter()
-                .map(|(path, file)| (path.as_str(), file.store))
-                .collect()
-        } else {
-            if check_version_tables() {
-                assert!(
-                    paths
-                        .iter()
-                        .all(|path| np.files_by_path().contains_key(*path)),
-                    "a program file path is not in files_by_path"
-                );
-            }
-            Vec::new()
-        };
-        let metas: &FxHashMap<GoPath, SourceFileMetaData> =
-            &np.processed_files.source_file_meta_datas;
-        let libs: FxHashSet<&str> = np
-            .processed_files
-            .lib_files
-            .keys()
-            .map(|path| path.as_str())
-            .collect();
-        let slots = || {
-            let mut slots = SlotsBuilder::new(&source_file_order);
-            let mut file_by_path = FxHashMap::with_capacity_and_hasher(
-                by_path_len.max(paths.len()),
-                Default::default(),
-            );
-            for (slot, path) in paths.iter().enumerate() {
-                file_by_path.insert(path.0.clone(), slot);
-            }
-            // PERF: copies the path only when it adds an entry (`entry`
-            // needs an owned key even when the path is already there).
-            for &(path, store) in &redirects {
-                if !file_by_path.contains_key(path) {
-                    file_by_path.insert(path.to_string(), slots.slot_of(store));
-                }
-            }
-            (file_by_path, slots.other_files)
-        };
-        // Go `SourceFile.Metadata` and `IsDefaultLibrary` of each file
-        // (`file_program_meta`).
-        let meta = || -> Vec<FileProgramMeta> {
-            paths
-                .iter()
-                .map(|path| FileProgramMeta {
-                    meta_data: metas.get(*path).cloned().unwrap_or_default(),
-                    is_default_library: libs.contains(path.as_str()),
-                })
-                .collect()
-        };
-        let ((file_by_path, other_files), file_meta) =
-            if np.single_threaded() || cfg!(target_family = "wasm") {
-                beside();
-                (slots(), meta())
-            } else {
-                std::thread::scope(|scope| {
-                    // `slots` and `meta` borrow only, so they are `Copy`: a
-                    // part whose thread cannot start is made here.
-                    let slots_thread = crate::program::helper_thread(scope, "goport-tables", slots);
-                    let meta_thread = crate::program::helper_thread(scope, "goport-tables", meta);
-                    beside();
-                    fn join<T>(result: std::thread::Result<T>) -> T {
-                        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                    }
-                    (
-                        slots_thread.map_or_else(slots, |thread| join(thread.join())),
-                        meta_thread.map_or_else(meta, |thread| join(thread.join())),
-                    )
-                })
-            };
-        TableParts {
-            source_file_order,
-            other_files,
-            file_by_path,
-            file_meta,
-        }
-    }
-}
-
-/// The tables of `np`, which replaced the files `replaced` of version `old`
-/// in place (Go `ReuseProgram`): the old tables with the entries of the
-/// replaced files changed. The files keep their paths and slots, so the new
-/// tables share the paths and, while they are equal, the program-set
-/// fields. They equal `full_tables` of `np` (`check_version_tables`).
-// PERF: Go `ReuseProgram` copies the old program's maps. This copies only
-// lists of ids and `Arc`s, not paths (editfast1).
-fn reused_tables(np: &NewProgram, old: &PreviousVersion, replaced: &[Replaced]) -> VersionTables {
-    let (old_np, old) = (&*old.np, &*old.tables);
-    let old_shared = old.go.as_ref().expect("checked by previous_version");
-    let mut source_file_order = old.source_file_order.clone();
-    let mut file_meta = Arc::clone(&old.file_meta);
-    for r in replaced {
-        source_file_order[r.slot] = r.file.store;
-        let meta = file_program_meta(np, r.file);
-        if file_meta[r.slot] != meta {
-            Arc::make_mut(&mut file_meta)[r.slot] = meta;
-        }
-    }
-    let dropped: Vec<&Arc<crate::ast::FileVersion>> = replaced
-        .iter()
-        .filter_map(|r| r.old.version.get())
-        .collect();
-    let file_versions = old
-        .file_versions
-        .iter()
-        .filter(|version| !dropped.iter().any(|dropped| Arc::ptr_eq(version, dropped)))
-        .cloned()
-        .chain(
-            replaced
-                .iter()
-                .filter_map(|r| r.file.version.get().cloned()),
-        )
-        .collect();
-    let go = GoSharedState::new(np, Some((old_np, old_shared)), Some(replaced));
-    VersionTables {
-        go: Some(go),
-        file_versions,
-        ..VersionTables::from_parts(
-            source_file_order,
-            old.other_files.clone(),
-            Arc::clone(&old.file_by_path),
-            file_meta,
-        )
-    }
-}
-
-/// Go `SourceFile.Metadata` and `IsDefaultLibrary` of program file `file`.
-fn file_program_meta(np: &NewProgram, file: &ParsedSourceFile) -> FileProgramMeta {
-    let path = file.path();
-    FileProgramMeta {
-        meta_data: np.get_source_file_meta_data(path),
-        is_default_library: np.is_source_file_default_library(path),
-    }
-}
-
-/// Panics when `tables`, which `reused_tables` made, differ from `full`,
-/// which `full_tables` made for the same program.
-fn assert_same_tables(tables: &VersionTables, full: &VersionTables) {
-    assert_eq!(
-        tables.source_file_order, full.source_file_order,
-        "source file order"
-    );
-    assert_eq!(tables.file_by_path.len(), full.file_by_path.len(), "paths");
-    for (path, &slot) in full.file_by_path.iter() {
-        assert_eq!(
-            tables.file_at_path(path),
-            Some(full.file_at_slot(slot)),
-            "file at {path}"
-        );
-        assert_eq!(
-            tables.file_meta_by_path(path),
-            full.file_meta_by_path(path),
-            "program fields of {path}"
-        );
-    }
-    let versions = |tables: &VersionTables| {
-        let mut versions: Vec<*const crate::ast::FileVersion> =
-            tables.file_versions.iter().map(Arc::as_ptr).collect();
-        versions.sort_unstable();
-        versions
+/// The tables of `np`. `previous` is the version that `np` was updated from.
+fn tables_of(np: &NewProgram, previous: Option<(&NewProgram, &VersionTables)>) -> VersionTables {
+    let previous_go = previous.and_then(|(old, tables)| Some((old, tables.go.as_ref()?)));
+    let mut tables = VersionTables {
+        go: Some(GoSharedState::new(np, previous_go)),
+        ..VersionTables::new(np.source_files().iter().map(|file| file.root).collect())
     };
-    assert_eq!(versions(tables), versions(full), "file versions");
-    let (Some(go), Some(full_go)) = (&tables.go, &full.go) else {
-        panic!("a Go frontend program has shared state");
-    };
-    go.assert_same(full_go);
+    // Go: compiler/program.go:360 ReuseProgram keeps `processedFiles`, so
+    // the new program keeps the resolver and the package.json lookups of
+    // module specifier generation in its cache (program.go:168-185).
+    if let Some((old, old_tables)) = previous
+        && let (Some(resolver), Some(old_resolver)) = (&np.resolver, &old.resolver)
+        && Rc::ptr_eq(resolver, old_resolver)
+    {
+        tables.package_json_cache = Arc::clone(&old_tables.package_json_cache);
+    }
+    tables
 }
 
 // Go: compiler/program.go:1836 CommonSourceDirectory.
@@ -1581,338 +957,66 @@ fn trace_from_sys() -> TraceFn {
     })
 }
 
-/// The parse lists that a `SourceFileInfo` keeps.
-struct KeptLists {
-    diagnostics: KeptData<[Diagnostic]>,
-    js_diagnostics: KeptData<[Diagnostic]>,
-    jsdoc_diagnostics: KeptData<[Diagnostic]>,
-    reparsed_clones: KeptData<[Node]>,
-    jsdoc_cache: KeptData<FxHashMap<Node, Vec<Node>>>,
-}
-
-impl KeptLists {
-    /// The lists of `file`, a parse that the publish keeps for good.
-    fn borrowed(file: &'static ParsedSourceFile) -> Self {
-        Self {
-            diagnostics: KeptData::Borrowed(&file.diagnostics),
-            js_diagnostics: KeptData::Borrowed(&file.js_diagnostics),
-            jsdoc_diagnostics: KeptData::Borrowed(&file.jsdoc_diagnostics),
-            reparsed_clones: KeptData::Borrowed(&file.reparsed_clones),
-            jsdoc_cache: KeptData::Borrowed(&file.jsdoc_cache),
-        }
-    }
-
-    /// Owned copies of the lists of `file`, a freeable file version whose
-    /// parse is not kept (lsshells M3b: they are freed with the version).
-    /// The lists of a TypeScript file are almost always empty, and an empty
-    /// list is not copied.
-    fn copied(file: &ParsedSourceFile) -> Self {
-        fn copy<T: Clone>(list: &[T]) -> KeptData<[T]> {
-            if list.is_empty() {
-                KeptData::Borrowed(&[])
-            } else {
-                KeptData::Owned(list.into())
-            }
-        }
-        Self {
-            diagnostics: copy(&file.diagnostics),
-            js_diagnostics: copy(&file.js_diagnostics),
-            jsdoc_diagnostics: copy(&file.jsdoc_diagnostics),
-            reparsed_clones: copy(&file.reparsed_clones),
-            jsdoc_cache: if file.jsdoc_cache.is_empty() {
-                KeptData::Borrowed(&super::EMPTY_JSDOC_CACHE)
-            } else {
-                KeptData::Owned(Box::new(file.jsdoc_cache.clone()))
-            },
-        }
-    }
-}
-
-/// `SourceFileInfo` of a program file, from the Go parser fields. The Go
-/// program fields are in `VersionTables::file_meta`.
-// PERF: the diagnostics, reparsed clones and JSDoc cache are `lists`: the
-// lists of the parse, which the publish keeps, or owned copies for a
-// freeable file version. The other lists stay copies: `source_file_parser_fields`
-// (ast/synthetic.rs) copies them out as owned lists, and the frontend
-// program still reads the parsed file.
-fn program_file_info(store: usize, file: &ParsedSourceFile, lists: KeptLists) -> SourceFileInfo {
-    let late = LateSourceFileInfo {
-        file_index: store,
-        external_module_indicator: file.external_module_indicator,
-        reparsed_clones: lists.reparsed_clones,
-        imports: file.imports.clone(),
-        module_augmentations: file.module_augmentations.clone(),
-        ambient_module_names: file.ambient_module_names.clone(),
-        uses_uri_style_node_core_modules: file.uses_uri_style_node_core_modules,
-        jsdoc_cache: lists.jsdoc_cache,
-        post_bind: OnceLock::new(),
-    };
-    SourceFileInfo {
-        file_name: file.file_name().to_string(),
-        path: file.path().0.clone(),
-        is_declaration_file: file.is_declaration_file,
-        language_variant: file.language_variant,
-        script_kind: file.script_kind,
-        pragmas: file.pragmas.clone(),
-        check_js_directive: file.check_js_directive,
-        referenced_files: file.referenced_files.clone(),
-        type_reference_directives: file.type_reference_directives.clone(),
-        lib_reference_directives: file.lib_reference_directives.clone(),
-        comment_directives: file.comment_directives.clone(),
-        diagnostics: lists.diagnostics,
-        js_diagnostics: lists.js_diagnostics,
-        jsdoc_diagnostics: lists.jsdoc_diagnostics,
-        has_lazy_js_doc: file.has_lazy_js_doc,
-        external_module_indicator_options: file.parse_options.external_module_indicator_options,
-        // PERF (buildprog1): set when made, without a `OnceLock::set`.
-        late: OnceLock::from(late),
-    }
-}
-
-/// `SourceFileInfo` of a store that is not a program file (a tsconfig or
-/// an extended config). Only the name and the text are read, for
-/// diagnostic locations.
-fn other_store_info(
-    store: usize,
-    cwd: &str,
-    use_case_sensitive_file_names: bool,
-) -> SourceFileInfo {
-    let file_name = file_store_file_name(store).to_string();
-    let info = SourceFileInfo {
-        path: tspath::to_path(&file_name, cwd, use_case_sensitive_file_names).into_string(),
-        file_name,
-        is_declaration_file: false,
-        language_variant: LanguageVariant::STANDARD,
-        script_kind: ScriptKind::JSON,
-        pragmas: Vec::new(),
-        check_js_directive: None,
-        referenced_files: Vec::new(),
-        type_reference_directives: Vec::new(),
-        lib_reference_directives: Vec::new(),
-        comment_directives: Vec::new(),
-        diagnostics: KeptData::Borrowed(&[]),
-        js_diagnostics: KeptData::Borrowed(&[]),
-        jsdoc_diagnostics: KeptData::Borrowed(&[]),
-        has_lazy_js_doc: false,
-        external_module_indicator_options: Default::default(),
-        late: OnceLock::new(),
-    };
-    let late = LateSourceFileInfo {
-        file_index: store,
-        external_module_indicator: Node::NIL,
-        reparsed_clones: KeptData::Borrowed(&[]),
-        imports: Vec::new(),
-        module_augmentations: Vec::new(),
-        ambient_module_names: Vec::new(),
-        uses_uri_style_node_core_modules: Tristate::Unknown,
-        jsdoc_cache: KeptData::Borrowed(&EMPTY_JSDOC_CACHE),
-        post_bind: OnceLock::new(),
-    };
-    assert!(info.late.set(late).is_ok());
-    info
-}
-
 impl GoSharedState {
-    /// Copies what the checker reads from the frontend program. `previous`
-    /// is the frontend program and shared state of the version that `p` was
-    /// updated from. Its copies are shared where `p` shares the frontend
-    /// data they were copied from, so a new version copies only what
-    /// changed, and the versions that are alive keep one copy. `replaced`
-    /// is set when `p` replaced these files of `previous` in place
-    /// (`replaced_files`): then the copies by file id start from those of
-    /// `previous`. The include processor diagnostics come later
-    /// (`fill_include_diagnostics`).
-    fn new(
-        p: &NewProgram,
-        previous: Option<(&NewProgram, &GoSharedState)>,
-        replaced: Option<&[Replaced]>,
-    ) -> Self {
-        let program_files = p.source_files();
-        // The old version when `p` replaced files of it in place.
-        let reused = previous.filter(|_| replaced.is_some());
-        let replaced = replaced.unwrap_or_default();
+    /// The shared state of `p`. `previous` is the frontend program and the
+    /// shared state of the version that `p` was updated from. The include
+    /// processor diagnostics come later (`fill_include_diagnostics`).
+    fn new(p: &NewProgram, previous: Option<(&NewProgram, &GoSharedState)>) -> Self {
         let files = &p.processed_files;
-        // Go `UpdateProgram` shares the resolutions and the project
-        // references with the old program and keeps every file path, so
-        // equal pointers mean equal copies.
-        let same_resolutions = previous.filter(|(old, _)| {
-            Arc::ptr_eq(
-                &files.resolved_modules,
-                &old.processed_files.resolved_modules,
-            ) && match (
-                &files.project_reference_file_mapper,
-                &old.processed_files.project_reference_file_mapper,
-            ) {
-                (Some(mapper), Some(old_mapper)) => Rc::ptr_eq(mapper, old_mapper),
-                (mapper, old_mapper) => mapper.is_none() && old_mapper.is_none(),
+        let project_references = match previous {
+            Some((old, shared))
+                if files
+                    .project_reference_file_mapper
+                    .as_ref()
+                    .zip(old.project_reference_file_mapper.as_ref())
+                    .is_some_and(|(mapper, old)| Rc::ptr_eq(mapper, old)) =>
+            {
+                Arc::clone(&shared.project_references)
             }
-        });
-        let resolved_modules = Arc::clone(&files.resolved_modules);
+            _ => Arc::new(ProjectReferences::of(p)),
+        };
+        // Go `ReuseProgram`: `p` replaced files of the old program in place,
+        // and shares its resolutions.
+        let reused = previous
+            .filter(|(old, _)| Arc::ptr_eq(&files.resolved_modules, &old.resolved_modules))
+            .map(|(_, shared)| shared);
         // #4712: Go `NewProgram` collects the content mapper option
         // diagnostics (`collectContentMapperOptionDiagnostics`), and
-        // `ReuseProgram` clones the list of the program it reuses. A reused
-        // program shares the processed files of that program.
-        let content_mapper_option_diagnostics = match previous {
-            Some((old, old_shared))
-                if Arc::ptr_eq(
-                    &files.resolved_modules,
-                    &old.processed_files.resolved_modules,
-                ) =>
-            {
-                old_shared.content_mapper_option_diagnostics.clone()
-            }
-            _ => collect_content_mapper_option_diagnostics(p),
+        // `ReuseProgram` clones the list of the program it reuses.
+        let content_mapper_option_diagnostics = match reused {
+            Some(old) => old.content_mapper_option_diagnostics.clone(),
+            None => collect_content_mapper_option_diagnostics(p),
         };
-        let jsx_runtime_import_specifiers = files
-            .jsx_runtime_import_specifiers
-            .iter()
-            .flat_map(|map| map.iter())
-            .map(|(path, s)| (path.0.clone(), (s.module_reference.clone(), s.specifier)))
-            .collect();
-        let import_helpers_import_specifiers = files
-            .import_helpers_import_specifiers
-            .iter()
-            .flat_map(|map| map.iter())
-            .map(|(path, &specifier)| (path.0.clone(), specifier))
-            .collect();
-        let redirect_targets = files
-            .redirect_targets_map
-            .iter()
-            .flat_map(|map| map.iter())
-            .map(|(path, targets)| (path.0.clone(), targets.clone()))
-            .collect();
-        // Go: the declaration transformer asks only for preserved references
-        // (transformers/declarations/transform.go:469). A reference can
-        // name a replaced file, so the map is built again unless no file
-        // has one.
-        let has_preserved =
-            |file: &ParsedSourceFile| file.referenced_files.iter().any(|r| r.preserve);
-        let references = match reused {
-            Some((_, old))
-                if old.references.is_empty() && !replaced.iter().any(|r| has_preserved(r.file)) =>
-            {
-                FxHashMap::default()
-            }
-            _ => program_files
-                .iter()
-                .flat_map(|file| {
-                    file.referenced_files
-                        .iter()
-                        .filter(|r| r.preserve)
-                        .map(move |r| {
-                            let target = p
-                                .get_source_file_from_reference(file, r)
-                                .map_or(Node::NIL, |target| target.root);
-                            ((file.store, r.file_name.clone()), target)
-                        })
-                })
-                .collect(),
-        };
-        let output_file_to_project_reference_source = files
-            .output_file_to_project_reference_source
-            .iter()
-            .flat_map(|map| map.iter())
-            .map(|(path, source)| (path.0.clone(), source.clone()))
-            .collect();
-        let mut project_references = ProjectReferenceCopies::default();
-        let mapper = p.mapper();
-        let mut copy_map = |map: &FxHashMap<GoPath, Rc<FrontendSourceOutput>>| {
-            map.iter()
-                .map(|(path, entry)| (path.0.clone(), project_references.entry(entry)))
-                .collect::<FxHashMap<_, _>>()
-        };
-        let source_to_project_reference = copy_map(&mapper.source_to_project_reference);
-        let output_dts_to_project_reference = copy_map(&mapper.output_dts_to_project_reference);
-        // The load released the mapper's loader, so no entry is added after
-        // it (Go ts#64519: only the load's builder adds entries,
-        // projectreferencefilemapper.go:197 resolveSymlink), and an entry
-        // with no source finds nothing.
-        let realpath_dts_to_source: FxHashMap<_, _> = mapper
-            .realpath_dts_to_source
-            .borrow()
-            .iter()
-            .filter_map(|(path, entry)| {
-                Some((path.0.clone(), project_references.entry(entry.as_ref()?)))
-            })
-            .collect();
-        let can_use_project_reference_source = mapper.use_source_of_project_reference;
-        drop(mapper);
-        // Go asks for the redirect of checker files only, which are program
-        // files. A redirect comes from the path and the project references,
-        // so with the same references a file that `p` shares keeps its
-        // redirect. The map is built again unless no file has one. With no
-        // project reference entries, Go finds no redirect for any file
-        // (projectreferencefilemapper.go:90 getRedirectForResolution).
-        let no_redirects = source_to_project_reference.is_empty()
-            && output_dts_to_project_reference.is_empty()
-            && realpath_dts_to_source.is_empty();
-        let redirects_for_resolution = match (reused, same_resolutions) {
-            _ if no_redirects => FxHashMap::default(),
-            (Some((_, old)), Some(_))
-                if old.redirects_for_resolution.is_empty()
-                    && replaced
-                        .iter()
-                        .all(|r| p.get_redirect_for_resolution(&**r.file).is_none()) =>
-            {
-                FxHashMap::default()
-            }
-            _ => program_files
-                .iter()
-                .filter_map(|file| {
-                    let redirect = p.get_redirect_for_resolution(&**file)?;
-                    Some((file.store, project_references.resolved(&redirect)))
-                })
-                .collect(),
-        };
-        let resolved_project_references = p
-            .get_resolved_project_references()
-            .iter()
-            .map(|r| r.as_ref().map(|r| project_references.resolved(r)))
-            .collect();
-        // Go builds the symlink cache on first use (`known_symlinks`), and
-        // `ReuseProgram` takes the old program's cache when it is built
-        // (`tryReuse`, program.go:415). The copy stands for that cache: it
-        // is shared when `p` replaced files of `previous` in place, or when
-        // the frontend shares its built cache.
-        // PORT: the copy can be built while the frontend's own value is not
-        // (`known_symlinks` builds it with the fs tracking paused, H3).
-        let known_symlinks = OnceLock::new();
-        if let Some((old_p, old)) = previous
-            && (reused.is_some()
-                || matches!(
-                    (p.known_symlinks.get(), old_p.known_symlinks.get()),
-                    (Some(symlinks), Some(old_symlinks)) if Rc::ptr_eq(symlinks, old_symlinks)
-                ))
-            && let Some(copy) = old.known_symlinks.get()
-        {
-            let _ = known_symlinks.set(Arc::clone(copy));
-        }
-        let source_files_found_searching_node_modules = match previous {
-            Some((old_p, old))
-                if Rc::ptr_eq(
-                    &files.source_files_found_searching_node_modules,
-                    &old_p
-                        .processed_files
-                        .source_files_found_searching_node_modules,
-                ) =>
-            {
-                Arc::clone(&old.source_files_found_searching_node_modules)
-            }
-            _ => Arc::new(
-                files
-                    .source_files_found_searching_node_modules
-                    .iter()
-                    .map(|path| path.0.clone())
-                    .collect(),
-            ),
-        };
-        let has_emit_blocking_diagnostics = p
-            .has_emit_blocking_diagnostics
-            .iter()
-            .map(|path| path.0.clone())
-            .collect();
+        // Go `ReuseProgram` takes the old program's symlink cache when it is
+        // built (`tryReuse`, program.go:415).
+        // PORT: the shared copy can be built while the frontend's own value
+        // is not (`known_symlinks` builds it with the fs tracking paused, H3).
+        let known_symlinks = reused
+            .and_then(|old| old.known_symlinks.get())
+            .map_or_else(OnceLock::new, |built| OnceLock::from(Arc::clone(built)));
         Self {
-            has_emit_blocking_diagnostics,
+            files_by_path: Arc::clone(&files.files_by_path),
+            resolved_modules: Arc::clone(&files.resolved_modules),
+            source_file_meta_datas: Arc::clone(&files.source_file_meta_datas),
+            jsx_runtime_import_specifiers: files.jsx_runtime_import_specifiers.clone(),
+            import_helpers_import_specifiers: files.import_helpers_import_specifiers.clone(),
+            _synthetic_imports: Arc::clone(&files.synthetic_imports),
+            lib_files: Arc::clone(&files.lib_files),
+            source_files_found_searching_node_modules: Arc::clone(
+                &files.source_files_found_searching_node_modules,
+            ),
+            output_file_to_project_reference_source: files
+                .output_file_to_project_reference_source
+                .clone(),
+            redirect_targets_map: files.redirect_targets_map.clone(),
+            project_references,
+            has_emit_blocking_diagnostics: p.has_emit_blocking_diagnostics.clone(),
+            include_diagnostics: OnceLock::new(),
+            include_diagnostics_read: Arc::clone(&p.include_processor.diagnostics_read),
+            program_bound: Arc::clone(&p.include_processor.program_bound),
+            known_symlinks,
+            symlink_seed: SymlinkSeedSlot::default(),
+            typings_location: p.get_global_typings_cache_location(),
             // The directory of the program's path keys (`NewProgram::to_path`).
             current_directory: p.host().get_current_directory(),
             use_case_sensitive_file_names: p.use_case_sensitive_file_names(),
@@ -1921,26 +1025,56 @@ impl GoSharedState {
             // ts#64581
             content_mapper_extension_rewrites: p.content_mapper_extension_rewrites().to_vec(),
             content_mapper_option_diagnostics,
-            resolved_modules,
-            jsx_runtime_import_specifiers,
-            import_helpers_import_specifiers,
-            include_diagnostics: OnceLock::new(),
-            include_diagnostics_read: Arc::clone(&p.include_processor.diagnostics_read),
-            program_bound: Arc::clone(&p.include_processor.program_bound),
-            realpath_dts_to_source,
-            redirect_targets,
-            references,
-            output_file_to_project_reference_source,
-            source_to_project_reference,
-            output_dts_to_project_reference,
-            can_use_project_reference_source,
-            redirects_for_resolution,
-            resolved_project_references,
-            known_symlinks,
-            symlink_seed: SymlinkSeedSlot::default(),
-            source_files_found_searching_node_modules,
-            from_old_tables: reused.is_some(),
         }
+    }
+
+    // Go: compiler/program.go:2130 GetSourceFileByPath
+    pub(super) fn get_source_file_by_path(&self, path: &Path) -> Node {
+        self.files_by_path
+            .get(path)
+            .map_or(Node::NIL, |file| file.root)
+    }
+
+    // Go: compiler/program.go:2115 getSourceFileWithRedirect
+    pub(super) fn get_source_file_with_redirect(&self, file_name: &str, path: &Path) -> Node {
+        let file = self.get_source_file_by_path(path);
+        if file.is_nil()
+            && let Some(redirect) = self.get_parse_file_redirect(file_name)
+        {
+            return self.get_source_file_by_path(&self.to_path(redirect));
+        }
+        file
+    }
+
+    // Go: compiler/program.go:276 GetSourceFileFromReference
+    pub(super) fn get_source_file_from_reference(&self, origin: Node, r: &FileReference) -> Node {
+        find_source_file_from_reference(
+            source_file_info(origin).file_name(),
+            r,
+            options(),
+            &self.content_mapper_extensions,
+            self.use_case_sensitive_file_names,
+            |file_name| {
+                let file = self.get_source_file_with_redirect(file_name, &self.to_path(file_name));
+                file.is_some().then_some(file)
+            },
+        )
+        .unwrap_or(Node::NIL)
+    }
+
+    // Go: compiler/program.go:1776 GetSourceFileMetaData
+    pub(super) fn get_source_file_meta_data(&self, path: &Path) -> &SourceFileMetaData {
+        static MISSING: SourceFileMetaData = SourceFileMetaData {
+            package_json_type: String::new(),
+            package_json_directory: String::new(),
+            implied_node_format: ModuleKind::NONE,
+        };
+        self.source_file_meta_datas.get(path).unwrap_or(&MISSING)
+    }
+
+    // Go: compiler/program.go:1817 IsSourceFileDefaultLibrary
+    pub(super) fn is_source_file_default_library(&self, path: &Path) -> bool {
+        self.lib_files.contains_key(path)
     }
 
     // Go: compiler/program.go:550 ContentMapperExtensions (#4712)
@@ -1964,47 +1098,68 @@ impl GoSharedState {
     // (the map lookup; the caller falls back to the file name)
     pub(super) fn get_source_of_project_reference_if_output_included(
         &self,
-        path: &str,
+        path: &Path,
     ) -> Option<&str> {
-        self.output_file_to_project_reference_source
-            .get(path)
-            .map(String::as_str)
+        let sources = self.output_file_to_project_reference_source.as_ref()?;
+        sources.get(path).map(String::as_str)
     }
 
     // Go: compiler/projectreferencefilemapper.go:78 getProjectReferenceFromSource
     pub(super) fn get_project_reference_from_source(
         &self,
-        path: &str,
+        path: &Path,
     ) -> Option<Arc<SourceOutputAndProjectReference>> {
-        self.source_to_project_reference.get(path).cloned()
+        self.project_references
+            .source_to_project_reference
+            .get(path)
+            .cloned()
     }
 
     // Go: compiler/projectreferencefilemapper.go:82 getProjectReferenceFromOutputDts
     pub(super) fn get_project_reference_from_output_dts(
         &self,
-        path: &str,
+        path: &Path,
     ) -> Option<Arc<SourceOutputAndProjectReference>> {
-        self.output_dts_to_project_reference.get(path).cloned()
+        self.project_references
+            .output_dts_to_project_reference
+            .get(path)
+            .cloned()
     }
 
     // Go: compiler/projectreferencefilemapper.go:86 isSourceFromProjectReference
-    pub(super) fn is_source_from_project_reference(&self, path: &str) -> bool {
-        self.can_use_project_reference_source && self.source_to_project_reference.contains_key(path)
+    pub(super) fn is_source_from_project_reference(&self, path: &Path) -> bool {
+        let references = &*self.project_references;
+        references.use_source_of_project_reference
+            && references.source_to_project_reference.contains_key(path)
     }
 
-    // Go: compiler/program.go:232 GetRedirectForResolution (for program files)
+    // Go: compiler/program.go:232 GetRedirectForResolution
+    // Go: compiler/projectreferencefilemapper.go:107 getRedirectForResolution
     pub(super) fn get_redirect_for_resolution(
         &self,
-        file: Node,
+        path: &Path,
     ) -> Option<&Arc<ResolvedProjectReference>> {
-        self.redirects_for_resolution.get(&file.file_index())
+        let references = &*self.project_references;
+        references
+            // Check if outputdts of source file from project reference
+            .source_to_project_reference
+            .get(path)
+            // Source file from project reference
+            .or_else(|| references.output_dts_to_project_reference.get(path))
+            .or_else(|| references.realpath_dts_to_source.get(path))
+            .map(|reference| &reference.resolved)
+    }
+
+    // Go: compiler/program.go:164 GetGlobalTypingsCacheLocation
+    pub(super) fn get_global_typings_cache_location(&self) -> &str {
+        &self.typings_location
     }
 
     // Go: compiler/program.go:246 GetResolvedProjectReferences
     pub(super) fn get_resolved_project_references(
         &self,
     ) -> Vec<Option<Arc<ResolvedProjectReference>>> {
-        self.resolved_project_references.clone()
+        self.project_references.resolved.clone()
     }
 
     /// The copy of Go `Program.GetSymlinkCache` when it is built
@@ -2022,51 +1177,50 @@ impl GoSharedState {
     // PERF: with no project reference entries there is no redirect, and
     // the path is not made.
     pub(super) fn get_parse_file_redirect(&self, file_name: &str) -> Option<&str> {
-        let to_path = || {
-            crate::frontend::tspath::to_path(
-                file_name,
-                &self.current_directory,
-                self.use_case_sensitive_file_names,
-            )
-        };
-        let redirect = if self.can_use_project_reference_source {
+        let references = &*self.project_references;
+        let redirect = if references.use_source_of_project_reference {
             // Map to source file from project reference
-            if self.output_dts_to_project_reference.is_empty()
-                && self.realpath_dts_to_source.is_empty()
+            if references.output_dts_to_project_reference.is_empty()
+                && references.realpath_dts_to_source.is_empty()
             {
                 return None;
             }
-            let path = to_path();
-            let source = self
+            let path = self.to_path(file_name);
+            let source = references
                 .output_dts_to_project_reference
-                .get(&path.0)
-                .or_else(|| self.realpath_dts_to_source.get(&path.0))?;
+                .get(&path)
+                .or_else(|| references.realpath_dts_to_source.get(&path))?;
             source.source.as_str()
         } else {
             // Map to dts file from project reference
-            if self.source_to_project_reference.is_empty() {
+            if references.source_to_project_reference.is_empty() {
                 return None;
             }
-            self.source_to_project_reference
-                .get(&to_path().0)?
+            references
+                .source_to_project_reference
+                .get(&self.to_path(file_name))?
                 .output_dts
                 .as_str()
         };
         (!redirect.is_empty()).then_some(redirect)
     }
 
-    // Go: compiler/program.go:199 GetRedirectTargets
-    pub(super) fn get_redirect_targets(&self, path: &str) -> Vec<String> {
-        self.redirect_targets.get(path).cloned().unwrap_or_default()
+    // Go: compiler/program.go:2102 toPath
+    fn to_path(&self, file_name: &str) -> Path {
+        tspath::to_path(
+            file_name,
+            &self.current_directory,
+            self.use_case_sensitive_file_names,
+        )
     }
 
-    // Go: compiler/program.go:276 GetSourceFileFromReference (for the
-    // preserved references of a program file)
-    pub(super) fn get_source_file_from_reference(&self, origin: Node, r: &FileReference) -> Node {
-        self.references
-            .get(&(origin.file_index(), r.file_name.clone()))
-            .copied()
-            .expect("not a preserved reference of a program file")
+    // Go: compiler/program.go:199 GetRedirectTargets
+    pub(super) fn get_redirect_targets(&self, path: &Path) -> Vec<String> {
+        self.redirect_targets_map
+            .as_ref()
+            .and_then(|targets| targets.get(path))
+            .cloned()
+            .unwrap_or_default()
     }
 
     // Go: compiler/program.go:649 GetResolvedModule
@@ -2078,11 +1232,16 @@ impl GoSharedState {
         module_reference: &str,
         mode: ResolutionMode,
     ) -> Option<&Arc<ResolvedModule>> {
-        let info = source_file_info(file);
-        let path = info.path.as_str();
-        self.resolved_modules
-            .get(path)?
+        self.resolved_modules_of(source_file_info(file).path())?
             .get(&(module_reference, mode) as &dyn crate::frontend::module::ModeAwareKey)
+    }
+
+    /// Go `p.resolvedModules[path]`.
+    pub(super) fn resolved_modules_of(
+        &self,
+        path: &Path,
+    ) -> Option<&ModeAwareCache<Arc<ResolvedModule>>> {
+        self.resolved_modules.get(path)
     }
 
     // Go: compiler/program.go:669 GetResolvedModules (ranged over: every
@@ -2098,34 +1257,32 @@ impl GoSharedState {
     }
 
     // Go: compiler/program.go:2241 GetJSXRuntimeImportSpecifier
-    pub(super) fn get_jsx_runtime_import_specifier(&self, path: &str) -> (String, Node) {
+    pub(super) fn get_jsx_runtime_import_specifier(&self, path: &Path) -> (String, Node) {
         self.jsx_runtime_import_specifiers
-            .get(path)
-            .cloned()
-            .unwrap_or((String::new(), Node::NIL))
+            .as_ref()
+            .and_then(|specifiers| specifiers.get(path))
+            .map_or((String::new(), Node::NIL), |result| {
+                (result.module_reference.clone(), result.specifier)
+            })
     }
 
     // Go: compiler/program.go:1427 IsEmitBlocked
     pub(super) fn is_emit_blocked(&self, emit_file_name: &str) -> bool {
-        let path = crate::frontend::tspath::to_path(
-            emit_file_name,
-            &self.current_directory,
-            self.use_case_sensitive_file_names,
-        );
-        self.has_emit_blocking_diagnostics.contains(&path.0)
+        self.has_emit_blocking_diagnostics
+            .contains(&self.to_path(emit_file_name))
     }
 
     // Go: compiler/program.go:2237 IsSourceFileFromExternalLibrary
-    pub(super) fn is_source_file_from_external_library(&self, path: &str) -> bool {
+    pub(super) fn is_source_file_from_external_library(&self, path: &Path) -> bool {
         self.source_files_found_searching_node_modules
             .contains(path)
     }
 
     // Go: compiler/program.go:2248 GetImportHelpersImportSpecifier
-    pub(super) fn get_import_helpers_import_specifier(&self, path: &str) -> Node {
+    pub(super) fn get_import_helpers_import_specifier(&self, path: &Path) -> Node {
         self.import_helpers_import_specifiers
-            .get(path)
-            .copied()
+            .as_ref()
+            .and_then(|specifiers| specifiers.get(path).copied())
             .unwrap_or(Node::NIL)
     }
 
@@ -2150,12 +1307,12 @@ impl GoSharedState {
         if self.include_diagnostics.get().is_none()
             && let Some(p) = go_frontend()
         {
-            self.fill_include_diagnostics(&p, &held_tables(prog()).file_by_path);
+            self.fill_include_diagnostics(&p);
         }
         self.include_diagnostics
             .get()
             .expect("include processor diagnostics read before they are built")
-            .get(&file.file_index())
+            .get(source_file_info(file).file_name())
             .cloned()
             .unwrap_or_default()
     }
@@ -2167,143 +1324,22 @@ impl GoSharedState {
     }
 
     /// Builds the include processor diagnostics of `p`, the frontend
-    /// program of this state, once. `file_by_path` holds the slots of the
-    /// program files (`VersionTables::file_by_path`).
-    fn fill_include_diagnostics(&self, p: &NewProgram, file_by_path: &FxHashMap<String, usize>) {
-        let mut built = false;
+    /// program of this state, once.
+    fn fill_include_diagnostics(&self, p: &NewProgram) {
         self.include_diagnostics.get_or_init(|| {
-            built = true;
-            include_diagnostics_of(p, file_by_path)
+            let mut collection = p.include_processor.get_diagnostics(p).borrow_mut();
+            let names: Vec<&'static str> = collection.file_names().collect();
+            names
+                .into_iter()
+                .map(|name| (name, collection.get_diagnostics_for_file_name(name)))
+                .collect()
         });
-        if built && check_version_tables() {
-            self.assert_include_diagnostics(p);
-        }
     }
-
-    /// Panics when the copies by file id differ from those of `full`, which
-    /// `GoSharedState::new` made for the same program with no replaced
-    /// files (`assert_same_tables`). The other copies are made the same way
-    /// for both. The include processor diagnostics are not built yet;
-    /// `fill_include_diagnostics` checks them against the frontend
-    /// collection.
-    fn assert_same(&self, full: &GoSharedState) {
-        assert_eq!(self.references, full.references, "preserved references");
-        let mut redirects: Vec<_> = self.redirects_for_resolution.keys().collect();
-        let mut full_redirects: Vec<_> = full.redirects_for_resolution.keys().collect();
-        redirects.sort_unstable();
-        full_redirects.sort_unstable();
-        assert_eq!(redirects, full_redirects, "files with a redirect");
-        for (store, redirect) in &self.redirects_for_resolution {
-            let full = &full.redirects_for_resolution[store];
-            assert!(
-                redirect.compiler_options.deep_equal(&full.compiler_options)
-                    && redirect.common_source_directory == full.common_source_directory,
-                "redirect of file {store}"
-            );
-        }
-    }
-
-    /// Panics when the include processor diagnostics differ from those that
-    /// Go `GetIncludeProcessorDiagnostics` reads for each program file of
-    /// `p` (`include_diagnostics_of`).
-    fn assert_include_diagnostics(&self, p: &NewProgram) {
-        let collection = p.include_processor.get_diagnostics(p);
-        let each_file: FxHashMap<usize, Vec<Diagnostic>> = p
-            .source_files()
-            .iter()
-            .filter_map(|file| {
-                let diagnostics = collection.borrow_mut().get_diagnostics_for_file(file.root);
-                (!diagnostics.is_empty()).then_some((file.store, diagnostics))
-            })
-            .collect();
-        assert_same_include_diagnostics(
-            self.include_diagnostics
-                .get()
-                .expect("include processor diagnostics are built"),
-            &each_file,
-        );
-    }
-}
-
-/// Go `GetIncludeProcessorDiagnostics` (the include processor part) of each
-/// program file of `p` that has any, by file id. `file_by_path` holds the
-/// slots of the program files (`VersionTables::file_by_path`).
-// PERF: reads the files that the collection has diagnostics for, not every
-// program file (editfast1). The collection keys its lists by file name, and
-// one program has one file name per path.
-fn include_diagnostics_of(
-    p: &NewProgram,
-    file_by_path: &FxHashMap<String, usize>,
-) -> FxHashMap<usize, Vec<Diagnostic>> {
-    let files = p.source_files();
-    let mut collection = p.include_processor.get_diagnostics(p).borrow_mut();
-    let names: Vec<&'static str> = collection.file_names().collect();
-    names
-        .into_iter()
-        .filter_map(|name| {
-            let file = files.get(*file_by_path.get(&p.to_path(name).0)?)?;
-            (file.file_name() == name)
-                .then(|| (file.store, collection.get_diagnostics_for_file_name(name)))
-        })
-        .collect()
-}
-
-/// Panics when two maps of include processor diagnostics by file id differ.
-// PORT: `Diagnostic` has no `==`; the debug text holds every field.
-fn assert_same_include_diagnostics(
-    diagnostics: &FxHashMap<usize, Vec<Diagnostic>>,
-    expected: &FxHashMap<usize, Vec<Diagnostic>>,
-) {
-    let text = |map: &FxHashMap<usize, Vec<Diagnostic>>| {
-        let mut entries: Vec<_> = map
-            .iter()
-            .map(|(store, list)| (*store, format!("{list:?}")))
-            .collect();
-        entries.sort_unstable();
-        entries
-    };
-    assert_eq!(
-        text(diagnostics),
-        text(expected),
-        "include processor diagnostics"
-    );
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-
-    /// A copy of `np` with the file at `slot` parsed again, as Go
-    /// `ReuseProgram` replaces a changed file in place: the same files at
-    /// the same paths and the same resolutions.
-    fn replaced_in_place(np: &NewProgram, slot: usize) -> NewProgram {
-        let mut processed_files = np.processed_files.clone();
-        let old = &processed_files.files[slot];
-        let file = Rc::new(crate::frontend::parser::parse_source_file(
-            old.parse_options(),
-            crate::ast::file_version::FileText::new(format!("{}\n", old.text()), false),
-            old.script_kind,
-        ));
-        processed_files.files[slot] = file.clone();
-        processed_files
-            .files_by_path
-            .insert(file.path().clone(), file);
-        NewProgram {
-            opts: np.opts.clone(),
-            hosts: np.hosts.clone(),
-            module_resolution_error: np.module_resolution_error.clone(),
-            processed_files,
-            uses_uri_style_node_core_modules: np.uses_uri_style_node_core_modules,
-            common_source_directory: std::cell::OnceCell::new(),
-            program_diagnostics: Vec::new(),
-            has_emit_blocking_diagnostics: FxHashSet::default(),
-            source_files_to_emit: std::cell::OnceCell::new(),
-            unresolved_imports: Default::default(),
-            known_symlinks: Default::default(),
-            package_names: Default::default(),
-            has_ts_file: std::cell::OnceCell::new(),
-        }
-    }
 
     /// A program whose `index.ts` imports two packages, each with its own
     /// copy of pkg@1.0.0: a package redirect group. The second copy's path
@@ -2357,76 +1393,6 @@ pub(super) mod tests {
         let np = new_program(opts);
         let _ = std::fs::remove_dir_all(&dir);
         np
-    }
-
-    // followups58 (R208 reviewer): a table thread that cannot start leaves
-    // its part to the calling thread, and the parts are the same. The program
-    // has a package dedup redirect path (`redirects`).
-    #[test]
-    fn table_parts_without_their_threads_are_the_same() {
-        let _scope = crate::core::enter_program(None);
-        let np = redirect_group_program("goport-table-parts");
-        assert!(np.files_by_path().len() > np.source_files().len());
-        let parts = || {
-            let mut beside = false;
-            let parts = TableParts::build(&np, || beside = true);
-            assert!(beside);
-            (
-                parts.source_file_order,
-                parts.other_files,
-                parts.file_by_path,
-                parts.file_meta,
-            )
-        };
-        let threaded = parts();
-        let fallback = crate::program::refuse_helper_threads(parts);
-        assert_eq!(fallback, threaded);
-    }
-
-    // followups4 (R153 reviewer): editfast1 gives a full build when a
-    // replaced file is in a package redirect group (`replaced_files`). Go's
-    // ReuseProgram checks only the changed file, not the content-mapper
-    // supplemental files, so a reused program can still replace a file of
-    // a redirect group. Here the same pkg@1.0.0 is in two node_modules
-    // dirs, so one copy redirects to the other.
-    #[test]
-    fn replaced_file_in_redirect_group_takes_the_full_build() {
-        let _scope = crate::core::enter_program(None);
-        let np = redirect_group_program("goport-redirect");
-
-        let files = np.source_files();
-        let old = VersionTables::new((0..files.len()).collect(), std::iter::empty());
-        let slot_of = |name: &str| {
-            files
-                .iter()
-                .position(|file| file.file_name().ends_with(name))
-                .unwrap_or_else(|| panic!("no {name}"))
-        };
-        let in_group = |path: &GoPath| {
-            np.redirect_files_by_path
-                .as_ref()
-                .is_some_and(|redirects| redirects.contains_key(path))
-                || np
-                    .redirect_targets_map
-                    .as_ref()
-                    .is_some_and(|targets| targets.contains_key(path))
-        };
-        let pkg = slot_of("/node_modules/a/node_modules/pkg/index.d.ts");
-        assert!(
-            in_group(files[pkg].path()),
-            "pkg is not in a redirect group"
-        );
-        let index = slot_of("/index.ts");
-        assert!(!in_group(files[index].path()));
-
-        // A replaced file outside the group keeps the old tables.
-        let edited = replaced_in_place(&np, index);
-        let replaced = replaced_files(&edited, &np, &old).expect("a reused program");
-        assert_eq!(replaced.iter().map(|r| r.slot).collect::<Vec<_>>(), [index]);
-
-        // A replaced file of the group takes the full build.
-        let edited = replaced_in_place(&np, pkg);
-        assert!(replaced_files(&edited, &np, &old).is_none());
     }
 
     /// A project in a new dir under the system temp dir: `index.ts`
@@ -2487,12 +1453,11 @@ pub(super) mod tests {
         );
         let (seeded, built) = {
             let _scope = crate::core::enter_program(Some(program));
-            let seeded = crate::program::spawn_seeded_thread(|| {
-                crate::program::get_go_symlink_cache().expect("a Go frontend program")
-            })
-            .join()
-            .expect("the seeded thread reads the cache");
-            let built = crate::program::get_go_symlink_cache().expect("a Go frontend program");
+            let seeded =
+                crate::program::spawn_seeded_thread(|| crate::program::get_symlink_cache())
+                    .join()
+                    .expect("the seeded thread reads the cache");
+            let built = crate::program::get_symlink_cache();
             (seeded, built)
         };
         assert!(Arc::ptr_eq(&seeded, &built), "two copies of the cache");
@@ -2506,7 +1471,7 @@ pub(super) mod tests {
         assert!(
             directories(&built)
                 .iter()
-                .any(|path| path.0.ends_with("/node_modules/pkg/")),
+                .any(|path| path.ends_with("/node_modules/pkg/")),
             "node_modules/pkg is not a known symlink"
         );
         drop(frontend);
@@ -2579,11 +1544,9 @@ pub(super) mod tests {
                 with_go(|go| go.known_symlinks.get().is_none()),
                 "seeding a thread built the symlink cache"
             );
-            crate::program::spawn_seeded_thread(|| {
-                crate::program::get_go_symlink_cache().expect("a Go frontend program")
-            })
-            .join()
-            .expect("the seeded thread reads the cache")
+            crate::program::spawn_seeded_thread(|| crate::program::get_symlink_cache())
+                .join()
+                .expect("the seeded thread reads the cache")
         };
         let directories = |symlinks: &crate::modulespecifiers::symlinks::KnownSymlinks| {
             symlinks.directories().keys().cloned().collect::<Vec<_>>()
@@ -2596,7 +1559,7 @@ pub(super) mod tests {
             assert!(
                 directories(&seeded)
                     .iter()
-                    .any(|path| path.0.ends_with(&format!("/node_modules/{name}/"))),
+                    .any(|path| path.ends_with(&format!("/node_modules/{name}/"))),
                 "node_modules/{name} is not a known symlink"
             );
         }
@@ -2624,7 +1587,7 @@ pub(super) mod tests {
                 with_go(|go| go.symlink_seed.is_set()),
                 "seeding a thread made no symlink cache seed"
             );
-            let _ = crate::program::get_go_symlink_cache().expect("a Go frontend program");
+            let _ = crate::program::get_symlink_cache();
             assert!(
                 !with_go(|go| go.symlink_seed.is_set()),
                 "the symlink cache seed outlived the cache"
@@ -2658,7 +1621,7 @@ pub(super) mod tests {
                 crate::program::spawn_seeded_thread(move || {
                     std::panic::catch_unwind(|| match finish {
                         Some(finish) => drop(with_go(|go| finish_symlink_seed(go, finish))),
-                        None => drop(crate::program::get_go_symlink_cache()),
+                        None => drop(crate::program::get_symlink_cache()),
                     })
                 })
                 .join()
@@ -2699,12 +1662,12 @@ pub(super) mod tests {
         assert!(frontend_of(v2).known_symlinks.get().is_none());
         let built = {
             let _scope = crate::core::enter_program(Some(v2));
-            crate::program::get_go_symlink_cache().expect("a Go frontend program")
+            crate::program::get_symlink_cache()
         };
         let v3 = body_edit(v2, "2");
         let shared = {
             let _scope = crate::core::enter_program(Some(v3));
-            crate::program::get_go_symlink_cache().expect("a Go frontend program")
+            crate::program::get_symlink_cache()
         };
         assert!(
             Arc::ptr_eq(&built, &shared),
@@ -2775,9 +1738,8 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // Why the `redirect_files_by_path` half of the bailout in
-    // `replaced_files` cannot hold: no program file has a redirect path,
-    // so a replaced program file is never at one.
+    // The path of a package redirect is not the path of a program file, and
+    // a lookup of it finds the target of the redirect (Go `filesByPath`).
     #[test]
     fn redirect_paths_are_not_program_files() {
         let _scope = crate::core::enter_program(None);
@@ -2787,16 +1749,15 @@ pub(super) mod tests {
             .as_ref()
             .expect("a redirect path for the second copy of pkg");
         assert!(
-            redirects.keys().any(|path| path
-                .0
-                .ends_with("/node_modules/b/node_modules/pkg/index.d.ts")),
+            redirects
+                .keys()
+                .any(|path| path.ends_with("/node_modules/b/node_modules/pkg/index.d.ts")),
             "the second copy of pkg is not a redirect path"
         );
         let files = np.source_files();
         assert!(
             files.iter().any(|file| file
                 .path()
-                .0
                 .ends_with("/node_modules/a/node_modules/pkg/index.d.ts")),
             "the first copy of pkg is not a program file"
         );
@@ -2804,10 +1765,9 @@ pub(super) mod tests {
             assert!(
                 !redirects.contains_key(file.path()),
                 "program file {} has a redirect path",
-                file.path().0
+                file.path()
             );
         }
-        // Each redirect path still finds its target (Go `filesByPath`).
         for (path, redirect) in redirects.iter() {
             let target = np
                 .files_by_path()

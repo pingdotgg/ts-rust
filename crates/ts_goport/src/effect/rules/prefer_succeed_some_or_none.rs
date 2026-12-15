@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Effect.succeed calls that directly wrap Option.none or Option.some.
 pub static PREFER_SUCCEED_SOME_OR_NONE: Rule = Rule {
     name: "preferSucceedSomeOrNone",
-    group: "style",
-    description: "Suggests using Effect.succeedNone or Effect.succeedSome instead of wrapping Option.none or Option.some with Effect.succeed",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377117],
     run: run_prefer_succeed_some_or_none,
 };
@@ -158,10 +155,9 @@ pub fn is_option_none_call(tp: &mut TypeParser<'_>, node: Node) -> bool {
     if node.is_nil() || node.kind() != SyntaxKind::CallExpression {
         return false;
     }
-    let call = node;
     // PORT: Go also checks `call.Arguments != nil`; a parsed call always has
     // the list, and `arguments()` gives an empty slice for a nil one.
-    call.arguments().is_empty()
-        && call.type_arguments().is_empty()
-        && tp.is_node_reference_to_effect_option_module_api(call.expression(), member!("none"))
+    node.arguments().is_empty()
+        && node.type_arguments().is_empty()
+        && tp.is_node_reference_to_effect_option_module_api(node.expression(), member!("none"))
 }

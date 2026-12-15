@@ -9,10 +9,7 @@ use crate::prelude::*;
 /// CatchRefailToTapError recognizes observation followed by an unchanged refail.
 pub static CATCH_REFAIL_TO_TAP_ERROR: Rule = Rule {
     name: "catchRefailToTapError",
-    group: "style",
-    description: "Suggests Effect.tapError for catch handlers that sequence an effect and then re-fail the original error",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377133],
     run: run_catch_refail_to_tap_error,
 };

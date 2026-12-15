@@ -19,10 +19,7 @@ pub struct FloatingEffectResult {
 /// expression statements and are neither yielded nor assigned.
 pub static FLOATING_EFFECT: Rule = Rule {
     name: "floatingEffect",
-    group: "correctness",
-    description: "Detects Effect values that are neither yielded nor assigned",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377001, 377058],
     run: run_floating_effect,
 };
@@ -85,7 +82,7 @@ pub fn analyze_floating_effect(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Floatin
         }
     }
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, n, &mut matches);
     }
@@ -102,12 +99,11 @@ fn detect_floating_effect(tp: &mut TypeParser<'_>, node: Node) -> Option<Floatin
         return None;
     }
 
-    let expr_stmt = node;
-    if expr_stmt.expression().is_nil() {
+    if node.expression().is_nil() {
         return None;
     }
 
-    let expr = expr_stmt.expression();
+    let expr = node.expression();
 
     // Exclude assignment expressions
     if is_assignment_expression(expr) {
@@ -154,13 +150,12 @@ fn is_assignment_expression(node: Node) -> bool {
         return false;
     }
 
-    let bin_expr = node;
-    if bin_expr.operator_token().is_nil() {
+    if node.operator_token().is_nil() {
         return false;
     }
 
     matches!(
-        bin_expr.operator_token().kind(),
+        node.operator_token().kind(),
         SyntaxKind::EqualsToken
             | SyntaxKind::QuestionQuestionEqualsToken
             | SyntaxKind::AmpersandAmpersandEqualsToken

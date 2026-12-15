@@ -1,4 +1,4 @@
-//! The emit pool (`program::send_emit_pool_jobs`). A project whose JS
+//! The emit pool (`program::EmitPoolSender`). A project whose JS
 //! transforms need no checker writes the same files and returns the same
 //! `EmitResult` with the pool as with `--singleThreaded` (no pool) and with
 //! `--checkers 1`, through `emit` and then `emit_batch` in the same program.
@@ -13,13 +13,13 @@
 //!
 //! The test needs the pool on: do not set `GOPORT_EMIT_THREADS=0`.
 //!
-//! The d.ts part of a split file prints on the d.ts twin of its checker
-//! (`program::send_dts_twin_job`). With the twins in check mode (each print
-//! also runs on the checker, and the twin panics on a different text) the
-//! emit writes and returns the same as with the twins off.
+//! The checker threads transform the d.ts part of a split file, and the pool
+//! prints it. The emit writes and returns the same as with no pool
+//! (`program::set_emit_threads`) and the same number of checkers.
 //!
-//! A file whose JS transforms call the checker emits on its checker thread,
-//! and the twin prints its JS and d.ts parts. The second fixture
+//! A file whose JS transforms call the checker has all its transforms on its
+//! checker thread, and the pool prints its JS and d.ts parts. The second
+//! fixture
 //! (`fixtures/js_twin`) has import elision on (no `verbatimModuleSyntax`),
 //! decorators with metadata, enums and a const enum, private names and
 //! async generators that target ES2017 lowers (helpers and generated
@@ -28,8 +28,11 @@
 //!
 //! A panic in a file's declaration transforms or in its JS print
 //! (`set_emit_test_panic`) writes the same files and returns the same with
-//! the twins on as with the twins off, with a guard around each file (as the
-//! goport bin has) and without one.
+//! the pool as with no pool, with a guard around each file (as the goport
+//! bin has) and without one.
+//!
+//! The names of the tests say "twins": before the pool printed for the
+//! checker threads, each checker had a second thread for its prints.
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -39,17 +42,16 @@ use std::sync::{Arc, Mutex};
 use ts_goport::core::enter_program;
 use ts_goport::emitter::emitter::{EmitOnly, EmitTestPanic, set_emit_test_panic};
 use ts_goport::emitter::program_emit::{
-    DtsTwinMode, EmitOptions, EmitResult, WriteFile, WriteFileData, combine_emit_results, emit,
-    emit_batch, emit_with, js_twin_print_count, set_dts_twin_mode,
+    EmitOptions, EmitPoolCounts, EmitResult, WriteFile, WriteFileData, combine_emit_results, emit,
+    emit_batch, emit_pool_counts, emit_with,
 };
 use ts_goport::options::{CompilerOptions, Tristate};
 use ts_goport::program::{
-    dts_twin_job_count, emit_pool_job_count, format_diagnostic, release_program, source_files,
-    try_load_version,
+    format_diagnostic, release_program, set_emit_threads, source_files, try_load_version,
 };
 
-/// The tests of this file run one at a time: the d.ts twin mode and the
-/// twin job count are process-wide.
+/// The tests of this file run one at a time: the thread count and the job
+/// counts of the pool are process-wide.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 const CONFIG: &str = concat!(
@@ -73,12 +75,12 @@ struct Written {
     source_maps: Vec<String>,
 }
 
-/// The `emit` and `emit_batch` of one load of the fixture, and the number of
-/// jobs its emit pool got.
+/// The `emit` and `emit_batch` of one load of the fixture, and what its emit
+/// pool did.
 struct Run {
     emit: Written,
     batch: Written,
-    pool_jobs: usize,
+    pool: EmitPoolCounts,
 }
 
 #[test]
@@ -87,7 +89,7 @@ fn pool_emits_like_the_checker_threads() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pool = run(|_| {});
-    assert!(pool.pool_jobs > 0, "the emit pool got no job");
+    assert!(pool.pool.transforms > 0, "the emit pool got no JS part");
     assert!(
         pool.emit
             .files
@@ -99,18 +101,22 @@ fn pool_emits_like_the_checker_threads() {
 
     let single = run(single_threaded);
     assert_eq!(
-        single.pool_jobs, 0,
+        single.pool,
+        EmitPoolCounts::default(),
         "--singleThreaded must not use the pool"
     );
     assert_same(&pool, &single, "the pool against --singleThreaded");
 
     let one_checker = run(|options| options.checkers = Some(1));
-    assert!(one_checker.pool_jobs > 0, "--checkers 1 must use the pool");
+    assert!(
+        one_checker.pool.transforms > 0,
+        "--checkers 1 must use the pool"
+    );
     assert_same(&pool, &one_checker, "4 checkers against --checkers 1");
 
     let whole = run(no_declarations);
     assert!(
-        whole.pool_jobs > 0,
+        whole.pool.transforms > 0,
         "without declarations the pool must run"
     );
     let whole_single = run(|options| {
@@ -133,25 +139,23 @@ fn dts_twins_print_like_the_checker_threads() {
         (|_: &mut CompilerOptions| {}) as fn(&mut CompilerOptions),
         |options| options.checkers = Some(1),
     ] {
-        set_dts_twin_mode(Some(DtsTwinMode::Check));
-        let twin_jobs = dts_twin_job_count();
-        let twins = run(edit);
-        let twin_jobs = dts_twin_job_count() - twin_jobs;
-        set_dts_twin_mode(Some(DtsTwinMode::Off));
-        let checkers = run(edit);
-        set_dts_twin_mode(None);
+        let pool = run(edit);
+        let checkers = without_pool(|| run(edit));
 
-        assert!(twin_jobs > 0, "the d.ts twins got no job");
         assert!(
-            twins
-                .emit
+            pool.pool.declaration_prints > 0,
+            "the pool printed no d.ts of a checker thread"
+        );
+        assert_eq!(checkers.pool, EmitPoolCounts::default());
+        assert!(
+            pool.emit
                 .files
                 .keys()
                 .any(|name| name.ends_with("/out/shapes.d.ts")),
             "the fixture must emit shapes.d.ts: {:?}",
-            twins.emit.files.keys()
+            pool.emit.files.keys()
         );
-        assert_same(&twins, &checkers, "d.ts twins against the checker threads");
+        assert_same(&pool, &checkers, "the pool against the checker threads");
     }
 }
 
@@ -172,38 +176,31 @@ fn twins_print_js_like_the_checker_threads() {
             false,
         ),
     ] {
-        set_dts_twin_mode(Some(DtsTwinMode::Check));
-        let js_prints = js_twin_print_count();
-        let twin_jobs = dts_twin_job_count();
-        let twins = run_config(JS_TWIN_CONFIG, edit);
-        let js_prints = js_twin_print_count() - js_prints;
-        let twin_jobs = dts_twin_job_count() - twin_jobs;
-        set_dts_twin_mode(Some(DtsTwinMode::Off));
-        let checkers = run_config(JS_TWIN_CONFIG, edit);
-        set_dts_twin_mode(None);
+        let pool = run_config(JS_TWIN_CONFIG, edit);
+        let checkers = without_pool(|| run_config(JS_TWIN_CONFIG, edit));
 
-        assert!(twin_jobs > 0, "the twins got no job");
         // `emit` and `emit_batch` each print the 3 files.
         assert_eq!(
-            js_prints,
+            pool.pool.js_prints,
             if prints_js { 6 } else { 0 },
-            "JS prints on the twins"
+            "JS prints on the pool for the checker threads"
         );
+        assert_eq!(pool.pool.transforms, 0, "every file needs its checker");
+        assert_eq!(checkers.pool, EmitPoolCounts::default());
         assert_eq!(
-            twins.emit.files.len(),
+            pool.emit.files.len(),
             checkers.emit.files.len(),
-            "the twins and the checkers wrote other files"
+            "the pool and the checkers wrote other files"
         );
         assert!(
-            twins
-                .emit
+            pool.emit
                 .files
                 .keys()
                 .any(|name| name.ends_with("/out/model.d.ts") || name.ends_with("/out/model.js")),
             "the fixture must emit model.js or model.d.ts: {:?}",
-            twins.emit.files.keys()
+            pool.emit.files.keys()
         );
-        assert_same(&twins, &checkers, "twins against the checker threads");
+        assert_same(&pool, &checkers, "the pool against the checker threads");
     }
 }
 
@@ -214,31 +211,30 @@ fn twin_panics_write_like_the_checker_threads() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for step in [EmitTestPanic::DeclarationTransforms, EmitTestPanic::JsPrint] {
         set_emit_test_panic(Some((step, "/src/model.ts")));
-        set_dts_twin_mode(Some(DtsTwinMode::On));
-        let js_prints = js_twin_print_count();
-        let twins = run_panic(JS_TWIN_CONFIG);
-        let js_prints = js_twin_print_count() - js_prints;
-        set_dts_twin_mode(Some(DtsTwinMode::Off));
-        let checkers = run_panic(JS_TWIN_CONFIG);
-        set_dts_twin_mode(None);
+        let before = emit_pool_counts();
+        let pool = run_panic(JS_TWIN_CONFIG);
+        let counts = counts_since(before);
+        let checkers = without_pool(|| run_panic(JS_TWIN_CONFIG));
         set_emit_test_panic(None);
 
-        assert!(js_prints > 0, "{step:?}: the twins printed no JS file");
-        assert_eq!(twins.guard_panics, 1, "{step:?}: guarded panics");
         assert!(
-            twins.panic.as_deref().is_some_and(
+            counts.js_prints > 0,
+            "{step:?}: the pool printed no JS file"
+        );
+        assert_eq!(pool.guard_panics, 1, "{step:?}: guarded panics");
+        assert!(
+            pool.panic.as_deref().is_some_and(
                 |message| message.starts_with(&format!("emit test panic: {step:?} in "))
             ),
             "{step:?}: the emit without a guard must go on with the test panic: {:?}",
-            twins.panic
+            pool.panic
         );
         assert_eq!(
-            twins.guarded.files, twins.unguarded.files,
+            pool.guarded.files, pool.unguarded.files,
             "{step:?}: the guard must not change the writes"
         );
         let model = |extension: &str| {
-            twins
-                .guarded
+            pool.guarded
                 .files
                 .keys()
                 .any(|name| name.ends_with(&format!("/out/model{extension}")))
@@ -251,17 +247,16 @@ fn twin_panics_write_like_the_checker_threads() {
         };
         assert_eq!(written, expected, "{step:?}: model outputs {GO_ORDER:?}");
         assert!(
-            twins
-                .guarded
+            pool.guarded
                 .files
                 .keys()
                 .any(|name| name.ends_with("/out/shape.d.ts")),
             "{step:?}: the other files must emit: {:?}",
-            twins.guarded.files.keys()
+            pool.guarded.files.keys()
         );
         assert_eq!(
-            twins, checkers,
-            "{step:?}: twins against the checker threads"
+            pool, checkers,
+            "{step:?}: the pool against the checker threads"
         );
     }
 }
@@ -339,6 +334,24 @@ fn run_panic(config: &str) -> PanicRun {
     run
 }
 
+/// Runs `run` with no emit pool: each file emits on its checker thread.
+fn without_pool<R>(run: impl FnOnce() -> R) -> R {
+    set_emit_threads(Some(0));
+    let result = run();
+    set_emit_threads(None);
+    result
+}
+
+/// What the emit pools of this process did after `before`.
+fn counts_since(before: EmitPoolCounts) -> EmitPoolCounts {
+    let now = emit_pool_counts();
+    EmitPoolCounts {
+        transforms: now.transforms - before.transforms,
+        js_prints: now.js_prints - before.js_prints,
+        declaration_prints: now.declaration_prints - before.declaration_prints,
+    }
+}
+
 /// Asserts that two runs wrote and returned the same, for `emit` and for
 /// the `emit_batch` that follows it in the same program.
 fn assert_same(a: &Run, b: &Run, what: &str) {
@@ -365,6 +378,7 @@ fn run(edit: impl FnOnce(&mut CompilerOptions)) -> Run {
 fn run_config(config: &str, edit: impl FnOnce(&mut CompilerOptions)) -> Run {
     let program = try_load_version(config, edit)
         .unwrap_or_else(|error| panic!("cannot load {config}: {error}"));
+    let before = emit_pool_counts();
     let run = {
         let _scope = enter_program(Some(program));
         let emitted = record_writes(|write_file| {
@@ -388,7 +402,7 @@ fn run_config(config: &str, edit: impl FnOnce(&mut CompilerOptions)) -> Run {
         Run {
             emit: emitted,
             batch,
-            pool_jobs: emit_pool_job_count(),
+            pool: counts_since(before),
         }
     };
     release_program(program);

@@ -86,7 +86,7 @@ struct ToBuildInfo<'a> {
     build_info: BuildInfo,
     build_info_directory: String,
     compare_paths_options: ComparePathsOptions,
-    file_name_to_file_id: FxHashMap<String, BuildInfoFileId>,
+    file_name_to_file_id: FxHashMap<Path, BuildInfoFileId>,
     // PORT: Go keys this map by the ids joined with ","; the sorted id list
     // is the same key without the text.
     file_names_to_file_id_list_id: FxHashMap<Vec<BuildInfoFileId>, BuildInfoFileIdListId>,
@@ -107,7 +107,7 @@ impl ToBuildInfo<'_> {
     fn to_file_id(&mut self, path: &Path) -> BuildInfoFileId {
         let mut file_id = self
             .file_name_to_file_id
-            .get(path.as_str())
+            .get(path)
             .copied()
             .unwrap_or_default();
         if file_id.0 == 0 {
@@ -118,7 +118,7 @@ impl ToBuildInfo<'_> {
             let file_names = self.build_info.file_names.get_or_insert_with(Vec::new);
             file_names.push(name);
             file_id = BuildInfoFileId(file_names.len() as i32);
-            self.file_name_to_file_id.insert(path.0.clone(), file_id);
+            self.file_name_to_file_id.insert(path.clone(), file_id);
         }
         file_id
     }
@@ -226,8 +226,8 @@ impl ToBuildInfo<'_> {
                 let mut no_file = false;
                 if d.file().is_nil() {
                     no_file = true;
-                } else if source_file_info(d.file()).path != file_path.as_str() {
-                    file = self.to_file_id(&Path(source_file_info(d.file()).path.clone()));
+                } else if source_file_info(d.file()).path() != file_path {
+                    file = self.to_file_id(source_file_info(d.file()).path());
                 }
                 // PORT: Go byte offsets (see `go_text_range`).
                 let (pos, end) = go_text_range(d.file(), d.loc());
@@ -314,7 +314,7 @@ impl ToBuildInfo<'_> {
         let snapshot = self.snapshot;
         let mut file_infos = Vec::new();
         for file in source_files() {
-            let file_path = Path(source_file_info(file).path.clone());
+            let file_path = source_file_info(file).path().clone();
             let info = snapshot
                 .file_infos
                 .get(&file_path)
@@ -325,7 +325,7 @@ impl ToBuildInfo<'_> {
             // made before is checked (none today: program paths are unique
             // and this is the first `to_file_id` caller). effect: about 650
             // files.
-            let made_before = self.file_name_to_file_id.contains_key(file_path.as_str());
+            let made_before = self.file_name_to_file_id.contains_key(&file_path);
             let file_id = self.to_file_id(&file_path);
             //  tryAddRoot(key, fileId);
             if made_before {
@@ -397,7 +397,7 @@ impl ToBuildInfo<'_> {
         let mut keys: Vec<(Node, BuildInfoFileId)> = Vec::with_capacity(self.roots.len());
         let files: Vec<Node> = self.roots.keys().copied().collect();
         for file in files {
-            let id = self.to_file_id(&Path(source_file_info(file).path.clone()));
+            let id = self.to_file_id(source_file_info(file).path());
             keys.push((file, id));
         }
         // Go: incremental/snapshottobuildinfo.go:261 slices.SortFunc(keys, ...) by file id
@@ -405,7 +405,7 @@ impl ToBuildInfo<'_> {
         for (file, _) in keys {
             let root_path = self.roots[&file].clone();
             let root = self.to_file_id(&root_path);
-            let resolved = self.to_file_id(&Path(source_file_info(file).path.clone()));
+            let resolved = self.to_file_id(source_file_info(file).path());
             match &mut self.build_info.root {
                 None => {
                     // First fileId as is
@@ -505,7 +505,7 @@ impl ToBuildInfo<'_> {
     fn set_semantic_diagnostics(&mut self) {
         let snapshot = self.snapshot;
         for file in source_files() {
-            let file_path = Path(source_file_info(file).path.clone());
+            let file_path = source_file_info(file).path().clone();
             match snapshot.semantic_diagnostics_per_file.get(&file_path) {
                 None => {
                     if !snapshot.changed_files_set.contains(&file_path) {

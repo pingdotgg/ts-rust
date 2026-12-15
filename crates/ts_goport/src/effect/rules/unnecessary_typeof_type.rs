@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static UNNECESSARY_TYPEOF_TYPE: Rule = Rule {
     name: "unnecessaryTypeofType",
-    group: "style",
-    description: "Suggests replacing typeof Schema.Type style annotations with the matching named type when available",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377090],
     run: run_unnecessary_typeof_type,
 };
@@ -60,7 +57,7 @@ pub fn analyze_unnecessary_typeof_type(
 
     let mut matches = Vec::new();
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }
@@ -73,29 +70,27 @@ fn analyze_unnecessary_typeof_type_node(
     sf: Node,
     node: Node,
 ) -> Option<UnnecessaryTypeofTypeMatch> {
-    let query = node;
-    if query.is_nil() || query.expr_name().is_nil() {
+    if node.is_nil() || node.expr_name().is_nil() {
         return None;
     }
-    if query.type_argument_list().is_some() && !query.type_arguments().is_empty() {
+    if node.type_argument_list().is_some() && !node.type_arguments().is_empty() {
         return None;
     }
 
-    let expr_name = query.expr_name();
+    let expr_name = node.expr_name();
     if expr_name.is_nil() || expr_name.kind() != SyntaxKind::QualifiedName {
         return None;
     }
 
-    let qualified_name = expr_name;
-    if qualified_name.is_nil()
-        || qualified_name.right().is_nil()
-        || qualified_name.right().text() != "Type"
-        || qualified_name.left().is_nil()
+    if expr_name.is_nil()
+        || expr_name.right().is_nil()
+        || expr_name.right().text() != "Type"
+        || expr_name.left().is_nil()
     {
         return None;
     }
 
-    let inner_entity_name = qualified_name.left();
+    let inner_entity_name = expr_name.left();
     if inner_entity_name.is_nil() {
         return None;
     }
@@ -106,7 +101,7 @@ fn analyze_unnecessary_typeof_type_node(
     }
 
     let c = &mut *tp.checker;
-    let (inner_symbol, inner_type) = resolve_entity_name_as_type(c, node, qualified_name.left());
+    let (inner_symbol, inner_type) = resolve_entity_name_as_type(c, node, expr_name.left());
     if inner_type.is_nil() {
         return None;
     }
@@ -139,15 +134,14 @@ fn resolve_entity_name_as_type(
         return (SymbolId::NIL, TypeId::NIL);
     }
 
-    let entity_node = entity_name;
-    if entity_node.is_nil() {
+    if entity_name.is_nil() {
         return (SymbolId::NIL, TypeId::NIL);
     }
 
-    match entity_node.kind() {
+    match entity_name.kind() {
         SyntaxKind::Identifier => {
             let mut symbol = c.resolve_name_exported(
-                entity_node.text(),
+                entity_name.text(),
                 location,
                 SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
                 false,
@@ -157,22 +151,18 @@ fn resolve_entity_name_as_type(
             (symbol, t)
         }
         SyntaxKind::QualifiedName => {
-            let qualified_name = entity_node;
-            if qualified_name.is_nil()
-                || qualified_name.left().is_nil()
-                || qualified_name.right().is_nil()
-            {
+            if entity_name.is_nil() || entity_name.left().is_nil() || entity_name.right().is_nil() {
                 return (SymbolId::NIL, TypeId::NIL);
             }
 
             let (left_symbol, left_type) =
-                resolve_entity_name_as_type(c, location, qualified_name.left());
+                resolve_entity_name_as_type(c, location, entity_name.left());
             let mut member_symbol = resolve_qualified_type_member(
                 c,
                 location,
                 left_symbol,
                 left_type,
-                qualified_name.right().text(),
+                entity_name.right().text(),
             );
             member_symbol = resolve_alias_symbol(c, member_symbol);
             let t = resolved_symbol_type(c, member_symbol, location);

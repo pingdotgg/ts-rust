@@ -397,9 +397,8 @@ impl<P: ProgramView> LanguageService<P> {
 // isDefinedInLibraryFile checks if a declaration is from a default library file (e.g., lib.d.ts).
 pub fn is_defined_in_library_file<P: ProgramView>(program: &P, declaration: Node) -> bool {
     let decl_source_file = get_source_file_of_node(declaration);
-    program.is_source_file_default_library(&tspath::Path(
-        source_file_info(decl_source_file).path.clone(),
-    )) && tspath::is_declaration_file_name(source_file_file_name(decl_source_file))
+    program.is_source_file_default_library(source_file_info(decl_source_file).path())
+        && tspath::is_declaration_file_name(source_file_file_name(decl_source_file))
 }
 
 // Go: ls/rename.go:255 wouldRenameInOtherNodeModules

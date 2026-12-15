@@ -919,15 +919,15 @@ fn test_normalize_path_drive_root() {
 #[test]
 fn test_to_path() {
     assert_eq!(
-        tspath::to_path("file.ext", "path/to", false).0,
+        tspath::to_path("file.ext", "path/to", false).as_str(),
         "path/to/file.ext"
     );
     assert_eq!(
-        tspath::to_path("file.ext", "/path/to", true).0,
+        tspath::to_path("file.ext", "/path/to", true).as_str(),
         "/path/to/file.ext"
     );
     assert_eq!(
-        tspath::to_path("/path/to/../file.ext", "path/to", true).0,
+        tspath::to_path("/path/to/../file.ext", "path/to", true).as_str(),
         "/path/file.ext"
     );
     // ts#64544: a dynamic file name keeps its case.
@@ -937,7 +937,7 @@ fn test_to_path() {
             "/",
             false
         )
-        .0,
+        .as_str(),
         "^/~ts-uri~/custom/ts-nul-authority/CaseSensitive.ts"
     );
 }
@@ -1292,7 +1292,7 @@ fn test_untitled_path_handling() {
     );
     let current_dir = "/home/user/project";
     assert_eq!(
-        tspath::to_path(untitled_path, current_dir, true).0,
+        tspath::to_path(untitled_path, current_dir, true).as_str(),
         "^/untitled/ts-nul-authority/Untitled-2",
         "ToPath should not resolve untitled paths against current directory"
     );
@@ -1589,8 +1589,8 @@ fn test_path_contains_path_is_path_key() {
         ("", "/a", false),
     ];
     for &(parent, child, contained) in cases {
-        let parent = tspath::Path(parent.to_string());
-        let child = tspath::Path(child.to_string());
+        let parent = tspath::Path::from(parent.to_string());
+        let child = tspath::Path::from(child.to_string());
         assert_eq!(
             parent.contains_path(&child),
             contained,

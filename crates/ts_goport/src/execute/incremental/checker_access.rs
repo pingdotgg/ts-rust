@@ -39,11 +39,10 @@ pub fn get_parse_file_redirect(file_name: &str) -> String {
 // Go: compiler/program.go:2226 GetResolvedTypeReferenceDirectives (the
 // resolutions of one file, in the map order)
 // PORT: Go returns the program's map. The frontend program is not
-// `'static`, so this returns the values of the file's entry. The map key is
-// a `Path`; `Borrow<str>` looks it up without a copy of the path.
+// `'static`, so this returns the values of the file's entry.
 #[must_use]
 pub fn get_resolved_type_reference_directives_in_file(
-    path: &str,
+    path: &Path,
 ) -> Vec<Rc<ResolvedTypeReferenceDirective>> {
     frontend_program()
         .get_resolved_type_reference_directives()
@@ -54,7 +53,7 @@ pub fn get_resolved_type_reference_directives_in_file(
 
 // Go: compiler/program.go:1829 GetDefaultLibFile
 #[must_use]
-pub fn get_default_lib_file(path: &Path) -> Option<Rc<LibFile>> {
+pub fn get_default_lib_file(path: &Path) -> Option<Arc<LibFile>> {
     frontend_program().lib_files.get(path).cloned()
 }
 
@@ -125,7 +124,7 @@ mod tests {
     /// The package.json cache key of `file_name` (Go `tspath.Path`). On a
     /// case-insensitive file system (macOS) the key is in lower case.
     fn cache_key(file_name: &str) -> String {
-        to_path(file_name, "", osvfs_fs().use_case_sensitive_file_names()).0
+        to_path(file_name, "", osvfs_fs().use_case_sensitive_file_names()).into_string()
     }
 
     // specstat1 (realworld3 gap 3): the package.json lookups that module
@@ -161,7 +160,7 @@ mod tests {
         .unwrap();
         let mut entries = Vec::new();
         package_json_cache_entries(|key, entry| {
-            entries.push((key.0.clone(), entry.directory_exists, entry.exists));
+            entries.push((key.to_string(), entry.directory_exists, entry.exists));
             true
         });
         drop(_scope);
@@ -236,7 +235,7 @@ mod tests {
         let _scope = crate::core::enter_program(Some(new));
         let mut entries = Vec::new();
         package_json_cache_entries(|key, entry| {
-            entries.push((key.0.clone(), entry.directory_exists, entry.exists));
+            entries.push((key.to_string(), entry.directory_exists, entry.exists));
             true
         });
         drop(_scope);

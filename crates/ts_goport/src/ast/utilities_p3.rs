@@ -1,7 +1,10 @@
 //! Go `internal/ast/utilities.go` lines 1806-2728.
 
+use crate::frontend::tspath::file_extension_is_one_of;
 use crate::gostd::slices::go_ptr_slice_grow;
 use crate::prelude::*;
+use goport_cell::known;
+use smallvec::SmallVec;
 
 // Go: ast/utilities.go:1913 GetSuperContainer
 pub fn get_super_container(node: Node, stop_on_functions: bool) -> Node {
@@ -194,10 +197,6 @@ pub fn get_import_type_node_literal(node: Node) -> Node {
 }
 
 // Go: ast/utilities.go:2046 IsExpressionNode
-pub fn is_expression_node(node: Node) -> bool {
-    is_expression_node_ref(NodeRef::new(node))
-}
-
 /// The kind test of Go `IsJSDocLinkLike` (`is_js_doc_link_like`).
 #[inline]
 fn is_js_doc_link_like_kind(kind: SyntaxKind) -> bool {
@@ -207,10 +206,7 @@ fn is_js_doc_link_like_kind(kind: SyntaxKind) -> bool {
     )
 }
 
-/// `is_expression_node` on the view of the node.
-// PERF: noderef1 G1. The node and its parents are read through views
-// (`NodeRef`): one registry lookup per node, not one per field read.
-pub fn is_expression_node_ref(node: NodeRef) -> bool {
+pub fn is_expression_node(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::SuperKeyword
         | SyntaxKind::NullKeyword
@@ -250,7 +246,7 @@ pub fn is_expression_node_ref(node: NodeRef) -> bool {
         SyntaxKind::MetaProperty => {
             // `import.<phase>` in `import.<phase>(...)` is not an expression
             let parent = node.parent();
-            !is_import_call(parent.node()) || parent.expression() != node.node()
+            !is_import_call(parent) || parent.expression() != node
         }
         SyntaxKind::ExpressionWithTypeArguments => {
             node.parent().kind() != SyntaxKind::HeritageClause
@@ -266,13 +262,13 @@ pub fn is_expression_node_ref(node: NodeRef) -> bool {
             parent_kind == SyntaxKind::TypeQuery
                 || is_js_doc_link_like_kind(parent_kind)
                 || parent_kind == SyntaxKind::JsDocNameReference
-                || is_jsx_tag_name_of(node.node(), parent)
+                || is_jsx_tag_name(node)
         }
         SyntaxKind::PrivateIdentifier => {
             let parent = node.parent();
             parent.kind() == SyntaxKind::BinaryExpression
-                && parent.node().left() == node.node()
-                && parent.node().operator_token().kind() == SyntaxKind::InKeyword
+                && parent.left() == node
+                && parent.operator_token().kind() == SyntaxKind::InKeyword
         }
         SyntaxKind::Identifier => {
             let parent = node.parent();
@@ -280,30 +276,25 @@ pub fn is_expression_node_ref(node: NodeRef) -> bool {
             if parent_kind == SyntaxKind::TypeQuery
                 || is_js_doc_link_like_kind(parent_kind)
                 || parent_kind == SyntaxKind::JsDocNameReference
-                || is_jsx_tag_name_of(node.node(), parent)
+                || is_jsx_tag_name(node)
             {
                 return true;
             }
             // Go `fallthrough` into the literal case.
-            is_in_expression_context_of(node.node(), parent)
+            is_in_expression_context(node)
         }
         SyntaxKind::NumericLiteral
         | SyntaxKind::BigIntLiteral
         | SyntaxKind::StringLiteral
         | SyntaxKind::NoSubstitutionTemplateLiteral
-        | SyntaxKind::ThisKeyword => is_in_expression_context_of(node.node(), node.parent()),
+        | SyntaxKind::ThisKeyword => is_in_expression_context(node),
         _ => false,
     }
 }
 
 // Go: ast/utilities.go:2081 IsInExpressionContext
 pub fn is_in_expression_context(node: Node) -> bool {
-    is_in_expression_context_of(node, NodeRef::new(node).parent())
-}
-
-/// `is_in_expression_context(node)`, where `parent` is the view of the
-/// parent of `node`.
-pub fn is_in_expression_context_of(node: Node, parent: NodeRef) -> bool {
+    let parent = node.parent();
     match parent.kind() {
         SyntaxKind::VariableDeclaration
         | SyntaxKind::Parameter
@@ -330,8 +321,8 @@ pub fn is_in_expression_context_of(node: Node, parent: NodeRef) -> bool {
         SyntaxKind::ForStatement => {
             let initializer = parent.initializer();
             initializer == node && initializer.kind() != SyntaxKind::VariableDeclarationList
-                || parent.node().condition() == node
-                || parent.node().incrementor() == node
+                || parent.condition() == node
+                || parent.incrementor() == node
         }
         SyntaxKind::ForInStatement | SyntaxKind::ForOfStatement => {
             let initializer = parent.initializer();
@@ -343,38 +334,21 @@ pub fn is_in_expression_context_of(node: Node, parent: NodeRef) -> bool {
         | SyntaxKind::JsxSpreadAttribute
         | SyntaxKind::SpreadAssignment => true,
         SyntaxKind::ExpressionWithTypeArguments => {
-            parent.expression() == node && !is_part_of_type_node(parent.node())
+            parent.expression() == node && !is_part_of_type_node(parent)
         }
-        SyntaxKind::ShorthandPropertyAssignment => {
-            parent.node().object_assignment_initializer() == node
-        }
+        SyntaxKind::ShorthandPropertyAssignment => parent.object_assignment_initializer() == node,
         SyntaxKind::FunctionExpression | SyntaxKind::ClassExpression => {
             // The name of a function or class expression is a declaration name, not an expression.
             parent.name() != node
         }
-        _ => is_expression_node_ref(parent),
+        _ => is_expression_node(parent),
     }
 }
 
 // Go: ast/utilities.go:2110 IsPartOfTypeNode
-// PERF: noderef1 G2. The node and its parents are read through views
-// (`NodeRef`): one registry lookup for the node, none for a parent in its
-// store.
 pub fn is_part_of_type_node(node: Node) -> bool {
-    let node = NodeRef::new(node);
-    is_part_of_type_node_of(node, node.kind())
-}
-
-/// `is_part_of_type_node` of the view `node` whose kind `kind` the caller
-/// has read already.
-// PERF: deferbody1. `for_each_yield_expression` reads the kind of each node
-// it walks; Go `IsPartOfTypeNode` reads the same `node.Kind` field again,
-// which here was one more registry lookup and kind load per node.
-pub fn is_part_of_type_node_of(node: NodeRef, kind: SyntaxKind) -> bool {
-    debug_assert_eq!(kind, node.kind());
-    if (kind as u16) >= (SyntaxKind::FIRST_TYPE_NODE as u16)
-        && (kind as u16) <= (SyntaxKind::LAST_TYPE_NODE as u16)
-    {
+    let kind = node.kind();
+    if kind >= SyntaxKind::FIRST_TYPE_NODE && kind <= SyntaxKind::LAST_TYPE_NODE {
         return true;
     }
     match kind {
@@ -395,7 +369,7 @@ pub fn is_part_of_type_node_of(node: NodeRef, kind: SyntaxKind) -> bool {
             return node.parent().kind() != SyntaxKind::VoidExpression;
         }
         SyntaxKind::ExpressionWithTypeArguments => {
-            return is_part_of_type_expression_with_type_arguments(node.node());
+            return is_part_of_type_expression_with_type_arguments(node);
         }
         SyntaxKind::TypeParameter => {
             return matches!(
@@ -406,20 +380,20 @@ pub fn is_part_of_type_node_of(node: NodeRef, kind: SyntaxKind) -> bool {
         SyntaxKind::Identifier => {
             let parent = node.parent();
             match parent.kind() {
-                SyntaxKind::QualifiedName if parent.node().right() == node.node() => {
-                    return is_part_of_type_node_in_parent_of(parent.node(), parent.parent());
+                SyntaxKind::QualifiedName if parent.right() == node => {
+                    return is_part_of_type_node_in_parent(parent);
                 }
-                SyntaxKind::PropertyAccessExpression if parent.name() == node.node() => {
-                    return is_part_of_type_node_in_parent_of(parent.node(), parent.parent());
+                SyntaxKind::PropertyAccessExpression if parent.name() == node => {
+                    return is_part_of_type_node_in_parent(parent);
                 }
                 _ => {}
             }
-            return is_part_of_type_node_in_parent_of(node.node(), parent);
+            return is_part_of_type_node_in_parent(node);
         }
         SyntaxKind::QualifiedName
         | SyntaxKind::PropertyAccessExpression
         | SyntaxKind::ThisKeyword => {
-            return is_part_of_type_node_in_parent_of(node.node(), node.parent());
+            return is_part_of_type_node_in_parent(node);
         }
         _ => {}
     }
@@ -428,18 +402,13 @@ pub fn is_part_of_type_node_of(node: NodeRef, kind: SyntaxKind) -> bool {
 
 // Go: ast/utilities.go:2141 isPartOfTypeNodeInParent
 pub fn is_part_of_type_node_in_parent(node: Node) -> bool {
-    is_part_of_type_node_in_parent_of(node, NodeRef::new(node).parent())
-}
-
-/// `is_part_of_type_node_in_parent(node)`, where `parent` is the view of
-/// the parent of `node`.
-fn is_part_of_type_node_in_parent_of(node: Node, parent: NodeRef) -> bool {
+    let parent = node.parent();
     let parent_kind = parent.kind();
     if parent_kind == SyntaxKind::TypeQuery {
         return false;
     }
     if parent_kind == SyntaxKind::ImportType {
-        return !parent.node().is_type_of();
+        return !parent.is_type_of();
     }
 
     // Do not recursively call isPartOfTypeNode on the parent. In the example:
@@ -448,17 +417,15 @@ fn is_part_of_type_node_in_parent_of(node: Node, parent: NodeRef) -> bool {
     //
     // Calling isPartOfTypeNode would consider the qualified name A.B a type node.
     // Only C and A.B.C are type nodes.
-    if (parent_kind as u16) >= (SyntaxKind::FIRST_TYPE_NODE as u16)
-        && (parent_kind as u16) <= (SyntaxKind::LAST_TYPE_NODE as u16)
-    {
+    if parent_kind >= SyntaxKind::FIRST_TYPE_NODE && parent_kind <= SyntaxKind::LAST_TYPE_NODE {
         return true;
     }
     match parent_kind {
         SyntaxKind::ExpressionWithTypeArguments => {
-            return is_part_of_type_expression_with_type_arguments(parent.node());
+            return is_part_of_type_expression_with_type_arguments(parent);
         }
         SyntaxKind::TypeParameter => {
-            return node == parent.node().constraint();
+            return node == parent.constraint();
         }
         SyntaxKind::VariableDeclaration
         | SyntaxKind::Parameter
@@ -481,9 +448,7 @@ fn is_part_of_type_node_in_parent_of(node: Node, parent: NodeRef) -> bool {
         SyntaxKind::CallExpression
         | SyntaxKind::NewExpression
         | SyntaxKind::TaggedTemplateExpression => {
-            // PERF: deferbody1. Go `slices.Contains` reads the list in place;
-            // `to_vec` made a heap copy of it for each test.
-            return parent.node().type_arguments().iter().any(|a| a == node);
+            return parent.type_arguments().iter().any(|a| a == node);
         }
         _ => {}
     }
@@ -513,8 +478,8 @@ pub fn is_js_doc_link_like(node: Node) -> bool {
 
 // Go: ast/utilities.go:2186 IsJSDocTag
 pub fn is_js_doc_tag(node: Node) -> bool {
-    (node.kind() as u16) >= (SyntaxKind::FIRST_JS_DOC_TAG_NODE as u16)
-        && (node.kind() as u16) <= (SyntaxKind::LAST_JS_DOC_TAG_NODE as u16)
+    node.kind() >= SyntaxKind::FIRST_JS_DOC_TAG_NODE
+        && node.kind() <= SyntaxKind::LAST_JS_DOC_TAG_NODE
 }
 
 // Go: ast/utilities.go:2190 IsSuperCall
@@ -523,13 +488,7 @@ pub fn is_super_call(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:2194 IsImportCall
-// PERF: portonly1 item 5. Go reads `node.Kind`, `Expression()` and `e.Kind`
-// as fields. Here the call's kind and expression come from one view of the
-// node (`NodeRef`: the kinds and child columns), and `e`'s kind is read once:
-// `IsImportPhaseMetaProperty` is false at once unless `e` is a MetaProperty
-// (`is_import_meta_property` tests that first).
 pub fn is_import_call(node: Node) -> bool {
-    let node = NodeRef::new(node);
     if node.kind() != SyntaxKind::CallExpression {
         return false;
     }
@@ -622,49 +581,32 @@ pub fn entity_name_to_string(
 }
 
 // Go: ast/utilities.go:2257 GetTextOfPropertyName
-pub fn get_text_of_property_name(name: Node) -> String {
-    let (text, _) = try_get_text_of_property_name(name);
-    text
+pub fn get_text_of_property_name(name: Node) -> &'static str {
+    try_get_text_of_property_name(name).0
 }
 
 // Go: ast/utilities.go:2262 TryGetTextOfPropertyName
-// PORT: this returns an owned copy. `try_get_property_name_text` is the
-// same with no copy.
-pub fn try_get_text_of_property_name(name: Node) -> (String, bool) {
-    match try_get_property_name_text(name) {
-        Some(text) => (text.into_owned(), true),
-        None => (String::new(), false),
-    }
-}
-
-// Go: ast/utilities.go:2262 TryGetTextOfPropertyName
-// PORT: Go returns the node's string with no copy. This borrows the
-// `'static` node text in the same way. Only a JsxNamespacedName makes a
-// new string. `None` is Go's `"", false`.
-// PERF: pathsdiag1. `for_each_property_assignment` reads the name of each
-// property it passes. An owned copy for each one was one malloc and free
-// per step of the O(N^2) `paths` diagnostics (Bun 0137).
-pub fn try_get_property_name_text(name: Node) -> Option<std::borrow::Cow<'static, str>> {
+pub fn try_get_text_of_property_name(name: Node) -> (&'static str, bool) {
     match name.kind() {
         SyntaxKind::Identifier
         | SyntaxKind::PrivateIdentifier
         | SyntaxKind::StringLiteral
         | SyntaxKind::NumericLiteral
         | SyntaxKind::BigIntLiteral
-        | SyntaxKind::NoSubstitutionTemplateLiteral => Some(name.text().into()),
-        SyntaxKind::ComputedPropertyName => is_string_or_numeric_literal_like(name.expression())
-            .then(|| name.expression().text().into()),
-        SyntaxKind::JsxNamespacedName => {
-            Some(format!("{}:{}", name.namespace().text(), name.name().text()).into())
+        | SyntaxKind::NoSubstitutionTemplateLiteral
+        | SyntaxKind::JsxNamespacedName => (name.text(), true),
+        SyntaxKind::ComputedPropertyName
+            if is_string_or_numeric_literal_like(name.expression()) =>
+        {
+            (name.expression().text(), true)
         }
-        _ => None,
+        _ => ("", false),
     }
 }
 
 // Go: ast/utilities.go:2277 IsJSDocNode
 pub fn is_js_doc_node(node: Node) -> bool {
-    (node.kind() as u16) >= (SyntaxKind::FIRST_JS_DOC_NODE as u16)
-        && (node.kind() as u16) <= (SyntaxKind::LAST_JS_DOC_NODE as u16)
+    node.kind() >= SyntaxKind::FIRST_JS_DOC_NODE && node.kind() <= SyntaxKind::LAST_JS_DOC_NODE
 }
 
 // Go: ast/utilities.go:2281 IsNonWhitespaceToken
@@ -697,12 +639,9 @@ pub fn get_new_target_container(node: Node) -> Node {
 }
 
 // Go: ast/utilities.go:2300 GetEnclosingBlockScopeContainer
-// PERF: checkid1. Each node and its parent are read through views
-// (`find_ancestor_ref`); the parent is read only for a `Block`, the one
-// kind whose test reads it. Same tests as `is_block_scope`.
 pub fn get_enclosing_block_scope_container(node: Node) -> Node {
-    find_ancestor_ref(node.parent(), |current: NodeRef| {
-        is_block_scope_kind(current.kind(), || current.parent().kind_or_unknown())
+    find_ancestor(node.parent(), |current| {
+        is_block_scope(current, current.parent())
     })
 }
 
@@ -900,14 +839,53 @@ impl Ancestors {
 // the specifier, and the state differs from the real scope in both directions. The port keeps Go's arrays and
 // capacities so that each walk reads what Go reads. `visited` is keyed by the Node handle instead of Go
 // `NodeId` (same identity).
-#[derive(Default)]
-struct ModuleInstanceWalk {
+struct ModuleInstanceWalk<'a> {
     visited: FxHashMap<Node, ModuleInstanceState>,
     // The slots of all live backing arrays, one array after the other.
     slots: Vec<Node>,
+    searched: &'a mut SearchedBlocks,
 }
 
-impl ModuleInstanceWalk {
+/// The blocks of a file that getModuleInstanceStateForAliasTarget searched: how often, and from the search
+/// `SEARCHES_BEFORE_INDEX` on their statements by name.
+#[derive(Default)]
+pub struct SearchedBlocks(FxHashMap<Node, (u32, FxHashMap<Name, NamedStatements>)>);
+
+// The statements of a block that have one name, in block order.
+type NamedStatements = SmallVec<[Node; 4]>;
+
+// A block with fewer searches than this gets no index. lucide-react has 1,700 names in one `export {}`, and
+// 1,700 namespaces that each export 2 names of the file. Most blocks have a few searches.
+const SEARCHES_BEFORE_INDEX: u32 = 8;
+
+impl SearchedBlocks {
+    // The statements of `block` for which `node_has_name(statement, id)` is true.
+    // PERF: Go tests each statement in each search, which is quadratic.
+    fn statements_named(&mut self, block: Node, id: Node) -> NamedStatements {
+        let (searches, index) = self.0.entry(block).or_default();
+        *searches += 1;
+        if *searches < SEARCHES_BEFORE_INDEX {
+            return block
+                .statements()
+                .into_iter()
+                .filter(|&statement| node_has_name(statement, id))
+                .collect();
+        }
+        if *searches == SEARCHES_BEFORE_INDEX {
+            for statement in block.statements() {
+                each_name_of(statement, &mut |name| {
+                    let named = index.entry(name).or_default();
+                    if named.last() != Some(&statement) {
+                        named.push(statement);
+                    }
+                });
+            }
+        }
+        index.get(&id.name_text()).cloned().unwrap_or_default()
+    }
+}
+
+impl ModuleInstanceWalk<'_> {
     // Push a virtual parent pointer onto `ancestors` and return it.
     // PORT: Go `append(ancestors, parent)`. `stack_store` is true while the calling frame's 32-byte stack store
     // for this append is unused: for an append that does not escape, Go 1.27 gives the first append to an
@@ -987,6 +965,14 @@ const MAX_KEPT_WALK_SLOTS: usize = 1 << 16;
 
 // Go: ast/utilities.go:2451 GetModuleInstanceState
 pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
+    get_module_instance_state_in(node, &mut SearchedBlocks::default())
+}
+
+/// `get_module_instance_state` for a caller that asks for many modules of one file.
+pub fn get_module_instance_state_in(
+    node: Node,
+    searched: &mut SearchedBlocks,
+) -> ModuleInstanceState {
     // PORT: Go passes a nil `visited` map and getModuleInstanceStateCached allocates it on first use.
     // Every later call shares that map, so allocating it here is equivalent.
     // PERF: `slots` is the empty buffer of an earlier call. Every backing array is written in full when it is
@@ -994,6 +980,7 @@ pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
     let mut walk = ModuleInstanceWalk {
         visited: FxHashMap::default(),
         slots: WALK_SLOTS.take(),
+        searched,
     };
     let state = get_module_instance_state_unexported(node, Ancestors::NIL, &mut walk);
     let mut slots = walk.slots;
@@ -1011,7 +998,7 @@ pub fn get_module_instance_state(node: Node) -> ModuleInstanceState {
 fn get_module_instance_state_unexported(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     let body = node.body();
     if body.is_some() {
@@ -1026,7 +1013,7 @@ fn get_module_instance_state_unexported(
 fn get_module_instance_state_cached(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     if let Some(&cached) = walk.visited.get(&node) {
         if cached != ModuleInstanceState::UNKNOWN {
@@ -1049,7 +1036,7 @@ fn get_module_instance_state_cached(
 fn get_module_instance_state_worker(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     // A module is uninstantiated if it contains only
     match node.kind() {
@@ -1127,14 +1114,13 @@ fn get_module_instance_state_worker(
 fn get_module_instance_state_for_alias_target(
     node: Node,
     ancestors: Ancestors,
-    walk: &mut ModuleInstanceWalk,
+    walk: &mut ModuleInstanceWalk<'_>,
 ) -> ModuleInstanceState {
     let name = node.property_name_or_name();
     if name.kind() != SyntaxKind::Identifier {
         // Skip for invalid syntax like this: export { "x" }
         return ModuleInstanceState::INSTANTIATED;
     }
-    let name_text = name.text_name();
     // PORT: the frame's stack store for the push below. One store serves every iteration of the loop, so only
     // the first push onto an empty stack gets it (see push_ancestor).
     let mut stack_store = true;
@@ -1143,25 +1129,20 @@ fn get_module_instance_state_for_alias_target(
         if is_block(p) || is_module_block(p) || is_source_file(p) {
             let mut found = ModuleInstanceState::UNKNOWN;
             let statements_ancestors = walk.push_ancestor(ancestors, p, &mut stack_store);
-            // PERF: the lists are read in place, as Go ranges over them. A heap copy of each block's statements for
-            // each specifier was about half of deep-nested-1500-preserve (followups82).
-            for statement in p.statements() {
-                if node_has_name(statement, &name_text) {
-                    let state =
-                        get_module_instance_state_cached(statement, statements_ancestors, walk);
-                    if found == ModuleInstanceState::UNKNOWN || state > found {
-                        found = state;
-                    }
-                    if found == ModuleInstanceState::INSTANTIATED {
-                        return found;
-                    }
-                    if statement.kind() == SyntaxKind::ImportEqualsDeclaration {
-                        // Treat re-exports of import aliases as instantiated since they're ambiguous. This is consistent
-                        // with `export import x = mod.x` being treated as instantiated:
-                        //   import x = mod.x;
-                        //   export { x };
-                        found = ModuleInstanceState::INSTANTIATED;
-                    }
+            for statement in walk.searched.statements_named(p, name) {
+                let state = get_module_instance_state_cached(statement, statements_ancestors, walk);
+                if found == ModuleInstanceState::UNKNOWN || state > found {
+                    found = state;
+                }
+                if found == ModuleInstanceState::INSTANTIATED {
+                    return found;
+                }
+                if statement.kind() == SyntaxKind::ImportEqualsDeclaration {
+                    // Treat re-exports of import aliases as instantiated since they're ambiguous. This is consistent
+                    // with `export import x = mod.x` being treated as instantiated:
+                    //   import x = mod.x;
+                    //   export { x };
+                    found = ModuleInstanceState::INSTANTIATED;
                 }
             }
             if found != ModuleInstanceState::UNKNOWN {
@@ -1184,13 +1165,10 @@ pub fn is_instantiated_module(node: Node, preserve_const_enums: bool) -> bool {
 }
 
 // Go: ast/utilities.go:2578 NodeHasName
-// PORT: Go takes the id node and reads id.Text() on each call. The caller reads it once as a Name.
-// PERF: bindscan1. A frozen store Identifier compares name ids (Node::text_is), not texts. On T3 web this
-// path cost 2.4x Go, most of it in text reads and string compares.
-pub fn node_has_name(statement: Node, id_name: &Name) -> bool {
+pub fn node_has_name(statement: Node, id: Node) -> bool {
     let name = statement.name();
     if name.is_some() {
-        return is_identifier(name) && name.text_is(id_name);
+        return is_identifier(name) && name.name_text() == id.name_text();
     }
     if is_variable_statement(statement) {
         return statement
@@ -1198,9 +1176,23 @@ pub fn node_has_name(statement: Node, id_name: &Name) -> bool {
             .declarations()
             .nodes()
             .iter()
-            .any(|d| node_has_name(d, id_name));
+            .any(|d| node_has_name(d, id));
     }
     false
+}
+
+// Calls `add` with each name for which `node_has_name(statement, name)` is true.
+fn each_name_of(statement: Node, add: &mut dyn FnMut(Name)) {
+    let name = statement.name();
+    if name.is_some() {
+        if is_identifier(name) {
+            add(name.name_text());
+        }
+    } else if is_variable_statement(statement) {
+        for declaration in statement.declaration_list().declarations().nodes() {
+            each_name_of(declaration, add);
+        }
+    }
 }
 
 // Go: ast/utilities.go:2590 IsInternalModuleImportEqualsDeclaration
@@ -1220,32 +1212,17 @@ pub fn is_const_assertion(node: Node) -> bool {
     false
 }
 
-/// `const`, interned once for `is_const_type_reference`.
-static CONST_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("const"));
-
 // Go: ast/utilities.go:2602 IsConstTypeReference
-// PERF: U1 (a). Compares name ids (`Node::text_is`), with no text load.
 pub fn is_const_type_reference(node: Node) -> bool {
     is_type_reference_node(node)
         && node.type_arguments().len() == 0
         && is_identifier(node.type_name())
-        && node.type_name().text_is(&CONST_NAME)
+        && node.type_name().name_text().0 == known!("const")
 }
 
 // Go: ast/utilities.go:2606 IsGlobalSourceFile
 pub fn is_global_source_file(node: Node) -> bool {
     node.kind() == SyntaxKind::SourceFile && !is_external_or_common_js_module(node)
-}
-
-// Go: ast/utilities.go:2610 IsParameterLike
-pub fn is_parameter_like(node: Node) -> bool {
-    match node.kind() {
-        SyntaxKind::Parameter | SyntaxKind::TypeParameter => {
-            return true;
-        }
-        _ => {}
-    }
-    false
 }
 
 // Go: ast/utilities.go:2618 GetDeclarationOfKind
@@ -1260,7 +1237,7 @@ pub fn get_declaration_of_kind(symbol: SymbolId, kind: SyntaxKind) -> Node {
 
 // Go: ast/utilities.go:2627 FindConstructorDeclaration
 pub fn find_constructor_declaration(node: Node) -> Node {
-    for member in node.members().to_vec() {
+    for member in node.members() {
         if is_constructor_declaration(member) && node_is_present(member.body()) {
             return member;
         }
@@ -1334,23 +1311,15 @@ pub fn is_default_import(
     false
 }
 
-// PORT: Go `tspath.FileExtensionIsOneOf`; tspath has no port in this crate, so
-// this private copy follows `tspath.FileExtensionIs` exactly.
-fn file_extension_is_one_of_p3(path: &str, extensions: &[&str]) -> bool {
-    extensions
-        .iter()
-        .any(|ext| path.len() > ext.len() && path.ends_with(ext))
-}
-
 // Go: ast/utilities.go:2681 GetImpliedNodeFormatForFile
 pub fn get_implied_node_format_for_file(path: &str, package_json_type: &str) -> ModuleKind {
     // Go core.ResolutionModeNone / ESM / CommonJS are ModuleKind None / ESNext / CommonJS.
     let mut implied_node_format = ModuleKind::NONE;
-    if file_extension_is_one_of_p3(path, &[".d.mts", ".mts", ".mjs"]) {
+    if file_extension_is_one_of(path, &[".d.mts", ".mts", ".mjs"]) {
         implied_node_format = ModuleKind::ES_NEXT;
-    } else if file_extension_is_one_of_p3(path, &[".d.cts", ".cts", ".cjs"]) {
+    } else if file_extension_is_one_of(path, &[".d.cts", ".cts", ".cjs"]) {
         implied_node_format = ModuleKind::COMMON_JS;
-    } else if file_extension_is_one_of_p3(path, &[".d.ts", ".ts", ".tsx", ".js", ".jsx"]) {
+    } else if file_extension_is_one_of(path, &[".d.ts", ".ts", ".tsx", ".js", ".jsx"]) {
         implied_node_format = if package_json_type == "module" {
             ModuleKind::ES_NEXT
         } else {
@@ -1389,13 +1358,13 @@ pub fn get_implied_node_format_for_emit_worker(
     }
     if source_file_meta_data.implied_node_format == ModuleKind::COMMON_JS
         && (source_file_meta_data.package_json_type == "commonjs"
-            || file_extension_is_one_of_p3(file_name, &[".cjs", ".cts"]))
+            || file_extension_is_one_of(file_name, &[".cjs", ".cts"]))
     {
         return ModuleKind::COMMON_JS;
     }
     if source_file_meta_data.implied_node_format == ModuleKind::ES_NEXT
         && (source_file_meta_data.package_json_type == "module"
-            || file_extension_is_one_of_p3(file_name, &[".mjs", ".mts"]))
+            || file_extension_is_one_of(file_name, &[".mjs", ".mts"]))
     {
         return ModuleKind::ES_NEXT;
     }
@@ -1489,7 +1458,7 @@ pub fn get_node_at_position(file: Node, position: i32, include_js_doc: bool) -> 
     loop {
         let mut child = Node::NIL;
         if include_js_doc {
-            for jsdoc in current.js_doc(file).to_vec() {
+            for jsdoc in current.js_doc(file) {
                 if node_contains_position(jsdoc, position) {
                     child = jsdoc;
                     break;
@@ -1514,32 +1483,18 @@ pub fn get_node_at_position(file: Node, position: i32, include_js_doc: bool) -> 
 
 // Go: ast/utilities.go:2813 nodeContainsPosition
 pub fn node_contains_position(node: Node, position: i32) -> bool {
-    (node.kind() as u16) >= (SyntaxKind::FIRST_NODE as u16)
+    node.kind() >= SyntaxKind::FIRST_NODE
         && node.pos() <= position
         && (position < node.end() || position == node.end() && node.kind() == SyntaxKind::EndOfFile)
 }
 
-/// `get_node_at_position` for a series of positions in one tree that does
-/// not change between the calls. It gives the node that
-/// `get_node_at_position` gives for each position. It is fast when the
-/// positions never go down; a smaller position descends from the root.
-// PERF: loadcrit1 step 0. `for_each_dynamic_import_or_require_call` looks up
-// each `import`/`require` word. Go descends from the root for each word and
-// checks the children of each level in order (ast/utilities.go:2705). A
-// `.d.ts` file with a wide type literal (@redis/client
-// `commands/index.d.ts`: 743 members, 10,783 words) makes that
-// O(words x members). In the port each check also reads a store record that
-// the parse has not published yet (`loc_slow`, `kind_slow`), so this one
-// parse held the umami and directus loads for about 80 ms.
-//
-// The cursor also descends from the root for each position, and gives the
-// same first child at each level as Go's scan. It keeps the levels of the
-// last descent: each node with its children in `for_each_child` order and
-// `skip`, the count of leading children that contain no position from the
-// last one on. A later position only grows, so the scan of a level starts
-// at `skip`, and the children it passes cannot contain the position. This
-// holds for any tree shape (overlapping or unsorted children, JSDoc), so
-// the JS files use the cursor too.
+/// `get_node_at_position` for a series of positions in one tree. Go descends
+/// from the root for each `import` or `require` word and tests the children of
+/// each level in order. In a file with a wide type literal (@redis/client
+/// `commands/index.d.ts`: 743 members, 10,783 words) that takes words x members
+/// steps. The cursor keeps the levels of the last descent, each without the
+/// first children that no later position is in. So it gives the same first
+/// child at each level as Go, for any tree shape.
 #[derive(Default)]
 struct NodeAtPositionCursor {
     /// The levels of the last descent, root first. A level past the
@@ -1551,65 +1506,35 @@ struct NodeAtPositionCursor {
 
 struct CursorLevel {
     node: Node,
-    children: Vec<Node>,
-    /// No child before this index contains a position from
-    /// `NodeAtPositionCursor::last_position` on.
-    skip: usize,
+    /// The children from the first one that a position from
+    /// `NodeAtPositionCursor::last_position` on can be in.
+    rest: Children,
 }
 
 impl CursorLevel {
     fn new(node: Node) -> CursorLevel {
-        let mut level = CursorLevel {
+        CursorLevel {
             node,
-            children: Vec::new(),
-            skip: 0,
-        };
-        level.collect_children();
-        level
+            rest: node.iter_children(),
+        }
     }
 
-    fn reset(&mut self, node: Node) {
-        self.node = node;
-        self.children.clear();
-        self.skip = 0;
-        self.collect_children();
-    }
-
-    fn collect_children(&mut self) {
-        let children = &mut self.children;
-        self.node.for_each_child(|child| {
-            children.push(child);
-            false
-        });
-    }
-
-    /// The first child that contains `position` (Go's `ForEachChild` scan
-    /// in `GetNodeAtPosition`), or nil. Moves `skip` over the leading
-    /// children that contain no position from `position` on.
+    /// The first child that contains `position`, or nil.
     fn first_child_containing(&mut self, position: i32) -> Node {
-        let mut passed_only_dead = true;
-        for index in self.skip..self.children.len() {
-            let child = self.children[index];
-            let kind = child.kind();
-            let dead = if (kind as u16) < (SyntaxKind::FIRST_NODE as u16) {
-                true
-            } else {
-                let loc = child.loc();
-                // Go: ast/utilities.go:2813 nodeContainsPosition
-                if loc.pos() <= position
-                    && (position < loc.end()
-                        || position == loc.end() && kind == SyntaxKind::EndOfFile)
-                {
-                    return child;
-                }
-                // No later position is in it: the range left from
-                // `max(pos, position)` on is empty.
-                let from = loc.pos().max(position);
-                loc.end() < from || loc.end() == from && kind != SyntaxKind::EndOfFile
-            };
-            passed_only_dead &= dead;
-            if passed_only_dead {
-                self.skip = index + 1;
+        let mut children = self.rest.clone();
+        let mut passed_all = true;
+        while let Some(child) = children.next() {
+            if node_contains_position(child, position) {
+                return child;
+            }
+            // No later position is in it: the range left from
+            // `max(pos, position)` on is empty.
+            let from = child.pos().max(position);
+            passed_all &= child.kind() < SyntaxKind::FIRST_NODE
+                || child.end() < from
+                || child.end() == from && child.kind() != SyntaxKind::EndOfFile;
+            if passed_all {
+                self.rest = children.clone();
             }
         }
         Node::NIL
@@ -1618,12 +1543,11 @@ impl CursorLevel {
 
 impl NodeAtPositionCursor {
     // Go: ast/utilities.go:2785 GetNodeAtPosition
-    fn node_at(&mut self, file: Node, position: i32, include_js_doc: bool) -> Node {
+    /// `js_docs` is the JSDoc of the file, or `None` to leave it out.
+    fn node_at(&mut self, file: Node, position: i32, js_docs: Option<&JsDocCache>) -> Node {
         if position < self.last_position {
-            // The skips may pass the node of a smaller position. Go has no
-            // cursor and descends from the root for each position, so do
-            // that. The levels stay valid for `last_position` on.
-            return get_node_at_position(file, position, include_js_doc);
+            // The skips may pass the node of a smaller position.
+            self.levels.clear();
         }
         self.last_position = position;
         if self.levels.is_empty() {
@@ -1633,13 +1557,14 @@ impl NodeAtPositionCursor {
         loop {
             let current = self.levels[depth].node;
             let mut child = Node::NIL;
-            if include_js_doc {
-                for jsdoc in current.js_doc(file).to_vec() {
-                    if node_contains_position(jsdoc, position) {
-                        child = jsdoc;
-                        break;
-                    }
-                }
+            if let Some(js_docs) = js_docs
+                && current.flags().intersects(NodeFlags::HAS_JS_DOC)
+                && let Some(js_docs) = js_docs.get(&current)
+            {
+                child = js_docs
+                    .iter()
+                    .find(|js_doc| node_contains_position(*js_doc, position))
+                    .unwrap_or(Node::NIL);
             }
             if child.is_nil() {
                 child = self.levels[depth].first_child_containing(position);
@@ -1650,7 +1575,7 @@ impl NodeAtPositionCursor {
             depth += 1;
             match self.levels.get_mut(depth) {
                 None => self.levels.push(CursorLevel::new(child)),
-                Some(level) if level.node != child => level.reset(child),
+                Some(level) if level.node != child => *level = CursorLevel::new(child),
                 Some(_) => {}
             }
         }
@@ -1688,27 +1613,23 @@ pub fn find_import_or_require(text: &str, start: i32) -> (i32, i32) {
 }
 
 // Go: ast/utilities.go:2844 ForEachDynamicImportOrRequireCall
+// PORT: the parser calls this before it registers the file, so the text and
+// the JSDoc of the file are parameters. Only the walk of a JS file reads the
+// JSDoc, and the parser has all of it.
 pub fn for_each_dynamic_import_or_require_call(
     file: Node,
+    text: &str,
+    js_docs: &JsDocCache,
     include_type_space_imports: bool,
     require_string_literal_like_argument: bool,
     cb: &mut dyn FnMut(Node, Node) -> bool,
 ) -> bool {
     let is_java_script_file = is_in_js_file(file);
-    let text = source_file_text(file);
-    let include_js_doc = is_java_script_file && include_type_space_imports;
-    // PERF: loadcrit1 step 0. Go calls `GetNodeAtPosition` from the root for
-    // each word. The cursor gives the same node for each word (see
-    // `NodeAtPositionCursor`).
+    let js_docs = (is_java_script_file && include_type_space_imports).then_some(js_docs);
     let mut cursor = NodeAtPositionCursor::default();
-    let (mut last_index, mut size) = find_import_or_require(&text, 0);
+    let (mut last_index, mut size) = find_import_or_require(text, 0);
     while last_index >= 0 {
-        let node = cursor.node_at(file, last_index, include_js_doc);
-        debug_assert_eq!(
-            node,
-            get_node_at_position(file, last_index, include_js_doc),
-            "cursor node at {last_index}"
-        );
+        let node = cursor.node_at(file, last_index, js_docs);
         if is_java_script_file && is_require_call(node, require_string_literal_like_argument) {
             if cb(node, node.arguments().get(0)) {
                 return true;
@@ -1728,7 +1649,7 @@ pub fn for_each_dynamic_import_or_require_call(
         }
         // skip past import/require
         last_index += size;
-        (last_index, size) = find_import_or_require(&text, last_index);
+        (last_index, size) = find_import_or_require(text, last_index);
     }
     false
 }
@@ -1743,7 +1664,7 @@ mod node_at_position_cursor_tests {
         parse_source_file(
             &SourceFileParseOptions {
                 file_name: name.to_string(),
-                path: Path(name.to_string()),
+                path: Path::from(name.to_string()),
                 ..Default::default()
             },
             text,
@@ -1755,7 +1676,7 @@ mod node_at_position_cursor_tests {
     /// The cursor gives the node of `get_node_at_position` at every
     /// position in order, and at every `import`/`require` word (the
     /// positions of `for_each_dynamic_import_or_require_call`, also in
-    /// comments, strings and names), with and without JSDoc.
+    /// comments, strings and names). In a JS file also with the JSDoc.
     fn check(file: Node) {
         let text = source_file_text(file);
         let mut words = Vec::new();
@@ -1766,14 +1687,15 @@ mod node_at_position_cursor_tests {
         }
         assert!(!words.is_empty());
         let every = (0..=text.len() as i32).collect::<Vec<_>>();
-        for include_js_doc in [false, true] {
+        let info = source_file_info(file);
+        for js_docs in [None, is_in_js_file(file).then_some(&info.jsdoc_cache)] {
             for positions in [&every, &words] {
                 let mut cursor = NodeAtPositionCursor::default();
                 for &position in positions {
                     assert_eq!(
-                        cursor.node_at(file, position, include_js_doc),
-                        get_node_at_position(file, position, include_js_doc),
-                        "position {position}, JSDoc {include_js_doc}"
+                        cursor.node_at(file, position, js_docs),
+                        get_node_at_position(file, position, js_docs.is_some()),
+                        "position {position}"
                     );
                 }
             }
@@ -1849,15 +1771,13 @@ mod node_at_position_cursor_tests {
         wide += "};\nexport default _default;\n";
         let file = parse("/wide.d.ts", wide.leak(), ScriptKind::TS);
         let end = source_file_text(file).len() as i32;
-        for include_js_doc in [false, true] {
-            let mut cursor = NodeAtPositionCursor::default();
-            for position in (0..=end).chain((0..=end).rev()).chain(0..=end) {
-                assert_eq!(
-                    cursor.node_at(file, position, include_js_doc),
-                    get_node_at_position(file, position, include_js_doc),
-                    "position {position}, JSDoc {include_js_doc}"
-                );
-            }
+        let mut cursor = NodeAtPositionCursor::default();
+        for position in (0..=end).chain((0..=end).rev()).chain(0..=end) {
+            assert_eq!(
+                cursor.node_at(file, position, None),
+                get_node_at_position(file, position, false),
+                "position {position}"
+            );
         }
     }
 }
@@ -1868,24 +1788,53 @@ mod module_instance_state_tests {
     use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
     use crate::frontend::tspath::Path;
 
-    /// The state of namespace `O` in `body`, which goes in
-    /// `declare const y: number; declare namespace O { ... }`.
-    fn state_of_o(body: &str) -> ModuleInstanceState {
-        let text: &'static str =
-            format!("export {{}};\ndeclare const y: number;\ndeclare namespace O {{\n{body}\n}}\n")
-                .leak();
+    /// The namespaces at the top of a file with `text`.
+    fn namespaces(text: String) -> Vec<Node> {
+        let text: &'static str = text.leak();
         let options = SourceFileParseOptions {
             file_name: "/index.ts".to_string(),
-            path: Path("/index.ts".to_string()),
+            path: Path::from("/index.ts"),
             ..Default::default()
         };
         let file = parse_source_file(&options, text, ScriptKind::TS).root;
-        let o = file
-            .statements()
-            .to_vec()
-            .into_iter()
-            .find(|s| s.kind() == SyntaxKind::ModuleDeclaration);
-        get_module_instance_state(o.unwrap())
+        let mut statements = file.statements().to_vec();
+        statements.retain(|s| s.kind() == SyntaxKind::ModuleDeclaration);
+        statements
+    }
+
+    /// The state of namespace `O` in `body`, which goes in
+    /// `declare const y: number; declare namespace O { ... }`.
+    fn state_of_o(body: &str) -> ModuleInstanceState {
+        let o = namespaces(format!(
+            "export {{}};\ndeclare const y: number;\ndeclare namespace O {{\n{body}\n}}\n"
+        ));
+        get_module_instance_state(o[0])
+    }
+
+    /// The binder asks for all modules of a file. From the 8th search on, the
+    /// statements of the file come from the index.
+    #[test]
+    fn a_block_that_is_searched_often_gives_the_same_states() {
+        let names = [
+            ("T", ModuleInstanceState::NON_INSTANTIATED),
+            ("c", ModuleInstanceState::INSTANTIATED),
+            ("d", ModuleInstanceState::INSTANTIATED),
+            ("merged", ModuleInstanceState::INSTANTIATED),
+            ("E", ModuleInstanceState::CONST_ENUM_ONLY),
+            ("not_there", ModuleInstanceState::INSTANTIATED),
+        ];
+        let names = || names.iter().cycle().take(4 * names.len());
+        let mut text = "interface T {} declare var c: 1, d: 2; interface merged {} \
+                        declare function merged(): void; declare const enum E {}"
+            .to_string();
+        for (name, _) in names() {
+            text += &format!(" declare namespace N {{ export {{ {name} }}; }}");
+        }
+        let mut searched = SearchedBlocks::default();
+        for ((name, want), n) in names().zip(namespaces(text)) {
+            let state = get_module_instance_state_in(n, &mut searched);
+            assert_eq!(state, *want, "{name}");
+        }
     }
 
     /// Go's `ancestors` slices share backing arrays, so the walk for one

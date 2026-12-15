@@ -9,9 +9,6 @@ use crate::ls::change::LeadingTriviaOption;
 
 // Go: refactors/type_to_effect_schema_class.go:10 TypeToEffectSchemaClass
 pub static TYPE_TO_EFFECT_SCHEMA_CLASS: Refactor = Refactor {
-    name: "typeToEffectSchemaClass",
-    description: "Generate Schema.Class from type",
-    kind: "rewrite.effect.typeToEffectSchemaClass",
     run: run_type_to_effect_schema_class,
 };
 

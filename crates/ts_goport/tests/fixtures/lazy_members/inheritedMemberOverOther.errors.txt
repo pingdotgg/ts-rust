@@ -1,0 +1,6 @@
+inheritedMemberOverOther.ts(8,7): error TS2322: Type 'string[]' is not assignable to type 'number'.
+inheritedMemberOverOther.ts(9,7): error TS2322: Type 'string' is not assignable to type 'number'.
+inheritedMemberOverOther.ts(10,7): error TS2739: Type '{ last: true; }' is missing the following properties from type 'Last<string, boolean>': T, own
+inheritedMemberOverOther.ts(14,11): error TS2320: Interface 'Both<T>' cannot simultaneously extend types 'typeof import("index")' and 'Other'.
+  Named property 'both' of types 'typeof import("index")' and 'Other' are not identical.
+inheritedMemberOverOther.ts(16,7): error TS2322: Type 'number' is not assignable to type 'string'.

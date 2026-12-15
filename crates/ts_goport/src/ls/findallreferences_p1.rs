@@ -25,7 +25,7 @@ use crate::lsp::lsproto;
 use crate::lsp::lsproto::{HasTextDocumentPosition, HasTextDocumentURI};
 use crate::program::ls_program;
 use crate::spanmap::Feature;
-use std::cell::OnceCell;
+use std::cell::{LazyCell, OnceCell};
 use std::collections::VecDeque;
 
 // === types for settings ===
@@ -1139,8 +1139,11 @@ impl<P: ProgramView> LanguageService<P> {
                 .use_aliases_for_rename
                 .is_true_or_unknown();
         }
-        // PORT: Go `*ast.SourceFile` is the file root `Node`.
-        let source_files: Vec<Node> = program.source_file_roots();
+        let source_files: Vec<Node> = program
+            .get_source_files()
+            .iter()
+            .map(|file| file.root)
+            .collect();
         self.get_referenced_symbols_for_node(ctx, position, node, program, &source_files, options)
     }
 }
@@ -1895,12 +1898,17 @@ impl<P: ProgramView> LanguageService<P> {
         references_to_merge: Vec<Vec<Rc<RefCell<SymbolAndEntries>>>>,
     ) -> Vec<Rc<RefCell<SymbolAndEntries>>> {
         let mut result: Vec<Rc<RefCell<SymbolAndEntries>>> = Vec::new();
-        let get_source_file_index_of_entry =
-            |program: &P, entry: &Rc<RefCell<ReferenceEntry>>| -> i32 {
-                self.resolve_entry_source(entry);
-                let source_file = entry.borrow().source_file;
-                program.source_file_index(source_file)
-            };
+        // PERF: Go searches the file list in each compare of the sort. The
+        // first index of a file wins, as in Go `slices.Index`.
+        let file_indexes: LazyCell<FxHashMap<Node, i32>, _> = LazyCell::new(|| {
+            let files = program.get_source_files().iter().enumerate().rev();
+            files.map(|(i, file)| (file.root, i as i32)).collect()
+        });
+        let get_source_file_index_of_entry = |entry: &Rc<RefCell<ReferenceEntry>>| -> i32 {
+            self.resolve_entry_source(entry);
+            let source_file = entry.borrow().source_file;
+            file_indexes.get(&source_file).copied().unwrap_or(-1)
+        };
 
         for references in references_to_merge {
             if references.is_empty() {
@@ -1939,8 +1947,8 @@ impl<P: ProgramView> LanguageService<P> {
                 sorted_refs.extend(entry.borrow().references.iter().cloned());
                 // Go: ls/findallreferences.go:1182 slices.SortStableFunc(sortedRefs, ...)
                 crate::gostd::slices::sort_stable_func(&mut sorted_refs, |entry1, entry2| {
-                    let entry1_file = get_source_file_index_of_entry(program, entry1);
-                    let entry2_file = get_source_file_index_of_entry(program, entry2);
+                    let entry1_file = get_source_file_index_of_entry(entry1);
+                    let entry2_file = get_source_file_index_of_entry(entry2);
                     if entry1_file != entry2_file {
                         return entry1_file.cmp(&entry2_file) as i32;
                     }
@@ -2313,7 +2321,7 @@ R12 14-17 15-17
             let file = parse_source_file(
                 &SourceFileParseOptions {
                     file_name: "/a.ts".to_string(),
-                    path: Path("/a.ts".to_string()),
+                    path: Path::from("/a.ts"),
                     ..Default::default()
                 },
                 crate::ast::FileText::new(text.clone(), false),

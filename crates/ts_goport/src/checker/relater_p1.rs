@@ -312,8 +312,8 @@ impl PlainResultTable {
 /// `len` empty slots of a `PlainResultTable`.
 ///
 /// PERF: prefault1. The probe reads a slot before it writes one, and
-/// `vec![0; len]` is calloc, where jemalloc does not write a fresh extent. A
-/// read first maps the huge zero page over its 2 MiB block. On Linux up to
+/// `vec![0; len]` is calloc, which does not write fresh memory. A read first
+/// maps the huge zero page over its 2 MiB block. On Linux up to
 /// 6.12 (6.13: "Do not shatter hugezeropage on wp-fault") the first write
 /// splits it, and each 4 KiB page then takes a copy-on-write fault with a
 /// TLB shootdown to the other checker threads (zod MT: about 3,200 such
@@ -341,9 +341,75 @@ pub struct Relation {
     /// Plain keys with an id of 2^28 or more.
     pub plain_wide: FlatMap<PlainRelationKey, RelationComparisonResult>,
     pub generic: FlatMap<CacheHashKey, RelationComparisonResult>,
+    /// The results of a string or template literal type and the template
+    /// literal types of 64 ids, by source id and target id / 64.
+    // PERF: Sentry has 1.4 M failed pairs of this kind, more than half of its
+    // assignable results. Each was a cache miss in `plain`. The templates of
+    // a mapped type have ids side by side.
+    templates: FxHashMap<(u32, u32), TemplateResults>,
+    /// The number of `TemplateResults::failed` bits.
+    failed_templates: usize,
+}
+
+/// A bit for each target.
+#[derive(Clone, Copy, Debug, Default)]
+struct TemplateResults {
+    /// The pair failed with no relater, and `plain` does not have it.
+    failed: u64,
+    /// A relater compared the pair, so `plain` can have it.
+    compared: u64,
+}
+
+fn template_key(source: TypeId, target: TypeId) -> RelationKey {
+    RelationKey::Plain(PlainRelationKey {
+        source: source.id(),
+        target: target.id(),
+        intersection_state: 0,
+    })
 }
 
 impl Relation {
+    #[inline]
+    fn template_results(&mut self, source: TypeId, target: TypeId) -> (&mut TemplateResults, u64) {
+        let word = (source.id(), target.id() / 64);
+        let results = self.templates.entry(word).or_default();
+        (results, 1 << (target.id() % 64))
+    }
+
+    /// Stores that `source` failed against the template literal type
+    /// `target` with no relater. False when the relation has a result.
+    pub fn fail_template(&mut self, source: TypeId, target: TypeId) -> bool {
+        let (results, bit) = self.template_results(source, target);
+        if results.failed & bit != 0 {
+            return false;
+        }
+        if results.compared & bit == 0 {
+            results.failed |= bit;
+            self.failed_templates += 1;
+            return true;
+        }
+        let key = template_key(source, target);
+        let is_new = self.get(key) == RelationComparisonResult::NONE;
+        if is_new {
+            self.set(key, RelationComparisonResult::FAILED);
+        }
+        is_new
+    }
+
+    /// A relater compares this pair now, so its result goes to `plain`.
+    pub fn compare_template(&mut self, source: TypeId, target: TypeId) {
+        let (results, bit) = self.template_results(source, target);
+        results.compared |= bit;
+        if results.failed & bit != 0 {
+            results.failed &= !bit;
+            self.failed_templates -= 1;
+            self.set(
+                template_key(source, target),
+                RelationComparisonResult::FAILED,
+            );
+        }
+    }
+
     // Go: checker/relater.go:102 Relation.get
     #[inline]
     pub fn get(&self, key: RelationKey) -> RelationComparisonResult {
@@ -374,7 +440,8 @@ impl Relation {
 
     // Go: checker/relater.go:113 Relation.size
     pub fn size(&self) -> i32 {
-        (self.plain.used + self.plain_wide.len() + self.generic.len()) as i32
+        (self.plain.used + self.plain_wide.len() + self.generic.len() + self.failed_templates)
+            as i32
     }
 }
 
@@ -522,6 +589,12 @@ impl Checker {
             return true;
         }
         let is_identity = kind == RelationKind::Identity;
+        if target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+            && !is_identity
+            && self.template_literal_rejects(source, target, kind)
+        {
+            return false;
+        }
         if !is_identity {
             if kind == RelationKind::Comparable
                 && !target.flags().intersects(TypeFlags::NEVER)
@@ -587,15 +660,59 @@ impl Checker {
 
     // PORT: perf. Go isSimpleTypeRelatedTo with the relation as a
     // `RelationKind`.
+    // PERF (ts#65038): two tests answer half of the calls without a call. No
+    // rule relates two structured or instantiable types, unless the target
+    // is a union (the last rule). No rule relates two plain literal types of
+    // one kind.
+    #[inline(always)]
     pub fn is_simple_type_related_to_kind(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        kind: RelationKind,
+        error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
+    ) -> bool {
+        const PLAIN_LITERAL: TypeFlags = TypeFlags(
+            TypeFlags::STRING_LITERAL.bits()
+                | TypeFlags::NUMBER_LITERAL.bits()
+                | TypeFlags::BIG_INT_LITERAL.bits()
+                | TypeFlags::BOOLEAN_LITERAL.bits(),
+        );
+        let s = source.flags();
+        let t = target.flags();
+        if s.without(TypeFlags::STRUCTURED_OR_INSTANTIABLE) == TypeFlags::NONE
+            && t.without(TypeFlags::STRUCTURED_OR_INSTANTIABLE) | (t & TypeFlags::UNION)
+                == TypeFlags::NONE
+            || s == t && s.without(PLAIN_LITERAL) == TypeFlags::NONE
+        {
+            return false;
+        }
+        self.is_simple_type_related_to_worker(source, target, kind, error_reporter)
+    }
+
+    fn is_simple_type_related_to_worker(
         &mut self,
         source: TypeId,
         target: TypeId,
         kind: RelationKind,
         mut error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
     ) -> bool {
+        const NUMBER_ENUM: TypeFlags =
+            TypeFlags(TypeFlags::NUMBER_LITERAL.bits() | TypeFlags::ENUM_LITERAL.bits());
+        const STRING_ENUM: TypeFlags =
+            TypeFlags(TypeFlags::STRING_LITERAL.bits() | TypeFlags::ENUM_LITERAL.bits());
         let s = source.flags();
         let t = target.flags();
+        // Two enum members of one kind: only the enum literal rule can hold.
+        if s == t && (s == NUMBER_ENUM || s == STRING_ENUM) {
+            return source.literal_value() == target.literal_value()
+                && self.is_enum_type_related_to(source.symbol(), target.symbol(), error_reporter);
+        }
+        // A target union: only the last rule can hold.
+        if (s | t).without(TypeFlags::STRUCTURED_OR_INSTANTIABLE) == TypeFlags::NONE {
+            return matches!(kind, RelationKind::Assignable | RelationKind::Comparable)
+                && self.is_unknown_like_union_type(target);
+        }
         if t.intersects(TypeFlags::ANY)
             || s.intersects(TypeFlags::NEVER)
             || source == self.wildcard_type
@@ -776,8 +893,7 @@ impl Checker {
             return false;
         }
         // PORT: Go keys by `ast.GetSymbolId`; `EnumRelationKey` holds symbol handles.
-        // The Go calls give the symbols their ids, so they are made too
-        // (`ValueSymbolLinkStore`).
+        // The Go calls give the symbols their ids, so they are made too.
         get_symbol_id(source_symbol);
         get_symbol_id(target_symbol);
         let key = EnumRelationKey {
@@ -1026,11 +1142,10 @@ impl Checker {
                 && error_node.is_some()
                 && result == Ternary::FALSE
                 && source_symbol.is_some()
-                && self.export_type_links.has(source_symbol)
             {
                 let (originating_import, links_target) = {
-                    let links = self.export_type_links.get(source_symbol);
-                    (links.originating_import, links.target)
+                    let links = self.find_export_type_links(source_symbol);
+                    (links.originating_import(), links.target())
                 };
                 if originating_import.is_some() && !is_import_call(originating_import) {
                     let links_target_type = self.get_type_of_symbol(links_target);
@@ -1605,7 +1720,7 @@ impl Checker {
                 // `SourceFileInfo.path` field.
                 if declaration.is_some()
                     && !is_source_file_default_library(
-                        &source_file_info(get_source_file_of_node(declaration)).path,
+                        &source_file_info(get_source_file_of_node(declaration)).path(),
                     )
                 {
                     issued_elaboration = true;
@@ -1632,7 +1747,7 @@ impl Checker {
                 property_name = self.type_to_string(name_type);
             }
             if !is_source_file_default_library(
-                &source_file_info(get_source_file_of_node(target_node)).path,
+                &source_file_info(get_source_file_of_node(target_node)).path(),
             ) {
                 let target_string = self.type_to_string(target);
                 diagnostic.add_related_info(Some(create_diagnostic_for_node(
@@ -1794,11 +1909,7 @@ impl Checker {
     // and no required properties, call/construct signatures or index signatures
     pub fn is_weak_type(&mut self, t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            // PERF: a resolved type reads its members here; the rest is out
-            // of line (with the switch on, the Go body of #64475).
-            if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-                return self.is_weak_unresolved_object_type(t);
-            }
+            self.resolve_structured_type_members(t);
             // PERF: memberflags1. A resolved type keeps its answer in
             // `TypeId::is_weak`. The answer reads the properties, the
             // signatures, the index infos and each property's `OPTIONAL`
@@ -1822,19 +1933,6 @@ impl Checker {
         false
     }
 
-    /// `is_weak_type` of an object type whose members are not resolved.
-    #[inline(never)]
-    fn is_weak_unresolved_object_type(&mut self, t: TypeId) -> bool {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::is_weak_object_type_lazy as fn(&mut Self, TypeId) -> bool,
-            );
-            return lazy(self, t);
-        }
-        self.resolve_structured_type_members(t);
-        self.is_weak_resolved_object_type(t)
-    }
-
     /// `is_weak_resolved_object_type`, and keep the answer in the type
     /// (`TypeId::is_weak`), unless `weak_bits_off` is set.
     #[inline(never)]
@@ -1850,13 +1948,11 @@ impl Checker {
     /// `is_weak_type` of a resolved object type.
     #[inline(always)]
     fn is_weak_resolved_object_type(&self, t: TypeId) -> bool {
-        let resolved = t.as_structured_type();
-        resolved.signatures().is_empty()
-            && resolved.index_infos().is_empty()
-            && !resolved.properties().is_empty()
-            && resolved
-                .properties()
-                .into_iter()
+        t.signatures().is_empty()
+            && t.index_infos().is_empty()
+            && !t.properties().is_empty()
+            && t.properties()
+                .declared()
                 .all(|p| p.flags().intersects(SymbolFlags::OPTIONAL))
     }
 
@@ -1867,8 +1963,8 @@ impl Checker {
         target: TypeId,
         is_comparing_jsx_attributes: bool,
     ) -> bool {
-        for prop in self.get_properties_of_type(source) {
-            if self.is_known_property(target, prop.name(), is_comparing_jsx_attributes) {
+        for name in self.lazy_properties_of_type(source).names() {
+            if self.is_known_property(target, name, is_comparing_jsx_attributes) {
                 return true;
             }
         }
@@ -1905,7 +2001,7 @@ impl Checker {
                 .get_property_of_object_type_key(target_type, TableKey::Name(name))
                 .is_some()
                 || self
-                    .get_applicable_index_info_for_name(target_type, &name)
+                    .get_applicable_index_info_for_name(target_type, name.into())
                     .is_some()
                 || is_late_bound_name(&name)
                     && self

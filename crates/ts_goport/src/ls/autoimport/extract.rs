@@ -20,7 +20,7 @@ pub struct SymbolExtractor<'c> {
     pub package_name: String,
     pub stats: Rc<ExtractorStats>,
 
-    pub local_name_resolver: NameResolver,
+    pub local_name_resolver: BinderSymbols,
     pub checker: &'c mut Checker,
     pub to_path: Option<Rc<dyn Fn(&str) -> tspath::Path>>,
     // realpath, if set, is used to resolve symlinks for ModuleID generation.
@@ -91,7 +91,7 @@ impl CheckerLease {
 }
 
 // Go: ls/autoimport/extract.go:60 newSymbolExtractor
-// PORT: Go nil funcs are `None`. Go `&binder.NameResolver{CompilerOptions:
+// PORT: Go `&binder.NameResolver{CompilerOptions:
 // core.EmptyCompilerOptions}` leaves every callback nil. ts#64159 (behavior
 // only) takes a `caseSensitivity` for `toPath`; Go N' `getModuleID` needs only
 // `realpath` (extract.go:82), and every Rust caller with a `realpath` passes
@@ -105,21 +105,7 @@ pub fn new_symbol_extractor<'c>(
     SymbolExtractor {
         package_name: package_name.to_string(),
         checker,
-        local_name_resolver: NameResolver {
-            compiler_options: empty_compiler_options(),
-            get_symbol_of_declaration: None,
-            error: None,
-            globals: SymbolTable::NIL,
-            arguments_symbol: Cell::new(SymbolId::NIL),
-            require_symbol: SymbolId::NIL,
-            lookup: None,
-            symbol_referenced: None,
-            set_requires_scope_change_cache: None,
-            get_requires_scope_change_cache: None,
-            on_property_with_invalid_initializer: None,
-            on_failed_to_resolve_symbol: None,
-            on_successfully_resolved_symbol: None,
-        },
+        local_name_resolver: BinderSymbols::new(empty_compiler_options()),
         stats: Rc::new(ExtractorStats::default()),
         to_path,
         realpath,
@@ -155,7 +141,7 @@ impl SymbolExtractor<'_> {
             let realpath = realpath(source_file_file_name(file));
             return file_module_id(to_path(&realpath));
         }
-        file_module_id(tspath::Path(source_file_info(file).path.clone()))
+        file_module_id(source_file_info(file).path().clone())
     }
 
     // Go: ls/autoimport/extract.go:91 getModuleIDForSymbol
@@ -229,7 +215,7 @@ impl ExportExtractor<'_> {
     // Go: ls/autoimport/extract.go:137 extractFromModule
     pub fn extract_from_module(&mut self, file: Node) -> Vec<Rc<Export>> {
         let module_augmentations: Vec<Node> = crate::frontend::core_ls_ext::map_non_nil(
-            source_file_info(file).module_augmentations.iter().copied(),
+            source_file_info(file).module_augmentations,
             |name: Node| -> Option<Node> {
                 let decl = name.parent();
                 if is_global_scope_augmentation(decl) {
@@ -285,7 +271,7 @@ impl ExportExtractor<'_> {
                     );
                     module_id = file_module_id(to_path(&module_file_name));
                     // ts#64159: extract.go:166
-                    unresolved_module_specifier = name.clone();
+                    unresolved_module_specifier = name;
                 }
             }
             let export_start = exports.len();
@@ -487,7 +473,7 @@ impl SymbolExtractor<'_> {
             module_file_name: module_file_name.to_string(),
             syntax,
             flags: symbol.combined_local_and_export_symbol_flags(),
-            path: tspath::Path(source_file_info(file).path.clone()),
+            path: source_file_info(file).path().clone(),
             package_name: self.package_name.clone(),
             ..Default::default()
         };
@@ -544,9 +530,11 @@ impl SymbolExtractor<'_> {
                     checker_lease.try_checker(&mut *self.checker),
                     target_symbol,
                 );
-                let mut target_module_id = file_module_id(tspath::Path(
-                    source_file_info(get_source_file_of_node(decl)).path.clone(),
-                ));
+                let mut target_module_id = file_module_id(
+                    source_file_info(get_source_file_of_node(decl))
+                        .path()
+                        .clone(),
+                );
                 if parent.is_some() && parent.is_external_module() {
                     let (id, ok) = self.get_module_id_for_symbol(parent);
                     if ok {
@@ -628,7 +616,7 @@ impl SymbolExtractor<'_> {
         }
 
         let mut loc = Node::NIL;
-        let mut name = String::new();
+        let mut name = Name::default();
         // PORT: the Go switch with `break` and `fallthrough`; `default_declaration`
         // marks the shared `ExportSyntaxDefaultDeclaration` body.
         let mut default_declaration = false;
@@ -642,7 +630,7 @@ impl SymbolExtractor<'_> {
                     ]);
                     if n.kind() == SyntaxKind::Identifier {
                         loc = n;
-                        name = n.text().to_string();
+                        name = n.text_name();
                     }
                 }
             }
@@ -663,19 +651,20 @@ impl SymbolExtractor<'_> {
             let decl = get_declaration_of_kind(symbol, SyntaxKind::ExportAssignment);
             if decl.expression().kind() == SyntaxKind::Identifier {
                 loc = decl.expression();
-                name = loc.text().to_string();
+                name = loc.text_name();
             }
         }
 
         if loc.is_some() {
-            let local = self.local_name_resolver.resolve(
-                &mut *self.checker,
+            let local = resolve(
+                &mut self.local_name_resolver,
                 loc,
-                &name,
+                name,
                 SymbolFlags::ALL,
                 None,
                 false,
                 false,
+                Lookup::Name,
             );
             if local.is_some() && !is_non_local_alias(local, SymbolFlags::NONE) {
                 return local;

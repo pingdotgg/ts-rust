@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static PROCESS_ENV: Rule = Rule {
     name: "processEnv",
-    group: "effectNative",
-    description: "Warns when reading process.env outside Effect generators instead of using Effect Config",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377076],
     run: run_process_env_rule,
 };
@@ -22,10 +19,7 @@ fn run_process_env_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 
 pub static PROCESS_ENV_IN_EFFECT: Rule = Rule {
     name: "processEnvInEffect",
-    group: "effectNative",
-    description: "Warns when reading process.env inside Effect generators instead of using Effect Config",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377077],
     run: run_process_env_in_effect,
 };
@@ -80,7 +74,7 @@ fn run_process_env(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) -> Vec<
     let mut diags = Vec::new();
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, check_in_effect, process_symbol, message, n);
     }

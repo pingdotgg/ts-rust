@@ -1,8 +1,6 @@
 //! Port of Go `sourcemap/decoder.go`, plus the Go JSON v2 default decoding
 //! of `RawSourceMap` (Go decodes it by reflection).
 
-use crate::prelude::*;
-
 use crate::gostd::GoError;
 use crate::sourcemap::generator::{NameIndex, RawSourceMap, SourceIndex};
 use goport_util::json_struct;
@@ -78,12 +76,6 @@ pub fn decode_mappings(mappings: &str) -> MappingsDecoder {
 }
 
 impl MappingsDecoder {
-    // Go: sourcemap/decoder.go:59 MappingsString
-    #[must_use]
-    pub fn mappings_string(&self) -> &str {
-        &self.mappings
-    }
-
     // Go: sourcemap/decoder.go:63 Pos
     #[must_use]
     pub fn pos(&self) -> i32 {

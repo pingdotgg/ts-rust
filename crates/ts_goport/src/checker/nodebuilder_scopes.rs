@@ -60,12 +60,9 @@ fn scopes_ctx(b: &Rc<RefCell<NodeBuilderImpl>>) -> Rc<RefCell<NodeBuilderContext
 /// Reports whether `node` has node builder links that mark it as the fake
 /// scope of kind `kind`.
 fn is_fake_scope_of_kind(b: &Rc<RefCell<NodeBuilderImpl>>, node: Node, kind: &str) -> bool {
-    let bi = b.borrow();
-    if !bi.links.has(node) {
-        return false;
-    }
-    bi.links
-        .try_get(node)
+    b.borrow()
+        .links
+        .get(&node)
         .is_some_and(|links| links.fake_scope_for_signature_declaration.as_deref() == Some(kind))
 }
 
@@ -80,7 +77,7 @@ impl Checker {
         let ctx = scopes_ctx(b);
         // PORT: the map is keyed by `SymbolId`, which stands for Go
         // `ast.GetSymbolId(symbol)`. That call gives the symbol its id, so it
-        // is made too (`ValueSymbolLinkStore`).
+        // is made too.
         get_symbol_id(symbol);
         let old_type = ctx.borrow_mut().enclosing_symbol_types.insert(symbol, t);
         Box::new(move || {
@@ -297,9 +294,10 @@ impl Checker {
             };
             b.borrow_mut()
                 .links
-                .get(fake_scope)
+                .entry(fake_scope)
+                .or_default()
                 .fake_scope_for_signature_declaration = Some(kind.to_string());
-            set_node_locals(fake_scope, locals);
+            fake_scope.set_locals(locals);
             set_node_parent(fake_scope, enclosing_declaration);
             ctx.borrow_mut().enclosing_declaration = fake_scope;
             None

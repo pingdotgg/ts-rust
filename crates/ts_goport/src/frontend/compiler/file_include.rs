@@ -58,13 +58,13 @@ impl FileIncludeKind {
 // `*automaticTypeDirectiveFileData`, a `tspath.Path` (the canonical file of
 // a content mapper supplemental file, tsgo#4712) or nil in an `any` field.
 // `None` is the Go nil (a default lib file reason has no index).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum FileIncludeData {
     #[default]
     None,
     Index(i32),
     ReferencedFile(ReferencedFileData),
-    AutomaticTypeDirectiveFile(AutomaticTypeDirectiveFileData),
+    AutomaticTypeDirectiveFile(Box<AutomaticTypeDirectiveFileData>),
     Path(Path),
 }
 
@@ -74,7 +74,7 @@ pub enum FileIncludeData {
 // `data any` with the typed fields `index`, `isDefaultLib`, `referencedFile`,
 // `automaticTypeDirective` and `canonicalSourceFile`; the port keeps one
 // typed enum (`FileIncludeData`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileIncludeReason {
     pub kind: FileIncludeKind,
     pub data: FileIncludeData,
@@ -83,16 +83,13 @@ pub struct FileIncludeReason {
 // PORT: Go builds reasons with `&FileIncludeReason{kind: .., data: ..}`.
 // This is that struct literal; the reason is shared by pointer in Go.
 #[must_use]
-pub fn new_file_include_reason(
-    kind: FileIncludeKind,
-    data: FileIncludeData,
-) -> Rc<FileIncludeReason> {
-    Rc::new(FileIncludeReason { kind, data })
+pub fn new_file_include_reason(kind: FileIncludeKind, data: FileIncludeData) -> FileIncludeReason {
+    FileIncludeReason { kind, data }
 }
 
 // Go: fileInclude.go:38 referencedFileData
 // PORT: `synthetic` is `Node::NIL` for the Go nil.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReferencedFileData {
     pub file: Path,
     pub index: i32,
@@ -103,7 +100,7 @@ pub struct ReferencedFileData {
 // PORT: `node` is `Node::NIL` for the Go nil. `ref_` is `None` for the Go nil.
 #[derive(Clone)]
 pub struct ReferenceFileLocation {
-    pub file: Rc<ParsedSourceFile>,
+    pub file: Arc<SourceFile>,
     pub node: Node,
     pub ref_: Option<FileReference>,
     pub package_id: PackageId,
@@ -149,7 +146,7 @@ impl ReferenceFileLocation {
 }
 
 // Go: fileInclude.go:72 automaticTypeDirectiveFileData
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct AutomaticTypeDirectiveFileData {
     pub type_reference: String,
     pub package_id: PackageId,
@@ -222,10 +219,10 @@ impl FileIncludeReason {
                     specifier = file.imports[ref_.index as usize];
                 } else {
                     let mut aug_index = file.imports.len() as i32;
-                    for imp in &file.module_augmentations {
+                    for imp in file.module_augmentations {
                         if imp.kind() == SyntaxKind::StringLiteral {
                             if aug_index == ref_.index {
-                                specifier = *imp;
+                                specifier = imp;
                                 break;
                             }
                             aug_index += 1;

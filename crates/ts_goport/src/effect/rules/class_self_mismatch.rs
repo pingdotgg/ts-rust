@@ -12,10 +12,7 @@ use crate::prelude::*;
 // Schema.RequestClass, and Model.Class declarations.
 pub static CLASS_SELF_MISMATCH: Rule = Rule {
     name: "classSelfMismatch",
-    group: "correctness",
-    description: "Ensures Self type parameter matches the class name in Context/Service/Tag/Schema classes",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377046],
     run: run_class_self_mismatch,
 };
@@ -62,7 +59,7 @@ pub fn analyze_class_self_mismatch(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 

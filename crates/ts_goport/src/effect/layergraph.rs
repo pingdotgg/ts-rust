@@ -5,11 +5,12 @@
 //! relationships (pipe, call, array literal, symbol). The Layer hover
 //! (`effect::ls::hover`) formats them as text and Mermaid diagrams.
 //!
-//! `magic.go` (lane E9d) orders the outline graph for the layerMagic
+//! `magic.go` orders the outline graph for the layerMagic
 //! refactor (`effect::ls::refactors::layer_magic`).
 
 use crate::effect::graph::{Direction, Graph, MermaidOptions, NodeIndex};
 use crate::effect::typeparser::*;
+use crate::gostd::compress::zlib;
 use crate::gostd::slices::sort_slice;
 use crate::prelude::*;
 
@@ -341,19 +342,18 @@ pub fn extract_layer_graph(
 
         // Case 2: Call expression
         if !opts.skip_explode && current.kind() == SyntaxKind::CallExpression {
-            let call_expr = current;
             let mut should_explode = !opts.explode_only_layer_calls;
             if opts.explode_only_layer_calls {
-                if is_layer_module_call(call_expr, &layer_module_name) {
+                if is_layer_module_call(current, &layer_module_name) {
                     should_explode = true;
                 }
             }
             if should_explode {
-                let args: Vec<Node> = call_expr.arguments().to_vec();
+                let args = current.arguments();
                 if !visited {
                     // First pass: push self back, then all arguments.
                     append_node_to_visit(&mut depth_budget, &mut stack, current, current_depth);
-                    for &arg in &args {
+                    for arg in args {
                         append_node_to_visit(&mut depth_budget, &mut stack, arg, current_depth);
                     }
                     visited_nodes.insert(current, true);
@@ -396,12 +396,11 @@ pub fn extract_layer_graph(
             && opts.array_literal_as_merge
             && current.kind() == SyntaxKind::ArrayLiteralExpression
         {
-            let array_expr = current;
-            let elements: Vec<Node> = array_expr.elements().to_vec();
+            let elements = current.elements();
             if !visited {
                 // First pass: push self back, then all elements.
                 append_node_to_visit(&mut depth_budget, &mut stack, current, current_depth);
-                for &elem in &elements {
+                for elem in elements {
                     append_node_to_visit(&mut depth_budget, &mut stack, elem, current_depth);
                 }
                 visited_nodes.insert(current, true);
@@ -615,10 +614,9 @@ fn is_simple_identifier(node: Node) -> bool {
         return true;
     }
     if node.kind() == SyntaxKind::PropertyAccessExpression {
-        let prop = node;
-        return prop.name().is_some()
-            && prop.name().kind() == SyntaxKind::Identifier
-            && is_simple_identifier(prop.expression());
+        return node.name().is_some()
+            && node.name().kind() == SyntaxKind::Identifier
+            && is_simple_identifier(node.expression());
     }
     false
 }
@@ -631,11 +629,10 @@ fn is_layer_module_call(call_expr: Node, layer_module_name: &str) -> bool {
     if expr.kind() != SyntaxKind::PropertyAccessExpression {
         return false;
     }
-    let prop_access = expr;
-    if prop_access.expression().kind() != SyntaxKind::Identifier {
+    if expr.expression().kind() != SyntaxKind::Identifier {
         return false;
     }
-    get_text_of_node(prop_access.expression()) == layer_module_name
+    get_text_of_node(expr.expression()) == layer_module_name
 }
 
 // Go: findLayerModuleName
@@ -649,11 +646,10 @@ fn find_layer_module_name(sf: Node) -> String {
         if stmt.kind() != SyntaxKind::ImportDeclaration {
             continue;
         }
-        let import_decl = stmt;
-        if import_decl.module_specifier().is_nil() {
+        if stmt.module_specifier().is_nil() {
             continue;
         }
-        let mut module_name = get_text_of_node(import_decl.module_specifier());
+        let mut module_name = get_text_of_node(stmt.module_specifier());
         // Strip quotes from module specifier.
         let bytes = module_name.as_bytes();
         if bytes.len() >= 2 && (bytes[0] == b'"' || bytes[0] == b'\'') {
@@ -664,10 +660,10 @@ fn find_layer_module_name(sf: Node) -> String {
             continue;
         }
         // Look for named imports.
-        if import_decl.import_clause().is_nil() {
+        if stmt.import_clause().is_nil() {
             continue;
         }
-        let clause = import_decl.import_clause();
+        let clause = stmt.import_clause();
         if clause.named_bindings().is_nil()
             || clause.named_bindings().kind() != SyntaxKind::NamedImports
         {
@@ -675,16 +671,15 @@ fn find_layer_module_name(sf: Node) -> String {
         }
         let named_imports = clause.named_bindings();
         for elem in named_imports.elements() {
-            let spec = elem;
             // The "real" name is PropertyName if set (import { Layer as X }),
             // otherwise Name.
-            let imported_name = if spec.property_name().is_some() {
-                get_text_of_node(spec.property_name())
+            let imported_name = if elem.property_name().is_some() {
+                get_text_of_node(elem.property_name())
             } else {
-                get_text_of_node(spec.name())
+                get_text_of_node(elem.name())
             };
             if imported_name == "Layer" {
-                return get_text_of_node(spec.name());
+                return get_text_of_node(elem.name());
             }
         }
     }
@@ -932,76 +927,6 @@ fn get_type_display_name(c: &mut Checker, t: TypeId) -> String {
     c.type_to_string_ex(t, Node::NIL, TypeFormatFlags::NO_TRUNCATION, None)
 }
 
-// Go: format.go:114 mermaidEscapeOutputLabel
-/// Applies standard Mermaid escaping for backslash, brackets, and pipe
-/// on top of entity-encoded text. This is used for the output format.
-fn mermaid_escape_output_label(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('[', "\\[")
-        .replace(']', "\\]")
-        .replace('|', "\\|")
-}
-
-// Go: format.go:128 FormatLayerGraph
-/// Renders the full layer graph as a Mermaid flowchart TD with entity-encoded labels.
-/// Intentional divergence from .repos reference: this output format includes cross-file location
-/// annotations (e.g., "_in simple.ts at ln 6 col 19_") on nodes originating from a different source
-/// file. The .repos reference omits location annotations from the output (flat graph) format, only
-/// including them in nested, outline, and quickinfo formats. The Go version adds them here as an
-/// enhancement to help users locate cross-file nodes in the flat graph.
-// PORT: no port caller yet. In Go only the layers baselines of the Effect
-// test runner use it.
-pub fn format_layer_graph(
-    c: &mut Checker,
-    layer_graph: &Graph<LayerGraphNodeInfo, LayerGraphEdgeInfo>,
-    sf: Node,
-) -> String {
-    let mut lines: Vec<String> = vec!["flowchart TD".to_string()];
-
-    // Nodes in index order.
-    for (idx, node_info) in layer_graph.nodes() {
-        let node_source_file = get_node_source_file(node_info.node);
-        let text = get_node_text(node_info.node, node_source_file);
-
-        let provides: Vec<String> = node_info
-            .provides
-            .iter()
-            .map(|&t| get_type_display_name(c, t))
-            .collect();
-        let requires: Vec<String> = node_info
-            .requires
-            .iter()
-            .map(|&t| get_type_display_name(c, t))
-            .collect();
-
-        let mut label = format!(
-            "{text}\nprovides: {}\nrequires: {}",
-            provides.join(", "),
-            requires.join(", ")
-        );
-        if node_source_file.is_some() && node_source_file != sf {
-            label += &format!("\n_{}_", format_location(node_info.node, sf));
-        }
-        let label = mermaid_entity_encode(&label).replace('\n', "<br/>");
-        let label = mermaid_escape_output_label(&label);
-        lines.push(format!("  {idx}[\"{label}\"]"));
-    }
-
-    // Edges in index order.
-    // PORT: Go `json.Marshal(edge.Data)` calls `MarshalJSON`, whose text
-    // needs no further escaping; the error branch is not reachable.
-    for (_, edge) in layer_graph.edges() {
-        let edge_label = mermaid_entity_encode(&edge.data.marshal_json());
-        let edge_label = mermaid_escape_output_label(&edge_label);
-        lines.push(format!(
-            "  {} -->|\"{edge_label}\"| {}",
-            edge.source, edge.target
-        ));
-    }
-
-    lines.join("\n")
-}
-
 /// The two type lists of the nested format, in Go order.
 const NESTED_KINDS: [&str; 2] = ["requires", "provides"];
 
@@ -1223,22 +1148,15 @@ pub fn format_quick_info(
 /// Encodes a Mermaid diagram string into a pako-compatible URL fragment.
 /// It JSON-serializes {"code": diagram}, compresses with zlib at max compression,
 /// base64url-encodes (no padding), and returns baseURL + "pako:" + encoded.
-// PORT: root decision D3: flate2 at level 9 stands for Go `compress/zlib`
+// PORT: root decision D3: miniz at level 9 stands for Go `compress/zlib`
 // `BestCompression`. The two give different bytes for the same input; the
 // inflated payload is the same, and the compares inflate it. Go returns
 // `baseURL` when `json.Marshal` or the writer fails; neither can fail here.
 #[must_use]
 pub fn encode_mermaid_url(base_url: &str, diagram: &str) -> String {
-    use std::io::Write as _;
-
     let json = format!("{{\"code\":{}}}", encoding_json_marshal_string(diagram));
 
-    let mut w = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
-    w.write_all(json.as_bytes())
-        .expect("zlib write to a Vec does not fail");
-    let compressed = w.finish().expect("zlib finish to a Vec does not fail");
-
-    let encoded = base64_raw_url_encoding_encode_to_string(&compressed);
+    let encoded = base64_raw_url_encoding_encode_to_string(&zlib(json.as_bytes()));
     format!("{base_url}pako:{encoded}")
 }
 

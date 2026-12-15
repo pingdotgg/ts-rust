@@ -22,8 +22,7 @@ impl FlowType {
 
 impl Checker {
     // Go: checker/flow.go:28 newFlowType
-    pub fn new_flow_type(&mut self, t: TypeId, incomplete: bool) -> FlowType {
-        let mut t = t;
+    pub fn new_flow_type(&mut self, mut t: TypeId, incomplete: bool) -> FlowType {
         if incomplete && t.flags().intersects(TypeFlags::NEVER) {
             t = self.silent_never_type;
         }
@@ -44,22 +43,30 @@ pub struct SharedFlow {
 // allocate its state on the heap; here each walk keeps its state on the
 // stack (`flow_walk`, `is_reachable_flow_node`, `is_post_super_flow_node`),
 // which starts as Go's reset state, so there is no free list and no `next`.
-// PERF: flowcost1. The `Rc<RefCell<FlowState>>` before it paid a borrow
-// flag test at each field read of each flow step and the free list moves.
 #[derive(Clone)]
 pub struct FlowState {
     pub reference: Node,
-    /// PERF: flowcost1. Not in Go. `reference.kind()`, read once per walk
-    /// (`flow_walk`) for the kind tests of the reference in each step
-    /// (`is_matching_flow_reference`). `Unknown` for a nil reference.
-    pub reference_kind: SyntaxKind,
+    /// PORT: not in Go. What `read_reference` found: the names of
+    /// `reference` for the assignments, and `reference` for the conditions.
+    /// The default values while a walk did not need them.
+    names: NameSet,
+    mentions: Mentions,
+    /// The part of `mentions` that counts only for a union.
+    objects: Mentions,
     pub declared_type: TypeId,
     pub initial_type: TypeId,
     pub flow_container: Node,
     pub ref_key: CacheHashKey,
     pub depth: i32,
+    /// PORT: not in Go. The loop turns of the walk, or less than 0 when it met
+    /// something about the reference that `flow_skip.rs` does not skip.
+    pub steps: i32,
     pub shared_flow_start: i32,
     pub reduce_labels: Vec<FlowReduceLabelData>,
+}
+
+impl FlowState {
+    pub(crate) const MET: i32 = i32::MIN;
 }
 
 impl Default for FlowState {
@@ -67,12 +74,15 @@ impl Default for FlowState {
     fn default() -> Self {
         Self {
             reference: Node::NIL,
-            reference_kind: SyntaxKind::Unknown,
+            names: NameSet::default(),
+            mentions: Mentions::default(),
+            objects: Mentions::default(),
             declared_type: TypeId::NIL,
             initial_type: TypeId::NIL,
             flow_container: Node::NIL,
             ref_key: CacheHashKey::default(),
             depth: 0,
+            steps: 0,
             shared_flow_start: 0,
             reduce_labels: Vec::new(),
         }
@@ -105,13 +115,12 @@ impl Checker {
         declared_type: TypeId,
         initial_type: TypeId,
         flow_container: Node,
-        flow_node: FlowNodeId,
+        mut flow_node: FlowNodeId,
     ) -> TypeId {
         if self.flow_analysis_disabled {
             return self.error_type;
         }
         let explicit_flow_node = flow_node.is_some();
-        let mut flow_node = flow_node;
         if flow_node.is_nil() {
             flow_node = get_flow_node_of_node(reference);
             if flow_node.is_nil() {
@@ -119,22 +128,16 @@ impl Checker {
             }
         }
         self.flow_invocation_count += 1;
-        // flowskip1: a walk that can only return the declared type and
-        // makes nothing is skipped (flow_skip.rs). P1: no explicit flow node.
-        // P3: declared == initial, not auto (go-model.md 2.4).
-        let evolved_type = if self.flow_skip.mode != FlowSkipMode::Off
-            && !explicit_flow_node
+        // PERF: a walk that can only return the declared type and makes
+        // nothing is skipped (flow_skip.rs). P1: no explicit flow node.
+        // P3: declared == initial, not auto.
+        let evolved_type = if !explicit_flow_node
             && (initial_type.is_nil() || initial_type == declared_type)
             && declared_type != self.auto_type
             && declared_type != self.auto_array_type
-            && let Some(nest) =
-                self.flow_skip_test(reference, declared_type, flow_container, flow_node)
+            && self.flow_skip_test(reference, declared_type, flow_container, flow_node)
         {
-            if self.flow_skip.mode == FlowSkipMode::Verify {
-                self.flow_skip_verify(reference, declared_type, flow_container, flow_node, nest)
-            } else {
-                declared_type
-            }
+            declared_type
         } else {
             self.flow_walk(
                 reference,
@@ -157,9 +160,8 @@ impl Checker {
         } else {
             self.finalize_evolving_array_type(evolved_type)
         };
-        // PERF: chkA. The parent of `reference` and its kind are read once.
         if result_type == self.unreachable_never_type
-            || node_parent_and_kind(reference).1 == SyntaxKind::NonNullExpression
+            || is_non_null_expression(reference.parent())
                 && !result_type.flags().intersects(TypeFlags::NEVER)
                 && {
                     let with_facts =
@@ -185,7 +187,6 @@ impl Checker {
     ) -> TypeId {
         let mut f = FlowState {
             reference,
-            reference_kind: reference.kind(),
             declared_type,
             initial_type: if initial_type.is_some() {
                 initial_type
@@ -198,41 +199,24 @@ impl Checker {
         };
         let evolved_type = self.get_type_at_flow_node(&mut f, flow_node).t;
         self.shared_flows.truncate(f.shared_flow_start as usize);
+        if f.steps >= crate::checker::flow_skip::MIN_STEPS as i32 && evolved_type == declared_type {
+            self.flow_skip_count(flow_node, f.steps as u32);
+        }
         evolved_type
     }
 
     // Go: checker/flow.go:117 getTypeAtFlowNode
-    pub fn get_type_at_flow_node(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
-        let mut flow = flow;
-        if f.depth == 2000 {
-            // We have made 2000 recursive invocations. To avoid overflowing the call stack we report an error
-            // and disable further control flow analysis in the containing function or module body.
-            if let Some(tr) = self.tracer {
-                let depth = f.depth;
-                tr.instant(
-                    crate::tracing::Phase::CheckTypes,
-                    "getTypeAtFlowNode_DepthLimit",
-                    vec![("depth", depth.into())],
-                );
-            }
-            self.flow_analysis_disabled = true;
-            let reference = f.reference;
-            self.report_flow_control_error(reference);
-            return FlowType {
-                t: self.error_type,
-                incomplete: false,
-            };
+    pub fn get_type_at_flow_node(&mut self, f: &mut FlowState, mut flow: FlowNodeId) -> FlowType {
+        let depth = f.depth;
+        if depth == 2000 {
+            return self.stop_flow_analysis(f);
         }
-        f.depth += 1;
+        f.depth = depth + 1;
         let mut shared_flow = FlowNodeId::NIL;
-        // flowskip1 verify mode: record each loop turn (read once per call;
-        // a nested verify restores the recording before it returns).
-        let recording = self.flow_skip.recording.is_some();
         loop {
-            if recording {
-                let depth = f.depth;
-                self.flow_skip_record(flow, depth);
-            }
+            #[cfg(test)]
+            self.flow_skip_record(flow, f.depth);
+            f.steps += 1;
             let flags = flow.flags();
             if flags.intersects(FlowFlags::SHARED) {
                 // We cache results of flow type resolution for shared nodes that were previously visited in
@@ -241,7 +225,7 @@ impl Checker {
                 let start = f.shared_flow_start as usize;
                 for i in start..self.shared_flows.len() {
                     if self.shared_flows[i].flow == flow {
-                        f.depth -= 1;
+                        f.depth = depth;
                         return self.shared_flows[i].flow_type;
                     }
                 }
@@ -249,19 +233,38 @@ impl Checker {
             }
             let t: FlowType;
             if flags.intersects(FlowFlags::ASSIGNMENT) {
-                t = self.get_type_at_flow_assignment(f, flow);
-                if t.is_nil() {
-                    flow = flow.antecedent();
+                if self.assigns_other_name(f, flow) {
+                    flow = flow.next();
                     continue;
                 }
+                t = self.get_type_at_flow_assignment(f, flow);
+                if t.is_nil() {
+                    flow = flow.next();
+                    continue;
+                }
+                f.steps = FlowState::MET;
             } else if flags.intersects(FlowFlags::CALL) {
                 t = self.get_type_at_flow_call(f, flow);
                 if t.is_nil() {
-                    flow = flow.antecedent();
+                    flow = flow.next();
                     continue;
                 }
             } else if flags.intersects(FlowFlags::CONDITION) {
-                t = self.get_type_at_flow_condition(f, flow);
+                if !self.passes_condition(f, flow) {
+                    t = self.get_type_at_flow_condition(f, flow);
+                } else if shared_flow.is_some() {
+                    t = self.get_type_at_flow_node(f, flow.next());
+                } else {
+                    // PERF: this loop goes on for the call of Go, at the
+                    // depth of that call.
+                    if f.depth == 2000 {
+                        f.depth = depth;
+                        return self.stop_flow_analysis(f);
+                    }
+                    f.depth += 1;
+                    flow = flow.next();
+                    continue;
+                }
             } else if flags.intersects(FlowFlags::SWITCH_CLAUSE) {
                 t = self.get_type_at_switch_clause(f, flow);
             } else if flags.intersects(FlowFlags::BRANCH_LABEL) {
@@ -277,6 +280,7 @@ impl Checker {
                     flow = flow.antecedents()[0];
                     continue;
                 }
+                f.steps = FlowState::MET;
                 t = self.get_type_at_flow_loop_label(f, flow);
             } else if flags.intersects(FlowFlags::ARRAY_MUTATION) {
                 t = self.get_type_at_flow_array_mutation(f, flow);
@@ -285,29 +289,26 @@ impl Checker {
                     continue;
                 }
             } else if flags.intersects(FlowFlags::REDUCE_LABEL) {
+                f.steps = FlowState::MET;
                 f.reduce_labels.push(flow.as_flow_reduce_label_data());
                 t = self.get_type_at_flow_node(f, flow.antecedent());
                 f.reduce_labels.pop();
             } else if flags.intersects(FlowFlags::START) {
                 // Check if we should continue with the control flow of the containing function.
                 let container = flow.node();
-                let (reference_kind, flow_container, initial_type) =
-                    (f.reference_kind, f.flow_container, f.initial_type);
-                // PERF: Go `IsPropertyAccessExpression`,
-                // `IsElementAccessExpression` and the `KindThisKeyword` test
-                // on the reference kind of the walk (`FlowState::reference_kind`).
-                if container.is_some() && container != flow_container && {
-                    reference_kind != SyntaxKind::PropertyAccessExpression
-                        && reference_kind != SyntaxKind::ElementAccessExpression
-                        && !(reference_kind == SyntaxKind::ThisKeyword
-                            && !is_arrow_function(container))
-                } {
+                if container.is_some()
+                    && container != f.flow_container
+                    && !is_property_access_expression(f.reference)
+                    && !is_element_access_expression(f.reference)
+                    && !(f.reference.kind() == SyntaxKind::ThisKeyword
+                        && !is_arrow_function(container))
+                {
                     flow = container.flow_node();
                     continue;
                 }
                 // At the top of the flow we have the initial type.
                 t = FlowType {
-                    t: initial_type,
+                    t: f.initial_type,
                     incomplete: false,
                 };
             } else {
@@ -326,8 +327,27 @@ impl Checker {
                     flow_type: t,
                 });
             }
-            f.depth -= 1;
+            f.depth = depth;
             return t;
+        }
+    }
+
+    /// We have made 2000 recursive invocations. To avoid overflowing the call stack we report an error
+    /// and disable further control flow analysis in the containing function or module body.
+    #[cold]
+    fn stop_flow_analysis(&mut self, f: &FlowState) -> FlowType {
+        if let Some(tr) = self.tracer {
+            tr.instant(
+                crate::tracing::Phase::CheckTypes,
+                "getTypeAtFlowNode_DepthLimit",
+                vec![("depth", 2000.into())],
+            );
+        }
+        self.flow_analysis_disabled = true;
+        self.report_flow_control_error(f.reference);
+        FlowType {
+            t: self.error_type,
+            incomplete: false,
         }
     }
 }
@@ -336,31 +356,115 @@ impl Checker {
 pub fn get_branch_label_antecedents(
     flow: FlowNodeId,
     reduce_labels: &[FlowReduceLabelData],
-) -> Span<FlowNodeId> {
+) -> List<FlowNodeId> {
     match reduce_labels.iter().rfind(|data| data.target == flow) {
         Some(data) => data.antecedents,
-        None => flow.antecedents().all(),
+        None => flow.antecedents(),
     }
 }
 
 impl Checker {
+    /// True when the names show that `get_type_at_flow_assignment` gives nil
+    /// and does nothing else.
+    #[inline(always)]
+    fn assigns_other_name(&self, f: &mut FlowState, flow: FlowNodeId) -> bool {
+        if f.names == NameSet::default() {
+            self.read_reference(f);
+        }
+        !flow.assigned_name().intersects(f.names)
+    }
+
+    /// True when `get_type_at_flow_condition` gives the type of the
+    /// antecedent and does nothing else.
+    #[inline(always)]
+    fn passes_condition(&mut self, f: &mut FlowState, flow: FlowNodeId) -> bool {
+        if f.names == NameSet::default() {
+            self.read_reference(f);
+        }
+        if !flow.has_mentions(self.flow_bit) {
+            self.read_condition(flow);
+        }
+        let common = flow.mentions(self.flow_bit, f.mentions);
+        common == Mentions::default() || common == Mentions::ALIAS && self.passes_aliases(f)
+    }
+
+    /// Go asks `isConstantReference` before it inlines an alias. When that
+    /// only reads, an alias is like another condition for this walk: the
+    /// flow node has what its initializer mentions.
+    fn passes_aliases(&mut self, f: &mut FlowState) -> bool {
+        let is_known = self.flow_skip_constant_reference(f.reference).is_some();
+        if is_known {
+            f.mentions = f.mentions.without(Mentions::ALIAS);
+        }
+        is_known
+    }
+
+    /// The names that `is_matching_reference` and `contains_matching_reference`
+    /// compare for the reference. `ALL` when they do more than to compare
+    /// names.
+    fn read_reference(&self, f: &mut FlowState) {
+        f.names = NameSet::ALL;
+        f.mentions = Mentions::ALL;
+        let mut names = NameSet::NONE;
+        let mut first = None;
+        let mut node = f.reference;
+        let root = loop {
+            match node.kind() {
+                SyntaxKind::PropertyAccessExpression => {
+                    let name = node.name().text_name();
+                    names = names.with(name);
+                    first = Some(name);
+                    node = node.expression();
+                }
+                SyntaxKind::ParenthesizedExpression | SyntaxKind::NonNullExpression => {
+                    node = node.expression();
+                }
+                SyntaxKind::Identifier => {
+                    // Go resolves the identifier at the first compare. All
+                    // unknown names have the same symbol.
+                    let symbol = self.linked_symbol(node);
+                    if symbol.is_nil() || symbol == self.unknown_symbol {
+                        return;
+                    }
+                    names = names.with(node.text_name());
+                    break node.text_name();
+                }
+                SyntaxKind::ThisKeyword => break Name::default(),
+                SyntaxKind::SuperKeyword => {
+                    f.names = names;
+                    return;
+                }
+                _ => return,
+            }
+        };
+        f.names = names;
+        // Go finalizes an evolving array type at each condition.
+        if f.declared_type != self.auto_type && f.declared_type != self.auto_array_type {
+            let (reference, inside) = match first {
+                None => (Mentions::root(root), Mentions::ALIAS),
+                Some(first) => (
+                    Mentions::property(root, first),
+                    Mentions::inside(root) | Mentions::ALIAS | Mentions::ACCESS,
+                ),
+            };
+            let objects = reference.objects();
+            f.mentions = reference | inside;
+            if !f.declared_type.flags().intersects(TypeFlags::UNION)
+                && f.mentions.without(objects) == f.mentions
+            {
+                f.objects = objects;
+            }
+            f.mentions = f.mentions | objects;
+        }
+    }
+
     // Go: checker/flow.go:220 getTypeAtFlowAssignment
     pub fn get_type_at_flow_assignment(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
         let node = flow.node();
-        let (reference, reference_kind, declared_type) =
-            (f.reference, f.reference_kind, f.declared_type);
-        // PERF: chkA. The kind of `node` is read once, for the match and the
-        // `for ... in` test below. noderef1 G2: through a view (`NodeRef`),
-        // which the `for ... in` test reads the grandparent with.
-        let node_ref = NodeRef::new(node);
-        let node_kind = node_ref.kind();
+        let (reference, declared_type) = (f.reference, f.declared_type);
         // Assignments only narrow the computed type if the declared type is a union type. Thus, we
         // only need to evaluate the assigned type if the declared type is a union type.
-        // PERF: this8000. See synthetic_access_memo_says_no.
-        if !self.matching_reference_memo_says_no(reference, node, node_kind)
-            && !self.synthetic_access_memo_says_no(reference, reference_kind, node, node_kind)
-            && self.is_matching_reference_kinds(reference, reference_kind, node, node_kind)
-        {
+        if self.is_matching_reference(reference, node) {
             if !self.is_reachable_flow_node(flow) {
                 return FlowType {
                     t: self.unreachable_never_type,
@@ -413,14 +517,7 @@ impl Checker {
         // may be an assignment to a left hand part of the reference. For example, for a
         // reference 'x.y.z', we may be at an assignment to 'x.y' or 'x'. In that case,
         // return the declared type.
-        // PERF: chkA. `contains_matching_reference` is false at once for a
-        // reference that is not an access expression (its kind is read once
-        // per walk).
-        if matches!(
-            reference_kind,
-            SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression
-        ) && self.contains_matching_reference(reference, node)
-        {
+        if self.contains_matching_reference(reference, node) {
             if !self.is_reachable_flow_node(flow) {
                 return FlowType {
                     t: self.unreachable_never_type,
@@ -441,10 +538,10 @@ impl Checker {
             };
         }
         // for (const _ in ref) acts as a nonnull on ref
-        if node_kind == SyntaxKind::VariableDeclaration && {
-            let grand_parent = node_ref.parent().parent();
-            grand_parent.kind() == SyntaxKind::ForInStatement
-                && (self.is_matching_flow_reference(f, grand_parent.expression())
+        if is_variable_declaration(node) && {
+            let grand_parent = node.parent().parent();
+            is_for_in_statement(grand_parent)
+                && (self.is_matching_reference(f.reference, grand_parent.expression())
                     || self.optional_chain_contains_reference(grand_parent.expression(), reference))
         } {
             let antecedent_type = self.get_type_at_flow_node(f, flow.antecedent()).t;
@@ -486,8 +583,9 @@ impl Checker {
 
     // Go: checker/flow.go:288 getTypeAtFlowCall
     pub fn get_type_at_flow_call(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
-        let signature = self.get_effects_signature(flow.node());
+        let signature = self.get_effects_signature_of_flow(flow);
         if signature.is_some() {
+            f.steps = FlowState::MET;
             let predicate = self.get_type_predicate_of_signature(signature);
             if predicate.is_some()
                 && (predicate.kind() == TypePredicateKind::ASSERTS_THIS
@@ -533,12 +631,11 @@ impl Checker {
     pub fn narrow_type_by_type_predicate(
         &mut self,
         f: &mut FlowState,
-        t: TypeId,
+        mut t: TypeId,
         predicate: TypePredicateId,
         call_expression: Node,
         assume_true: bool,
     ) -> TypeId {
-        let mut t = t;
         let predicate_t = predicate.type_();
         // Don't narrow from 'any' if the predicate type is exactly 'Object' or 'Function'
         if predicate_t.is_some()
@@ -549,7 +646,7 @@ impl Checker {
             let predicate_argument = self.get_type_predicate_argument(predicate, call_expression);
             if predicate_argument.is_some() {
                 let reference = f.reference;
-                if self.is_matching_flow_reference(f, predicate_argument) {
+                if self.is_matching_reference(f.reference, predicate_argument) {
                     return self.get_narrowed_type(
                         t,
                         predicate_t,
@@ -607,6 +704,12 @@ impl Checker {
         if flow_type.t.flags().intersects(TypeFlags::NEVER) {
             return flow_type;
         }
+        // PERF: `x.kind` leaves an `x` alone that is no union.
+        if !flow_type.t.flags().intersects(TypeFlags::UNION)
+            && flow.mentions(self.flow_bit, f.mentions.without(f.objects)) == Mentions::default()
+        {
+            return flow_type;
+        }
         // If we have an antecedent type (meaning we're reachable in some way), we first
         // attempt to narrow the antecedent type. If that produces the never type, and if
         // the antecedent type is incomplete (i.e. a transient type in a loop), then we
@@ -620,6 +723,7 @@ impl Checker {
         if narrowed_type == non_evolving_type {
             return flow_type;
         }
+        f.steps = FlowState::MET;
         self.new_flow_type(narrowed_type, flow_type.incomplete)
     }
 
@@ -634,36 +738,17 @@ impl Checker {
         assume_true: bool,
     ) -> TypeId {
         // for `a?.b`, we emulate a synthetic `a !== null && a !== undefined` condition for `a`
-        // PERF: chkA. The parent, its kind and its operator are read once
-        // (`node_parent_and_kind`), and the kind of `expr` once.
-        // flowcost1: Go `ast.IsExpressionOfOptionalChainRoot(expr)` on the
-        // same read of the parent: `IsOptionalChainRoot` is an optional
-        // chain flag, a property or element access or call kind (not a
-        // non-null expression) and a question dot token.
-        let (parent, parent_kind) = node_parent_and_kind(expr);
-        if match parent_kind {
-            SyntaxKind::PropertyAccessExpression
-            | SyntaxKind::ElementAccessExpression
-            | SyntaxKind::CallExpression => {
-                !parent.parser_flags(NodeFlags::OPTIONAL_CHAIN).is_empty()
-                    && parent.question_dot_token().is_some()
-                    && parent.expression() == expr
-            }
-            SyntaxKind::BinaryExpression => {
-                matches!(
+        let parent = expr.parent();
+        if is_expression_of_optional_chain_root(expr)
+            || is_binary_expression(parent)
+                && matches!(
                     parent.operator_token().kind(),
                     SyntaxKind::QuestionQuestionToken | SyntaxKind::QuestionQuestionEqualsToken
-                ) && parent.left() == expr
-            }
-            _ => false,
-        } {
-            debug_assert!(
-                is_expression_of_optional_chain_root(expr)
-                    || parent_kind == SyntaxKind::BinaryExpression
-            );
+                )
+                && parent.left() == expr
+        {
             return self.narrow_type_by_optionality(f, t, expr, assume_true);
         }
-        debug_assert!(!is_expression_of_optional_chain_root(expr));
         let expr_kind = expr.kind();
         match expr_kind {
             SyntaxKind::Identifier
@@ -675,7 +760,7 @@ impl Checker {
                     // When narrowing a reference to a const variable, non-assigned parameter, or readonly property, we inline
                     // up to five levels of aliased conditional expressions that are themselves declared as const variables.
                     let reference = f.reference;
-                    if !self.is_matching_flow_reference(f, expr) && self.inline_level < 5 {
+                    if !self.is_matching_reference(f.reference, expr) && self.inline_level < 5 {
                         let symbol = self.get_resolved_symbol(expr);
                         if self.is_constant_variable(symbol) {
                             let declaration = symbol.value_declaration();
@@ -727,7 +812,7 @@ impl Checker {
         assume_present: bool,
     ) -> TypeId {
         let reference = f.reference;
-        if self.is_matching_flow_reference(f, expr) {
+        if self.is_matching_reference(f.reference, expr) {
             return self.get_adjusted_type_with_facts(
                 t,
                 if assume_present {
@@ -757,13 +842,12 @@ impl Checker {
     pub fn narrow_type_by_truthiness(
         &mut self,
         f: &mut FlowState,
-        t: TypeId,
+        mut t: TypeId,
         expr: Node,
         assume_true: bool,
     ) -> TypeId {
-        let mut t = t;
         let reference = f.reference;
-        if self.is_matching_flow_reference(f, expr) {
+        if self.is_matching_reference(f.reference, expr) {
             return self.get_adjusted_type_with_facts(
                 t,
                 if assume_true {
@@ -858,14 +942,11 @@ impl Checker {
     pub fn narrow_type_by_binary_expression(
         &mut self,
         f: &mut FlowState,
-        t: TypeId,
+        mut t: TypeId,
         expr: Node,
         assume_true: bool,
     ) -> TypeId {
-        let mut t = t;
         let reference = f.reference;
-        // PERF: flowcost1. The operator kind is read once (Go reads the
-        // `OperatorToken.Kind` field for the switch and again for `operator`).
         let operator = expr.operator_token().kind();
         match operator {
             SyntaxKind::EqualsToken
@@ -881,20 +962,16 @@ impl Checker {
             | SyntaxKind::ExclamationEqualsEqualsToken => {
                 let left = self.get_reference_candidate(expr.left());
                 let right = self.get_reference_candidate(expr.right());
-                // PERF: flowcost1. The kinds of `left` and `right` are read
-                // once, for the `typeof` tests and the reference matches.
-                let (left_kind, right_kind) = (left.kind(), right.kind());
-                if left_kind == SyntaxKind::TypeOfExpression && is_string_literal_like(right) {
+                if is_type_of_expression(left) && is_string_literal_like(right) {
                     return self.narrow_type_by_typeof(f, t, left, operator, right, assume_true);
                 }
-                if right_kind == SyntaxKind::TypeOfExpression && is_string_literal_like(left) {
+                if is_type_of_expression(right) && is_string_literal_like(left) {
                     return self.narrow_type_by_typeof(f, t, right, operator, left, assume_true);
                 }
-                if self.is_matching_reference_kinds(reference, f.reference_kind, left, left_kind) {
+                if self.is_matching_reference(reference, left) {
                     return self.narrow_type_by_equality(t, operator, right, assume_true);
                 }
-                if self.is_matching_reference_kinds(reference, f.reference_kind, right, right_kind)
-                {
+                if self.is_matching_reference(reference, right) {
                     return self.narrow_type_by_equality(t, operator, left, assume_true);
                 }
                 if self.strict_null_checks {
@@ -995,7 +1072,7 @@ impl Checker {
                         }
                     }
                 }
-                if self.is_matching_flow_reference(f, target) {
+                if self.is_matching_reference(f.reference, target) {
                     let left_type = self.get_type_of_expression(expr.left());
                     if self.is_type_usable_as_property_name(left_type) {
                         return self.narrow_type_by_in_keyword(f, t, left_type, assume_true);
@@ -1039,9 +1116,8 @@ impl Checker {
         t: TypeId,
         operator: SyntaxKind,
         value: Node,
-        assume_true: bool,
+        mut assume_true: bool,
     ) -> TypeId {
-        let mut assume_true = assume_true;
         if t.flags().intersects(TypeFlags::ANY) {
             return t;
         }
@@ -1126,14 +1202,12 @@ impl Checker {
     pub fn narrow_type_by_typeof(
         &mut self,
         f: &mut FlowState,
-        t: TypeId,
+        mut t: TypeId,
         type_of_expr: Node,
         operator: SyntaxKind,
         literal: Node,
-        assume_true: bool,
+        mut assume_true: bool,
     ) -> TypeId {
-        let mut t = t;
-        let mut assume_true = assume_true;
         // We have '==', '!=', '===', or !==' operator with 'typeof xxx' and string literal operands
         if operator == SyntaxKind::ExclamationEqualsToken
             || operator == SyntaxKind::ExclamationEqualsEqualsToken
@@ -1142,7 +1216,7 @@ impl Checker {
         }
         let reference = f.reference;
         let target = self.get_reference_candidate(type_of_expr.expression());
-        if !self.is_matching_flow_reference(f, target) {
+        if !self.is_matching_reference(f.reference, target) {
             if self.strict_null_checks
                 && self.optional_chain_contains_reference(target, reference)
                 && assume_true == (literal.text() != "undefined")
@@ -1363,7 +1437,7 @@ impl Checker {
         let reference = f.reference;
         name.is_some()
             && name.text() == "constructor"
-            && self.is_matching_flow_reference(f, expr.expression())
+            && self.is_matching_reference(f.reference, expr.expression())
     }
 
     // Go: checker/flow.go:760 narrowTypeByConstructor
@@ -1458,7 +1532,7 @@ impl Checker {
     ) -> TypeId {
         let reference = f.reference;
         let left = self.get_reference_candidate(expr.left());
-        if !self.is_matching_flow_reference(f, left) {
+        if !self.is_matching_reference(f.reference, left) {
             if assume_true
                 && self.strict_null_checks
                 && self.optional_chain_contains_reference(left, reference)
@@ -1535,12 +1609,11 @@ impl Checker {
     // Go: checker/flow.go:859 getNarrowedTypeWorker
     pub fn get_narrowed_type_worker(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         candidate: TypeId,
         assume_true: bool,
         check_derived: bool,
     ) -> TypeId {
-        let mut t = t;
         if !assume_true {
             if t == candidate {
                 return self.never_type;

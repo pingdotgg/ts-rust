@@ -1,9 +1,13 @@
 use crate::prelude::*;
+use goport_cell::atom::Known;
 
 use crate::diagnostics::Message;
 
 /// The flags of the arms of Go `getTypeFactsWorker` up to its intersection
 /// arm. A type takes that arm when these flags give `INTERSECTION`.
+pub(crate) const BIND: Known = Known::new("bind");
+pub(crate) const THEN: Known = Known::new("then");
+
 const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::STRING_MAPPING)
     .union(TypeFlags::STRING_LITERAL)
@@ -24,6 +28,35 @@ const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::NEVER)
     .union(TypeFlags::UNION)
     .union(TypeFlags::INTERSECTION);
+
+/// PERF, not in Go: a small table of answers that another evaluation gives
+/// again, with no effect (see `Checker::effects`). An answer takes the slot of
+/// its hash.
+pub(crate) struct SettledAnswers<T>([((u32, u32), T); 256]);
+
+impl<T: Copy + Default> Default for SettledAnswers<T> {
+    fn default() -> Self {
+        Self([Default::default(); 256])
+    }
+}
+
+impl<T: Copy> SettledAnswers<T> {
+    #[inline]
+    fn slot((a, b): (u32, u32)) -> usize {
+        (a.wrapping_add(b.rotate_left(16)).wrapping_mul(0x9E37_79B1) >> 24) as usize
+    }
+
+    #[inline]
+    pub fn get(&self, key: (u32, u32)) -> Option<T> {
+        let (kept, answer) = self.0[Self::slot(key)];
+        (kept == key).then_some(answer)
+    }
+
+    #[inline]
+    pub fn put(&mut self, key: (u32, u32), answer: T) {
+        self.0[Self::slot(key)] = (key, answer);
+    }
+}
 
 impl Checker {
     // Go: checker/checker.go:31499 instantiateInstantiableTypes
@@ -53,19 +86,73 @@ impl Checker {
 
     // Go: checker/checker.go:31516 pushCachedContextualType
     pub fn push_cached_contextual_type(&mut self, node: Node) {
+        let effects = self.effects();
         let t = self.get_contextual_type(node, ContextFlags::NONE);
         self.push_contextual_type(node, t, true /*isCache*/);
+        let is_settled = self.effects() == effects;
+        self.contextual_infos.last_mut().unwrap().is_settled = is_settled;
     }
 
     // Go: checker/checker.go:31520 pushContextualType
     pub fn push_contextual_type(&mut self, node: Node, t: TypeId, is_cache: bool) {
-        self.contextual_infos
-            .push(ContextualInfo { node, t, is_cache });
+        self.contextual_infos.push(ContextualInfo {
+            node,
+            t,
+            is_cache,
+            ..Default::default()
+        });
+        self.popped_contextual_info = ContextualInfo::default();
     }
 
     // Go: checker/checker.go:31524 popContextualType
     pub fn pop_contextual_type(&mut self) {
-        self.contextual_infos.pop();
+        let info = self.contextual_infos.pop().unwrap_or_default();
+        self.popped_contextual_info = if info.is_cache {
+            info
+        } else {
+            ContextualInfo::default()
+        };
+    }
+
+    /// PERF, not in Go: moves when the checker makes, instantiates or reports
+    /// something, starts a flow analysis, or reads a value that can still
+    /// change. A sum: each part only grows. When it is equal before and after
+    /// an evaluation, the next one gives the same answer and has no effect, if
+    /// the contextual types and the inference contexts on the stacks are the
+    /// same. So it does not have to run.
+    #[inline]
+    pub(crate) fn effects(&self) -> u64 {
+        u64::from(self.type_count)
+            + u64::from(self.symbol_count)
+            + u64::from(self.signature_count)
+            + u64::from(self.total_instantiation_count)
+            + self.diagnostics.count as u64
+            + self.suggestion_diagnostics.count as u64
+            + self.deferred_diagnostic_callbacks.len() as u64
+            + self.flow_invocation_count as u64
+            + u64::from(self.infer_memo.unsettled)
+            + self.const_type_variable_memo.mark
+    }
+
+    /// PERF, not in Go: drops the kept answers that can read the resolved
+    /// signature of a call.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn forget_settled_signatures(&mut self) {
+        self.settled_callees = Default::default();
+        self.popped_contextual_info = Default::default();
+    }
+
+    /// PERF, not in Go: the index of the cached entry of `node`, when the
+    /// stacks are as they were at its push: nothing is above it but the cached
+    /// entry of a child that is checked now.
+    pub(crate) fn cached_contextual_info(&self, node: Node) -> Option<usize> {
+        let infos = &self.contextual_infos;
+        (0..infos.len())
+            .rev()
+            .take(2)
+            .take_while(|&i| infos[i].is_cache)
+            .find(|&i| infos[i].node == node)
     }
 
     // Go: checker/checker.go:31530 findContextualNode
@@ -215,14 +302,17 @@ impl Checker {
     }
 
     // Go: checker/checker.go:31626 getTypeFactsWorker
-    // PERF: unionfn1. Go's switch is split in two, in Go's order. The arms
+    // PERF: Go's switch is split in two, in Go's order. The arms
     // that read only the type (flags, literal values, the false types, an
     // object whose facts the caller does not need) are
     // `type_facts_of_flags`, which inlines into the constituent loops, so
     // most constituents need no call. The other arms (an object whose facts
     // the caller needs, a union, an intersection) are `type_facts_slow`.
-    pub fn get_type_facts_worker(&mut self, t: TypeId, caller_only_needs: TypeFacts) -> TypeFacts {
-        let mut t = t;
+    pub fn get_type_facts_worker(
+        &mut self,
+        mut t: TypeId,
+        caller_only_needs: TypeFacts,
+    ) -> TypeFacts {
         let mut flags = t.flags();
         if flags.intersects(TypeFlags::INTERSECTION | TypeFlags::INSTANTIABLE) {
             t = self.get_base_constraint_of_type(t);
@@ -230,7 +320,7 @@ impl Checker {
                 t = self.unknown_type;
             }
             flags = t.flags();
-            // PERF: chkfacts1. An intersection (the base constraint of a
+            // PERF: An intersection (the base constraint of a
             // plain intersection is the intersection itself) goes to its arm
             // at once when it has none of the flags of an earlier arm.
             if flags & INTERSECTION_ARM == TypeFlags::INTERSECTION {
@@ -280,7 +370,7 @@ impl Checker {
             }
         } else if flags.intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL) {
             let is_empty = flags.intersects(TypeFlags::STRING_LITERAL)
-                && self.get_string_literal_value_ref(t).is_empty();
+                && self.get_string_literal_value(t).is_empty();
             match (strict, is_empty) {
                 (true, true) => TypeFacts::EMPTY_STRING_STRICT_FACTS,
                 (true, false) => TypeFacts::NON_EMPTY_STRING_STRICT_FACTS,
@@ -383,7 +473,7 @@ impl Checker {
         let strict = self.strict_null_checks;
         if flags.intersects(TypeFlags::OBJECT) {
             let object_flags = t.object_flags();
-            // PERF: chkfacts1. Go `isEmptyObjectType` of an object that is
+            // PERF: Go `isEmptyObjectType` of an object that is
             // not a mapped type is its members and `isEmptyResolvedType`
             // (`isGenericMappedType` is false), without the two calls.
             if object_flags.intersects(ObjectFlags::ANONYMOUS)
@@ -419,7 +509,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:31762 getIntersectionTypeFacts
-    // PERF: chkfacts1. Go walks the list twice: `maybeTypeOfKind(t,
+    // PERF: Go walks the list twice: `maybeTypeOfKind(t,
     // Primitive)`, then `getTypeFactsWorker` of each member. Here the first
     // walk does the kind test and also takes the facts of each member that
     // `type_facts_of_flags` gives: they read only the member and have no
@@ -512,38 +602,11 @@ impl Checker {
         if t.object_flags().intersects(ObjectFlags::EVOLVING_ARRAY) {
             return false;
         }
-        // PERF: a resolved type reads its members below; the rest is out of
-        // line (with the switch on, the Go body of #64475).
-        if !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
-            return self.is_function_object_type_of_unresolved(t);
-        }
-        self.is_function_object_type_of_resolved(t)
-    }
-
-    /// `is_function_object_type` of a type whose members are not resolved.
-    #[inline(never)]
-    fn is_function_object_type_of_unresolved(&mut self, t: TypeId) -> bool {
-        if self.lazy_members {
-            let lazy = crate::checker::lazy_members::opaque(
-                Self::is_function_object_type_lazy as fn(&mut Self, TypeId) -> bool,
-            );
-            return lazy(self, t);
-        }
-        self.resolve_structured_type_members(t);
-        self.is_function_object_type_of_resolved(t)
-    }
-
-    /// `is_function_object_type` of a resolved type.
-    #[inline]
-    fn is_function_object_type_of_resolved(&mut self, t: TypeId) -> bool {
         // We do a quick check for a "bind" property before performing the more expensive subtype
         // check. This gives us a quicker out in the common case where an object type is not a function.
-        // PERF: unionfn1. Looked up by its interned name: no text hash or
-        // text compare per call.
-        static BIND: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("bind"));
-        let resolved = t.as_structured_type();
+        let resolved = self.resolve_structured_type_members(t);
         !resolved.signatures().is_empty()
-            || resolved.members().get(*BIND).is_some()
+            || self.get_member(t, BIND).is_some()
                 && self.is_type_subtype_of(t, self.global_function_type)
     }
 
@@ -975,7 +1038,7 @@ impl Checker {
             // primitive types cannot be considered "thenable" since they are not objects.
             return false;
         }
-        let then_function = self.get_type_of_property_of_type(t, "then");
+        let then_function = self.get_type_of_property_of_type(t, THEN);
         if then_function.is_nil() {
             return false;
         }
@@ -1022,26 +1085,13 @@ impl Checker {
             .any(|e| e.name().is_some() && self.is_some_symbol_assigned_worker(e.name()))
     }
 
-    // Go: checker/checker.go:32128 getTargetType
-    // PORT: Go has both a package func `getTargetType` (checker.go:20002, ported in
-    // checker_p22 as `Checker::get_target_type`) and this method with identical logic.
-    // Both would be `get_target_type` on `Checker`, so this one gets a `_method` suffix.
-    // Callers of either Go form can use `get_target_type`.
-    pub fn get_target_type_method(&self, t: TypeId) -> TypeId {
-        if t.object_flags().intersects(ObjectFlags::REFERENCE) {
-            return t.as_type_reference().target();
-        }
-        t
-    }
-
     // Go: checker/checker.go:32135 getNarrowableTypeForReference
     pub fn get_narrowable_type_for_reference(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         reference: Node,
         check_mode: CheckMode,
     ) -> TypeId {
-        let mut t = t;
         if self.is_no_infer_type(t) {
             t = t.as_substitution_type().base_type();
         }
@@ -1214,54 +1264,47 @@ impl Checker {
     // and aim to just return *some* symbol for the node. To obtain the symbol associated with a node for type checking
     // purposes, use appropriate function for the context, e.g. `getResolvedSymbol` for an expression identifier,
     // `getSymbolOfDeclaration` for a declaration, etc.
-    // PERF: noderef1 G1. `node_ref`, `parent_ref` and `grand_parent_ref` are
-    // views (`NodeRef`): the kind, parent and flags reads of this function
-    // and its predicates do one registry lookup for the node, none for a
-    // parent in its store.
-    // PERF: effinline1. Never inline: in the int98 PGO builds, PGO put a copy
+    // PERF: Never inline: in the int98 PGO builds, PGO put a copy
     // of this body (about 17 KB hot) into the Effect rule
     // `run_stability_api_usage`, and effect with the plugin ran +0.85% more
     // cycles at flat instructions. Every checker caller calls it out of line.
     #[inline(never)]
     pub fn get_symbol_at_location(&mut self, node: Node, ignore_errors: bool) -> SymbolId {
-        let node_ref = NodeRef::new(node);
-        let kind = node_ref.kind();
+        let kind = node.kind();
         if kind == SyntaxKind::SourceFile {
             if is_external_or_common_js_module(node) {
                 return self.get_merged_symbol(node.symbol());
             }
             return SymbolId::NIL;
         }
-        let parent_ref = node_ref.parent();
-        let grand_parent_ref = parent_ref.parent();
-        let parent = parent_ref.node();
-        let grand_parent = grand_parent_ref.node();
+        let parent = node.parent();
+        let grand_parent = parent.parent();
 
-        if node_ref.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
+        if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return SymbolId::NIL;
         }
 
-        if is_declaration_name_or_import_property_name_ref(node_ref) {
+        if is_declaration_name_or_import_property_name(node) {
             // This is a declaration, call getSymbolOfNode
             let parent_symbol = self.get_symbol_of_declaration(parent);
             if matches!(
-                parent_ref.kind(),
+                parent.kind(),
                 SyntaxKind::ImportSpecifier | SyntaxKind::ExportSpecifier
             ) && parent.property_name() == node
             {
                 return self.get_immediate_aliased_symbol(parent_symbol);
             }
             return parent_symbol;
-        } else if is_literal_computed_property_declaration_name_ref(node_ref) {
+        } else if is_literal_computed_property_declaration_name(node) {
             return self.get_symbol_of_declaration(grand_parent);
         }
 
         if kind == SyntaxKind::Identifier {
-            if is_in_right_side_of_import_or_export_assignment_ref(node_ref) {
+            if is_in_right_side_of_import_or_export_assignment(node) {
                 return self.get_symbol_of_name_or_property_access_expression(node);
-            } else if parent_ref.kind() == SyntaxKind::BindingElement
-                && grand_parent_ref.kind() == SyntaxKind::ObjectBindingPattern
+            } else if parent.kind() == SyntaxKind::BindingElement
+                && grand_parent.kind() == SyntaxKind::ObjectBindingPattern
                 && node == parent.property_name()
             {
                 let type_of_pattern = self.get_type_of_node(grand_parent);
@@ -1269,7 +1312,7 @@ impl Checker {
                 if property_declaration.is_some() {
                     return property_declaration;
                 }
-            } else if parent_ref.kind() == SyntaxKind::MetaProperty && parent_ref.name() == node {
+            } else if parent.kind() == SyntaxKind::MetaProperty && parent.name() == node {
                 let keyword_token = parent.keyword_token();
                 if keyword_token == SyntaxKind::NewKeyword && node.text() == "target" {
                     // `target` in `new.target`
@@ -1282,13 +1325,11 @@ impl Checker {
                 // (See #44364 and #45031 for relevant implementation PRs)
                 if keyword_token == SyntaxKind::ImportKeyword && node.text() == "meta" {
                     let t = self.get_global_import_meta_expression_type();
-                    return t.as_object_type().members().get("meta");
+                    return self.get_member(t, "meta");
                 }
                 // no other meta properties are valid syntax, thus no others should have symbols
                 return SymbolId::NIL;
-            } else if parent_ref.kind() == SyntaxKind::JsDocParameterTag
-                && parent_ref.name() == node
-            {
+            } else if parent.kind() == SyntaxKind::JsDocParameterTag && parent.name() == node {
                 let fn_ = get_node_at_position(get_source_file_of_node(node), node.pos(), false);
                 if fn_.is_some() && is_function_like(fn_) {
                     for param in fn_.parameters() {
@@ -1344,11 +1385,8 @@ impl Checker {
             }
             SyntaxKind::ConstructorKeyword => {
                 // constructor keyword for an overload, should take us to the definition if it exist
-                let constructor_declaration = parent;
-                if constructor_declaration.is_some()
-                    && constructor_declaration.kind() == SyntaxKind::Constructor
-                {
-                    return constructor_declaration.parent().symbol();
+                if parent.is_some() && parent.kind() == SyntaxKind::Constructor {
+                    return parent.parent().symbol();
                 }
                 SymbolId::NIL
             }
@@ -1516,7 +1554,7 @@ mod tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
@@ -1546,7 +1584,7 @@ mod tests {
             (
                 checker.get_string_literal_type("a") == a,
                 c != b && c != a,
-                checker.get_string_literal_value_ref(c) == "c",
+                checker.get_string_literal_value(c) == "c",
                 checker.get_string_literal_type("c") == c,
                 checker.get_string_literal_type("b") == b,
             )

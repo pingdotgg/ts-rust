@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/effect_map_void.go EffectMapVoid
 pub static EFFECT_MAP_VOID: Rule = Rule {
     name: "effectMapVoid",
-    group: "style",
-    description: "Suggests using Effect.asVoid instead of Effect.map(() => void 0), Effect.map(() => undefined), or Effect.map(() => {})",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377018],
     run: run_effect_map_void,
 };
@@ -67,30 +64,30 @@ fn is_void_callback(node: Node) -> bool {
     // zero parameters, no type parameters, and a block body with zero statements.
     match node.kind() {
         SyntaxKind::ArrowFunction => {
-            let fn_ = node;
-            if fn_.type_parameter_list().is_some() && !fn_.type_parameter_list().nodes().is_empty()
+            if node.type_parameter_list().is_some()
+                && !node.type_parameter_list().nodes().is_empty()
             {
                 return false;
             }
-            if fn_.parameter_list().is_some() && !fn_.parameter_list().nodes().is_empty() {
+            if node.parameter_list().is_some() && !node.parameter_list().nodes().is_empty() {
                 return false;
             }
-            if fn_.body().is_some() && fn_.body().kind() == SyntaxKind::Block {
-                let block = fn_.body();
+            if node.body().is_some() && node.body().kind() == SyntaxKind::Block {
+                let block = node.body();
                 return block.statement_list().is_nil() || block.statements().is_empty();
             }
         }
         SyntaxKind::FunctionExpression => {
-            let fn_ = node;
-            if fn_.type_parameter_list().is_some() && !fn_.type_parameter_list().nodes().is_empty()
+            if node.type_parameter_list().is_some()
+                && !node.type_parameter_list().nodes().is_empty()
             {
                 return false;
             }
-            if fn_.parameter_list().is_some() && !fn_.parameter_list().nodes().is_empty() {
+            if node.parameter_list().is_some() && !node.parameter_list().nodes().is_empty() {
                 return false;
             }
-            if fn_.body().is_some() && fn_.body().kind() == SyntaxKind::Block {
-                let block = fn_.body();
+            if node.body().is_some() && node.body().kind() == SyntaxKind::Block {
+                let block = node.body();
                 return block.statement_list().is_nil() || block.statements().is_empty();
             }
         }

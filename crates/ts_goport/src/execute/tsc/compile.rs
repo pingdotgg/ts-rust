@@ -1116,8 +1116,7 @@ mod win_exec {
     // Go: lp_windows.go pathExt
     fn path_ext() -> Vec<String> {
         match std::env::var("PATHEXT") {
-            Ok(x) if !x.is_empty() => x
-                .to_lowercase()
+            Ok(x) if !x.is_empty() => crate::gostd::strings::to_lower(&x)
                 .split(';')
                 .filter(|e| !e.is_empty())
                 .map(|e| {

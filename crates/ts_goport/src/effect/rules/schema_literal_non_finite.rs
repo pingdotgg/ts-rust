@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/schema_literal_non_finite.go SchemaLiteralNonFinite
 pub static SCHEMA_LITERAL_NON_FINITE: Rule = Rule {
     name: "schemaLiteralNonFinite",
-    group: "correctness",
-    description: "Reports statically known non-finite numbers passed to Schema literal constructors",
     default_severity: Severity::Error,
-    supported_effect: &["v4"],
     codes: &[377106],
     run: run_schema_literal_non_finite,
 };
@@ -22,25 +19,24 @@ fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
 
     fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, node: Node) {
         if node.kind() == SyntaxKind::CallExpression {
-            let call = node;
-            if call.is_some() && call.argument_list().is_some() && !call.arguments().is_empty() {
+            if node.is_some() && node.argument_list().is_some() && !node.arguments().is_empty() {
                 let mut values: Vec<Node> = Vec::new();
                 if ctx.tp.is_node_reference_to_effect_schema_module_api(
-                    call.expression(),
+                    node.expression(),
                     member!("Literals"),
                 ) {
-                    let arg = call.arguments().get(0);
+                    let arg = node.arguments().get(0);
                     if arg.is_some() && arg.kind() == SyntaxKind::ArrayLiteralExpression {
-                        values = arg.elements().to_vec();
+                        values.extend(arg.elements());
                     }
                 } else if ctx.tp.is_node_reference_to_effect_schema_module_api(
-                    call.expression(),
+                    node.expression(),
                     member!("Literal"),
                 ) || ctx.tp.is_node_reference_to_effect_schema_module_api(
-                    call.expression(),
+                    node.expression(),
                     member!("tag"),
                 ) {
-                    values = vec![call.arguments().get(0)];
+                    values = vec![node.arguments().get(0)];
                 }
 
                 for value in values {
@@ -62,7 +58,7 @@ fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, n);
     }

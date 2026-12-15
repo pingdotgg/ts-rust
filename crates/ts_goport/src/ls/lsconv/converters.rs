@@ -83,9 +83,9 @@ pub trait Script {
 }
 
 /// The text of a `Script`: a borrow of the script, or the text of a source
-/// file (`FileText`), which a file node cannot lend. It derefs to `str`.
-// PORT: Go returns a string. A source file's text can be a freeable
-// version's text (textleak1), so the reader holds it while it reads.
+/// file. It derefs to `str`.
+// PORT: Go returns a string. A file node cannot lend its text, because the
+// text of an edited file goes with its last holder.
 #[derive(Clone)]
 pub enum ScriptText<'a> {
     Borrowed(&'a str),
@@ -1362,24 +1362,18 @@ mod tests {
     }
 
     // Go: ls/lsconv/converters_test.go:241 TestConvertersSourceFileProjectionExpansion
-    // PORT: Go links the two `*ast.SourceFile` values by pointer; here the
-    // parsed files are `Rc`, as `set_content_mapper_info` takes them.
     #[test]
     fn test_converters_source_file_projection_expansion() {
         let original = "x";
         let parse_options = SourceFileParseOptions {
             file_name: "/component.vue".to_string(),
-            path: tspath::Path("/component.vue".to_string()),
+            path: tspath::Path::from("/component.vue"),
             ..Default::default()
         };
-        let canonical = Rc::new(parse_source_file(&parse_options, " x", ScriptKind::TS));
+        let canonical = parse_source_file(&parse_options, " x", ScriptKind::TS);
         let mut supplemental_options = parse_options;
-        supplemental_options.path = tspath::Path("/component.vue::supplemental".to_string());
-        let supplemental = Rc::new(parse_source_file(
-            &supplemental_options,
-            "  x",
-            ScriptKind::TS,
-        ));
+        supplemental_options.path = tspath::Path::from("/component.vue::supplemental");
+        let supplemental = parse_source_file(&supplemental_options, "  x", ScriptKind::TS);
         canonical.set_content_mapper_info(ContentMapperSourceFileInfo {
             original_text: original.to_string(),
             content_mapper: "mapper".to_string(),
@@ -1391,7 +1385,7 @@ mod tests {
                 features: Feature::ALL,
                 ..Default::default()
             }]))),
-            supplemental_source_files: vec![Rc::clone(&supplemental)],
+            supplemental_source_files: vec![Arc::clone(&supplemental)],
             ..Default::default()
         });
         supplemental.set_content_mapper_info(ContentMapperSourceFileInfo {
@@ -1405,7 +1399,7 @@ mod tests {
                 features: Feature::ALL,
                 ..Default::default()
             }]))),
-            canonical_source_file: Some(Rc::clone(&canonical)),
+            canonical_source_file: Some(Arc::clone(&canonical)),
             ..Default::default()
         });
         let line_map = compute_lsp_line_starts(original);

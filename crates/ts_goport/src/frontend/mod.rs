@@ -4,7 +4,6 @@
 //! The modules that come from `goport_util` below are declared in
 //! `src/goport_util_root.rs`.
 
-pub mod ast_factory_p2;
 pub use goport_util::frontend::bundled;
 pub mod compiler;
 pub mod core_ext;

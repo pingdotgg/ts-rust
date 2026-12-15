@@ -10,9 +10,6 @@ use crate::prelude::*;
 
 // Go: refactors/structural_type_to_schema.go:12 StructuralTypeToSchema
 pub static STRUCTURAL_TYPE_TO_SCHEMA: Refactor = Refactor {
-    name: "structuralTypeToSchema",
-    description: "Refactor to Schema (Structural)",
-    kind: "rewrite.effect.structuralTypeToSchema",
     run: run_structural_type_to_schema,
 };
 
@@ -46,9 +43,9 @@ fn run_structural_type_to_schema(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeA
     // gets only the tracker and cannot reach `ctx.tp` (`new_refactor_action`
     // borrows `ctx`), so `Process` runs here, just before the action, with
     // the factory of a new emit context (the tracker's factory is one too:
-    // the same hooks, the same synthetic arena). Nothing comes between the
-    // two in Go, so the checker calls and the statements are the same; the
-    // closure inserts the statements as Go does.
+    // the same hooks). Nothing comes between the two in Go, so the checker
+    // calls and the statements are the same; the closure inserts the
+    // statements as Go does.
     // The other context cannot change the output. The generator calls only
     // the factory's `New*` constructors (structural.go uses no other tracker
     // method, schemagen.rs no other factory or context call), and their one

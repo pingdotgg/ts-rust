@@ -21,6 +21,7 @@
 use crate::effect::etscore::{ResolvedEffectPluginOptions, TopLevelNamedReexportsMode};
 use crate::effect::pluginoptions::resolve_effect_plugin_options_for_source_file;
 use crate::effect::rulerunner::enabled_options;
+use crate::gostd::strings;
 use crate::ls::autoimport::{Export, ExportSyntax, Fix, ModuleID};
 use crate::ls::prelude::*;
 
@@ -103,17 +104,17 @@ fn new_style_policy(resolved: Option<&ResolvedEffectPluginOptions>) -> StylePoli
         namespace_packages: resolved
             .namespace_import_packages
             .iter()
-            .map(|pkg| pkg.to_lowercase())
+            .map(|pkg| strings::to_lower(pkg))
             .collect(),
         barrel_packages: resolved
             .barrel_import_packages
             .iter()
-            .map(|pkg| pkg.to_lowercase())
+            .map(|pkg| strings::to_lower(pkg))
             .collect(),
         aliases: resolved
             .import_aliases
             .iter()
-            .map(|(pkg, alias)| (pkg.to_lowercase(), alias.clone()))
+            .map(|(pkg, alias)| (strings::to_lower(pkg), alias.clone()))
             .collect(),
         follow_reexports: resolved.top_level_named_reexports == TopLevelNamedReexportsMode::Follow,
         resolve_target: None,
@@ -146,7 +147,7 @@ impl StylePolicy {
             return Some(Rc::clone(fix));
         }
 
-        let pkg_name = export.package_name.to_lowercase();
+        let pkg_name = strings::to_lower(&export.package_name);
         if pkg_name.is_empty() {
             return Some(Rc::clone(fix));
         }
@@ -228,7 +229,7 @@ impl StylePolicy {
         }
 
         // Apply alias if configured
-        let pkg_name = export.package_name.to_lowercase();
+        let pkg_name = strings::to_lower(&export.package_name);
         let alias = self.resolve_alias(&pkg_name, namespace_name);
 
         Some(Rc::new(Fix {
@@ -286,7 +287,7 @@ impl StylePolicy {
         }
 
         // Apply alias if configured
-        let pkg_name = export.package_name.to_lowercase();
+        let pkg_name = strings::to_lower(&export.package_name);
         let alias = self.resolve_alias(&pkg_name, namespace_name);
 
         Some(Rc::new(Fix {
@@ -332,7 +333,7 @@ fn is_namespace_reexport(export: &Export) -> bool {
 // PORT: Go `tspath.RootedFilePath` is `String` here, as `Fix::module_file_name`.
 fn module_id_file_name(id: &ModuleID) -> String {
     id.as_path_key()
-        .map(|path| path.0.clone())
+        .map(|path| path.to_string())
         .unwrap_or_default()
 }
 

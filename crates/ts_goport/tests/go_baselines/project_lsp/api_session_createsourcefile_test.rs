@@ -10,11 +10,6 @@
 //! `*ast.SourceFile` fields and methods are the `ast::source_file_*` reads
 //! of that node. Go compares `*ast.SourceFile` pointers; the port compares
 //! the root nodes.
-//!
-//! PORT (ts#64518): Go `newSourceFileDescriptor(lease.SourceFile())` reads
-//! the leased `*ast.SourceFile`. A leased file can be in no program, so the
-//! tests build the descriptor from the lease's parse record
-//! (`new_parsed_source_file_descriptor`), as the session does.
 
 use std::rc::Rc;
 
@@ -52,7 +47,7 @@ child_test! {
 
         let source_file = lease.source_file();
         assert_eq!(ast::source_file_file_name(source_file), "/src/input.tsx");
-        assert_eq!(ast::source_file_info(source_file).path, "/src/input.tsx");
+        assert_eq!(ast::source_file_info(source_file).path().as_str(), "/src/input.tsx");
         assert_eq!(
             ast::source_file_text(source_file),
             "export const element = <div />;"
@@ -197,7 +192,7 @@ child_test! {
             &CreateSourceFileOptions::default(),
         ));
         let source_file = created.source_file();
-        let descriptor = api::new_parsed_source_file_descriptor(created.parsed_source_file());
+        let descriptor = api::new_source_file_descriptor(created.source_file());
 
         let result = nil_error(session.handle_retain_source_file(&RetainSourceFileParams {
             file: descriptor.clone(),
@@ -252,7 +247,7 @@ child_test! {
         ));
         let source_file = created.source_file();
         let table = api::encoder::get_node_index_table(source_file);
-        let descriptor = api::new_parsed_source_file_descriptor(created.parsed_source_file());
+        let descriptor = api::new_source_file_descriptor(created.source_file());
 
         let present = nil_error(session.handle_get_symbol_of_declaration(
             &GetSymbolOfDeclarationParams {
@@ -288,7 +283,7 @@ child_test! {
             "export {};",
             &CreateSourceFileOptions::default(),
         ));
-        let mut descriptor = api::new_parsed_source_file_descriptor(created.parsed_source_file());
+        let mut descriptor = api::new_source_file_descriptor(created.source_file());
         descriptor.node_id = "0".to_string();
 
         error_contains(
@@ -312,7 +307,7 @@ child_test! {
             source_text,
             &CreateSourceFileOptions::default(),
         ));
-        let stale_descriptor = api::new_parsed_source_file_descriptor(first.parsed_source_file());
+        let stale_descriptor = api::new_source_file_descriptor(first.source_file());
         first.release();
 
         let second = nil_error(session.create_source_file(
@@ -320,7 +315,7 @@ child_test! {
             source_text,
             &CreateSourceFileOptions::default(),
         ));
-        assert!(api::new_parsed_source_file_descriptor(second.parsed_source_file()).node_id != stale_descriptor.node_id);
+        assert!(api::new_source_file_descriptor(second.source_file()).node_id != stale_descriptor.node_id);
 
         error_contains(
             session.handle_retain_source_file(&RetainSourceFileParams {

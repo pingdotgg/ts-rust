@@ -1,5 +1,6 @@
 //! Port of typescript-go `checker/relater.go` lines 1827-2795.
 
+use super::checker_p32::as_strs;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -463,11 +464,14 @@ impl Checker {
                 return true;
             }
         }
-        signature.resolved_return_type().is_nil()
+        let resolving = signature.resolved_return_type().is_nil()
             && self.find_resolution_cycle_start_index(
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
-            ) >= 0
+            ) >= 0;
+        // The answer is another one after the resolution.
+        self.infer_memo.unsettled += u32::from(resolving);
+        resolving
     }
 
     // Go: checker/relater.go:2153 findMatchingSignatures
@@ -851,19 +855,92 @@ impl Checker {
         if !flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             return true;
         }
-        let source_texts = source.as_template_literal_type().texts();
-        if *source_texts == *target.as_template_literal_type().texts() {
-            return false;
-        }
+        // Go first compares the text lists. Equal lists pass this test too.
         let (source_start, source_end) = template_literal_end_texts(source);
         let (target_start, target_end) = template_literal_end_texts(target);
         !literal_part_ends_match(
             &source_start,
             &source_end,
-            source_texts.len() == 1,
+            false,
             &target_start,
             &target_end,
         )
+    }
+
+    /// The `text_ends` of the string or template literal type `t`. None for
+    /// another type, for a template with a generic placeholder, whose
+    /// constraint can add to the ends, and for a template without `text_ends`.
+    pub(crate) fn literal_text_ends(&self, t: TypeId) -> Option<u64> {
+        if t.flags().intersects(TypeFlags::STRING_LITERAL) {
+            let value = self.string_literal_go_bytes(t);
+            return Some(text_ends(&value, &value));
+        }
+        let is_plain_template = t.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+            && t.go_plain()
+            && t.types().into_iter().all(|t| {
+                t.flags().intersects(TypeFlags::PRIMITIVE)
+                    && !t.flags().intersects(TypeFlags::INSTANTIABLE)
+            });
+        is_plain_template.then(|| t.text_ends())
+    }
+
+    /// True when Go `isTypeRelatedTo(source, target)` is false for the
+    /// template literal type `target` because the start or the end text of
+    /// the string or template literal `source` differs.
+    // PERF: a mapped type over template keys asks this for each pair of a key
+    // and an index signature (Sentry: 7.8 M pairs, 99.9% rejected). Go makes
+    // no type for such a pair, so no relater is needed. Upstream does the
+    // same test (#65734), but it also drops the counts below.
+    #[inline(never)]
+    pub fn template_literal_rejects(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        kind: RelationKind,
+    ) -> bool {
+        let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
+        if self.tracer.is_some() || is_template && kind == RelationKind::Comparable {
+            return false;
+        }
+        let Some(ends) = self.literal_text_ends(source) else {
+            return false;
+        };
+        (misses_text_ends(ends, target) || self.template_literal_match_fails_early(source, target))
+            && self.count_template_failure(source, target, kind)
+    }
+
+    /// Counts what Go counts for a new failure of the string or template
+    /// literal `source` against the template literal type `target`: one
+    /// relation result, and one instantiation (which gives `source` back)
+    /// for a template. False when Go would reach a limit: such a pair takes
+    /// Go's path. Fast mode does not keep Go's counts.
+    #[inline]
+    pub(crate) fn count_template_failure(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        kind: RelationKind,
+    ) -> bool {
+        if crate::fast_mode::enabled() {
+            return true;
+        }
+        let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
+        let mut relation = self.relation_of(kind).borrow_mut();
+        if relation.size() >= 15_000_000
+            || is_template
+                && (self.instantiation_stack.len() == 100
+                    || self.instantiation_count >= 5_000_000
+                    || self.find_active_mapper(self.report_unreliable_mapper) != -1)
+        {
+            return false;
+        }
+        let is_new = relation.fail_template(source, target);
+        drop(relation);
+        if is_new && is_template {
+            self.total_instantiation_count += 1;
+            self.instantiation_count += 1;
+        }
+        true
     }
 
     /// The Go bytes of the value of the string literal type `t`.
@@ -887,22 +964,19 @@ impl Checker {
         out: &mut SmallVec<[TypeId; 4]>,
     ) {
         let value = self.string_literal_go_bytes(source);
-        for (&template, span) in templates.iter().zip(&ends.spans) {
-            let Some((offset, start_len, end_len)) = *span else {
-                out.push(template);
+        let mut first = 0;
+        for (start, count) in &ends.starts {
+            let run = first..first + count;
+            first = run.end;
+            let Some(rest) = value.strip_prefix(&**start) else {
                 continue;
             };
-            let start = &ends.bytes[offset..offset + start_len];
-            let end = &ends.bytes[offset + start_len..offset + start_len + end_len];
-            // The first byte of each text rejects most pairs without a
-            // `memcmp` call. The length test comes first, so `value` has
-            // those bytes when a text is not empty.
-            if value.len() >= start_len + end_len
-                && start.first().is_none_or(|b| value[0] == *b)
-                && end.last().is_none_or(|b| value[value.len() - 1] == *b)
-                && literal_part_ends_match(&value, &value, true, start, end)
-            {
-                out.push(template);
+            for i in run {
+                let end = &*ends.ends[i];
+                // The last byte rejects most pairs without a `memcmp` call.
+                if end.is_empty() || rest.last() == end.last() && rest.ends_with(end) {
+                    out.push(templates[i]);
+                }
             }
         }
     }
@@ -1059,7 +1133,7 @@ impl Checker {
                         match_texts.push(Cow::Borrowed(text.as_str()));
                     }
                     match_texts.push(go_value_from_bytes(&get_source_text(s)[..p]));
-                    c.get_template_literal_type(&match_texts, &source_types[*seg..s])
+                    c.get_template_literal_type(&as_strs(&match_texts), &source_types[*seg..s])
                 };
                 matches.push(match_type);
                 *seg = s;
@@ -1155,7 +1229,7 @@ impl Checker {
             return true;
         }
         if source_flags.intersects(TypeFlags::STRING_LITERAL) {
-            let value = self.get_string_literal_value_ref(source);
+            let value = self.get_string_literal_value(source);
             return target_flags.intersects(TypeFlags::NUMBER)
                 && is_valid_number_string(value, false /*roundTripOnly*/)
                 || target_flags.intersects(TypeFlags::BIG_INT)
@@ -1308,6 +1382,8 @@ pub struct Relater {
     pub expanding_flags: ExpandingFlags,
     pub overflow: bool,
     pub relation_count: i32,
+    /// Not in Go: the texts of `Checker::relation_text` in this run.
+    pub texts: FxHashMap<(u32, u32), (u64, [String; 2])>,
     pub next: Option<Rc<RefCell<Relater>>>,
 }
 
@@ -1438,6 +1514,7 @@ impl Checker {
                 expanding_flags,
                 overflow,
                 relation_count,
+                texts,
                 next,
             } = &mut *rb;
             *error_node = Node::NIL;
@@ -1456,6 +1533,9 @@ impl Checker {
             *expanding_flags = ExpandingFlags::NONE;
             *overflow = false;
             *relation_count = 0;
+            if !texts.is_empty() {
+                *texts = FxHashMap::default();
+            }
             *next = self.free_relater.take();
         }
         self.free_relater = Some(r);
@@ -1694,7 +1774,7 @@ impl Checker {
                     .flags()
                     .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION)
                 && self.is_weak_type(target)
-                && (!self.get_properties_of_type(source).is_empty()
+                && (!self.lazy_properties_of_type(source).is_empty()
                     || self.type_has_call_or_construct_signatures(source));
             let is_comparing_jsx_attributes = source
                 .object_flags()
@@ -2004,39 +2084,63 @@ fn template_literal_end_texts(t: TypeId) -> (Cow<'static, [u8]>, Cow<'static, [u
     )
 }
 
+/// The first 4 bytes of `start` and the last 4 bytes of `end`, and 0 for each
+/// byte that they do not have.
+pub(crate) fn text_ends(start: &[u8], end: &[u8]) -> u64 {
+    // The first byte of `start` and the last byte of `end` are the low bytes.
+    let add = |n: u32, &byte: &u8| n << 8 | u32::from(byte);
+    let start = match start.first_chunk() {
+        Some(&bytes) => u32::from_le_bytes(bytes),
+        None => start.iter().rev().fold(0, add),
+    };
+    let end = match end.last_chunk() {
+        Some(&bytes) => u32::from_be_bytes(bytes),
+        None => end.iter().fold(0, add),
+    };
+    u64::from(start) << 32 | u64::from(end)
+}
+
+/// True when a string or template literal with these `text_ends` does not
+/// start or end as the template literal type `target` does.
+#[inline]
+pub(crate) fn misses_text_ends(ends: u64, target: TypeId) -> bool {
+    target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+        && (ends ^ target.text_ends()) & target.text_ends_mask() != 0
+}
+
 /// The start and end texts (Go bytes) of the template literals in a list of
 /// template and string mapping types, read once, so that each string
 /// literal of a union is tested against them without reading each template
 /// again (`template_candidates_of_string_literal`).
 // PERF (sortmisc1): no Go type. Go `removeStringLiteralsMatchedByTemplateLiterals`
 // tests every (string literal, template) pair, and almost every pair fails
-// this test (immich: 22.3 M pairs, none passed).
+// this test (immich: 22.3 M pairs, none passed). The templates of a union are
+// sorted by their texts, so many neighbors have one start text: `AutoFill` of
+// the DOM library has 432 templates that start with `section-`.
 pub(crate) struct TemplateLiteralEnds {
-    /// The start text and then the end text of each template literal.
-    bytes: Vec<u8>,
-    /// For each type of the list: the offset of its start text in `bytes`
-    /// and the lengths of its start and end texts, or `None` for a string
-    /// mapping.
-    spans: Vec<Option<(usize, usize, usize)>>,
+    /// Each run of templates with one start text, and its length.
+    starts: SmallVec<[(Cow<'static, [u8]>, usize); 4]>,
+    /// The end text of each template. A string mapping has two empty texts.
+    ends: Vec<Cow<'static, [u8]>>,
 }
 
 impl TemplateLiteralEnds {
-    pub(crate) fn new(c: &Checker, templates: &[TypeId]) -> Self {
-        let mut bytes = Vec::new();
-        let spans = templates
-            .iter()
-            .map(|&template| {
-                if !template.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
-                    return None;
-                }
-                let (start, end) = template_literal_end_texts(template);
-                let offset = bytes.len();
-                bytes.extend_from_slice(&start);
-                bytes.extend_from_slice(&end);
-                Some((offset, start.len(), end.len()))
-            })
-            .collect();
-        TemplateLiteralEnds { bytes, spans }
+    pub(crate) fn new(templates: &[TypeId]) -> Self {
+        let mut starts: SmallVec<[(Cow<'static, [u8]>, usize); 4]> = SmallVec::new();
+        let mut ends = Vec::with_capacity(templates.len());
+        for &template in templates {
+            let (start, end) = if template.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
+                template_literal_end_texts(template)
+            } else {
+                Default::default()
+            };
+            match starts.last_mut() {
+                Some((last, count)) if *last == start => *count += 1,
+                _ => starts.push((start, 1)),
+            }
+            ends.push(end);
+        }
+        TemplateLiteralEnds { starts, ends }
     }
 }
 
@@ -2105,7 +2209,7 @@ type T9 = Uppercase<string>;
                 .collect();
             // `${string}` is `string`, not a template.
             assert_eq!((strings.len(), templates.len()), (8, 8));
-            let ends = TemplateLiteralEnds::new(c, &templates);
+            let ends = TemplateLiteralEnds::new(&templates);
             let (mut kept, mut matched) = (0, 0);
             for &s in &strings {
                 let mut candidates = SmallVec::new();
@@ -2122,7 +2226,7 @@ type T9 = Uppercase<string>;
                     &candidates[..],
                     &want[..],
                     "{:?}",
-                    c.get_string_literal_value_ref(s)
+                    c.get_string_literal_value(s)
                 );
                 kept += candidates.len();
                 for &t in &templates {
@@ -2131,7 +2235,7 @@ type T9 = Uppercase<string>;
                         assert!(
                             candidates.contains(&t),
                             "{:?}",
-                            c.get_string_literal_value_ref(s)
+                            c.get_string_literal_value(s)
                         );
                     }
                 }
@@ -2140,6 +2244,98 @@ type T9 = Uppercase<string>;
                 kept > matched && matched > 5 && kept < strings.len() * templates.len(),
                 "{kept} {matched}"
             );
+        });
+    }
+
+    /// The counts that a rejected template literal adds to.
+    fn counts(c: &Checker) -> (i32, u32) {
+        let relation = c.assignable_relation.borrow();
+        (relation.size(), c.total_instantiation_count)
+    }
+
+    /// A key adds to the counts once for each index info that it misses, also
+    /// when it is a fresh literal.
+    #[test]
+    fn missed_index_infos_are_counted_once() {
+        let source = r#"
+type M = { [P in `${"a" | "b" | "c"}${number}${"1" | "2" | "3" | "4"}`]: 1 };
+type S = "d1";
+type T = `d${number}`;
+type U = `a${number}4`;
+"#;
+        with_alias_types(source, |c, types| {
+            let infos = c.get_index_infos_of_type(types[0]);
+            assert_eq!(infos.len(), 12);
+            let (string, template) = (types[1], types[2]);
+            let fresh = c.get_fresh_type_of_literal_type(string);
+            assert_ne!(fresh, string);
+            let (size, count) = counts(c);
+            for (key, results, instantiations) in [
+                (fresh, 12, 0),
+                (string, 12, 0),
+                (template, 24, 12),
+                (template, 24, 12),
+            ] {
+                assert!(c.find_applicable_index_info(infos, key).is_nil());
+                assert_eq!(counts(c), (size + results, count + instantiations));
+            }
+            assert!(c.find_applicable_index_info(infos, types[3]).is_some());
+        });
+    }
+
+    /// `template_literal_rejects` is false for each pair that Go relates, and
+    /// a new pair adds what Go counts: one relation result, and one
+    /// instantiation when the source is a template.
+    #[test]
+    fn rejected_templates_are_unrelated_and_counted() {
+        let source = r#"
+type T1 = `a${number}`;
+type T2 = `b.${string}`;
+type S1 = "a.b";
+type S2 = "";
+type S3 = "\uD800a";
+type T3 = `\uD800${number}`;
+type T4 = `\uD800a${string}`;
+type T5 = `a\uD800${number}`;
+type T6 = `a${string}`;
+type T7 = `${number}b`;
+type T8 = `abcdef${number}ghijkl`;
+type T9 = `abcdeX${number}ghijkl`;
+type T10 = `abcdef${string}kl`;
+"#;
+        with_alias_types(source, |c, types| {
+            let (template, target, string) = (types[0], types[1], types[2]);
+            let (size, count) = counts(c);
+            for _ in 0..2 {
+                assert!(!c.is_type_assignable_to(template, target));
+                assert_eq!(counts(c), (size + 1, count + 1));
+            }
+            assert!(!c.is_type_assignable_to(string, target));
+            assert_eq!(counts(c), (size + 2, count + 1));
+            // A relater finds these results.
+            let relation = Rc::clone(&c.assignable_relation);
+            for _ in 0..2 {
+                assert!(!c.check_type_related_to(template, target, &relation, Node::NIL));
+                assert!(!c.is_type_assignable_to(template, target));
+                assert_eq!(counts(c), (size + 2, count + 1));
+            }
+
+            let mut rejected = 0;
+            for kind in [RelationKind::Assignable, RelationKind::Comparable] {
+                for &s in types {
+                    for &t in types {
+                        if s == t || !t.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
+                            continue;
+                        }
+                        let relation = Rc::clone(c.relation_of(kind));
+                        let related = c.check_type_related_to(s, t, &relation, Node::NIL);
+                        let rejects = c.template_literal_rejects(s, t, kind);
+                        assert!(!(related && rejects), "{}", c.type_to_string_exported(t));
+                        rejected += i32::from(rejects);
+                    }
+                }
+            }
+            assert!(rejected > 100, "{rejected}");
         });
     }
 }

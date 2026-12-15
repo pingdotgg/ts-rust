@@ -168,13 +168,13 @@ impl ToProgramSnapshot<'_> {
             .map(|&file| {
                 let old = old_snapshot.and_then(|old| {
                     old.referenced_map
-                        .get_references_arc(source_file_info(file).path.as_str())
+                        .get_references_arc(source_file_info(file).path())
                 });
                 start_referenced_files_job(file, old)
             })
             .collect();
         for file in files {
-            let file_path = Path(source_file_info(file).path.clone());
+            let file_path = source_file_info(file).path().clone();
             let version = versions.recv().expect("one text hash per file");
             let implied_node_format = get_source_file_meta_data(&file_path).implied_node_format;
             let affects_global_scope = file_affects_global_scope(file);
@@ -344,7 +344,7 @@ impl ToProgramSnapshot<'_> {
     fn invalidate_global_scope(&mut self) {
         self.snapshot.build_info_emit_pending = true;
         for file in source_files() {
-            let path = Path(source_file_info(file).path.clone());
+            let path = source_file_info(file).path().clone();
             if !is_source_file_default_library(&path) {
                 self.snapshot.add_file_to_change_set(path);
             } else if !skip_type_checking(file, true) {
@@ -400,7 +400,7 @@ impl ToProgramSnapshot<'_> {
             if pending_emit_kind != FileEmitKind::NONE {
                 // Add all files to affectedFilesPendingEmit since emit changed
                 for file in source_files() {
-                    let file_path = Path(source_file_info(file).path.clone());
+                    let file_path = source_file_info(file).path().clone();
                     // Add to affectedFilesPending emit only if not changed since any changed file will do full emit
                     if !self.snapshot.changed_files_set.contains(&file_path) {
                         self.snapshot
@@ -444,35 +444,30 @@ fn same_references(a: Option<&FxIndexSet<Path>>, b: Option<&FxIndexSet<Path>>) -
 /// `core.NewWorkGroup(t.program.SingleThreaded())`,
 /// programtosnapshot.go:99).
 // PORT: perf. The hashes run on one new thread, so that they overlap the
-// bind and the checker start in `compute_program_file_changes` (the texts
-// are `'static`, or owned for a content-mapped file). With `--singleThreaded` they run here, before the bind.
-// One thread is enough: it reads each text once (about 16 MB for Effect),
-// which takes much less time than the bind.
+// bind and the checker start in `compute_program_file_changes`. With
+// `--singleThreaded` they run here, before the bind. One thread is enough:
+// it reads each text once (about 16 MB for Effect), which takes much less
+// time than the bind.
 fn start_text_hashes(
     files: &[Node],
     hash_with_text: bool,
     single_threaded: bool,
 ) -> crate::gostd::chan::Receiver<String> {
-    let texts: Vec<std::borrow::Cow<'static, str>> = files
+    let texts: Vec<FileText> = files
         .iter()
         .map(|&file| {
             // Go: incremental/programtosnapshot.go:102 (tsgo#4712): a
             // content-mapped file's version text is its original text and
             // its transform identity.
             if source_file_content_mapper(file).is_empty() {
-                // A freeable file version's text is not `'static`
-                // (`FileText`), so it is copied.
-                let text = source_file_text(file);
-                match text.as_static() {
-                    Some(text) => std::borrow::Cow::Borrowed(text),
-                    None => std::borrow::Cow::Owned(text.to_string()),
-                }
+                source_file_text(file)
             } else {
-                std::borrow::Cow::Owned(format!(
+                let text = format!(
                     "{}\x00{}",
                     source_file_original_text(file),
                     source_file_content_mapper_transform_identity(file)
-                ))
+                );
+                FileText::new(text, true)
             }
         })
         .collect();
@@ -544,9 +539,7 @@ pub fn file_affects_global_scope(file: Node) -> bool {
 }
 
 // Go: incremental/programtosnapshot.go:286 addReferencedFilesFromSymbol (ts#64691)
-// PORT: the symbol belongs to the checker, so its arena is a parameter.
 fn add_referenced_files_from_symbol(
-    checker: &Checker,
     file: Node,
     referenced_files: &mut ReferencedFileSet,
     symbol: SymbolId,
@@ -574,7 +567,7 @@ fn add_referenced_files_from_import_literal(
     import_name: Node,
 ) {
     let symbol = checker.get_symbol_at_location_exported(import_name);
-    add_referenced_files_from_symbol(checker, file, referenced_files, symbol);
+    add_referenced_files_from_symbol(file, referenced_files, symbol);
 }
 
 /// The Go `referencedFiles` set of `getReferencedFiles`, in Go order.
@@ -626,7 +619,7 @@ impl ReferencedFileSet {
         for candidate in self.candidates {
             match candidate {
                 ReferencedCandidate::File(file) => {
-                    paths.insert(Path(source_file_info(file).path.clone()));
+                    paths.insert(source_file_info(file).path().clone());
                 }
                 ReferencedCandidate::Path(path) => {
                     paths.insert(path);
@@ -665,10 +658,8 @@ impl ReferencedFileSet {
         let mut count = 0;
         for candidate in &self.candidates {
             let index = match candidate {
-                ReferencedCandidate::File(file) => {
-                    old.get_index_of(source_file_info(*file).path.as_str())
-                }
-                ReferencedCandidate::Path(path) => old.get_index_of(path.as_str()),
+                ReferencedCandidate::File(file) => old.get_index_of(source_file_info(*file).path()),
+                ReferencedCandidate::Path(path) => old.get_index_of(path),
             };
             let Some(index) = index else {
                 return false;
@@ -687,10 +678,8 @@ impl ReferencedFileSet {
         let mut next = 0;
         for candidate in &self.candidates {
             let index = match candidate {
-                ReferencedCandidate::File(file) => {
-                    old.get_index_of(source_file_info(*file).path.as_str())
-                }
-                ReferencedCandidate::Path(path) => old.get_index_of(path.as_str()),
+                ReferencedCandidate::File(file) => old.get_index_of(source_file_info(*file).path()),
+                ReferencedCandidate::Path(path) => old.get_index_of(path),
             };
             match index {
                 Some(index) if index == next => next += 1,
@@ -765,8 +754,8 @@ pub fn start_referenced_files_job(
     // We need to use a set here since the code can contain the same import twice,
     // but that will only be one dependency.
     // To avoid invernal conversion, the key of the referencedFiles map must be of type Path
-    let imports = source_file_info(file).imports.clone();
-    let module_augmentations = source_file_info(file).module_augmentations.clone();
+    let imports = source_file_info(file).imports;
+    let module_augmentations = source_file_info(file).module_augmentations;
     let file_name_paths = referenced_file_name_paths(file);
     send_type_checker_job_for_file(file, move |checker| {
         let mut referenced_files = ReferencedFileSet::default();
@@ -859,7 +848,7 @@ fn ambient_module_files(checker: &mut Checker) -> Rc<[Node]> {
     let mut files = Vec::new();
     let mut counts = Vec::with_capacity(modules.len());
     for &module in &modules {
-        let declarations = &module.declarations();
+        let declarations = module.declarations();
         counts.push(declarations.len());
         for &declaration in declarations.iter() {
             let file_of_decl = get_source_file_of_node(declaration);
@@ -896,8 +885,7 @@ fn referenced_file_name_paths(file: Node) -> Vec<Path> {
 
     // Handle type reference directives
     let info = source_file_info(file);
-    let path = info.path.as_str();
-    for type_ref in get_resolved_type_reference_directives_in_file(path) {
+    for type_ref in get_resolved_type_reference_directives_in_file(info.path()) {
         if !type_ref.resolved_file_name.is_empty() {
             add_referenced_file_from_file_name(&type_ref.resolved_file_name, &mut referenced_files);
         }
@@ -1046,7 +1034,7 @@ mod tests {
         let file = parse_source_file(
             &SourceFileParseOptions {
                 file_name: "/app.vue".to_string(),
-                path: Path("/app.vue".to_string()),
+                path: Path::from("/app.vue"),
                 ..Default::default()
             },
             "",

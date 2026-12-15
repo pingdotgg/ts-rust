@@ -1,10 +1,9 @@
 //! Port of Go `astnav/tokens.go`.
 //!
-//! PORT: Go closures that update captured locals become closures over
-//! `Cell`/`RefCell` locals, because `ast::NodeVisitor` hooks are `Fn`.
-//! Recursive Go closures (`find`) become nested `fn`s that take the captured
-//! values as parameters. Scanning uses the literal Go scanner through
-//! `scanner_ls::get_scanner_for_source_file`.
+//! PORT: two Go closures that update the same locals become closures over
+//! `Cell` and `RefCell` locals. Recursive Go closures (`find`) become nested
+//! `fn`s that take the captured values as parameters. Scanning uses the
+//! literal Go scanner through `scanner_ls::get_scanner_for_source_file`.
 
 use crate::astnav::prelude::*;
 use crate::frontend::core_binarysearch::binary_search_unique_func;
@@ -62,28 +61,6 @@ pub fn get_token_at_position(source_file: Node, position: i32) -> Node {
         true, /*allowPositionInLeadingTrivia*/
         None,
     )
-}
-
-/// Go `core.BinarySearchUniqueFunc` over a `NodeSlice`, read in place with
-/// `NodeSlice::get`. Same steps and result as `binary_search_unique_func`.
-fn binary_search_node_slice(x: NodeSlice, mut cmp: impl FnMut(i32, Node) -> i32) -> (i32, bool) {
-    let n = x.len() as i32;
-    if n == 0 {
-        return (0, false);
-    }
-    let (mut low, mut high) = (0i32, n - 1);
-    while low <= high {
-        let middle = low + ((high - low) >> 1);
-        let value = cmp(middle, x.get(middle as usize));
-        if value < 0 {
-            low = middle + 1;
-        } else if value > 0 {
-            high = middle - 1;
-        } else {
-            return (middle, true);
-        }
-    }
-    (low, false)
 }
 
 // PORT: Go `getTokenAtPosition` has the same snake name as the exported
@@ -167,11 +144,11 @@ fn get_token_at_position_unexported(
     // We zero in on the node that contains the target position by visiting each
     // child and JSDoc comment of the current node. Node children are walked in
     // order, while node lists are binary searched.
-    let visit_node = |node: Node, _v: &mut NodeVisitor<'_, ()>| -> Node {
+    let visit_node = |node: Node| {
         // We can't abort visiting children, so once a match is found, we set `next`
         // and do nothing on subsequent visits.
-        if node.is_nil() || node.flags().intersects(NodeFlags::REPARSED) {
-            return Node::NIL;
+        if node.flags().intersects(NodeFlags::REPARSED) {
+            return;
         }
         if node_after_left.get().is_nil() {
             node_after_left.set(node);
@@ -195,102 +172,66 @@ fn get_token_at_position_unexported(
                 _ => {}
             }
         }
-        node
     };
 
-    let visit_node_list = |node_list: NodeList, _v: &mut NodeVisitor<'_, ()>| -> NodeList {
-        if node_list.is_nil() || node_list.nodes().len() == 0 {
-            return node_list;
+    let is_visible = |node: &Node| !node.flags().intersects(NodeFlags::REPARSED);
+    let visit_node_list = |node_list: NodeList| {
+        let nodes = node_list.nodes();
+        if nodes.is_empty() {
+            return;
         }
         if node_after_left.get().is_nil() {
-            for node in node_list.nodes() {
-                if !node.flags().intersects(NodeFlags::REPARSED) {
-                    node_after_left.set(node);
-                    break;
-                }
-            }
+            node_after_left.set(nodes.iter().find(is_visible).unwrap_or(Node::NIL));
         }
         if next.get().is_nil() {
             if node_list.end() == position && include_preceding_token_at_end_position.is_some() {
                 left.set(node_list.end());
                 node_after_left.set(Node::NIL);
-                // Go: `for _, v := range slices.Backward(nodeList.Nodes)` (ts#63902).
-                for v in node_list.nodes().iter().rev() {
-                    if !v.flags().intersects(NodeFlags::REPARSED) {
-                        prev_subtree.set(v);
-                        break;
-                    }
+                if let Some(node) = nodes.iter().rev().find(is_visible) {
+                    prev_subtree.set(node);
                 }
             } else if node_list.end() <= position {
                 left.set(node_list.end());
                 node_after_left.set(Node::NIL);
             } else if node_list.pos() <= position {
-                // PERF: search the list in place, like Go `nodes := nodeList.Nodes`.
-                // A `Vec` copy here cost one node lookup per list element at
-                // each level of descent.
-                let nodes = node_list.nodes();
                 let (index, match_) =
-                    binary_search_node_slice(nodes, |middle: i32, node: Node| -> i32 {
-                        if node.flags().intersects(NodeFlags::REPARSED) {
+                    binary_search_unique_func(&nodes, |middle: i32, node: Node| -> i32 {
+                        if !is_visible(&node) {
                             return 0;
                         }
                         let cmp = test_node(node);
                         if cmp < 0 {
                             left.set(node.end());
-                            node_after_left.set(Node::NIL);
-                            for i in (middle + 1) as usize..nodes.len() {
-                                let after = nodes.get(i);
-                                if !after.flags().intersects(NodeFlags::REPARSED) {
-                                    node_after_left.set(after);
-                                    break;
-                                }
-                            }
+                            let after = nodes.iter().skip(middle as usize + 1).find(is_visible);
+                            node_after_left.set(after.unwrap_or(Node::NIL));
                         }
                         cmp
                     });
-                if match_
-                    && nodes
-                        .get(index as usize)
-                        .flags()
-                        .intersects(NodeFlags::REPARSED)
-                {
+                if match_ && !is_visible(&nodes.get(index as usize)) {
                     // filter and search again
-                    // PORT: only this path collects a `Vec`, like Go `core.Filter`.
-                    let filtered: Vec<Node> = nodes
-                        .iter()
-                        .filter(|node| !node.flags().intersects(NodeFlags::REPARSED))
-                        .collect();
+                    let nodes: Vec<Node> = nodes.iter().filter(is_visible).collect();
                     let (index, match_) =
-                        binary_search_unique_func(&filtered, |middle: i32, node: Node| -> i32 {
+                        binary_search_unique_func(&nodes, |middle: i32, node: Node| -> i32 {
                             let cmp = test_node(node);
                             if cmp < 0 {
                                 left.set(node.end());
-                                if ((middle + 1) as usize) < filtered.len() {
-                                    node_after_left.set(filtered[(middle + 1) as usize]);
-                                } else {
-                                    node_after_left.set(Node::NIL);
-                                }
+                                let after = nodes.get(middle as usize + 1).copied();
+                                node_after_left.set(after.unwrap_or(Node::NIL));
                             }
                             cmp
                         });
                     if match_ {
-                        next.set(filtered[index as usize]);
+                        next.set(nodes[index as usize]);
                     }
                 } else if match_ {
                     next.set(nodes.get(index as usize));
                 }
             }
         }
-        node_list
     };
 
     loop {
-        visit_each_child_and_js_doc(
-            current,
-            source_file,
-            Some(&visit_node),
-            Some(&visit_node_list),
-        );
+        visit_each_child_and_js_doc(current, source_file, visit_node, visit_node_list);
         // If prevSubtree was set on the last iteration, it ends at the target position.
         // Check if the rightmost token of prevSubtree should be returned based on the
         // `includePrecedingTokenAtEndPosition` callback.
@@ -402,55 +343,43 @@ fn get_position(node: Node, source_file: Node, allow_position_in_leading_trivia:
     get_token_pos_of_node(node, source_file, true /*includeJSDoc*/)
 }
 
-// Go: astnav/tokens.go:283 findRightmostNode
-fn find_rightmost_node(node: Node) -> Node {
-    let next: Cell<Node> = Cell::new(Node::NIL);
-    let mut current = node;
-    let visit_node = |node: Node, _v: &mut NodeVisitor<'_, ()>| -> Node {
-        if node.is_some() {
-            next.set(node);
-        }
-        node
-    };
-    let visit_nodes = |node_list: NodeList, _visitor: &mut NodeVisitor<'_, ()>| -> NodeList {
-        if node_list.is_some() {
-            let rightmost = find_last_visible_node(&node_list.nodes().to_vec());
-            if rightmost.is_some() {
-                next.set(rightmost);
-            }
-        }
-        node_list
-    };
-    let mut visitor = get_node_visitor(Some(&visit_node), Some(&visit_nodes));
-
-    loop {
-        current.visit_each_child(&mut visitor);
-        if next.get().is_nil() {
-            return current;
-        }
-        current = next.get();
-        next.set(Node::NIL);
-    }
-}
-
 // Go: astnav/tokens.go:312 VisitEachChildAndJSDoc
-// PORT: Go `func(*ast.Node, *ast.NodeVisitor) *ast.Node` callbacks (nil
-// allowed) are `Option<&dyn Fn>`. Keep callback state in `Cell`/`RefCell`.
-pub fn visit_each_child_and_js_doc<'a>(
+/// Calls `visit_node` for each JSDoc comment and each child node of `node`,
+/// and `visit_nodes` for each child list, in Go's order.
+// PORT: Go's callbacks return the node for the update of `VisitEachChild`,
+// which nobody reads here, and they also get nil. Go's `getNodeVisitor`
+// (:691) is in it.
+pub fn visit_each_child_and_js_doc(
     node: Node,
     source_file: Node,
-    visit_node: Option<&'a dyn Fn(Node, &mut NodeVisitor<'a, ()>) -> Node>,
-    visit_nodes: Option<&'a dyn Fn(NodeList, &mut NodeVisitor<'a, ()>) -> NodeList>,
+    visit_node: impl Fn(Node),
+    visit_nodes: impl Fn(NodeList),
 ) {
-    let mut visitor = get_node_visitor(visit_node, visit_nodes);
+    let visit_node = |child: Node| {
+        if child.is_some() && !is_js_doc_single_comment_node_comment(child) {
+            visit_node(child);
+        }
+    };
     for jsdoc in node.js_doc(source_file) {
-        if let Some(hook) = visitor.hooks.visit_node.clone() {
-            hook(jsdoc, &mut visitor);
-        } else {
-            visitor.visit_node(jsdoc);
+        visit_node(jsdoc);
+    }
+    for field in node.child_fields() {
+        let list = match field {
+            ChildField::Node(child) | ChildField::FullSignature(child) => {
+                visit_node(child);
+                continue;
+            }
+            ChildField::Slice(children) => {
+                children.iter().for_each(visit_node);
+                continue;
+            }
+            ChildField::List(list) => list,
+            ChildField::Modifiers(modifiers) => modifiers.node_list(),
+        };
+        if list.is_some() && !is_js_doc_single_comment_node_list(list) {
+            visit_nodes(list);
         }
     }
-    node.visit_each_child(&mut visitor);
 }
 
 // Go: astnav/tokens.go:330 comparisonLessThan
@@ -486,14 +415,14 @@ pub fn find_preceding_token_ex(
         // `prevChild` is the last visited child of the current node.
         let found_child: Cell<Node> = Cell::new(Node::NIL);
         let prev_child: Cell<Node> = Cell::new(Node::NIL);
-        let visit_node = |node: Node, _v: &mut NodeVisitor<'_, ()>| -> Node {
+        let visit_node = |node: Node| {
             // skip synthesized nodes (that will exist now because of jsdoc handling)
-            if node.is_nil() || node.flags().intersects(NodeFlags::REPARSED) {
-                return node;
+            if node.flags().intersects(NodeFlags::REPARSED) {
+                return;
             }
             if found_child.get().is_some() {
                 // We cannot abort visiting children, so once the desired child is found, we do nothing.
-                return node;
+                return;
             }
             if position < node.end()
                 && (prev_child.get().is_nil() || prev_child.get().end() <= position)
@@ -502,14 +431,13 @@ pub fn find_preceding_token_ex(
             } else {
                 prev_child.set(node);
             }
-            node
         };
-        let visit_nodes = |node_list: NodeList, _v: &mut NodeVisitor<'_, ()>| -> NodeList {
+        let visit_nodes = |node_list: NodeList| {
             if found_child.get().is_some() {
-                return node_list;
+                return;
             }
-            if node_list.is_some() && node_list.nodes().len() > 0 {
-                let nodes: Vec<Node> = node_list.nodes().to_vec();
+            let nodes = node_list.nodes();
+            if !nodes.is_empty() {
                 let (index, match_) =
                     binary_search_unique_func(&nodes, |middle: i32, _node: Node| -> i32 {
                         let middle = middle as usize;
@@ -544,9 +472,8 @@ pub fn find_preceding_token_ex(
                     }
                 }
             }
-            node_list
         };
-        visit_each_child_and_js_doc(n, source_file, Some(&visit_node), Some(&visit_nodes));
+        visit_each_child_and_js_doc(n, source_file, visit_node, visit_nodes);
 
         let found_child = found_child.get();
         if found_child.is_some() {
@@ -565,16 +492,12 @@ pub fn find_preceding_token_ex(
             if look_in_previous_child {
                 if position >= found_child.pos() {
                     // Find jsdoc preceding the foundChild.
-                    let mut js_doc = Node::NIL;
-                    let node_js_doc = n.js_doc(source_file);
-                    // Go: `for _, n := range slices.Backward(nodeJSDoc)` (ts#63902).
-                    for n in node_js_doc.iter().rev() {
-                        if n.pos() >= found_child.pos() {
-                            js_doc = n;
-                            break;
-                        }
-                    }
-                    if js_doc.is_some() {
+                    let js_doc = n
+                        .js_doc(source_file)
+                        .iter()
+                        .rev()
+                        .find(|js_doc| js_doc.pos() >= found_child.pos());
+                    if let Some(js_doc) = js_doc {
                         if !exclude_js_doc && position < js_doc.end() {
                             return find(js_doc, source_file, position, exclude_js_doc);
                         } else {
@@ -694,25 +617,24 @@ fn find_rightmost_valid_token(
                 || get_start_of_node(node, source_file, !exclude_js_doc /*includeJSDoc*/)
                     >= position)
         };
-        let visit_node = |node: Node, _v: &mut NodeVisitor<'_, ()>| -> Node {
-            if node.is_nil() || node.flags().intersects(NodeFlags::REPARSED) {
-                return node;
+        let visit_node = |node: Node| {
+            if node.flags().intersects(NodeFlags::REPARSED) {
+                return;
             }
             has_children.set(true);
             if !should_visit_node(node) {
-                return node;
+                return;
             }
             rightmost_visited_nodes.borrow_mut().push(node);
             if is_valid_preceding_node(node, source_file) {
                 rightmost_valid_node.set(node);
                 rightmost_visited_nodes.borrow_mut().clear();
             }
-            node
         };
-        let visit_nodes = |node_list: NodeList, _v: &mut NodeVisitor<'_, ()>| -> NodeList {
-            if node_list.is_some() && node_list.nodes().len() > 0 {
+        let visit_nodes = |node_list: NodeList| {
+            let nodes = node_list.nodes();
+            if !nodes.is_empty() {
                 has_children.set(true);
-                let nodes: Vec<Node> = node_list.nodes().to_vec();
                 let (index, _) =
                     binary_search_unique_func(&nodes, |_middle: i32, node: Node| -> i32 {
                         if node.end() > end_pos {
@@ -738,9 +660,8 @@ fn find_rightmost_valid_token(
                     rightmost_visited_nodes.borrow_mut().push(nodes[i as usize]);
                 }
             }
-            node_list
         };
-        visit_each_child_and_js_doc(n, source_file, Some(&visit_node), Some(&visit_nodes));
+        visit_each_child_and_js_doc(n, source_file, visit_node, visit_nodes);
         let rightmost_valid_node = rightmost_valid_node.get();
         let rightmost_visited_nodes: Vec<Node> = rightmost_visited_nodes.take();
 
@@ -761,7 +682,7 @@ fn find_rightmost_valid_token(
             let mut scanner =
                 scanner_ls::get_scanner_for_source_file(source_file, &sf_text, start_pos);
             let mut tokens: Vec<Node> = Vec::new();
-            for visited_node in rightmost_visited_nodes.iter().copied() {
+            for visited_node in rightmost_visited_nodes {
                 // Trailing tokens that occur before this node.
                 while start_pos < visited_node.pos().min(position) {
                     let token = scan_navigation_token(&mut scanner, n);
@@ -860,19 +781,17 @@ pub fn find_next_token(previous_token: Node, parent: Node, file: Node) -> Node {
         }
         // Node that contains `previousToken` or occurs immediately after it.
         let found_node: Cell<Node> = Cell::new(Node::NIL);
-        let visit_node = |node: Node, _v: &mut NodeVisitor<'_, ()>| -> Node {
-            if node.is_some()
-                && !node.flags().intersects(NodeFlags::REPARSED)
+        let visit_node = |node: Node| {
+            if !node.flags().intersects(NodeFlags::REPARSED)
                 && node.pos() <= previous_token.end()
                 && node.end() > previous_token.end()
             {
                 found_node.set(node);
             }
-            node
         };
-        let visit_nodes = |node_list: NodeList, _v: &mut NodeVisitor<'_, ()>| -> NodeList {
-            if node_list.is_some() && node_list.nodes().len() > 0 && found_node.get().is_nil() {
-                let nodes: Vec<Node> = node_list.nodes().to_vec();
+        let visit_nodes = |node_list: NodeList| {
+            let nodes = node_list.nodes();
+            if !nodes.is_empty() && found_node.get().is_nil() {
                 let (index, match_) =
                     binary_search_unique_func(&nodes, |_middle: i32, node: Node| -> i32 {
                         if node.flags().intersects(NodeFlags::REPARSED) {
@@ -890,9 +809,8 @@ pub fn find_next_token(previous_token: Node, parent: Node, file: Node) -> Node {
                     found_node.set(nodes[index as usize]);
                 }
             }
-            node_list
         };
-        visit_each_child_and_js_doc(n, file, Some(&visit_node), Some(&visit_nodes));
+        visit_each_child_and_js_doc(n, file, visit_node, visit_nodes);
         // Cases:
         // 1. no answer exists
         // 2. answer is an unvisited token
@@ -937,65 +855,6 @@ pub fn find_next_token(previous_token: Node, parent: Node, file: Node) -> Node {
         Node::NIL
     }
     find(parent, previous_token, file)
-}
-
-// Go: astnav/tokens.go:691 getNodeVisitor
-// PORT: Go `ast.NewNodeVisitor(core.Identity, nil, hooks)`: the visit
-// callback is the identity and the factory is the visitor's default one.
-fn get_node_visitor<'a>(
-    visit_node: Option<&'a dyn Fn(Node, &mut NodeVisitor<'a, ()>) -> Node>,
-    visit_nodes: Option<&'a dyn Fn(NodeList, &mut NodeVisitor<'a, ()>) -> NodeList>,
-) -> NodeVisitor<'a, ()> {
-    let mut wrapped_visit_node: Option<VisitNodeHook<'a, ()>> = None;
-    let mut wrapped_visit_nodes: Option<VisitNodesHook<'a, ()>> = None;
-    if let Some(visit_node) = visit_node {
-        wrapped_visit_node = Some(Rc::new(
-            move |n: Node, v: &mut NodeVisitor<'a, ()>| -> Node {
-                if is_js_doc_single_comment_node_comment(n) {
-                    return n;
-                }
-                visit_node(n, v)
-            },
-        ));
-    }
-
-    if let Some(visit_nodes) = visit_nodes {
-        wrapped_visit_nodes = Some(Rc::new(
-            move |n: NodeList, v: &mut NodeVisitor<'a, ()>| -> NodeList {
-                if is_js_doc_single_comment_node_list(n) {
-                    return n;
-                }
-                visit_nodes(n, v)
-            },
-        ));
-    }
-
-    let wrapped_visit_nodes_for_modifiers = wrapped_visit_nodes.clone();
-    let visit_modifiers: VisitModifiersHook<'a, ()> = Rc::new(
-        move |modifiers: ModifierList, visitor: &mut NodeVisitor<'a, ()>| -> ModifierList {
-            if modifiers.is_some() {
-                // PORT: Go calls a nil `wrappedVisitNodes` here and panics.
-                let wrapped_visit_nodes = wrapped_visit_nodes_for_modifiers
-                    .as_ref()
-                    .expect("wrappedVisitNodes is nil");
-                wrapped_visit_nodes(modifiers.node_list(), visitor);
-            }
-            modifiers
-        },
-    );
-
-    new_node_visitor(
-        |node: Node, _v: &mut NodeVisitor<'a, ()>| -> Node { node }, /*core.Identity*/
-        None,
-        NodeVisitorHooks {
-            visit_node: wrapped_visit_node.clone(),
-            visit_token: wrapped_visit_node,
-            visit_nodes: wrapped_visit_nodes,
-            visit_modifiers: Some(visit_modifiers),
-            ..NodeVisitorHooks::default()
-        },
-        (),
-    )
 }
 
 // Go: astnav/tokens.go:728 shouldSkipChild

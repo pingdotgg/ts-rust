@@ -3,6 +3,9 @@
 //! identifier reporting, quick expression types and non-null checks.
 
 use crate::prelude::*;
+use goport_cell::atom::Known;
+
+const DONE: Known = Known::new("done");
 
 impl Checker {
     // Gets the *yield* and *return* types of an `IteratorResult`-like type.
@@ -105,7 +108,7 @@ impl Checker {
         // > [done] is the result status of an iterator `next` method call. If the end of the iterator was reached `done` is `true`.
         // > If the end was not reached `done` is `false` and a value is available.
         // > If a `done` property (either own or inherited) does not exist, it is consider to have the value `false`.
-        let done = self.get_type_of_property_of_type(t, "done");
+        let done = self.get_type_of_property_of_type(t, DONE);
         let done_type = if done.is_some() {
             done
         } else {
@@ -464,7 +467,7 @@ impl Checker {
                     // Program method, ported as a free function; `Path()` reads the
                     // `SourceFileInfo.path` field.
                     let redirect = get_project_reference_from_output_dts(
-                        &source_file_info(get_source_file_of_node(const_enum_declaration)).path,
+                        &source_file_info(get_source_file_of_node(const_enum_declaration)).path(),
                     );
                     if match &redirect {
                         None => true,
@@ -792,7 +795,7 @@ impl Checker {
     // Go: checker/checker.go:7238 registerForUnusedIdentifiersCheck
     pub fn register_for_unused_identifiers_check(&mut self, node: Node) {
         let source_file = get_source_file_of_node(node);
-        let links = self.source_file_links.get(source_file);
+        let links = self.source_file_links(source_file);
         links.identifier_check_nodes.push(node);
     }
 
@@ -847,11 +850,7 @@ impl Checker {
 
     // Go: checker/checker.go:7271 isReferenced
     pub fn is_referenced(&mut self, symbol: SymbolId) -> bool {
-        !self
-            .symbol_reference_links
-            .get(symbol)
-            .reference_kinds
-            .is_empty()
+        !self.reference_kinds(symbol).is_empty()
     }
 
     // PORT: Go `type UnusedKind` and its consts are generated in `crate::flags`.
@@ -967,7 +966,7 @@ impl Checker {
         let mut variable_parents: IndexSet<Node> = IndexSet::new();
         let mut import_clauses: IndexMap<Node, Vec<Node>> = IndexMap::new();
         for local in node.locals().values() {
-            let reference_kinds = self.symbol_reference_links.get(local).reference_kinds;
+            let reference_kinds = self.reference_kinds(local);
             let local_flags = local.flags();
             let local_export_symbol = local.export_symbol();
             if local_flags.intersects(SymbolFlags::TYPE_PARAMETER)
@@ -1035,7 +1034,7 @@ impl Checker {
 
     // Go: checker/checker.go:7384 reportUnusedVariables
     pub fn report_unused_variables(&mut self, node: Node) {
-        let declarations = node.declarations().nodes().to_vec();
+        let declarations = node.declarations().nodes();
         if declarations.len() > 1 && self.every_unreferenced_variable_declaration(&declarations) {
             self.report_unused_variable(
                 node,
@@ -1058,13 +1057,12 @@ impl Checker {
 
     // Go: checker/checker.go:7393 reportUnusedParameters
     pub fn report_unused_parameters(&mut self, node: Node) {
-        let parameters = node.parameters().to_vec();
-        self.report_unused_variable_declarations(&parameters);
+        self.report_unused_variable_declarations(&node.parameters());
     }
 
     // Go: checker/checker.go:7397 reportUnusedBindingElements
     pub fn report_unused_binding_elements(&mut self, node: Node) {
-        let declarations = node.elements().to_vec();
+        let declarations = node.elements();
         if declarations.len() > 1 && self.every_unreferenced_variable_declaration(&declarations) {
             self.report_unused_variable(
                 node,
@@ -1106,14 +1104,11 @@ impl Checker {
             return true;
         }
         if is_binding_pattern(name) {
-            let elements = node.name().elements().to_vec();
-            return self.every_unreferenced_variable_declaration(&elements);
+            return self.every_unreferenced_variable_declaration(&name.elements());
         }
         let symbol = self.get_symbol_of_declaration(node);
         if self
-            .symbol_reference_links
-            .get(symbol)
-            .reference_kinds
+            .reference_kinds(symbol)
             .intersects(SymbolFlags::VARIABLE)
         {
             return false;
@@ -1259,9 +1254,7 @@ impl Checker {
     pub fn is_unreferenced_type_parameter(&mut self, type_parameter: Node) -> bool {
         let symbol = self.get_merged_symbol(type_parameter.symbol());
         !self
-            .symbol_reference_links
-            .get(symbol)
-            .reference_kinds
+            .reference_kinds(symbol)
             .intersects(SymbolFlags::TYPE_PARAMETER)
             && !is_identifier_that_starts_with_underscore(type_parameter.name())
     }
@@ -1271,12 +1264,7 @@ impl Checker {
         let nodes = self.renamed_binding_elements_in_types.clone();
         for node in nodes {
             let symbol = self.get_symbol_of_declaration(node);
-            if self
-                .symbol_reference_links
-                .get(symbol)
-                .reference_kinds
-                .is_empty()
-            {
+            if self.reference_kinds(symbol).is_empty() {
                 let wrapping_declaration = walk_up_binding_elements_and_patterns(node);
                 debug_assert!(
                     is_part_of_parameter_declaration(wrapping_declaration),
@@ -1320,11 +1308,16 @@ impl Checker {
         // If a type has been cached for the node, return it.
         if let Some(&cached_type) = self.flow_type_cache.get(&node) {
             if cached_type.is_some() {
+                // Some checks run with this cache empty.
+                self.infer_memo.unsettled += 1;
                 return cached_type;
             }
         }
         let start_invocation_count = self.flow_invocation_count;
+        let save_reader = self.flow_count_reader;
+        self.flow_count_reader = start_invocation_count;
         let t = self.check_expression_ex(node, CheckMode::TYPE_ONLY);
+        self.flow_count_reader = save_reader;
         // If control flow analysis was required to determine the type, it is worth caching.
         if self.flow_invocation_count != start_invocation_count {
             // PORT: Go lazily makes the nil map; the Rust map always exists.
@@ -1356,12 +1349,14 @@ impl Checker {
             if is_call_chain(expr) {
                 return self.get_return_type_of_single_non_generic_signature_of_call_chain(expr);
             }
-            let func_type = self.check_non_null_expression(expr.expression());
+            let func_type = self.check_callee(expr.expression());
+            let func_type = self.check_non_null_type(func_type, expr.expression());
             return self
                 .get_return_type_of_single_non_generic_signature(func_type, SignatureKind::CALL);
         }
         if is_new_expression(expr) {
-            let func_type = self.check_non_null_expression(expr.expression());
+            let func_type = self.check_callee(expr.expression());
+            let func_type = self.check_non_null_type(func_type, expr.expression());
             return self.get_return_type_of_single_non_generic_signature(
                 func_type,
                 SignatureKind::CONSTRUCT,
@@ -1594,7 +1589,7 @@ impl Checker {
         if check_mode != CheckMode::NORMAL {
             return self.check_expression_ex(node, check_mode);
         }
-        if self.type_node_links.get(node).resolved_type.is_nil() {
+        if self.linked_type(node).is_nil() {
             // When computing a type that we're going to cache, we need to ignore any ongoing control flow
             // analysis because variables may have transient types in indeterminable states. Moving flowLoopStart
             // to the top of the stack ensures all transient types are computed from a known point.
@@ -1602,11 +1597,11 @@ impl Checker {
             let save_flow_loop_stack = std::mem::take(&mut self.flow_loop_stack);
             let save_flow_type_cache = std::mem::take(&mut self.flow_type_cache);
             let t = self.check_expression_ex(node, check_mode);
-            self.type_node_links.get(node).resolved_type = t;
+            self.link_type(node, t);
             self.flow_type_cache = save_flow_type_cache;
             self.flow_loop_stack = save_flow_loop_stack;
         }
-        self.type_node_links.get(node).resolved_type
+        self.linked_type(node)
     }
 
     // Returns the type of an expression. Unlike checkExpression, this function is simply concerned

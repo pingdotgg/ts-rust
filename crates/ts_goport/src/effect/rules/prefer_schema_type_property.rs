@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static PREFER_SCHEMA_TYPE_PROPERTY: Rule = Rule {
     name: "preferSchemaTypeProperty",
-    group: "style",
-    description: "Disallows Schema.Schema.Type<typeof X> in favor of typeof X.Type",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377104],
     run: run_prefer_schema_type_property,
 };
@@ -46,7 +43,7 @@ pub fn analyze_prefer_schema_type_property(
 ) -> Vec<PreferSchemaTypePropertyMatch> {
     let mut matches = Vec::new();
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4). A match is not walked into.
+    // order. A match is not walked into.
     tp.node_order(sf).walk_preorder(|node| {
         if node.kind() == SyntaxKind::TypeReference
             && let Some(m) = analyze_prefer_schema_type_property_node(tp, sf, node)
@@ -65,26 +62,22 @@ fn analyze_prefer_schema_type_property_node(
     sf: Node,
     node: Node,
 ) -> Option<PreferSchemaTypePropertyMatch> {
-    let reference = node;
-    if reference.type_name().is_nil()
-        || reference.type_argument_list().is_nil()
-        || reference.type_argument_list().nodes().len() != 1
+    if node.type_name().is_nil()
+        || node.type_argument_list().is_nil()
+        || node.type_argument_list().nodes().len() != 1
     {
         return None;
     }
 
-    let type_name = reference.type_name();
+    let type_name = node.type_name();
     if type_name.is_nil() || type_name.kind() != SyntaxKind::QualifiedName {
         return None;
     }
-    let outer_name = type_name;
-    if outer_name.right().is_nil()
-        || outer_name.right().text() != "Type"
-        || outer_name.left().is_nil()
+    if type_name.right().is_nil() || type_name.right().text() != "Type" || type_name.left().is_nil()
     {
         return None;
     }
-    let middle_name = outer_name.left();
+    let middle_name = type_name.left();
     if middle_name.is_nil() || middle_name.kind() != SyntaxKind::QualifiedName {
         return None;
     }
@@ -95,13 +88,13 @@ fn analyze_prefer_schema_type_property_node(
         return None;
     }
 
-    let type_argument = reference.type_argument_list().nodes().get(0);
+    let type_argument = node.type_argument_list().nodes().get(0);
     if type_argument.is_nil() || type_argument.kind() != SyntaxKind::TypeQuery {
         return None;
     }
-    let query = type_argument;
-    if query.expr_name().is_nil()
-        || query.type_argument_list().is_some() && !query.type_argument_list().nodes().is_empty()
+    if type_argument.expr_name().is_nil()
+        || type_argument.type_argument_list().is_some()
+            && !type_argument.type_argument_list().nodes().is_empty()
     {
         return None;
     }
@@ -110,7 +103,7 @@ fn analyze_prefer_schema_type_property_node(
         source_file: sf,
         location: get_error_range_for_node(sf, node),
         type_reference: node,
-        schema_name: query.expr_name(),
-        schema_name_text: get_text_of_node(query.expr_name()),
+        schema_name: type_argument.expr_name(),
+        schema_name_text: get_text_of_node(type_argument.expr_name()),
     })
 }

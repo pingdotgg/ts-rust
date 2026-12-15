@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/scope_in_layer_effect.go:13 ScopeInLayerEffectScopedFix
 pub static SCOPE_IN_LAYER_EFFECT_SCOPED_FIX: Fixable = Fixable {
-    name: "scopeInLayerEffectScoped",
-    description: "Use scoped for Layer creation",
-    // Go: tsdiag.This_layer_construction_leaves_Scope_in_the_requirement_set_The_scoped_API_removes_Scope_from_the_resulting_requirements_effect_scopeInLayerEffect
     error_codes: &[377031],
     fix_ids: &["scopeInLayerEffect_scoped"],
     run: run_scope_in_layer_effect_scoped_fix,

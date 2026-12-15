@@ -11,9 +11,6 @@ use crate::prelude::*;
 
 // Go: fixables/missed_pipeable_opportunity.go:13 MissedPipeableOpportunityFix
 pub static MISSED_PIPEABLE_OPPORTUNITY_FIX: Fixable = Fixable {
-    name: "missedPipeableOpportunity",
-    description: "Convert to pipe style",
-    // Go: tsdiag.This_nested_call_structure_has_a_pipeable_form_0_pipe_represents_the_same_call_sequence_in_pipe_style_and_may_be_easier_to_read_effect_missedPipeableOpportunity
     error_codes: &[377050],
     fix_ids: &["missedPipeableOpportunity_fix"],
     run: run_missed_pipeable_opportunity_fix,

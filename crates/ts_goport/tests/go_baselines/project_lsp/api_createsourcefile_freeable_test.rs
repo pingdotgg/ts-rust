@@ -2,11 +2,11 @@
 //! `encodeLeasedSourceFile` (api/session.go:1876) encodes the leased
 //! `*ast.SourceFile`, and the encoder reads its `Hash` and `ParseOptions()`
 //! (api/encoder/encoder.go:595-596). The port keeps both in the
-//! `ParsedSourceFile` that the lease holds, and the encoder reads them there.
-//! These tests cover the leases that a lookup by the root node does not find:
+//! `SourceFile` that the lease holds. These tests cover the leases of a file
+//! that is in no live program:
 //! - a freeable parse outside a program: in a language server process a new
 //!   parse of a path that the server published is a freeable file version
-//!   (`ast::freeable_path`, lsshells M3a);
+//!   (`ast::freeable_path`);
 //! - a parse that a program loaded, after that program is released, while
 //!   an earlier lease keeps it in the parse cache (the skeptic's
 //!   sk-min-stdio-static and sk-min-lsp-snaprel shapes).
@@ -20,20 +20,20 @@
 //! (api/session.go:1893 `handleReleaseSourceFile`). The tests at the end
 //! check that the port frees the version at that release, with no program
 //! release, also in the plain API (`api::new_standalone_session`) and for a
-//! path that no program has (`project::drop_released_lease`).
+//! path that no program has (`SourceFileLease::release`).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ts_goport::api::{
     self, CreateSourceFileFromFileParams, CreateSourceFileOptions, RawBinary,
     ReleaseSourceFileParams, SourceFileLeaseID, SourceFileResponse,
 };
 use ts_goport::ast::{
-    FileVersionProbe, file_version_probe, free_file_versions, release_file_version_pins,
+    FileVersionProbe, SourceFile, file_version_probe, free_file_versions, release_file_version_pins,
 };
 use ts_goport::flags::ScriptKind;
 use ts_goport::frontend::json_ext::AnyValue;
-use ts_goport::frontend::parser::ParsedSourceFile;
 use ts_goport::gostd;
 use ts_goport::program::ls_program;
 use ts_goport::project::{self, SourceFileLease};
@@ -124,7 +124,7 @@ fn program_parse(
     project_session: &Rc<project::Session>,
     u: &str,
     file_name: &str,
-) -> Rc<ParsedSourceFile> {
+) -> Arc<SourceFile> {
     let program = program(project_session, u);
     project_session.wait_for_background_tasks();
     program
@@ -136,7 +136,7 @@ fn program_parse(
 /// `handleCreateSourceFile` does, and releases the lease. The parse is a
 /// freeable version, and only the lease holds it, so the release frees it:
 /// the encoder's reads pinned it on this thread, and the release drops the
-/// pins (`project::drop_released_lease`). This test thread does not keep
+/// pins (`SourceFileLease::release`). This test thread does not keep
 /// garbage (`gostd::local::keep_garbage`), so that runs at once.
 fn encode_and_release(session: &api::Session, file_name: &str, text: &str) {
     let lease = lease(session, file_name, text);

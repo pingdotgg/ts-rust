@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/service_not_as_class.go ServiceNotAsClass
 pub static SERVICE_NOT_AS_CLASS: Rule = Rule {
     name: "serviceNotAsClass",
-    group: "style",
-    description: "Warns when Context.Service is used as a variable instead of a class declaration",
     default_severity: Severity::Off,
-    supported_effect: &["v4"],
     codes: &[377056],
     run: run_service_not_as_class,
 };
@@ -71,7 +68,7 @@ pub fn analyze_service_not_as_class(
     let mut matches: Vec<ServiceNotAsClassMatch> = Vec::new();
 
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
@@ -95,16 +92,15 @@ fn check_service_not_as_class(
     sf: Node,
     node: Node,
 ) -> Option<ServiceNotAsClassMatch> {
-    let var_decl = node;
-    if var_decl.is_nil() || var_decl.initializer().is_nil() {
+    if node.is_nil() || node.initializer().is_nil() {
         return None;
     }
 
-    if var_decl.initializer().kind() != SyntaxKind::CallExpression {
+    if node.initializer().kind() != SyntaxKind::CallExpression {
         return None;
     }
 
-    let call_expr = var_decl.initializer();
+    let call_expr = node.initializer();
     if call_expr.type_argument_list().is_nil() || call_expr.type_arguments().is_empty() {
         return None;
     }
@@ -174,9 +170,9 @@ fn check_service_not_as_class(
 
     Some(ServiceNotAsClassMatch {
         source_file: sf,
-        location: get_error_range_for_node(sf, var_decl.initializer()),
+        location: get_error_range_for_node(sf, node.initializer()),
         suggested_usage,
-        call_expr_node: var_decl.initializer(),
+        call_expr_node: node.initializer(),
         variable_name,
         type_args_text,
         args_text,

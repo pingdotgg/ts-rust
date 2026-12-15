@@ -130,7 +130,7 @@ impl Checker {
         if prop.is_some() {
             return self.get_type_of_symbol(prop);
         }
-        let index_info = self.get_applicable_index_info_for_name(t, &name);
+        let index_info = self.get_applicable_index_info_for_name(t, name.into());
         if index_info.is_some() {
             return index_info.value_type();
         }
@@ -170,7 +170,6 @@ impl Checker {
     // `compare_types` reads do not change after a type is made, so Go's
     // repeat makes the same comparisons with the same results, and the one
     // effect of a comparison (a lazy symbol id) came with the first call.
-    // A long first call searches on entries (`contains_types_by_entries`).
     // Go's only caller is `isTypeSubsetOf` (from flow.go and relater.go:2754);
     // `removeSubtypes` (checker.go:26534) does not call it.
     pub fn is_type_subset_of_union(&mut self, source: TypeId, target: TypeId) -> bool {
@@ -183,12 +182,7 @@ impl Checker {
             if keep && let Some(&answer) = self.union_subset_answers.get(&(source, target)) {
                 return answer;
             }
-            // The entries cost about one comparison per type.
-            let answer = if work >= 4 * (n + m) {
-                self.contains_types_by_entries(&targets, &sources)
-            } else {
-                sources.iter().all(|&t| self.contains_type(&targets, t))
-            };
+            let answer = self.contains_types(&targets, &sources);
             if keep {
                 self.union_subset_answers.insert((source, target), answer);
             }
@@ -644,6 +638,15 @@ impl Checker {
             is_identity,
             false, /*ignoreConstraints*/
         );
+        if target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+            && source
+                .flags()
+                .intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL)
+            && !is_identity
+        {
+            let mut relation = self.relation_of(kind).borrow_mut();
+            relation.compare_template(source, target);
+        }
         let entry = self.relation_of(kind).borrow().get(id);
         if entry != RelationComparisonResult::NONE {
             if report_errors
@@ -742,6 +745,10 @@ impl Checker {
                     rb.expanding_flags |= ExpandingFlags::TARGET;
                 }
             }
+            if report_errors && !self.order_signs.nested_error && crate::fast_mode::shares_files() {
+                self.order_signs.nested_error = self.nests_in_some_order(&rb.source_stack)
+                    && self.nests_in_some_order(&rb.target_stack);
+            }
             (maybe_start, save_expanding_flags, rb.expanding_flags)
         };
         let save_reliability_flags = self.reliability_flags;
@@ -820,6 +827,28 @@ impl Checker {
             self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, false);
         }
         result
+    }
+
+    /// Fast mode: true when `is_deeply_nested_type` is true at this depth of
+    /// `stack` for some order of the type ids: three types have the same
+    /// recursion identity.
+    fn nests_in_some_order(&mut self, stack: &[TypeId]) -> bool {
+        if stack.len() < 3 {
+            return false;
+        }
+        let mut types = stack.to_vec();
+        let mut identities = Vec::new();
+        while let Some(t) = types.pop() {
+            let target = self.get_recursion_identity_target(t);
+            if target.flags().intersects(TypeFlags::INTERSECTION) {
+                types.extend(target.types());
+            } else {
+                identities.push(self.get_recursion_identity_from_target(target));
+            }
+        }
+        identities
+            .iter()
+            .any(|identity| identities.iter().filter(|&other| other == identity).count() >= 3)
     }
 
     // Go: checker/relater.go:3202 resetMaybeStack
@@ -1224,9 +1253,8 @@ impl Checker {
                 return Ternary::UNKNOWN;
             }
             let params = self
-                .type_alias_links
-                .get(source_alias.symbol())
-                .type_parameters;
+                .find_type_alias_links(source_alias.symbol())
+                .type_parameters();
             let min_params = self.get_min_type_argument_count(&params);
             let node_is_in_js_file = is_in_js_file(source_alias.symbol().value_declaration());
             let source_types = self.fill_missing_type_arguments(
@@ -2217,9 +2245,7 @@ mod union_subset_tests {
 
     /// `is_type_subset_of_union` gives Go's answer (each source member
     /// searched in the target) on first and repeat calls, and keeps only
-    /// the answers of long searches. The first calls from `Huge` or `Most`
-    /// (300 and 260 types) to a target of 20 types or more search on
-    /// entries (`contains_types_by_entries`).
+    /// the answers of long searches.
     #[test]
     fn kept_subset_answers_are_go_answers() {
         let literals = |r: std::ops::Range<usize>| {

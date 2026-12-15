@@ -1,6 +1,7 @@
 //! Port of Go `checker/checker.go` lines 7528-8444 (checkExpression through
 //! resolveSignature).
 
+use super::checker_p32::as_strs;
 use crate::prelude::*;
 
 // PORT: Go `hasInferenceCandidates(info)` (inference.go) inlined as a local
@@ -13,7 +14,7 @@ fn info_has_inference_candidates(info: &InferenceInfo) -> bool {
 /// What `enter_check_expression` saved for `exit_check_expression`: the
 /// trace event (it ends when this drops) and Go `saveCurrentNode`.
 pub struct EnteredExpression {
-    _trace: Option<crate::tracing::Pop>,
+    _trace: crate::tracing::Pop,
     save_current_node: Node,
 }
 
@@ -45,9 +46,11 @@ impl Checker {
                 false,
             )
         });
+        let trace = trace.unwrap_or_default();
         let save_current_node = self.current_node;
         self.current_node = node;
         self.instantiation_count = 0;
+        self.infer_memo.checked_expressions += 1;
         EnteredExpression {
             _trace: trace,
             save_current_node,
@@ -75,6 +78,41 @@ impl Checker {
         }
         self.current_node = saved.save_current_node;
         drop(saved);
+        t
+    }
+
+    /// `check_expression` of the expression of a call or a `new`.
+    // PERF: Go checks this expression for the quick type of a variable, and
+    // again for the call. The second check gives the same type when the first
+    // had no effect (see `effects`) and read no contextual type (an enclosing
+    // function can have another one now), and when nothing that runs now can
+    // change the answer: a flow loop or a binding pattern.
+    pub fn check_callee(&mut self, node: Node) -> TypeId {
+        if !self.flow_loop_stack.is_empty()
+            || !self.contextual_binding_patterns.is_empty()
+            || self.flow_analysis_disabled
+            || self.tracer.is_some()
+        {
+            return self.check_expression(node);
+        }
+        let key = (node.bits(), 0);
+        if let Some((t, has_flow)) = self.settled_callees.get(key)
+            // `get_type_of_expression` has to see a flow analysis of this check.
+            && !(has_flow && self.flow_count_reader == self.flow_invocation_count)
+        {
+            self.instantiation_count = 0;
+            self.flow_invocation_count += i32::from(has_flow);
+            return t;
+        }
+        let (effects, flow) = (self.effects(), self.flow_invocation_count);
+        let contextual_type_reads = self.contextual_type_reads;
+        let t = self.check_expression(node);
+        let flow = self.flow_invocation_count - flow;
+        if self.effects() == effects + flow as u64
+            && self.contextual_type_reads == contextual_type_reads
+        {
+            self.settled_callees.put(key, (t, flow != 0));
+        }
         t
     }
 
@@ -107,7 +145,7 @@ impl Checker {
                 && self
                     .resolve_name(
                         node,
-                        get_first_identifier(node).text(),
+                        get_first_identifier(node).text_name(),
                         SymbolFlags::ALIAS,
                         None,
                         false,
@@ -122,7 +160,7 @@ impl Checker {
             // Program method, ported as a free function; `Path()` reads the
             // `SourceFileInfo.path` field.
             let redirect = get_project_reference_from_output_dts(
-                &source_file_info(get_source_file_of_node(const_enum_declaration)).path,
+                &source_file_info(get_source_file_of_node(const_enum_declaration)).path(),
             );
             if const_enum_declaration
                 .flags()
@@ -320,20 +358,6 @@ impl Checker {
         self.get_or_create_type_from_signature(instantiated)
     }
 
-    // Go: checker/checker.go:7869 getOuterInferenceTypeParameters
-    pub fn get_outer_inference_type_parameters(&self) -> Vec<TypeId> {
-        let mut result: Vec<TypeId> = Vec::new();
-        for i in 0..self.inference_context_infos.len() {
-            let context = self.inference_context_infos[i].context;
-            if context.is_some() {
-                for info in &self.inference_context(context).inferences {
-                    result.push(info.type_parameter);
-                }
-            }
-        }
-        result
-    }
-
     // Go: checker/checker.go:7882 getUniqueTypeParameters
     pub fn get_unique_type_parameters(
         &mut self,
@@ -381,9 +405,8 @@ impl Checker {
     pub fn get_unique_type_parameter_name(
         &self,
         type_parameters: &[TypeId],
-        base_name: &str,
+        mut base_name: &str,
     ) -> String {
-        let mut base_name = base_name;
         while base_name.len() > 1 && {
             let last = base_name.as_bytes()[base_name.len() - 1];
             last >= b'0' && last <= b'9'
@@ -412,13 +435,25 @@ impl Checker {
                 if self.is_skip_direct_inference_node(node) {
                     return self.blocked_string_type;
                 }
-                let t = self.get_string_literal_type(node.text());
-                return self.get_fresh_type_of_literal_type(t);
+                let mut t = self.linked_literal_type(node);
+                if t.is_nil() {
+                    t = self.get_string_literal_type(node.text());
+                    t = self.get_fresh_type_of_literal_type(t);
+                    self.link_literal_type(node, t);
+                }
+                return t;
             }
             SyntaxKind::NumericLiteral => {
-                self.check_grammar_numeric_literal(node);
-                let t = self.get_number_literal_type(crate::jsnum::from_string(node.text()));
-                return self.get_fresh_type_of_literal_type(t);
+                let mut t = self.linked_literal_type(node);
+                if t.is_nil() {
+                    let has_error = self.check_grammar_numeric_literal(node);
+                    t = self.get_number_literal_type(crate::jsnum::from_string(node.text()));
+                    t = self.get_fresh_type_of_literal_type(t);
+                    if !has_error {
+                        self.link_literal_type(node, t);
+                    }
+                }
+                return t;
             }
             SyntaxKind::BigIntLiteral => {
                 self.check_grammar_big_int_literal(node);
@@ -519,11 +554,13 @@ impl Checker {
 
     // Go: checker/checker.go:8044 getSymbolForPrivateIdentifierExpression
     pub fn get_symbol_for_private_identifier_expression(&mut self, node: Node) -> SymbolId {
-        if self.symbol_node_links.get(node).resolved_symbol.is_nil() {
+        let mut linked = self.linked_symbol(node);
+        if linked.is_nil() {
             let resolved = self.lookup_symbol_for_private_identifier_declaration(node.text(), node);
-            self.symbol_node_links.get(node).resolved_symbol = resolved;
+            linked = resolved;
+            self.link_symbol(node, linked);
         }
-        self.symbol_node_links.get(node).resolved_symbol
+        linked
     }
 
     // Go: checker/checker.go:8052 checkSuperExpression
@@ -689,8 +726,10 @@ impl Checker {
                 let mut current = get_enclosing_block_scope_container(node.parent());
                 while current.is_some() {
                     if !is_source_file(current) || is_external_or_common_js_module(current) {
-                        self.node_links.get(current).flags |=
-                            NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER;
+                        self.add_node_check_flags(
+                            current,
+                            NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER,
+                        );
                     }
                     current = get_enclosing_block_scope_container(current);
                 }
@@ -720,12 +759,12 @@ impl Checker {
 
     // Go: checker/checker.go:8174 checkTemplateExpression
     pub fn check_template_expression(&mut self, node: Node) -> TypeId {
-        let template_spans = node.template_spans().nodes().to_vec();
+        let template_spans = node.template_spans().nodes();
         let length = template_spans.len();
         let mut texts: Vec<String> = vec![String::new(); length + 1];
         let mut types: Vec<TypeId> = vec![TypeId::NIL; length];
         texts[0] = node.head().text().to_string();
-        for (i, &span) in template_spans.iter().enumerate() {
+        for (i, span) in template_spans.iter().enumerate() {
             let t = self.check_expression(span.expression());
             if self.maybe_type_of_kind_considering_base_constraint(t, TypeFlags::ES_SYMBOL_LIKE) {
                 self.error(
@@ -766,7 +805,7 @@ impl Checker {
                 c.is_template_literal_contextual_type(t)
             })
         } {
-            return self.get_template_literal_type(&texts, &types);
+            return self.get_template_literal_type(&as_strs(&texts), &types);
         }
         self.string_type
     }
@@ -796,12 +835,11 @@ impl Checker {
     // Go: checker/checker.go:8210 checkRegularExpressionLiteral
     pub fn check_regular_expression_literal(&mut self, node: Node) -> TypeId {
         if !self
-            .node_links
-            .get(node)
-            .flags
+            .find_node_links(node)
+            .flags()
             .intersects(NodeCheckFlags::TYPE_CHECKED)
         {
-            self.node_links.get(node).flags |= NodeCheckFlags::TYPE_CHECKED;
+            self.add_node_check_flags(node, NodeCheckFlags::TYPE_CHECKED);
             self.check_grammar_regular_expression_literal(node);
         }
         self.global_reg_exp_type
@@ -1227,7 +1265,7 @@ impl Checker {
     pub fn check_import_call_expression(&mut self, node: Node) -> TypeId {
         // Check grammar of dynamic import
         self.check_grammar_import_call_expression(node);
-        let args = node.arguments().to_vec();
+        let args = node.arguments();
         if args.is_empty() {
             // No call arguments exist, so there are no child expressions to check.
             return self.create_promise_return_type(node, self.any_type);
@@ -1252,8 +1290,8 @@ impl Checker {
             options_type = self.check_expression_cached(args[1]);
         }
         // Even though multiple arguments is grammatically incorrect, type-check extra arguments for completion
-        for i in 2..args.len() {
-            self.check_expression_cached(args[i]);
+        for arg in args.iter().skip(2) {
+            self.check_expression_cached(arg);
         }
         if specifier_type.flags().intersects(TypeFlags::NULLABLE)
             || !self.is_type_assignable_to(specifier_type, self.string_type)
@@ -1520,12 +1558,14 @@ impl Checker {
         // However, it is possible that either candidatesOutArray was not passed in the first time,
         // or that a different candidatesOutArray was passed in. Therefore, we need to redo the work
         // to correctly fill the candidatesOutArray.
-        let cached = self.signature_links.get(node).resolved_signature;
+        let cached = self.linked_signature(node);
         if cached.is_some() && cached != self.resolving_signature && candidates_out_array.is_none()
         {
             return cached;
         }
         let save_resolution_start = self.resolution_start;
+        // The answer can be another one after the resolution that runs now.
+        self.infer_memo.unsettled += u32::from(cached.is_some());
         if cached.is_nil() {
             // If we haven't already done so, temporarily reset the resolution stack. This allows us to
             // handle "inverted" situations where, for example, an API client asks for the type of a symbol
@@ -1536,7 +1576,7 @@ impl Checker {
             self.resolution_start = self.type_resolutions.len() as i32;
         }
         let resolving_signature = self.resolving_signature;
-        self.signature_links.get(node).resolved_signature = resolving_signature;
+        self.link_signature(node, resolving_signature);
         let mut result = self.resolve_signature(node, candidates_out_array, check_mode);
         self.resolution_start = save_resolution_start;
         // When CheckMode.SkipGenericFunctions is set we use resolvingSignature to indicate that call
@@ -1547,7 +1587,7 @@ impl Checker {
             // since resolving such signature leads to resolving the potential outer signature, its arguments and thus the very same signature
             // it's possible that this inner resolution sets the resolvedSignature first.
             // In such a case we ignore the local result and reuse the correct one that was cached.
-            let links_resolved = self.signature_links.get(node).resolved_signature;
+            let links_resolved = self.linked_signature(node);
             if links_resolved != self.resolving_signature {
                 result = links_resolved;
             }
@@ -1555,9 +1595,9 @@ impl Checker {
             // assigned type in a flow assignment) we don't cache the result as it may be based on temporary
             // types from the control flow analysis.
             if self.flow_loop_stack.is_empty() {
-                self.signature_links.get(node).resolved_signature = result;
+                self.link_signature(node, result);
             } else {
-                self.signature_links.get(node).resolved_signature = cached;
+                self.link_signature(node, cached);
             }
         }
         result

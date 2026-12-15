@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// other branch.
 pub static CATCH_CONDITIONAL_REFAIL_TO_CATCH_IF: Rule = Rule {
     name: "catchConditionalRefailToCatchIf",
-    group: "style",
-    description: "Suggests Effect.catchIf, Effect.catchCauseIf, or Effect.catchTag for conditional catch handlers that re-fail their untouched input",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377116],
     run: run_catch_conditional_refail_to_catch_if,
 };
@@ -159,10 +156,9 @@ fn analyze_conditional_refail_handler(
     {
         return (String::new(), false);
     }
-    let parameter_declaration = parameter;
-    if parameter_declaration.is_nil()
-        || parameter_declaration.dot_dot_dot_token().is_some()
-        || parameter_declaration.initializer().is_some()
+    if parameter.is_nil()
+        || parameter.dot_dot_dot_token().is_some()
+        || parameter.initializer().is_some()
     {
         return (String::new(), false);
     }
@@ -257,13 +253,11 @@ fn is_conditional_refail_expression(
     parameter_symbol: SymbolId,
     fail_method_name: &ExportMember,
 ) -> bool {
-    let expression = skip_parentheses(expression);
-    if expression.is_nil() || expression.kind() != SyntaxKind::CallExpression {
+    let call = skip_parentheses(expression);
+    if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
         return false;
     }
-    let call = expression;
-    if call.is_nil()
-        || call.expression().is_nil()
+    if call.expression().is_nil()
         || call.argument_list().is_nil()
         || call.arguments().len() != 1
         || !tp.is_node_reference_to_effect_module_api(call.expression(), fail_method_name)
@@ -301,32 +295,30 @@ fn is_conditional_refail_predicate(
             return conditional_refail_node_contains_parameter(tp, node, parameter_symbol);
         }
         SyntaxKind::PrefixUnaryExpression => {
-            let prefix = node;
-            return prefix.is_some()
-                && prefix.operator() == SyntaxKind::ExclamationToken
-                && is_conditional_refail_predicate(tp, prefix.operand(), parameter_symbol);
+            return node.is_some()
+                && node.operator() == SyntaxKind::ExclamationToken
+                && is_conditional_refail_predicate(tp, node.operand(), parameter_symbol);
         }
         SyntaxKind::BinaryExpression => {
-            let binary = node;
-            if binary.is_nil() || binary.operator_token().is_nil() {
+            if node.is_nil() || node.operator_token().is_nil() {
                 return false;
             }
-            match binary.operator_token().kind() {
+            match node.operator_token().kind() {
                 SyntaxKind::AmpersandAmpersandToken | SyntaxKind::BarBarToken => {
-                    return is_conditional_refail_predicate(tp, binary.left(), parameter_symbol)
-                        || is_conditional_refail_predicate(tp, binary.right(), parameter_symbol);
+                    return is_conditional_refail_predicate(tp, node.left(), parameter_symbol)
+                        || is_conditional_refail_predicate(tp, node.right(), parameter_symbol);
                 }
                 SyntaxKind::InstanceOfKeyword => {
                     return conditional_refail_node_contains_parameter(
                         tp,
-                        binary.left(),
+                        node.left(),
                         parameter_symbol,
                     );
                 }
                 SyntaxKind::InKeyword => {
                     return conditional_refail_node_contains_parameter(
                         tp,
-                        binary.right(),
+                        node.right(),
                         parameter_symbol,
                     );
                 }

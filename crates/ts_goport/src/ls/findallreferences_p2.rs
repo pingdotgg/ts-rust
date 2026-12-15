@@ -6,11 +6,6 @@ use crate::ls::prelude::*;
 
 use crate::astnav;
 use crate::gostd::Context;
-use crate::scanner_util::{
-    GoOffsets, contains_go_string_marker, go_byte_offset, go_string_bytes, go_unit_at,
-    go_unit_before, go_unit_bytes,
-};
-use std::borrow::Cow;
 
 // PORT (whole file):
 // - The types of Go lines 29-473 (`ReferenceEntry`, `SymbolAndEntries`,
@@ -69,7 +64,10 @@ impl<P: ProgramView> LanguageService<P> {
                         // PORT: Go calls `ast.IsNoSubstitutionTemplateLiteral` (the ls
                         // prelude picks the ls function of the same name).
                         if crate::ast::is_no_substitution_template_literal(ref_)
-                            && !range_is_on_single_line(ref_.loc(), source_file)
+                            && !range_is_on_single_line(
+                                ref_.loc(),
+                                &crate::ast::source_file(source_file),
+                            )
                         {
                             continue;
                         }
@@ -326,14 +324,15 @@ pub fn get_references_for_this_keyword(
         _ => return Vec::new(),
     }
 
-    let files_to_search: Vec<Node> = if search_space_node.kind() != SyntaxKind::SourceFile {
-        vec![get_source_file_of_node(search_space_node)]
+    let own_file = [get_source_file_of_node(search_space_node)];
+    let files_to_search: &[Node] = if search_space_node.kind() != SyntaxKind::SourceFile {
+        &own_file
     } else {
-        source_files.to_vec()
+        source_files
     };
     // core.Map(core.FlatMap(filesToSearch, ..), newNodeEntry)
     let mut reference_nodes: Vec<Node> = Vec::new();
-    for &source_file in &files_to_search {
+    for &source_file in files_to_search {
         // cancellationToken.throwIfCancellationRequested();
         let container = if search_space_node.kind() == SyntaxKind::SourceFile {
             source_file
@@ -1025,11 +1024,9 @@ impl<'c, P: ProgramView> RefState<'c, P> {
                 }
             }
             let symbol_name = symbol_name(s);
-            if let Some(module_name) = try_get_ambient_module_name_from_symbol_name(&symbol_name) {
-                text = module_name.to_string();
-            } else {
-                text = symbol_name;
-            }
+            text = try_get_ambient_module_name_from_symbol_name(symbol_name)
+                .unwrap_or(symbol_name)
+                .to_string();
         }
         let mut all_search_symbols = all_search_symbols;
         if all_search_symbols.is_empty() {
@@ -2291,7 +2288,7 @@ mod tests {
             let file = parse_source_file(
                 &SourceFileParseOptions {
                     file_name: "/a.ts".to_string(),
-                    path: Path("/a.ts".to_string()),
+                    path: Path::from("/a.ts"),
                     ..Default::default()
                 },
                 crate::ast::FileText::new(text.clone(), false),
@@ -2328,7 +2325,7 @@ mod tests {
             let file = parse_source_file(
                 &SourceFileParseOptions {
                     file_name: "/a.ts".to_string(),
-                    path: Path("/a.ts".to_string()),
+                    path: Path::from("/a.ts"),
                     ..Default::default()
                 },
                 crate::ast::FileText::new(text.clone(), false),

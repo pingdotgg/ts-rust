@@ -207,12 +207,12 @@ impl MetadataSerializer {
             SyntaxKind::SymbolKeyword => return self.f().new_identifier("Symbol"),
             SyntaxKind::TypeReference => return self.serialize_type_reference_node(node),
             SyntaxKind::IntersectionType => {
-                let types = node.types().nodes().to_vec();
-                return self.serialize_union_or_intersection_constituents(&types, true);
+                return self
+                    .serialize_union_or_intersection_constituents(&node.types().nodes(), true);
             }
             SyntaxKind::UnionType => {
-                let types = node.types().nodes().to_vec();
-                return self.serialize_union_or_intersection_constituents(&types, false);
+                return self
+                    .serialize_union_or_intersection_constituents(&node.types().nodes(), false);
             }
             SyntaxKind::ConditionalType => {
                 let old_state = self.c.serializing_conditional_type_branch;
@@ -595,7 +595,7 @@ fn get_set_accessor_type_annotation_node(node: Node) -> Node {
 
 // Go: transformers/tstransforms/typeserializer.go:78 getAccessorTypeNode
 fn get_accessor_type_node(node: Node, container: Node) -> Node {
-    let accessors = get_all_accessor_declarations(&container.members().to_vec(), node);
+    let accessors = get_all_accessor_declarations(&container.members(), node);
     if accessors.set_accessor.is_some() {
         return get_set_accessor_type_annotation_node(accessors.set_accessor);
     }
@@ -608,7 +608,7 @@ fn get_accessor_type_node(node: Node, container: Node) -> Node {
 // Go: transformers/tstransforms/typeserializer.go:137 getParametersOfDecoratedDeclaration
 fn get_parameters_of_decorated_declaration(node: Node, container: Node) -> NodeList {
     if container.is_some() && node.kind() == SyntaxKind::GetAccessor {
-        let acc = get_all_accessor_declarations(&container.members().to_vec(), node);
+        let acc = get_all_accessor_declarations(&container.members(), node);
         if acc.set_accessor.is_some() {
             return acc.set_accessor.parameter_list();
         }

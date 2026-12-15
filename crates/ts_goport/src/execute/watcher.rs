@@ -44,7 +44,7 @@ use std::time::SystemTime;
 // PORT: Go `time.Time` is `Option<SystemTime>` (`None` = zero), as in
 // `vfs::FileInfo`.
 pub struct CachedSourceFile {
-    pub file: Rc<ParsedSourceFile>,
+    pub file: Arc<SourceFile>,
     pub mod_time: Option<SystemTime>,
 }
 
@@ -61,61 +61,36 @@ pub struct WatchCompilerHost {
     pub config_parses: RefCell<FxHashMap<Path, Rc<CachedSourceFile>>>,
 }
 
-/// PORT: not in Go. Records a new parse that a watch host keeps for later
-/// builds (`WatchCompilerHost::get_source_file`, the build host's
-/// `watch_source_file`). A kept parse can be left out of the program that
-/// loaded it and be a program file of a later one: Go keeps one copy of a
-/// package that two `node_modules` directories hold with the same name and
-/// version (filesparser.go:448, the other path maps to the kept file at
-/// :473), and its watcher keeps the parse of the other copy, because that
-/// path is in `FilesByPath` (watcher.go:516). When the versions differ
-/// later, the next program takes that parse. So the publish of this
-/// program gives the store its complete Go file
-/// (`program::note_parsed_source_file`), where it gave it the name only
-/// and the next build stopped with exit 70 ("published as a store that is
-/// not a source file"). A new parse of a path that this thread published
-/// before gets its `FileVersion` here, as `program::mark_freeable_parses`
-/// gives one to the files of the program, so it is freed with its last
-/// holder, also when no program takes it. Without one, each edit of the
-/// left-out copy published a static store (9 MiB for each edit of a
-/// 335 KB `.d.ts` copy).
-pub(crate) fn note_kept_parse(file: &Rc<ParsedSourceFile>) {
-    if crate::ast::is_published(file.store) {
-        return;
-    }
-    if file.version.get().is_none() && crate::ast::freeable_path(&file.path().0) {
-        let _ = file.version.set(crate::ast::FileVersion::new(file.store));
-    }
-    crate::program::note_parsed_source_file(file);
-}
-
 impl WatchCompilerHost {
     /// PORT: not in Go. The parse that the source file cache had before a
     /// config change, when a parse now gives the same file: the same text
     /// (a bundled lib never changes), and the same parse options or options
-    /// that the parse did not read (`parse_with_options`, which then gives
-    /// a copy with the new options). Go parses every file again after a
-    /// config change (`doBuild` empties `sourceFileCache`, watcher.go:409),
-    /// and so did the port, on one thread in watchfree1: a query-core build
-    /// after a tsconfig edit took 1.8 times as long as Go, and an effect
-    /// build after a `moduleDetection` edit 2.7 times. The parse and the
-    /// bind of a file read only its text and its parse options, so the
-    /// output does not change. The Go language server parse cache keys a
+    /// that the parse did not read (`is_parse_with`). Go parses every file
+    /// again after a config change (`doBuild` empties `sourceFileCache`,
+    /// watcher.go:409), and so did the port, on one thread in watchfree1: a
+    /// query-core build after a tsconfig edit took 1.8 times as long as Go,
+    /// and an effect build after a `moduleDetection` edit 2.7 times. The
+    /// parse and the bind of a file read only its text and its parse
+    /// options, so the output does not change. The kept file has its old
+    /// `parse_options`; the options of a file of a program are
+    /// `NewProgram::parse_options_of`. The Go language server parse cache keys a
     /// parse by the same fields (project/parsecache.go:16 `ParseCacheKey`).
     /// The text is read as Go reads it for its parse. A file with
     /// diagnostics in the old snapshot is not in `config_parses` (see
     /// `Watcher::do_build`). The parse workers parse the files that this
     /// does not give (`prefetch_parses`).
-    fn reuse_parse(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    fn reuse_parse(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let old = self.config_parses.borrow_mut().remove(&opts.path)?;
-        let file = crate::frontend::parser::parse_with_options(&old.file, opts)?;
+        if !old.file.is_parse_with(opts) {
+            return None;
+        }
         if !crate::frontend::bundled::is_bundled(&opts.file_name) {
             let (text, ok) = self.compiler_host.fs().read_file(&opts.file_name);
             if !ok || text != old.file.text() {
                 return None;
             }
         }
-        Some(file)
+        Some(old.file.clone())
     }
 }
 
@@ -137,7 +112,7 @@ impl CompilerHost for WatchCompilerHost {
     }
 
     // Go: execute/watcher.go:35 (*watchCompilerHost).GetSourceFile
-    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
+    fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let info = self.compiler_host.fs().stat(&opts.file_name);
 
         let cached = self.cache.borrow().get(&opts.path).cloned();
@@ -154,7 +129,12 @@ impl CompilerHost for WatchCompilerHost {
             .or_else(|| self.compiler_host.get_source_file(opts));
         if let Some(file) = &file {
             if let Some(info) = &info {
-                note_kept_parse(file);
+                // PORT: not in Go. The next parse of the path is freeable,
+                // also when no program has this one: Go keeps one copy of a
+                // package that two `node_modules` directories hold with the
+                // same name and version (filesparser.go:448), and the
+                // watcher keeps the parse of the other copy.
+                crate::ast::note_published_path(file.path());
                 self.cache.borrow_mut().insert(
                     opts.path.clone(),
                     Rc::new(CachedSourceFile {
@@ -205,31 +185,21 @@ impl CompilerHost for WatchCompilerHost {
     // and a build after an overflow or a config change. Go parses every
     // file of those builds on goroutines. After a config change the workers
     // skip the parses that `reuse_parse` probably gives
-    // (`cached_source_file_refs`), so they parse the files with old
-    // diagnostics and the files whose parse read changed options. A worker
-    // parse of a published path is a freeable file version
-    // (`freeable_worker_parses`).
+    // (`cached_source_files`), so they parse the files with old
+    // diagnostics and the files whose parse read changed options.
     fn prefetch_parses(&self) -> bool {
         self.cache.borrow().is_empty() && self.compiler_host.prefetch_parses()
     }
 
-    // PORT: not in Go (see `CompilerHost::cached_source_file_refs`). The
-    // parses from before a config change, each for the module indicator
-    // options that its parse read, if any (`FileRefs::of_kept_parse`).
-    fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<FileRefs>> {
+    // PORT: not in Go (see `CompilerHost::cached_source_files`). The parses
+    // from before a config change.
+    fn cached_source_files(&self) -> FxHashMap<String, CachedFile> {
         self.config_parses
             .borrow()
             .values()
-            .map(|cached| {
-                let refs = FileRefs::of_kept_parse(&cached.file);
-                (cached.file.file_name().to_string(), Arc::new(refs))
-            })
+            .map(|cached| &cached.file)
+            .map(|file| (file.file_name().to_string(), CachedFile::kept_parse(file)))
             .collect()
-    }
-
-    // PORT: not in Go (see `CompilerHost::freeable_worker_parses`).
-    fn freeable_worker_parses(&self) -> bool {
-        true
     }
 }
 
@@ -389,9 +359,9 @@ impl Watcher {
     pub fn start(&mut self, ctx: &Context) {
         // PORT: not in Go. From the second build on, a new parse of a file
         // that an earlier build published is a freeable file version
-        // (`ast::set_watch_process`, `program::mark_freeable_parses`), so
-        // it is freed with its last holder, as Go's GC frees an old
-        // `*ast.SourceFile`. The first version of each file stays static.
+        // (`ast::freeable_path`), so it is freed with its last holder, as
+        // Go's GC frees an old `*ast.SourceFile`. The first version of each
+        // file stays static.
         crate::ast::set_watch_process();
         self.content_mapper_host =
             new_content_mapper_host(ctx, &self.sys, self.config.compiler_options());
@@ -942,7 +912,6 @@ impl Watcher {
         // The old parses that the program did not take go now, as Go's GC
         // frees them after the new program is made.
         drop(watch_host.config_parses.take());
-        crate::program::mark_freeable_parses(&np);
         let version = crate::program::new_program_version(&np, None);
         drop(np);
         let _program = crate::core::enter_program(Some(version));
@@ -1113,7 +1082,7 @@ impl Watcher {
         };
 
         if let Some(old_file) = old_program.files_by_path().get(changed_path) {
-            if let Some(new_file) = host.get_source_file(old_file.parse_options()) {
+            if let Some(new_file) = host.get_source_file(&old_program.parse_options_of(old_file)) {
                 if !equal_jsx_implicit_import(old_program.options(), old_file, &new_file) {
                     return false;
                 }
@@ -1128,9 +1097,6 @@ impl Watcher {
         let (new_program, _, reused) = old_program.reuse_program(changed_path, host.clone(), None);
         if reused {
             let np = Rc::new(new_program.expect("ReuseProgram returns the reused program"));
-            // The new parse of the changed file is a freeable file version
-            // (see `start`).
-            crate::program::mark_freeable_parses(&np);
             let version = crate::program::new_program_version(&np, Some(old_version));
             let _program = crate::core::enter_program(Some(version));
             let mut program = incremental::program::new_program(
@@ -1358,32 +1324,20 @@ impl Watcher {
 }
 
 // Go: execute/watcher.go:603 equalJSXImplicitImport
-// PORT: the files are frontend `ParsedSourceFile`s (the new one is not
-// published), so the base comes from the file loader's
-// `get_jsx_implicit_import_base_of_file`, Go `ast.GetJSXImplicitImportBase`
-// on the parser's pragmas.
 fn equal_jsx_implicit_import(
     options: &CompilerOptions,
-    old_file: &ParsedSourceFile,
-    new_file: &ParsedSourceFile,
+    old_file: &SourceFile,
+    new_file: &SourceFile,
 ) -> bool {
-    let is_jsx = |file: &ParsedSourceFile| {
+    let is_jsx = |file: &SourceFile| {
         file.script_kind == ScriptKind::JSX || file.script_kind == ScriptKind::TSX
     };
     if !is_jsx(old_file) && !is_jsx(new_file) {
         return true;
     }
-    let old_import = crate::ast::get_jsx_runtime_import(
-        &crate::frontend::compiler::file_loader::get_jsx_implicit_import_base_of_file(
-            options, old_file,
-        ),
-        options,
-    );
-    let new_import = crate::ast::get_jsx_runtime_import(
-        &crate::frontend::compiler::file_loader::get_jsx_implicit_import_base_of_file(
-            options, new_file,
-        ),
-        options,
-    );
+    let old_import =
+        get_jsx_runtime_import(&get_jsx_implicit_import_base(options, old_file), options);
+    let new_import =
+        get_jsx_runtime_import(&get_jsx_implicit_import_base(options, new_file), options);
     old_import == new_import
 }

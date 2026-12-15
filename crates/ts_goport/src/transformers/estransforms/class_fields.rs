@@ -17,7 +17,7 @@ use super::named_evaluation::{
 use super::utilities::{TxVisitors, create_accessor_property_backing_field, impl_es_transformer};
 use crate::prelude::*;
 use crate::printer::factory::PrivateIdentifierKind;
-use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};
+use crate::printer::{EmitContext, EmitFlags};
 use crate::transformers::modifier_visitor::extract_modifiers;
 use crate::transformers::utilities::{
     get_non_assignment_operator_for_compound_assignment, is_simple_inlineable_expression,
@@ -303,7 +303,7 @@ impl ClassFieldsTransformer {
 
     // Go: transformers/estransforms/classfields.go:220 classFieldsTransformer.visitSourceFile
     pub(super) fn visit_source_file(&mut self, node: Node) -> Node {
-        if super::utilities::source_file_is_declaration_file(node) {
+        if source_file_info(node).is_declaration_file {
             return node;
         }
         let ec = self.ec();
@@ -981,12 +981,6 @@ impl ClassFieldsTransformer {
             return result;
         }
         visitor(self, node)
-    }
-
-    // Go: transformers/estransforms/classfields.go:745 classFieldsTransformer.clearClassElementAndVisitEachChild
-    #[allow(dead_code)]
-    pub(super) fn clear_class_element_and_visit_each_child(&mut self, node: Node) -> Node {
-        self.set_current_class_element_and(Node::NIL, Self::visit_each_child_of_node, node)
     }
 
     // Go: transformers/estransforms/classfields.go:761 classFieldsTransformer.visitFunctionExpressionOrDeclaration
@@ -1748,11 +1742,8 @@ impl ClassFieldsTransformer {
             // converts `super.f(...)` into `Reflect.get(_baseTemp, "f", _classTemp).call(_classTemp, ...)`
             let target = self.visit_node(node.expression());
             let arguments = self.visit_nodes(node.argument_list());
-            let invocation = f.new_function_call_call(
-                target,
-                data.class_constructor,
-                &arguments.nodes().to_vec(),
-            );
+            let invocation =
+                f.new_function_call_call(target, data.class_constructor, &arguments.nodes());
             ec.set_original(invocation, node);
             set_node_loc(invocation, node.loc());
             return invocation;
@@ -1844,10 +1835,8 @@ impl ClassFieldsTransformer {
             }
 
             ec.start_variable_environment();
-            let statements = self.set_current_class_element_and_visit_statements(
-                node,
-                &node.body().statements().to_vec(),
-            );
+            let statements = self
+                .set_current_class_element_and_visit_statements(node, &node.body().statements());
             let statements = ec.end_and_merge_variable_environment(&statements);
 
             // PORT: Go builds the IIFE with `NewImmediatelyInvokedArrowFunction` and then sets
@@ -2215,12 +2204,4 @@ pub(super) fn expand_pre_or_postfix_increment_or_decrement_expression(
     }
 
     expression
-}
-
-/// Go `printer.AutoGenerateOptions{Flags: printer.GeneratedIdentifierFlagsReservedInNestedScopes}`.
-pub(super) fn reserved_in_nested_scopes() -> AutoGenerateOptions {
-    AutoGenerateOptions {
-        flags: GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
-        ..Default::default()
-    }
 }

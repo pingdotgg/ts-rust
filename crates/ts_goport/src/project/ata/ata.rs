@@ -217,33 +217,7 @@ pub trait ProjectID {
     fn string(&self) -> String;
 }
 
-impl TypingsInstaller {
-    // Go: project/ata/ata.go:89 IsKnownTypesPackageName
-    pub fn is_known_types_package_name(
-        &self,
-        project_id: &dyn ProjectID,
-        name: &str,
-        fs: &dyn vfs::Fs,
-        logger: &dyn logging::Logger,
-    ) -> bool {
-        // We want to avoid looking this up in the registry as that is expensive. So first check that it's actually an NPM package.
-        let (validation_result, _, _) = validate_package_name(name);
-        if validation_result != NAME_OK {
-            return false;
-        }
-        // Strada did this lazily - is that needed here to not waiting on and returning false on first request
-        // PORT: no Go caller at pin N. Go blocks in `initOnce.Do` while an
-        // ATA request runs init; `block_on` runs the dispatch thread's ready
-        // work until that request is done.
-        block_on(self.init(
-            &gostd::context::background(),
-            &project_id.string(),
-            fs,
-            logger,
-        ));
-        self.types_registry.borrow().contains_key(name)
-    }
-}
+impl TypingsInstaller {}
 
 // Go: project/ata/ata.go:102 tsVersionToUse
 // !!! sheetal currently we use latest instead of core.VersionMajorMinor()

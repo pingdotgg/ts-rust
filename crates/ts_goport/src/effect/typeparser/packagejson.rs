@@ -26,7 +26,7 @@ impl TypeParser<'_> {
         }
 
         cached!(self, package_json_for_source_file, sf, 'compute: {
-            let meta = get_source_file_meta_data(&source_file_info(sf).path);
+            let meta = get_source_file_meta_data(&source_file_info(sf).path());
             if meta.package_json_directory.is_empty() {
                 break 'compute None;
             }

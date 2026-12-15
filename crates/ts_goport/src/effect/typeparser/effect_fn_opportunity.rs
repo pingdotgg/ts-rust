@@ -43,13 +43,12 @@ impl TypeParser<'_> {
             return false;
         }
 
-        let parent_call = parent;
-        if parent_call.argument_list().is_nil() || parent_call.arguments().is_empty() {
+        if parent.argument_list().is_nil() || parent.arguments().is_empty() {
             return false;
         }
 
         // The function must be the first argument
-        if parent_call.arguments().get(0) != fn_node {
+        if parent.arguments().get(0) != fn_node {
             return false;
         }
 
@@ -100,22 +99,19 @@ impl TypeParser<'_> {
 
         // Step 2: Reject generators
         if node.kind() == SyntaxKind::FunctionExpression {
-            let fn_ = node;
-            if fn_.asterisk_token().is_some() {
+            if node.asterisk_token().is_some() {
                 return None;
             }
         }
         if node.kind() == SyntaxKind::FunctionDeclaration {
-            let fn_ = node;
-            if fn_.asterisk_token().is_some() {
+            if node.asterisk_token().is_some() {
                 return None;
             }
         }
 
         // Step 3: Reject named function expressions (typically used for recursion)
         if node.kind() == SyntaxKind::FunctionExpression {
-            let fn_ = node;
-            if fn_.name().is_some() {
+            if node.name().is_some() {
                 return None;
             }
         }
@@ -194,12 +190,10 @@ impl TypeParser<'_> {
         }
 
         // Step 8b: Compute suggestedTraceName (local name) and inferredTraceName (context-aware name)
-        let suggested_trace_name = trace_name;
-        let inferred_trace_name = self.get_inferred_trace_name(node, &suggested_trace_name);
+        let inferred_trace_name = self.get_inferred_trace_name(node, &trace_name);
 
         // Detect whether the target function is a property value inside a Layer service definition
-        let is_layer_member =
-            !inferred_trace_name.is_empty() && inferred_trace_name != suggested_trace_name;
+        let is_layer_member = !inferred_trace_name.is_empty() && inferred_trace_name != trace_name;
 
         // Converting a hoisted declaration to a const must not invalidate earlier uses.
         // Keep this in the shared parser so neither the diagnostic nor the fix is offered.
@@ -223,7 +217,7 @@ impl TypeParser<'_> {
                 generator_function: result.generator_function,
                 pipe_arguments: result.pipe_arguments.clone(),
                 explicit_trace_expression: result.explicit_trace_expression,
-                suggested_trace_name,
+                suggested_trace_name: trace_name,
                 inferred_trace_name,
                 effect_module: result.effect_module,
                 has_gen_body: true,
@@ -239,7 +233,7 @@ impl TypeParser<'_> {
                 generator_function: Node::NIL,
                 pipe_arguments: Vec::new(),
                 explicit_trace_expression: Node::NIL,
-                suggested_trace_name,
+                suggested_trace_name: trace_name,
                 inferred_trace_name,
                 effect_module: Node::NIL,
                 has_gen_body: false,
@@ -312,20 +306,17 @@ impl TypeParser<'_> {
 fn has_return_type_annotation(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::ArrowFunction => {
-            let fn_ = node;
-            if fn_.type_().is_some() {
+            if node.type_().is_some() {
                 return true;
             }
         }
         SyntaxKind::FunctionExpression => {
-            let fn_ = node;
-            if fn_.type_().is_some() {
+            if node.type_().is_some() {
                 return true;
             }
         }
         SyntaxKind::FunctionDeclaration => {
-            let fn_ = node;
-            if fn_.type_().is_some() {
+            if node.type_().is_some() {
                 return true;
             }
         }
@@ -409,30 +400,27 @@ impl TypeParser<'_> {
 fn get_body_expression(fn_node: Node) -> Node {
     match fn_node.kind() {
         SyntaxKind::ArrowFunction => {
-            let fn_ = fn_node;
-            if fn_.body().is_nil() {
+            if fn_node.body().is_nil() {
                 return Node::NIL;
             }
-            if fn_.body().kind() == SyntaxKind::Block {
-                return find_single_return_expression(fn_.body());
+            if fn_node.body().kind() == SyntaxKind::Block {
+                return find_single_return_expression(fn_node.body());
             }
-            fn_.body()
+            fn_node.body()
         }
 
         SyntaxKind::FunctionExpression => {
-            let fn_ = fn_node;
-            if fn_.body().is_nil() {
+            if fn_node.body().is_nil() {
                 return Node::NIL;
             }
-            find_single_return_expression(fn_.body())
+            find_single_return_expression(fn_node.body())
         }
 
         SyntaxKind::FunctionDeclaration => {
-            let fn_ = fn_node;
-            if fn_.body().is_nil() {
+            if fn_node.body().is_nil() {
                 return Node::NIL;
             }
-            find_single_return_expression(fn_.body())
+            find_single_return_expression(fn_node.body())
         }
         _ => Node::NIL,
     }
@@ -444,11 +432,10 @@ fn find_single_return_expression(body: Node) -> Node {
     if body.is_nil() || body.kind() != SyntaxKind::Block {
         return Node::NIL;
     }
-    let block = body;
-    if block.statement_list().is_nil() || block.statements().len() != 1 {
+    if body.statement_list().is_nil() || body.statements().len() != 1 {
         return Node::NIL;
     }
-    let stmt = block.statements().get(0);
+    let stmt = body.statements().get(0);
     if stmt.is_nil() || stmt.kind() != SyntaxKind::ReturnStatement {
         return Node::NIL;
     }
@@ -462,42 +449,39 @@ fn find_single_return_expression(body: Node) -> Node {
 fn try_parse_regular_opportunity(fn_node: Node, has_strict_layer_inferred_name: bool) -> bool {
     match fn_node.kind() {
         SyntaxKind::ArrowFunction => {
-            let fn_ = fn_node;
-            if fn_.body().is_nil() {
+            if fn_node.body().is_nil() {
                 return false;
             }
             // Arrow with concise body (expression, no block): only allowed in Layer context
-            if fn_.body().kind() != SyntaxKind::Block {
+            if fn_node.body().kind() != SyntaxKind::Block {
                 return has_strict_layer_inferred_name;
             }
             if has_strict_layer_inferred_name {
                 return true;
             }
-            let block = fn_.body();
+            let block = fn_node.body();
             !block.statement_list().is_nil() && block.statements().len() > 5
         }
 
         SyntaxKind::FunctionExpression => {
-            let fn_ = fn_node;
-            if fn_.body().is_nil() || fn_.body().kind() != SyntaxKind::Block {
+            if fn_node.body().is_nil() || fn_node.body().kind() != SyntaxKind::Block {
                 return false;
             }
             if has_strict_layer_inferred_name {
                 return true;
             }
-            let block = fn_.body();
+            let block = fn_node.body();
             !block.statement_list().is_nil() && block.statements().len() > 5
         }
 
         SyntaxKind::FunctionDeclaration => {
-            let fn_ = fn_node;
-            if fn_.body().is_nil() || fn_.body().kind() != SyntaxKind::Block {
+            if fn_node.body().is_nil() || fn_node.body().kind() != SyntaxKind::Block {
                 return false;
             }
             if has_strict_layer_inferred_name {
                 return true;
             }
-            let block = fn_.body();
+            let block = fn_node.body();
             !block.statement_list().is_nil() && block.statements().len() > 5
         }
         _ => false,
@@ -513,21 +497,20 @@ impl TypeParser<'_> {
             return Node::NIL;
         }
 
-        let call = expr;
-        if call.expression().is_nil() {
+        if expr.expression().is_nil() {
             return Node::NIL;
         }
 
-        if !self.is_node_reference_to_effect_module_api(call.expression(), member!("withSpan")) {
+        if !self.is_node_reference_to_effect_module_api(expr.expression(), member!("withSpan")) {
             return Node::NIL;
         }
 
         // withSpan has at least one argument (the span name)
-        if call.argument_list().is_nil() || call.arguments().is_empty() {
+        if expr.argument_list().is_nil() || expr.arguments().is_empty() {
             return Node::NIL;
         }
 
-        call.arguments().get(0)
+        expr.arguments().get(0)
     }
 
     /// areParametersReferencedIn checks if any of the function's parameter symbols
@@ -605,29 +588,13 @@ fn is_symbol_declared_in_range(sym: SymbolId, start: i32, end: i32) -> bool {
 
 /// getFunctionParameters returns the parameter nodes of a function.
 // Go: typeparser/effect_fn_opportunity.go getFunctionParameters
-fn get_function_parameters(fn_node: Node) -> Vec<Node> {
+fn get_function_parameters(fn_node: Node) -> NodeSlice {
     match fn_node.kind() {
-        SyntaxKind::ArrowFunction => {
-            let fn_ = fn_node;
-            if !fn_.parameter_list().is_nil() {
-                return fn_.parameters().to_vec();
-            }
-        }
-        SyntaxKind::FunctionExpression => {
-            let fn_ = fn_node;
-            if !fn_.parameter_list().is_nil() {
-                return fn_.parameters().to_vec();
-            }
-        }
-        SyntaxKind::FunctionDeclaration => {
-            let fn_ = fn_node;
-            if !fn_.parameter_list().is_nil() {
-                return fn_.parameters().to_vec();
-            }
-        }
-        _ => {}
+        SyntaxKind::ArrowFunction
+        | SyntaxKind::FunctionExpression
+        | SyntaxKind::FunctionDeclaration => fn_node.parameters(),
+        _ => NodeSlice::NIL,
     }
-    Vec::new()
 }
 
 impl TypeParser<'_> {
@@ -759,8 +726,7 @@ impl TypeParser<'_> {
         if call_node.is_nil() || call_node.kind() != SyntaxKind::CallExpression {
             return String::new();
         }
-        let call_expr = call_node;
-        self.verify_layer_method_at_call(call_expr, "sync", lazy_fn)
+        self.verify_layer_method_at_call(call_node, "sync", lazy_fn)
     }
 
     /// tryMatchLayerEffectInference checks if an object literal is returned from a generator
@@ -786,8 +752,7 @@ impl TypeParser<'_> {
         if gen_fn_node.is_nil() || gen_fn_node.kind() != SyntaxKind::FunctionExpression {
             return String::new();
         }
-        let gen_fn = gen_fn_node;
-        if gen_fn.asterisk_token().is_nil() {
+        if gen_fn_node.asterisk_token().is_nil() {
             return String::new();
         }
         // GeneratorFunction -> CallExpression (Effect.gen call)
@@ -798,7 +763,7 @@ impl TypeParser<'_> {
         // Verify this is actually an Effect.gen call with our generator
         let parsed_gen = self.effect_gen_call(gen_call_node);
         match parsed_gen {
-            Some(parsed_gen) if parsed_gen.generator_function == gen_fn => {}
+            Some(parsed_gen) if parsed_gen.generator_function == gen_fn_node => {}
             _ => return String::new(),
         }
         // Effect.gen(...) -> CallExpression (Layer.effect call)
@@ -806,8 +771,7 @@ impl TypeParser<'_> {
         if layer_call_node.is_nil() || layer_call_node.kind() != SyntaxKind::CallExpression {
             return String::new();
         }
-        let layer_call = layer_call_node;
-        self.verify_layer_method_at_call(layer_call, "effect", gen_call_node)
+        self.verify_layer_method_at_call(layer_call_node, "effect", gen_call_node)
     }
 
     /// tryGetLayerInferredTraceName checks if a function is inside a property assignment within
@@ -931,8 +895,7 @@ impl TypeParser<'_> {
         if gen_fn_node.is_nil() || gen_fn_node.kind() != SyntaxKind::FunctionExpression {
             return String::new();
         }
-        let gen_fn = gen_fn_node;
-        if gen_fn.asterisk_token().is_nil() {
+        if gen_fn_node.asterisk_token().is_nil() {
             return String::new();
         }
         // GeneratorFunction -> CallExpression (Effect.gen call)
@@ -943,7 +906,7 @@ impl TypeParser<'_> {
         // Verify this is actually an Effect.gen call with our generator
         let parsed_gen = self.effect_gen_call(gen_call_node);
         match parsed_gen {
-            Some(parsed_gen) if parsed_gen.generator_function == gen_fn => {}
+            Some(parsed_gen) if parsed_gen.generator_function == gen_fn_node => {}
             _ => return String::new(),
         }
         // Effect.gen(...) -> PropertyAssignment with name "make" and initializer == genCall
@@ -951,13 +914,12 @@ impl TypeParser<'_> {
         if make_property.is_nil() || make_property.kind() != SyntaxKind::PropertyAssignment {
             return String::new();
         }
-        let pa = make_property;
-        if pa.initializer() != gen_call_node {
+        if make_property.initializer() != gen_call_node {
             return String::new();
         }
-        if pa.name().is_nil()
-            || pa.name().kind() != SyntaxKind::Identifier
-            || get_text_of_node(pa.name()) != "make"
+        if make_property.name().is_nil()
+            || make_property.name().kind() != SyntaxKind::Identifier
+            || get_text_of_node(make_property.name()) != "make"
         {
             return String::new();
         }

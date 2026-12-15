@@ -17,7 +17,7 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Once;
-use ts_goport::ast::{source_file_ecma_line_map, source_file_text};
+use ts_goport::ast::{FileText, source_file_ecma_line_map, source_file_text};
 use ts_goport::astdata::SyntaxKind;
 use ts_goport::astnav;
 use ts_goport::core::Node;
@@ -42,25 +42,24 @@ fn base_name(file_name: &std::path::Path) -> String {
 
 /// Go `parser.ParseSourceFile(ast.SourceFileParseOptions{FileName: name,
 /// Path: name}, text, kind)`.
-// PORT: the parser takes `&'static str`; callers leak read file text.
-fn parse(name: &str, text: &'static str, kind: ScriptKind) -> Node {
+fn parse(name: &str, text: &str, kind: ScriptKind) -> Node {
     parse_source_file(
         &SourceFileParseOptions {
             file_name: name.to_string(),
-            path: Path(name.to_string()),
+            path: Path::from(name.to_string()),
             ..Default::default()
         },
-        text,
+        FileText::Shared(text.into()),
         kind,
     )
     .root
 }
 
-/// Go `string(fileText)` of `os.ReadFile`, leaked for the parser.
-fn read_file_text(file_name: &std::path::Path) -> &'static str {
+/// Go `string(fileText)` of `os.ReadFile`.
+fn read_file_text(file_name: &std::path::Path) -> String {
     let bytes = std::fs::read(file_name)
         .unwrap_or_else(|err| panic!("assertion failed: error is not nil: {err}"));
-    go_string_from_bytes(bytes).leak()
+    go_string_from_bytes(bytes)
 }
 
 // Go: astnav/tokens_test.go:26 TestGetTokenAtPosition
@@ -192,7 +191,7 @@ fn baseline_tokens(
     for file_name in test_files() {
         let base = base_name(&file_name);
         t.run(&format!("{prefix}{base}"), || {
-            let file_text = read_file_text(&file_name);
+            let file_text = &read_file_text(&file_name);
             let text_len = go_string_bytes(file_text).len();
 
             let positions: Vec<i32> = (0..text_len + usize::from(include_eof))
@@ -277,7 +276,7 @@ fn baseline_go_tokens_json(
     for file_name in test_files() {
         let base = base_name(&file_name);
         t.run(&format!("{prefix}{base}"), || {
-            let file_text = read_file_text(&file_name);
+            let file_text = &read_file_text(&file_name);
 
             let file = parse("/file.ts", file_text, ScriptKind::TS);
 

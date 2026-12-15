@@ -278,11 +278,9 @@ impl Api {
 }
 
 child_test! {
-    // r-xc-min, g1-b-order: B's program bound before the x.ts version that A
-    // reads, and B's API checker is made after it. The port read the
-    // declarations of `f` past B's copy of the lineage and panicked
-    // (index out of bounds), then answered `any`. Go answers the type.
-    // ts#64518: B rejects the file-owned `f` (module header).
+    // r-xc-min, g1-b-order: B's program was bound before the x.ts version that
+    // A reads, and B's API checker is made after it. ts#64518: B rejects the
+    // file-owned `f` (module header), each time.
     fn symbol_of_later_file_version_on_new_api_checker() {
         let mut api = Api::new();
         api.edit_x();
@@ -297,9 +295,8 @@ child_test! {
 
 child_test! {
     // g1-b-alias, g1-z-alias3, r-kl-min (apisym1c): B's API checker exists
-    // before the edit, so its copy of the lineage lacks the new x.ts
-    // version. Go answers the type. The port catches B up to the lineage
-    // and answers the type too, each time, and B and A answer as before.
+    // before the edit. It rejects `f` each time, and B and A answer for `g`
+    // and `f` as before.
     fn symbol_of_later_file_version_on_older_api_checker() {
         let mut api = Api::new();
         let g = api.symbol(&api.b, B_TS, B_TEXT, "g =");

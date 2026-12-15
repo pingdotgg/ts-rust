@@ -81,9 +81,9 @@ pub struct AffectedFilesHandler<'a> {
     skips_dts_walk: OnceCell<bool>,
 }
 
-/// Go `file.Path()` as a `tspath.Path`.
-fn path_of(file: Node) -> Path {
-    Path(source_file_info(file).path.clone())
+/// Go `file.Path()`.
+pub(super) fn path_of(file: Node) -> Path {
+    source_file_info(file).path().clone()
 }
 
 /// The callback of `forEachFileReferencedBy`: `(queueForFile, fastReturn)`.
@@ -963,7 +963,7 @@ mod tests {
                 .borrow()
                 .affected_files_pending_emit
                 .keys()
-                .map(|path| path.0.rsplit('/').next().unwrap_or_default().to_string())
+                .map(|path| path.rsplit('/').next().unwrap_or_default().to_string())
                 .collect();
             drop((old, new));
             for program in [first, second, other] {
@@ -1092,7 +1092,7 @@ mod tests {
             collect_all_affected_files(&new);
             new
         };
-        let base_name = |path: &Path| path.0.rsplit('/').next().unwrap_or_default().to_string();
+        let base_name = |path: &Path| path.rsplit('/').next().unwrap_or_default().to_string();
         // The project files, not the libs.
         let ours = |name: &String| {
             name == "a.ts"

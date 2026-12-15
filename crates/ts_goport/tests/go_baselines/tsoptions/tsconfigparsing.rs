@@ -26,8 +26,8 @@ use crate::support::baseline;
 
 // Go: tsconfigparsing_test.go:31 testConfig
 #[derive(Clone)]
-struct TestConfig {
-    json_text: &'static str,
+struct TestConfig<'a> {
+    json_text: &'a str,
     config_file_name: &'static str,
     base_path: &'static str,
     all_file_list: BTreeMap<String, String>,
@@ -54,7 +54,7 @@ fn parse_config_file_text_to_json() {
                 baseline_content.push('\n');
                 let (parsed, errors) = tsoptions::parse_config_file_text_to_json(
                     "/apath/tsconfig.json",
-                    Path("/apath".to_string()),
+                    Path::from("/apath"),
                     json_text,
                 );
                 baseline_content.push_str("Config::\n");
@@ -91,7 +91,7 @@ fn parse_config_file_text_to_json() {
 struct ParseJsonConfigTestCase {
     title: &'static str,
     include_compiler_options: bool,
-    input: Vec<TestConfig>,
+    input: Vec<TestConfig<'static>>,
 }
 
 /// Go `func(config testConfig, host tsoptions.ParseConfigHost, basePath string) *tsoptions.ParsedCommandLine`.
@@ -155,7 +155,7 @@ fn parse_json_config_file_content_accepts_json_representations() {
 
     let (ordered_map, parse_errors) = tsoptions::parse_config_file_text_to_json(
         "/project/tsconfig.json",
-        Path("/project/tsconfig.json".to_string()),
+        Path::from("/project/tsconfig.json"),
         r#"{"compilerOptions":{"strict":true},"files":["index.ts"]}"#,
     );
     assert_eq!(parse_errors.len(), 0);
@@ -752,14 +752,10 @@ fn content_mapper_output_extensions_reset() {
     for test in &tests {
         for (name, get_parsed) in CONFIG_APIS {
             t.run(&format!("{}/{name}", test.name), || {
-                // PORT: the parser keeps `&'static str` text, so the config text is leaked.
-                let json_text: &'static str = Box::leak(
-                    format!(
+                let json_text = &format!(
                         "{{\n\t\t\t\t\t\t\"compilerOptions\": {{\n\t\t\t\t\t\t\t\"declaration\": true, \"rootDir\": \"/src\", \"outDir\": \"/dist\",\n\t\t\t\t\t\t\t\"rewriteRelativeImportExtensions\": {}\n\t\t\t\t\t\t}},\n\t\t\t\t\t\t\"contentMappers\": [{{ \"package\": \"mapper\", \"extensions\": [\".astro\"]{} }}],\n\t\t\t\t\t\t\"files\": [\"/src/Card.astro\"]\n\t\t\t\t\t}}",
                         test.rewrite, test.override_
-                    )
-                    .into_boxed_str(),
-                );
+                    );
                 let files = file_map(&[
                     ("/tsconfig.json", json_text),
                     ("/src/Card.astro", "export {};"),
@@ -1136,10 +1132,7 @@ fn content_mappers_validation() {
 
     let mut t = Subtests::new("TestContentMappersValidation");
     for test in &tests {
-        // PORT: the parser keeps `&'static str` text, so the config text is leaked.
-        let json_text: &'static str = Box::leak(
-            format!(r#"{{ "contentMappers": {} }}"#, test.content_mappers).into_boxed_str(),
-        );
+        let json_text = &format!(r#"{{ "contentMappers": {} }}"#, test.content_mappers);
         let mut config = TestConfig {
             json_text,
             config_file_name: "tsconfig.json",
@@ -1264,10 +1257,7 @@ fn content_mapper_extension_validation_uses_host_case_sensitivity() {
     let mut t = Subtests::new("TestContentMapperExtensionValidationUsesHostCaseSensitivity");
     for test in &tests {
         t.run(test.name, || {
-            // PORT: the parser keeps `&'static str` text, so the config text is leaked.
-            let json_text: &'static str = Box::leak(
-                format!(r#"{{ "contentMappers": {} }}"#, test.content_mappers).into_boxed_str(),
-            );
+            let json_text = &format!(r#"{{ "contentMappers": {} }}"#, test.content_mappers);
             let files = file_map(&[
                 ("/tsconfig.json", json_text),
                 ("/app.ts", "export {};"),
@@ -1328,13 +1318,9 @@ fn content_mapper_compound_extension_validation() {
             t.run(
                 &format!("{extension}/caseSensitive={use_case_sensitive_file_names}"),
                 || {
-                    // PORT: the parser keeps `&'static str` text, so the config text is leaked.
-                    let json_text: &'static str = Box::leak(
-                        format!(
+                    let json_text = &format!(
                             r#"{{ "contentMappers": [{{ "package": "mapper", "extensions": ["{extension}"] }}] }}"#
-                        )
-                        .into_boxed_str(),
-                    );
+                        );
                     let files = file_map(&[
                         ("/tsconfig.json", json_text),
                         ("/app.ts", "export {};"),
@@ -1387,7 +1373,7 @@ fn get_parsed_with_json_source_file_api(
             path,
             ..Default::default()
         },
-        config.json_text,
+        FileText::Shared(config.json_text.into()),
         ScriptKind::JSON,
     );
     let ts_config_source_file = ts_config_source_file(&parsed);
@@ -1404,13 +1390,9 @@ fn get_parsed_with_json_source_file_api(
 }
 
 /// Go `&tsoptions.TsConfigSourceFile{SourceFile: parsed}`.
-// PORT: the Rust value keeps the root node, path and file name of the
-// embedded Go `*ast.SourceFile`.
-fn ts_config_source_file(parsed: &ParsedSourceFile) -> TsConfigSourceFile {
+fn ts_config_source_file(parsed: &SourceFile) -> TsConfigSourceFile {
     TsConfigSourceFile {
         source_file: parsed.root,
-        path: parsed.path().clone(),
-        file_name: parsed.file_name().to_string(),
         ..Default::default()
     }
 }
@@ -1758,7 +1740,7 @@ fn parse_config_with_cache(
             path: cfg_path,
             ..Default::default()
         },
-        &*Box::leak(json_text.into_boxed_str()),
+        FileText::Shared(json_text.into()),
         ScriptKind::JSON,
     );
     let ts_config_source_file = ts_config_source_file(&parsed);

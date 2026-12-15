@@ -1,16 +1,13 @@
 //! Port of Go `internal/contentmapper/transform.go` (tsgo#4712).
 //!
-//! PORT: Go `*ast.SourceFile` is `Rc<ParsedSourceFile>` here, as in the
+//! PORT: Go `*ast.SourceFile` is `Arc<SourceFile>` here, as in the
 //! compiler host (`frontend/compiler/host.rs`). Go `SetContentMapperInfo` is
-//! `ParsedSourceFile::set_content_mapper_info`. The canonical file holds its
-//! supplemental files as `Rc`, and each supplemental file points back with a
-//! `Weak`, so the two links make no `Rc` cycle (see that method).
+//! `SourceFile::set_content_mapper_info`.
 
 use crate::contentmapper::prelude::*;
 
 use crate::frontend::core_ext::get_script_kind_from_file_name;
-use crate::frontend::parser::source_file::ParsedSourceFile;
-use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
+use crate::frontend::parser::{ParsedFile, SourceFileParseOptions, parse_file, parse_source_file};
 use crate::frontend::tspath::Path;
 use std::sync::Arc;
 
@@ -19,8 +16,8 @@ use std::sync::Arc;
 // PORT: Go `Canonical` is nil in the zero value; that is `None`.
 #[derive(Clone, Default)]
 pub struct SourceFiles {
-    pub canonical: Option<Rc<ParsedSourceFile>>,
-    pub supplemental: Vec<Rc<ParsedSourceFile>>,
+    pub canonical: Option<Arc<SourceFile>>,
+    pub supplemental: Vec<Arc<SourceFile>>,
 }
 
 // Go: contentmapper/transform.go:26 TransformAndParse
@@ -47,7 +44,7 @@ pub fn transform_and_parse(
 // PORT: not in Go, where the parse goroutines transform (tsgo#4712).
 pub struct PrefetchedTransform {
     pub result: std::result::Result<Result, GoError>,
-    pub parse: Option<ParsedSourceFile>,
+    pub parse: Option<ParsedFile>,
 }
 
 /// `transform_and_parse` with the transform that a parse worker sent
@@ -130,7 +127,7 @@ fn parse_result_with(
     mapper: &Mapper,
     transform_identity: &str,
     result: Result,
-    parse: Option<ParsedSourceFile>,
+    parse: Option<ParsedFile>,
 ) -> std::result::Result<SourceFiles, GoError> {
     let Some(mappings) = result.mappings.clone() else {
         return Err(new_transform_error(TransformErrorKind::MAPPINGS, None).to_go_error());
@@ -152,39 +149,23 @@ fn parse_result_with(
     if is_module_virtual_extension(&virtual_extension) {
         parse_options.external_module_indicator_options.force = true;
     }
-    // PORT: a content-mapped parse never gets a `FileVersion`, so its store
-    // is published static and its text is leaked, as the compiler host
-    // leaks a static file text (`FileText::new`).
-    let mut source_file = match parse {
-        Some(parse) => parse,
-        None => {
-            let text: &'static str = Box::leak(result.text.clone().into_boxed_str());
-            parse_source_file(
-                &parse_options,
-                text,
-                get_script_kind_from_file_name(&virtual_file_name),
-            )
-        }
-    };
-    if !result.diagnostics.is_empty() {
-        // The runner produces diagnostics without a source file (it doesn't have one yet); associate
-        // them with the file now so they are reported against it.
-        let mut diagnostics = source_file.diagnostics.clone();
-        for diagnostic in &result.diagnostics {
-            let mut diagnostic = diagnostic.clone();
-            diagnostic.set_file(source_file.root);
-            diagnostics.push(diagnostic);
-        }
-        // PORT: Go `sourceFile.SetDiagnostics(...)`. The parsed file keeps its
-        // diagnostics in its `diagnostics` field and in the table that
-        // `parse_source_file` fills; both change.
-        source_file.diagnostics = diagnostics.clone();
-        crate::frontend::parser::source_file::set_source_file_diagnostics(
-            source_file.root,
-            diagnostics,
-        );
+    // PORT: a content-mapped file is static (`ast::file_version`).
+    let mut source_file = parse.unwrap_or_else(|| {
+        parse_file(
+            &parse_options,
+            FileText::new(result.text.clone(), false),
+            get_script_kind_from_file_name(&virtual_file_name),
+        )
+    });
+    // The runner produces diagnostics without a source file (it doesn't have one yet); associate
+    // them with the file now so they are reported against it.
+    let file_name = Name::from(&source_file.info.parse_options.file_name).as_str();
+    for diagnostic in &result.diagnostics {
+        let mut diagnostic = diagnostic.clone();
+        diagnostic.set_file(source_file.root, file_name);
+        source_file.info.diagnostics.push(diagnostic);
     }
-    let source_file = Rc::new(source_file);
+    let source_file = source_file.register();
     let mut files = SourceFiles {
         canonical: Some(source_file.clone()),
         supplemental: Vec::with_capacity(result.supplemental.len()),
@@ -207,19 +188,16 @@ fn parse_result_with(
         // ts#64159: Go `PathKey.AppendCanonicalSuffix(suffix)`. The suffix is
         // a checked extension in lower case, so it is canonical under either
         // case sensitivity, and the key is the same text as before.
-        supplemental_options.path = Path(format!("{}{}", parse_options.path.0, suffix));
+        supplemental_options.path = Path::from(format!("{}{}", parse_options.path, suffix));
         if is_module_virtual_extension(&supplemental.virtual_extension) {
             supplemental_options.external_module_indicator_options.force = true;
         }
 
-        let supplemental_text: &'static str = Box::leak(supplemental.text.clone().into_boxed_str());
-        let file = parse_source_file(
+        files.supplemental.push(parse_source_file(
             &supplemental_options,
-            supplemental_text,
+            FileText::new(supplemental.text.clone(), false),
             get_script_kind_from_file_name(&supplemental_options.file_name),
-        );
-
-        files.supplemental.push(Rc::new(file));
+        ));
     }
     let mapper_identity = mapper.identity();
     source_file.set_content_mapper_info(ast::ContentMapperSourceFileInfo {
@@ -286,7 +264,7 @@ mod tests {
     fn astro_parse_options() -> SourceFileParseOptions {
         SourceFileParseOptions {
             file_name: "/component.astro".to_string(),
-            path: Path("/component.astro".to_string()),
+            path: Path::from("/component.astro"),
             ..Default::default()
         }
     }
@@ -390,15 +368,15 @@ mod tests {
         for (i, (file_name, script_kind)) in expected.iter().enumerate() {
             let file = &files.supplemental[i];
             assert_eq!(file.file_name(), *file_name);
-            assert_eq!(*file.path(), Path((*file_name).to_string()));
+            assert_eq!(*file.path(), Path::from((*file_name).to_string()));
             assert_eq!(file.script_kind, *script_kind);
             assert_eq!(
                 file.content_mapper_transform_identity(),
                 "transform-identity"
             );
-            assert!(Rc::ptr_eq(&canonical_supplementals[i], file));
+            assert!(Arc::ptr_eq(&canonical_supplementals[i], file));
             let file_canonical = file.canonical_source_file().expect("canonical source file");
-            assert!(Rc::ptr_eq(&file_canonical, &canonical));
+            assert!(Arc::ptr_eq(&file_canonical, &canonical));
         }
     }
 
@@ -436,10 +414,7 @@ mod tests {
             },
         )
         .expect("parse result");
-        // PORT: Go `ast.IsExternalModule(file)` reads the parsed file's
-        // indicator; `ast::is_external_module` reads the published store, and
-        // this file is not published.
-        assert!(files.supplemental[0].external_module_indicator.is_some());
+        assert!(ast::is_external_module(files.supplemental[0].root));
     }
 
     // Go: transform_test.go:88 TestParseResultDoesNotLeakCanonicalModuleForcingToSupplementals

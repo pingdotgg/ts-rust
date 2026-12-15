@@ -8,17 +8,18 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use ts_goport::api::{
     self, CreateSnapshotParams, GetDefaultProjectForFileParams, SnapshotData, SnapshotID,
     SnapshotRequestChangesParams, SymbolOwnerKind,
 };
-use ts_goport::ast::ContentMapperSourceFileInfo;
+use ts_goport::ast::{ContentMapperSourceFileInfo, SourceFile};
 use ts_goport::checker::Checker;
 use ts_goport::core::Node;
 use ts_goport::flags::{ScriptKind, SymbolFlags};
 use ts_goport::frontend::json::json_marshal;
-use ts_goport::frontend::parser::{self, ParsedSourceFile, SourceFileParseOptions};
+use ts_goport::frontend::parser::{self, SourceFileParseOptions};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::{program, project};
 
@@ -29,38 +30,32 @@ use super::util::bg;
 const CLASS_TEXT: &str = "export class C { property = 1 }";
 
 // Go: session_symbolresponse_test.go:18 parseAndBind
-fn parse_and_bind(file_name: &str, text: &'static str) -> Rc<ParsedSourceFile> {
+fn parse_and_bind(file_name: &str, text: &'static str) -> Arc<SourceFile> {
     let file = parse(file_name, text);
     bind(&file);
     file
 }
 
 /// Go `parser.ParseSourceFile` of the TS text `text` named `file_name`.
-/// PORT: the parse is recorded (`program::note_parsed_source_file`), so
-/// the file keeps its parse record when it is published.
-fn parse(file_name: &str, text: &'static str) -> Rc<ParsedSourceFile> {
-    let file = Rc::new(parser::parse_source_file(
+fn parse(file_name: &str, text: &'static str) -> Arc<SourceFile> {
+    parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: file_name.to_string(),
-            path: Path(file_name.to_string()),
+            path: Path::from(file_name.to_string()),
             ..Default::default()
         },
         text,
         ScriptKind::TS,
-    ));
-    program::note_parsed_source_file(&file);
-    file
+    )
 }
 
 /// Go `binder.BindSourceFile(file)`.
-/// PORT: the file is published with no program, then bound.
-fn bind(file: &ParsedSourceFile) {
-    program::publish_parsed_files("/");
+fn bind(file: &SourceFile) {
     program::bind_file_outside_program(file.root);
 }
 
 /// The first statement of `file` (Go `file.Statements.Nodes[0]`).
-fn first_statement(file: &ParsedSourceFile) -> Node {
+fn first_statement(file: &SourceFile) -> Node {
     file.root.statements().get(0)
 }
 

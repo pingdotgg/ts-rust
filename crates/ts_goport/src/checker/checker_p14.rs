@@ -50,9 +50,8 @@ impl Checker {
         &mut self,
         node: Node,
         include_global_this: bool,
-        container: Node,
+        mut container: Node,
     ) -> TypeId {
-        let mut container = container;
         if container.is_nil() {
             container = self.get_this_container(
                 node, false, /*includeArrowFunctions*/
@@ -104,11 +103,10 @@ impl Checker {
     // Go: checker/checker.go:12424 getThisContainer
     pub fn get_this_container(
         &self,
-        node: Node,
+        mut node: Node,
         include_arrow_functions: bool,
         include_class_computed_property_name: bool,
     ) -> Node {
-        let mut node = node;
         loop {
             node = node.parent();
             if node.is_nil() {
@@ -177,33 +175,22 @@ impl Checker {
     }
 
     // Go: checker/checker.go:12471 isInParameterInitializerBeforeContainingFunction
-    // PERF: parentname1. Each step reads the parent and its kind once
-    // through a view (`NodeRef`), as Go loads `node.Parent` and its `Kind`.
-    // The walk had 4 to 5 `parent()` reads per step, each a registry
-    // lookup (checkline1). The tests and their order are Go's.
-    pub fn is_in_parameter_initializer_before_containing_function(&self, node: Node) -> bool {
-        let mut node = NodeRef::new(node);
+    pub fn is_in_parameter_initializer_before_containing_function(&self, mut node: Node) -> bool {
         let mut in_binding_initializer = false;
-        loop {
-            let parent = node.parent();
-            if parent.is_nil() {
-                break;
-            }
-            let parent_kind = parent.kind();
-            if is_function_like_kind(parent_kind) {
-                break;
-            }
-            if parent_kind == SyntaxKind::Parameter
-                && (in_binding_initializer || parent.initializer() == node.node())
+        let mut parent = node.parent();
+        while parent.is_some() && !is_function_like(parent) {
+            if is_parameter_declaration(parent)
+                && (in_binding_initializer || parent.initializer() == node)
             {
                 return true;
             }
 
-            if parent_kind == SyntaxKind::BindingElement && parent.initializer() == node.node() {
+            if is_binding_element(parent) && parent.initializer() == node {
                 in_binding_initializer = true;
             }
 
             node = parent;
+            parent = node.parent();
         }
 
         false
@@ -313,7 +300,7 @@ impl Checker {
             }
             return self.get_regular_type_of_literal_type(expr_type);
         }
-        self.assertion_links.get(node).expr_type = expr_type;
+        self.assertion_links(node).set_expr_type(expr_type);
         self.check_node_deferred(node);
         self.get_type_from_type_node(type_node)
     }
@@ -321,7 +308,7 @@ impl Checker {
     // Go: checker/checker.go:12551 checkAssertionDeferred
     pub fn check_assertion_deferred(&mut self, node: Node) {
         let type_node = node.type_();
-        let links_expr_type = self.assertion_links.get(node).expr_type;
+        let links_expr_type = self.find_assertion_links(node).expr_type();
         let base = self.get_base_type_of_literal_type(links_expr_type);
         let expr_type = self.get_regular_type_of_object_literal(base);
         let target_type = self.get_type_from_type_node(type_node);
@@ -832,11 +819,10 @@ impl Checker {
     pub fn check_destructuring_assignment(
         &mut self,
         node: Node,
-        source_type: TypeId,
+        mut source_type: TypeId,
         check_mode: CheckMode,
         right_is_this: bool,
     ) -> TypeId {
-        let mut source_type = source_type;
         let mut target;
         if is_shorthand_property_assignment(node) {
             let initializer = node.object_assignment_initializer();
@@ -1279,17 +1265,16 @@ impl Checker {
         left: Node,
         operator: SyntaxKind,
         right: Node,
-        left_type: TypeId,
+        mut left_type: TypeId,
         right_type: TypeId,
     ) {
-        let mut left_type = left_type;
         if is_assignment_operator(operator) {
             // We ignore assignments of undefined to CommonJS exports when there are multiple assignment declarations
             if is_declaration_node(left.parent())
                 && get_assignment_declaration_kind(left.parent())
                     == JSDeclarationKind::EXPORTS_PROPERTY
             {
-                let symbol = self.symbol_node_links.get(left).resolved_symbol;
+                let symbol = self.linked_symbol(left);
                 if symbol.is_some()
                     && symbol.declarations().len() > 1
                     && right_type.flags().intersects(TypeFlags::UNDEFINED)
@@ -1618,9 +1603,8 @@ impl Checker {
     // keeps the Right of each `??` level on the way down, and the way up
     // combines them from the deepest level, as Go's returns do. The calls
     // with effects (`get_resolved_symbol`) come in Go's order.
-    pub fn get_syntactic_nullishness_semantics(&mut self, node: Node) -> PredicateSemantics {
+    pub fn get_syntactic_nullishness_semantics(&mut self, mut node: Node) -> PredicateSemantics {
         let mut coalesce_rights: Vec<Node> = Vec::new();
-        let mut node = node;
         let mut result = loop {
             node = skip_outer_expressions(node, OuterExpressionKinds::OEK_ALL);
             match node.kind() {
@@ -1700,8 +1684,7 @@ impl Checker {
     // ConditionalExpression checks its WhenTrue by a recursive call and the
     // loop goes on with its WhenFalse. The function has no effects, so the
     // result is Go's in any order.
-    pub fn is_side_effect_free(&self, node: Node) -> bool {
-        let mut node = node;
+    pub fn is_side_effect_free(&self, mut node: Node) -> bool {
         loop {
             node = skip_parentheses(node);
             match node.kind() {
@@ -2051,7 +2034,7 @@ mod binary_chain_tests {
             let scope = crate::core::enter_program(Some(program));
             let file = program
                 .source_files()
-                .find(|file| file.info.file_name.ends_with(&format!("/{name}")))
+                .find(|file| file.info.file_name().ends_with(&format!("/{name}")))
                 .expect("the file is in the program")
                 .root;
             let mut checker = Box::new(Checker::new(0));
@@ -2159,11 +2142,17 @@ mod binary_chain_tests {
     /// References as operands, as in the issue. The flow analysis of each
     /// `v` walks back through the condition of each `v` before it, by
     /// recursion as in Go, up to Go's limit of 2000 (TS2563). That walk is
-    /// not in the binary frames: natively it needs about 650 B for each
-    /// level, about 1.3 MB at the limit. On 4 MiB the old bind (about 8.5
-    /// MB) overflowed.
+    /// not in the binary frames: a release build needs about 560 B for each
+    /// level, about 1.1 MB at the limit. On 4 MiB the old bind (about 8.5
+    /// MB) overflowed. A debug build needs about 3.6 KB for each level,
+    /// because each inlined copy of a node accessor has its own stack slots.
     #[test]
     fn logical_chains_of_references_reach_the_flow_limit() {
+        let stack = if cfg!(debug_assertions) {
+            16 << 20
+        } else {
+            4 << 20
+        };
         for (name, op) in [
             ("and.ts", " && "),
             ("or.ts", " || "),
@@ -2171,7 +2160,7 @@ mod binary_chain_tests {
         ] {
             let text = total(chain(20_000, op, &[]));
             assert_eq!(
-                check_on_a_stack(4 << 20, name, text),
+                check_on_a_stack(stack, name, text),
                 [format!("{name}(1,1): {TS2563}")],
                 "{name}"
             );

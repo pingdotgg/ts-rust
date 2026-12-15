@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ts_goport::flags::ScriptKind;
@@ -73,7 +74,7 @@ child_test! {
         let configured_project = session
             .snapshot()
             .project_collection
-            .configured_project(&tspath::Path("/home/projects/ts/p1/tsconfig.json".into()));
+            .configured_project(&tspath::Path::from("/home/projects/ts/p1/tsconfig.json"));
         assert!(configured_project.is_some());
 
         // Get language service to access the program
@@ -97,7 +98,7 @@ child_test! {
         let snapshot = session.snapshot();
         let configured_project = snapshot
             .project_collection
-            .configured_project(&tspath::Path("/home/projects/ts/p1/tsconfig.json".into()));
+            .configured_project(&tspath::Path::from("/home/projects/ts/p1/tsconfig.json"));
         let inferred_project = snapshot.project_collection.inferred_project();
         assert!(configured_project.is_some());
         assert!(inferred_project.is_some());
@@ -265,7 +266,7 @@ child_test! {
 
         // Unchanged file should be reused
         let index_file_after = program_after.get_source_file(&p1("src/index.ts")).unwrap();
-        assert!(Rc::ptr_eq(&index_file_after, &index_file_before));
+        assert!(Arc::ptr_eq(&index_file_after, &index_file_before));
     }
 }
 
@@ -491,7 +492,7 @@ child_test! {
 
         let x1 = program1.get_source_file(&p1("src/x.ts")).unwrap();
         let x2 = program2.get_source_file(&p1("src/x.ts")).unwrap();
-        assert!(Rc::ptr_eq(&x1, &x2));
+        assert!(Arc::ptr_eq(&x1, &x2));
     }
 }
 
@@ -533,7 +534,7 @@ child_test! {
         let x1 = program1.get_source_file(&p1("src/x.ts"));
         let x2 = program2.get_source_file(&p1("src/x.ts"));
         assert!(x1.is_some() && x2.is_some());
-        assert!(!Rc::ptr_eq(&x1.unwrap(), &x2.unwrap()));
+        assert!(!Arc::ptr_eq(&x1.unwrap(), &x2.unwrap()));
     }
 }
 

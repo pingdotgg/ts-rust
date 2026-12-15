@@ -12,12 +12,11 @@
 //!   jobs. It drops the checker after `CHECKER_IDLE_TIMEOUT` with no job,
 //!   and ends when the program is released (`release_search_thread`).
 //! - A job gets plain data (`SearchJob`) and returns plain data
-//!   (`ItemOutcome`). The thread makes its own language service over a copy
-//!   of the program data (`SearchProgramData`, `SearchView`) and a host
-//!   (`WorkerHost`) that reads program files from the AST store. The text in
-//!   the store is the text the program was parsed from, which is the
-//!   snapshot's text of that file.
-//! - The reads that the copy does not hold (files outside the program,
+//!   (`ItemOutcome`). The thread makes its own language service over the
+//!   shared program data (`SearchProgramData`, `SearchView`) and a host
+//!   (`WorkerHost`) that reads the text of a program file from its
+//!   `SourceFile`, which is the snapshot's text of that file.
+//! - The reads that this data does not hold (files outside the program,
 //!   directories, triple-slash resolutions) go to the dispatch thread
 //!   (`HostQuery`). It answers them from the item's language service while it
 //!   waits for the results (`answer_query`).
@@ -437,84 +436,39 @@ fn run_search(view: &Rc<SearchView>, job: SearchJob) -> ItemOutcome {
     }
 }
 
-/// The program data that a search reads (see `ProgramView`), copied from a
-/// `NewProgram` on the dispatch thread. All of it is plain data.
+/// The program data that a search reads (see `ProgramView`): the tables of a
+/// `NewProgram` that threads can share.
 pub struct SearchProgramData {
     version: &'static GoProgram,
     current_directory: String,
     use_case_sensitive_file_names: bool,
-    /// Go `GetSourceFiles()`, as file roots.
-    roots: Vec<Node>,
-    /// The first index of each root in `roots`.
-    root_indexes: FxHashMap<Node, i32>,
-    /// Go `filesByPath`, as file roots.
-    by_path: FxHashMap<tspath::Path, Node>,
-    /// The paths of `by_path` that are sources of a project reference.
+    files: Arc<Vec<Arc<SourceFile>>>,
+    files_by_path: Arc<FxHashMap<tspath::Path, Arc<SourceFile>>>,
+    lib_files: Arc<FxHashMap<tspath::Path, Arc<compiler::LibFile>>>,
+    jsx_runtime_import_specifiers:
+        Option<Arc<FxHashMap<tspath::Path, compiler::JsxRuntimeImportSpecifier>>>,
+    import_helpers_import_specifiers: Option<Arc<FxHashMap<tspath::Path, Node>>>,
+    /// The paths of `files_by_path` that are sources of a project reference.
     project_reference_sources: FxHashSet<tspath::Path>,
-    /// Go `libFiles` keys.
-    default_libraries: FxHashSet<tspath::Path>,
-    /// Go `jsxRuntimeImportSpecifiers`, the specifier nodes.
-    jsx_runtime_import_specifiers: FxHashMap<tspath::Path, Node>,
-    /// Go `importHelpersImportSpecifiers`.
-    import_helpers_import_specifiers: FxHashMap<tspath::Path, Node>,
-    /// The roots of the files that have `<reference path>` or
-    /// `<reference types>` directives.
-    files_with_references: FxHashSet<Node>,
 }
 
 impl SearchProgramData {
     fn new(p: &compiler::NewProgram) -> Self {
-        let roots: Vec<Node> = p.get_source_files().iter().map(|f| f.root).collect();
-        let mut root_indexes: FxHashMap<Node, i32> = FxHashMap::default();
-        for (i, &root) in roots.iter().enumerate() {
-            root_indexes.entry(root).or_insert(i as i32);
-        }
-        let mut by_path: FxHashMap<tspath::Path, Node> = FxHashMap::default();
-        let mut project_reference_sources: FxHashSet<tspath::Path> = FxHashSet::default();
-        for (path, file) in &p.files_by_path {
-            by_path.insert(path.clone(), file.root);
-            if p.is_source_from_project_reference(path) {
-                project_reference_sources.insert(path.clone());
-            }
-        }
-        let jsx_runtime_import_specifiers: FxHashMap<tspath::Path, Node> = p
-            .jsx_runtime_import_specifiers
-            .as_ref()
-            .map(|specifiers| {
-                specifiers
-                    .iter()
-                    .map(|(path, specifier)| (path.clone(), specifier.specifier))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let import_helpers_import_specifiers: FxHashMap<tspath::Path, Node> = p
-            .import_helpers_import_specifiers
-            .as_ref()
-            .map(|specifiers| {
-                specifiers
-                    .iter()
-                    .map(|(path, &specifier)| (path.clone(), specifier))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let files_with_references: FxHashSet<Node> = p
-            .get_source_files()
-            .iter()
-            .filter(|f| !f.referenced_files.is_empty() || !f.type_reference_directives.is_empty())
-            .map(|f| f.root)
-            .collect();
         SearchProgramData {
             version: ls_program::program_version(p),
             current_directory: p.get_current_directory(),
             use_case_sensitive_file_names: p.use_case_sensitive_file_names(),
-            roots,
-            root_indexes,
-            by_path,
-            project_reference_sources,
-            default_libraries: p.lib_files.keys().cloned().collect(),
-            jsx_runtime_import_specifiers,
-            import_helpers_import_specifiers,
-            files_with_references,
+            files: Arc::clone(&p.files),
+            files_by_path: Arc::clone(&p.files_by_path),
+            lib_files: Arc::clone(&p.lib_files),
+            jsx_runtime_import_specifiers: p.jsx_runtime_import_specifiers.clone(),
+            import_helpers_import_specifiers: p.import_helpers_import_specifiers.clone(),
+            project_reference_sources: p
+                .files_by_path
+                .keys()
+                .filter(|path| p.is_source_from_project_reference(path))
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -586,27 +540,28 @@ impl SearchView {
         }
     }
 
-    /// The root of the program file named `file_name`, if the program has a
-    /// file with that path (not a redirect to another path).
-    fn program_file(&self, file_name: &str) -> Node {
-        let path = tspath::to_path(
+    fn to_path(&self, file_name: &str) -> tspath::Path {
+        tspath::to_path(
             file_name,
             &self.data.current_directory,
             self.data.use_case_sensitive_file_names,
-        );
-        match self.data.by_path.get(&path) {
-            Some(&root) if source_file_info(root).path == path.0 => root,
-            _ => Node::NIL,
-        }
+        )
+    }
+
+    /// The program file named `file_name`, if the program has a file with
+    /// that path (not a redirect to another path).
+    fn program_file(&self, file_name: &str) -> Option<&SourceFile> {
+        let path = self.to_path(file_name);
+        let file = self.data.files_by_path.get(&path)?;
+        (*file.path() == path).then_some(file)
     }
 
     // Go: project/snapshot.go ReadFile
     fn read_file(&self, file_name: &str) -> (FileText, bool) {
-        let root = self.program_file(file_name);
-        if root.is_some() {
-            return (source_file_text(root), true);
+        match self.program_file(file_name) {
+            Some(file) => (file.text.clone(), true),
+            None => self.read_other_file(file_name),
         }
-        self.read_other_file(file_name)
     }
 
     /// A file outside the program, from the item's snapshot.
@@ -630,13 +585,12 @@ impl SearchView {
 
     // Go: project/snapshot.go:97 (*Snapshot).LSPLineMap
     fn lsp_line_map(&self, file_name: &str) -> Option<Rc<lsconv::LSPLineMap>> {
-        let root = self.program_file(file_name);
-        if root.is_some() {
+        if let Some(file) = self.program_file(file_name) {
             let line_map = self
                 .line_maps
                 .borrow_mut()
-                .entry(root)
-                .or_insert_with(|| lsconv::compute_lsp_line_starts(&source_file_text(root)))
+                .entry(file.root)
+                .or_insert_with(|| lsconv::compute_lsp_line_starts(&file.text))
                 .clone();
             return Some(line_map);
         }
@@ -646,29 +600,23 @@ impl SearchView {
 
     // Go: project/snapshot.go GetECMALineInfo
     fn ecma_line_info(&self, file_name: &str) -> Option<Rc<sourcemap::lineinfo::ECMALineInfo>> {
-        let root = self.program_file(file_name);
-        if root.is_some() {
+        let line_info = |text: &FileText| {
+            Rc::new(sourcemap::lineinfo::create_ecma_line_info(
+                text,
+                compute_ecma_line_starts(text),
+            ))
+        };
+        if let Some(file) = self.program_file(file_name) {
             let line_info = self
                 .line_infos
                 .borrow_mut()
-                .entry(root)
-                .or_insert_with(|| {
-                    let text = source_file_text(root);
-                    Rc::new(sourcemap::lineinfo::create_ecma_line_info(
-                        &text,
-                        compute_ecma_line_starts(&text),
-                    ))
-                })
+                .entry(file.root)
+                .or_insert_with(|| line_info(&file.text))
                 .clone();
             return Some(line_info);
         }
         let (text, ok) = self.read_other_file(file_name);
-        ok.then(|| {
-            Rc::new(sourcemap::lineinfo::create_ecma_line_info(
-                &text,
-                compute_ecma_line_starts(&text),
-            ))
-        })
+        ok.then(|| line_info(&text))
     }
 
     fn query_bool(&self, query: HostQuery) -> bool {
@@ -692,54 +640,43 @@ impl ProgramView for SearchView {
         self.data.current_directory.clone()
     }
 
-    fn source_file_root(&self, file_name: &str) -> Node {
-        let path = tspath::to_path(
-            file_name,
-            &self.data.current_directory,
-            self.data.use_case_sensitive_file_names,
-        );
-        self.data.by_path.get(&path).copied().unwrap_or(Node::NIL)
+    fn get_source_file(&self, file_name: &str) -> Option<Arc<SourceFile>> {
+        let path = self.to_path(file_name);
+        self.data.files_by_path.get(&path).cloned()
     }
 
-    fn source_file_roots(&self) -> Vec<Node> {
-        self.data.roots.clone()
-    }
-
-    fn source_file_index(&self, file: Node) -> i32 {
-        self.data.root_indexes.get(&file).copied().unwrap_or(-1)
+    fn get_source_files(&self) -> &[Arc<SourceFile>] {
+        &self.data.files
     }
 
     fn is_source_from_project_reference(&self, path: &tspath::Path) -> bool {
-        if self.data.by_path.contains_key(path) {
+        if self.data.files_by_path.contains_key(path) {
             return self.data.project_reference_sources.contains(path);
         }
         self.query_bool(HostQuery::IsSourceFromProjectReference(path.clone()))
     }
 
     fn is_source_file_default_library(&self, path: &tspath::Path) -> bool {
-        self.data.default_libraries.contains(path)
+        self.data.lib_files.contains_key(path)
     }
 
     fn jsx_runtime_import_specifier(&self, path: &tspath::Path) -> Node {
-        self.data
-            .jsx_runtime_import_specifiers
-            .get(path)
-            .copied()
-            .unwrap_or(Node::NIL)
+        let specifiers = self.data.jsx_runtime_import_specifiers.as_ref();
+        specifiers
+            .and_then(|specifiers| specifiers.get(path))
+            .map_or(Node::NIL, |specifier| specifier.specifier)
     }
 
     fn import_helpers_import_specifier(&self, path: &tspath::Path) -> Node {
-        self.data
-            .import_helpers_import_specifiers
-            .get(path)
-            .copied()
+        let specifiers = self.data.import_helpers_import_specifiers.as_ref();
+        specifiers
+            .and_then(|specifiers| specifiers.get(path).copied())
             .unwrap_or(Node::NIL)
     }
 
     fn references_to_file(&self, referencing_file: Node, target: Node) -> Vec<FileReference> {
-        if self.data.root_indexes.contains_key(&referencing_file)
-            && !self.data.files_with_references.contains(&referencing_file)
-        {
+        let info = source_file_info(referencing_file);
+        if info.referenced_files.is_empty() && info.type_reference_directives.is_empty() {
             return Vec::new();
         }
         match self.query(HostQuery::ReferencesToFile {
@@ -772,7 +709,7 @@ impl ProgramView for SearchView {
 }
 
 /// The `ls::Host` of a search thread language service: program files from
-/// the AST store, other reads from the item's snapshot on the dispatch
+/// the program, other reads from the item's snapshot on the dispatch
 /// thread.
 struct WorkerHost {
     view: Rc<SearchView>,

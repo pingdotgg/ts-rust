@@ -511,7 +511,7 @@ fn parse_unexported(raw_url: &str, via_request: bool) -> Result<URL, GoError> {
     let (scheme, r) = get_scheme(raw_url)?;
     url.scheme = scheme;
     rest = r;
-    url.scheme = url.scheme.to_lowercase();
+    url.scheme = url.scheme.to_ascii_lowercase();
 
     if rest.ends_with('?') && rest.matches('?').count() == 1 {
         url.force_query = true;

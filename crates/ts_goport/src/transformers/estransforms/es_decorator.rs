@@ -50,7 +50,9 @@ use super::named_evaluation::{
     inject_class_named_evaluation_helper_block_if_missing, is_class_named_evaluation_helper_block,
     is_named_evaluation_and, transform_named_evaluation,
 };
-use super::utilities::{TxVisitors, create_accessor_property_backing_field, impl_es_transformer};
+use super::utilities::{
+    TxVisitors, create_accessor_property_backing_field, impl_es_transformer, optimistic_file_level,
+};
 use crate::prelude::*;
 use crate::printer::factory::AssignedNameOptions;
 use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};
@@ -110,7 +112,6 @@ pub(super) struct MemberInfo {
 /// classInfo stores all transformation data for a single decorated class.
 #[derive(Default)]
 pub(super) struct ClassInfo {
-    pub(super) class: Node,
     pub(super) class_decorators_name: Node, // used in class definition step 2
     pub(super) class_descriptor_name: Node, // used in class definition step 10
     pub(super) class_extra_initializers_name: Node, // used in class definition step 13
@@ -137,7 +138,6 @@ pub(super) type ClassInfoRef = Rc<RefCell<ClassInfo>>;
 // Go: transformers/estransforms/esdecorator.go:100 esDecoratorTransformer
 pub struct EsDecoratorTransformer {
     pub(super) emit_context: Rc<EmitContext>,
-    pub(super) compiler_options: &'static CompilerOptions,
     pub(super) top: Option<Box<LexicalEntry>>,
     pub(super) class_info_stack: Option<ClassInfoRef>,
     pub(super) class_this: Node,
@@ -162,7 +162,6 @@ pub fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<Transform
     }
     Some(Box::new(EsDecoratorTransformer {
         emit_context: opts.context.clone(),
-        compiler_options: opts.compiler_options,
         top: None,
         class_info_stack: None,
         class_this: Node::NIL,
@@ -199,14 +198,6 @@ impl Default for PartialResult {
             descriptor_name: Node::NIL,
             this_arg: Node::NIL,
         }
-    }
-}
-
-/// Go `printer.AutoGenerateOptions{Flags: GeneratedIdentifierFlagsOptimistic | GeneratedIdentifierFlagsFileLevel}`.
-pub(super) fn optimistic_file_level() -> AutoGenerateOptions {
-    AutoGenerateOptions {
-        flags: GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
-        ..Default::default()
     }
 }
 
@@ -442,10 +433,7 @@ impl EsDecoratorTransformer {
             if self.outer_this.is_nil() {
                 self.outer_this = self.ec().factory().new_unique_name_ex(
                     "_outerThis",
-                    AutoGenerateOptions {
-                        flags: GeneratedIdentifierFlags::OPTIMISTIC,
-                        ..Default::default()
-                    },
+                    AutoGenerateOptions::of(GeneratedIdentifierFlags::OPTIMISTIC),
                 );
             }
             return self.outer_this;
@@ -640,11 +628,10 @@ impl EsDecoratorTransformer {
         let ec = &self.emit_context;
         ec.factory().new_unique_name_ex(
             &format!("{}_{}", get_helper_variable_name(ec, node), suffix),
-            AutoGenerateOptions {
-                flags: GeneratedIdentifierFlags::OPTIMISTIC
+            AutoGenerateOptions::of(
+                GeneratedIdentifierFlags::OPTIMISTIC
                     | GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES,
-                ..Default::default()
-            },
+            ),
         )
     }
 
@@ -670,7 +657,6 @@ impl EsDecoratorTransformer {
         let ec = &self.emit_context;
         let f = ec.factory();
         let mut ci = ClassInfo {
-            class: node,
             metadata_reference: f.new_unique_name_ex("_metadata", optimistic_file_level()),
             ..Default::default()
         };
@@ -693,13 +679,7 @@ impl EsDecoratorTransformer {
                 flags = GeneratedIdentifierFlags::OPTIMISTIC
                     | GeneratedIdentifierFlags::RESERVED_IN_NESTED_SCOPES;
             }
-            ci.class_this = f.new_unique_name_ex(
-                "_classThis",
-                AutoGenerateOptions {
-                    flags,
-                    ..Default::default()
-                },
-            );
+            ci.class_this = f.new_unique_name_ex("_classThis", AutoGenerateOptions::of(flags));
         }
 
         for member in node.members().iter() {
@@ -821,8 +801,7 @@ impl EsDecoratorTransformer {
         //   of the mutated class.
         // - Since a class decorator can add extra initializers, we must define a variable to keep track of
         //   extra initializers.
-        let class_decorators =
-            self.transform_all_decorators_of_declaration(&node.decorators().to_vec());
+        let class_decorators = self.transform_all_decorators_of_declaration(&node.decorators());
         if !class_decorators.is_empty() {
             let mut c = ci.borrow_mut();
             go_assert!(c.class_this.is_some());
@@ -1194,14 +1173,14 @@ impl EsDecoratorTransformer {
             || synthetic_constructor.is_some()
             || trailing_static_block.is_some()
         {
-            let member_nodes = members.nodes().to_vec();
+            let member_nodes = members.nodes();
             let mut new_members: Vec<Node> = Vec::with_capacity(member_nodes.len() + 3);
 
             // Find the existing NamedEvaluation helper block index
             // PORT: Go uses -1 for "not found" and slices at index + 1.
             let split = member_nodes
                 .iter()
-                .position(|&m| is_class_named_evaluation_helper_block(&ec, m))
+                .position(|m| is_class_named_evaluation_helper_block(&ec, m))
                 .map_or(0, |i| i + 1);
 
             // add the leading `static {}` block
@@ -1540,7 +1519,7 @@ impl EsDecoratorTransformer {
             let try_block_node = super_statement.try_block();
             let try_block_statements = self.transform_constructor_body_worker(
                 Vec::new(),
-                &try_block_node.statements().to_vec(),
+                &try_block_node.statements(),
                 0,
                 super_path,
                 super_path_depth + 1,
@@ -1596,7 +1575,7 @@ impl EsDecoratorTransformer {
             let initializer_statements = self.prepare_constructor(&ci);
             if !initializer_statements.is_empty() {
                 let mut stmts: Vec<Node> = Vec::new();
-                let body_statements = ctor_body.statements().to_vec();
+                let body_statements = ctor_body.statements();
                 let (prologue, rest) = f.split_standard_prologue(&body_statements);
                 stmts.extend_from_slice(prologue);
 
@@ -1679,8 +1658,7 @@ impl EsDecoratorTransformer {
         // so `this` should NOT be replaced with `_classThis`.
         let saved_class_this = self.class_this;
         self.class_this = Node::NIL;
-        let member_decorators =
-            self.transform_all_decorators_of_declaration(&member.decorators().to_vec());
+        let member_decorators = self.transform_all_decorators_of_declaration(&member.decorators());
         self.class_this = saved_class_this;
         let modifiers = self.modifier_visitor_visit_modifiers(member.modifiers());
 

@@ -753,10 +753,7 @@ impl LegacyDecoratorsTransformer {
         let mut members = members;
         if has_class_element_with_decorator_containing_private_identifier_in_expression(node) {
             let f = self.emit_context.factory();
-            let mut member_nodes: Vec<Node> = Vec::new();
-            if members.is_some() && !members.nodes().is_empty() {
-                member_nodes = members.nodes().to_vec();
-            }
+            let mut member_nodes = members.nodes().to_vec();
             member_nodes.push(f.new_class_static_block_declaration(
                 ModifierList::NIL,
                 f.new_block(f.new_node_list(&decoration_statements), true),
@@ -987,17 +984,6 @@ impl LegacyDecoratorsTransformer {
     }
 }
 
-// Go: transformers/tstransforms/legacydecorators.go:94 elideNodes
-fn elide_nodes(f: &PrinterNodeFactory, nodes: NodeList) -> NodeList {
-    if nodes.is_nil() {
-        return NodeList::NIL;
-    }
-    if nodes.nodes().is_empty() {
-        return nodes;
-    }
-    f.new_node_list_with_loc(&[], nodes.loc())
-}
-
 // Go: transformers/tstransforms/legacydecorators.go:106 elideModifiers
 fn elide_modifiers(f: &PrinterNodeFactory, nodes: ModifierList) -> ModifierList {
     if nodes.is_nil() {
@@ -1105,7 +1091,7 @@ pub(super) struct AllDecorators {
 ///
 /// @internal
 fn get_all_decorators_of_class(node: Node, use_legacy_decorators: bool) -> Option<AllDecorators> {
-    let decorators = node.decorators().to_vec();
+    let decorators = node.decorators();
     let mut parameters = Vec::new();
     if use_legacy_decorators {
         parameters = get_decorators_of_parameters(get_first_constructor_with_body(node));
@@ -1159,7 +1145,7 @@ fn get_all_decorators_of_accessors(
     if accessor.body().is_nil() {
         return None;
     }
-    let decls = get_all_accessor_declarations(&parent.members().to_vec(), accessor);
+    let decls = get_all_accessor_declarations(&parent.members(), accessor);
     let mut first_accessor_with_decorators = Node::NIL;
     if has_decorators(decls.first_accessor) {
         first_accessor_with_decorators = decls.first_accessor;
@@ -1171,7 +1157,7 @@ fn get_all_decorators_of_accessors(
         return None;
     }
 
-    let decorators = first_accessor_with_decorators.decorators().to_vec();
+    let decorators = first_accessor_with_decorators.decorators();
     let mut parameters = Vec::new();
     if use_legacy_decorators && decls.set_accessor.is_some() {
         parameters = get_decorators_of_parameters(decls.set_accessor);
@@ -1189,7 +1175,7 @@ fn get_all_decorators_of_accessors(
 
 // Go: transformers/tstransforms/legacydecorators.go:739 getAllDecoratorsOfProperty
 fn get_all_decorators_of_property(property: Node) -> Option<AllDecorators> {
-    let decorators = property.decorators().to_vec();
+    let decorators = property.decorators();
     if decorators.is_empty() {
         return None;
     }
@@ -1207,7 +1193,7 @@ fn get_all_decorators_of_method(
     if method.body().is_nil() {
         return None;
     }
-    let decorators = method.decorators().to_vec();
+    let decorators = method.decorators();
     let mut parameters = Vec::new();
     if use_legacy_decorators {
         parameters = get_decorators_of_parameters(method);
@@ -1244,7 +1230,7 @@ pub(super) fn get_decorators_of_parameters(node: Node) -> Vec<Vec<Node>> {
                 if decorators.is_empty() {
                     decorators = vec![Vec::new(); num_parameters];
                 }
-                decorators[i] = p.decorators().to_vec();
+                decorators[i] = p.decorators();
             }
         }
     }

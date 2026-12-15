@@ -10,10 +10,7 @@ use crate::prelude::*;
 // instead of wrapping with Effect.fail.
 pub static UNNECESSARY_FAIL_YIELDABLE_ERROR: Rule = Rule {
     name: "unnecessaryFailYieldableError",
-    group: "style",
-    description: "Suggests yielding yieldable errors directly instead of wrapping with Effect.fail",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377019],
     run: run_unnecessary_fail_yieldable_error,
 };
@@ -64,13 +61,12 @@ pub fn analyze_unnecessary_fail_yieldable_error(
         n: Node,
     ) {
         if n.kind() == SyntaxKind::YieldExpression {
-            let yield_ = n;
             // Must be yield* (not plain yield)
-            if yield_.asterisk_token().is_some()
-                && yield_.expression().is_some()
-                && yield_.expression().kind() == SyntaxKind::CallExpression
+            if n.asterisk_token().is_some()
+                && n.expression().is_some()
+                && n.expression().kind() == SyntaxKind::CallExpression
             {
-                let call = yield_.expression();
+                let call = n.expression();
                 if call.expression().is_some()
                     && tp.is_node_reference_to_effect_module_api(call.expression(), member!("fail"))
                 {
@@ -82,7 +78,7 @@ pub fn analyze_unnecessary_fail_yieldable_error(
                                 source_file: sf,
                                 location: get_error_range_for_node(sf, n),
                                 yield_node: n,
-                                call_node: yield_.expression(),
+                                call_node: n.expression(),
                                 fail_argument: arg,
                             });
                         }
@@ -93,7 +89,7 @@ pub fn analyze_unnecessary_fail_yieldable_error(
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }

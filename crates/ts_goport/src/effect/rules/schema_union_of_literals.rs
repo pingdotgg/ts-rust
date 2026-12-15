@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// Schema.Literal call. This rule is V3-only and disabled by default.
 pub static SCHEMA_UNION_OF_LITERALS: Rule = Rule {
     name: "schemaUnionOfLiterals",
-    group: "style",
-    description: "Suggests combining multiple Schema.Literal calls in Schema.Union into a single Schema.Literal",
     default_severity: Severity::Off,
-    supported_effect: &["v3"],
     codes: &[377038],
     run: run_schema_union_of_literals,
 };
@@ -64,7 +61,7 @@ pub fn analyze_schema_union_of_literals(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 

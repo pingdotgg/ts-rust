@@ -2,16 +2,12 @@
 //! graph data structure for modeling typed relationships between nodes.
 //!
 //! PORT: Go keeps nodes and edges in maps and sorts the keys before every
-//! ordered walk. The port keeps them in `BTreeMap`s, whose iteration order
-//! is the sorted key order. Go walks of the unsorted maps (`Reverse`,
-//! `FilterNodes`, `FilterEdges`, `MapNodes`, `MapEdges`) have no defined
-//! order; the port walks them in index order, which is one of Go's orders.
-//! Go `iter.Seq2` walks become iterators of `(index, &data)`. The traversals
-//! (`DFS`, `DFSPostOrder`, `BFS`, `Topo`) compute the whole order first; they
-//! have no side effects, so a caller that stops early sees the same items.
+//! ordered walk. The keys count up from 0, so the port keeps them in `Vec`s,
+//! whose iteration order is the sorted key order. Go `iter.Seq2` walks become
+//! iterators of `(index, &data)`. Go functions that no rule uses (the
+//! traversals, the searches, the maps and the filters) are not ported.
 
 use crate::prelude::*;
-use std::collections::BTreeMap;
 
 /// Go `NodeIndex`: identifies a node in the graph. Indices are
 /// auto-incremented and never reused.
@@ -49,16 +45,6 @@ pub struct Edge<E> {
     pub data: E,
 }
 
-/// Go `TraversalConfig`: configures traversal algorithms (DFS, BFS, etc.).
-/// When `start` is empty, defaults to all source nodes (nodes with no
-/// incoming edges). When `direction` is empty (Go `""`, here `None`),
-/// defaults to `Outgoing`.
-#[derive(Clone, Debug, Default)]
-pub struct TraversalConfig {
-    pub start: Vec<NodeIndex>,
-    pub direction: Option<Direction>,
-}
-
 /// Go `MermaidOptions`: configures Mermaid flowchart rendering.
 /// A `None` callback is a Go nil func.
 pub struct MermaidOptions<'a, N, E> {
@@ -81,23 +67,16 @@ impl<N, E> Default for MermaidOptions<'_, N, E> {
     }
 }
 
-/// Go `isAcyclicStackEntry`: used by `IsAcyclic` for iterative DFS cycle
-/// detection.
-#[derive(Clone, Copy, Debug)]
-pub struct IsAcyclicStackEntry {
-    pub node: NodeIndex,
-    pub neighbor_idx: i32,
-}
-
 /// Go `Graph`: a generic directed graph with typed node and edge data.
-/// It uses adjacency lists backed by maps for O(1) lookups.
+/// It uses adjacency lists for O(1) lookups.
+// PORT: slot `i` of a `Vec` is the Go map entry with key `i`. `None` is a
+// node or an edge that was removed. The Go next indices are the lengths.
+#[derive(Clone)]
 pub struct Graph<N, E> {
-    pub nodes: BTreeMap<NodeIndex, N>,
-    pub edges: BTreeMap<EdgeIndex, Edge<E>>,
-    pub adjacency: FxHashMap<NodeIndex, Vec<EdgeIndex>>,
-    pub reverse_adjacency: FxHashMap<NodeIndex, Vec<EdgeIndex>>,
-    pub next_node_index: NodeIndex,
-    pub next_edge_index: EdgeIndex,
+    nodes: Vec<Option<N>>,
+    edges: Vec<Option<Edge<E>>>,
+    adjacency: Vec<Vec<EdgeIndex>>,
+    reverse_adjacency: Vec<Vec<EdgeIndex>>,
 }
 
 impl<N, E> Default for Graph<N, E> {
@@ -107,15 +86,17 @@ impl<N, E> Default for Graph<N, E> {
 }
 
 /// Go `removeFromSlice`: removes the first occurrence of `val` from `slice`.
-#[must_use]
-pub fn remove_from_slice(mut slice: Vec<EdgeIndex>, val: EdgeIndex) -> Vec<EdgeIndex> {
-    for (i, v) in slice.iter().enumerate() {
-        if *v == val {
-            slice.remove(i);
-            return slice;
-        }
+fn remove_from_slice(slice: &mut Vec<EdgeIndex>, val: EdgeIndex) {
+    if let Some(i) = slice.iter().position(|v| *v == val) {
+        slice.remove(i);
     }
-    slice
+}
+
+/// The (index, value) pairs of the slots that hold a value.
+fn entries<T>(slots: &[Option<T>]) -> impl Iterator<Item = (i32, &T)> {
+    (0..)
+        .zip(slots)
+        .filter_map(|(i, slot)| Some((i, slot.as_ref()?)))
 }
 
 impl<N, E> Graph<N, E> {
@@ -123,22 +104,29 @@ impl<N, E> Graph<N, E> {
     #[must_use]
     pub fn new() -> Self {
         Graph {
-            nodes: BTreeMap::new(),
-            edges: BTreeMap::new(),
-            adjacency: FxHashMap::default(),
-            reverse_adjacency: FxHashMap::default(),
-            next_node_index: 0,
-            next_edge_index: 0,
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            adjacency: Vec::new(),
+            reverse_adjacency: Vec::new(),
         }
+    }
+
+    /// The edges of a node: the outgoing ones, or the incoming ones. None
+    /// for a node that does not exist.
+    fn adjacent(&self, node: NodeIndex, direction: Direction) -> &[EdgeIndex] {
+        let lists = match direction {
+            Direction::Outgoing => &self.adjacency,
+            Direction::Incoming => &self.reverse_adjacency,
+        };
+        lists.get(node as usize).map_or(&[], Vec::as_slice)
     }
 
     /// Go `AddNode`: adds a node with the given data and returns its index.
     pub fn add_node(&mut self, data: N) -> NodeIndex {
-        let idx = self.next_node_index;
-        self.nodes.insert(idx, data);
-        self.adjacency.insert(idx, Vec::new());
-        self.reverse_adjacency.insert(idx, Vec::new());
-        self.next_node_index += 1;
+        let idx = self.nodes.len() as NodeIndex;
+        self.nodes.push(Some(data));
+        self.adjacency.push(Vec::new());
+        self.reverse_adjacency.push(Vec::new());
         idx
     }
 
@@ -146,25 +134,22 @@ impl<N, E> Graph<N, E> {
     /// Go `false` result: the node does not exist.
     #[must_use]
     pub fn get_node(&self, index: NodeIndex) -> Option<&N> {
-        self.nodes.get(&index)
+        self.nodes.get(index as usize)?.as_ref()
     }
 
     /// Go `HasNode`: true if a node with the given index exists.
     #[must_use]
     pub fn has_node(&self, index: NodeIndex) -> bool {
-        self.nodes.contains_key(&index)
+        self.get_node(index).is_some()
     }
 
-    /// Go `UpdateNode`: applies `f` to the data of the node at the given
-    /// index. If the node does not exist, this is a no-op.
-    pub fn update_node(&mut self, index: NodeIndex, f: impl FnOnce(N) -> N)
-    where
-        N: Clone,
-    {
-        if let Some(data) = self.nodes.get(&index) {
-            let data = f(data.clone());
-            self.nodes.insert(index, data);
-        }
+    /// Go `RemoveEdge`: removes the edge at the given index.
+    fn remove_edge(&mut self, index: EdgeIndex) {
+        let Some(edge) = self.edges.get_mut(index as usize).and_then(Option::take) else {
+            return;
+        };
+        remove_from_slice(&mut self.adjacency[edge.source as usize], index);
+        remove_from_slice(&mut self.reverse_adjacency[edge.target as usize], index);
     }
 
     /// Go `RemoveNode`: removes the node at the given index and all its
@@ -174,44 +159,19 @@ impl<N, E> Graph<N, E> {
             return;
         }
 
-        // Collect all edge indices to remove (deduplicate since self-loops appear in both lists)
-        let mut edge_set: FxHashSet<EdgeIndex> = FxHashSet::default();
-        for ei in self.adjacency.get(&index).into_iter().flatten() {
-            edge_set.insert(*ei);
+        // A self-loop appears in both lists: its second removal is a no-op.
+        let incoming = self.adjacent(index, Direction::Incoming);
+        let edges = [self.adjacent(index, Direction::Outgoing), incoming].concat();
+        for ei in edges {
+            self.remove_edge(ei);
         }
-        for ei in self.reverse_adjacency.get(&index).into_iter().flatten() {
-            edge_set.insert(*ei);
-        }
-
-        // Remove each edge from the opposite node's adjacency lists and from edges map
-        for ei in edge_set {
-            // PORT: Go reads a missing edge as the zero `Edge` (source and
-            // target 0).
-            let (source, target) = match self.edges.get(&ei) {
-                Some(edge) => (edge.source, edge.target),
-                None => (0, 0),
-            };
-            if source != index {
-                let list = self.adjacency.remove(&source).unwrap_or_default();
-                self.adjacency.insert(source, remove_from_slice(list, ei));
-            }
-            if target != index {
-                let list = self.reverse_adjacency.remove(&target).unwrap_or_default();
-                self.reverse_adjacency
-                    .insert(target, remove_from_slice(list, ei));
-            }
-            self.edges.remove(&ei);
-        }
-
-        self.nodes.remove(&index);
-        self.adjacency.remove(&index);
-        self.reverse_adjacency.remove(&index);
+        self.nodes[index as usize] = None;
     }
 
     /// Go `NodeCount`: the number of nodes in the graph.
     #[must_use]
     pub fn node_count(&self) -> i32 {
-        self.nodes.len() as i32
+        self.nodes().count() as i32
     }
 
     /// Go `AddEdge`: adds a directed edge from source to target with the
@@ -223,151 +183,32 @@ impl<N, E> Graph<N, E> {
         if !self.has_node(target) {
             panic!("graph: target node does not exist");
         }
-        let idx = self.next_edge_index;
-        self.edges.insert(
-            idx,
-            Edge {
-                source,
-                target,
-                data,
-            },
-        );
-        self.adjacency.entry(source).or_default().push(idx);
-        self.reverse_adjacency.entry(target).or_default().push(idx);
-        self.next_edge_index += 1;
+        let idx = self.edges.len() as EdgeIndex;
+        self.edges.push(Some(Edge {
+            source,
+            target,
+            data,
+        }));
+        self.adjacency[source as usize].push(idx);
+        self.reverse_adjacency[target as usize].push(idx);
         idx
-    }
-
-    /// Go `GetEdge`: the edge at the given index. `None` is the Go `false`
-    /// result: the edge does not exist.
-    #[must_use]
-    pub fn get_edge(&self, index: EdgeIndex) -> Option<&Edge<E>> {
-        self.edges.get(&index)
     }
 
     /// Go `HasEdge`: true if there is an edge from source to target.
     #[must_use]
     pub fn has_edge(&self, source: NodeIndex, target: NodeIndex) -> bool {
-        for ei in self.adjacency.get(&source).into_iter().flatten() {
-            // PORT: Go reads a missing edge as the zero `Edge` (target 0).
-            let edge_target = self.edges.get(ei).map_or(0, |e| e.target);
-            if edge_target == target {
-                return true;
-            }
-        }
-        false
-    }
-
-    /// Go `OutgoingEdges`: the edge indices for all outgoing edges from the
-    /// given node. The returned indices preserve insertion order.
-    #[must_use]
-    pub fn outgoing_edges(&self, node_index: NodeIndex) -> Vec<EdgeIndex> {
-        self.adjacency.get(&node_index).cloned().unwrap_or_default()
-    }
-
-    /// Go `IncomingEdges`: the edge indices for all incoming edges to the
-    /// given node. The returned indices preserve insertion order.
-    #[must_use]
-    pub fn incoming_edges(&self, node_index: NodeIndex) -> Vec<EdgeIndex> {
-        self.reverse_adjacency
-            .get(&node_index)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// Go `UpdateEdge`: applies `f` to the data of the edge at the given
-    /// index. If the edge does not exist, this is a no-op.
-    pub fn update_edge(&mut self, index: EdgeIndex, f: impl FnOnce(E) -> E)
-    where
-        E: Clone,
-    {
-        if let Some(edge) = self.edges.get_mut(&index) {
-            edge.data = f(edge.data.clone());
-        }
-    }
-
-    /// Go `RemoveEdge`: removes the edge at the given index.
-    pub fn remove_edge(&mut self, index: EdgeIndex) {
-        let Some(edge) = self.edges.get(&index) else {
-            return;
-        };
-        let (source, target) = (edge.source, edge.target);
-        let list = self.adjacency.remove(&source).unwrap_or_default();
-        self.adjacency
-            .insert(source, remove_from_slice(list, index));
-        let list = self.reverse_adjacency.remove(&target).unwrap_or_default();
-        self.reverse_adjacency
-            .insert(target, remove_from_slice(list, index));
-        self.edges.remove(&index);
-    }
-
-    /// Go `EdgeCount`: the number of edges in the graph.
-    #[must_use]
-    pub fn edge_count(&self) -> i32 {
-        self.edges.len() as i32
+        self.neighbors_directed(source, Direction::Outgoing)
+            .contains(&target)
     }
 
     /// Go `Nodes`: iterates all nodes as (index, data) pairs, sorted by index.
     pub fn nodes(&self) -> impl Iterator<Item = (NodeIndex, &N)> + '_ {
-        self.nodes.iter().map(|(k, v)| (*k, v))
+        entries(&self.nodes)
     }
 
     /// Go `Edges`: iterates all edges as (index, edge) pairs, sorted by index.
     pub fn edges(&self) -> impl Iterator<Item = (EdgeIndex, &Edge<E>)> + '_ {
-        self.edges.iter().map(|(k, v)| (*k, v))
-    }
-
-    /// Go `FindNode`: the index of the first node (in index order) matching
-    /// the predicate. Returns (0, false) if no node matches.
-    pub fn find_node(&self, mut predicate: impl FnMut(&N) -> bool) -> (NodeIndex, bool) {
-        for (k, data) in &self.nodes {
-            if predicate(data) {
-                return (*k, true);
-            }
-        }
-        (0, false)
-    }
-
-    /// Go `FindNodes`: the indices of all nodes matching the predicate, in
-    /// index order.
-    pub fn find_nodes(&self, mut predicate: impl FnMut(&N) -> bool) -> Vec<NodeIndex> {
-        let mut result = Vec::new();
-        for (k, data) in &self.nodes {
-            if predicate(data) {
-                result.push(*k);
-            }
-        }
-        result
-    }
-
-    /// Go `FindEdge`: the index of the first edge (in index order) matching
-    /// the predicate. The predicate receives (edgeData, source, target).
-    /// Returns (0, false) if no edge matches.
-    pub fn find_edge(
-        &self,
-        mut predicate: impl FnMut(&E, NodeIndex, NodeIndex) -> bool,
-    ) -> (EdgeIndex, bool) {
-        for (k, edge) in &self.edges {
-            if predicate(&edge.data, edge.source, edge.target) {
-                return (*k, true);
-            }
-        }
-        (0, false)
-    }
-
-    /// Go `FindEdges`: the indices of all edges matching the predicate, in
-    /// index order. The predicate receives (edgeData, source, target).
-    pub fn find_edges(
-        &self,
-        mut predicate: impl FnMut(&E, NodeIndex, NodeIndex) -> bool,
-    ) -> Vec<EdgeIndex> {
-        let mut result = Vec::new();
-        for (k, edge) in &self.edges {
-            if predicate(&edge.data, edge.source, edge.target) {
-                result.push(*k);
-            }
-        }
-        result
+        entries(&self.edges)
     }
 
     /// Go `NeighborsDirected`: the neighbor node indices reachable via edges
@@ -380,23 +221,19 @@ impl<N, E> Graph<N, E> {
         node_index: NodeIndex,
         direction: Direction,
     ) -> Vec<NodeIndex> {
-        let adj_list = if direction == Direction::Incoming {
-            self.reverse_adjacency.get(&node_index)
-        } else {
-            self.adjacency.get(&node_index)
+        self.edge_ends(self.adjacent(node_index, direction), direction)
+    }
+
+    /// The node at the far end of each edge, in the given direction.
+    fn edge_ends(&self, edges: &[EdgeIndex], direction: Direction) -> Vec<NodeIndex> {
+        let end = |edge: &Edge<E>| match direction {
+            Direction::Incoming => edge.source,
+            Direction::Outgoing => edge.target,
         };
-        let adj_list: &[EdgeIndex] = adj_list.map(Vec::as_slice).unwrap_or(&[]);
-        let mut result = Vec::with_capacity(adj_list.len());
-        for ei in adj_list {
-            if let Some(edge) = self.edges.get(ei) {
-                if direction == Direction::Incoming {
-                    result.push(edge.source);
-                } else {
-                    result.push(edge.target);
-                }
-            }
-        }
-        result
+        let edges = edges
+            .iter()
+            .filter_map(|&ei| self.edges.get(ei as usize)?.as_ref());
+        edges.map(end).collect()
     }
 
     /// Go `Externals`: all nodes with no edges in the given direction, in
@@ -404,18 +241,8 @@ impl<N, E> Graph<N, E> {
     /// outgoing edges). `Externals(Incoming)` yields source/root nodes (no
     /// incoming edges).
     pub fn externals(&self, direction: Direction) -> impl Iterator<Item = (NodeIndex, &N)> + '_ {
-        self.nodes.iter().filter_map(move |(k, data)| {
-            let adj_list = if direction == Direction::Incoming {
-                self.reverse_adjacency.get(k)
-            } else {
-                self.adjacency.get(k)
-            };
-            if adj_list.map_or(0, Vec::len) == 0 {
-                Some((*k, data))
-            } else {
-                None
-            }
-        })
+        self.nodes()
+            .filter(move |&(k, _)| self.adjacent(k, direction).is_empty())
     }
 
     /// Go `Neighbors`: all neighbor node indices (union of outgoing targets
@@ -423,335 +250,20 @@ impl<N, E> Graph<N, E> {
     /// determinism.
     #[must_use]
     pub fn neighbors(&self, node_index: NodeIndex) -> Vec<NodeIndex> {
-        let mut seen: FxHashSet<NodeIndex> = FxHashSet::default();
-        for ei in self.adjacency.get(&node_index).into_iter().flatten() {
-            if let Some(edge) = self.edges.get(ei) {
-                seen.insert(edge.target);
-            }
-        }
-        for ei in self
-            .reverse_adjacency
-            .get(&node_index)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(edge) = self.edges.get(ei) {
-                seen.insert(edge.source);
-            }
-        }
-        let mut result: Vec<NodeIndex> = seen.into_iter().collect();
+        let mut result = self.neighbors_directed(node_index, Direction::Outgoing);
+        result.extend(self.neighbors_directed(node_index, Direction::Incoming));
         crate::gostd::slices::stable_sort_by(&mut result, Ord::cmp);
+        result.dedup();
         result
     }
 
     /// Go `Reverse`: reverses the direction of all edges in the graph
     /// in-place.
     pub fn reverse(&mut self) {
-        for edge in self.edges.values_mut() {
+        for edge in self.edges.iter_mut().flatten() {
             std::mem::swap(&mut edge.source, &mut edge.target);
         }
         std::mem::swap(&mut self.adjacency, &mut self.reverse_adjacency);
-    }
-
-    /// Go `FilterNodes`: removes all nodes that do not satisfy the
-    /// predicate. Incident edges of removed nodes are also removed.
-    pub fn filter_nodes(&mut self, mut predicate: impl FnMut(&N) -> bool) {
-        let mut to_remove: Vec<NodeIndex> = Vec::new();
-        for (idx, data) in &self.nodes {
-            if !predicate(data) {
-                to_remove.push(*idx);
-            }
-        }
-        for idx in to_remove {
-            self.remove_node(idx);
-        }
-    }
-
-    /// Go `FilterEdges`: removes all edges whose data does not satisfy the
-    /// predicate. All nodes are preserved.
-    pub fn filter_edges(&mut self, mut predicate: impl FnMut(&E) -> bool) {
-        let mut to_remove: Vec<EdgeIndex> = Vec::new();
-        for (idx, edge) in &self.edges {
-            if !predicate(&edge.data) {
-                to_remove.push(*idx);
-            }
-        }
-        for idx in to_remove {
-            self.remove_edge(idx);
-        }
-    }
-
-    /// Go `MapNodes`: applies `f` to every node's data in-place.
-    pub fn map_nodes(&mut self, mut f: impl FnMut(N) -> N)
-    where
-        N: Clone,
-    {
-        for data in self.nodes.values_mut() {
-            *data = f(data.clone());
-        }
-    }
-
-    /// Go `MapEdges`: applies `f` to every edge's data in-place.
-    pub fn map_edges(&mut self, mut f: impl FnMut(E) -> E)
-    where
-        E: Clone,
-    {
-        for edge in self.edges.values_mut() {
-            edge.data = f(edge.data.clone());
-        }
-    }
-
-    /// Go `sortedNeighborsDirected`: neighbor node indices reachable via
-    /// edges in the given direction, sorted by edge index for deterministic
-    /// traversal order.
-    fn sorted_neighbors_directed(
-        &self,
-        node_index: NodeIndex,
-        direction: Direction,
-    ) -> Vec<NodeIndex> {
-        let adj_list = if direction == Direction::Incoming {
-            self.reverse_adjacency.get(&node_index)
-        } else {
-            self.adjacency.get(&node_index)
-        };
-        let mut sorted: Vec<EdgeIndex> = adj_list.cloned().unwrap_or_default();
-        crate::gostd::slices::stable_sort_by(&mut sorted, Ord::cmp);
-        let mut result = Vec::with_capacity(sorted.len());
-        for ei in &sorted {
-            if let Some(edge) = self.edges.get(ei) {
-                if direction == Direction::Incoming {
-                    result.push(edge.source);
-                } else {
-                    result.push(edge.target);
-                }
-            }
-        }
-        result
-    }
-
-    /// Go `resolveTraversalConfig`: the start nodes and direction for a
-    /// traversal, applying defaults when the config fields are empty.
-    fn resolve_traversal_config(&self, config: TraversalConfig) -> (Vec<NodeIndex>, Direction) {
-        let direction = config.direction.unwrap_or(Direction::Outgoing);
-        let mut start = config.start;
-        if start.is_empty() {
-            for (idx, _) in self.externals(Direction::Incoming) {
-                start.push(idx);
-            }
-        }
-        (start, direction)
-    }
-
-    /// The data of a visited node.
-    /// PORT: Go `g.nodes[node]` gives the zero `N` for a start index that is
-    /// not in the graph; the port panics there.
-    fn node_data(&self, node: NodeIndex) -> &N {
-        &self.nodes[&node]
-    }
-
-    /// Go `DFS`: an iterative pre-order depth-first search, yielding
-    /// (index, data) pairs. Neighbors are visited in deterministic
-    /// edge-index order.
-    pub fn dfs(&self, config: TraversalConfig) -> impl Iterator<Item = (NodeIndex, &N)> + '_ {
-        let (start, direction) = self.resolve_traversal_config(config);
-        let mut discovered: FxHashSet<NodeIndex> = FxHashSet::default();
-        let mut order: Vec<NodeIndex> = Vec::new();
-        // Initialize stack with start nodes in reverse order so the first is popped first.
-        let mut stack: Vec<NodeIndex> = Vec::with_capacity(start.len());
-        for i in (0..start.len()).rev() {
-            stack.push(start[i]);
-        }
-        while let Some(node) = stack.pop() {
-            if discovered.contains(&node) {
-                continue;
-            }
-            discovered.insert(node);
-            // Yield pre-order
-            order.push(node);
-            // Push neighbors in reverse order so lower-indexed neighbors are visited first
-            let neighbors = self.sorted_neighbors_directed(node, direction);
-            for i in (0..neighbors.len()).rev() {
-                if !discovered.contains(&neighbors[i]) {
-                    stack.push(neighbors[i]);
-                }
-            }
-        }
-        order.into_iter().map(move |n| (n, self.node_data(n)))
-    }
-
-    /// Go `DFSPostOrder`: an iterative post-order depth-first search,
-    /// yielding (index, data) pairs. Children are emitted before their
-    /// parents. Neighbors are visited in deterministic edge-index order.
-    pub fn dfs_post_order(
-        &self,
-        config: TraversalConfig,
-    ) -> impl Iterator<Item = (NodeIndex, &N)> + '_ {
-        let (start, direction) = self.resolve_traversal_config(config);
-        let mut discovered: FxHashSet<NodeIndex> = FxHashSet::default();
-        let mut order: Vec<NodeIndex> = Vec::new();
-
-        // Initialize stack with start nodes in reverse order (first start node on top)
-        let mut stack: Vec<DfsPostOrderEntry> = Vec::with_capacity(start.len());
-        for i in (0..start.len()).rev() {
-            stack.push(DfsPostOrderEntry {
-                node: start[i],
-                expanded: false,
-            });
-        }
-
-        while let Some(top) = stack.pop() {
-            if discovered.contains(&top.node) {
-                if top.expanded {
-                    // Second visit — yield post-order
-                    order.push(top.node);
-                }
-                continue;
-            }
-
-            // First visit — mark discovered, push back with expanded=true, then push children
-            discovered.insert(top.node);
-            stack.push(DfsPostOrderEntry {
-                node: top.node,
-                expanded: true,
-            });
-
-            let neighbors = self.sorted_neighbors_directed(top.node, direction);
-            for i in (0..neighbors.len()).rev() {
-                if !discovered.contains(&neighbors[i]) {
-                    stack.push(DfsPostOrderEntry {
-                        node: neighbors[i],
-                        expanded: false,
-                    });
-                }
-            }
-        }
-        order.into_iter().map(move |n| (n, self.node_data(n)))
-    }
-
-    /// Go `BFS`: a breadth-first search traversal, yielding (index, data)
-    /// pairs level by level. Neighbors are visited in deterministic
-    /// edge-index order.
-    pub fn bfs(&self, config: TraversalConfig) -> impl Iterator<Item = (NodeIndex, &N)> + '_ {
-        let (start, direction) = self.resolve_traversal_config(config);
-        let mut discovered: FxHashSet<NodeIndex> = FxHashSet::default();
-        let mut order: Vec<NodeIndex> = Vec::new();
-
-        // Initialize queue with start nodes, marking them as discovered
-        let mut queue: std::collections::VecDeque<NodeIndex> =
-            std::collections::VecDeque::with_capacity(start.len());
-        for s in start {
-            if !discovered.contains(&s) {
-                discovered.insert(s);
-                queue.push_back(s);
-            }
-        }
-
-        // Dequeue from front
-        while let Some(node) = queue.pop_front() {
-            order.push(node);
-
-            let neighbors = self.sorted_neighbors_directed(node, direction);
-            for neighbor in neighbors {
-                if !discovered.contains(&neighbor) {
-                    discovered.insert(neighbor);
-                    queue.push_back(neighbor);
-                }
-            }
-        }
-        order.into_iter().map(move |n| (n, self.node_data(n)))
-    }
-
-    /// Go `Topo`: a topological sort using Kahn's algorithm, yielding
-    /// (index, data) pairs. Only meaningful for acyclic graphs. For cyclic
-    /// graphs, nodes involved in cycles are not yielded.
-    pub fn topo(&self) -> impl Iterator<Item = (NodeIndex, &N)> + '_ {
-        // Calculate in-degree for every node
-        let mut in_degree: FxHashMap<NodeIndex, i32> = FxHashMap::default();
-        for idx in self.nodes.keys() {
-            in_degree.insert(
-                *idx,
-                self.reverse_adjacency.get(idx).map_or(0, Vec::len) as i32,
-            );
-        }
-
-        // Initialize queue with all zero-in-degree nodes, sorted by index for determinism
-        let mut queue: Vec<NodeIndex> = Vec::new();
-        for k in self.nodes.keys() {
-            if in_degree.get(k).copied().unwrap_or(0) == 0 {
-                queue.push(*k);
-            }
-        }
-
-        let mut order: Vec<NodeIndex> = Vec::new();
-        while !queue.is_empty() {
-            // Dequeue front
-            let node = queue.remove(0);
-
-            order.push(node);
-
-            // For each outgoing neighbor, decrement in-degree
-            let neighbors = self.sorted_neighbors_directed(node, Direction::Outgoing);
-            for neighbor in neighbors {
-                let degree = in_degree.entry(neighbor).or_insert(0);
-                *degree -= 1;
-                if *degree == 0 {
-                    // Insert into queue maintaining sorted order for determinism
-                    // PORT: Go `slices.BinarySearch` gives the first index
-                    // whose value is not less than `neighbor`.
-                    let pos = queue.partition_point(|&q| q < neighbor);
-                    queue.insert(pos, neighbor);
-                }
-            }
-        }
-        order.into_iter().map(move |n| (n, self.node_data(n)))
-    }
-
-    /// Go `IsAcyclic`: true if the graph contains no cycles. Uses iterative
-    /// DFS with recursion stack tracking to detect back edges.
-    #[must_use]
-    pub fn is_acyclic(&self) -> bool {
-        let mut visited: FxHashSet<NodeIndex> = FxHashSet::default();
-        let mut recursion_stack: FxHashSet<NodeIndex> = FxHashSet::default();
-
-        for start_node in self.nodes.keys().copied() {
-            if visited.contains(&start_node) {
-                continue;
-            }
-
-            let mut stack = vec![IsAcyclicStackEntry {
-                node: start_node,
-                neighbor_idx: 0,
-            }];
-            visited.insert(start_node);
-            recursion_stack.insert(start_node);
-
-            while let Some(top) = stack.last_mut() {
-                let neighbors = self.sorted_neighbors_directed(top.node, Direction::Outgoing);
-
-                if (top.neighbor_idx as usize) < neighbors.len() {
-                    let neighbor = neighbors[top.neighbor_idx as usize];
-                    top.neighbor_idx += 1;
-
-                    if recursion_stack.contains(&neighbor) {
-                        return false;
-                    }
-                    if !visited.contains(&neighbor) {
-                        visited.insert(neighbor);
-                        recursion_stack.insert(neighbor);
-                        stack.push(IsAcyclicStackEntry {
-                            node: neighbor,
-                            neighbor_idx: 0,
-                        });
-                    }
-                } else {
-                    let node = top.node;
-                    recursion_stack.remove(&node);
-                    stack.pop();
-                }
-            }
-        }
-
-        true
     }
 
     /// Go `ToMermaid`: renders the graph as a Mermaid flowchart diagram
@@ -821,47 +333,6 @@ impl<N, E> Graph<N, E> {
 
         lines.join("\n")
     }
-}
-
-/// Go `Clone`: a deep copy of the graph. Node and edge data values are
-/// shallow-copied, but all internal maps and slices are independently
-/// allocated.
-impl<N: Clone, E: Clone> Clone for Graph<N, E> {
-    fn clone(&self) -> Self {
-        let mut c = Graph {
-            nodes: BTreeMap::new(),
-            edges: BTreeMap::new(),
-            adjacency: FxHashMap::with_capacity_and_hasher(
-                self.adjacency.len(),
-                Default::default(),
-            ),
-            reverse_adjacency: FxHashMap::with_capacity_and_hasher(
-                self.reverse_adjacency.len(),
-                Default::default(),
-            ),
-            next_node_index: self.next_node_index,
-            next_edge_index: self.next_edge_index,
-        };
-        c.nodes
-            .extend(self.nodes.iter().map(|(k, v)| (*k, v.clone())));
-        c.edges
-            .extend(self.edges.iter().map(|(k, v)| (*k, v.clone())));
-        for (k, v) in &self.adjacency {
-            c.adjacency.insert(*k, v.clone());
-        }
-        for (k, v) in &self.reverse_adjacency {
-            c.reverse_adjacency.insert(*k, v.clone());
-        }
-        c
-    }
-}
-
-/// Go `dfsPostOrderEntry`: used by `DFSPostOrder` for the two-phase stack
-/// approach.
-#[derive(Clone, Copy, Debug)]
-pub struct DfsPostOrderEntry {
-    pub node: NodeIndex,
-    pub expanded: bool,
 }
 
 /// Go `escapeMermaidLabel`: escapes special characters in a Mermaid label.

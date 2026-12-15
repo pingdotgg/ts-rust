@@ -15,50 +15,6 @@ impl Checker {
         f(self, a, b)
     }
 
-    // PORT: takes the plain Go message. A caller that defers the "cannot
-    // find name" message calls the `resolve_name` field with a `NameNotFound`.
-    pub fn resolve_name(
-        &mut self,
-        location: Node,
-        name: &str,
-        meaning: SymbolFlags,
-        name_not_found_message: Option<&'static Message>,
-        is_use: bool,
-        exclude_globals: bool,
-    ) -> SymbolId {
-        let f = self.resolve_name.clone();
-        f(
-            self,
-            location,
-            name,
-            meaning,
-            name_not_found_message.map(NameNotFound::Message),
-            is_use,
-            exclude_globals,
-        )
-    }
-
-    pub fn resolve_name_for_symbol_suggestion(
-        &mut self,
-        location: Node,
-        name: &str,
-        meaning: SymbolFlags,
-        name_not_found_message: Option<&'static Message>,
-        is_use: bool,
-        exclude_globals: bool,
-    ) -> SymbolId {
-        let f = self.resolve_name_for_symbol_suggestion.clone();
-        f(
-            self,
-            location,
-            name,
-            meaning,
-            name_not_found_message.map(NameNotFound::Message),
-            is_use,
-            exclude_globals,
-        )
-    }
-
     pub fn get_global_es_symbol_type(&mut self) -> TypeId {
         let f = self.get_global_es_symbol_type.clone();
         f(self)
@@ -338,15 +294,13 @@ impl Checker {
     /// first two worker tests run inline here, because they answer most calls.
     #[inline]
     pub fn could_contain_type_variables(&mut self, t: TypeId) -> bool {
-        let ty = t;
-        if !ty.flags().intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE) {
+        if !t.flags().intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE) {
             return false;
         }
-        if ty
-            .object_flags()
+        if t.object_flags()
             .intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED)
         {
-            return ty
+            return t
                 .object_flags()
                 .intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES);
         }
@@ -356,10 +310,5 @@ impl Checker {
     pub fn is_string_index_signature_only_type(&mut self, t: TypeId) -> bool {
         let f = self.is_string_index_signature_only_type.clone();
         f(self, t)
-    }
-
-    pub fn mark_node_assignments(&mut self, node: Node) -> bool {
-        let f = self.mark_node_assignments.clone();
-        f(self, node)
     }
 }

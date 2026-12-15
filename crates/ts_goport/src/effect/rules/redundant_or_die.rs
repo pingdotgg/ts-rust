@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/redundant_or_die.go RedundantOrDie
 pub static REDUNDANT_OR_DIE: Rule = Rule {
     name: "redundantOrDie",
-    group: "style",
-    description: "Suggests hoisting a repeated trailing Effect.orDie from every yield in an Effect generator",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377096, 377097],
     run: run_redundant_or_die,
 };
@@ -206,11 +203,7 @@ fn analyze_redundant_generator_or_die_candidate(
             return false;
         }
 
-        let yield_expr = expr;
-        if yield_expr.is_nil()
-            || yield_expr.asterisk_token().is_nil()
-            || yield_expr.expression().is_nil()
-        {
+        if expr.is_nil() || expr.asterisk_token().is_nil() || expr.expression().is_nil() {
             return false;
         }
 

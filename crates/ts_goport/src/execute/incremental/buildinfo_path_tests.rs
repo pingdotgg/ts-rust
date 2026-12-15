@@ -556,7 +556,7 @@ fn test_module_deletion_preserves_unrelated_cached_diagnostics() {
         );
         let files = current.with(Program::get_source_files);
         for file in files {
-            let path = current.with(|_| Path(source_file_info(file).path.clone()));
+            let path = current.with(|_| source_file_info(file).path().clone());
             let previous = old
                 .program
                 .snapshot
@@ -727,7 +727,7 @@ fn test_for_each_deleted_file_visits_every_removed_path() {
                         expected.push(path.clone());
                     }
                 }
-                current.insert(Path("/new.ts".into()), FileInfo::default());
+                current.insert(Path::from("/new.ts"), FileInfo::default());
                 let mut actual = Vec::new();
                 for_each_deleted_file(
                     |callback| {
@@ -754,7 +754,7 @@ fn test_for_each_deleted_file_visits_every_removed_path() {
             }
         }
     }
-    let mut order = ["/first.ts", "/second.ts", "/third.ts", "/fourth.ts"].map(|p| Path(p.into()));
+    let mut order = ["/first.ts", "/second.ts", "/third.ts", "/fourth.ts"].map(Path::from);
     visit_orders(&mut order, 0);
 }
 
@@ -796,7 +796,7 @@ fn test_global_deletion_preserves_skipped_library_diagnostics() {
             program
                 .get_source_files()
                 .into_iter()
-                .map(|file| Path(source_file_info(file).path.clone()))
+                .map(|file| source_file_info(file).path().clone())
                 .filter(|path| program.is_source_file_default_library(path))
                 .collect()
         });

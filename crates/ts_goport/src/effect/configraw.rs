@@ -238,11 +238,9 @@ fn get_effect_plugin_raw(
 const CONFIG_DIR_TEMPLATE_LOWER: &str = "${configdir}";
 
 // Go: effectconfigraw/hooks.go:323 startsWithConfigDirTemplate
-// PORT: Go `strings.ToLower` (`strings_to_lower`), not `to_lowercase`:
-// `${confİgDir}` (U+0130) starts with the template in Go.
+// `${confİgDir}` (U+0130) starts with the template.
 fn starts_with_config_dir_template(value: &str) -> bool {
-    crate::frontend::tsoptions::decls::strings_to_lower(value)
-        .starts_with(CONFIG_DIR_TEMPLATE_LOWER)
+    crate::gostd::strings::to_lower(value).starts_with(CONFIG_DIR_TEMPLATE_LOWER)
 }
 
 #[cfg(test)]

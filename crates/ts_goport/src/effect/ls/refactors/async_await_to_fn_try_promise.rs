@@ -21,9 +21,6 @@ use crate::prelude::*;
 
 // Go: refactors/async_await_to_fn_try_promise.go:14 AsyncAwaitToFnTryPromise
 pub static ASYNC_AWAIT_TO_FN_TRY_PROMISE: Refactor = Refactor {
-    name: "asyncAwaitToFnTryPromise",
-    description: "Convert async/await to Effect.fn (with error handling)",
-    kind: "rewrite.effect.asyncAwaitToFnTryPromise",
     run: run_async_await_to_fn_try_promise,
 };
 

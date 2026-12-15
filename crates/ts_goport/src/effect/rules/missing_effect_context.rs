@@ -13,10 +13,7 @@ use crate::prelude::*;
 /// Effect with fewer or no requirements.
 pub static MISSING_EFFECT_CONTEXT: Rule = Rule {
     name: "missingEffectContext",
-    group: "correctness",
-    description: "Detects Effect values with unhandled context requirements",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377004],
     run: run_missing_effect_context,
 };

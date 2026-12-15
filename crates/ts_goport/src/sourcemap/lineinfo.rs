@@ -1,7 +1,5 @@
 //! Port of Go `sourcemap/lineinfo.go`.
 
-use crate::prelude::*;
-
 // Go: sourcemap/lineinfo.go:5 ECMALineInfo
 // PORT: Go `core.ECMALineStarts` is a slice of `core.TextPos`; here `Vec<i32>`.
 // The unexported fields are `pub` because source_mapper.rs (same Go package)

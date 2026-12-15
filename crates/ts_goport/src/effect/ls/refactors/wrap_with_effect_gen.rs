@@ -10,9 +10,6 @@ use crate::prelude::*;
 
 // Go: refactors/wrap_with_effect_gen.go:13 WrapWithEffectGen
 pub static WRAP_WITH_EFFECT_GEN: Refactor = Refactor {
-    name: "wrapWithEffectGen",
-    description: "Wrap with Effect.gen",
-    kind: "rewrite.effect.wrapWithEffectGen",
     run: run_wrap_with_effect_gen,
 };
 

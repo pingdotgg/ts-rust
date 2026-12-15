@@ -1,48 +1,135 @@
 //! Port of tspath/path.go and tspath/ignoredpaths.go.
 
+use crate::frontend::json_ext::unmarshal_string_as;
+use crate::frontend::json_shape::{Custom, Json};
 use crate::frontend::prelude::*;
 
 use super::dynamic::{
     DYNAMIC_URI_FILE_NAME_PREFIX, canonical_dynamic_uri_path, is_encoded_dynamic_file_name,
 };
-use crate::gostd::unicode;
+use crate::gostd::{strings, unicode};
+use goport_cell::atom::Atom;
 use std::borrow::Cow;
 
 // Go: tspath/path.go:14 Path (at 673a5f17d713; ts#64159 renames it PathKey, tspath/pathkey.go:15)
 // PORT: Go `type Path string`. A newtype keeps the Go method set
-// (`GetDirectoryPath`, `ContainsPath`, ...). `Deref<Target = str>` and
-// `Borrow<str>` stand in for Go `string(p)`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Path(pub String);
+// (`GetDirectoryPath`, `ContainsPath`, ...). `Deref<Target = str>` stands in
+// for Go `string(p)`.
+// PERF: an interned text, so a copy is 4 bytes and `==` is one test. The
+// loader and the tables of a program use it as the key of a file: with
+// strings, VS Code spent a quarter of the loader's time in copies and compares.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Path(Atom);
 
-goport_cell::shape_newtype!(crate::frontend::json_shape::Json, Path, "tspath.Path");
+/// A JSON string, as the Go type.
+impl Custom<Json> for Path {
+    const NAME: &'static str = "tspath.Path";
 
-impl Path {
-    pub fn as_str(&self) -> &str {
-        &self.0
+    fn write(&self, enc: &mut String) -> Result<(), JsonError> {
+        append_json_quote(enc, self);
+        Ok(())
     }
 
+    fn read(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
+        let mut text = String::new();
+        unmarshal_string_as(dec, &mut text, Self::NAME)?;
+        *self = Self::from(text);
+        Ok(())
+    }
+
+    fn is_zero(&self) -> bool {
+        self.is_empty()
+    }
+}
+goport_cell::shape_custom!(Json, Path);
+
+// By hand: a build with `-Zfmt-debug=shallow` cuts a derive to `Path`, and the
+// language server logs this text.
+impl std::fmt::Debug for Path {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Path").field(&self.0).finish()
+    }
+}
+
+impl Path {
+    pub const EMPTY: Self = Self(Atom::EMPTY);
+
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        self.0.as_str()
+    }
+
+    #[must_use]
     pub fn into_string(self) -> String {
-        self.0
+        self.as_str().to_string()
+    }
+
+    /// The path as the key of a table that nothing iterates.
+    #[must_use]
+    pub fn id(&self) -> PathId {
+        PathId(self.0.bits())
+    }
+
+    /// A hash of the text.
+    #[must_use]
+    pub fn content_hash(&self) -> u32 {
+        self.0.hash()
+    }
+
+    /// The path with this text when something made it. A map has no other
+    /// path, so a lookup by text does not need to make one.
+    #[must_use]
+    pub fn find(text: &str) -> Option<Self> {
+        Atom::get(text).map(Self)
+    }
+}
+
+/// The handle of a `Path`. Its hash reads no text, and another run has other
+/// handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PathId(u32);
+
+impl From<&str> for Path {
+    fn from(text: &str) -> Self {
+        Self(Atom::new(text))
+    }
+}
+
+impl From<String> for Path {
+    fn from(text: String) -> Self {
+        Self::from(text.as_str())
+    }
+}
+
+/// The hash of the text, so the order of a hash map is the same in each run.
+impl std::hash::Hash for Path {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u32(self.0.hash());
+    }
+}
+
+impl PartialOrd for Path {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Path {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
     }
 }
 
 impl std::ops::Deref for Path {
     type Target = str;
     fn deref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::borrow::Borrow<str> for Path {
-    fn borrow(&self) -> &str {
-        &self.0
+        self.as_str()
     }
 }
 
 impl std::fmt::Display for Path {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.as_str())
     }
 }
 
@@ -58,64 +145,9 @@ const URL_SCHEME_SEPARATOR: &str = "://";
 // the Go functions that tspath calls, so no other unit's names are claimed.
 // ---------------------------------------------------------------------------
 
-// PORT: simple uppercase. A multi-rune full uppercase (for example U+00DF)
-// has no simple mapping in UnicodeData, so the rune stays the same.
-fn simple_to_upper(c: char) -> char {
-    let mut u = c.to_uppercase();
-    match (u.next(), u.next()) {
-        (Some(single), None) => single,
-        _ => c,
-    }
-}
-
-// PORT: simple case fold key. Two runes are in the same Go `unicode.SimpleFold`
-// orbit when their keys are equal. The key is lower(upper(c)) with simple
-// mappings. U+0131 (dotless i) has only a Turkic fold entry, so its orbit is
-// itself, like Go. U+0130 stays itself because it has no simple lowercase
-// other than through the full mapping. Rust and Go can use different Unicode
-// versions; this matters only for runes added between those versions.
-fn simple_fold_key(c: char) -> char {
-    if c == '\u{0131}' {
-        return c;
-    }
-    let u = simple_to_upper(c);
-    let mut l = u.to_lowercase();
-    match (l.next(), l.next()) {
-        (Some(single), None) => single,
-        _ => u,
-    }
-}
-
 // Go: stringutil/compare.go:9 EquateStringCaseInsensitive
-// PORT: Go `strings.EqualFold`. Each rune pair must be equal, ASCII case
-// equal, or in the same simple fold orbit (see `simple_fold_key`).
 fn equate_string_case_insensitive(a: &str, b: &str) -> bool {
-    let mut ai = a.chars();
-    let mut bi = b.chars();
-    loop {
-        match (ai.next(), bi.next()) {
-            (None, None) => return true,
-            (Some(sr), Some(tr)) => {
-                if sr == tr {
-                    continue;
-                }
-                let (sr, tr) = if tr < sr { (tr, sr) } else { (sr, tr) };
-                if (tr as u32) < 0x80 {
-                    // ASCII only, sr/tr must be upper/lower case
-                    if sr.is_ascii_uppercase() && tr as u32 == sr as u32 + ('a' as u32 - 'A' as u32)
-                    {
-                        continue;
-                    }
-                    return false;
-                }
-                if simple_fold_key(sr) == simple_fold_key(tr) {
-                    continue;
-                }
-                return false;
-            }
-            _ => return false,
-        }
-    }
+    strings::equal_fold(a.as_bytes(), b.as_bytes())
 }
 
 // Go: stringutil/compare.go:15 EquateStringCaseSensitive
@@ -524,7 +556,7 @@ pub fn get_directory_path_from_normalized(path: &str) -> &str {
 impl Path {
     // Go: tspath/path.go:263 Path.GetDirectoryPath
     pub fn get_directory_path(&self) -> Path {
-        Path(get_directory_path(&self.0))
+        Path::from(get_directory_path(self))
     }
 }
 
@@ -904,34 +936,51 @@ fn simple_normalize_path(path: &str) -> Option<String> {
 // hasRelativePathSegment reports whether p contains ".", "..", "./", "../", "/.", "/..", "//", "/./", or "/../".
 fn has_relative_path_segment(p: &str) -> bool {
     // PORT: the answer is true exactly when a segment is "." or ".." or
-    // empty between two slashes. memchr jumps from '/' to '/' and tests
-    // only the bytes after it, so a `node_modules/.pnpm` segment (a dot
-    // that starts a name) does not need the byte loop of Go.
+    // empty between two slashes.
     let fast = has_dot_or_empty_segment(p.as_bytes());
     debug_assert_eq!(fast, has_relative_path_segment_go(p), "{p}");
     fast
 }
 
 /// True when a segment of `b` is "." or "..", or a slash follows a slash.
-/// Two SIMD searches, for "//" and for "/." (a dot that starts a segment,
-/// rare in a path), cost less than a search per slash.
 fn has_dot_or_empty_segment(b: &[u8]) -> bool {
-    static SLASH_SLASH: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
-        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"//"));
-    static SLASH_DOT: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
-        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"/."));
-    // The segment that starts at `i` is "." or "..".
-    let dot_segment = |i: usize| match b.get(i) {
-        Some(b'.') => match b.get(i + 1) {
-            None | Some(b'/') => true,
-            Some(b'.') => matches!(b.get(i + 2), None | Some(b'/')),
-            Some(_) => false,
-        },
-        _ => false,
+    // True when `b` starts with a slash or with the segment "." or "..".
+    let starts_with_one = |b: &[u8]| {
+        matches!(
+            b,
+            [b'/', ..] | [b'.'] | [b'.', b'/', ..] | [b'.', b'.'] | [b'.', b'.', b'/', ..]
+        )
     };
-    dot_segment(0)
-        || SLASH_SLASH.find(b).is_some()
-        || SLASH_DOT.find_iter(b).any(|i| dot_segment(i + 1))
+    if b.first() == Some(&b'.') && starts_with_one(b) {
+        return true;
+    }
+    // PERF: "//" and "/." are rare, so look for them in 8 byte pairs at once.
+    // '.' and '/' differ in the lowest bit: a byte of `pairs` is 0 for each
+    // of the two. The lowest bit of `zeros` is in the first 0 byte.
+    const SLASHES: u64 = u64::from_ne_bytes([b'/'; 8]);
+    const ONES: u64 = u64::from_ne_bytes([1; 8]);
+    let mut rest = b;
+    while let Some(window) = rest.first_chunk::<9>() {
+        let word = |bytes: Option<&[u8; 8]>| u64::from_le_bytes(*bytes.expect("8 of 9 bytes"));
+        let (bytes, next) = (word(window.first_chunk()), word(window.last_chunk()));
+        let pairs = (bytes ^ SLASHES) | ((next | ONES) ^ SLASHES);
+        let zeros = pairs.wrapping_sub(ONES) & !pairs & (ONES << 7);
+        if zeros == 0 {
+            rest = &rest[8..];
+            continue;
+        }
+        rest = &rest[zeros.trailing_zeros() as usize / 8 + 1..];
+        if starts_with_one(rest) {
+            return true;
+        }
+    }
+    while let [first, after @ ..] = rest {
+        if *first == b'/' && starts_with_one(after) {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }
 
 // Go: tspath/path.go:554 hasRelativePathSegment (the debug check of
@@ -1173,10 +1222,10 @@ impl Path {
     // `tasksSeenByNameIgnoreCase`.
     #[must_use]
     pub fn case_insensitive_key(&self) -> String {
-        if is_encoded_dynamic_file_name(&self.0) {
-            return self.0.clone();
+        if is_encoded_dynamic_file_name(self) {
+            return self.as_str().to_string();
         }
-        to_file_name_lower_case(&self.0)
+        to_file_name_lower_case(self)
     }
 }
 
@@ -1189,9 +1238,9 @@ pub fn to_path(file_name: &str, base_path: &str, use_case_sensitive_file_names: 
     // (`normalize_path`), so only the canonical copy is made.
     if is_rooted_disk_path(file_name) && is_normalized_path(file_name) {
         if is_encoded_dynamic_file_name(file_name) {
-            return Path(canonical_dynamic_uri_path(file_name).into_owned());
+            return Path::from(canonical_dynamic_uri_path(file_name).into_owned());
         }
-        return Path(get_canonical_file_name(
+        return Path::from(get_canonical_file_name(
             file_name,
             use_case_sensitive_file_names,
         ));
@@ -1202,9 +1251,9 @@ pub fn to_path(file_name: &str, base_path: &str, use_case_sensitive_file_names: 
         get_normalized_absolute_path(file_name, base_path)
     };
     if is_encoded_dynamic_file_name(&non_canonicalized_path) {
-        return Path(canonical_dynamic_uri_path(&non_canonicalized_path).into_owned());
+        return Path::from(canonical_dynamic_uri_path(&non_canonicalized_path).into_owned());
     }
-    Path(get_canonical_file_name(
+    Path::from(get_canonical_file_name(
         &non_canonicalized_path,
         use_case_sensitive_file_names,
     ))
@@ -1243,7 +1292,7 @@ pub fn remove_trailing_directory_separator(path: &str) -> &str {
 impl Path {
     // Go: tspath/path.go:714 Path.RemoveTrailingDirectorySeparator
     pub fn remove_trailing_directory_separator(&self) -> Path {
-        Path(remove_trailing_directory_separator(&self.0).to_string())
+        Path::from(remove_trailing_directory_separator(self).to_string())
     }
 }
 
@@ -1268,7 +1317,7 @@ pub fn ensure_trailing_directory_separator(path: &str) -> String {
 impl Path {
     // Go: tspath/path.go:728 Path.EnsureTrailingDirectorySeparator
     pub fn ensure_trailing_directory_separator(&self) -> Path {
-        Path(ensure_trailing_directory_separator(&self.0))
+        Path::from(ensure_trailing_directory_separator(self))
     }
 }
 
@@ -1965,7 +2014,7 @@ impl Path {
     // `contains_path_key`: the roots compare without case ("C:/x" holds
     // "c:/x/a" on a case-sensitive file system).
     pub fn contains_path(&self, child: &Path) -> bool {
-        contains_path_key(&self.0, &child.0)
+        contains_path_key(self, child)
     }
 }
 
@@ -2031,7 +2080,7 @@ impl Path {
         &self,
         mut callback: impl FnMut(Path) -> (T, bool),
     ) -> (T, bool) {
-        for_each_ancestor_directory(&self.0, |directory| callback(Path(directory.to_string())))
+        for_each_ancestor_directory(self, |directory| callback(Path::from(directory)))
     }
 }
 
@@ -2254,7 +2303,7 @@ mod relative_segment_tests {
                 }
                 for case_sensitive in [true, false] {
                     assert_eq!(
-                        to_path(path, "/base/Dir", case_sensitive).0,
+                        to_path(path, "/base/Dir", case_sensitive).as_str(),
                         slow_to_path(path, "/base/Dir", case_sensitive),
                         "{path} {case_sensitive}"
                     );
@@ -2264,7 +2313,7 @@ mod relative_segment_tests {
     }
 
     /// The fast `has_relative_path_segment` gives Go's answer for every path
-    /// of up to 8 bytes over '.', '/' and 'a'.
+    /// of up to 8 bytes over '.', '/' and 'a', also inside a longer path.
     #[test]
     fn has_relative_path_segment_matches_go() {
         let mut level = vec![String::new()];
@@ -2274,11 +2323,17 @@ mod relative_segment_tests {
                 .flat_map(|path| ['.', '/', 'a'].map(|c| format!("{path}{c}")))
                 .collect();
             for path in &level {
-                assert_eq!(
-                    has_dot_or_empty_segment(path.as_bytes()),
-                    has_relative_path_segment_go(path),
-                    "{path}"
-                );
+                for path in [
+                    path.clone(),
+                    format!("/node_modules{path}/index"),
+                    format!("/node_modules/abc{path}"),
+                ] {
+                    assert_eq!(
+                        has_dot_or_empty_segment(path.as_bytes()),
+                        has_relative_path_segment_go(&path),
+                        "{path}"
+                    );
+                }
             }
         }
     }
@@ -2295,11 +2350,11 @@ mod unicode_case_tests {
     #[test]
     fn to_path_lowers_unicode_17_letters() {
         assert_eq!(
-            to_path("/Proj/\u{A7CB}\u{10D50}.ts", "/", false).0,
+            to_path("/Proj/\u{A7CB}\u{10D50}.ts", "/", false).as_str(),
             "/proj/\u{264}\u{10D70}.ts"
         );
         assert_eq!(
-            to_path("/Proj/\u{A7CB}.ts", "/", true).0,
+            to_path("/Proj/\u{A7CB}.ts", "/", true).as_str(),
             "/Proj/\u{A7CB}.ts"
         );
         assert_eq!(

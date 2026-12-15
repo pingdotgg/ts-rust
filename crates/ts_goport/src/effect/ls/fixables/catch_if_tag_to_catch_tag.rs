@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: fixables/catch_if_tag_to_catch_tag.go:12 CatchIfTagToCatchTagFix
 pub static CATCH_IF_TAG_TO_CATCH_TAG_FIX: Fixable = Fixable {
-    name: "catchIfTagToCatchTag",
-    description: "Replace Effect.catchIf with Effect.catchTag",
-    // Go: tsdiag.Effect_catchTag_expresses_tagged_error_recovery_more_directly_than_Effect_catchIf_with_a_tag_equality_predicate_effect_catchIfTagToCatchTag
     error_codes: &[377131],
     fix_ids: &["catchIfTagToCatchTag_fix"],
     run: run_catch_if_tag_to_catch_tag_fix,

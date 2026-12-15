@@ -57,7 +57,7 @@ pub struct ResultDispatch {
 #[derive(Clone, Debug)]
 pub struct ParsedReturningDispatch {
     pub node: Node,
-    pub params: Vec<Node>,
+    pub params: NodeSlice,
     pub body: Node,
     pub dispatch: Rc<ResultDispatch>,
 }
@@ -113,14 +113,9 @@ pub fn parse_returning_dispatch(node: Node) -> Option<Rc<ParsedReturningDispatch
     }
 
     let dispatch = parse_result_dispatch(body)?;
-    let parameters = get_function_like_parameters(node);
-    let mut params: Vec<Node> = Vec::new();
-    if parameters.is_some() {
-        params = parameters.nodes().to_vec();
-    }
     Some(Rc::new(ParsedReturningDispatch {
         node,
-        params,
+        params: get_function_like_parameters(node).nodes(),
         body,
         dispatch,
     }))
@@ -143,7 +138,7 @@ fn parse_result_dispatch_block(node: Node) -> Option<ResultDispatchSyntax> {
         return None;
     }
     // PORT: Go `block.Statements == nil` reads as an empty list here.
-    let statements = node.statements().to_vec();
+    let statements = node.statements();
     if statements.is_empty() {
         return None;
     }
@@ -181,9 +176,9 @@ fn parse_result_dispatch_switch(node: Node) -> Option<ResultDispatchSyntax> {
         return None;
     }
 
-    let clause_nodes = clauses.nodes().to_vec();
+    let clause_nodes = clauses.nodes();
     let mut dispatch = ResultDispatchSyntax::default();
-    for (index, clause_node) in clause_nodes.iter().copied().enumerate() {
+    for (index, clause_node) in clause_nodes.iter().enumerate() {
         if clause_node.is_nil()
             || (clause_node.kind() != SyntaxKind::CaseClause
                 && clause_node.kind() != SyntaxKind::DefaultClause)
@@ -192,7 +187,7 @@ fn parse_result_dispatch_switch(node: Node) -> Option<ResultDispatchSyntax> {
         }
         // PORT: Go `clause.Statements == nil` returns nil; the port reads it
         // as an empty list, which `singleResultDispatchReturn` also rejects.
-        let result = single_result_dispatch_return(&clause_node.statements().to_vec());
+        let result = single_result_dispatch_return(&clause_node.statements());
         if result.is_nil() {
             return None;
         }
@@ -449,7 +444,7 @@ fn single_result_dispatch_embedded_return(statement: Node) -> Node {
     }
     // PORT: Go `block.Statements == nil` returns nil; the port reads it as
     // an empty list, which `singleResultDispatchReturn` also rejects.
-    single_result_dispatch_return(&statement.statements().to_vec())
+    single_result_dispatch_return(&statement.statements())
 }
 
 fn single_result_dispatch_return(statements: &[Node]) -> Node {
@@ -463,8 +458,7 @@ fn single_result_dispatch_return(statements: &[Node]) -> Node {
 }
 
 /// Go `unwrapResultDispatchExpression`.
-pub fn unwrap_result_dispatch_expression(node: Node) -> Node {
-    let mut node = node;
+pub fn unwrap_result_dispatch_expression(mut node: Node) -> Node {
     while node.is_some() {
         match node.kind() {
             SyntaxKind::ParenthesizedExpression

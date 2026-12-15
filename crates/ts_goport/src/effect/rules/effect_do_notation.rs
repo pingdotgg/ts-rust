@@ -9,10 +9,7 @@ use crate::prelude::*;
 /// EffectDoNotation suggests using Effect.gen or Effect.fn instead of Effect.Do.
 pub static EFFECT_DO_NOTATION: Rule = Rule {
     name: "effectDoNotation",
-    group: "style",
-    description: "Suggests using Effect.gen or Effect.fn instead of the Effect.Do notation helpers",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377085],
     run: run_effect_do_notation,
 };
@@ -44,7 +41,7 @@ pub struct EffectDoNotationMatch {
 pub fn analyze_effect_do_notation(tp: &mut TypeParser<'_>, sf: Node) -> Vec<EffectDoNotationMatch> {
     let mut matches = Vec::new();
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4). A match is not walked into.
+    // order. A match is not walked into.
     tp.node_order(sf).walk_preorder(|n| {
         if tp.is_node_reference_to_effect_module_api(n, member!("Do")) {
             matches.push(EffectDoNotationMatch {

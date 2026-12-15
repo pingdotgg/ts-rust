@@ -34,15 +34,13 @@ impl TypeParser<'_> {
                     let mut property_name: &str = "";
                     match entity.kind() {
                         SyntaxKind::PropertyAccessExpression => {
-                            let access = entity;
-                            receiver = access.expression();
-                            property_name = access.name().text();
+                            receiver = entity.expression();
+                            property_name = entity.name().text();
                         }
                         SyntaxKind::ElementAccessExpression => {
-                            let access = entity;
-                            if is_string_literal_like(access.argument_expression()) {
-                                receiver = access.expression();
-                                property_name = access.argument_expression().text();
+                            if is_string_literal_like(entity.argument_expression()) {
+                                receiver = entity.expression();
+                                property_name = entity.argument_expression().text();
                             }
                         }
                         _ => {}

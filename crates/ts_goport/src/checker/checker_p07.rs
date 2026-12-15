@@ -17,6 +17,11 @@
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
+use goport_cell::atom::Known;
+
+const NEXT: Known = Known::new("next");
+const RETURN: Known = Known::new("return");
+const THROW: Known = Known::new("throw");
 
 impl Checker {
     // Go: checker/checker.go:5921 hasExportedMembersOfKind
@@ -171,8 +176,8 @@ impl Checker {
             if parent_type.is_some() && !is_binding_pattern(prop_name_name) {
                 let expr_type = self.get_literal_type_from_property_name(prop_name_name);
                 if self.is_type_usable_as_property_name(expr_type) {
-                    let name_text = self.get_property_name_from_type(expr_type);
-                    let property = self.get_property_of_type(parent_type, &name_text);
+                    let name_text = self.get_property_name_from_type_as_name(expr_type);
+                    let property = self.get_property_of_type(parent_type, name_text);
                     if property.is_some() {
                         self.mark_property_as_referenced(
                             property,
@@ -517,10 +522,9 @@ impl Checker {
             if !is_identifier(name) {
                 panic!("Identifier expected");
             }
-            let local_declaration_symbol = (self.resolve_name.clone())(
-                self,
+            let local_declaration_symbol = self.resolve_name(
                 node,
-                name.text(),
+                name.text_name(),
                 SymbolFlags::VARIABLE,
                 None,  /*nameNotFoundMessage*/
                 false, /*isUse*/
@@ -1461,21 +1465,21 @@ impl Checker {
         let next = self.get_iteration_types_of_method(
             t,
             r,
-            "next",
+            NEXT,
             error_node,
             diagnostic_output.as_deref_mut(),
         );
         let return_ = self.get_iteration_types_of_method(
             t,
             r,
-            "return",
+            RETURN,
             error_node,
             diagnostic_output.as_deref_mut(),
         );
         let throw = self.get_iteration_types_of_method(
             t,
             r,
-            "throw",
+            THROW,
             error_node,
             diagnostic_output.as_deref_mut(),
         );
@@ -1487,20 +1491,20 @@ impl Checker {
         &mut self,
         t: TypeId,
         resolver: &IterationTypesResolver,
-        method_name: &str,
+        method_name: Known,
         error_node: Node,
         mut diagnostic_output: Option<&mut Vec<Diagnostic>>,
     ) -> IterationTypes {
         let method = self.get_property_of_type(t, method_name);
         // Ignore 'return' or 'throw' if they are missing.
-        if method.is_nil() && method_name != "next" {
+        if method.is_nil() && method_name != NEXT {
             return IterationTypes::default();
         }
         let mut method_type = TypeId::NIL;
         if method.is_some()
-            && !(method_name == "next" && method.flags().intersects(SymbolFlags::OPTIONAL))
+            && !(method_name == NEXT && method.flags().intersects(SymbolFlags::OPTIONAL))
         {
-            if method_name == "next" {
+            if method_name == NEXT {
                 method_type = self.get_type_of_symbol(method);
             } else {
                 let method_symbol_type = self.get_type_of_symbol(method);
@@ -1522,7 +1526,7 @@ impl Checker {
         }
         if method_signatures.is_empty() {
             if error_node.is_some() {
-                let diagnostic = if method_name == "next" {
+                let diagnostic = if method_name == NEXT {
                     resolver.must_have_a_next_method_diagnostic
                 } else {
                     resolver.must_be_a_method_diagnostic
@@ -1561,7 +1565,7 @@ impl Checker {
                 let type_parameters = global_type.type_parameters();
                 let mapper = method_type.mapper();
                 let mut next_type = TypeId::NIL;
-                if method_name == "next" {
+                if method_name == NEXT {
                     next_type = self.get_mapped_type(type_parameters[2], mapper);
                 }
                 let yield_type = self.get_mapped_type(type_parameters[0], mapper);
@@ -1577,7 +1581,7 @@ impl Checker {
         let mut method_parameter_types: Vec<TypeId> = Vec::new();
         let mut method_return_types: Vec<TypeId> = Vec::new();
         for signature in method_signatures {
-            if method_name != "throw" && !signature.parameters().is_empty() {
+            if method_name != THROW && !signature.parameters().is_empty() {
                 let parameter_type = self.get_type_at_position(signature, 0);
                 method_parameter_types.push(parameter_type);
             }
@@ -1588,7 +1592,7 @@ impl Checker {
         // `return()` method, respectively.
         let mut return_types: Vec<TypeId> = Vec::new();
         let mut next_type = TypeId::NIL;
-        if method_name != "throw" {
+        if method_name != THROW {
             // PORT: Go `methodParameterTypes != nil` is true exactly when at least one
             // element was appended.
             let method_parameter_type = if !method_parameter_types.is_empty() {
@@ -1596,10 +1600,10 @@ impl Checker {
             } else {
                 self.unknown_type
             };
-            if method_name == "next" {
+            if method_name == NEXT {
                 // The value of `next(value)` is *not* awaited by async generators
                 next_type = method_parameter_type;
-            } else if method_name == "return" {
+            } else if method_name == RETURN {
                 // The value of `return(value)` *is* awaited by async generators
                 let resolved =
                     (resolver.resolve_iteration_type)(self, method_parameter_type, error_node);

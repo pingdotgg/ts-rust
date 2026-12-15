@@ -39,8 +39,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use rustc_hash::FxHashMap;
 
 use crate::core::go_panic;
@@ -50,6 +48,7 @@ use crate::execute::tsc::compile::{Writer, write_str};
 // `scanner_util::GO_STRING_MARKER`); the OS gets their Go bytes (`os_path`).
 use crate::frontend::vfs::osvfs::{filepath_clean, os_mkdir_all, os_path};
 use crate::fswatch::syscall::io_error_text;
+use crate::gostd::compress::gzip;
 use crate::gostd::{GoError, errors};
 
 // Go: pprof/pprof.go:19 makeProfileDir (ts#64832)
@@ -547,7 +546,7 @@ impl ProfileBuilder {
     // build completes and returns the constructed profile.
     // PORT: Go writes a `Sample` message for each profiled stack between
     // the header and the mappings. The port has no samples.
-    fn build(mut self, w: &File) -> io::Result<()> {
+    fn build(mut self, mut w: &File) -> io::Result<()> {
         // Go: b.end = time.Now()
         let end = Instant::now();
 
@@ -581,12 +580,7 @@ impl ProfileBuilder {
 
         self.pb.strings(TAG_PROFILE_STRING_TABLE, &self.strings);
         // Go: gzip.NewWriterLevel(w, gzip.BestSpeed) in newProfileBuilder.
-        // Both write the gzip header with mtime 0, XFL 4 and OS 255.
-        let mut zw = GzEncoder::new(w, Compression::fast());
-        zw.write_all(&self.pb.data)?;
-        // Go: b.zw.Close()
-        zw.finish()?;
-        Ok(())
+        w.write_all(&gzip(&self.pb.data))
     }
 
     // Go: runtime/pprof/proto_other.go:17 readMapping

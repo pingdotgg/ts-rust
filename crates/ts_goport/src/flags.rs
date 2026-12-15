@@ -35,6 +35,17 @@ go_flags!(CheckFlags, u32 {
     IS_DISCRIMINANT_COMPUTED = 0x1000000; // CheckFlagsIsDiscriminantComputed
     IS_DISCRIMINANT = 0x2000000; // CheckFlagsIsDiscriminant
     INDEX_SYMBOL = 0x4000000; // CheckFlagsIndexSymbol
+    // PORT: not in Go. Property of a union: each object constituent that has
+    // it accepts `undefined` (`get_optional_discriminants`).
+    ACCEPTS_UNDEFINED = 0x8000000;
+    // Not in Go: what the binder knows of all declarations of a symbol. A symbol
+    // without the bit can still have such declarations only.
+    NO_MODIFIERS = 0x10000000; // no declaration has combined modifier flags or a private name
+    NO_DEPRECATION = 0x20000000; // no declaration has NodeFlags::POSSIBLY_CONTAINS_DEPRECATED_TAG
+    NO_DYNAMIC_MEMBERS = 0x40000000; // no declaration has a member with a dynamic name
+    PLAIN_DECLARATIONS = 0x30000000;
+    MAYBE_MERGED = 0x80000000; // not in Go: a checker merged the symbol into another one
+    NOT_IN_GO = 0xf8000000;
     SYNTHETIC = 6; // CheckFlagsSynthetic
     NON_UNIFORM_AND_LITERAL = 0xc0; // CheckFlagsNonUniformAndLiteral
     PARTIAL = 0x30; // CheckFlagsPartial
@@ -139,6 +150,13 @@ go_flags!(NodeFlags, u32 {
     POSSIBLY_CONTAINS_DEPRECATED_TAG = 0x4000000; // NodeFlagsPossiblyContainsDeprecatedTag
     UNREACHABLE = 0x8000000; // NodeFlagsUnreachable
     REPARSER_TRANSFORMED_LITERAL = 0x10000000; // NodeFlagsReparserTransformedLiteral
+    // PERF (not in Go): parser context of the nodes in a type literal, an interface, a type
+    // alias, a class property, a static block, a computed name or a decorator.
+    IN_TYPE_OR_PROPERTY = 0x20000000;
+    // PERF (not in Go): parser context of the true type of a conditional type and of the type of
+    // a mapped type.
+    IN_TRUE_OR_MAPPED_TYPE = 0x40000000;
+    NOT_IN_GO = 0x60000000;
     BLOCK_SCOPED = 7; // NodeFlagsBlockScoped
     CONSTANT = 6; // NodeFlagsConstant
     AWAIT_USING = 6; // NodeFlagsAwaitUsing
@@ -456,6 +474,8 @@ go_enum!(CachedTypeKind, i32 {
     DECORATOR_CONTEXT_STATIC = 19; // CachedTypeKindDecoratorContextStatic
     DECORATOR_CONTEXT_PRIVATE = 20; // CachedTypeKindDecoratorContextPrivate
     DECORATOR_CONTEXT_PRIVATE_STATIC = 21; // CachedTypeKindDecoratorContextPrivateStatic
+    SIMPLIFIED_CONDITIONAL_TYPE_FOR_READING = 22; // CachedTypeKindSimplifiedConditionalTypeForReading
+    SIMPLIFIED_CONDITIONAL_TYPE_FOR_WRITING = 23; // CachedTypeKindSimplifiedConditionalTypeForWriting
 });
 
 go_flags!(InferenceFlags, u32 {
@@ -808,6 +828,7 @@ go_flags!(NodeCheckFlags, u32 {
     IN_CHECK_IDENTIFIER = 0x400000; // NodeCheckFlagsInCheckIdentifier
     INITIALIZER_IS_UNDEFINED = 0x1000000; // NodeCheckFlagsInitializerIsUndefined
     INITIALIZER_IS_UNDEFINED_COMPUTED = 0x2000000; // NodeCheckFlagsInitializerIsUndefinedComputed
+    SIGNATURE_DEFERRED = 0x4000000; // PORT: not in Go (`Checker::is_foreign_file_node`)
 });
 
 go_flags!(TypeFlags, u32 {

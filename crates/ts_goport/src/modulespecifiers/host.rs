@@ -124,80 +124,6 @@ fn write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The caches that Go keeps on one program.
-#[derive(Default)]
-struct ProgramCaches {
-    /// Go: compiler/program.go knownSymlinks (a lazily computed value).
-    known_symlinks: Option<Rc<KnownSymlinks>>,
-    /// Go: compiler/program.go opts.TypingsLocation, which is also the
-    /// `typingsLocation` of the program's resolver. See `typings_location`.
-    typings_location: Option<Rc<str>>,
-}
-
-/// The most programs whose caches a thread keeps. A checker worker serves
-/// one program. A thread that serves several (the language server's) keeps
-/// the most recently used ones; a program found again after it was dropped
-/// fills its caches again, with the same values.
-const CACHED_PROGRAMS: usize = 8;
-
-thread_local! {
-    /// The caches of the programs that used this thread, by `GoProgram::id`
-    /// (0 without a program), most recently used first.
-    static CACHES: RefCell<Vec<(u32, ProgramCaches)>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Runs `f` on this thread's caches of the current program. `f` must not
-/// reach the caches again.
-fn with_program_caches<R>(f: impl FnOnce(&mut ProgramCaches) -> R) -> R {
-    let program = try_prog().map_or(0, |program| program.id);
-    CACHES.with(|caches| {
-        let mut caches = caches.borrow_mut();
-        match caches.iter().position(|(id, _)| *id == program) {
-            Some(0) => {}
-            Some(position) => {
-                let entry = caches.remove(position);
-                caches.insert(0, entry);
-            }
-            None => {
-                caches.truncate(CACHED_PROGRAMS - 1);
-                caches.insert(0, (program, ProgramCaches::default()));
-            }
-        }
-        f(&mut caches[0].1)
-    })
-}
-
-/// The typings location of the current program (Go `p.opts.TypingsLocation`).
-// PORT: the frontend program holds it, and only the thread that loaded the
-// program can read the frontend program (`program::go_frontend_program`).
-// Only a language server program with type acquisition has a typings
-// location (Go project/project.go:391). The language server loads its
-// programs on the dispatch thread, and its language service and checkers
-// run there, so the location is read there. The probe for that thread is
-// `ls_program::parsed_source_file`: it finds only the programs that
-// `ls_program` made on this thread. Other threads get "": a compile checker
-// worker, a one-program process, and a language server search thread
-// (`ls/search_thread.rs`). Go gives "" for the first two. On a search
-// thread of a program with type acquisition, Go gives the location.
-fn typings_location() -> Rc<str> {
-    if let Some(location) = with_program_caches(|c| c.typings_location.clone()) {
-        return location;
-    }
-    let made_on_this_thread = try_prog()
-        .and_then(|program| program.source_files().next())
-        .is_some_and(|file| crate::program::ls_program::parsed_source_file(file.root).is_some());
-    let location: Rc<str> = if made_on_this_thread {
-        crate::program::go_frontend_program()
-            .map(|program| program.get_global_typings_cache_location())
-            .unwrap_or_default()
-            .into()
-    } else {
-        Rc::from("")
-    };
-    with_program_caches(|c| c.typings_location = Some(location.clone()));
-    location
-}
-
 // Go: module/resolver.go:1985 getPackageJsonInfo
 // PORT: off the loading thread only (see `ProgramHost`). Tracing is not
 // ported. The entries are in the program's `HostFsCache`, not in the
@@ -286,7 +212,7 @@ fn frontend_package_json_entry(
 // Go: module/resolver.go:707 getPackageScopeForPath
 fn get_package_scope_for_path(directory: &str) -> Option<Arc<InfoCacheEntry>> {
     tspath::for_each_ancestor_directory_stopping_at_global_cache(
-        &typings_location(),
+        &crate::program::get_global_typings_cache_location(),
         directory,
         |directory| {
             if let Some(result) = get_package_json_info_for_directory(directory) {
@@ -323,14 +249,8 @@ impl OutputPathsHost for ProgramHost {
 
 impl ModuleSpecifierGenerationHost for ProgramHost {
     // Go: compiler/program.go:2343 GetSymlinkCache
-    fn get_symlink_cache(&self) -> Option<Rc<KnownSymlinks>> {
-        if let Some(cached) = with_program_caches(|c| c.known_symlinks.clone()) {
-            return Some(cached);
-        }
-        let go = crate::program::get_go_symlink_cache()?;
-        let known_symlinks = Rc::new((*go).clone());
-        with_program_caches(|c| c.known_symlinks = Some(known_symlinks.clone()));
-        Some(known_symlinks)
+    fn get_symlink_cache(&self) -> Option<Arc<KnownSymlinks>> {
+        Some(crate::program::get_symlink_cache())
     }
 
     fn common_source_directory(&self) -> String {
@@ -349,7 +269,7 @@ impl ModuleSpecifierGenerationHost for ProgramHost {
 
     // Go: compiler/program.go:164 GetGlobalTypingsCacheLocation
     fn get_global_typings_cache_location(&self) -> String {
-        typings_location().to_string()
+        crate::program::get_global_typings_cache_location()
     }
 
     fn use_case_sensitive_file_names(&self) -> bool {

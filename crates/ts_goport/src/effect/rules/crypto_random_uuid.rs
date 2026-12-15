@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Go: rules/crypto_random_uuid.go CryptoRandomUUID
 pub static CRYPTO_RANDOM_UUID: Rule = Rule {
     name: "cryptoRandomUUID",
-    group: "effectNative",
-    description: "Warns when using crypto.randomUUID() outside Effect generators instead of the Effect Crypto module",
     default_severity: Severity::Off,
-    supported_effect: &["v4"],
     codes: &[377078],
     run: |ctx| run_crypto_random_uuid(ctx, false),
 };
@@ -21,10 +18,7 @@ pub static CRYPTO_RANDOM_UUID: Rule = Rule {
 // Go: rules/crypto_random_uuid.go CryptoRandomUUIDInEffect
 pub static CRYPTO_RANDOM_UUID_IN_EFFECT: Rule = Rule {
     name: "cryptoRandomUUIDInEffect",
-    group: "effectNative",
-    description: "Warns when using crypto.randomUUID() inside Effect generators instead of the Effect Crypto module",
     default_severity: Severity::Off,
-    supported_effect: &["v4"],
     codes: &[377079],
     run: |ctx| run_crypto_random_uuid(ctx, true),
 };
@@ -47,14 +41,13 @@ fn run_crypto_random_uuid(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) 
         node: Node,
     ) {
         if node.kind() == SyntaxKind::CallExpression {
-            let call = node;
             let in_effect = ctx
                 .tp
                 .get_effect_context_flags(node)
                 .intersects(EffectContextFlags::IN_EFFECT);
             if in_effect == check_in_effect
                 && ctx.tp.is_node_reference_to_global_member(
-                    call.expression(),
+                    node.expression(),
                     "crypto",
                     "randomUUID",
                 )
@@ -72,7 +65,7 @@ fn run_crypto_random_uuid(ctx: &mut RuleContext<'_, '_>, check_in_effect: bool) 
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, message, check_in_effect, n);
     }

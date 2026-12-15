@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Go: rules/catch_to_ignore.go CatchToIgnore
 pub static CATCH_TO_IGNORE: Rule = Rule {
     name: "catchToIgnore",
-    group: "style",
-    description: "Suggests using Effect.ignore or Effect.ignoreCause instead of Effect.catch/catchCause returning Effect.void",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377099],
     run: run_catch_to_ignore,
 };
@@ -110,8 +107,7 @@ fn catch_to_ignore_methods(
     }
     let mut effect_module_node = Node::NIL;
     if callee.kind() == SyntaxKind::PropertyAccessExpression {
-        let prop = callee;
-        effect_module_node = prop.expression();
+        effect_module_node = callee.expression();
     }
     if tp.is_node_reference_to_effect_module_api(callee, member!("catch")) {
         ("catch", "ignore", effect_module_node, true)

@@ -1,5 +1,7 @@
 use crate::frontend::prelude::*;
 
+use super::tokens::{BINARY, CALL, MEMBER, OPERAND, UPDATE, has_use};
+
 // Go: internal/parser/parser.go lines 4184 to 5533 (yield, arrow functions,
 // conditional and binary expressions, unary and update expressions, JSX,
 // left-hand-side and member expressions, calls, tagged templates).
@@ -360,7 +362,7 @@ impl<'a> Parser<'a> {
             equals_greater_than_token,
             body,
         );
-        let result = self.finish_node(arrow, pos);
+        let result = self.finish_node_with_id(arrow, pos);
         self.with_js_doc(result, jsdoc);
         self.check_js_syntax(result);
         result
@@ -548,7 +550,7 @@ impl<'a> Parser<'a> {
             equals_greater_than_token,
             body,
         );
-        let result = self.finish_node(arrow, pos);
+        let result = self.finish_node_with_id(arrow, pos);
         self.with_js_doc(result, jsdoc);
         result
     }
@@ -626,7 +628,7 @@ impl<'a> Parser<'a> {
         pos: i32,
     ) -> Node {
         let mut last_operand = left_operand;
-        loop {
+        while has_use(self.token, BINARY) {
             // We either have a binary operator here, or we're finished.  We call
             // reScanGreaterToken so that we merge token sequences like > and = into >=
             let operator = self.re_scan_greater_than_token();
@@ -745,9 +747,23 @@ impl<'a> Parser<'a> {
         //      3) LeftHandSideExpression[?Yield][no LineTerminator here]--
         //      4) ++UnaryExpression[?Yield]
         //      5) --UnaryExpression[?Yield]
-        if self.is_update_expression() {
-            let pos = self.node_pos();
-            let update_expression = self.parse_update_expression();
+        let pos = self.node_pos();
+        let is_operand = has_use(self.token, OPERAND);
+        if is_operand || self.is_update_expression() {
+            // PERF: an operand that is one token has none of the calls that
+            // Go makes for the other expressions.
+            let update_expression = if is_operand {
+                let operand = self.parse_primary_expression();
+                if !has_use(self.token, MEMBER | CALL | UPDATE) {
+                    return operand;
+                }
+                let operand = self
+                    .parse_member_expression_rest(pos, operand, true /*allowOptionalChain*/);
+                let operand = self.parse_call_expression_rest(pos, operand);
+                self.parse_postfix_operator(pos, operand)
+            } else {
+                self.parse_update_expression()
+            };
             if self.token == SyntaxKind::AsteriskAsteriskToken {
                 return self.parse_binary_expression_rest(
                     get_binary_operator_precedence(self.token),
@@ -829,6 +845,11 @@ impl<'a> Parser<'a> {
             );
         }
         let expression = self.parse_left_hand_side_expression_or_higher();
+        self.parse_postfix_operator(pos, expression)
+    }
+
+    /// The end of `parse_update_expression`.
+    fn parse_postfix_operator(&mut self, pos: i32, expression: Node) -> Node {
         if (self.token == SyntaxKind::PlusPlusToken || self.token == SyntaxKind::MinusMinusToken)
             && !self.has_preceding_line_break()
         {
@@ -874,7 +895,7 @@ impl<'a> Parser<'a> {
                     // restructure (<div>(...<span>...</div>)) --> (<div>(...<span>...</>)</div>)
                     // (no need to error; the parent will error)
                     let end = last_child.children().end();
-                    let missing_identifier = self.new_identifier("");
+                    let missing_identifier = self.new_identifier(Name::EMPTY);
                     let missing_identifier =
                         self.finish_node_with_end(missing_identifier, end, end);
                     let new_closing_element =
@@ -1742,7 +1763,7 @@ impl<'a> Parser<'a> {
         mut expression: Node,
         allow_optional_chain: bool,
     ) -> Node {
-        loop {
+        while has_use(self.token, MEMBER) {
             let mut question_dot_token = Node::NIL;
             let is_property_access;
             if allow_optional_chain && self.is_start_of_optional_property_or_element_access_chain()
@@ -1810,15 +1831,22 @@ impl<'a> Parser<'a> {
                     continue;
                 }
             }
-            return expression;
+            break;
         }
+        expression
     }
 
     // Go: parser.go:5447 isStartOfOptionalPropertyOrElementAccessChain
     pub fn is_start_of_optional_property_or_element_access_chain(&mut self) -> bool {
         self.token == SyntaxKind::QuestionDotToken
-            && self
-                .look_ahead(Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template)
+            // PERF: the next byte tells it for a name, `[` and `(`.
+            && match self.scanner.peek()[0] {
+                b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' | b'[' => true,
+                b'(' => false,
+                _ => self.look_ahead(
+                    Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template,
+                ),
+            }
     }
 
     // Go: parser.go:5451 nextTokenIsIdentifierOrKeywordOrOpenBracketOrTemplate
@@ -1841,12 +1869,8 @@ impl<'a> Parser<'a> {
             true, /*allowPrivateIdentifiers*/
             true, /*allowUnicodeEscapeSequenceInIdentifierName*/
         );
-        // PERF: parsefast2. One store read for the Go reads of
-        // `expression.Flags` and `expression.Kind` below. The kind of a node
-        // does not change.
-        let (expression_kind, expression_flags) = parsed_kind_and_flags(expression);
-        let is_optional_chain = question_dot_token.is_some()
-            || self.try_reparse_optional_chain_of(expression, expression_kind, expression_flags);
+        let is_optional_chain =
+            question_dot_token.is_some() || self.try_reparse_optional_chain(expression);
         let property_access = self.factory.new_property_access_expression(
             expression,
             question_dot_token,
@@ -1865,7 +1889,7 @@ impl<'a> Parser<'a> {
                 args![],
             );
         }
-        if expression_kind == SyntaxKind::ExpressionWithTypeArguments {
+        if expression.kind() == SyntaxKind::ExpressionWithTypeArguments {
             let type_arguments = expression.type_argument_list();
             if type_arguments.is_some() {
                 let loc = TextRange::new(
@@ -1879,30 +1903,16 @@ impl<'a> Parser<'a> {
                 );
             }
         }
-        self.finish_node(property_access, pos)
+        self.finish_node_with_id(property_access, pos)
     }
 
     // Go: parser.go:5473 tryReparseOptionalChain
-    pub fn try_reparse_optional_chain(&mut self, node: Node) -> bool {
-        let (kind, flags) = parsed_kind_and_flags(node);
-        self.try_reparse_optional_chain_of(node, kind, flags)
-    }
-
-    /// `try_reparse_optional_chain` of `node`, whose Go `Kind` is `kind` and
-    /// `Flags` are `flags`.
-    // PERF: parsefast2. The callers read the kind and flags once
-    // (`parsed_kind_and_flags`) and use the kind again.
-    pub fn try_reparse_optional_chain_of(
-        &mut self,
-        mut node: Node,
-        kind: SyntaxKind,
-        flags: NodeFlags,
-    ) -> bool {
-        if flags.intersects(NodeFlags::OPTIONAL_CHAIN) {
+    pub fn try_reparse_optional_chain(&mut self, mut node: Node) -> bool {
+        if node.flags().intersects(NodeFlags::OPTIONAL_CHAIN) {
             return true;
         }
         // check for an optional chain in a non-null expression
-        if kind == SyntaxKind::NonNullExpression {
+        if node.kind() == SyntaxKind::NonNullExpression {
             let mut expr = node.expression();
             while is_non_null_expression(expr)
                 && !expr.flags().intersects(NodeFlags::OPTIONAL_CHAIN)
@@ -1961,6 +1971,10 @@ impl<'a> Parser<'a> {
         loop {
             expression = self
                 .parse_member_expression_rest(pos, expression, true /*allowOptionalChain*/);
+            // `?.` is a `MEMBER` token.
+            if !has_use(self.token, CALL | MEMBER) {
+                break;
+            }
             let mut type_arguments = NodeList::NIL;
             let question_dot_token = self.parse_optional_token(SyntaxKind::QuestionDotToken);
             if question_dot_token.is_some() {
@@ -1976,22 +1990,17 @@ impl<'a> Parser<'a> {
                 }
             }
             if type_arguments.is_some() || self.token == SyntaxKind::OpenParenToken {
-                // PERF: parsefast2. One store read for the Go reads of
-                // `expression.Kind` here and `expression.Flags` in
-                // tryReparseOptionalChain. The argument list does not change
-                // the flags of `expression`.
-                let (mut kind, mut flags) = parsed_kind_and_flags(expression);
                 // Absorb type arguments into CallExpression when preceding expression is ExpressionWithTypeArguments
-                if question_dot_token.is_nil() && kind == SyntaxKind::ExpressionWithTypeArguments {
+                if question_dot_token.is_nil()
+                    && expression.kind() == SyntaxKind::ExpressionWithTypeArguments
+                {
                     type_arguments = expression.type_argument_list();
                     expression = expression.expression();
-                    (kind, flags) = parsed_kind_and_flags(expression);
                 }
                 let inner = expression;
                 let argument_list = self.parse_argument_list();
-                debug_assert_eq!(flags, expression.flags());
-                let is_optional_chain = question_dot_token.is_some()
-                    || self.try_reparse_optional_chain_of(expression, kind, flags);
+                let is_optional_chain =
+                    question_dot_token.is_some() || self.try_reparse_optional_chain(expression);
                 let node = self.factory.new_call_expression(
                     expression,
                     question_dot_token,
@@ -2003,21 +2012,9 @@ impl<'a> Parser<'a> {
                         NodeFlags::NONE
                     },
                 );
-                let node = self.finish_node(node, pos);
+                let node = self.finish_node_with_id(node, pos);
                 expression = self.check_js_syntax(node);
-                // PERF: parsefast2. Go runs unparseExpressionWithTypeArguments
-                // here. `inner` and the type arguments are children of the
-                // call, so `finish_node` (overrideParentInImmediateChildren)
-                // already set their parents to it, and the Go writes keep
-                // them. Each write is a store access here, so it is skipped.
-                debug_assert!(
-                    inner.parent() == expression
-                        && (type_arguments.is_nil()
-                            || type_arguments
-                                .nodes()
-                                .iter()
-                                .all(|a| a.parent() == expression))
-                );
+                self.unparse_expression_with_type_arguments(inner, type_arguments, expression);
                 continue;
             }
             if question_dot_token.is_some() {

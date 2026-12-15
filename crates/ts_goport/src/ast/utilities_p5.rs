@@ -1,5 +1,6 @@
 //! Port of `ast/utilities.go` lines 3632-4564.
 
+use crate::gostd::slices::binary_search_func;
 use crate::prelude::*;
 
 // Go: ast/utilities.go:3773 IsNewExpressionTarget
@@ -94,16 +95,7 @@ pub fn is_callee_worker(
     if skip_past_outer_expressions {
         // Only skip outer expressions if the target is actually an expression node
         if is_expression(target) {
-            // PORT: Go OEKAll = OEKParentheses | OEKAssertions | OEKPartiallyEmittedExpressions |
-            // OEKExpressionsWithTypeArguments, with OEKAssertions = TypeAssertions | NonNullAssertions |
-            // Satisfies. flags.rs has no OEK_ALL, so it is built here.
-            let oek_all = OuterExpressionKinds::OEK_PARENTHESES
-                | OuterExpressionKinds::OEK_TYPE_ASSERTIONS
-                | OuterExpressionKinds::OEK_NON_NULL_ASSERTIONS
-                | OuterExpressionKinds::OEK_SATISFIES
-                | OuterExpressionKinds::OEK_PARTIALLY_EMITTED_EXPRESSIONS
-                | OuterExpressionKinds::OEK_EXPRESSIONS_WITH_TYPE_ARGUMENTS;
-            target = skip_outer_expressions(target, oek_all);
+            target = skip_outer_expressions(target, OuterExpressionKinds::OEK_ALL);
         }
     }
     target.is_some()
@@ -113,18 +105,10 @@ pub fn is_callee_worker(
 }
 
 // Go: ast/utilities.go:3815 IsRightSideOfQualifiedNameOrPropertyAccess
-// PERF: noderef1 G1. The parent and its kind and name are read through
-// one view (`NodeRef`).
 pub fn is_right_side_of_qualified_name_or_property_access(node: Node) -> bool {
-    is_right_side_of_qualified_name_or_property_access_of(node, NodeRef::new(node).parent())
-}
-
-/// `is_right_side_of_qualified_name_or_property_access(node)`, where
-/// `parent` is the view of the parent of `node`.
-#[inline]
-pub fn is_right_side_of_qualified_name_or_property_access_of(node: Node, parent: NodeRef) -> bool {
+    let parent = node.parent();
     match parent.kind() {
-        SyntaxKind::QualifiedName => return parent.node().right() == node,
+        SyntaxKind::QualifiedName => return parent.right() == node,
         SyntaxKind::PropertyAccessExpression => return parent.name() == node,
         SyntaxKind::MetaProperty => return parent.name() == node,
         _ => {}
@@ -175,46 +159,13 @@ pub fn is_call_or_new_expression(node: Node) -> bool {
 
 // Go: ast/utilities.go:3863 IndexOfNode
 pub fn index_of_node(nodes: NodeSlice, node: Node) -> i32 {
-    // PORT: Go slices.BinarySearchFunc returns the first position whose element
-    // compares >= target. This lower-bound search keeps that exact position
-    // without copying the list.
-    // PERF: deferbody1. Go `CompareNodePositions` reads the target's `Loc` as
-    // a field at each step; here that read was a registry lookup, so it is
-    // read once. The comparison is `compare_node_positions`. Go compares
-    // nothing in an empty list, so a nil `node` gives -1 there, not a panic.
-    if nodes.is_empty() {
-        return -1;
-    }
-    let target = node.loc();
-    let compare = |n: Node| {
-        let r = n.loc();
-        let c = r.pos() - target.pos();
-        if c != 0 { c } else { r.end() - target.end() }
-    };
-    let (mut lo, mut hi) = (0, nodes.len());
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        if compare(nodes.get(mid)) < 0 {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    if lo < nodes.len() && compare(nodes.get(lo)) == 0 {
-        return lo as i32;
-    }
-    -1
+    let (index, ok) = binary_search_func(&nodes, node, |&a, &b| compare_node_positions(a, b));
+    if ok { index as i32 } else { -1 }
 }
 
 // Go: ast/utilities.go:3871 CompareNodePositions
 pub fn compare_node_positions(n1: Node, n2: Node) -> i32 {
-    // PORT: inlined Go core.CompareTextRanges(n1.Loc, n2.Loc).
-    let (r1, r2) = (n1.loc(), n2.loc());
-    let c = r1.pos() - r2.pos();
-    if c != 0 {
-        return c;
-    }
-    r1.end() - r2.end()
+    compare_text_ranges(n1.loc(), n2.loc())
 }
 
 // Go: ast/utilities.go:3875 IsUnterminatedLiteral
@@ -232,8 +183,7 @@ pub fn is_initialized_property(member: Node) -> bool {
 
 // Go: ast/utilities.go:3886 IsTrivia
 pub fn is_trivia(token: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_TRIVIA_TOKEN as u16) <= (token as u16)
-        && (token as u16) <= (SyntaxKind::LAST_TRIVIA_TOKEN as u16)
+    SyntaxKind::FIRST_TRIVIA_TOKEN <= token && token <= SyntaxKind::LAST_TRIVIA_TOKEN
 }
 
 // Go: ast/utilities.go:3890 HasDecorators
@@ -241,32 +191,18 @@ pub fn has_decorators(node: Node) -> bool {
     has_syntactic_modifier(node, ModifierFlags::DECORATOR)
 }
 
-/// Go `hasFileNameImpl` (implements the Go `HasFileName` interface).
-/// PORT: `tspath.Path` is a Go string type, ported as `String`.
+/// Go `hasFileNameImpl` (it implements `HasFileName`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HasFileNameImpl {
     pub file_name: String,
-    pub path: String,
+    pub path: crate::frontend::tspath::Path,
 }
 
 // Go: ast/utilities.go:3899 NewHasFileName
 pub fn new_has_file_name(file_name: &str, path: &str) -> HasFileNameImpl {
     HasFileNameImpl {
         file_name: file_name.to_string(),
-        path: path.to_string(),
-    }
-}
-
-impl HasFileNameImpl {
-    // Go: ast/utilities.go:3906 (*hasFileNameImpl).FileName
-    pub fn file_name(&self) -> String {
-        self.file_name.clone()
-    }
-
-    // Go: ast/utilities.go:3910 (*hasFileNameImpl).PathKey (ts#64159 renamed
-    // Path to PathKey)
-    pub fn path(&self) -> String {
-        self.path.clone()
+        path: crate::frontend::tspath::Path::from(path),
     }
 }
 
@@ -321,20 +257,20 @@ pub fn is_assignment_pattern(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:3946 GetElementsOfBindingOrAssignmentPattern
-pub fn get_elements_of_binding_or_assignment_pattern(name: Node) -> Vec<Node> {
+pub fn get_elements_of_binding_or_assignment_pattern(name: Node) -> NodeSlice {
     match name.kind() {
         SyntaxKind::ObjectBindingPattern
         | SyntaxKind::ArrayBindingPattern
         | SyntaxKind::ArrayLiteralExpression => {
             // `a` in `{a}`
             // `a` in `[a]`
-            name.elements().to_vec()
+            name.elements()
         }
         SyntaxKind::ObjectLiteralExpression => {
             // `a` in `{a}`
-            name.properties().to_vec()
+            name.properties()
         }
-        _ => Vec::new(),
+        _ => NodeSlice::NIL,
     }
 }
 
@@ -654,8 +590,7 @@ pub fn has_inferred_type(node: Node) -> bool {
 
 // Go: ast/utilities.go:4246 IsKeyword
 pub fn is_keyword(token: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_KEYWORD as u16) <= (token as u16)
-        && (token as u16) <= (SyntaxKind::LAST_KEYWORD as u16)
+    SyntaxKind::FIRST_KEYWORD <= token && token <= SyntaxKind::LAST_KEYWORD
 }
 
 // Go: ast/utilities.go:4250 IsNonContextualKeyword
@@ -757,24 +692,13 @@ pub fn has_context_sensitive_parameters(node: Node) -> bool {
         if !is_arrow_function(node) {
             // If the first parameter is not an explicit 'this' parameter, then the function has
             // an implicit 'this' parameter which is subject to contextual typing.
-            // Go: core.FirstOrNil(node.Parameters())
-            let parameters = node.parameters();
-            let parameter = if parameters.is_empty() {
-                Node::NIL
-            } else {
-                parameters.get(0)
-            };
-            if parameter.is_nil() || !is_this_parameter(parameter) {
+            let parameter = node.parameters().first().unwrap_or_default();
+            if !is_this_parameter(parameter) {
                 return node.flags().intersects(NodeFlags::CONTAINS_THIS);
             }
         }
     }
     false
-}
-
-// Go: ast/utilities.go:4337 IsInfinityOrNaNString
-pub fn is_infinity_or_na_n_string(name: &str) -> bool {
-    name == "Infinity" || name == "-Infinity" || name == "NaN"
 }
 
 // Go: ast/utilities.go:4341 GetFirstConstructorWithBody
@@ -790,9 +714,7 @@ pub fn get_first_constructor_with_body(node: Node) -> Node {
 // Returns true for nodes that are considered executable for the purposes of unreachable code detection.
 // Go: ast/utilities.go:4351 IsPotentiallyExecutableNode
 pub fn is_potentially_executable_node(node: Node) -> bool {
-    if (SyntaxKind::FIRST_STATEMENT as u16) <= (node.kind() as u16)
-        && (node.kind() as u16) <= (SyntaxKind::LAST_STATEMENT as u16)
-    {
+    if SyntaxKind::FIRST_STATEMENT <= node.kind() && node.kind() <= SyntaxKind::LAST_STATEMENT {
         if is_variable_statement(node) {
             let declaration_list = node.declaration_list();
             if get_combined_node_flags(declaration_list).intersects(NodeFlags::BLOCK_SCOPED) {
@@ -893,7 +815,7 @@ pub fn class_element_or_class_element_parameter_is_decorated(
 ) -> bool {
     let mut parameters = NodeList::NIL;
     if is_accessor(node) {
-        let decls = get_all_accessor_declarations(&parent.members().to_vec(), node);
+        let decls = get_all_accessor_declarations(&parent.members(), node);
         let mut first_accessor_with_decorators = Node::NIL;
         if has_decorators(decls.first_accessor) {
             first_accessor_with_decorators = decls.first_accessor;
@@ -1078,13 +1000,7 @@ pub fn get_rest_parameter_element_type(node: Node) -> Node {
         return node.element_type();
     }
     if node.kind() == SyntaxKind::TypeReference && !node.type_argument_list().is_nil() {
-        // Go: core.FirstOrNil(TypeArguments.Nodes)
-        let type_arguments = node.type_argument_list().nodes();
-        return if type_arguments.is_empty() {
-            Node::NIL
-        } else {
-            type_arguments.get(0)
-        };
+        return node.type_arguments().first().unwrap_or_default();
     }
     Node::NIL
 }
@@ -1149,15 +1065,13 @@ pub fn get_reparsed_node_for_node(node: Node) -> Node {
             && !info.reparsed_clones.is_empty()
         {
             let reparsed_clones: &[Node] = &info.reparsed_clones;
-            // PORT: Go slices.BinarySearchFunc: first position whose element compares >= node.
-            let mut pos = reparsed_clones.partition_point(|c| compare_node_positions(*c, node) < 0);
-            let found = pos < reparsed_clones.len()
-                && compare_node_positions(reparsed_clones[pos], node) == 0;
+            let (mut pos, found) =
+                binary_search_func(reparsed_clones, node, |&a, &b| compare_node_positions(a, b));
             if !found && pos > 0 {
                 pos -= 1;
             }
             let candidate = reparsed_clones[pos];
-            if text_range_contained_by(node.loc(), candidate.loc()) {
+            if node.loc().contained_by(candidate.loc()) {
                 let reparsed = find_clone_in_node(candidate, node);
                 if reparsed.is_some() {
                     return reparsed;
@@ -1166,12 +1080,6 @@ pub fn get_reparsed_node_for_node(node: Node) -> Node {
         }
     }
     node
-}
-
-// PORT: Go `core.TextRange.ContainedBy` (`t2.pos <= t.pos && t2.end >= t.end`), inlined
-// here so this file does not depend on a TextRange method name.
-fn text_range_contained_by(t: TextRange, t2: TextRange) -> bool {
-    t2.pos() <= t.pos() && t2.end() >= t.end()
 }
 
 // Go: ast/utilities.go:4646 findCloneInNode
@@ -1189,7 +1097,7 @@ fn find_clone_in_node(mut node: Node, original: Node) -> Node {
         let current = node;
         let mut next = Node::NIL;
         let found_containing_child = current.for_each_child(&mut |n: Node| -> bool {
-            if text_range_contained_by(original.loc(), n.loc()) {
+            if original.loc().contained_by(n.loc()) {
                 next = n;
                 return true;
             }
@@ -1256,11 +1164,6 @@ pub fn is_named_evaluation_source(node: Node) -> bool {
 // Go: ast/utilities.go:4704 IsProtoSetter
 pub fn is_proto_setter(node: Node) -> bool {
     (is_identifier(node) || is_string_literal(node)) && node.text() == "__proto__"
-}
-
-// Go: ast/utilities.go:4708 IsStringLiteralLikeType (ts#63931)
-pub fn is_string_literal_like_type(node: Node) -> bool {
-    node.kind() == SyntaxKind::LiteralType && is_string_literal_like(node.literal())
 }
 
 #[cfg(test)]

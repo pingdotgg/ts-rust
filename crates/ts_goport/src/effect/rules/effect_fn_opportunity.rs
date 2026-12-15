@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Go: rules/effect_fn_opportunity.go EffectFnOpportunity
 pub static EFFECT_FN_OPPORTUNITY: Rule = Rule {
     name: "effectFnOpportunity",
-    group: "style",
-    description: "Suggests using Effect.fn for functions that return an Effect",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377047],
     run: run_effect_fn_opportunity,
 };
@@ -80,7 +77,7 @@ pub fn analyze_effect_fn_opportunity(
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }
@@ -247,8 +244,7 @@ fn get_param_names_string(fn_node: Node) -> String {
 
     let mut names: Vec<String> = Vec::new();
     for p in params.nodes().iter() {
-        let pd = p;
-        let name = pd.name();
+        let name = p.name();
         if name.is_some() && name.kind() == SyntaxKind::Identifier {
             names.push(get_text_of_node(name));
         } else {

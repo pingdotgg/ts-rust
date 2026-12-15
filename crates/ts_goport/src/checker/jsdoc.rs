@@ -3,6 +3,17 @@ use crate::prelude::*;
 impl Checker {
     // Go: checker/jsdoc.go:10 checkUnmatchedJSDocParameters
     pub fn check_unmatched_js_doc_parameters(&mut self, node: Node) {
+        // PERF: in a TypeScript file all reports of this function are suggestions, and `tsc` prints
+        // no suggestions. `contains_arguments_reference` can report an error, but only for an
+        // identifier `arguments`.
+        if !is_multi_program()
+            && !is_in_js_file(node)
+            && !with_source_file_info(get_source_file_of_node(node), |info| {
+                info.has_arguments_identifier
+            })
+        {
+            return;
+        }
         // PERF: most JSDoc has no parameter tag. Skip the lazy JSDoc parse
         // when the source text shows that no tag can be one. With no
         // parameter tag, jsdoc_parameters is empty and Go returns below.
@@ -145,7 +156,7 @@ fn may_have_js_doc_parameter_tag(node: Node) -> bool {
 }
 
 // Go: checker/jsdoc.go:87 getAllJSDocTags
-pub fn get_all_js_doc_tags(node: Node) -> Vec<Node> {
+pub fn get_all_js_doc_tags(node: Node) -> NodeSlice {
     if !node.flags().intersects(NodeFlags::JS_DOC) {
         let mut current = node;
         while current.is_some() {
@@ -154,11 +165,11 @@ pub fn get_all_js_doc_tags(node: Node) -> Vec<Node> {
                 let last_js_doc = jsdocs.get(jsdocs.len() - 1);
                 let tags = last_js_doc.tags();
                 if !tags.is_nil() {
-                    return tags.nodes().to_vec();
+                    return tags.nodes();
                 }
             }
             current = get_next_js_doc_comment_location(current);
         }
     }
-    Vec::new()
+    NodeSlice::NIL
 }

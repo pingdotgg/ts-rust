@@ -3,7 +3,7 @@
 
 use super::{Category, Message};
 
-pub static CATALOG: &[Message] = &[
+pub static CATALOG: [Message; 2_229] = [
     Message::catalog(
         1_002,
         Category::Error,

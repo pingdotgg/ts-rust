@@ -24,6 +24,22 @@ pub enum Tristate {
     True = 2,
 }
 
+impl goport_cell::list::Scalar for Tristate {
+    const SIZE: usize = 1;
+    #[inline(always)]
+    fn load(h: u32, offset: usize) -> Self {
+        match u8::load(h, offset) {
+            0 => Self::Unknown,
+            1 => Self::False,
+            _ => Self::True,
+        }
+    }
+    #[inline(always)]
+    fn store(h: u32, offset: usize, value: Self) {
+        u8::store(h, offset, value as u8);
+    }
+}
+
 impl Tristate {
     // Go: core/tristate.go:15 IsTrue
     #[must_use]
@@ -279,8 +295,15 @@ impl CompilerOptions {
     // Go: core/compileroptions.go:183 Clone
     // Clone creates a shallow copy of the CompilerOptions.
     // PORT: Go copies every exported field by reflection. The derived
-    // `Clone::clone` copies every field, which is the same set, so Go
-    // `options.Clone()` ports to `options.clone()` with no inherent method.
+    // `Clone::clone` copies every field, which is the same set. It is
+    // inline, so each crate that calls it has its own 4 KB copy. This
+    // method is one copy for all.
+    #[allow(clippy::should_implement_trait)]
+    #[inline(never)]
+    #[must_use]
+    pub fn clone(&self) -> Self {
+        Clone::clone(self)
+    }
 
     /// Go `reflect.DeepEqual` of two option sets: `==`, and the same `paths`
     /// key order. Go `OrderedMap` keeps its keys in a slice, and module
@@ -500,16 +523,6 @@ impl CompilerOptions {
         self.declaration_map == Tristate::True && self.get_emit_declarations()
     }
 
-    // Go: core/compileroptions.go:361 HasJsonModuleEmitEnabled
-    #[must_use]
-    pub fn has_json_module_emit_enabled(&self) -> bool {
-        match self.get_emit_module_kind() {
-            ModuleKind::SYSTEM | ModuleKind::UMD => return false,
-            _ => {}
-        }
-        true
-    }
-
     // Go: core/compileroptions.go:369 GetPathsBasePath
     #[must_use]
     pub fn get_paths_base_path(&self, current_directory: &str) -> String {
@@ -544,6 +557,18 @@ impl ModuleKind {
         ModuleKind::NODE18 <= self && self <= ModuleKind::NODE_NEXT
             || self == ModuleKind::PRESERVE
             || self == ModuleKind::ES_NEXT
+    }
+
+    // Go: core/compileroptions.go:217 SupportsDeferredImports (ts#63915)
+    #[must_use]
+    pub fn supports_deferred_imports(self) -> bool {
+        self == ModuleKind::ES_NEXT || self == ModuleKind::PRESERVE
+    }
+
+    // Go: core/compileroptions.go:221 SupportsSourcePhaseImports (ts#63915)
+    #[must_use]
+    pub fn supports_source_phase_imports(self) -> bool {
+        self == ModuleKind::ES_NEXT || self == ModuleKind::NODE_NEXT || self == ModuleKind::PRESERVE
     }
 
     // Go: core/modulekind_stringer_generated.go String

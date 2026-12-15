@@ -65,7 +65,7 @@ impl Checker {
         // it has one or more properties and is of a partially inferable type.
         let string_type = self.string_type;
         if !(self.get_index_info_of_type(source, string_type).is_some()
-            || !self.get_properties_of_type(source).is_empty()
+            || !self.lazy_properties_of_type(source).is_empty()
                 && self.is_partially_inferable_type(source))
         {
             return TypeId::NIL;
@@ -300,13 +300,11 @@ impl Checker {
             );
             inferred_prop.set_declarations(prop.declarations());
             // Go reads the links of `inferredProp` (the left side) first.
-            self.value_symbol_links.get_by_id(inferred_prop);
-            let name_type = self.value_symbol_links.get_by_id(prop).name_type;
-            self.value_symbol_links.get_by_id(inferred_prop).name_type = name_type;
-            let property_type = self.get_type_of_symbol(prop);
-            self.reverse_mapped_symbol_links
-                .get(inferred_prop)
-                .property_type = property_type;
+            let value_links = self.new_value_symbol_links(inferred_prop);
+            let name_type = self.value_symbol_links(prop).name_type();
+            value_links.set_name_type(&self.heap, name_type);
+            let links = self.reverse_mapped_symbol_links(inferred_prop);
+            links.set_property_type(self.get_type_of_symbol(prop));
             let constraint_target = r.constraint_type().target();
             if constraint_target
                 .flags()
@@ -326,17 +324,11 @@ impl Checker {
                 let new_type_param = constraint_target.object_type();
                 let new_mapped_type =
                     self.replace_indexed_access(r.mapped_type(), constraint_target, new_type_param);
-                self.reverse_mapped_symbol_links
-                    .get(inferred_prop)
-                    .mapped_type = new_mapped_type;
-                let constraint_type = self.get_index_type(new_type_param);
-                self.reverse_mapped_symbol_links
-                    .get(inferred_prop)
-                    .constraint_type = constraint_type;
+                links.set_mapped_type(new_mapped_type);
+                links.set_constraint_type(self.get_index_type(new_type_param));
             } else {
-                let links = self.reverse_mapped_symbol_links.get(inferred_prop);
-                links.mapped_type = r.mapped_type();
-                links.constraint_type = r.constraint_type();
+                links.set_mapped_type(r.mapped_type());
+                links.set_constraint_type(r.constraint_type());
             }
             members.set(&self.heap, prop.name(), inferred_prop);
         }
@@ -345,30 +337,22 @@ impl Checker {
 
     // Go: checker/inference.go:1156 getTypeOfReverseMappedSymbol
     pub fn get_type_of_reverse_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type
-            .is_nil()
-        {
-            let (property_type, mapped_type, constraint_type) = {
-                let reverse_links = self.reverse_mapped_symbol_links.get(symbol);
-                (
-                    reverse_links.property_type,
-                    reverse_links.mapped_type,
-                    reverse_links.constraint_type,
-                )
-            };
-            let inferred =
-                self.infer_reverse_mapped_type(property_type, mapped_type, constraint_type);
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_nil() {
+            let reverse_links = self.find_reverse_mapped_symbol_links(symbol);
+            let inferred = self.infer_reverse_mapped_type(
+                reverse_links.property_type(),
+                reverse_links.mapped_type(),
+                reverse_links.constraint_type(),
+            );
             let resolved = if inferred.is_some() {
                 inferred
             } else {
                 self.unknown_type
             };
-            self.value_symbol_links.get_by_id(symbol).resolved_type = resolved;
+            links.set_resolved_type(resolved);
         }
-        self.value_symbol_links.get_by_id(symbol).resolved_type
+        links.resolved_type()
     }
 
     // If the original mapped type had an intersection constraint we extract its components,
@@ -788,9 +772,8 @@ impl Checker {
             let name = t.literal_text();
             let literal_prop = self.new_symbol(SymbolFlags::PROPERTY, name);
             let any_type = self.any_type;
-            self.value_symbol_links
-                .get_by_id(literal_prop)
-                .resolved_type = any_type;
+            self.value_symbol_links(literal_prop)
+                .set_resolved_type(any_type);
             if t.symbol().is_some() {
                 literal_prop.set_declarations(t.symbol().declarations());
                 literal_prop.set_value_declaration(t.symbol().value_declaration());
@@ -1419,6 +1402,7 @@ impl Checker {
     // Go: checker/inference.go:1531 getInferenceInfoForType
     pub fn get_inference_info_for_type(&self, n: &InferenceState, t: TypeId) -> Option<usize> {
         if t.flags().intersects(TypeFlags::TYPE_VARIABLE) {
+            self.infer_memo.ask();
             let t = self.get_non_distributed_type_parameter(t);
             for (i, inference) in self
                 .inference_context(n.inferences)

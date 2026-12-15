@@ -30,22 +30,20 @@ use crate::ls::autoimport::prelude::*;
 //   a Go dereference of nil panics with the Go runtime text.
 // - Go `*logging.LogTree` is `Option<Rc<logging::LogTree>>`. Log text uses
 //   `{:?}` for Go `%v` durations (log text is not compared).
-// - Go `*ast.SourceFile` from `program.GetSourceFiles()` is `&ParsedSourceFile`
+// - Go `*ast.SourceFile` from `program.GetSourceFiles()` is `&SourceFile`
 //   where only `FileName()` and `Path()` are read, and `file.root` where a
 //   node is needed.
 
+use crate::ast::SourceFile;
 use crate::core::go_wait_group_goroutine;
 use crate::flags_macros::go_enum;
 use crate::frontend::compiler;
 use crate::frontend::core_ext::HasFileName;
 use crate::frontend::core_ls_ext::{diff_maps_func, unordered_equal};
 use crate::frontend::module;
-use crate::frontend::module::ResolutionHost as _;
 use crate::frontend::packagejson;
-use crate::frontend::parser::ParsedSourceFile;
 use crate::frontend::tspath;
 use crate::frontend::vfs;
-use crate::frontend::vfs::Fs as _;
 use crate::gostd::context::ContextKey;
 use crate::gostd::{Context, GoError};
 use crate::ls::{lsconv, lsutil};
@@ -602,7 +600,7 @@ impl Registry {
             let dir = dir.borrow();
             if dir.has_node_modules {
                 dirs.insert(
-                    tspath::Path(tspath::combine_paths(dir_path, &["node_modules"])),
+                    tspath::Path::from(tspath::combine_paths(dir_path, &["node_modules"])),
                     tspath::combine_paths(&dir.name, &["node_modules"]),
                 );
             }
@@ -1167,10 +1165,9 @@ impl RegistryBuilder {
                     // ts#64159: registry.go:749 `SplitAtCanonicalComponent`: a
                     // "node_modules" component, also the last one (a deleted
                     // node_modules directory), below the root.
-                    if let Some(dir_path) =
-                        split_before_canonical_component(&path.0, "node_modules")
+                    if let Some(dir_path) = split_before_canonical_component(&path, "node_modules")
                     {
-                        let dir_path = tspath::Path(dir_path.to_string());
+                        let dir_path = tspath::Path::from(dir_path);
                         if clean_node_modules_buckets.contains(&dir_path) {
                             let entry = self
                                 .node_modules
@@ -1887,8 +1884,8 @@ pub fn has_new_non_node_modules_files(
 
 // Go: ls/autoimport/registry.go:1152 isIgnoredFile
 // PORT: only `FileName()` and `Path()` are read, so the program's
-// `ParsedSourceFile` is passed (see the file header).
-pub fn is_ignored_file(program: &compiler::NewProgram, file: &ParsedSourceFile) -> bool {
+// `SourceFile` is passed (see the file header).
+pub fn is_ignored_file(program: &compiler::NewProgram, file: &SourceFile) -> bool {
     program.is_source_file_default_library(file.path())
         || ls_program::is_global_typings_file(program, file.file_name())
 }
@@ -2425,7 +2422,7 @@ impl RegistryBuilder {
                     realpath_path.clone(),
                     PathAndFileName {
                         path: symlink_path,
-                        file_name: file_name.clone(),
+                        file_name,
                     },
                 );
                 result.is_symlinked = true;
@@ -2445,7 +2442,7 @@ impl RegistryBuilder {
                     .host
                     .get_source_file(&realpath_file_name, &realpath_path);
                 if file.is_some() {
-                    bind_alias_resolver_source_file(self.host.get_current_directory(), file);
+                    crate::program::bind_file_outside_program(file);
                 }
                 root_files[i] = file;
             });
@@ -2467,17 +2464,15 @@ impl RegistryBuilder {
             self.base.to_path.clone(),
             Rc::new(move |source: &dyn HasFileName, module_name: &str| {
                 failed_targets.borrow_mut().insert(module_name.to_string());
-                let source_path = source.path();
-                let exists = failed_sources.borrow().contains_key(&source_path);
-                if !exists {
-                    failed_sources.borrow_mut().insert(
-                        source_path,
+                failed_sources
+                    .borrow_mut()
+                    .entry(source.path().clone())
+                    .or_insert_with(|| {
                         Rc::new(RefCell::new(FailedAmbientModuleLookupSource {
-                            file_name: source.file_name(),
+                            file_name: source.file_name().to_string(),
                             package_name: String::new(),
-                        })),
-                    );
-                }
+                        }))
+                    });
             }),
         );
 
@@ -2493,7 +2488,7 @@ impl RegistryBuilder {
                 return None;
             }
             let file_exports = extractor.extract_from_file(entrypoint);
-            let entrypoint_path = tspath::Path(source_file_info(entrypoint).path.clone());
+            let entrypoint_path = source_file_info(entrypoint).path().clone();
             let entrypoint_file_name = source_file_file_name(entrypoint).to_string();
             for name in &source_file_info(entrypoint).ambient_module_names {
                 result
@@ -2504,7 +2499,7 @@ impl RegistryBuilder {
             }
             result
                 .package_files
-                .insert(entrypoint_path.clone(), entrypoint_file_name.clone());
+                .insert(entrypoint_path.clone(), entrypoint_file_name);
             let symlink = alias_resolver.symlinks.get(&entrypoint_path).cloned();
             if let Some(symlink) = &symlink {
                 result
@@ -2527,9 +2522,9 @@ impl RegistryBuilder {
             }
 
             if !has_exports {
-                non_module_files.insert(entrypoint_path.clone());
-                if let Some(symlink) = &symlink {
-                    non_module_files.insert(symlink.path.clone());
+                non_module_files.insert(entrypoint_path);
+                if let Some(symlink) = symlink {
+                    non_module_files.insert(symlink.path);
                 }
             }
         }

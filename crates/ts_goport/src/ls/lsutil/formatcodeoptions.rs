@@ -1,7 +1,7 @@
 use crate::ls::lsutil::prelude::*;
 
 use crate::flags_macros::go_enum;
-use crate::gostd::unicode;
+use crate::gostd::strings;
 
 // Port of Go `ls/lsutil/formatcodeoptions.go`.
 
@@ -19,7 +19,7 @@ go_enum!(IndentStyle, i32 {
 // `i32` range differs from Go.
 pub fn parse_indent_style(v: &LspAny) -> IndentStyle {
     match v {
-        LspAny::String(s) => match strings_to_lower(s).as_str() {
+        LspAny::String(s) => match strings::to_lower(s).as_str() {
             "none" => return IndentStyle::NONE,
             "block" => return IndentStyle::BLOCK,
             "smart" => return IndentStyle::SMART,
@@ -46,7 +46,7 @@ impl SemicolonPreference {
 // Go: ls/lsutil/formatcodeoptions.go:46 parseSemicolonPreference (at 673a5f17d713; ts#64554 generates it: ls/lsutil/userpreferences_generated.go:357 parsePreferenceSemicolonPreference)
 pub fn parse_semicolon_preference(v: &LspAny) -> SemicolonPreference {
     if let LspAny::String(s) = v {
-        match strings_to_lower(s).as_str() {
+        match strings::to_lower(s).as_str() {
             "ignore" => return SemicolonPreference::IGNORE,
             "insert" => return SemicolonPreference::INSERT,
             "remove" => return SemicolonPreference::REMOVE,
@@ -161,11 +161,4 @@ pub fn get_default_format_code_settings() -> FormatCodeSettings {
         indent_switch_case: Tristate::True,
         ..Default::default()
     }
-}
-
-// PORT: Go `strings.ToLower` maps each rune with `unicode.ToLower`. Rust
-// `str::to_lowercase` uses the full mapping of a newer Unicode and the
-// final-sigma rule, which Go does not.
-fn strings_to_lower(s: &str) -> String {
-    s.chars().map(unicode::to_lower).collect()
 }

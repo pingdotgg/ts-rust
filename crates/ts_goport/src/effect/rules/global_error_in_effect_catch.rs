@@ -19,10 +19,7 @@ static GLOBAL_ERROR_CATCH_APIS: [ExportMember; 4] = [
 /// type instead of providing typed errors.
 pub static GLOBAL_ERROR_IN_EFFECT_CATCH: Rule = Rule {
     name: "globalErrorInEffectCatch",
-    group: "antipattern",
-    description: "Warns when catch callbacks return global Error type instead of typed errors",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377022],
     run: run_global_error_in_effect_catch,
 };
@@ -32,7 +29,7 @@ fn run_global_error_in_effect_catch(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagno
 
     let source_file = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(source_file).nodes() {
         visit(ctx, &mut diags, n);
     }
@@ -57,9 +54,8 @@ fn check_global_error_in_effect_catch(
     if node.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let call = node;
 
-    let callee = call.expression();
+    let callee = node.expression();
     if !is_global_error_catch_callee(ctx.tp, callee) {
         return None;
     }

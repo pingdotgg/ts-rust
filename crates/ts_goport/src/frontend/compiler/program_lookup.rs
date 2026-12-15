@@ -32,7 +32,7 @@ impl NewProgram {
     }
 
     // Go: program.go:2107 (*Program).GetSourceFile
-    pub fn get_source_file(&self, filename: &str) -> Option<Rc<ParsedSourceFile>> {
+    pub fn get_source_file(&self, filename: &str) -> Option<Arc<SourceFile>> {
         let path = self.to_path(filename);
         self.get_source_file_by_path(&path)
     }
@@ -43,7 +43,7 @@ impl NewProgram {
     pub fn get_source_file_for_resolved_module(
         &self,
         resolved: &ResolvedModule,
-    ) -> Option<Rc<ParsedSourceFile>> {
+    ) -> Option<Arc<SourceFile>> {
         self.get_source_file_with_redirect(&resolved.resolved_file_name, &resolved.resolved_path)
     }
 
@@ -52,7 +52,7 @@ impl NewProgram {
         &self,
         file_name: &str,
         path: &Path,
-    ) -> Option<Rc<ParsedSourceFile>> {
+    ) -> Option<Arc<SourceFile>> {
         let file = self.get_source_file_by_path(path);
         if file.is_none() {
             let filename = self.get_parse_file_redirect(file_name);
@@ -64,12 +64,12 @@ impl NewProgram {
     }
 
     // Go: program.go:2126 (*Program).FilesByPath
-    pub fn files_by_path(&self) -> &FxHashMap<Path, Rc<ParsedSourceFile>> {
+    pub fn files_by_path(&self) -> &FxHashMap<Path, Arc<SourceFile>> {
         &self.processed_files.files_by_path
     }
 
     // Go: program.go:2130 (*Program).GetSourceFileByPath
-    pub fn get_source_file_by_path(&self, path: &Path) -> Option<Rc<ParsedSourceFile>> {
+    pub fn get_source_file_by_path(&self, path: &Path) -> Option<Arc<SourceFile>> {
         self.processed_files.files_by_path.get(path).cloned()
     }
 
@@ -109,7 +109,7 @@ impl NewProgram {
     }
 
     // Go: program.go:2143 (*Program).GetSourceFiles
-    pub fn get_source_files(&self) -> &[Rc<ParsedSourceFile>] {
+    pub fn get_source_files(&self) -> &[Arc<SourceFile>] {
         &self.processed_files.files
     }
 
@@ -153,12 +153,12 @@ impl NewProgram {
         };
         let explain_file = |w: &mut dyn std::io::Write, file: &dyn HasFileName| {
             let _ =
-                w.write_all(format!("{}\n", to_relative_file_name(&file.file_name())).as_bytes());
+                w.write_all(format!("{}\n", to_relative_file_name(file.file_name())).as_bytes());
             if let Some(reasons) = self
                 .processed_files
                 .include_processor
                 .file_include_reasons
-                .get(&file.path())
+                .get(file.path())
             {
                 for reason in reasons {
                     let line = format!(
@@ -173,7 +173,7 @@ impl NewProgram {
             for diag in self
                 .processed_files
                 .include_processor
-                .explain_redirect_and_implied_format(self, &file.path(), to_relative_file_name)
+                .explain_redirect_and_implied_format(self, file.path(), to_relative_file_name)
             {
                 let _ = w.write_all(format!("   {}\n", diag.localize(locale)).as_bytes());
             }
@@ -216,10 +216,7 @@ impl NewProgram {
     }
 
     // Go: program.go:2200 (*Program).GetLibFileFromReference
-    pub fn get_lib_file_from_reference(
-        &self,
-        ref_: &FileReference,
-    ) -> Option<Rc<ParsedSourceFile>> {
+    pub fn get_lib_file_from_reference(&self, ref_: &FileReference) -> Option<Arc<SourceFile>> {
         let (name, ok) = get_lib_file_name(&ref_.file_name);
         if !ok {
             return None;
@@ -237,7 +234,7 @@ impl NewProgram {
     pub fn get_resolved_type_reference_directive_from_type_reference_directive(
         &self,
         type_ref: &FileReference,
-        source_file: &ParsedSourceFile,
+        source_file: &SourceFile,
     ) -> Option<Rc<ResolvedTypeReferenceDirective>> {
         self.get_resolved_type_reference_directive(
             source_file,
@@ -256,7 +253,7 @@ impl NewProgram {
         let resolutions = self
             .processed_files
             .type_resolutions_in_file
-            .get(&file.path())?;
+            .get(file.path())?;
         let key = ModeAwareCacheKey {
             name: type_directive_name.to_string(),
             mode,
@@ -275,7 +272,7 @@ impl NewProgram {
     pub fn get_mode_for_type_reference_directive_in_file(
         &self,
         ref_: &FileReference,
-        source_file: &ParsedSourceFile,
+        source_file: &SourceFile,
     ) -> ResolutionMode {
         if ref_.resolution_mode != RESOLUTION_MODE_NONE {
             return ref_.resolution_mode;
@@ -284,7 +281,7 @@ impl NewProgram {
     }
 
     // Go: program.go:2237 (*Program).IsSourceFileFromExternalLibrary
-    pub fn is_source_file_from_external_library(&self, file: &ParsedSourceFile) -> bool {
+    pub fn is_source_file_from_external_library(&self, file: &SourceFile) -> bool {
         self.processed_files
             .source_files_found_searching_node_modules
             .contains(file.path())
@@ -317,7 +314,7 @@ impl NewProgram {
     // Go: program.go:2252 (*Program).SourceFileMayBeEmitted
     pub fn source_file_may_be_emitted(
         &self,
-        source_file: &ParsedSourceFile,
+        source_file: &SourceFile,
         force_dts_emit: bool,
     ) -> bool {
         // #4699: Go passes `false` for the new `forceJsEmit`.
@@ -349,7 +346,7 @@ impl NewProgram {
                 .resolver
                 .as_ref()
                 .expect("program has a resolver");
-            for file in &self.processed_files.files {
+            for file in self.processed_files.files.iter() {
                 if self.is_source_file_default_library(file.path())
                     || self.is_source_file_from_external_library(file)
                     || file.file_name().contains("/node_modules/")
@@ -358,7 +355,7 @@ impl NewProgram {
                     // as root files, which would not pass IsSourceFileFromExternalLibrary.
                     continue;
                 }
-                for &imp in &file.imports {
+                for imp in file.imports {
                     // ts#63915
                     if is_source_phase_import(imp.parent())
                         || is_external_module_name_relative(imp.text())
@@ -441,7 +438,7 @@ impl NewProgram {
     }
 
     // Go: program.go:2326 (*Program).IsLibFile
-    pub fn is_lib_file(&self, source_file: &ParsedSourceFile) -> bool {
+    pub fn is_lib_file(&self, source_file: &SourceFile) -> bool {
         self.processed_files
             .lib_files
             .contains_key(source_file.path())
@@ -460,15 +457,15 @@ impl NewProgram {
 
     // Go: program.go:2343 (*Program).GetSymlinkCache
     // PORT: `known_symlinks` is Go `knownSymlinks lazyValue[*symlinks.KnownSymlinks]`.
-    pub fn get_symlink_cache(&self) -> Rc<KnownSymlinks> {
+    pub fn get_symlink_cache(&self) -> Arc<KnownSymlinks> {
         self.known_symlinks
-            .get_value(|| Rc::new(self.build_symlink_cache()))
+            .get_value(|| Arc::new(self.build_symlink_cache()))
             .clone()
     }
 
     /// The symlink cache when the program has computed it (Go
     /// `knownSymlinks.initialized`).
-    pub fn symlink_cache_if_built(&self) -> Option<Rc<KnownSymlinks>> {
+    pub fn symlink_cache_if_built(&self) -> Option<Arc<KnownSymlinks>> {
         self.known_symlinks.get().cloned()
     }
 
@@ -509,11 +506,11 @@ impl NewProgram {
         {
             known_symlinks.set_symlinks_from_resolutions(
                 &|callback: &mut ResolutionCallback<'_, Arc<ResolvedModule>>,
-                  file: Option<&ParsedSourceFile>| {
+                  file: Option<&SourceFile>| {
                     self.for_each_resolved_module(callback, file);
                 },
                 &|callback: &mut ResolutionCallback<'_, Rc<ResolvedTypeReferenceDirective>>,
-                  file: Option<&ParsedSourceFile>| {
+                  file: Option<&SourceFile>| {
                     self.for_each_resolved_type_reference_directive(callback, file);
                 },
             );
@@ -521,16 +518,22 @@ impl NewProgram {
 
         // Check other dependencies for symlinks
         let mut seen_package_jsons: FxHashSet<Path> = FxHashSet::default();
+        // PERF: most files have the directory of a file before them. Go asks
+        // this last, after the lookup of the file.
+        let mut seen_directories: FxHashSet<&str> = FxHashSet::default();
         let mut packages = Vec::new();
         for (file_path, meta) in self.processed_files.source_file_meta_datas.iter() {
-            if meta.package_json_directory.is_empty() {
+            let directory = meta.package_json_directory.as_str();
+            if directory.is_empty() || seen_directories.contains(directory) {
                 continue;
             }
             // PORT: Go passes a possibly nil file to `SourceFileMayBeEmitted`.
             let source_file = self.get_source_file_by_path(file_path);
-            if !source_file.is_some_and(|f| self.source_file_may_be_emitted(&f, false))
-                || !seen_package_jsons.insert(self.to_path(&meta.package_json_directory))
-            {
+            if !source_file.is_some_and(|f| self.source_file_may_be_emitted(&f, false)) {
+                continue;
+            }
+            seen_directories.insert(directory);
+            if !seen_package_jsons.insert(self.to_path(directory)) {
                 continue;
             }
             let package_json_name = combine_paths(&meta.package_json_directory, &["package.json"]);
@@ -562,7 +565,7 @@ impl NewProgram {
     pub fn for_each_resolved_module(
         &self,
         callback: &mut ResolutionCallback<'_, Arc<ResolvedModule>>,
-        file: Option<&ParsedSourceFile>,
+        file: Option<&SourceFile>,
     ) {
         for_each_resolution(&self.processed_files.resolved_modules, callback, file);
     }
@@ -571,7 +574,7 @@ impl NewProgram {
     pub fn for_each_resolved_type_reference_directive(
         &self,
         callback: &mut ResolutionCallback<'_, Rc<ResolvedTypeReferenceDirective>>,
-        file: Option<&ParsedSourceFile>,
+        file: Option<&SourceFile>,
     ) {
         for_each_resolution(
             &self.processed_files.type_resolutions_in_file,
@@ -585,7 +588,7 @@ impl NewProgram {
 pub fn for_each_resolution<T>(
     resolution_cache: &FxHashMap<Path, ModeAwareCache<T>>,
     callback: &mut ResolutionCallback<'_, T>,
-    file: Option<&ParsedSourceFile>,
+    file: Option<&SourceFile>,
 ) {
     if let Some(file) = file {
         if let Some(resolutions) = resolution_cache.get(file.path()) {
@@ -729,18 +732,27 @@ impl KnownSymlinks {
         &mut self,
         for_each_resolved_module: &dyn Fn(
             &mut ResolutionCallback<'_, Arc<ResolvedModule>>,
-            Option<&ParsedSourceFile>,
+            Option<&SourceFile>,
         ),
         for_each_resolved_type_reference_directive: &dyn Fn(
             &mut ResolutionCallback<'_, Rc<ResolvedTypeReferenceDirective>>,
-            Option<&ParsedSourceFile>,
+            Option<&SourceFile>,
         ),
     ) {
+        // PERF: files of one directory share their resolutions, and the first
+        // call for a resolution makes all of its entries. The map keeps each
+        // one alive, so no other resolution can get its address.
+        let mut seen: FxHashMap<*const ResolvedModule, Arc<ResolvedModule>> = FxHashMap::default();
         for_each_resolved_module(
             &mut |resolution: &Arc<ResolvedModule>,
                   _module_name: &str,
                   _mode: ResolutionMode,
                   _file_path: &Path| {
+                let address = Arc::as_ptr(resolution);
+                if resolution.original_path.is_empty() || seen.contains_key(&address) {
+                    return;
+                }
+                seen.insert(address, resolution.clone());
                 self.process_resolution(&resolution.original_path, &resolution.resolved_file_name);
             },
             None,
@@ -765,7 +777,7 @@ impl NewProgram {
         module_reference: &str,
         mode: ResolutionMode,
     ) -> Option<Arc<ResolvedModule>> {
-        if let Some(resolutions) = self.processed_files.resolved_modules.get(&file.path()) {
+        if let Some(resolutions) = self.processed_files.resolved_modules.get(file.path()) {
             if let Some(resolved) = resolutions.get(&ModeAwareCacheKey {
                 name: module_reference.to_string(),
                 mode,
@@ -806,9 +818,9 @@ impl NewProgram {
     // Go: program.go:1780 (*Program).GetEmitModuleFormatOfFile
     pub fn get_emit_module_format_of_file(&self, source_file: &dyn HasFileName) -> ModuleKind {
         get_emit_module_format_of_file_worker(
-            &source_file.file_name(),
+            source_file.file_name(),
             &self.mapper().get_compiler_options_for_file(source_file),
-            &self.get_source_file_meta_data(&source_file.path()),
+            &self.get_source_file_meta_data(source_file.path()),
         )
     }
 
@@ -819,8 +831,8 @@ impl NewProgram {
         location: Node,
     ) -> ResolutionMode {
         super::file_loader::get_emit_syntax_for_usage_location_worker(
-            &source_file.file_name(),
-            &self.get_source_file_meta_data(&source_file.path()),
+            source_file.file_name(),
+            &self.get_source_file_meta_data(source_file.path()),
             location,
             &self.mapper().get_compiler_options_for_file(source_file),
         )
@@ -832,11 +844,11 @@ impl NewProgram {
         source_file: &dyn HasFileName,
     ) -> ResolutionMode {
         get_implied_node_format_for_emit_worker(
-            &source_file.file_name(),
+            source_file.file_name(),
             self.mapper()
                 .get_compiler_options_for_file(source_file)
                 .get_emit_module_kind(),
-            &self.get_source_file_meta_data(&source_file.path()),
+            &self.get_source_file_meta_data(source_file.path()),
         )
     }
 
@@ -847,33 +859,26 @@ impl NewProgram {
         location: Node,
     ) -> ResolutionMode {
         super::file_loader::get_mode_for_usage_location(
-            &source_file.file_name(),
-            &self.get_source_file_meta_data(&source_file.path()),
+            source_file.file_name(),
+            &self.get_source_file_meta_data(source_file.path()),
             location,
             Some(&self.mapper().get_compiler_options_for_file(source_file)),
         )
     }
 
     // Go: program.go:1796 (*Program).GetModeForResolutionAtIndex (ts#64292)
-    // PORT: Go `*ast.SourceFile` is the file root `Node` (the api passes a
-    // file of this program); its `ast.HasFileName` view copies the file name
-    // and path. Go `index int` is `usize`.
-    pub fn get_mode_for_resolution_at_index(
-        &self,
-        source_file: Node,
-        index: usize,
-    ) -> ResolutionMode {
-        let info = source_file_info(source_file);
-        let file = new_has_file_name(source_file_file_name(source_file), &info.path);
-        let imports = &info.imports;
+    // PORT: `file` is the SourceFile node. Go `index int` is `usize`.
+    pub fn get_mode_for_resolution_at_index(&self, file: Node, index: usize) -> ResolutionMode {
+        let file = source_file(file);
+        let imports = file.imports;
         if index < imports.len() {
-            return self.get_mode_for_usage_location(&file, imports[index]);
+            return self.get_mode_for_usage_location(&*file, imports[index]);
         }
         let mut index = index - imports.len();
-        for &augmentation in &info.module_augmentations {
+        for augmentation in file.module_augmentations {
             if augmentation.kind() == SyntaxKind::StringLiteral {
                 if index == 0 {
-                    return self.get_mode_for_usage_location(&file, augmentation);
+                    return self.get_mode_for_usage_location(&*file, augmentation);
                 }
                 index -= 1;
             }
@@ -887,8 +892,8 @@ impl NewProgram {
         source_file: &dyn HasFileName,
     ) -> ResolutionMode {
         super::file_loader::get_default_resolution_mode_for_file(
-            &source_file.file_name(),
-            &self.get_source_file_meta_data(&source_file.path()),
+            source_file.file_name(),
+            &self.get_source_file_meta_data(source_file.path()),
             &self.mapper().get_compiler_options_for_file(source_file),
         )
     }
@@ -905,9 +910,12 @@ impl NewProgram {
         self.common_source_directory
             .get_or_init(|| {
                 let files = || -> Vec<String> {
+                    // `check` only reads the files outside of the root.
+                    // Without a root, this list has every source file.
                     self.processed_files
-                        .files
+                        .outside_root
                         .iter()
+                        .filter_map(|path| self.processed_files.files_by_path.get(path))
                         .filter(|file| {
                             // #4699: Go `sourceFileMayBeEmitted(file, p, false
                             // /*forceDtsEmit*/, false /*forceJsEmit*/)`.
@@ -936,10 +944,10 @@ impl NewProgram {
     // `Some(&[])` (#4699: a slice of targets and `forceJsEmit`).
     pub fn get_source_files_to_emit(
         &self,
-        target_source_files: Option<&[Rc<ParsedSourceFile>]>,
+        target_source_files: Option<&[Arc<SourceFile>]>,
         force_dts_emit: bool,
         force_js_emit: bool,
-    ) -> Vec<Rc<ParsedSourceFile>> {
+    ) -> Vec<Arc<SourceFile>> {
         if target_source_files.is_none() && !force_dts_emit && !force_js_emit {
             return self
                 .source_files_to_emit
@@ -954,7 +962,7 @@ impl NewProgram {
 // PORT: the Go host is `SourceFileMayBeEmittedHost`; the program is the only
 // host the frontend uses.
 pub fn source_file_may_be_emitted(
-    source_file: &ParsedSourceFile,
+    source_file: &SourceFile,
     host: &NewProgram,
     force_dts_emit: bool,
     force_js_emit: bool,
@@ -1054,11 +1062,11 @@ pub fn source_file_may_be_emitted(
 // `forceJsEmit`).
 pub fn get_source_files_to_emit(
     host: &NewProgram,
-    target_source_files: Option<&[Rc<ParsedSourceFile>]>,
+    target_source_files: Option<&[Arc<SourceFile>]>,
     force_dts_emit: bool,
     force_js_emit: bool,
-) -> Vec<Rc<ParsedSourceFile>> {
-    let target_source_files: &[Rc<ParsedSourceFile>] = match target_source_files {
+) -> Vec<Arc<SourceFile>> {
+    let target_source_files: &[Arc<SourceFile>] = match target_source_files {
         Some(target_source_files) => target_source_files,
         None => &host.processed_files.files,
     };
@@ -1124,7 +1132,7 @@ impl NewProgram {
                 self.include_processor.late_processing_diagnostics.borrow_mut().push(Rc::new(ProcessingDiagnostic {
                     kind: ProcessingDiagnosticKind::EXPLAINING_FILE_INCLUDE,
                     data: ProcessingDiagnosticData::IncludeExplaining(IncludeExplainingDiagnostic {
-                        file: Path(absolute_source_file_path),
+                        file: Path::from(absolute_source_file_path),
                         diagnostic_reason: None,
                         message: diag::File_0_is_not_under_rootDir_1_rootDir_is_expected_to_contain_all_source_files,
                         args: vec![file.clone(), root_directory.to_string()],

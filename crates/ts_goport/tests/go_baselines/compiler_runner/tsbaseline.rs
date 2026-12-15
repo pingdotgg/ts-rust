@@ -632,11 +632,11 @@ pub fn do_js_emit_baseline(
             let file_name = to_rooted_path(&file.unit_name, &result.current_directory);
             let file_parse_result = parse_source_file(
                 &SourceFileParseOptions {
-                    path: Path(file_name.clone()),
+                    path: Path::from(file_name.clone()),
                     file_name,
                     ..SourceFileParseOptions::default()
                 },
-                &*Box::leak(file.content.clone().into_boxed_str()),
+                FileText::Shared(file.content.as_str().into()),
                 ScriptKind::JSON,
             );
             if !file_parse_result.diagnostics.is_empty() {

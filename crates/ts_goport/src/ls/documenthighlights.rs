@@ -659,10 +659,9 @@ pub fn aggregate_owned_throw_statements(node: Node, source_file: Node) -> Vec<No
     }
     if is_try_statement(node) {
         // Exceptions thrown within a try block lacking a catch clause are "owned" in the current context.
-        let statement = node;
-        let try_block = statement.try_block();
-        let catch_clause = statement.catch_clause();
-        let finally_block = statement.finally_block();
+        let try_block = node.try_block();
+        let catch_clause = node.catch_clause();
+        let finally_block = node.finally_block();
 
         let mut result: Vec<Node> = Vec::new();
         if catch_clause.is_some() {
@@ -747,8 +746,7 @@ pub fn get_throw_statement_owner(throw_statement: Node) -> Node {
         // A throw-statement is only owned by a try-statement if the try-statement has
         // a catch clause, and if the throw-statement occurs within the try block.
         if is_try_statement(parent) {
-            let try_statement = parent;
-            if try_statement.try_block() == child && try_statement.catch_clause().is_some() {
+            if parent.try_block() == child && parent.catch_clause().is_some() {
                 return child;
             }
         }
@@ -760,22 +758,20 @@ pub fn get_throw_statement_owner(throw_statement: Node) -> Node {
 
 // Go: ls/documenthighlights.go:513 getTryCatchFinallyOccurrences
 pub fn get_try_catch_finally_occurrences(node: Node, source_file: Node) -> Vec<Node> {
-    let try_statement = node;
-
     let mut keywords: Vec<Node> = Vec::new();
     let token = lsutil::get_first_token(node, source_file);
     if token.is_some() && token.kind() == SyntaxKind::TryKeyword {
         keywords.push(token);
     }
 
-    if try_statement.catch_clause().is_some() {
+    if node.catch_clause().is_some() {
         let catch_token = astnav::find_child_of_kind(node, SyntaxKind::CatchKeyword, source_file);
         if catch_token.is_some() {
             keywords.push(catch_token);
         }
     }
 
-    if try_statement.finally_block().is_some() {
+    if node.finally_block().is_some() {
         let finally_keyword =
             astnav::find_child_of_kind(node, SyntaxKind::FinallyKeyword, source_file);
         if finally_keyword.is_some() {
@@ -788,15 +784,13 @@ pub fn get_try_catch_finally_occurrences(node: Node, source_file: Node) -> Vec<N
 
 // Go: ls/documenthighlights.go:537 getSwitchCaseDefaultOccurrences
 pub fn get_switch_case_default_occurrences(node: Node, source_file: Node) -> Vec<Node> {
-    let switch_statement = node;
-
     let mut keywords: Vec<Node> = Vec::new();
     let token = lsutil::get_first_token(node, source_file);
     if token.kind() == SyntaxKind::SwitchKeyword {
         keywords.push(token);
     }
 
-    let clauses = switch_statement.case_block().clauses();
+    let clauses = node.case_block().clauses();
     for clause in clauses.nodes() {
         let clause_token = lsutil::get_first_token(clause, source_file);
         if clause_token.kind() == SyntaxKind::CaseKeyword
@@ -809,7 +803,7 @@ pub fn get_switch_case_default_occurrences(node: Node, source_file: Node) -> Vec
             aggregate_all_break_and_continue_statements(clause, source_file);
         for statement in break_and_continue_statements {
             if statement.kind() == SyntaxKind::BreakStatement
-                && owns_break_or_continue_statement(switch_statement, statement)
+                && owns_break_or_continue_statement(node, statement)
             {
                 keywords.push(lsutil::get_first_token(statement, source_file));
             }

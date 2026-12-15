@@ -9,10 +9,9 @@ impl Checker {
     pub fn get_binding_element_type_from_parent_type(
         &mut self,
         declaration: Node,
-        parent_type: TypeId,
+        mut parent_type: TypeId,
         no_tuple_bounds_check: bool,
     ) -> TypeId {
-        let mut parent_type = parent_type;
         // If an any type was inferred for parent, infer that for the binding element
         if self.is_type_any(parent_type) {
             return parent_type;
@@ -91,11 +90,10 @@ impl Checker {
                     undefined_type,
                     pattern,
                 );
-                let index: i32 = pattern
+                let index = pattern
                     .elements()
-                    .to_vec()
                     .iter()
-                    .position(|&e| e == declaration)
+                    .position(|e| e == declaration)
                     .map_or(-1, |i| i as i32);
                 if has_dot_dot_dot_token(declaration) {
                     // If the parent is a tuple type, the rest element has a tuple type of the
@@ -192,19 +190,20 @@ impl Checker {
         let mut omit_key_type = self.get_union_type(&literal_types);
         let mut spreadable_properties: Vec<SymbolId> = Vec::new();
         let mut unspreadable_to_rest_keys: Vec<TypeId> = Vec::new();
-        for prop in self.get_properties_of_type(source) {
+        let source_properties = self.lazy_properties_of_type(source);
+        for (i, declared) in source_properties.declared().enumerate() {
             let literal_type_from_property = self.get_literal_type_from_property(
-                prop,
+                declared,
                 TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE,
                 false,
             );
             if !self.is_type_assignable_to(literal_type_from_property, omit_key_type)
                 && !self
-                    .get_declaration_modifier_flags_from_symbol(prop)
+                    .get_declaration_modifier_flags_from_symbol(declared)
                     .intersects(ModifierFlags::PRIVATE | ModifierFlags::PROTECTED)
-                && self.is_spreadable_property(prop)
+                && self.is_spreadable_property(declared)
             {
-                spreadable_properties.push(prop);
+                spreadable_properties.push(self.property_at(source_properties, i, declared));
             } else {
                 unspreadable_to_rest_keys.push(literal_type_from_property);
             }
@@ -287,7 +286,7 @@ impl Checker {
                 if lhs_expr != parent_access {
                     set_node_parent(lhs_expr, result);
                 }
-                set_node_flow_node(result, get_flow_node_of_node(parent_access));
+                result.set_flow_node(get_flow_node_of_node(parent_access));
                 return result;
             }
         }
@@ -384,10 +383,10 @@ impl Checker {
                 };
             let symbol = self.new_symbol(flags, text);
             // Go reads the links (and gives the id) before the right side.
-            self.value_symbol_links.get_by_id(symbol);
+            let links = self.value_symbol_links(symbol);
             let resolved_type =
                 self.get_type_from_binding_element(e, include_pattern_in_type, report_errors);
-            self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
+            links.set_resolved_type(resolved_type);
             members.set(&self.heap, symbol.name(), symbol);
         }
         let index_infos: Vec<IndexInfoId> = if string_index_info.is_some() {
@@ -414,8 +413,8 @@ impl Checker {
         include_pattern_in_type: bool,
         report_errors: bool,
     ) -> TypeId {
-        let elements = pattern.elements().to_vec();
-        let last_element = elements.last().copied().unwrap_or(Node::NIL);
+        let elements = pattern.elements();
+        let last_element = elements.last().unwrap_or(Node::NIL);
         let mut rest_element = Node::NIL;
         if last_element.is_some()
             && is_binding_element(last_element)
@@ -443,7 +442,7 @@ impl Checker {
         let mut element_types: Vec<TypeId> = vec![TypeId::NIL; elements.len()];
         let mut element_infos: Vec<TupleElementInfo> =
             vec![TupleElementInfo::default(); elements.len()];
-        for (i, &e) in elements.iter().enumerate() {
+        for (i, e) in elements.iter().enumerate() {
             let t = if e.name().is_nil() {
                 self.any_type
             } else {
@@ -803,11 +802,10 @@ impl Checker {
     // Go: checker/checker.go:18674 widenTypeForVariableLikeDeclaration
     pub fn widen_type_for_variable_like_declaration(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         declaration: Node,
         report_errors: bool,
     ) -> TypeId {
-        let mut t = t;
         if t.is_some() {
             // This special case is required for backwards compatibility with libraries that merge a `symbol` property into `SymbolConstructor`.
             // See https://github.com/microsoft/typescript-go/issues/1212
@@ -878,20 +876,19 @@ impl Checker {
                 };
             }
             SyntaxKind::Parameter => {
-                let param = declaration;
-                if is_identifier(param.name()) {
-                    let name = param.name();
+                if is_identifier(declaration.name()) {
+                    let name = declaration.name();
                     let original_keyword_kind = identifier_to_keyword_kind(name);
                     let parent = declaration.parent();
                     if (is_call_signature_declaration(parent)
                         || is_method_signature_declaration(parent)
                         || is_function_type_node(parent))
-                        && parent.parameters().to_vec().contains(&declaration)
+                        && parent.parameters().contains(&declaration)
                         && (is_type_node_kind(original_keyword_kind)
                             || self
                                 .resolve_name(
                                     declaration,
-                                    name.text(),
+                                    name.text_name(),
                                     SymbolFlags::TYPE,
                                     None,  /*nameNotFoundMessage*/
                                     true,  /*isUse*/
@@ -901,13 +898,12 @@ impl Checker {
                     {
                         let index = parent
                             .parameters()
-                            .to_vec()
                             .iter()
-                            .position(|&p| p == declaration)
+                            .position(|p| p == declaration)
                             .map_or(-1, |i| i as i32);
                         let new_name = format!("arg{index}");
-                        let type_name = declaration_name_to_string(param.name())
-                            + if param.dot_dot_dot_token().is_some() {
+                        let type_name = declaration_name_to_string(declaration.name())
+                            + if declaration.dot_dot_dot_token().is_some() {
                                 "[]"
                             } else {
                                 ""
@@ -922,7 +918,7 @@ impl Checker {
                         return;
                     }
                 }
-                if param.dot_dot_dot_token().is_some() {
+                if declaration.dot_dot_dot_token().is_some() {
                     if self.no_implicit_any {
                         diagnostic = diag::Rest_parameter_0_implicitly_has_an_any_type;
                     } else {
@@ -1286,26 +1282,18 @@ impl Checker {
 
     // Go: checker/checker.go:18939 getTypeOfEnumMember
     pub fn get_type_of_enum_member(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type
-            .is_nil()
-        {
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_nil() {
             let t = self.get_declared_type_of_enum_member(symbol);
-            self.value_symbol_links.get_by_id(symbol).resolved_type = t;
+            links.set_resolved_type(t);
         }
-        self.value_symbol_links.get_by_id(symbol).resolved_type
+        links.resolved_type()
     }
 
     // Go: checker/checker.go:18947 getTypeOfAccessors
     pub fn get_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type
-            .is_nil()
-        {
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_nil() {
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,
@@ -1402,22 +1390,17 @@ impl Checker {
                 }
                 t = self.any_type;
             }
-            let links = self.value_symbol_links.get_by_id(symbol);
-            if links.resolved_type.is_nil() {
-                links.resolved_type = t;
+            if links.resolved_type().is_nil() {
+                links.set_resolved_type(t);
             }
         }
-        self.value_symbol_links.get_by_id(symbol).resolved_type
+        links.resolved_type()
     }
 
     // Go: checker/checker.go:19002 getWriteTypeOfAccessors
     pub fn get_write_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .value_symbol_links
-            .get_by_id(symbol)
-            .write_type
-            .is_nil()
-        {
+        let links = self.value_symbol_links(symbol);
+        if links.write_type().is_nil() {
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::WRITE_TYPE,
@@ -1447,31 +1430,22 @@ impl Checker {
                 write_type = self.any_type;
             }
             // Absent an explicit setter type annotation we use the read type of the accessor.
-            if self
-                .value_symbol_links
-                .get_by_id(symbol)
-                .write_type
-                .is_nil()
-            {
+            if links.write_type().is_nil() {
                 if write_type.is_some() {
-                    self.value_symbol_links.get_by_id(symbol).write_type = write_type;
+                    links.set_write_type(&self.heap, write_type);
                 } else {
                     let read_type = self.get_type_of_accessors(symbol);
-                    self.value_symbol_links.get_by_id(symbol).write_type = read_type;
+                    links.set_write_type(&self.heap, read_type);
                 }
             }
         }
-        self.value_symbol_links.get_by_id(symbol).write_type
+        links.write_type()
     }
 
     // Go: checker/checker.go:19034 getTypeOfAlias
     pub fn get_type_of_alias(&mut self, symbol: SymbolId) -> TypeId {
-        if self
-            .value_symbol_links
-            .get_by_id(symbol)
-            .resolved_type
-            .is_nil()
-        {
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_nil() {
             if !self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,
@@ -1479,28 +1453,28 @@ impl Checker {
                 return self.error_type;
             }
             let target_symbol = self.resolve_alias(symbol);
-            let alias_declaration = self.get_declaration_of_alias_symbol(symbol);
-            let export_symbol = self.get_target_of_alias_declaration(alias_declaration);
+            let alias_links = self.alias_symbol_links(symbol);
+            let export_symbol = if alias_links.search_repeats() {
+                alias_links.immediate_target()
+            } else {
+                let alias_declaration = self.get_declaration_of_alias_symbol(symbol);
+                self.get_target_of_alias_declaration(alias_declaration)
+            };
             // It only makes sense to get the type of a value symbol. If the result of resolving
             // the alias is not a value, then it has no type. To get the type associated with a
             // type symbol, call getDeclaredTypeOfSymbol.
             // This check is important because without it, a call to getTypeOfSymbol could end
             // up recursively calling getTypeOfAlias, causing a stack overflow.
-            if self
-                .value_symbol_links
-                .get_by_id(symbol)
-                .resolved_type
-                .is_nil()
-            {
+            if links.resolved_type().is_nil() {
                 if self
                     .get_symbol_flags(target_symbol)
                     .intersects(SymbolFlags::VALUE)
                 {
                     let t = self.get_type_of_symbol(target_symbol);
-                    self.value_symbol_links.get_by_id(symbol).resolved_type = t;
+                    links.set_resolved_type(t);
                 } else {
                     let error_type = self.error_type;
-                    self.value_symbol_links.get_by_id(symbol).resolved_type = error_type;
+                    links.set_resolved_type(error_type);
                 }
             }
             if !self.pop_type_resolution() {
@@ -1509,18 +1483,13 @@ impl Checker {
                 } else {
                     symbol
                 });
-                if self
-                    .value_symbol_links
-                    .get_by_id(symbol)
-                    .resolved_type
-                    .is_nil()
-                {
+                if links.resolved_type().is_nil() {
                     let error_type = self.error_type;
-                    self.value_symbol_links.get_by_id(symbol).resolved_type = error_type;
+                    links.set_resolved_type(error_type);
                 }
-                return self.value_symbol_links.get_by_id(symbol).resolved_type;
+                return links.resolved_type();
             }
         }
-        self.value_symbol_links.get_by_id(symbol).resolved_type
+        links.resolved_type()
     }
 }

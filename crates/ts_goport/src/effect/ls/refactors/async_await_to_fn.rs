@@ -16,9 +16,6 @@ use crate::prelude::*;
 
 // Go: refactors/async_await_to_fn.go:12 AsyncAwaitToFn
 pub static ASYNC_AWAIT_TO_FN: Refactor = Refactor {
-    name: "asyncAwaitToFn",
-    description: "Convert async/await to Effect.fn",
-    kind: "rewrite.effect.asyncAwaitToFn",
     run: run_async_await_to_fn,
 };
 

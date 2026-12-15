@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// contextually typed by the helper's internal any[] fallback.
 pub static EFFECT_FN_IMPLICIT_ANY: Rule = Rule {
     name: "effectFnImplicitAny",
-    group: "correctness",
-    description: "Mirrors noImplicitAny for unannotated Effect.fn, Effect.fnUntraced, and Effect.fnUntracedEager callback parameters when no outer contextual function type exists. Requires TS's noImplicitAny: true",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377062],
     run: run_effect_fn_implicit_any,
 };
@@ -43,7 +40,7 @@ fn run_effect_fn_implicit_any(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> 
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, n, &mut diags);
     }
@@ -60,7 +57,7 @@ fn check_effect_fn_implicit_any(
     if gen_fn.is_nil() || gen_fn.parameter_list().is_nil() {
         return Vec::new();
     }
-    check_effect_fn_implicit_any_parameters(ctx, result.call, &gen_fn.parameters().to_vec())
+    check_effect_fn_implicit_any_parameters(ctx, result.call, &gen_fn.parameters())
 }
 
 // Go: rules/effect_fn_implicit_any.go checkEffectFnImplicitAnyBody
@@ -75,18 +72,16 @@ fn check_effect_fn_implicit_any_body(
 
     match fn_node.kind() {
         SyntaxKind::ArrowFunction => {
-            let fn_ = fn_node;
-            if fn_.parameter_list().is_nil() {
+            if fn_node.parameter_list().is_nil() {
                 return Vec::new();
             }
-            check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_.parameters().to_vec())
+            check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_node.parameters())
         }
         SyntaxKind::FunctionExpression => {
-            let fn_ = fn_node;
-            if fn_.parameter_list().is_nil() {
+            if fn_node.parameter_list().is_nil() {
                 return Vec::new();
             }
-            check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_.parameters().to_vec())
+            check_effect_fn_implicit_any_parameters(ctx, call_node, &fn_node.parameters())
         }
         _ => Vec::new(),
     }

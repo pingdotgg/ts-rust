@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/schema_opaque_instance_member.go SchemaOpaqueInstanceMember
 pub static SCHEMA_OPAQUE_INSTANCE_MEMBER: Rule = Rule {
     name: "schemaOpaqueInstanceMember",
-    group: "correctness",
-    description: "Disallows instance members in classes extending Schema.Opaque",
     default_severity: Severity::Error,
-    supported_effect: &["v4"],
     codes: &[377102],
     run: run_schema_opaque_instance_member,
 };
@@ -42,7 +39,7 @@ fn run_schema_opaque_instance_member(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagn
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diagnostics, n);
     }

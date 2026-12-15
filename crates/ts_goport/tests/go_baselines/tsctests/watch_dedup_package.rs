@@ -7,11 +7,7 @@
 //! copy's path maps to the kept file (:473), but its parse stays in the
 //! watcher's source file cache (execute/watcher.go:516 keeps every path of
 //! `FilesByPath`). When the copies get different versions, the next build
-//! takes that parse as a program file. The port published the left-out
-//! parse as a store with the name only, so the next build stopped with
-//! exit 70 ("program file ... was published as a store that is not a
-//! source file"). The watch hosts now record each parse that they keep
-//! (`watcher::note_kept_parse`).
+//! takes that parse as a program file.
 //!
 //! The expected errors are those of `tsgo-oracle-673a5f17d713` on the same
 //! files with the OS watcher (`-w -p tsconfig.json --pretty false` and
@@ -21,6 +17,7 @@
 use ts_goport::fswatch::{Event, EventKind};
 use ts_goport::gostd::context;
 
+use super::watch_build_kept_versions::file_versions;
 use crate::support::child::{command_line_in_process, new_in_process_test_sys, run_test_in_child};
 use crate::support::runner::TscInput;
 
@@ -136,8 +133,7 @@ fn build_watch_takes_the_kept_parse_of_a_deduplicated_ts_package_copy() {
     run_test_in_child(
         "tsctests::watch_dedup_package::build_watch_takes_the_kept_parse_of_a_deduplicated_ts_package_copy",
         || {
-            // The `.ts` copy: the `-b` host noted only `.d.ts` and `.json`
-            // parses before. Go: the error comes back with the shared
+            // The `.ts` copy. Go: the error comes back with the shared
             // version.
             run(
                 &["--build", "--watch", "--pretty", "false"],
@@ -149,23 +145,6 @@ fn build_watch_takes_the_kept_parse_of_a_deduplicated_ts_package_copy() {
     );
 }
 
-/// `(made, dead)` file versions once the dead count reaches `dead` or 10 s
-/// pass: a dropped version can die on the free thread.
-fn file_versions(dead: usize) -> (usize, usize) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        ts_goport::program::wait_for_background_releases();
-        let now = (
-            ts_goport::ast::file_versions_made(),
-            ts_goport::ast::dead_file_versions(),
-        );
-        if now.1 >= dead || std::time::Instant::now() > deadline {
-            return now;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-}
-
 #[test]
 fn watch_frees_each_new_parse_of_the_left_out_package_copy() {
     run_test_in_child(
@@ -175,11 +154,8 @@ fn watch_frees_each_new_parse_of_the_left_out_package_copy() {
             // `dep`, which keeps the shared version, so each build leaves
             // it out. Go builds again after each edit and gives the error
             // of the first build (followups31/runs/ddleft-w, Go N). Each
-            // new parse of the copy is a freeable version
-            // (`watcher::note_kept_parse`), and the one before it dies.
-            // Before watchfix1 each one was a static store that lived
-            // until exit (made and dead stay 0): 9 MiB for each edit of a
-            // 335 KB copy.
+            // new parse of the copy is a freeable version, and the one
+            // before it dies.
             let sys = new_in_process_test_sys(&input(".d.ts"));
             let args: Vec<String> = ["--watch", "--pretty", "false"]
                 .iter()

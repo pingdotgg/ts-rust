@@ -282,12 +282,11 @@ impl Checker {
         if type_parameters.is_empty() {
             return candidate;
         }
-        let type_argument_nodes: Vec<Node> =
-            if self.call_like_expression_may_have_type_arguments(node) {
-                node.type_arguments().to_vec()
-            } else {
-                Vec::new()
-            };
+        let type_argument_nodes = if self.call_like_expression_may_have_type_arguments(node) {
+            node.type_arguments()
+        } else {
+            NodeSlice::NIL
+        };
         let instantiated = if !type_argument_nodes.is_empty() {
             let type_arguments =
                 self.get_type_arguments_from_nodes(&type_argument_nodes, &type_parameters);
@@ -329,10 +328,9 @@ impl Checker {
     // Go: checker/checker.go:9779 getTypeArgumentsFromNodes
     pub fn get_type_arguments_from_nodes(
         &mut self,
-        type_argument_nodes: &[Node],
+        mut type_argument_nodes: &[Node],
         type_parameters: &[TypeId],
     ) -> Vec<TypeId> {
-        let mut type_argument_nodes = type_argument_nodes;
         if type_argument_nodes.len() > type_parameters.len() {
             type_argument_nodes = &type_argument_nodes[..type_parameters.len()];
         }
@@ -611,10 +609,9 @@ impl Checker {
             );
             self.add_diagnostic(d);
         } else if s.candidate_for_type_argument_error.is_some() {
-            let type_arguments = s.node.type_arguments().to_vec();
             self.check_type_arguments(
                 s.candidate_for_type_argument_error,
-                &type_arguments,
+                &s.node.type_arguments(),
                 true, /*reportErrors*/
                 head_message,
             );
@@ -859,7 +856,7 @@ impl Checker {
         }
         let symbol = self.resolve_name(
             node.expression(),
-            node.expression().text(),
+            node.expression().text_name(),
             SymbolFlags::VALUE,
             None,  /*nameNotFoundMessage*/
             false, /*isUse*/
@@ -887,8 +884,7 @@ impl Checker {
 }
 
 // Go: checker/checker.go:10065 getErrorNodeForCallNode
-pub fn get_error_node_for_call_node(node: Node) -> Node {
-    let mut node = node;
+pub fn get_error_node_for_call_node(mut node: Node) -> Node {
     if is_call_expression(node) {
         node = node.expression();
         if is_property_access_expression(node) {
@@ -1224,11 +1220,12 @@ impl Checker {
         if symbol.is_nil() {
             return None;
         }
-        let import_node = self.export_type_links.get(symbol).originating_import;
+        let links = self.find_export_type_links(symbol);
+        let import_node = links.originating_import();
         // Create a diagnostic on the originating import if possible onto which we can attach a quickfix
         //  An import call expression cannot be rewritten into another form to correct the error - the only solution is to use `.default` at the use-site
         if import_node.is_some() && !is_import_call(import_node) {
-            let target = self.export_type_links.get(symbol).target;
+            let target = links.target();
             let target_type = self.get_type_of_symbol(target);
             let sigs = self.get_signatures_of_type(target_type, kind);
             if sigs.is_empty() {
@@ -1304,7 +1301,7 @@ impl Checker {
                 if will_transform_static_elements_of_decorated_class
                     && class_element_or_class_element_parameter_is_decorated(false, member, node)
                 {
-                    let first_decorator = node_slice_element_or_nil(node.decorators(), 0);
+                    let first_decorator = node.decorators().first().copied().unwrap_or(Node::NIL);
                     if first_decorator.is_some() {
                         return first_decorator;
                     }
@@ -1340,7 +1337,7 @@ impl Checker {
         let location;
         if will_transform_es_decorators && class_or_constructor_parameter_is_decorated(false, node)
         {
-            let first_decorator = node_slice_element_or_nil(node.decorators(), 0);
+            let first_decorator = node.decorators().first().copied().unwrap_or(Node::NIL);
             location = if first_decorator.is_some() {
                 first_decorator
             } else {
@@ -1456,9 +1453,8 @@ impl Checker {
     ) {
         // Check if function expression is contextually typed and assign parameter types if so.
         if !self
-            .node_links
-            .get(node)
-            .flags
+            .find_node_links(node)
+            .flags()
             .intersects(NodeCheckFlags::CONTEXT_CHECKED)
         {
             let contextual_signature = self.get_contextual_signature(node);
@@ -1466,12 +1462,11 @@ impl Checker {
             // contextual type may recursively get back to here during overload resolution of the call. If so, we will have
             // already assigned contextual types.
             if !self
-                .node_links
-                .get(node)
-                .flags
+                .find_node_links(node)
+                .flags()
                 .intersects(NodeCheckFlags::CONTEXT_CHECKED)
             {
-                self.node_links.get(node).flags |= NodeCheckFlags::CONTEXT_CHECKED;
+                self.add_node_check_flags(node, NodeCheckFlags::CONTEXT_CHECKED);
                 let symbol = self.get_symbol_of_declaration(node);
                 let symbol_type = self.get_type_of_symbol(symbol);
                 let signature = self
@@ -1547,13 +1542,24 @@ impl Checker {
                         signature.set_resolved_return_type(return_type);
                     }
                 }
-                self.check_signature_declaration(node);
+                if self.is_foreign_file_node(node) {
+                    self.add_node_check_flags(node, NodeCheckFlags::SIGNATURE_DEFERRED);
+                } else {
+                    self.check_signature_declaration(node);
+                }
             }
         }
     }
 
     // Go: checker/checker.go:10434 checkFunctionExpressionOrObjectLiteralMethodDeferred
     pub fn check_function_expression_or_object_literal_method_deferred(&mut self, node: Node) {
+        if self
+            .find_node_links(node)
+            .flags()
+            .intersects(NodeCheckFlags::SIGNATURE_DEFERRED)
+        {
+            self.check_signature_declaration(node);
+        }
         let function_flags = get_function_flags(node);
         let return_type = self.get_return_type_from_annotation(node);
         self.check_all_code_paths_in_non_void_function_return_or_throw(node, return_type);

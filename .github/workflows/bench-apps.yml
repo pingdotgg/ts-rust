@@ -81,8 +81,6 @@ jobs:
       - name: Build tools
         if: steps.compiler.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -yq musl-tools
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-unknown-linux-musl --component llvm-tools
       - uses: Swatinem/rust-cache@v2
         if: steps.compiler.outputs.cache-hit != 'true'
@@ -92,10 +90,6 @@ jobs:
       - name: Build release reference
         if: steps.compiler.outputs.cache-hit != 'true'
         run: |
-          conf=$(sed -n 's/^const JEMALLOC_CONF: &str = "\([^"]*\)";$/\1/p' crates/ts_goport/src/bin/tsgo.rs | head -1)
-          [[ -n $conf ]]
-          echo "JEMALLOC_SYS_WITH_MALLOC_CONF=$conf" >> "$GITHUB_ENV"
-          export JEMALLOC_SYS_WITH_MALLOC_CONF=$conf CC_x86_64_unknown_linux_musl=musl-gcc
           export RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static"
           scripts/run-cargo-capped.sh build --profile goport --locked -p ts_goport --bin tsgo --features noembed --target x86_64-unknown-linux-musl
           mkdir -p "$RUNNER_TEMP/plain"
@@ -107,7 +101,6 @@ jobs:
           PGO_LINK: static
           PGO_BINS: tsgo
           CARGO_FEATURES: --features noembed
-          CC_x86_64_unknown_linux_musl: musl-gcc
           COMPILER_KEY: ${{ needs.plan.outputs.compiler-key }}
         run: |
           scripts/goport/pgo-train.sh setup "$RUNNER_TEMP/train"

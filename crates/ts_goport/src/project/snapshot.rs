@@ -1383,17 +1383,13 @@ impl Snapshot {
                     for file in program.duplicate_source_files() {
                         if !file.is_content_mapper_failure_stub {
                             if !file.content_mapper.is_empty() {
-                                deref_content_mapped_file(
-                                    &store.content_mapped_parse_cache,
-                                    &content_mapped_parse_cache_key_for_duplicate(file),
-                                );
+                                store
+                                    .content_mapped_parse_cache
+                                    .deref(&content_mapped_parse_cache_key_for_duplicate(file));
                             } else {
-                                deref_program_file(
-                                    &store.parse_cache,
-                                    &file.parse_options,
-                                    file.source_hash(),
-                                    file.script_kind,
-                                );
+                                store
+                                    .parse_cache
+                                    .deref(&parse_cache_key_for_duplicate(file));
                             }
                         }
                     }

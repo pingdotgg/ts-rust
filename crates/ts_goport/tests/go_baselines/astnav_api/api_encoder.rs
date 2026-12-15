@@ -12,7 +12,7 @@
 use super::Subtests;
 use crate::support::baseline;
 use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
 use ts_goport::api::encoder::{
     HEADER_OFFSET_EXTENDED_DATA, HEADER_OFFSET_NODES, HEADER_OFFSET_STRING_DATA,
     HEADER_OFFSET_STRING_OFFSETS, HEADER_OFFSET_STRUCTURED_DATA, NODE_DATA_STRING_INDEX_MASK,
@@ -22,16 +22,15 @@ use ts_goport::api::encoder::{
     decode_source_file, encode_node, encode_source_file, go_kind_string,
 };
 use ts_goport::ast::{
-    ContentMapperSourceFileInfo, MappedDiagnosticDirective, MappedDiagnosticDirectivePolicy,
-    NodeVisitor, NodeVisitorHooks, TextRange, new_node_visitor, source_file_file_name,
-    source_file_parser_fields, source_file_text, with_ast_data,
+    ContentMapperSourceFileInfo, FileText, MappedDiagnosticDirective,
+    MappedDiagnosticDirectivePolicy, NodeVisitor, NodeVisitorHooks, SourceFile, TextRange,
+    go_data_name, new_node_visitor, source_file_file_name, source_file_info, source_file_text,
 };
-use ts_goport::astdata::{NodeData, SyntaxKind};
+use ts_goport::astdata::SyntaxKind;
 use ts_goport::core::Node;
 use ts_goport::flags::{NodeFlags, ScriptKind};
 use ts_goport::frontend::parser::{self, SourceFileParseOptions};
 use ts_goport::frontend::tspath::Path;
-use ts_goport::program;
 use ts_goport::scanner_util::go_string_from_bytes;
 
 /// Go `node.AsX()` for the node type of `kind`: panics on another node.
@@ -43,30 +42,31 @@ fn as_kind(node: Node, kind: SyntaxKind) -> Node {
         if node.is_nil() {
             "nil".to_string()
         } else {
-            go_kind_string(node.kind() as i16)
+            go_kind_string(node.kind().0 as i16)
         }
     );
     node
 }
 
-// Go: api/encoder/decoder_test.go:17 parseSourceFile
-// PORT: the encoder tests call `parser.ParseSourceFile` with the same
-// options inline; they use this helper too. Go returns the `*ast.SourceFile`
-// with its parser fields. Here the parse is recorded
-// (`program::note_parsed_source_file`), so the encoder finds the parser
-// fields of the root node.
-fn parse_source_file(code: &'static str) -> Node {
-    let file = Rc::new(parser::parse_source_file(
+/// Go `parser.ParseSourceFile(ast.SourceFileParseOptions{FileName: name,
+/// Path: name}, code, kind)`.
+fn parse(name: &str, code: &str, kind: ScriptKind) -> Arc<SourceFile> {
+    parser::parse_source_file(
         &SourceFileParseOptions {
-            file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            file_name: name.to_string(),
+            path: Path::from(name),
             ..Default::default()
         },
-        code,
-        ScriptKind::TS,
-    ));
-    program::note_parsed_source_file(&file);
-    file.root
+        FileText::Shared(code.into()),
+        kind,
+    )
+}
+
+// Go: api/encoder/decoder_test.go:17 parseSourceFile
+// PORT: the encoder tests call `parser.ParseSourceFile` with the same
+// options inline; they use this helper too.
+fn parse_source_file(code: &'static str) -> Node {
+    parse("/test.ts", code, ScriptKind::TS).root
 }
 
 // ── encoder_test.go ──────────────────────────────────────────────────────
@@ -95,24 +95,13 @@ fn test_encode_source_file() {
 }
 
 // Go: api/encoder/encoder_test.go:38 TestEncodeContentMapperSourceFileMetadata (tsgo#4712)
-// PORT: Go sets the info on the parsed `*ast.SourceFile`. Here it is set on
-// the recorded `ParsedSourceFile`, as the content mapper transform does.
 #[test]
 fn test_encode_content_mapper_source_file_metadata() {
     assert_eq!(
         PROTOCOL_VERSION, 9,
         "protocol version = {PROTOCOL_VERSION}, want 9"
     );
-    let file = Rc::new(parser::parse_source_file(
-        &SourceFileParseOptions {
-            file_name: "/component.vue".to_string(),
-            path: Path("/component.vue".to_string()),
-            ..Default::default()
-        },
-        "😀virtual",
-        ScriptKind::TS,
-    ));
-    program::note_parsed_source_file(&file);
+    let file = parse("/component.vue", "😀virtual", ScriptKind::TS);
     file.set_content_mapper_info(ContentMapperSourceFileInfo {
         original_text: "😀original".to_string(),
         content_mapper: "mapper@1.0.0".to_string(),
@@ -207,7 +196,7 @@ fn encoded_nodes_from_end_of_file(encoded: &[u8]) -> Vec<String> {
     let mut lines = Vec::new();
     for i in (offset_nodes + NODE_SIZE..encoded.len()).step_by(NODE_SIZE) {
         let kind = read_uint32(encoded, i + NODE_OFFSET_KIND);
-        if lines.is_empty() && kind as i16 != SyntaxKind::EndOfFile as i16 {
+        if lines.is_empty() && kind != u32::from(SyntaxKind::EndOfFile.0) {
             continue;
         }
         let mut line = if kind == SYNTAX_KIND_NODE_LIST {
@@ -315,17 +304,7 @@ fn test_encode_source_file_jsdoc_cut_inside_a_char() {
     for (name, script_kind, comment, want) in cases {
         let mut bytes = b"function f(a, b) { return a; }\n".to_vec();
         bytes.extend_from_slice(comment);
-        let text: &'static str = Box::leak(go_string_from_bytes(bytes).into_boxed_str());
-        let file = Rc::new(parser::parse_source_file(
-            &SourceFileParseOptions {
-                file_name: name.to_string(),
-                path: Path(name.to_string()),
-                ..Default::default()
-            },
-            text,
-            script_kind,
-        ));
-        program::note_parsed_source_file(&file);
+        let file = parse(name, &go_string_from_bytes(bytes), script_kind);
         let (buf, _) = encode_source_file(file.root).expect("assert.NilError");
         assert_eq!(encoded_nodes_from_end_of_file(&buf), want, "{name}");
     }
@@ -397,17 +376,7 @@ fn test_encode_source_file_position_inside_a_wtf8_surrogate() {
     for (name, script_kind, comment, want) in cases {
         let mut bytes = b"function f(a, b) { return a; }\n".to_vec();
         bytes.extend_from_slice(comment);
-        let text: &'static str = Box::leak(go_string_from_bytes(bytes).into_boxed_str());
-        let file = Rc::new(parser::parse_source_file(
-            &SourceFileParseOptions {
-                file_name: name.to_string(),
-                path: Path(name.to_string()),
-                ..Default::default()
-            },
-            text,
-            script_kind,
-        ));
-        program::note_parsed_source_file(&file);
+        let file = parse(name, &go_string_from_bytes(bytes), script_kind);
         let (buf, _) = encode_source_file(file.root).expect("assert.NilError");
         assert_eq!(encoded_nodes_from_end_of_file(&buf), want, "{name}");
     }
@@ -450,13 +419,13 @@ fn test_build_node_index_table_matches_encode() {
             enc_idx,
             i as u32,
             "encodeTable.GetIndex mismatch at index {i}, node kind={}",
-            go_kind_string(node.kind() as i16)
+            go_kind_string(node.kind().0 as i16)
         );
         assert_eq!(
             build_idx,
             enc_idx,
             "buildTable.GetIndex mismatch for node kind={}",
-            go_kind_string(node.kind() as i16)
+            go_kind_string(node.kind().0 as i16)
         );
     }
 }
@@ -507,7 +476,7 @@ fn format_encoded_source_file(encoded: &[u8]) -> String {
         }
         let data = read_uint32(encoded, i + NODE_OFFSET_DATA);
         let data_type = data & NODE_DATA_TYPE_MASK;
-        if kind as i16 == SyntaxKind::Identifier as i16 || data_type == NODE_DATA_TYPE_STRING {
+        if kind == u32::from(SyntaxKind::Identifier.0) || data_type == NODE_DATA_TYPE_STRING {
             let string_index = data & NODE_DATA_STRING_INDEX_MASK;
             let str_start =
                 read_uint32(encoded, (offset_string_offsets + string_index * 4) as usize);
@@ -563,9 +532,6 @@ fn test_decode_source_file_basic() {
 }
 
 // Go: api/encoder/decoder_test.go:39 TestDecodeSourceFile_Metadata (ts#64320)
-// PORT: Go reads the fields of the parsed and the decoded `*ast.SourceFile`.
-// The parsed fields are on the `ParsedSourceFile`; the decoded root is a
-// factory SourceFile, whose fields `source_file_parser_fields` reads.
 #[test]
 fn test_decode_source_file_metadata() {
     struct Test {
@@ -598,20 +564,11 @@ fn test_decode_source_file_metadata() {
     let mut t = Subtests::new("TestDecodeSourceFile_Metadata");
     for tt in tests {
         t.run(tt.name, || {
-            let file = Rc::new(parser::parse_source_file(
-                &SourceFileParseOptions {
-                    file_name: tt.file_name.to_string(),
-                    path: Path(tt.file_name.to_string()),
-                    ..Default::default()
-                },
-                tt.code,
-                tt.script_kind,
-            ));
-            program::note_parsed_source_file(&file);
+            let file = parse(tt.file_name, tt.code, tt.script_kind);
             let (buf, _) = encode_source_file(file.root).expect("assert.NilError");
 
             let decoded = decode_source_file(&buf).expect("assert.NilError");
-            let decoded = source_file_parser_fields(decoded);
+            let decoded = source_file_info(decoded);
             assert_eq!(decoded.script_kind, file.script_kind);
             assert_eq!(decoded.language_variant, file.language_variant);
             assert_eq!(decoded.is_declaration_file, file.is_declaration_file);
@@ -624,16 +581,15 @@ fn test_decode_source_file_metadata() {
 // Go: api/encoder/decoder_test.go:73 TestDecodeSourceFileRejectsInvalidFileName (ts#64159; N' line)
 #[test]
 fn test_decode_source_file_rejects_invalid_file_name() {
-    let file = Rc::new(parser::parse_source_file(
+    let file = parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: "/Test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         "",
         ScriptKind::TS,
-    ));
-    program::note_parsed_source_file(&file);
+    );
     let (mut buf, _) = encode_source_file(file.root).expect("assert.NilError");
 
     let invalid_file_name = b"Test/.ts";
@@ -978,11 +934,9 @@ fn test_decode_source_file_keyword_expressions() {
     let this_expr = decl.initializer();
     assert_eq!(this_expr.kind(), SyntaxKind::ThisKeyword);
     // This would panic if decoded as Token instead of KeywordExpression
-    // PORT: Go `thisExpr.AsKeywordExpression() != nil` checks the node data type.
-    assert!(with_ast_data(this_expr, |d| matches!(
-        d,
-        NodeData::KeywordExpression(_)
-    )));
+    // PORT: Go `thisExpr.AsKeywordExpression() != nil` checks the node data
+    // type. Here the kind decides it.
+    assert_eq!(go_data_name(this_expr.kind()), "KeywordExpression");
 }
 
 // Go: api/encoder/decoder_test.go:336 TestDecodeSourceFile_EmptyModuleBlock

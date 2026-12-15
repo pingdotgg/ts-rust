@@ -1,5 +1,7 @@
 use crate::contentmapper::{Mapper, OptionPathSegment};
 use crate::frontend::prelude::*;
+use rustc_hash::FxBuildHasher;
+use std::hash::BuildHasher;
 
 // This file ports tsoptions/tsconfigparsing.go lines 901 to 1833.
 // PORT: Go `any` values are `CompilerOptionsValue`. Go
@@ -129,9 +131,7 @@ fn parse_own_config_of_json(
 }
 
 // Go: tsoptions/tsconfigparsing.go:890 readJsonConfigFile
-// PORT: the parser keeps source text for the program, so the text and the
-// file name are leaked. The empty file gets its own node store, like the
-// parsed one.
+// PORT: the file is static: diagnostics keep its nodes.
 fn read_json_config_file(
     file_name: &str,
     path: Path,
@@ -139,48 +139,31 @@ fn read_json_config_file(
 ) -> (TsConfigSourceFile, Vec<Diagnostic>) {
     let (text, diagnostic) =
         try_read_file(file_name, &mut |name: &str| read_file(name), Vec::new());
-    if !text.is_empty() {
-        let source_file = parse_source_file(
-            &SourceFileParseOptions {
-                file_name: file_name.to_string(),
-                path,
-                ..Default::default()
-            },
-            FileText::Static(Box::leak(text.into_boxed_str())),
-            ScriptKind::JSON,
-        );
-        (
-            TsConfigSourceFile {
-                source_file: source_file.root,
-                path: source_file.path().clone(),
-                file_name: source_file.file_name().to_string(),
-                ..Default::default()
-            },
-            diagnostic,
-        )
+    let parse_options = SourceFileParseOptions {
+        file_name: file_name.to_string(),
+        path,
+        ..Default::default()
+    };
+    let source_file = if !text.is_empty() {
+        parse_source_file(&parse_options, FileText::new(text, false), ScriptKind::JSON)
     } else {
-        let factory = NodeFactory::for_file(new_file_store(
-            Box::leak(file_name.to_string().into_boxed_str()),
-            "",
-        ));
-        let file = TsConfigSourceFile {
-            path: path.clone(),
-            file_name: file_name.to_string(),
-            source_file: factory.new_parsed_source_file(
-                &SourceFileParseOptions {
-                    file_name: file_name.to_string(),
-                    path,
-                    ..Default::default()
-                },
-                "",
-                factory.new_node_list(&[]),
-                factory.new_token(SyntaxKind::EndOfFile),
-            ),
+        let mut factory = NodeFactory::for_file(new_file_id());
+        let source_file = factory.new_parsed_source_file(
+            factory.new_node_list(&[]),
+            factory.new_token(SyntaxKind::EndOfFile),
+        );
+        let info = SourceFileInfo {
+            parse_options,
+            diagnostics: diagnostic.clone(),
             ..Default::default()
         };
-        set_source_file_diagnostics(file.source_file, diagnostic.clone());
-        (file, diagnostic)
-    }
+        register_source_file(source_file, info, factory.take_file_heap().freeze(), false)
+    };
+    let file = TsConfigSourceFile {
+        source_file: source_file.root,
+        ..Default::default()
+    };
+    (file, diagnostic)
 }
 
 // Go: tsoptions/tsconfigparsing.go:909 getExtendedConfig
@@ -257,7 +240,7 @@ pub fn parse_extended_config(
         return entry;
     }
 
-    let parse_diagnostics = parsed_source_file_diagnostics(extended_result.source_file);
+    let parse_diagnostics = source_file_diagnostics(extended_result.source_file);
     if !parse_diagnostics.is_empty() {
         entry.extended_result = Some(Rc::new(extended_result));
         entry.errors = parse_diagnostics.to_vec();
@@ -1495,7 +1478,7 @@ pub fn create_diagnostic_at_reference_syntax(
             if value.len() > index {
                 return Some(create_diagnostic_for_node_in_source_file(
                     source_file,
-                    value.get(index),
+                    value[index],
                     message,
                     args.clone(),
                 ));
@@ -1520,16 +1503,14 @@ fn create_diagnostic_at_project_reference_property(
         node = for_each_tsconfig_prop_array(source_file.source_file, "references", |property| {
             if is_array_literal_expression(property.initializer()) {
                 let elements = property.initializer().elements();
-                if elements.len() > index && is_object_literal_expression(elements.get(index)) {
-                    if let Some(property_node) = for_each_property_assignment(
-                        elements.get(index),
+                if elements.len() > index && is_object_literal_expression(elements[index]) {
+                    let property_node = for_each_property_assignment(
+                        elements[index],
                         property_name,
-                        |property| Some(property.initializer()),
+                        |property| property.initializer().get(),
                         &[],
-                    ) {
-                        return Some(property_node);
-                    }
-                    return Some(elements.get(index));
+                    );
+                    return property_node.or(Some(elements[index]));
                 }
             }
             None
@@ -1594,19 +1575,17 @@ fn get_content_mapper_syntax(source_file: Node, index: i32, sub_key: &str) -> No
         if index < 0 || index as usize >= elements.len() {
             return Some(property.initializer());
         }
-        let element = elements.get(index as usize);
-        if !sub_key.is_empty() && is_object_literal_expression(element) {
-            let node = for_each_property_assignment(
+        let element = elements[index as usize];
+        if !sub_key.is_empty()
+            && is_object_literal_expression(element)
+            && let Some(node) = for_each_property_assignment(
                 element,
                 sub_key,
-                |property| Some(property.initializer()),
+                |property| property.initializer().get(),
                 &[],
-            );
-            if let Some(node) = node
-                && node.is_some()
-            {
-                return Some(node);
-            }
+            )
+        {
+            return Some(node);
         }
         Some(element)
     })
@@ -1646,7 +1625,7 @@ pub fn get_content_mapper_option_diagnostic_location(
             if let Ok(i) = usize::try_from(segment.index)
                 && i < elements.len()
             {
-                next = elements.get(i);
+                next = elements[i];
             }
         } else if !segment.is_index && is_object_literal_expression(node) {
             next = for_each_property_assignment(
@@ -1690,14 +1669,13 @@ fn get_content_mappers_key_syntax(source_file: Node) -> Node {
 // mapper at index, falling back to the "extensions" array or the mapper element.
 fn get_content_mapper_extension_syntax(source_file: Node, index: i32, ext: &str) -> Node {
     let node = get_content_mapper_syntax(source_file, index, "extensions");
-    if node.is_some() && is_array_literal_expression(node) {
-        if let Some(element) = node
+    if is_array_literal_expression(node)
+        && let Some(element) = node
             .elements()
             .iter()
             .find(|element| is_string_literal(*element) && element.text() == ext)
-        {
-            return element;
-        }
+    {
+        return element;
     }
     node
 }
@@ -1712,7 +1690,7 @@ fn set_content_mapper_diagnostic_location(
     node: Node,
 ) -> Diagnostic {
     if source_file.is_some() && node.is_some() {
-        diagnostic.set_file(source_file);
+        diagnostic.set_file(source_file, source_file_file_name(source_file));
         diagnostic.set_location(TextRange::new(
             skip_trivia(&source_file_text(source_file), node.pos()),
             node.end(),
@@ -1723,88 +1701,31 @@ fn set_content_mapper_diagnostic_location(
 
 // Go: tsoptions/tsconfigparsing.go:1743 ForEachPropertyAssignment
 // PORT: Go `*T` results are `Option<T>`. The Go variadic `key2` is a slice.
-// The Go loop is `find_property_assignment`: Go returns `callback` of the
-// first property assignment whose name is `key` or `key2[0]`.
 pub fn for_each_property_assignment<T>(
     object_literal: Node,
     key: &str,
-    mut callback: impl FnMut(Node) -> Option<T>,
+    callback: impl FnOnce(Node) -> Option<T>,
     key2: &[&str],
 ) -> Option<T> {
-    if object_literal.is_some() {
-        let is_key =
-            |prop_name: &str| prop_name == key || (!key2.is_empty() && key2[0] == prop_name);
-        if let Some(property) = find_property_assignment(object_literal, is_key) {
+    for property in object_literal.properties() {
+        if !is_property_assignment(property) {
+            continue;
+        }
+        let (prop_name, ok) = try_get_text_of_property_name(property.name());
+        if ok && (prop_name == key || key2.first().is_some_and(|key2| prop_name == *key2)) {
             return callback(property);
         }
     }
     None
 }
 
-/// The first property assignment of `object_literal` whose name text
-/// (`try_get_property_name_text`) `is_key` accepts: the loop of Go
-/// `ForEachPropertyAssignment`.
-// PERF: pathsdiag1. As in Go, each diagnostic of a `paths` entry scans the
-// `paths` keys up to its own: N^2/2 steps for N entries (Bun 0137 has
-// 120,000). The config file checks of a program run before the publish, so
-// there a step reads the config file store directly (`BuildStoreReads`):
-// no store lookup per node and no copy of the name.
-fn find_property_assignment(object_literal: Node, is_key: impl Fn(&str) -> bool) -> Option<Node> {
-    let properties = object_literal.properties();
-    let mut start = 0;
-    if let Some((file, ids)) = properties.store_ids()
-        && let Some(scan) =
-            with_build_store_reads(file, |reads| scan_property_assignments(reads, ids, &is_key))
-    {
-        match scan {
-            Ok(found) => return found,
-            Err(i) => start = i,
-        }
-    }
-    properties.iter().skip(start).find(|&property| {
-        is_property_assignment(property)
-            && try_get_property_name_text(property.name()).is_some_and(|name| is_key(&name))
-    })
-}
-
-/// The steps of `find_property_assignment` over the property ids `ids` of
-/// a build store. `Err(i)` when property `i` needs the `Node` reads: it or
-/// its name is not a node of the store with `'static` data, or the kind of
-/// its name is not a literal kind (`BuildStoreReads::literal_text`).
-fn scan_property_assignments(
-    reads: &BuildStoreReads<'_>,
-    ids: &[crate::astdata::NodeId],
-    is_key: &impl Fn(&str) -> bool,
-) -> Result<Option<Node>, usize> {
-    for (i, &id) in ids.iter().enumerate() {
-        let property = reads.node(id);
-        let name = match reads.kind_and_data(property) {
-            Some((
-                SyntaxKind::PropertyAssignment,
-                crate::astdata::NodeData::PropertyAssignment(d),
-            )) => reads.node(d.name),
-            Some((kind, _)) if kind != SyntaxKind::PropertyAssignment => continue,
-            _ => return Err(i),
-        };
-        match reads.literal_text(name) {
-            Some(text) if is_key(text) => return Ok(Some(property)),
-            Some(_) => {}
-            None => return Err(i),
-        }
-    }
-    Ok(None)
-}
-
 // Go: tsoptions/tsconfigparsing.go:1759 getTsConfigObjectLiteralExpression
 fn get_tsconfig_object_literal_expression(tsconfig_source_file: Node) -> Node {
-    if tsconfig_source_file.is_some() {
-        let statements = tsconfig_source_file.statements();
-        if !statements.is_empty() {
-            let expression = statements.get(0).expression();
-            if is_object_literal_expression(expression) {
-                return expression;
-            }
-        }
+    if tsconfig_source_file.is_some()
+        && let Some(statement) = tsconfig_source_file.statements().first()
+        && is_object_literal_expression(statement.expression())
+    {
+        return statement.expression();
     }
     Node::NIL
 }
@@ -1893,79 +1814,25 @@ fn handle_option_config_dir_template_substitution(
     );
 }
 
-/// PORT: not in Go (perf). The extension group of one file and the
-/// `ChangeExtension` results of that file, as the two extension priority
-/// checks below read them. Go computes the group in each check and makes a
-/// new string for each changed extension; here the group is computed once
-/// per file and each changed name is built in one reused buffer, with the
-/// same text.
-struct ExtensionPriority<'e> {
-    /// The extension groups of the supported extensions.
-    groups: &'e [Vec<&'e str>],
-    /// The extensions of the groups that contain the file's extension, in
-    /// order (Go `extensionGroup`).
-    group: Vec<&'e str>,
-    /// `ChangeExtension(file, ext)` of the last `changed` call.
-    changed: String,
-    /// `ChangeExtension(file, "")`, made at the first `changed` call.
-    stem: Option<String>,
-}
-
-impl<'e> ExtensionPriority<'e> {
-    fn new(groups: &'e [Vec<&'e str>]) -> Self {
-        ExtensionPriority {
-            groups,
-            group: Vec::new(),
-            changed: String::new(),
-            stem: None,
-        }
-    }
-
-    /// Starts on `file`: its extension group.
-    fn start(&mut self, file: &str) {
-        self.group.clear();
-        self.stem = None;
-        for group in self.groups {
-            if file_extension_is_one_of(file, group) {
-                self.group.extend_from_slice(group);
-            }
-        }
-    }
-
-    /// Go `tspath.ChangeExtension(file, ext)` for a non-empty `ext`.
-    // PORT: `change_extension(file, "")` is the file name without the
-    // extension that `ChangeExtension` removes, or the file name when it
-    // removes none; then `ChangeExtension` returns the file name unchanged.
-    fn changed(&mut self, file: &str, ext: &str) -> &str {
-        let stem = self.stem.get_or_insert_with(|| change_extension(file, ""));
-        self.changed.clear();
-        if stem.len() == file.len() {
-            self.changed.push_str(file);
-        } else {
-            self.changed.push_str(stem);
-            if !ext.starts_with('.') {
-                self.changed.push('.');
-            }
-            self.changed.push_str(ext);
-        }
-        &self.changed
-    }
+/// The extensions of the groups that have the extension of `file` (Go
+/// `extensionGroup` in the two functions below).
+fn extension_group<'e>(
+    file: &'e str,
+    extensions: &'e [Vec<String>],
+) -> impl DoubleEndedIterator<Item = &'e String> {
+    let has_extension = |group: &&Vec<String>| group.iter().any(|ext| file_extension_is(file, ext));
+    extensions.iter().filter(has_extension).flatten()
 }
 
 // hasFileWithHigherPriorityExtension determines whether a literal or wildcard file has already been included that has a higher extension priority.
 // file is the path to the file.
 // Go: tsoptions/tsconfigparsing.go:1792 hasFileWithHigherPriorityExtension
-// PORT: `priority` has the file's extension group (`ExtensionPriority::start`).
 fn has_file_with_higher_priority_extension(
     file: &str,
-    priority: &mut ExtensionPriority<'_>,
+    extensions: &[Vec<String>],
     has_file: impl Fn(&str) -> bool,
 ) -> bool {
-    if priority.group.is_empty() {
-        return false;
-    }
-    for index in 0..priority.group.len() {
-        let ext = priority.group[index];
+    for ext in extension_group(file, extensions) {
         // d.ts files match with .ts extension and with case sensitive sorting the file order for same files with ts tsx and dts extension is
         // d.ts, .ts, .tsx in that order so we need to handle tsx and dts of same same name case here and in remove files with same extensions
         // So dont match .d.ts files with .ts extension
@@ -1974,7 +1841,7 @@ fn has_file_with_higher_priority_extension(
         {
             return false;
         }
-        if has_file(priority.changed(file, ext)) {
+        if has_file(&change_extension(file, ext)) {
             if ext == EXTENSION_DTS
                 && (file_extension_is(file, EXTENSION_JS) || file_extension_is(file, EXTENSION_JSX))
             {
@@ -1992,28 +1859,28 @@ fn has_file_with_higher_priority_extension(
 // Removes files included via wildcard expansion with a lower extension priority that have already been included.
 // file is the path to the file.
 // Go: tsoptions/tsconfigparsing.go:1824 removeWildcardFilesWithLowerPriorityExtension
-// PORT: `priority` has the file's extension group (`ExtensionPriority::start`).
 fn remove_wildcard_files_with_lower_priority_extension(
     file: &str,
-    wildcard_files: &mut crate::core::FxIndexMap<String, String>,
-    priority: &mut ExtensionPriority<'_>,
-    use_case_sensitive_file_names: bool,
+    extensions: &[Vec<String>],
+    mut remove: impl FnMut(&str),
 ) {
-    if priority.group.is_empty() {
-        return;
-    }
-    for index in (0..priority.group.len()).rev() {
-        let ext = priority.group[index];
+    for ext in extension_group(file, extensions).rev() {
         if file_extension_is(file, ext) {
             return;
         }
-        let changed = priority.changed(file, ext);
-        if use_case_sensitive_file_names {
-            wildcard_files.shift_remove(changed);
-        } else {
-            wildcard_files.shift_remove(&get_canonical_file_name(changed, false));
-        }
+        remove(&change_extension(file, ext));
     }
+}
+
+/// `file` with no extension and no `.d` before it. The two functions above
+/// ask only for files with the same stem.
+fn stem_of_all_extensions(file: &str) -> &str {
+    let dot = file.bytes().rposition(|byte| byte == b'.');
+    let mut stem = &file[..dot.unwrap_or(file.len())];
+    while let Some(shorter) = stem.strip_suffix(".d") {
+        stem = shorter;
+    }
+    stem
 }
 
 // getFileNamesFromConfigSpecs gets the file names from the provided config file specs that contain, files, include, exclude and
@@ -2023,6 +1890,7 @@ fn remove_wildcard_files_with_lower_priority_extension(
 // options is the Compiler options.
 // host is the host used to resolve files and directories.
 // extraExtensions are additional file extensions (e.g. from content mappers) to treat as supported.
+// threads: more than 1 only when host is the OS file system (`read_os_directory`).
 // Go: tsoptions/tsconfigparsing.go:1851 getFileNamesFromConfigSpecs
 // PORT: Go `options` can be nil only after a config cycle; Go
 // `GetSupportedExtensions` then panics on the nil pointer, and so does this
@@ -2033,21 +1901,20 @@ pub(crate) fn get_file_names_from_config_specs(
     options: Option<&CompilerOptions>,
     host: &dyn Fs,
     extra_extensions: &[String],
+    threads: usize,
 ) -> (Vec<String>, i32) {
     let base_path = normalize_path(base_path);
-    let key_mappper = |value: &str| -> String {
-        get_canonical_file_name(value, host.use_case_sensitive_file_names())
-    };
+    let use_case_sensitive_file_names = host.use_case_sensitive_file_names();
+    let key_mappper = |value: &str| get_canonical_file_name(value, use_case_sensitive_file_names);
     // Literal file names (provided via the "files" array in tsconfig.json) are stored in a
     // file map with a possibly case insensitive key. We use this map later when when including
     // wildcard paths.
     // PERF (cfgwalk1): the maps keep the insertion order (Go
     // `collections.OrderedMap`), so their hasher does not change the result.
     let mut literal_file_map: crate::core::FxIndexMap<String, String> = Default::default();
-    // Wildcard paths (provided via the "includes" array in tsconfig.json) are stored in a
-    // file map with a possibly case insensitive key. We use this map to store paths matched
-    // via wildcard, and to handle extension priority.
-    let mut wildcard_file_map: crate::core::FxIndexMap<String, String> = Default::default();
+    // Wildcard paths (provided via the "includes" array in tsconfig.json), in order. A removed
+    // one is empty.
+    let mut wildcard_files: Vec<String> = Vec::new();
     // Wildcard paths of json files (provided via the "includes" array in tsconfig.json) are stored in a
     // file map with a possibly case insensitive key. We use this map to store paths matched
     // via wildcard of *.json kind
@@ -2077,99 +1944,123 @@ pub(crate) fn get_file_names_from_config_specs(
         literal_file_map.insert(key_mappper(&file), file);
     }
 
-    let mut json_only_include_matchers: Option<SpecMatcher> = None;
-    let use_case_sensitive_file_names = host.use_case_sensitive_file_names();
-    let extension_groups: Vec<Vec<&str>> = supported_extensions
-        .iter()
-        .map(|group| group.iter().map(String::as_str).collect())
-        .collect();
-    let mut priority = ExtensionPriority::new(&extension_groups);
     if !validated_include_specs.is_empty() {
-        let flat_extensions: Vec<String> = supported_extensions_with_json_if_resolve_json_module
+        let json_includes: Vec<String> = validated_include_specs
             .iter()
-            .flatten()
+            .filter(|include| include.ends_with(EXTENSION_JSON))
             .cloned()
             .collect();
-        let files = read_directory(
-            host,
+        let json_only_include_matchers = new_spec_matcher(
+            &json_includes,
             &base_path,
-            &base_path,
-            &flat_extensions,
-            validated_exclude_specs,
-            validated_include_specs,
-            UNLIMITED_DEPTH,
+            Usage::Files,
+            use_case_sensitive_file_names,
         );
-        for file in &files {
-            if file_extension_is(file, EXTENSION_JSON) {
-                if json_only_include_matchers.is_none() {
-                    let includes: Vec<String> = validated_include_specs
-                        .iter()
-                        .filter(|include| include.ends_with(EXTENSION_JSON))
-                        .cloned()
-                        .collect();
-                    json_only_include_matchers = new_spec_matcher(
-                        &includes,
-                        &base_path,
-                        Usage::Files,
-                        host.use_case_sensitive_file_names(),
-                    );
-                }
-                let mut include_index: i32 = -1;
-                if let Some(matchers) = &json_only_include_matchers {
-                    include_index = matchers.match_index(file);
-                }
-                if include_index != -1 {
-                    let key = key_mappper(file);
-                    if !literal_file_map.contains_key(&key)
-                        && !wild_card_json_file_map.contains_key(&key)
-                    {
-                        wild_card_json_file_map.insert(key, file.clone());
+        // PERF: with no such matcher, no json file is taken below.
+        let extensions = if json_only_include_matchers.is_some() {
+            &supported_extensions_with_json_if_resolve_json_module
+        } else {
+            &supported_extensions
+        };
+        let flat_extensions: Vec<String> = extensions.iter().flatten().cloned().collect();
+        let files = if !cfg!(target_family = "wasm") && threads > 1 {
+            read_os_directory(
+                host,
+                &base_path,
+                &flat_extensions,
+                validated_exclude_specs,
+                validated_include_specs,
+                threads,
+            )
+        } else {
+            read_directory(
+                host,
+                &base_path,
+                &base_path,
+                &flat_extensions,
+                validated_exclude_specs,
+                validated_include_specs,
+                UNLIMITED_DEPTH,
+            )
+        };
+        // PERF: most files have a stem of their own, so no other file changes what they do in the
+        // loop below, and they skip its maps. An equal hash only costs time.
+        let stem = |file: &str| {
+            let hash = |key: &str| FxBuildHasher.hash_one(stem_of_all_extensions(key));
+            if use_case_sensitive_file_names {
+                hash(file)
+            } else {
+                hash(&key_mappper(file))
+            }
+        };
+        let mut stems: FxHashSet<u64> = literal_file_map.values().map(|file| stem(file)).collect();
+        stems.reserve(files.len());
+        let shared_stems: FxHashSet<u64> = files
+            .iter()
+            .map(|file| stem(file))
+            .filter(|stem| !stems.insert(*stem))
+            .collect();
+        // The places in `wildcard_files` of the files with a shared stem, with a possibly case
+        // insensitive key.
+        let mut wildcard_file_map: FxHashMap<String, usize> = FxHashMap::default();
+        for file in files {
+            if file_extension_is(&file, EXTENSION_JSON) {
+                if json_only_include_matchers
+                    .as_ref()
+                    .is_some_and(|matchers| matchers.match_index(&file) != -1)
+                {
+                    let key = key_mappper(&file);
+                    if !literal_file_map.contains_key(&key) {
+                        wild_card_json_file_map.entry(key).or_insert(file);
                     }
                 }
                 continue;
             }
-            // If we have already included a literal or wildcard path with a
-            // higher priority extension, we should skip this file.
-            //
-            // This handles cases where we may encounter both <file>.ts and
-            // <file>.d.ts (or <file>.js if "allowJs" is enabled) in the same
-            // directory when they are compilation outputs.
-            priority.start(file);
-            if has_file_with_higher_priority_extension(file, &mut priority, |file_name| {
-                let has = |key: &str| {
-                    literal_file_map.contains_key(key) || wildcard_file_map.contains_key(key)
-                };
-                if use_case_sensitive_file_names {
-                    has(file_name)
-                } else {
-                    has(&key_mappper(file_name))
+            if !shared_stems.is_empty() && shared_stems.contains(&stem(&file)) {
+                // If we have already included a literal or wildcard path with a
+                // higher priority extension, we should skip this file.
+                //
+                // This handles cases where we may encounter both <file>.ts and
+                // <file>.d.ts (or <file>.js if "allowJs" is enabled) in the same
+                // directory when they are compilation outputs.
+                if has_file_with_higher_priority_extension(
+                    &file,
+                    &supported_extensions,
+                    |file_name| {
+                        let key = key_mappper(file_name);
+                        literal_file_map.contains_key(&key) || wildcard_file_map.contains_key(&key)
+                    },
+                ) {
+                    continue;
                 }
-            }) {
-                continue;
+                // We may have included a wildcard path with a lower priority
+                // extension due to the user-defined order of entries in the
+                // "include" array. If there is a lower priority extension in the
+                // same directory, we should remove it.
+                remove_wildcard_files_with_lower_priority_extension(
+                    &file,
+                    &supported_extensions,
+                    |file_name| {
+                        if let Some(place) = wildcard_file_map.remove(&key_mappper(file_name)) {
+                            wildcard_files[place].clear();
+                        }
+                    },
+                );
+                let key = key_mappper(&file);
+                if literal_file_map.contains_key(&key) || wildcard_file_map.contains_key(&key) {
+                    continue;
+                }
+                wildcard_file_map.insert(key, wildcard_files.len());
             }
-            // We may have included a wildcard path with a lower priority
-            // extension due to the user-defined order of entries in the
-            // "include" array. If there is a lower priority extension in the
-            // same directory, we should remove it.
-            remove_wildcard_files_with_lower_priority_extension(
-                file,
-                &mut wildcard_file_map,
-                &mut priority,
-                use_case_sensitive_file_names,
-            );
-            let key = key_mappper(file);
-            if !literal_file_map.contains_key(&key) && !wildcard_file_map.contains_key(&key) {
-                wildcard_file_map.insert(key, file.clone());
-            }
+            wildcard_files.push(file);
         }
+        wildcard_files.retain(|file| !file.is_empty());
     }
-    let mut files: Vec<String> = Vec::with_capacity(
-        literal_file_map.len() + wildcard_file_map.len() + wild_card_json_file_map.len(),
-    );
-    files.extend(literal_file_map.values().cloned());
-    files.extend(wildcard_file_map.values().cloned());
-    files.extend(wild_card_json_file_map.values().cloned());
-    (files, literal_file_map.len() as i32)
+    let literal_file_count = literal_file_map.len() as i32;
+    let mut files: Vec<String> = literal_file_map.into_values().collect();
+    files.append(&mut wildcard_files);
+    files.extend(wild_card_json_file_map.into_values());
+    (files, literal_file_count)
 }
 
 /// Go `[][]string` copy of a tspath extension table.
@@ -2306,44 +2197,22 @@ pub fn get_parsed_command_line_of_config_file_path(
 mod extension_priority_tests {
     use super::*;
 
-    // `ExtensionPriority::changed` is `change_extension`, and `start` finds
-    // the groups that Go's checks find.
+    // `get_file_names_from_config_specs` checks the extension priority only
+    // between files with the same stem.
     #[test]
     fn changed_matches_change_extension() {
-        let groups: Vec<Vec<&str>> = vec![
-            vec![".ts", ".tsx", ".d.ts"],
-            vec![".cts", ".d.cts"],
-            vec![".mts", ".d.mts"],
-            vec![".js", ".jsx"],
-            vec![".vue"],
-        ];
-        let mut priority = ExtensionPriority::new(&groups);
-        for file in [
-            "/a/b.ts",
-            "/a/b.d.ts",
-            "/a/b.tsx",
-            "/a/b.d.mts",
-            "/a/b.js",
-            "/a.dir/b.c.jsx",
-            "/a/b.json",
-            "/a/b.vue",
-            "/a/b",
-            "/a/.ts",
-        ] {
-            priority.start(file);
-            let expected: Vec<&str> = groups
-                .iter()
-                .filter(|group| file_extension_is_one_of(file, group))
-                .flatten()
-                .copied()
-                .collect();
-            assert_eq!(priority.group, expected, "{file}");
-            for ext in [".ts", ".d.ts", ".tsx", ".d.mts", ".js", "vue"] {
-                assert_eq!(
-                    priority.changed(file, ext),
-                    change_extension(file, ext),
-                    "{file} {ext}"
-                );
+        let extensions = owned_groups(ALL_SUPPORTED_EXTENSIONS);
+        for stem in ["/a/b", "/a.d/b.c", "/a/b.d", "/a/b.d.d", "/a/", "/a/b.vue"] {
+            for ext in extensions.iter().flatten() {
+                let file = [stem, ext].concat();
+                for changed in extensions.iter().flatten() {
+                    let changed = change_extension(&file, changed);
+                    assert_eq!(
+                        stem_of_all_extensions(&changed),
+                        stem_of_all_extensions(&file),
+                        "{file} {changed}"
+                    );
+                }
             }
         }
     }
@@ -2400,7 +2269,7 @@ mod top_level_array_tests {
 }
 
 /// Option names and the `${configDir}` template with U+0130 (İ). Go
-/// `strings.ToLower` maps it to 'i' (`decls::strings_to_lower`), and Rust
+/// `strings.ToLower` maps it to 'i' (`gostd::strings::to_lower`), and Rust
 /// `to_lowercase` maps it to two chars. The expected values come from
 /// tsgo-oracle-fed0bf24149f.
 #[cfg(test)]
@@ -2426,9 +2295,9 @@ mod go_lower_tests {
 
     // Go: `tsgo --noImplİcitReturns` reports TS7030 (the option is on), and
     // `tsgo -p tsconfig.json --buİld` reports TS6369. Option names used
-    // `strings_to_lower` before the `${configDir}` fix too, so this passed
+    // `strings::to_lower` before the `${configDir}` fix too, so this passed
     // there: it guards the name lookup (`NameMap::get`), and it fails when
-    // `strings_to_lower` is Rust `to_lowercase` (followups53).
+    // `strings::to_lower` is Rust `to_lowercase` (followups53).
     #[test]
     fn option_names_lower_like_go() {
         let parsed = command_line(&["--noImplİcitReturns"]);
@@ -2481,47 +2350,15 @@ mod go_lower_tests {
 mod property_assignment_tests {
     use super::*;
 
-    /// The loop of Go `ForEachPropertyAssignment` with the `Node` reads.
-    fn node_reads_find(object_literal: Node, key: &str, key2: &[&str]) -> Option<Node> {
-        object_literal.properties().iter().find(|&property| {
-            if !is_property_assignment(property) {
-                return false;
-            }
-            let (name, ok) = try_get_text_of_property_name(property.name());
-            ok && (name == key || (!key2.is_empty() && key2[0] == name))
-        })
-    }
-
-    // pathsdiag1: before the publish `find_property_assignment` reads the
-    // config file store directly (`BuildStoreReads`), and from a computed
-    // name on it reads with the `Node` reads. Both find the property that
-    // the Go loop finds.
-    #[test]
-    fn build_store_scan_finds_the_go_property() {
-        let source_file = new_tsconfig_source_file_from_file_path(
-            "/p/tsconfig.json",
-            to_path("/p/tsconfig.json", "", true),
-            r#"{ "compilerOptions": { "a": 1, b: 2, 3: 3, "": 4, d, "a": 5, 'g': 6, ["c"]: 7, ...e, "f": 8, "c": 9 } }"#,
-        )
-        .source_file;
-        let root = get_tsconfig_object_literal_expression(source_file);
-        let options =
-            for_each_property_assignment(root, "compilerOptions", |p| Some(p.initializer()), &[])
-                .expect("compilerOptions");
-        assert!(with_build_store_reads(options.file_index(), |_| ()).is_some());
-        for key in ["a", "b", "3", "", "c", "d", "e", "f", "g", "x"] {
-            for key2 in [&[][..], &[""], &["f"]] {
-                assert_eq!(
-                    for_each_property_assignment(options, key, Some, key2),
-                    node_reads_find(options, key, key2),
-                    "{key} {key2:?}"
-                );
-            }
-        }
+    /// The initializer text of the property that `for_each_property_assignment`
+    /// finds in `object_literal`.
+    fn find(object_literal: Node, key: &str, key2: &[&str]) -> Option<&'static str> {
+        for_each_property_assignment(object_literal, key, |p| Some(p.initializer().text()), key2)
     }
 
     /// The `compilerOptions` object literal of a new tsconfig file.
-    fn compiler_options(file_name: &str, text: &str) -> Node {
+    fn compiler_options(text: &str) -> Node {
+        let file_name = "/p/tsconfig.json";
         let source_file =
             new_tsconfig_source_file_from_file_path(file_name, to_path(file_name, "", true), text)
                 .source_file;
@@ -2530,87 +2367,52 @@ mod property_assignment_tests {
             .expect("compilerOptions")
     }
 
-    /// `scan_property_assignments` for `key` over the properties of
-    /// `object_literal`, as `find_property_assignment` calls it.
-    fn scan(object_literal: Node, key: &str) -> Option<Result<Option<Node>, usize>> {
-        let (file, ids) = object_literal.properties().store_ids().expect("store ids");
-        with_build_store_reads(file, |reads| {
-            scan_property_assignments(reads, ids, &|name: &str| name == key)
-        })
+    // The first property assignment with one of the two names. A computed
+    // name with a literal has a text; a shorthand property and a spread are
+    // not property assignments.
+    #[test]
+    fn build_store_scan_finds_the_go_property() {
+        let options = compiler_options(
+            r#"{ "compilerOptions": { "a": 1, b: 2, 3: 3, "": 4, d, "a": 5, 'g': 6, ["c"]: 7, ...e, "f": 8, "c": 9 } }"#,
+        );
+        for (key, alone, or_empty, or_f) in [
+            ("a", Some("1"), Some("1"), Some("1")),
+            ("b", Some("2"), Some("2"), Some("2")),
+            ("3", Some("3"), Some("3"), Some("3")),
+            ("", Some("4"), Some("4"), Some("4")),
+            ("c", Some("7"), Some("4"), Some("7")),
+            ("d", None, Some("4"), Some("8")),
+            ("e", None, Some("4"), Some("8")),
+            ("f", Some("8"), Some("4"), Some("8")),
+            ("g", Some("6"), Some("4"), Some("6")),
+            ("x", None, Some("4"), Some("8")),
+        ] {
+            assert_eq!(find(options, key, &[]), alone, "{key}");
+            assert_eq!(find(options, key, &[""]), or_empty, "{key} or empty");
+            assert_eq!(find(options, key, &["f"]), or_f, "{key} or f");
+        }
+        assert_eq!(find(Node::NIL, "a", &[]), None);
     }
 
-    // pathsdiag1: escaped names, quotes and numeric spellings. The scan
-    // reads the text columns that `Node::text` reads, so it finds each key
-    // with no `Node` reads.
+    // Escaped names, quotes and numeric spellings.
     #[test]
     fn build_store_scan_reads_escaped_names() {
         let options = compiler_options(
-            "/p/tsconfig.json",
             r#"{ "compilerOptions": { "a": 1, b: 2, "c\"d": 3, 'e\'': 4, "\x66": 5, "😀": 6, 1e3: 7, 0x10: 8 } }"#,
         );
-        for key in [
-            "a",
-            "b",
-            "c\"d",
-            "e'",
-            "f",
-            "\u{1F600}",
-            "1000",
-            "16",
-            "1e3",
-            "x",
+        for (key, value) in [
+            ("a", Some("1")),
+            ("b", Some("2")),
+            ("c\"d", Some("3")),
+            ("e'", Some("4")),
+            ("f", Some("5")),
+            ("\u{1F600}", Some("6")),
+            ("1000", Some("7")),
+            ("16", Some("8")),
+            ("1e3", None),
+            ("x", None),
         ] {
-            let found = node_reads_find(options, key, &[]);
-            assert_eq!(scan(options, key), Some(Ok(found)), "{key}");
-            assert_eq!(
-                for_each_property_assignment(options, key, Some, &[]),
-                found,
-                "{key}"
-            );
-        }
-        for key in ["a", "b", "c\"d", "e'", "f"] {
-            assert!(node_reads_find(options, key, &[]).is_some(), "{key}");
-        }
-    }
-
-    // pathsdiag1: in a store with alias slots (a child of another store),
-    // the scan reads each id through its record. A property or a name of
-    // another store (another file, synthetic) stops the scan there, and the
-    // `Node` reads go on from it. A parsed file is finished (no new nodes),
-    // so the own nodes are in a new store.
-    #[test]
-    fn build_store_scan_with_alias_slots_finds_the_go_property() {
-        let other = compiler_options(
-            "/q/tsconfig.json",
-            r#"{ "compilerOptions": { "c": 3, "a": 4 } }"#,
-        );
-        let other: Vec<Node> = other.properties().iter().collect();
-        let f = NodeFactory::for_file(new_file_store("/p/aliases.json", ""));
-        let property = |name: Node| {
-            let initializer = f.new_numeric_literal("1", TokenFlags::NONE);
-            f.new_property_assignment(ModifierList::NIL, name, Node::NIL, Node::NIL, initializer)
-        };
-        let own_a = property(f.new_string_literal("a", TokenFlags::NONE));
-        let own_b = property(f.new_identifier("b"));
-        let synthetic_name = property(NodeFactory::new().new_string_literal("d", TokenFlags::NONE));
-        let other_file = f.new_object_literal_expression(
-            f.new_node_list(&[own_a, other[0], other[1], own_b]),
-            false,
-        );
-        let synthetic = f
-            .new_object_literal_expression(f.new_node_list(&[own_b, synthetic_name, own_a]), false);
-        assert_eq!(scan(other_file, "a"), Some(Ok(Some(own_a))));
-        assert_eq!(scan(other_file, "b"), Some(Err(1)));
-        assert_eq!(scan(synthetic, "b"), Some(Ok(Some(own_b))));
-        assert_eq!(scan(synthetic, "a"), Some(Err(1)));
-        for object_literal in [other_file, synthetic] {
-            for key in ["a", "b", "c", "d", "x"] {
-                assert_eq!(
-                    for_each_property_assignment(object_literal, key, Some, &[]),
-                    node_reads_find(object_literal, key, &[]),
-                    "{key}"
-                );
-            }
+            assert_eq!(find(options, key, &[]), value, "{key}");
         }
     }
 }

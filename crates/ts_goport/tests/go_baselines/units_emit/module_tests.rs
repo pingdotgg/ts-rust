@@ -1222,7 +1222,8 @@ fn test_resolve_module_name_blocked_by_null_export() {
         resolved.resolved_file_name
     );
     assert_eq!(
-        resolved.resolved_path.0, "",
+        resolved.resolved_path.as_str(),
+        "",
         "unresolved module has a resolved path"
     );
 }
@@ -1818,7 +1819,7 @@ struct MockModuleSpecifierGenerationHost {
     // tsgo#4712
     content_mapper_extensions: Vec<String>,
     use_case_sensitive_file_names: bool,
-    symlink_cache: Option<Rc<KnownSymlinks>>,
+    symlink_cache: Option<Arc<KnownSymlinks>>,
     // ts#64159 (specifiers_test.go:16): `existing_files` None means every
     // file exists.
     existing_files: Option<Vec<String>>,
@@ -1851,7 +1852,7 @@ impl OutputPathsHost for MockModuleSpecifierGenerationHost {
 }
 
 impl ModuleSpecifierGenerationHost for MockModuleSpecifierGenerationHost {
-    fn get_symlink_cache(&self) -> Option<Rc<KnownSymlinks>> {
+    fn get_symlink_cache(&self) -> Option<Arc<KnownSymlinks>> {
         self.symlink_cache.clone()
     }
     fn common_source_directory(&self) -> String {
@@ -1923,7 +1924,7 @@ fn mock_host(symlink_cache: KnownSymlinks) -> MockModuleSpecifierGenerationHost 
         current_dir: "/project".to_string(),
         content_mapper_extensions: Vec::new(),
         use_case_sensitive_file_names: true,
-        symlink_cache: Some(Rc::new(symlink_cache)),
+        symlink_cache: Some(Arc::new(symlink_cache)),
         existing_files: None,
         file_exists_calls: RefCell::new(Vec::new()),
         global_typings_cache_location: String::new(),
@@ -2155,24 +2156,13 @@ fn test_module_specifier_contains_node_modules() {
 // `paths` result like "..lib/thing" loses to the relative path. Go N'
 // (tsgo-oracle-fed0bf24149f) gives "../../lib/thing" for the auto-import fix
 // and completion of this layout (config skeptic, LSP battery skp-dotdot).
-// PORT: it runs in a child process, because the importing file must be
-// published (see `parse_type_script_published`).
 #[test]
 fn test_get_module_specifier_prefers_relative_over_dot_dot_paths_result() {
-    super::childprog::in_child(
-        module_path!(),
-        "test_get_module_specifier_prefers_relative_over_dot_dot_paths_result",
-        get_module_specifier_prefers_relative_over_dot_dot_paths_result,
-    );
-}
-
-fn get_module_specifier_prefers_relative_over_dot_dot_paths_result() {
     use indexmap::IndexMap;
     use ts_goport::modulespecifiers::{ModuleSpecifierOptions, get_module_specifier};
 
     let host = mock_host(KnownSymlinks::new("/project", true));
-    let file =
-        super::parsetestutil::parse_type_script_published("thingValue;\n", false /*jsx*/);
+    let file = super::parsetestutil::parse_type_script("thingValue;\n", false /*jsx*/);
     // (paths key, expected specifier)
     let tests: &[(&str, &str)] = &[("..lib/*", "../../lib/thing"), ("@lib/*", "@lib/thing")];
     let mut t = Subtests::new("GetModuleSpecifierPathsKeyStartingWithDotDot");
@@ -2208,24 +2198,15 @@ fn get_module_specifier_prefers_relative_over_dot_dot_paths_result() {
 // Go: modulespecifiers/specifiers_test.go:411 TestProcessEndingChecksRootedFilePath (ts#64159)
 // PORT: `processEnding` is private, so the test asks `get_module_specifier`
 // for the same specifier ("./lib/index.ts" from /project/src, minimal
-// ending). It runs in a child process, because the importing file must be
-// published (see `parse_type_script_published`).
+// ending).
 #[test]
 fn test_process_ending_checks_rooted_file_path() {
-    super::childprog::in_child(
-        module_path!(),
-        "test_process_ending_checks_rooted_file_path",
-        process_ending_checks_rooted_file_path,
-    );
-}
-
-fn process_ending_checks_rooted_file_path() {
     use ts_goport::modulespecifiers::{ModuleSpecifierOptions, get_module_specifier};
 
     let mut host = mock_host(KnownSymlinks::new("/wrong", true));
     host.current_dir = "/wrong".to_string();
     host.existing_files = Some(vec!["/project/src/lib.ts".to_string()]);
-    let file = super::parsetestutil::parse_type_script_published("", false /*jsx*/);
+    let file = super::parsetestutil::parse_type_script("", false /*jsx*/);
     let result = get_module_specifier(
         &CompilerOptions::default(),
         &host,
@@ -2246,21 +2227,12 @@ fn process_ending_checks_rooted_file_path() {
 // Not a Go test: a guard for tryGetModuleNameAsNodeModule at specifiers.go:825.
 // ts#64159 asks whether the directory of the top-level node_modules contains
 // the importing directory; N tested a string prefix, so /ab/src could import
-// /a/node_modules/pkg by its package name. It runs in a child process, because
-// the importing file must be published.
+// /a/node_modules/pkg by its package name.
 #[test]
 fn test_node_modules_search_root_contains_the_importing_directory() {
-    super::childprog::in_child(
-        module_path!(),
-        "test_node_modules_search_root_contains_the_importing_directory",
-        node_modules_search_root_contains_the_importing_directory,
-    );
-}
-
-fn node_modules_search_root_contains_the_importing_directory() {
     use ts_goport::modulespecifiers::{ModuleSpecifierOptions, get_module_specifier};
 
-    let file = super::parsetestutil::parse_type_script_published("", false /*jsx*/);
+    let file = super::parsetestutil::parse_type_script("", false /*jsx*/);
     // (importing file, expected specifier)
     let tests: &[(&str, &str)] = &[
         ("/a/src/main.ts", "pkg"),
@@ -2297,21 +2269,12 @@ fn node_modules_search_root_contains_the_importing_directory() {
 // the specifier is a local one, and "/s" does not contain the typings
 // location "/ſ/cache", so the package name stays. Go answers from a probe
 // with Go's mock host at 3e9236361fa9 (`TestF76SpecifiersProbe`, a host that
-// adds a typings location). It runs in a child process, because the
-// importing file must be published.
+// adds a typings location).
 #[test]
 fn test_node_modules_search_root_tests_rooted_paths_like_go() {
-    super::childprog::in_child(
-        module_path!(),
-        "test_node_modules_search_root_tests_rooted_paths_like_go",
-        node_modules_search_root_tests_rooted_paths_like_go,
-    );
-}
-
-fn node_modules_search_root_tests_rooted_paths_like_go() {
     use ts_goport::modulespecifiers::{ModuleSpecifierOptions, get_module_specifier};
 
-    let file = super::parsetestutil::parse_type_script_published("", false /*jsx*/);
+    let file = super::parsetestutil::parse_type_script("", false /*jsx*/);
     // (importing file, module file, global typings cache location, Go's specifier)
     let tests: &[(&str, &str, &str, &str)] = &[
         (

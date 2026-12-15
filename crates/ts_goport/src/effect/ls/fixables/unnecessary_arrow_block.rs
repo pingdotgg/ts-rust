@@ -8,9 +8,6 @@ use crate::scanner_util::get_source_text_of_node_from_source_file;
 
 // Go: fixables/unnecessary_arrow_block.go:13 UnnecessaryArrowBlockFix
 pub static UNNECESSARY_ARROW_BLOCK_FIX: Fixable = Fixable {
-    name: "unnecessaryArrowBlock",
-    description: "Use a concise arrow body",
-    // Go: tsdiag.This_arrow_function_block_only_returns_an_expression_and_can_use_a_concise_body_effect_unnecessaryArrowBlock
     error_codes: &[377084],
     fix_ids: &["unnecessaryArrowBlock_fix"],
     run: run_unnecessary_arrow_block_fix,

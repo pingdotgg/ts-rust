@@ -1,48 +1,30 @@
 //! Port of internal/testutil/parsetestutil/parsetestutil.go.
 
-use super::leak;
 use ts_goport::ast::{NodeVisitorHooks, new_node_visitor, set_node_loc, source_file_diagnostics};
 use ts_goport::frontend::core_ext::get_script_kind_from_file_name;
-use ts_goport::frontend::parser::{ParsedSourceFile, SourceFileParseOptions, parse_source_file};
+use ts_goport::frontend::parser::{SourceFileParseOptions, parse_source_file};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::prelude::*;
-use ts_goport::program::{note_parsed_source_file, publish_parsed_files};
 
 // Go: testutil/parsetestutil/parsetestutil.go:15 ParseTypeScript
 /// Simplifies parsing an input string into a SourceFile for testing purposes.
-// PORT: the file is not published (see `parse_type_script_published`).
-// Its parse diagnostics, tokens and syntax can be read.
 pub(crate) fn parse_type_script(text: &str, jsx: bool) -> Node {
     parse_type_script_file(text, jsx).root
 }
 
-/// `parse_type_script` with the whole parse result (Go reads fields such as
-/// `ExternalModuleIndicator` from the returned `*ast.SourceFile`).
-pub(crate) fn parse_type_script_file(text: &str, jsx: bool) -> ParsedSourceFile {
+/// `parse_type_script` for a test that reads fields of the
+/// `*ast.SourceFile`, such as `ExternalModuleIndicator`.
+pub(crate) fn parse_type_script_file(text: &str, jsx: bool) -> Arc<SourceFile> {
     let file_name = if jsx { "/main.tsx" } else { "/main.ts" };
     parse_source_file(
         &SourceFileParseOptions {
             file_name: file_name.to_string(),
-            path: Path(file_name.to_string()),
+            path: Path::from(file_name.to_string()),
             ..Default::default()
         },
-        leak(text),
+        FileText::Shared(text.into()),
         get_script_kind_from_file_name(file_name),
     )
-}
-
-/// Go `ParseTypeScript` for a file that a test prints, clones or
-/// transforms.
-// PORT: the printer and the node clone read the Go file data of a parsed
-// file, which exists once its node store is published (a Go file needs no
-// such step). Publishing is process-wide, and a store parsed on another
-// thread at the same time could get the same file id, so only a test in a
-// child process of its own (`childprog::in_child`) may call this.
-pub(crate) fn parse_type_script_published(text: &str, jsx: bool) -> Node {
-    let parsed = Rc::new(parse_type_script_file(text, jsx));
-    note_parsed_source_file(&parsed);
-    publish_parsed_files("/");
-    parsed.root
 }
 
 /// Go `diagnosticwriter.WriteFormatDiagnostics(&b, ..., &FormattingOptions{NewLine: "\n"})`
@@ -80,10 +62,6 @@ pub(crate) fn check_diagnostics_message(file: Node, message: &str) -> Result<(),
 // Go: testutil/parsetestutil/parsetestutil.go:48 newSyntheticRecursiveVisitor
 // Go: testutil/parsetestutil/parsetestutil.go:86 MarkSyntheticRecursive
 /// Sets the Loc of the given node and every Node in its subtree to an undefined TextRange (-1,-1).
-// PORT: a Rust node list or modifier list gets its `Loc` when it is made
-// (see `ast::factory::new_node_list_with_loc`), so the list hooks cannot
-// write it. The Go tests call this only on factory trees, whose lists
-// already have an undefined `Loc`.
 pub(crate) fn mark_synthetic_recursive(node: Node) {
     let hooks = NodeVisitorHooks::<()> {
         visit_node: Some(Rc::new(|node: Node, v: &mut _| {
@@ -97,6 +75,18 @@ pub(crate) fn mark_synthetic_recursive(node: Node) {
                 set_node_loc(node, TextRange::undefined());
             }
             v.visit_node(node)
+        })),
+        visit_nodes: Some(Rc::new(|nodes: NodeList, v: &mut _| {
+            if nodes.is_some() {
+                nodes.set_loc(TextRange::undefined());
+            }
+            v.visit_nodes(nodes)
+        })),
+        visit_modifiers: Some(Rc::new(|nodes: ModifierList, v: &mut _| {
+            if nodes.is_some() {
+                nodes.node_list().set_loc(TextRange::undefined());
+            }
+            v.visit_modifiers(nodes)
         })),
         ..Default::default()
     };

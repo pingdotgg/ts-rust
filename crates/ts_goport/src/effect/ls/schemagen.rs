@@ -350,7 +350,7 @@ impl<'f> SchemaGen<'f> {
         node: Node,
         data_type_name: &'static str,
     ) -> Result<Node, &'static str> {
-        let type_args: Vec<Node> = node.type_arguments().into_iter().collect();
+        let type_args = node.type_arguments();
 
         match data_type_name {
             "Duration" | "Date" => Ok(self.create_api_property_access(data_type_name)),

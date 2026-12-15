@@ -20,13 +20,8 @@ use crate::prelude::*;
 // Go: fixable/fixable.go:14 Fixable
 /// Fixable defines a code fix provider for a set of diagnostic codes.
 /// This is analogous to how Rule defines a diagnostic provider.
+// PORT: no field for Go `Name` and `Description`: nothing in tsgo reads them.
 pub struct Fixable {
-    /// Name is the unique identifier for this fixable (e.g., "effectDisable", "floatingEffectYield").
-    pub name: &'static str,
-
-    /// Description explains what this fixable does (used in documentation/tooling).
-    pub description: &'static str,
-
     /// ErrorCodes is the set of diagnostic codes this fixable handles.
     /// A fixable can handle multiple related error codes.
     pub error_codes: &'static [i32],
@@ -107,6 +102,19 @@ impl FixableContext<'_, '_> {
         &self,
         description: String,
         run: impl FnOnce(&mut Tracker),
+    ) -> Option<CodeAction> {
+        let mut run = Some(run);
+        self.new_fix_action_dyn(description, &mut |tracker| {
+            (run.take().expect("the edit runs once"))(tracker);
+        })
+    }
+
+    /// `new_fix_action` with one copy for all fixes.
+    #[inline(never)]
+    fn new_fix_action_dyn(
+        &self,
+        description: String,
+        run: &mut dyn FnMut(&mut Tracker),
     ) -> Option<CodeAction> {
         let raw_tracker = change::new_tracker(
             self.context,

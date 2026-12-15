@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static LAZY_PROMISE_IN_EFFECT_SYNC: Rule = Rule {
     name: "lazyPromiseInEffectSync",
-    group: "antipattern",
-    description: "Warns when Effect.sync lazily returns a Promise instead of using an async Effect constructor",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377082],
     run: run_lazy_promise_in_effect_sync,
 };
@@ -21,14 +18,13 @@ fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnos
 
     fn visit(ctx: &mut RuleContext<'_, '_>, diags: &mut Vec<Diagnostic>, node: Node) {
         if node.kind() == SyntaxKind::CallExpression {
-            let call = node;
             if ctx
                 .tp
-                .is_node_reference_to_effect_module_api(call.expression(), member!("sync"))
-                && call.argument_list().is_some()
-                && !call.arguments().is_empty()
+                .is_node_reference_to_effect_module_api(node.expression(), member!("sync"))
+                && node.argument_list().is_some()
+                && !node.arguments().is_empty()
             {
-                let lazy_arg = call.arguments().get(0);
+                let lazy_arg = node.arguments().get(0);
                 let lazy_arg_type = ctx.tp.get_type_at_location(lazy_arg);
                 if lazy_arg_type.is_some() && thunk_returns_promise(ctx.tp, lazy_arg_type) {
                     diags.push(ctx.new_diagnostic(
@@ -45,7 +41,7 @@ fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnos
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, n);
     }

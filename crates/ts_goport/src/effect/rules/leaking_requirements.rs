@@ -13,10 +13,7 @@ use crate::prelude::*;
 // Supports both V3 and V4, default severity suggestion.
 pub static LEAKING_REQUIREMENTS: Rule = Rule {
     name: "leakingRequirements",
-    group: "antipattern",
-    description: "Detects implementation services leaked in service methods",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377041],
     run: run_leaking_requirements,
 };
@@ -32,7 +29,7 @@ fn run_leaking_requirements(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = ctx.tp.node_order(ctx.source_file);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
@@ -42,11 +39,10 @@ fn run_leaking_requirements(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 
         match node.kind() {
             SyntaxKind::CallExpression => {
-                let call = node;
-                if call.expression().is_some()
-                    && call.expression().kind() == SyntaxKind::PropertyAccessExpression
+                if node.expression().is_some()
+                    && node.expression().kind() == SyntaxKind::PropertyAccessExpression
                 {
-                    let prop_access = call.expression();
+                    let prop_access = node.expression();
                     if prop_access.name().is_some()
                         && prop_access.name().kind() == SyntaxKind::Identifier
                     {
@@ -382,7 +378,7 @@ fn has_leakable_service_annotation(c: &mut Checker, t: TypeId) -> bool {
         if start < 0 || end < 0 || start >= end || end as usize > text.len() {
             continue;
         }
-        let snippet = text[start as usize..end as usize].to_lowercase();
+        let snippet = crate::gostd::strings::to_lower(&text[start as usize..end as usize]);
         if snippet.contains("@effect-leakable-service") {
             return true;
         }

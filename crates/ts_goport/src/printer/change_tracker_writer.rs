@@ -26,19 +26,10 @@ struct TriviaPositions {
 
 // Go: printer/changetrackerwriter.go:19 triviaPositionKey
 // Go: interface { // *astNode | *ast.NodeList
-// PORT: Go keys the maps by pointer. `NodeList` has no `Hash`, so a list is
-// keyed by the address of the list it names (`NodeList::list_ptr`; pointer
-// identity, as Go and `NodeList`'s `PartialEq`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum TriviaPositionKey {
     Node(Node),
-    NodeList(usize),
-}
-
-impl TriviaPositionKey {
-    fn node_list(list: NodeList) -> TriviaPositionKey {
-        TriviaPositionKey::NodeList(list.list_ptr().map_or(0, |l| l as usize))
-    }
+    NodeList(NodeList),
 }
 
 impl TriviaPositions {
@@ -117,14 +108,14 @@ impl ChangeTrackerWriter {
                 if nodes_opt.is_some() {
                     before_list
                         .borrow_mut()
-                        .set_pos(TriviaPositionKey::node_list(nodes_opt));
+                        .set_pos(TriviaPositionKey::NodeList(nodes_opt));
                 }
             })),
             on_after_emit_node_list: Some(Rc::new(move |nodes_opt: NodeList| {
                 if nodes_opt.is_some() {
                     after_list
                         .borrow_mut()
-                        .set_end(TriviaPositionKey::node_list(nodes_opt));
+                        .set_end(TriviaPositionKey::NodeList(nodes_opt));
                 }
             })),
             on_before_emit_token: Some(Rc::new(move |node_opt: Node| {
@@ -143,16 +134,6 @@ impl ChangeTrackerWriter {
             })),
             ..PrintHandlers::default()
         }
-    }
-
-    // Go: printer/changetrackerwriter.go:74 setPos
-    fn set_pos(&self, node: TriviaPositionKey) {
-        self.positions.borrow_mut().set_pos(node);
-    }
-
-    // Go: printer/changetrackerwriter.go:78 setEnd
-    fn set_end(&self, node: TriviaPositionKey) {
-        self.positions.borrow_mut().set_end(node);
     }
 
     // Go: printer/changetrackerwriter.go:82 getPos
@@ -209,7 +190,7 @@ impl ChangeTrackerWriter {
                                 self.assign_positions_to_node_array(modifiers.node_list(), v);
                             // Return a new ModifierList so that VisitEachChild/Update detects the
                             // change and creates a new node with reassigned child positions.
-                            return factory.new_modifier_list(&new_node_list.nodes().to_vec());
+                            return factory.new_modifier_list(&new_node_list.nodes());
                         }
                         modifiers
                     },
@@ -271,11 +252,10 @@ impl ChangeTrackerWriter {
         // when the list is made, so both cases make one new list with the
         // same nodes and the assigned `Loc`.
         let loc = TextRange::new(
-            self.get_pos(TriviaPositionKey::node_list(nodes)),
-            self.get_end(TriviaPositionKey::node_list(nodes)),
+            self.get_pos(TriviaPositionKey::NodeList(nodes)),
+            self.get_end(TriviaPositionKey::NodeList(nodes)),
         );
-        v.factory()
-            .new_node_list_with_loc(&visited.nodes().to_vec(), loc)
+        v.factory().new_node_list_with_loc(&visited.nodes(), loc)
     }
 }
 

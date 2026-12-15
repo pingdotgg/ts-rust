@@ -1,9 +1,7 @@
 //! Port of Go `ls/file_rename.go`.
 //!
 //! PORT: Go `*compiler.Program` is `&compiler::NewProgram`. Go
-//! `*change.Tracker` is `&mut change::Tracker`. Go passes an
-//! `*ast.SourceFile` where a program method takes an `ast.HasFileName`; here
-//! that is `autoimport::source_file_has_file_name(file)`.
+//! `*change.Tracker` is `&mut change::Tracker`.
 
 use crate::ls::prelude::*;
 
@@ -555,7 +553,7 @@ impl LanguageService {
             user_preferences,
             modulespecifiers::ModuleSpecifierOptions {
                 override_import_mode: program.get_mode_for_usage_location(
-                    &autoimport::source_file_has_file_name(source_file),
+                    &*crate::ast::source_file(source_file),
                     import_literal,
                 ),
             },
@@ -572,7 +570,7 @@ pub fn get_source_file_to_import(
     old_to_new: &PathUpdater<'_>,
 ) -> Option<ToImport> {
     if let Some(resolved) = program.get_resolved_module_from_module_specifier(
-        &autoimport::source_file_has_file_name(source_file),
+        &*crate::ast::source_file(source_file),
         import_literal,
     ) {
         if !resolved.resolved_file_name.is_empty() {
@@ -607,10 +605,8 @@ pub fn get_updated_import_specifier_from_moved_source_files(
     importing_source_file_name: &str,
     user_preferences: &modulespecifiers::UserPreferences,
 ) -> String {
-    let resolution_mode = program.get_mode_for_usage_location(
-        &autoimport::source_file_has_file_name(source_file),
-        import_literal,
-    );
+    let resolution_mode =
+        program.get_mode_for_usage_location(&*crate::ast::source_file(source_file), import_literal);
     for candidate in moved_files {
         let old_specifier = modulespecifiers::update_module_specifier(
             program.options(),

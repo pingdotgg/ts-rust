@@ -9,12 +9,11 @@ use crate::gostd::Context;
 use crate::prelude::*;
 
 /// Go `rule.Rule`.
+// PORT: no field for Go `Group`, `Description` and `SupportedEffect`: only
+// the docs of the Go project read them.
 pub struct Rule {
     pub name: &'static str,
-    pub group: &'static str,
-    pub description: &'static str,
     pub default_severity: Severity,
-    pub supported_effect: &'static [&'static str],
     /// The codes of the messages the rule reports.
     pub codes: &'static [i32],
     pub run: fn(&mut RuleContext<'_, '_>) -> Vec<Diagnostic>,
@@ -62,7 +61,7 @@ impl RuleContext<'_, '_> {
     }
 
     // Go: rule.Context.NewDiagnostic
-    // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per diagnostic.
+    // SIZE: out of line. PGO put a copy in a hot caller; it runs once per diagnostic.
     #[inline(never)]
     #[must_use]
     pub fn new_diagnostic(

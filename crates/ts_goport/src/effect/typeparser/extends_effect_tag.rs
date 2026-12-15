@@ -49,50 +49,48 @@ impl TypeParser<'_> {
                     continue;
                 }
 
-                let ewta = element;
-                if ewta.is_nil() || ewta.expression().is_nil() {
+                if element.is_nil() || element.expression().is_nil() {
                     continue;
                 }
 
                 // The expression should be a CallExpression (the outer call with type arguments)
-                let outer_call_node = ewta.expression();
+                let outer_call_node = element.expression();
                 if !is_call_expression(outer_call_node) {
                     continue;
                 }
-                let outer_call = outer_call_node;
-                if outer_call.is_nil() {
+                if outer_call_node.is_nil() {
                     continue;
                 }
 
                 // The outer call must have type arguments (<Self, Shape>)
-                let outer_type_arguments = outer_call.type_argument_list();
+                let outer_type_arguments = outer_call_node.type_argument_list();
                 if outer_type_arguments.is_nil() || outer_type_arguments.nodes().is_empty() {
                     continue;
                 }
 
                 // The outer call's expression should also be a CallExpression (the inner call: Effect.Tag("key"))
-                let inner_call_node = outer_call.expression();
+                let inner_call_node = outer_call_node.expression();
                 if inner_call_node.is_nil() || !is_call_expression(inner_call_node) {
                     continue;
                 }
-                let inner_call = inner_call_node;
-                if inner_call.is_nil() {
+                if inner_call_node.is_nil() {
                     continue;
                 }
 
                 // Check if the inner call's expression resolves to Effect.Tag
-                if inner_call.expression().is_nil() {
+                if inner_call_node.expression().is_nil() {
                     continue;
                 }
-                if !self
-                    .is_node_reference_to_effect_module_api(inner_call.expression(), member!("Tag"))
-                {
+                if !self.is_node_reference_to_effect_module_api(
+                    inner_call_node.expression(),
+                    member!("Tag"),
+                ) {
                     continue;
                 }
 
                 // Extract key string literal from inner call's first argument
                 let mut key_string_literal = Node::NIL;
-                let inner_arguments = inner_call.argument_list();
+                let inner_arguments = inner_call_node.argument_list();
                 if inner_arguments.is_some() && !inner_arguments.nodes().is_empty() {
                     let arg = inner_arguments.nodes().get(0);
                     if is_string_literal(arg) {

@@ -64,10 +64,7 @@ pub struct IncludeProcessor {
 
 /// Go `fileIncludeReasons`: the include reasons of each file, by path.
 // Go: includeprocessor.go:16 fileIncludeData: fileIncludeReasons
-// PORT: the order of an iteration of this map is not Go's. It depends on
-// the capacity and on the order of the inserts, and Go iterates a map in
-// random order. Since collect1 the capacity is Go's
-// (filesparser.go:355 getProcessedFiles: one entry per loaded file).
+// PORT: the order of an iteration of this map is not Go's, which is random.
 // No output depends on the order, because the program only looks reasons
 // up by path, as Go does:
 // - filesparser.go:598 addIncludeReason: the walk adds a reason;
@@ -80,32 +77,51 @@ pub struct IncludeProcessor {
 // `map_for_tests` (Go `GetIncludeReasons`, "Testing only"). The test
 // `whole_include_reasons_map_readers` fails when a new reader in `src`
 // takes it.
+// PERF: the walk only makes a list. A diagnostic or `--explainFiles` makes
+// the map.
 #[derive(Clone, Default)]
-pub struct FileIncludeReasons(FxHashMap<Path, Vec<Rc<FileIncludeReason>>>);
+pub struct FileIncludeReasons {
+    /// The path of a file and a reason, in the order of the walk.
+    list: Vec<(Path, FileIncludeReason)>,
+    by_path: OnceCell<FxHashMap<Path, Vec<Rc<FileIncludeReason>>>>,
+}
 
 impl FileIncludeReasons {
-    /// An empty map with room for `capacity` files.
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self(FxHashMap::with_capacity_and_hasher(
-            capacity,
-            Default::default(),
-        ))
+    /// No reasons, with room for `count`.
+    pub fn with_capacity(count: usize) -> Self {
+        FileIncludeReasons {
+            list: Vec::with_capacity(count),
+            by_path: OnceCell::new(),
+        }
+    }
+
+    /// Adds a reason of the file at `path`.
+    pub fn add(&mut self, path: &Path, reason: FileIncludeReason) {
+        self.list.push((path.clone(), reason));
+        self.by_path.take();
     }
 
     /// The reasons of the file at `path`.
     pub fn get(&self, path: &Path) -> Option<&Vec<Rc<FileIncludeReason>>> {
-        self.0.get(path)
-    }
-
-    /// Sets the reasons of the file at `path`.
-    pub fn insert(&mut self, path: Path, reasons: Vec<Rc<FileIncludeReason>>) {
-        self.0.insert(path, reasons);
+        self.map().get(path)
     }
 
     /// The whole map. For tests only: program code must not depend on its
     /// order (see the type).
     pub fn map_for_tests(&self) -> &FxHashMap<Path, Vec<Rc<FileIncludeReason>>> {
-        &self.0
+        self.map()
+    }
+
+    fn map(&self) -> &FxHashMap<Path, Vec<Rc<FileIncludeReason>>> {
+        self.by_path.get_or_init(|| {
+            let mut map: FxHashMap<Path, Vec<_>> = FxHashMap::default();
+            for (path, reason) in &self.list {
+                map.entry(path.clone())
+                    .or_default()
+                    .push(Rc::new(reason.clone()));
+            }
+            map
+        })
     }
 }
 
@@ -359,7 +375,7 @@ impl IncludeProcessor {
     ) -> Option<Vec<Diagnostic>> {
         // PORT: Go `file ast.HasFileName` is the redirect file or the source
         // file. Both are kept, and `file_name`/`path` read the one that is set.
-        let mut source_file: Option<Rc<ParsedSourceFile>> = None;
+        let mut source_file: Option<Arc<SourceFile>> = None;
         let redirects_file: Option<&RedirectsFile> = program
             .redirect_files_by_path
             .as_ref()
@@ -409,9 +425,9 @@ impl IncludeProcessor {
         if let Some(source_file) = &source_file
             && (source_file.external_module_indicator.is_some()
                 || (self.program_bound.load(Ordering::Acquire)
-                    && super::program_new::is_external_or_common_js_module_of(source_file)))
+                    && source_file.common_js_module_indicator().is_some()))
         {
-            let meta_data = program.get_source_file_meta_data(&file.path());
+            let meta_data = program.get_source_file_meta_data(file.path());
             // ts#64159 (includeprocessor.go:168): the package.json name is
             // `PackageJsonDirectory.ResolveFile("package.json")`, so one in
             // the root is "/package.json" (N: "//package.json").

@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/prefer_succeed_some_or_none.go:13 PreferSucceedSomeOrNoneFix
 pub static PREFER_SUCCEED_SOME_OR_NONE_FIX: Fixable = Fixable {
-    name: "preferSucceedSomeOrNone",
-    description: "Replace with the direct Effect Option constructor",
-    // Go: tsdiag.Effect_0_expresses_this_Option_success_value_directly_effect_preferSucceedSomeOrNone
     error_codes: &[377117],
     fix_ids: &["preferSucceedSomeOrNone_fix"],
     run: run_prefer_succeed_some_or_none_fix,

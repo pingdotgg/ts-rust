@@ -52,7 +52,7 @@ goport_cell::shape_custom!(Json, AnyValue);
 /// Go `any` decoded from JSON (LSPAny): nil, `bool`, `float64`, `string`,
 /// `[]any` and `map[string]any`.
 /// PORT: `Object` keeps insertion order; Go map order is random.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Default, PartialEq)]
 pub enum LspAny {
     #[default]
     Null,
@@ -73,6 +73,21 @@ impl Clone for LspAny {
             LspAny::String(v) => LspAny::String(v.clone()),
             LspAny::Array(v) => LspAny::Array(v.clone()),
             LspAny::Object(v) => LspAny::Object(v.clone()),
+        }
+    }
+}
+
+// By hand: a build with `-Zfmt-debug=shallow` cuts a derive to the variant
+// name, and the language server logs this text.
+impl std::fmt::Debug for LspAny {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LspAny::Null => f.write_str("Null"),
+            LspAny::Bool(v) => f.debug_tuple("Bool").field(v).finish(),
+            LspAny::Number(v) => f.debug_tuple("Number").field(v).finish(),
+            LspAny::String(v) => f.debug_tuple("String").field(v).finish(),
+            LspAny::Array(v) => f.debug_tuple("Array").field(v).finish(),
+            LspAny::Object(v) => f.debug_tuple("Object").field(v).finish(),
         }
     }
 }
@@ -761,9 +776,7 @@ pub(super) fn unmarshal_float(dec: &mut JsonDecoder<'_>, f: &mut f64) -> Result<
             let JsonToken::Number(raw) = dec.read_token()? else {
                 unreachable!("peeked a number")
             };
-            // The strict JSON grammar is a subset of the Rust float syntax,
-            // and both round to nearest.
-            let v: f64 = raw.parse().map_err(|_| JsonError {
+            let v = crate::jsnum::parse_float(&raw).ok_or_else(|| JsonError {
                 message: "invalid number".to_string(),
             })?;
             *f = v;
@@ -786,34 +799,21 @@ pub(super) fn unmarshal_float(dec: &mut JsonDecoder<'_>, f: &mut f64) -> Result<
 }
 
 // Go: jsonwire/encode.go:213 AppendFloat (bits == 64)
-// Go formats with strconv 'f' or 'e' and precision -1 (shortest digits that
-// round-trip). Rust `{}` and `{:e}` print the same shortest digits.
-fn append_float(dst: &mut String, src: f64) {
-    let abs = src.abs();
-    let mut fmt_e = false;
-    if abs != 0.0 && (abs < 1e-6 || abs >= 1e21) {
-        fmt_e = true;
-    }
-    if !fmt_e {
-        dst.push_str(&format!("{src}"));
-        return;
-    }
-    // Go 'e' writes the exponent sign and at least two digits; then
-    // "e-09" is cleaned up to "e-9".
-    let s = format!("{src:e}");
-    let (mantissa, exp) = s.split_once('e').expect("LowerExp output has an exponent");
-    let exp: i32 = exp.parse().expect("LowerExp exponent is an integer");
-    dst.push_str(mantissa);
-    dst.push('e');
-    if exp < 0 {
+/// Appends a finite `src` as ECMA-262 writes it, but -0 as `-0`.
+pub fn append_float(dst: &mut String, src: f64) {
+    if src == 0.0 && src.is_sign_negative() {
         dst.push('-');
-    } else {
-        dst.push('+');
-        if exp < 10 {
-            dst.push('0');
-        }
     }
-    dst.push_str(&exp.unsigned_abs().to_string());
+    dst.push_str(&crate::jsnum::Number(src).to_string());
+}
+
+/// Go `%v` of a float that JSON has no form for.
+pub fn non_finite_text(v: f64) -> Option<&'static str> {
+    match v {
+        f64::INFINITY => Some("+Inf"),
+        f64::NEG_INFINITY => Some("-Inf"),
+        _ => v.is_nan().then_some("NaN"),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -840,15 +840,7 @@ pub fn append_uint(enc: &mut String, v: u64) {
 // Go: arshal_default.go:659 makeFloatArshaler (marshal)
 // NaN and infinities are an error ("nonfinite" format is not used).
 pub(super) fn marshal_float(enc: &mut String, fv: f64) -> Result<(), JsonError> {
-    if fv.is_nan() || fv.is_infinite() {
-        // Go `%v` of a float: NaN, +Inf, -Inf.
-        let v = if fv.is_nan() {
-            "NaN"
-        } else if fv > 0.0 {
-            "+Inf"
-        } else {
-            "-Inf"
-        };
+    if let Some(v) = non_finite_text(fv) {
         return Err(JsonError {
             message: format!("cannot marshal from Go float64: unsupported value: {v}"),
         });
@@ -1010,9 +1002,7 @@ pub fn unmarshal_value_any(dec: &mut JsonDecoder<'_>) -> Result<LspAny, JsonErro
             JsonToken::True => Ok(LspAny::Bool(true)),
             JsonToken::String(s) => Ok(LspAny::String(s)),
             JsonToken::Number(raw) => {
-                // The strict JSON grammar is a subset of the Rust float
-                // syntax; both round to nearest, like strconv.ParseFloat.
-                let fv: f64 = raw.parse().map_err(|_| JsonError {
+                let fv = crate::jsnum::parse_float(&raw).ok_or_else(|| JsonError {
                     message: "invalid number".to_string(),
                 })?;
                 if fv.is_infinite() {
