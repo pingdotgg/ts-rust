@@ -1292,13 +1292,10 @@ impl CompilerCheckerPool {
 // ---------------------------------------------------------------------------
 
 // Go: compiler/program.go:600 BindSourceFiles
-// PORT: the Rust binder binds every file of the program version into one
-// arena (`program::bind_all`). A file version that an earlier version
-// bound is not bound again.
-// Go builds the include processor diagnostics at the first read, which in
-// the project system comes after this bind (project.go:598), so their file
-// format lines read the bound CommonJS indicator. They are built here, for
-// the checker threads (`go_frontend::fill_include_diagnostics`).
+// PORT: Go builds the include processor diagnostics at the first read,
+// which in the project system comes after this bind (project.go:598), so
+// their file format lines read the bound CommonJS indicator. They are built
+// here, for the checker threads (`go_frontend::fill_include_diagnostics`).
 pub fn bind_source_files(p: &NewProgram) {
     let _program = enter(p);
     bind_all();
@@ -1517,9 +1514,8 @@ pub fn get_syntactic_diagnostics(
 }
 
 // Go: compiler/program.go:816 GetBindDiagnostics
-// PORT: Go binds only `sourceFile` when it is set, else every file. The
-// Rust binder binds every file of the program version into one arena, so
-// both cases bind all files.
+// PORT: Go binds only `sourceFile` when it is set. This binds every file,
+// as `program::get_bind_diagnostics`.
 pub fn get_bind_diagnostics(p: &NewProgram, ctx: &Context, source_file: Node) -> Vec<Diagnostic> {
     let _program = enter(p);
     bind_source_files(p);

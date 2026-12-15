@@ -4,10 +4,10 @@
 //! `startTracingIfNeeded` and `stopTracing`.
 //!
 //! PORT: Go passes the `*tracing.Tracing` through `ProgramOptions`,
-//! `EmitInput` and the checker pool. The port has one program per process
-//! (see `program.rs`), so the session is a process global: `get()` returns
-//! it, or None when tracing is off (Go `tr == nil`). Each checker keeps its
-//! `Tracer` in `Checker::tracer` as in Go.
+//! `EmitInput` and the checker pool. A process has at most one session, so
+//! it is a process global here: `get()` returns it, or None when tracing is
+//! off (Go `tr == nil`). Each checker keeps its `Tracer` in
+//! `Checker::tracer` as in Go.
 //!
 //! PORT: Go `Push` returns the `func()` that ends the event. Here it returns
 //! a `Pop`; the event ends when the `Pop` drops, so Go
@@ -923,8 +923,8 @@ fn marshal_legend(legend: &[TraceRecord]) -> String {
 
 // Go: tracing/tracing.go:485 typeTracer
 // typeTracer is the per-checker tracer implementation
-// PORT: Go keeps `*TracedType` values; the port keeps the type ids, which
-// index the checker's arena.
+// PORT: Go keeps `*TracedType` values, an adapter of `*Type`; the port keeps
+// the types.
 pub struct TypeTracer {
     checker_index: usize,
     types_path: String,
@@ -1177,10 +1177,7 @@ fn build_type_descriptor(
     t: TypeId,
     recursion_identity_map: &mut FxHashMap<RecursionId, i64>,
 ) -> TypeDescriptor {
-    let (flags, object_flags, symbol) = {
-        let ty = t;
-        (ty.flags(), ty.object_flags(), ty.symbol())
-    };
+    let (flags, object_flags, symbol) = (t.flags(), t.object_flags(), t.symbol());
     // Go: checker/tracer.go:97 AliasSymbol
     let alias_symbol = t.alias().symbol();
 

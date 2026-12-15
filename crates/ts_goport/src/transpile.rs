@@ -4,10 +4,8 @@
 //! PORT: Go makes a program of one file over a `transpileFS` file system
 //! (fs.go, ts#64009) and emits it. Here that program is a program version of the
 //! process (`program::new_program_version`, as the compiler runner makes
-//! its programs). It is read inside `core::enter_program`, and its checker
-//! and emit pools are freed after the emit (`program::release_program`).
-//! Its file versions stay leaked, like those of every program version, so
-//! the file nodes of the result diagnostics stay valid.
+//! its programs). It is read inside `core::enter_program`, and it is
+//! released after the emit (`program::release_program`).
 
 use crate::prelude::*;
 

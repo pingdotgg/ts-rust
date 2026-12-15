@@ -68,6 +68,8 @@ pub(super) struct GoSharedState {
     /// The loading thread's part of `known_symlinks`, when another thread
     /// can finish it (`SymlinkSeed`, `build_lazy_shared_state`).
     symlink_seed: SymlinkSeedSlot,
+    /// Go `Program.opts.TypingsLocation`.
+    typings_location: String,
     /// Go `Program.toPath` inputs.
     current_directory: String,
     use_case_sensitive_file_names: bool,
@@ -281,7 +283,7 @@ pub(super) fn update_program_version(
     (build_program(&np, Entry::Version, cwd, Some(old)), reused)
 }
 
-// Go: compiler/program.go:2343 GetSymlinkCache (`get_go_symlink_cache`)
+// Go: compiler/program.go:2343 GetSymlinkCache (`get_symlink_cache`)
 // PORT: Go builds the cache on first use, on any goroutine. The port
 // builds it from the frontend program, which only the loading thread has,
 // and keeps a thread-safe copy in the program's shared state. The loading
@@ -308,7 +310,7 @@ pub(super) fn known_symlinks() -> Arc<crate::modulespecifiers::symlinks::KnownSy
     // Created event marks the project dirty where Go only clones the
     // snapshot (editfuzz3 H3).
     let copy = match frontend.symlink_cache_if_built() {
-        Some(built) => Arc::new((*built).clone()),
+        Some(built) => built,
         None => {
             let mut built = None;
             frontend
@@ -1071,6 +1073,7 @@ impl GoSharedState {
             program_bound: Arc::clone(&p.include_processor.program_bound),
             known_symlinks,
             symlink_seed: SymlinkSeedSlot::default(),
+            typings_location: p.get_global_typings_cache_location(),
             // The directory of the program's path keys (`NewProgram::to_path`).
             current_directory: p.host().get_current_directory(),
             use_case_sensitive_file_names: p.use_case_sensitive_file_names(),
@@ -1202,6 +1205,11 @@ impl GoSharedState {
             .or_else(|| references.output_dts_to_project_reference.get(path))
             .or_else(|| references.realpath_dts_to_source.get(path))
             .map(|reference| &reference.resolved)
+    }
+
+    // Go: compiler/program.go:164 GetGlobalTypingsCacheLocation
+    pub(super) fn get_global_typings_cache_location(&self) -> &str {
+        &self.typings_location
     }
 
     // Go: compiler/program.go:246 GetResolvedProjectReferences
@@ -1496,12 +1504,11 @@ pub(super) mod tests {
         );
         let (seeded, built) = {
             let _scope = crate::core::enter_program(Some(program));
-            let seeded = crate::program::spawn_seeded_thread(|| {
-                crate::program::get_go_symlink_cache().expect("a Go frontend program")
-            })
-            .join()
-            .expect("the seeded thread reads the cache");
-            let built = crate::program::get_go_symlink_cache().expect("a Go frontend program");
+            let seeded =
+                crate::program::spawn_seeded_thread(|| crate::program::get_symlink_cache())
+                    .join()
+                    .expect("the seeded thread reads the cache");
+            let built = crate::program::get_symlink_cache();
             (seeded, built)
         };
         assert!(Arc::ptr_eq(&seeded, &built), "two copies of the cache");
@@ -1588,11 +1595,9 @@ pub(super) mod tests {
                 with_go(|go| go.known_symlinks.get().is_none()),
                 "seeding a thread built the symlink cache"
             );
-            crate::program::spawn_seeded_thread(|| {
-                crate::program::get_go_symlink_cache().expect("a Go frontend program")
-            })
-            .join()
-            .expect("the seeded thread reads the cache")
+            crate::program::spawn_seeded_thread(|| crate::program::get_symlink_cache())
+                .join()
+                .expect("the seeded thread reads the cache")
         };
         let directories = |symlinks: &crate::modulespecifiers::symlinks::KnownSymlinks| {
             symlinks.directories().keys().cloned().collect::<Vec<_>>()
@@ -1633,7 +1638,7 @@ pub(super) mod tests {
                 with_go(|go| go.symlink_seed.is_set()),
                 "seeding a thread made no symlink cache seed"
             );
-            let _ = crate::program::get_go_symlink_cache().expect("a Go frontend program");
+            let _ = crate::program::get_symlink_cache();
             assert!(
                 !with_go(|go| go.symlink_seed.is_set()),
                 "the symlink cache seed outlived the cache"
@@ -1667,7 +1672,7 @@ pub(super) mod tests {
                 crate::program::spawn_seeded_thread(move || {
                     std::panic::catch_unwind(|| match finish {
                         Some(finish) => drop(with_go(|go| finish_symlink_seed(go, finish))),
-                        None => drop(crate::program::get_go_symlink_cache()),
+                        None => drop(crate::program::get_symlink_cache()),
                     })
                 })
                 .join()
@@ -1708,12 +1713,12 @@ pub(super) mod tests {
         assert!(frontend_of(v2).known_symlinks.get().is_none());
         let built = {
             let _scope = crate::core::enter_program(Some(v2));
-            crate::program::get_go_symlink_cache().expect("a Go frontend program")
+            crate::program::get_symlink_cache()
         };
         let v3 = body_edit(v2, "2");
         let shared = {
             let _scope = crate::core::enter_program(Some(v3));
-            crate::program::get_go_symlink_cache().expect("a Go frontend program")
+            crate::program::get_symlink_cache()
         };
         assert!(
             Arc::ptr_eq(&built, &shared),

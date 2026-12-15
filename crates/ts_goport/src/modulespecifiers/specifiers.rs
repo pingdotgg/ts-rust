@@ -2078,7 +2078,7 @@ mod tests {
     }
 
     impl ModuleSpecifierGenerationHost for CaseHost {
-        fn get_symlink_cache(&self) -> Option<Rc<KnownSymlinks>> {
+        fn get_symlink_cache(&self) -> Option<Arc<KnownSymlinks>> {
             unreachable!()
         }
         fn common_source_directory(&self) -> String {

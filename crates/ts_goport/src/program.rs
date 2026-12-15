@@ -1,5 +1,4 @@
-//! Go `compiler` package (Program, checker pool, diagnostics pipeline) plus
-//! the parser-side `ast.SourceFile` fields that the checker reads.
+//! Go `compiler` package: Program, checker pool, diagnostics pipeline.
 //!
 //! The graph (files, parse trees, module resolution) comes from the Go
 //! frontend loader (`go_frontend`). This file has the Go `Program` methods
@@ -163,8 +162,8 @@ struct CheckerPool {
     workers: Vec<std::sync::mpsc::Sender<Job>>,
     #[cfg(not(target_family = "wasm"))]
     threads: Vec<std::thread::JoinHandle<()>>,
-    /// wasm has one thread: the checkers stay on the loading thread, each
-    /// and each job runs when it is sent (`send_thread_job`).
+    /// wasm has one thread: the checkers stay on the loading thread, and
+    /// each job runs when it is sent (`send_thread_job`).
     #[cfg(target_family = "wasm")]
     checkers: Vec<InlineChecker>,
     /// The program's emit pool (`emit_pool_sender`). It stops with the
@@ -231,7 +230,11 @@ impl CheckerPool {
             }));
         }
         drop(workers);
-        if let Some(EmitPool { sender, threads: emit }) = emit {
+        if let Some(EmitPool {
+            sender,
+            threads: emit,
+        }) = emit
+        {
             drop(sender);
             threads.extend(emit);
         }
@@ -313,7 +316,10 @@ impl EmitPoolSender {
             let _ = sender.send(result);
             drop(token);
         });
-        push(&mut self.jobs.lock().unwrap_or_else(PoisonError::into_inner), job);
+        push(
+            &mut self.jobs.lock().unwrap_or_else(PoisonError::into_inner),
+            job,
+        );
         self.ready.send(()).expect("emit thread stopped");
         EmitPoolJob(receiver)
     }
@@ -1761,9 +1767,6 @@ fn get_emit_syntax_for_usage_location_worker(
 // ---------------------------------------------------------------------------
 // Program methods (Go compiler/program.go). The program is the current
 // `prog()`; these are free functions.
-// PORT: Go `projectReferenceFileMapper.getCompilerOptionsForFile` returns the
-// program options when there are no project references, which is always the
-// case here.
 // ---------------------------------------------------------------------------
 
 // Go: compiler/program.go:146 FileExists
@@ -1790,6 +1793,13 @@ pub fn get_current_directory() -> &'static str {
 // Go: compiler/program.go:265 UseCaseSensitiveFileNames
 pub fn use_case_sensitive_file_names() -> bool {
     state().use_case_sensitive_file_names
+}
+
+// Go: compiler/program.go:164 GetGlobalTypingsCacheLocation
+pub fn get_global_typings_cache_location() -> String {
+    // Go: ls/autoimport/aliasresolver.go:179 (unimplemented)
+    alias_resolver_unimplemented();
+    with_go(|go| go.get_global_typings_cache_location().to_string())
 }
 
 // Go: compiler/program.go:269 UsesUriStyleNodeCoreModules
@@ -1872,12 +1882,10 @@ pub fn get_resolved_project_references() -> Vec<Option<Arc<ResolvedProjectRefere
 }
 
 // Go: compiler/program.go:2343 GetSymlinkCache
-// PORT: the Go frontend program has the port, and this is a copy of its
-// value, built on first use (`go_frontend::known_symlinks`).
-pub fn get_go_symlink_cache() -> Option<Arc<crate::modulespecifiers::symlinks::KnownSymlinks>> {
+pub fn get_symlink_cache() -> Arc<crate::modulespecifiers::symlinks::KnownSymlinks> {
     // Go: ls/autoimport/aliasresolver.go:150 GetSymlinkCache (unimplemented)
     alias_resolver_unimplemented();
-    Some(go_frontend::known_symlinks())
+    go_frontend::known_symlinks()
 }
 
 // Go: compiler/program.go:207 GetSourceOfProjectReferenceIfOutputIncluded
@@ -2221,21 +2229,6 @@ pub fn get_resolved_module_from_module_specifier(
     get_resolved_module(file, module_specifier.text(), mode).map(|module| (*module).clone())
 }
 
-// Go: compiler/program.go:669 GetResolvedModules
-// Go: ls/autoimport/aliasresolver.go:142 GetResolvedModules (nil)
-// PORT: only an alias resolver program reads this map, and it is empty. The
-// Go frontend program keeps its map in `GoSharedState` (`get_packages_map`).
-pub fn get_resolved_modules()
--> &'static IndexMap<String, IndexMap<(String, ResolutionMode), ResolvedModule>> {
-    static EMPTY: OnceLock<IndexMap<String, IndexMap<(String, ResolutionMode), ResolvedModule>>> =
-        OnceLock::new();
-    assert!(
-        state().alias_resolver,
-        "resolved modules of a program that is not an alias resolver"
-    );
-    EMPTY.get_or_init(IndexMap::new)
-}
-
 // Go: compiler/program.go:1776 GetSourceFileMetaData
 pub fn get_source_file_meta_data(path: &str) -> SourceFileMetaData {
     // Go: ls/autoimport/aliasresolver.go:155 GetSourceFileMetaData (unimplemented)
@@ -2555,31 +2548,17 @@ pub fn get_packages_map() -> Arc<FxHashMap<String, bool>> {
 
 // Go: compiler/program.go:680 packagesMapOnce (the func it runs)
 // Go: checker/utilities.go:1801 getPackagesMap (the same body)
-// PORT: Go ranges over `GetResolvedModules()`, the program's own map. With
-// the Go frontend that is the version's map in `GoSharedState`, borrowed,
-// so no owned copy of every resolution stays with the version. An alias
-// resolver program (no resolutions) uses `get_resolved_modules`. The result
-// does not depend on the order: each value is an OR.
+// PORT: an alias resolver program has no resolutions
+// (ls/autoimport/aliasresolver.go:142 GetResolvedModules gives nil).
 fn packages_map(tables: &VersionTables) -> FxHashMap<String, bool> {
     let mut packages_map: FxHashMap<String, bool> = FxHashMap::default();
-    let mut add = |module: &ResolvedModule| {
-        if !module.package_id.name.is_empty() {
-            let previous = packages_map
-                .get(&module.package_id.name)
-                .copied()
-                .unwrap_or(false);
-            packages_map.insert(
-                module.package_id.name.clone(),
-                previous || module.extension == ".d.ts",
-            );
-        }
+    let Some(go) = &tables.go else {
+        return packages_map;
     };
-    match tables.go.as_ref() {
-        Some(go) => go.resolved_modules().for_each(&mut add),
-        None => {
-            for resolved_modules_in_file in get_resolved_modules().values() {
-                resolved_modules_in_file.values().for_each(&mut add);
-            }
+    for module in go.resolved_modules() {
+        let name = &module.package_id.name;
+        if !name.is_empty() {
+            *packages_map.entry(name.clone()).or_default() |= module.extension == ".d.ts";
         }
     }
     packages_map
@@ -2822,7 +2801,7 @@ fn start_checkers(count: usize) -> CheckerPool {
                     // the loading thread ends, after every job sent its
                     // result, so this runs once per checker, at the end of
                     // the process. Like Go, which never frees a checker, the
-                    // checker and synthetic nodes are not dropped: freeing the checker arenas at thread exit
+                    // checker and its synthetic nodes are not dropped: that
                     // cost 0.83% of query CPU. `release_program` frees them
                     // first (`CheckerPool::stop`), so a released program does
                     // not leak them.
@@ -3466,8 +3445,8 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     })
 }
 
-/// True when `get_syntactic_diagnostics` of `file`, a published file of the
-/// current program, is not empty. The parse gives every list but the one of
+/// True when `get_syntactic_diagnostics` of `file`, a file of the current
+/// program, is not empty. The parse gives every list but the one of
 /// `get_additional_js_syntactic_diagnostics` (a decorated parameter of an
 /// unchecked JS file). That list can only be non-empty when the parse made
 /// a decorated parameter (`SourceFile::has_decorated_parameter`), so
@@ -3480,10 +3459,7 @@ pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 // PERF: bindgapcost1. Without the parse mark, every unchecked JS file had
 // its facts computed here (jsheavy, 2,285 files: +38 ms of parse time,
 // bindgap1r2 skeptic on dbook-lan).
-fn has_syntactic_diagnostics(
-    file: &SourceFile,
-    options: &CompilerOptions,
-) -> bool {
+fn has_syntactic_diagnostics(file: &SourceFile, options: &CompilerOptions) -> bool {
     !file.diagnostics.is_empty()
         || !file.js_diagnostics.is_empty()
         || file.has_decorated_parameter
@@ -3528,8 +3504,8 @@ fn get_additional_js_syntactic_diagnostics(
 }
 
 // Go: compiler/program.go:816 GetBindDiagnostics
-// PORT: Go binds one file when given one. The Rust binder binds every file
-// into one shared arena, so this always binds all files.
+// PORT: Go binds one file when given one. This binds every file: bind
+// threads can be at work on the files (`start_early_bind`).
 pub fn get_bind_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     bind_all();
     collect_diagnostics(source_file, &mut |file| {
@@ -4400,7 +4376,7 @@ fn compact_and_merge_related_infos(
 pub fn line_count() -> i32 {
     let mut count = 0;
     for file in prog().source_files() {
-        count += get_ecma_line_starts(file.root).len() as i32;
+        count += file.ecma_line_map().len() as i32;
     }
     count
 }
@@ -4410,9 +4386,8 @@ pub fn line_count() -> i32 {
 // wraps past 2^63, so the adds wrap too: a debug build gives the release
 // result and does not panic.
 pub fn identifier_count() -> i64 {
-    let go = go_frontend().expect("identifier count of an alias resolver program");
     let mut count: i64 = 0;
-    for file in go.source_files() {
+    for file in prog().source_files() {
         count = count.wrapping_add(file.identifier_count);
     }
     count
@@ -4945,8 +4920,6 @@ mod tests {
             }
             result
         }
-        // The parsed files stay unpublished: the test reads them to its end
-        // (this thread holds the store build lock, `crate::test_lock`).
         let parse = |name: &str| {
             let opts = SourceFileParseOptions {
                 file_name: name.to_string(),
@@ -5200,10 +5173,6 @@ mod tests {
         result.unwrap_or_else(|payload| std::panic::resume_unwind(payload))
     }
 
-    fn is_bound(file: Node) -> bool {
-        file.go_file().file_bind.get().is_some()
-    }
-
     /// Runs `bind_all` on `threads` threads for a program of four files
     /// whose files `failing` panic in the bind, one bind each, and returns
     /// how many `bind_all` calls panicked before one bound every file.
@@ -5222,12 +5191,15 @@ mod tests {
                     Some((roots[file].file_index(), 1));
                 let bind = std::panic::catch_unwind(bind_all);
                 assert!(bind.is_err(), "the bind of file {file} panics");
-                assert!(!is_bound(roots[file]), "file {file} is not bound");
+                assert!(
+                    !source_file_is_bound(roots[file]),
+                    "file {file} is not bound"
+                );
                 failed += 1;
             }
             bind_all();
             for root in roots {
-                assert!(is_bound(root));
+                assert!(source_file_is_bound(root));
                 assert_eq!(root.locals().len(), 1, "one declaration");
             }
             failed
@@ -5275,13 +5247,17 @@ mod tests {
                     std::thread::yield_now();
                 }
                 assert!(threads.queue.next.load(Ordering::Relaxed) >= roots.len());
-                assert!(!roots.iter().any(|&root| is_bound(root)));
+                assert!(!roots.iter().any(|&root| source_file_is_bound(root)));
                 if release {
                     threads.finish();
                 } else {
                     drop(threads);
                 }
-                assert!(roots.iter().all(|&root| is_bound(root) == release));
+                assert!(
+                    roots
+                        .iter()
+                        .all(|&root| source_file_is_bound(root) == release)
+                );
             });
         }
     }

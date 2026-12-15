@@ -457,15 +457,15 @@ impl NewProgram {
 
     // Go: program.go:2343 (*Program).GetSymlinkCache
     // PORT: `known_symlinks` is Go `knownSymlinks lazyValue[*symlinks.KnownSymlinks]`.
-    pub fn get_symlink_cache(&self) -> Rc<KnownSymlinks> {
+    pub fn get_symlink_cache(&self) -> Arc<KnownSymlinks> {
         self.known_symlinks
-            .get_value(|| Rc::new(self.build_symlink_cache()))
+            .get_value(|| Arc::new(self.build_symlink_cache()))
             .clone()
     }
 
     /// The symlink cache when the program has computed it (Go
     /// `knownSymlinks.initialized`).
-    pub fn symlink_cache_if_built(&self) -> Option<Rc<KnownSymlinks>> {
+    pub fn symlink_cache_if_built(&self) -> Option<Arc<KnownSymlinks>> {
         self.known_symlinks.get().cloned()
     }
 

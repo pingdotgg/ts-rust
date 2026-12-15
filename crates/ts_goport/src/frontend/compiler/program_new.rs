@@ -7,6 +7,7 @@ use crate::contentmapper::{Mapper, Project};
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 /// Go `compiler.ProgramOptions`.
 // Go: program.go:38 ProgramOptions (ts#64519: it embeds ProgramConfig,
@@ -170,7 +171,7 @@ pub struct NewProgram {
     pub source_files_to_emit: OnceCell<Vec<Arc<SourceFile>>>,
     // Cached unresolved imports for ATA
     pub unresolved_imports: LazyValue<FxHashSet<String>>,
-    pub known_symlinks: LazyValue<Rc<KnownSymlinks>>,
+    pub known_symlinks: LazyValue<Arc<KnownSymlinks>>,
     // Used by auto-imports
     pub package_names: LazyValue<Rc<PackageNamesInfo>>,
     // Go `hasTSFileOnce` plus `hasTSFile`.

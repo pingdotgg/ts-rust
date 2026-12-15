@@ -91,7 +91,7 @@ pub struct ModulePath {
 // shares the `*packagejson.InfoCacheEntry` pointer.
 pub trait ModuleSpecifierGenerationHost {
     // GetModuleResolutionCache() any // !!! TODO: adapt new resolution cache model
-    fn get_symlink_cache(&self) -> Option<Rc<KnownSymlinks>>;
+    fn get_symlink_cache(&self) -> Option<Arc<KnownSymlinks>>;
     // GetFileIncludeReasons() any // !!! TODO: adapt new resolution cache model
     fn common_source_directory(&self) -> String;
     // tsgo#4712
