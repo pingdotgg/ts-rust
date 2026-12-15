@@ -64,6 +64,9 @@ if [[ "$profile" == wasm ]]; then
     # `inline(always)` is for native speed. Here each function is inlined
     # only when that makes the code smaller, also in std and in hashbrown.
     -Cllvm-args=-force-remove-attribute=alwaysinline -Cllvm-args=-inline-threshold=0
+    # The cost of a call and of a load for that choice. The defaults (25 and
+    # 0) give the same size, and a run takes 2% more instructions.
+    -Cllvm-args=-inline-call-penalty=40 -Cllvm-args=-inline-memaccess-cost=5
     # A struct copy is one `memory.copy`, not a load and a store per word.
     -Cllvm-args=-max-store-memcpy=1 -Cllvm-args=-max-store-memmove=1
     # Loop strength reduction adds locals: larger code on wasm.
@@ -97,10 +100,12 @@ fi
 # and the empty list are there (goport_cell/src/heap.rs), and their addresses
 # are a handle of 0 or 8 and a constant.
 # --flatten --rereloop builds the control flow of each function again from
-# its basic blocks, and the two -Oz runs then shrink it.
+# its basic blocks, and -O1 -Oz then shrink it.
+# No local-cse: a value in a local in place of a second load makes the module
+# 27 KB smaller, but 7 KB larger with brotli and 8 KB with gzip.
 # -ocimfs 20: a function with one caller stays a function, unless it is very
 # small. gzip and brotli then find more matches.
-opt="${WASM_OPT:--lmu -Oz --flatten --rereloop -Oz -Oz -ocimfs 20}"
+opt="${WASM_OPT:--lmu -Oz --flatten --rereloop -O1 -Oz -ocimfs 20 --skip-pass=local-cse}"
 if [[ "$opt" != none && "$(wasm-opt --version 2>/dev/null)" != "wasm-opt version 134"* ]]; then
   binaryen=version_134.a
   case "$(uname -sm)" in
