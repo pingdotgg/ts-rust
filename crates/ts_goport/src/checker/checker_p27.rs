@@ -1293,10 +1293,24 @@ impl Checker {
 
     // Go: checker/checker.go:25524 getConditionalFlowTypeOfType
     pub fn get_conditional_flow_type_of_type(&mut self, t: TypeId, mut node: Node) -> TypeId {
+        /// The parents that the loop looks at, and no parent (`Unknown`).
+        static CONDITIONAL_FLOW_KINDS: KindSet = STATEMENT_KINDS.with(&[
+            SyntaxKind::Block,
+            SyntaxKind::JsDoc,
+            SyntaxKind::Parameter,
+            SyntaxKind::ConditionalType,
+            SyntaxKind::MappedType,
+            SyntaxKind::Unknown,
+        ]);
         let mut constraints: SmallVec<[TypeId; 4]> = SmallVec::new();
         let mut covariant = true;
         while node.is_some() && !is_statement(node) && !is_js_doc(node) {
-            let parent = node.parent();
+            let mut parent = node.parent();
+            // PERF: most nodes on the way to the statement decide nothing.
+            while !CONDITIONAL_FLOW_KINDS.contains(parent.kind()) {
+                node = parent;
+                parent = node.parent();
+            }
             if parent.is_nil() {
                 // Go loads `node.Kind` of the nil parent (offset 0): addr=0x0
                 // (ast_generated.go:1949).

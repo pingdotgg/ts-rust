@@ -1230,9 +1230,38 @@ impl Checker {
             // flowskip1 verify: an effect site (flow_skip.rs).
             self.flow_skip.effects += 1;
             if !self.has_parent_with_assignments_marked(parent) {
-                let mark_node_assignments = self.mark_node_assignments.clone();
-                mark_node_assignments(self, parent);
+                self.mark_node_assignments(parent);
             }
+        }
+    }
+
+    /// Go `c.markNodeAssignments(root)` for a function or a file.
+    // PERF: Go walks all nodes of `root`. The binder has a list of the
+    // nodes that assign (`FileBindData::assignments`), so this goes only
+    // through their targets. The names come in the order of Go's walk.
+    fn mark_node_assignments(&mut self, root: Node) {
+        if is_in_js_file(root) {
+            // The parser adds nodes for JSDoc comments, so the order of the
+            // tree is not the order of the positions.
+            self.mark_node_assignments_worker(root);
+            return;
+        }
+        let file = file_bind_data(get_source_file_of_node(root));
+        let from = |start: i32| file.assignments.partition_point(|&(pos, _)| pos < start);
+        // The walk of a target goes through the assignments in it too.
+        let mut done = 0;
+        for &(pos, node) in &file.assignments[from(root.pos())..from(root.end())] {
+            if pos < done || !is_walked_from(node, root) {
+                continue;
+            }
+            let target = match node.kind() {
+                SyntaxKind::BinaryExpression => node.left(),
+                SyntaxKind::ForInStatement | SyntaxKind::ForOfStatement => node.initializer(),
+                SyntaxKind::ExportSpecifier => node,
+                _ => node.operand(),
+            };
+            self.mark_node_assignments_worker(target);
+            done = target.end();
         }
     }
 
@@ -1255,10 +1284,7 @@ impl Checker {
     // as the assignment position (this is more conservative than full control flow analysis, but requires
     // only a single walk over the AST).
     // Go: checker/flow.go:2700 markNodeAssignmentsWorker
-    // PERF: the kind is read once, and the walk calls this worker directly.
-    // `c.markNodeAssignments` is always this worker (`checker_p02`), so the
-    // `Rc` closure clone and call per node are not needed.
-    pub fn mark_node_assignments_worker(&mut self, node: Node) -> bool {
+    fn mark_node_assignments_worker(&mut self, node: Node) -> bool {
         let kind = node.kind();
         match kind {
             SyntaxKind::Identifier => {
@@ -1311,15 +1337,9 @@ impl Checker {
                 }
                 return false;
             }
-            SyntaxKind::InterfaceDeclaration
-            | SyntaxKind::TypeAliasDeclaration
-            | SyntaxKind::JsTypeAliasDeclaration
-            | SyntaxKind::EnumDeclaration => {
-                return false;
-            }
             _ => {}
         }
-        if is_type_node_kind(kind) {
+        if is_without_assignments(kind) {
             return false;
         }
         node.for_each_child(&mut |child: Node| -> bool { self.mark_node_assignments_worker(child) })
@@ -1353,4 +1373,23 @@ impl Checker {
         }
         pos
     }
+}
+
+/// True when `markNodeAssignments` does not go into a node of this kind.
+fn is_without_assignments(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::InterfaceDeclaration
+            | SyntaxKind::TypeAliasDeclaration
+            | SyntaxKind::JsTypeAliasDeclaration
+            | SyntaxKind::EnumDeclaration
+    ) || is_type_node_kind(kind)
+}
+
+/// True when the walk of `markNodeAssignments` from `root` comes to `node`.
+fn is_walked_from(node: Node, root: Node) -> bool {
+    let stop = find_ancestor(node.parent(), |node| {
+        node == root || is_without_assignments(node.kind())
+    });
+    stop == root && !is_without_assignments(root.kind())
 }

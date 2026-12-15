@@ -650,8 +650,6 @@ pub type GlobalSymbolFn = Rc<dyn Fn(&mut Checker) -> SymbolId>;
 pub type GlobalTypesFn = Rc<dyn Fn(&mut Checker) -> Vec<TypeId>>;
 /// Go `func(*Type) bool`.
 pub type TypeTestFn = Rc<dyn Fn(&mut Checker, TypeId) -> bool>;
-/// Go `func(*ast.Node) bool`.
-pub type NodeTestFn = Rc<dyn Fn(&mut Checker, Node) -> bool>;
 /// Go `func(location, name, meaning, nameNotFoundMessage, isUse, excludeGlobals) *ast.Symbol`.
 /// A nil Go message is `None` (see `NameNotFound`).
 pub type ResolveNameFn =
@@ -673,10 +671,6 @@ fn nil_global_symbol_fn() -> GlobalSymbolFn {
 
 fn nil_type_test_fn() -> TypeTestFn {
     Rc::new(|_: &mut Checker, _: TypeId| -> bool { panic!("call of nil func") })
-}
-
-fn nil_node_test_fn() -> NodeTestFn {
-    Rc::new(|_: &mut Checker, _: Node| -> bool { panic!("call of nil func") })
 }
 
 fn nil_resolve_name_fn() -> ResolveNameFn {
@@ -1187,7 +1181,6 @@ pub struct Checker {
     // PORT: Go field `couldContainTypeVariables` is the `#[inline]` method
     // `Checker::could_contain_type_variables` (fnfields.rs), not a stored fn.
     pub is_string_index_signature_only_type: TypeTestFn,
-    pub mark_node_assignments: NodeTestFn,
     pub compare_types_assignable: TypeComparer,
     pub _jsx_namespace: Name,
     pub _jsx_factory_entity: Node,
@@ -1606,7 +1599,6 @@ impl Checker {
             is_primitive_or_object_or_empty_type: nil_type_test_fn(),
             contains_missing_type: nil_type_test_fn(),
             is_string_index_signature_only_type: nil_type_test_fn(),
-            mark_node_assignments: nil_node_test_fn(),
             compare_types_assignable: nil_type_comparer(),
             _jsx_namespace: Name::EMPTY,
             _jsx_factory_entity: Node::NIL,

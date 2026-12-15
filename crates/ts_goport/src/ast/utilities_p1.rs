@@ -691,21 +691,21 @@ pub fn is_access_expression(node: Node) -> bool {
 // one bit test, not a chain of compares. The answers are the same as the Go
 // `switch` statements, whose kind lists are kept here in Go order.
 #[derive(Clone, Copy)]
-struct KindSet([u64; 8]);
+pub(crate) struct KindSet([u64; 8]);
 
 // `KindSet::contains` masks the word index with `& 7`, so 8 words (512 bits)
 // must cover every kind. The mask removes the bounds check.
 const _: () = assert!(SyntaxKind::COUNT <= 512);
 
 impl KindSet {
-    const fn of(kinds: &[SyntaxKind]) -> Self {
+    pub(crate) const fn of(kinds: &[SyntaxKind]) -> Self {
         Self::EMPTY.with(kinds)
     }
 
     const EMPTY: Self = Self([0; 8]);
 
     /// This set plus `kinds`.
-    const fn with(mut self, kinds: &[SyntaxKind]) -> Self {
+    pub(crate) const fn with(mut self, kinds: &[SyntaxKind]) -> Self {
         let mut i = 0;
         while i < kinds.len() {
             let k = kinds[i].0 as usize;
@@ -716,7 +716,7 @@ impl KindSet {
     }
 
     #[inline]
-    const fn contains(&self, kind: SyntaxKind) -> bool {
+    pub(crate) const fn contains(&self, kind: SyntaxKind) -> bool {
         let k = kind.0 as usize;
         self.0[(k >> 6) & 7] & (1 << (k & 63)) != 0
     }
@@ -737,7 +737,7 @@ static FUNCTION_LIKE_DECLARATION_KINDS: KindSet = KindSet::of(FUNCTION_LIKE_DECL
 
 // The kinds of Go `IsFunctionLikeKind` (ast/utilities.go:503): these kinds,
 // then the function-like declaration kinds.
-static FUNCTION_LIKE_KINDS: KindSet = KindSet::of(&[
+pub(crate) static FUNCTION_LIKE_KINDS: KindSet = KindSet::of(&[
     SyntaxKind::MethodSignature,
     SyntaxKind::CallSignature,
     SyntaxKind::JsDocSignature,
@@ -973,7 +973,7 @@ static STATEMENT_BUT_NOT_DECLARATION_KINDS: KindSet =
     KindSet::of(STATEMENT_BUT_NOT_DECLARATION_KIND_LIST);
 
 // The two statement kind lists together, for `is_statement`.
-static STATEMENT_KINDS: KindSet =
+pub(crate) static STATEMENT_KINDS: KindSet =
     KindSet::of(STATEMENT_BUT_NOT_DECLARATION_KIND_LIST).with(DECLARATION_STATEMENT_KIND_LIST);
 
 // Go: ast/utilities.go:706 isStatementKindButNotDeclarationKind

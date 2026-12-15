@@ -99,6 +99,9 @@ pub struct FileBindData {
     /// class symbol its id there (binder.go:375); the port gives these ids
     /// after the bind (`program::bind_all`).
     pub private_name_classes: Vec<Node>,
+    /// Rust-only: the nodes that assign to an expression, and the export
+    /// specifiers, by position (`Checker::mark_node_assignments`).
+    pub assignments: Vec<(i32, Node)>,
 }
 
 /// Go `*ast.Diagnostic`. Positions are Go positions (UTF-8 byte offsets).

@@ -659,9 +659,8 @@ impl Binder<'_> {
     // Go: binder/binder.go:1392 checkStrictModeBinaryExpression
     pub(super) fn check_strict_mode_binary_expression(&mut self, node: Node) {
         let left = node.left();
-        if is_assignment_operator(node.operator_token().kind())
-            && is_left_hand_side_expression(left)
-        {
+        // `bind_binary_expression` tested the operator.
+        if is_left_hand_side_expression(left) {
             // ECMA 262 (Annex C) The identifier eval or arguments may not appear as the LeftHandSideExpression of an
             // Assignment operator(11.13) or of a PostfixExpression(11.3)
             self.check_strict_mode_eval_or_arguments(node, left);
@@ -704,6 +703,7 @@ impl Binder<'_> {
         // Grammar checking
         let operator = node.operator();
         if operator == SyntaxKind::PlusPlusToken || operator == SyntaxKind::MinusMinusToken {
+            self.add_assignment(node);
             self.check_strict_mode_eval_or_arguments(node, node.operand());
         }
     }

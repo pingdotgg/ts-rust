@@ -485,11 +485,15 @@ impl Checker {
 
     // Go: checker/checker.go:11672 getControlFlowContainer
     pub fn get_control_flow_container(&mut self, node: Node) -> Node {
+        // PERF: one test for each parent.
+        static CONTAINER_KINDS: KindSet = FUNCTION_LIKE_KINDS.with(&[
+            SyntaxKind::ModuleBlock,
+            SyntaxKind::SourceFile,
+            SyntaxKind::PropertyDeclaration,
+        ]);
         find_ancestor(node.parent(), |node| {
-            is_function_like(node) && get_immediately_invoked_function_expression(node).is_nil()
-                || is_module_block(node)
-                || is_source_file(node)
-                || is_property_declaration(node)
+            CONTAINER_KINDS.contains(node.kind())
+                && get_immediately_invoked_function_expression(node).is_nil()
         })
     }
 

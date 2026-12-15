@@ -140,6 +140,9 @@ pub fn bind_source_file_detached(file: Node) -> BoundFile {
     b.unreachable_flow = b.new_flow_node(FlowFlags::UNREACHABLE);
     b.bind(file);
     b.bind_deferred_expando_assignments();
+    // The binder does not go in the order of the positions. It adds an
+    // assignment before the ones in it.
+    b.file_bind.assignments.sort_by_key(|&(pos, _)| pos);
     bound.data = FileBindData {
         heap: b.heap.freeze(),
         flow_count: b.flow_count.get(),
@@ -1099,10 +1102,16 @@ impl Binder<'_> {
                 self.check_strict_mode_delete_expression(node);
             }
             SyntaxKind::PostfixUnaryExpression => {
+                self.add_assignment(node);
                 self.check_strict_mode_postfix_unary_expression(node);
             }
             SyntaxKind::PrefixUnaryExpression => {
                 self.check_strict_mode_prefix_unary_expression(node);
+            }
+            SyntaxKind::ForInStatement | SyntaxKind::ForOfStatement => {
+                if node.initializer().kind() != SyntaxKind::VariableDeclarationList {
+                    self.add_assignment(node);
+                }
             }
             SyntaxKind::WithStatement => {
                 self.check_strict_mode_with_statement(node);
@@ -1259,6 +1268,9 @@ impl Binder<'_> {
             | SyntaxKind::NamespaceImport
             | SyntaxKind::ImportSpecifier
             | SyntaxKind::ExportSpecifier => {
+                if kind == SyntaxKind::ExportSpecifier {
+                    self.add_assignment(node);
+                }
                 self.declare_symbol_and_add_to_symbol_table(
                     node,
                     SymbolFlags::ALIAS,
@@ -1322,8 +1334,18 @@ impl Binder<'_> {
         }
     }
 
+    /// See `FileBindData::assignments`.
+    pub(super) fn add_assignment(&mut self, node: Node) {
+        self.file_bind.assignments.push((node.pos(), node));
+    }
+
     /// The BinaryExpression case of Go `bind` (binder.go:622).
     pub(super) fn bind_binary_expression(&mut self, node: Node) {
+        // PERF: what Go does here needs an assignment.
+        if !is_assignment_operator(node.operator_token().kind()) {
+            return;
+        }
+        self.add_assignment(node);
         match get_assignment_declaration_kind(node) {
             JSDeclarationKind::MODULE_EXPORTS => self.bind_module_exports_assignment(node),
             JSDeclarationKind::EXPORTS_PROPERTY => {

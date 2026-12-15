@@ -355,9 +355,4 @@ impl Checker {
         let f = self.is_string_index_signature_only_type.clone();
         f(self, t)
     }
-
-    pub fn mark_node_assignments(&mut self, node: Node) -> bool {
-        let f = self.mark_node_assignments.clone();
-        f(self, node)
-    }
 }
