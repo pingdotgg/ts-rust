@@ -164,7 +164,7 @@ pub struct UnionOfUnionKey {
 // CachedSignatureKey
 
 // Go: checker/checker.go:174 CachedSignatureKey
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CachedSignatureKey {
     pub sig: SignatureId,
     /// Type list key or one of the special keys below
@@ -284,7 +284,7 @@ pub struct NonExistentPropertyKey {
 // FlowLoopKey
 
 // Go: checker/checker.go:255 FlowLoopKey
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FlowLoopKey {
     pub flow_node: FlowNodeId,
     pub ref_key: CacheHashKey,

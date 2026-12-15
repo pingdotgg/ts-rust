@@ -105,7 +105,7 @@ macro_rules! fact_maps {
         )*
 
         /// Any slot.
-        #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Place {
             Field(Fact),
             $($kind($key),)*
@@ -260,7 +260,7 @@ impl Slot for ReducedIntersection {
 
 /// Go `propertyCache` and `propertyCacheWithoutFunctionPropertyAugment` of a
 /// union or intersection.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct UnionProperty {
     pub t: TypeId,
     pub name: Name,
@@ -658,16 +658,26 @@ impl Checker {
 
     /// Gives a fact its value.
     #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn set<S: Slot>(&mut self, slot: S, value: S::Value) {
         if self.frames.low.get() == FINAL {
-            debug_assert!(
-                self.frames.find(slot.place()).is_none(),
-                "a private value hides behind a final one"
-            );
-            slot.store(self, value);
+            self.set_final(slot, value);
         } else {
             self.set_private(slot.place(), value.to_bits());
         }
+    }
+
+    /// Gives a fact a value that does not depend on what the running
+    /// computation has read.
+    #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub(crate) fn set_final<S: Slot>(&mut self, slot: S, value: S::Value) {
+        debug_assert!(
+            self.frames.find(slot.place()).is_none(),
+            "a private value hides behind a final one: {:?}",
+            slot.place()
+        );
+        slot.store(self, value);
     }
 
     #[inline(never)]

@@ -201,6 +201,7 @@ impl Checker {
     // Go: checker/checker.go:2263 checkSourceFile
     pub fn check_source_file(&mut self, ctx: &Context, source_file: Node, check_unused: bool) {
         self.ctx = Some(ctx.clone());
+        let statement = self.begin_statement();
         // Go `defer tr.Push(...)()` inside the block: the event ends when the
         // function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
@@ -266,6 +267,7 @@ impl Checker {
         if self.is_canceled() {
             self.was_canceled = true;
         }
+        self.end_statement(statement);
         self.ctx = None;
     }
 
@@ -286,7 +288,9 @@ impl Checker {
             let save_within_unreachable_code = self.within_unreachable_code;
             self.current_node = node;
             self.instantiation_count = 0;
+            let statement = self.begin_statement();
             self.check_source_element_worker(node);
+            self.end_statement(statement);
             self.current_node = save_current_node;
             self.within_unreachable_code = save_within_unreachable_code;
         }
@@ -629,6 +633,7 @@ impl Checker {
         let save_current_node = self.current_node;
         self.current_node = node;
         self.instantiation_count = 0;
+        let statement = self.begin_statement();
         match node.kind() {
             SyntaxKind::CallExpression
             | SyntaxKind::NewExpression
@@ -676,6 +681,7 @@ impl Checker {
             }
             _ => {}
         }
+        self.end_statement(statement);
         self.current_node = save_current_node;
     }
 

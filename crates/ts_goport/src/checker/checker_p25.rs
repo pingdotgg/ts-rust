@@ -80,7 +80,7 @@ impl Checker {
             target.bits(),
             get_type_instantiation_key(&outer_type_parameters, target.alias(), false),
         );
-        self.set(Instantiation(own_key), target);
+        self.set_final(Instantiation(own_key), target);
         if key == own_key {
             return target;
         }
