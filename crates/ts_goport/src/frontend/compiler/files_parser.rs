@@ -388,8 +388,8 @@ pub(crate) struct QueuedParseTask {
 // PORT: the parses run in parallel, like the Go work group: parse workers
 // parse queued files ahead of the loader (`run_prefetch_worker`), and the
 // loader takes their results (`take_prefetched`). The loader still
-// loads files in the serial order, so store ids, resolution order and file
-// order do not change.
+// loads files in the serial order, so resolution order and file order do
+// not change.
 pub struct FilesParser {
     pub(crate) queue: Vec<QueuedParseTask>,
     pub task_data_by_path: TaskDataByPath,
@@ -1562,7 +1562,11 @@ impl FilesParser {
 
         ProcessedFiles {
             synthetic_imports: Arc::new(Mutex::new(
-                loader.factory.memory().map(NodeMemory::take).unwrap_or_default(),
+                loader
+                    .factory
+                    .memory()
+                    .map(NodeMemory::take)
+                    .unwrap_or_default(),
             )),
             finished_processing: true,
             load_stats: LoadStatCache(Cell::new(self.load_stats.take())),
@@ -1814,7 +1818,7 @@ pub(crate) fn new_unknown_reference_processing_diagnostic(
 //
 // PORT: Go runs `parseTask.load` (read, parse, resolve, queue the
 // subtasks) in one goroutine per task. The Rust loader keeps the Go
-// single-threaded order, because store ids follow the load order. Parse
+// single-threaded order, so its state needs no locks (`Rc`). Parse
 // workers do the rest of Go's parallel work ahead of it: they read and
 // parse queued files, resolve their imports with their own resolvers, and
 // queue the files they find. The loader checks every worker result

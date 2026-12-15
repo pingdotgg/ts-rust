@@ -17,10 +17,9 @@ fn leak_option(o: CommandLineOption) -> &'static CommandLineOption {
 // PORT: Go `collections.Set[tspath.RootedFilePath]` is
 // `FxHashSet<&'static str>`. Readers sort the keys (`core.InsertSorted`),
 // so order does not matter. The names are config source file names
-// (`source_file_file_name`), which the file store keeps for the whole run,
-// so each entry shares the name's bytes as a Go string header does. A
-// `String` per entry used about 4.8x Go's memory on a 5,000-config
-// `extends` chain (bunprobe1 R4).
+// (`source_file_file_name`), so each entry shares the name's bytes as a Go
+// string header does. A `String` per entry used about 4.8x Go's memory on a
+// 5,000-config `extends` chain (bunprobe1 R4).
 #[derive(Clone, Debug, Default)]
 pub struct ExtendsResult {
     pub options: CompilerOptions,
@@ -1277,7 +1276,7 @@ pub fn parse_config_file_text_to_json(
             path,
             ..Default::default()
         },
-        FileText::Static(Box::leak(json_text.to_string().into_boxed_str())),
+        FileText::new(json_text.to_string(), false),
         ScriptKind::JSON,
     )
     .root;

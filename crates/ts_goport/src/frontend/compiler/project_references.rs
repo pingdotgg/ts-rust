@@ -372,7 +372,7 @@ impl ProjectReferenceFileMapper {
     pub fn get_parse_file_redirect(&self, file: &dyn HasFileName) -> String {
         if self.use_source_of_project_reference {
             // Map to source file from project reference
-            let mut source = self.get_project_reference_from_output_dts(&file.path());
+            let mut source = self.get_project_reference_from_output_dts(file.path());
             if source.is_none() {
                 source = self.get_source_to_dts_if_symlink(file);
             }
@@ -381,7 +381,7 @@ impl ProjectReferenceFileMapper {
             }
         } else {
             // Map to dts file from project reference
-            let output = self.get_project_reference_from_source(&file.path());
+            let output = self.get_project_reference_from_source(file.path());
             if let Some(output) = output
                 && !output.output_dts.is_empty()
             {

@@ -411,7 +411,7 @@ impl IncludeProcessor {
                 || (self.program_bound.load(Ordering::Acquire)
                     && source_file.common_js_module_indicator().is_some()))
         {
-            let meta_data = program.get_source_file_meta_data(&file.path());
+            let meta_data = program.get_source_file_meta_data(file.path());
             // ts#64159 (includeprocessor.go:168): the package.json name is
             // `PackageJsonDirectory.ResolveFile("package.json")`, so one in
             // the root is "/package.json" (N: "//package.json").

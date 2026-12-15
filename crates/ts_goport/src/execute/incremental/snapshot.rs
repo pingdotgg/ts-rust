@@ -371,8 +371,7 @@ pub struct Snapshot {
     /// `*ast.SourceFile` alive through a copied `*ast.Diagnostic`. Here a
     /// watch rebuild can free a file version that the new program does not
     /// have, so the snapshot holds it while the report and the build info
-    /// can read it. Empty unless a freeable version is published
-    /// (`ast::any_freeable_published`).
+    /// can read it. Empty in the CLI (`ast::any_freeable_published`).
     pub held_file_versions: Vec<std::sync::Arc<SourceFile>>,
 }
 
@@ -440,7 +439,7 @@ impl Snapshot {
                 let files = source_files();
                 let mut result = Vec::with_capacity(files.len());
                 let mut add_source_file = |file: Node| {
-                    if !is_source_file_default_library(&source_file_info(file).path()) {
+                    if !is_source_file_default_library(source_file_info(file).path()) {
                         result.push(file);
                     }
                 };

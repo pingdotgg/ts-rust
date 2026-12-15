@@ -1404,13 +1404,9 @@ fn get_parsed_with_json_source_file_api(
 }
 
 /// Go `&tsoptions.TsConfigSourceFile{SourceFile: parsed}`.
-// PORT: the Rust value keeps the root node, path and file name of the
-// embedded Go `*ast.SourceFile`.
 fn ts_config_source_file(parsed: &SourceFile) -> TsConfigSourceFile {
     TsConfigSourceFile {
         source_file: parsed.root,
-        path: parsed.path().clone(),
-        file_name: parsed.file_name().to_string(),
         ..Default::default()
     }
 }

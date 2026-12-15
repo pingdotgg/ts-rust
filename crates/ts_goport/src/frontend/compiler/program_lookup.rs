@@ -153,12 +153,12 @@ impl NewProgram {
         };
         let explain_file = |w: &mut dyn std::io::Write, file: &dyn HasFileName| {
             let _ =
-                w.write_all(format!("{}\n", to_relative_file_name(&file.file_name())).as_bytes());
+                w.write_all(format!("{}\n", to_relative_file_name(file.file_name())).as_bytes());
             if let Some(reasons) = self
                 .processed_files
                 .include_processor
                 .file_include_reasons
-                .get(&file.path())
+                .get(file.path())
             {
                 for reason in reasons {
                     let line = format!(
@@ -173,7 +173,7 @@ impl NewProgram {
             for diag in self
                 .processed_files
                 .include_processor
-                .explain_redirect_and_implied_format(self, &file.path(), to_relative_file_name)
+                .explain_redirect_and_implied_format(self, file.path(), to_relative_file_name)
             {
                 let _ = w.write_all(format!("   {}\n", diag.localize(locale)).as_bytes());
             }
@@ -803,9 +803,9 @@ impl NewProgram {
     // Go: program.go:1780 (*Program).GetEmitModuleFormatOfFile
     pub fn get_emit_module_format_of_file(&self, source_file: &dyn HasFileName) -> ModuleKind {
         get_emit_module_format_of_file_worker(
-            &source_file.file_name(),
+            source_file.file_name(),
             &self.mapper().get_compiler_options_for_file(source_file),
-            &self.get_source_file_meta_data(&source_file.path()),
+            &self.get_source_file_meta_data(source_file.path()),
         )
     }
 
@@ -816,8 +816,8 @@ impl NewProgram {
         location: Node,
     ) -> ResolutionMode {
         super::file_loader::get_emit_syntax_for_usage_location_worker(
-            &source_file.file_name(),
-            &self.get_source_file_meta_data(&source_file.path()),
+            source_file.file_name(),
+            &self.get_source_file_meta_data(source_file.path()),
             location,
             &self.mapper().get_compiler_options_for_file(source_file),
         )
@@ -829,11 +829,11 @@ impl NewProgram {
         source_file: &dyn HasFileName,
     ) -> ResolutionMode {
         get_implied_node_format_for_emit_worker(
-            &source_file.file_name(),
+            source_file.file_name(),
             self.mapper()
                 .get_compiler_options_for_file(source_file)
                 .get_emit_module_kind(),
-            &self.get_source_file_meta_data(&source_file.path()),
+            &self.get_source_file_meta_data(source_file.path()),
         )
     }
 
@@ -844,33 +844,26 @@ impl NewProgram {
         location: Node,
     ) -> ResolutionMode {
         super::file_loader::get_mode_for_usage_location(
-            &source_file.file_name(),
-            &self.get_source_file_meta_data(&source_file.path()),
+            source_file.file_name(),
+            &self.get_source_file_meta_data(source_file.path()),
             location,
             Some(&self.mapper().get_compiler_options_for_file(source_file)),
         )
     }
 
     // Go: program.go:1796 (*Program).GetModeForResolutionAtIndex (ts#64292)
-    // PORT: Go `*ast.SourceFile` is the file root `Node` (the api passes a
-    // file of this program); its `ast.HasFileName` view copies the file name
-    // and path. Go `index int` is `usize`.
-    pub fn get_mode_for_resolution_at_index(
-        &self,
-        source_file: Node,
-        index: usize,
-    ) -> ResolutionMode {
-        let info = source_file_info(source_file);
-        let file = new_has_file_name(info.file_name(), info.path());
-        let imports = info.imports;
+    // PORT: `file` is the SourceFile node. Go `index int` is `usize`.
+    pub fn get_mode_for_resolution_at_index(&self, file: Node, index: usize) -> ResolutionMode {
+        let file = source_file(file);
+        let imports = file.imports;
         if index < imports.len() {
-            return self.get_mode_for_usage_location(&file, imports[index]);
+            return self.get_mode_for_usage_location(&*file, imports[index]);
         }
         let mut index = index - imports.len();
-        for augmentation in info.module_augmentations {
+        for augmentation in file.module_augmentations {
             if augmentation.kind() == SyntaxKind::StringLiteral {
                 if index == 0 {
-                    return self.get_mode_for_usage_location(&file, augmentation);
+                    return self.get_mode_for_usage_location(&*file, augmentation);
                 }
                 index -= 1;
             }
@@ -884,8 +877,8 @@ impl NewProgram {
         source_file: &dyn HasFileName,
     ) -> ResolutionMode {
         super::file_loader::get_default_resolution_mode_for_file(
-            &source_file.file_name(),
-            &self.get_source_file_meta_data(&source_file.path()),
+            source_file.file_name(),
+            &self.get_source_file_meta_data(source_file.path()),
             &self.mapper().get_compiler_options_for_file(source_file),
         )
     }

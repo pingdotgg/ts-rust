@@ -444,35 +444,30 @@ fn same_references(a: Option<&FxIndexSet<Path>>, b: Option<&FxIndexSet<Path>>) -
 /// `core.NewWorkGroup(t.program.SingleThreaded())`,
 /// programtosnapshot.go:99).
 // PORT: perf. The hashes run on one new thread, so that they overlap the
-// bind and the checker start in `compute_program_file_changes` (the texts
-// are `'static`, or owned for a content-mapped file). With `--singleThreaded` they run here, before the bind.
-// One thread is enough: it reads each text once (about 16 MB for Effect),
-// which takes much less time than the bind.
+// bind and the checker start in `compute_program_file_changes`. With
+// `--singleThreaded` they run here, before the bind. One thread is enough:
+// it reads each text once (about 16 MB for Effect), which takes much less
+// time than the bind.
 fn start_text_hashes(
     files: &[Node],
     hash_with_text: bool,
     single_threaded: bool,
 ) -> std::sync::mpsc::Receiver<String> {
-    let texts: Vec<std::borrow::Cow<'static, str>> = files
+    let texts: Vec<FileText> = files
         .iter()
         .map(|&file| {
             // Go: incremental/programtosnapshot.go:102 (tsgo#4712): a
             // content-mapped file's version text is its original text and
             // its transform identity.
             if source_file_content_mapper(file).is_empty() {
-                // A freeable file version's text is not `'static`
-                // (`FileText`), so it is copied.
-                let text = source_file_text(file);
-                match text.as_static() {
-                    Some(text) => std::borrow::Cow::Borrowed(text),
-                    None => std::borrow::Cow::Owned(text.to_string()),
-                }
+                source_file_text(file)
             } else {
-                std::borrow::Cow::Owned(format!(
+                let text = format!(
                     "{}\x00{}",
                     source_file_original_text(file),
                     source_file_content_mapper_transform_identity(file)
-                ))
+                );
+                FileText::new(text, true)
             }
         })
         .collect();
@@ -544,9 +539,7 @@ pub fn file_affects_global_scope(file: Node) -> bool {
 }
 
 // Go: incremental/programtosnapshot.go:286 addReferencedFilesFromSymbol (ts#64691)
-// PORT: the symbol belongs to the checker, so its arena is a parameter.
 fn add_referenced_files_from_symbol(
-    checker: &Checker,
     file: Node,
     referenced_files: &mut ReferencedFileSet,
     symbol: SymbolId,
@@ -574,7 +567,7 @@ fn add_referenced_files_from_import_literal(
     import_name: Node,
 ) {
     let symbol = checker.get_symbol_at_location_exported(import_name);
-    add_referenced_files_from_symbol(checker, file, referenced_files, symbol);
+    add_referenced_files_from_symbol(file, referenced_files, symbol);
 }
 
 /// The Go `referencedFiles` set of `getReferencedFiles`, in Go order.
@@ -859,7 +852,7 @@ fn ambient_module_files(checker: &mut Checker) -> Rc<[Node]> {
     let mut files = Vec::new();
     let mut counts = Vec::with_capacity(modules.len());
     for &module in &modules {
-        let declarations = &module.declarations();
+        let declarations = module.declarations();
         counts.push(declarations.len());
         for &declaration in declarations.iter() {
             let file_of_decl = get_source_file_of_node(declaration);

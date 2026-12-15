@@ -42,9 +42,6 @@ impl SourceFileForSpecifierGeneration for Node {
 }
 
 // Go: modulespecifiers/types.go:20 CheckerShape
-// PORT: the checker methods take `&mut self`. Go reads
-// `moduleSymbol.Declarations` and other symbol fields directly; `symbols`
-// gives that access.
 pub trait CheckerShape {
     fn get_symbol_at_location(&mut self, node: Node) -> SymbolId;
     fn get_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId;

@@ -11,7 +11,7 @@
 //! split the emit of all affected files at the wait for the emit jobs, so
 //! `Program::start_emit` can send them behind the check.
 
-use super::affected_files::collect_all_affected_files;
+use super::affected_files::{collect_all_affected_files, path_of};
 use super::hash::FileInfo;
 use super::hash::*;
 use super::program::{Program, SignatureUpdateKind};
@@ -57,11 +57,6 @@ pub struct EmitFilesHandler<'a> {
     /// PORT: not in Go. Where the write callbacks of `get_emit_options`
     /// send the writes (`Writes`).
     writes: Writes,
-}
-
-/// Go `file.Path()` as a `tspath.Path`.
-fn path_of(file: Node) -> Path {
-    source_file_info(file).path().clone()
 }
 
 /// Go `err.Error()` of a file system error.

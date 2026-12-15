@@ -18,7 +18,6 @@ use crate::execute::incremental::incremental;
 use crate::execute::tsc::compile::System;
 use crate::frontend::prelude::*;
 use crate::gostd::GoError;
-use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -68,12 +67,6 @@ impl TscExtendedConfigCache {
         self.m.borrow_mut().clear();
     }
 }
-
-// PORT: Go keys the source file cache by `ast.SourceFileParseOptions`, a
-// comparable struct. The Rust struct has no `Hash`, so this key hashes the
-// same fields.
-#[derive(Clone, PartialEq, Eq)]
-pub struct SourceFileCacheKey(pub SourceFileParseOptions);
 
 /// PORT: not in Go. A parse that `BuildHost::watch_source_file` keeps, and
 /// the modification time of its file at the parse.
@@ -154,15 +147,6 @@ impl ModuleIndicatorInputs {
             }
             _ => Some(ExternalModuleIndicatorOptions::default()),
         }
-    }
-}
-
-impl Hash for SourceFileCacheKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.file_name.hash(state);
-        self.0.path.hash(state);
-        self.0.external_module_indicator_options.jsx.hash(state);
-        self.0.external_module_indicator_options.force.hash(state);
     }
 }
 
@@ -275,7 +259,7 @@ pub struct BuildHost {
 
     // Caches that last only for build cycle and then cleared out
     pub extended_config_cache: TscExtendedConfigCache,
-    pub source_files: ParseCache<SourceFileCacheKey, Arc<SourceFile>>,
+    pub source_files: ParseCache<SourceFileParseOptions, Arc<SourceFile>>,
     // PORT: not in Go. The references of each parse in `source_files`, by
     // file name, made when a program load first needs them
     // (`cached_source_file_refs`).
@@ -301,11 +285,11 @@ pub struct BuildHost {
     // parse. `None` outside watch mode. A `.d.ts` or `.json` file comes
     // through `source_files` first, which keeps the first parse of a cycle
     // for the rest of the cycle (`get_source_file`).
-    pub watch_sources: RefCell<Option<FxHashMap<SourceFileCacheKey, WatchSource>>>,
+    pub watch_sources: RefCell<Option<FxHashMap<SourceFileParseOptions, WatchSource>>>,
     // PORT: not in Go (`keep_watch_sources_for_config_change`). In a cycle
     // after a config change, the parses that `watch_sources` had before it
     // and that no build of the cycle took yet.
-    watch_sources_before_config_change: RefCell<FxHashMap<SourceFileCacheKey, WatchSource>>,
+    watch_sources_before_config_change: RefCell<FxHashMap<SourceFileParseOptions, WatchSource>>,
     // PORT: Go `*collections.SyncMap`. The task `writeFile` stores into it
     // from the checker threads.
     pub m_times: Arc<Mutex<FxHashMap<Path, Option<SystemTime>>>>,
@@ -420,7 +404,6 @@ impl BuildHost {
     /// comes here through `source_files` (`get_source_file`), so in one cycle
     /// only its first parse comes here.
     fn watch_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
-        let key = SourceFileCacheKey(opts.clone());
         let fixed = crate::frontend::bundled::is_bundled(&opts.file_name);
         // The OS file system, not the one this cycle caches: a build of this
         // cycle can write the file after a lookup of it.
@@ -437,22 +420,20 @@ impl BuildHost {
             .watch_sources
             .borrow()
             .as_ref()
-            .and_then(|sources| sources.get(&key))
+            .and_then(|sources| sources.get(opts))
             .filter(|source| keep && source.mod_time == mod_time)
             .map(|source| source.file.clone());
         if cached.is_some() {
             return cached;
         }
-        // A kept parse from before a config change of this cycle: one with
-        // these parse options, or with other module indicator options that
-        // its parse did not read (`parse_with_options`).
+        // A kept parse from before a config change of this cycle.
         let before = self
             .take_watch_source_before_config_change(opts)
             .filter(|source| keep && source.mod_time == mod_time);
         if let Some(source) = before {
             let file = source.file.clone();
             if let Some(sources) = self.watch_sources.borrow_mut().as_mut() {
-                sources.insert(key, source);
+                sources.insert(opts.clone(), source);
             }
             return Some(file);
         }
@@ -466,7 +447,7 @@ impl BuildHost {
             match &file {
                 Some(file) if fixed || mod_time.is_some() => {
                     sources.insert(
-                        key,
+                        opts.clone(),
                         WatchSource {
                             file: file.clone(),
                             mod_time,
@@ -474,7 +455,7 @@ impl BuildHost {
                     );
                 }
                 _ => {
-                    sources.remove(&key);
+                    sources.remove(opts);
                 }
             }
         }
@@ -487,7 +468,7 @@ impl BuildHost {
     pub fn evict_watch_sources(&self, paths: Option<&FxHashSet<Path>>) {
         if let Some(sources) = self.watch_sources.borrow_mut().as_mut() {
             match paths {
-                Some(paths) => sources.retain(|key, _| !paths.contains(&key.0.path)),
+                Some(paths) => sources.retain(|key, _| !paths.contains(&key.path)),
                 None => sources.clear(),
             }
         }
@@ -513,7 +494,7 @@ impl BuildHost {
             return;
         }
         let unwritten =
-            |key: &SourceFileCacheKey, _: &mut WatchSource| !written.contains(&key.0.path);
+            |key: &SourceFileParseOptions, _: &mut WatchSource| !written.contains(&key.path);
         if let Some(sources) = self.watch_sources.borrow_mut().as_mut() {
             sources.retain(unwritten);
         }
@@ -544,9 +525,9 @@ impl BuildHost {
     /// PORT: not in Go (`watch_source_file`). Takes the kept parse from
     /// before a config change that a parse with `opts` would give: the one
     /// with `opts`, else one whose parse options differ only in module
-    /// indicator options that it did not read (`parse_with_options`). The
-    /// key of a kept parse holds its options, so the other three module
-    /// indicator options are looked up.
+    /// indicator options that it did not read (`is_parse_with`). The key of
+    /// a kept parse holds its options, so the other three module indicator
+    /// options are looked up.
     fn take_watch_source_before_config_change(
         &self,
         opts: &SourceFileParseOptions,
@@ -555,22 +536,18 @@ impl BuildHost {
         if before.is_empty() {
             return None;
         }
-        let mut key = SourceFileCacheKey(opts.clone());
+        let mut key = opts.clone();
         if let Some(source) = before.remove(&key) {
             return Some(source);
         }
         for (jsx, force) in [(false, false), (false, true), (true, false), (true, true)] {
-            key.0.external_module_indicator_options = ExternalModuleIndicatorOptions { jsx, force };
-            if key.0.external_module_indicator_options == opts.external_module_indicator_options {
-                continue;
+            key.external_module_indicator_options = ExternalModuleIndicatorOptions { jsx, force };
+            if before
+                .get(&key)
+                .is_some_and(|source| source.file.is_parse_with(opts))
+            {
+                return before.remove(&key);
             }
-            let Some(source) = before.get(&key) else {
-                continue;
-            };
-            let file = crate::frontend::parser::parse_with_options(&source.file, opts)?;
-            let mod_time = source.mod_time;
-            before.remove(&key);
-            return Some(WatchSource { file, mod_time });
         }
         None
     }
@@ -584,9 +561,9 @@ impl BuildHost {
     /// (`None` when its config is gone). A kept parse that read its module
     /// indicator options (`SourceFileInfo::reads_module_indicator_options`)
     /// fits only a parse with its own options. If it is a file of such a
-    /// project, it goes
-    /// unless the options of the file under the new inputs of one of these
-    /// projects are its own (`ModuleIndicatorInputs::options_of`); when
+    /// project, it goes unless the options of the file under the new inputs
+    /// of one of these projects are its own
+    /// (`ModuleIndicatorInputs::options_of`); when
     /// such a project parses the file again with other options, it would
     /// go at `end_config_change_cycle` all the same. The parses of the
     /// other projects stay: Go shares no such parse between the programs
@@ -608,11 +585,11 @@ impl BuildHost {
                 }
                 let mut held = false;
                 for (inputs, config) in changed {
-                    if !config.file_names_by_path().contains_key(&key.0.path) {
+                    if !config.file_names_by_path().contains_key(&key.path) {
                         continue;
                     }
-                    let options = inputs.and_then(|inputs| inputs.options_of(&key.0.file_name));
-                    if options == Some(key.0.external_module_indicator_options) {
+                    let options = inputs.and_then(|inputs| inputs.options_of(&key.file_name));
+                    if options == Some(key.external_module_indicator_options) {
                         return true;
                     }
                     held = true;
@@ -632,11 +609,11 @@ impl BuildHost {
             return;
         }
         if let Some(sources) = self.watch_sources.borrow_mut().as_mut() {
-            let parsed: FxHashSet<Path> = sources.keys().map(|key| key.0.path.clone()).collect();
+            let parsed: FxHashSet<Path> = sources.keys().map(|key| key.path.clone()).collect();
             sources.extend(
                 before
                     .into_iter()
-                    .filter(|(key, _)| !parsed.contains(&key.0.path)),
+                    .filter(|(key, _)| !parsed.contains(&key.path)),
             );
         }
     }
@@ -832,12 +809,12 @@ impl CompilerHost for BuildHost {
             // gets that parse, not the new text (bwsig1: hono
             // `runtime-tests/*` build infos after a `removeComments` edit).
             return self.source_files.load_or_store(
-                SourceFileCacheKey(opts.clone()),
-                |key| {
+                opts.clone(),
+                |opts| {
                     if watch {
-                        self.watch_source_file(&key.0)
+                        self.watch_source_file(opts)
                     } else {
-                        self.host.get_source_file(&key.0)
+                        self.host.get_source_file(opts)
                     }
                 },
                 false, /* allowZero */
@@ -885,8 +862,8 @@ impl CompilerHost for BuildHost {
     fn cached_source_file_refs(&self) -> FxHashMap<String, Arc<FileRefs>> {
         let mut refs = FxHashMap::default();
         let mut memo = self.cached_refs.borrow_mut();
-        let mut add = |key: &SourceFileCacheKey, file: &Arc<SourceFile>| {
-            let (parse, file_refs) = memo.entry(key.0.file_name.clone()).or_insert_with(|| {
+        let mut add = |key: &SourceFileParseOptions, file: &Arc<SourceFile>| {
+            let (parse, file_refs) = memo.entry(key.file_name.clone()).or_insert_with(|| {
                 (
                     Arc::downgrade(file),
                     Arc::new(FileRefs::of_kept_parse(file)),
@@ -896,7 +873,7 @@ impl CompilerHost for BuildHost {
                 *parse = Arc::downgrade(file);
                 *file_refs = Arc::new(FileRefs::of_kept_parse(file));
             }
-            refs.insert(key.0.file_name.clone(), file_refs.clone());
+            refs.insert(key.file_name.clone(), file_refs.clone());
         };
         self.source_files.for_each_stored(&mut add);
         if let Some(sources) = self.watch_sources.borrow().as_ref() {

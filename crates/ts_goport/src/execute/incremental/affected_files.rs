@@ -81,8 +81,8 @@ pub struct AffectedFilesHandler<'a> {
     skips_dts_walk: OnceCell<bool>,
 }
 
-/// Go `file.Path()` as a `tspath.Path`.
-fn path_of(file: Node) -> Path {
+/// Go `file.Path()`.
+pub(super) fn path_of(file: Node) -> Path {
     source_file_info(file).path().clone()
 }
 

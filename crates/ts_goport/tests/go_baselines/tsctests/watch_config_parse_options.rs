@@ -5,11 +5,11 @@
 //! PORT: Go parses every file again after a config change (execute/watcher.go
 //! doBuild, build/orchestrator.go resetCaches). The port keeps a parse whose
 //! text is the same and whose parse did not read the module indicator
-//! options that changed (`parser::parse_with_options`): a file with an
-//! import or export. It keeps it as a copy with the new options, because a
-//! later fast path parses the edited file with them (Go
-//! `oldFile.ParseOptions()`, execute/watcher.go:558). A file with no import
-//! or export reads them, so it is parsed again.
+//! options that changed (`SourceFileInfo::is_parse_with`): a file with an
+//! import or export. A later fast path parses the edited file with the new
+//! options (`NewProgram::parse_options_of`; Go `oldFile.ParseOptions()`,
+//! execute/watcher.go:558). A file with no import or export reads them, so
+//! it is parsed again.
 //!
 //! The expected errors are those of `tsgo-oracle-673a5f17d713 -w` and
 //! `-b -w` on the same files with the OS watcher (watchcfg1 lane dir,
@@ -55,10 +55,10 @@ fn run(args: &[&str]) {
     let legacy = config("legacy");
     // (file, text, the errors of the build)
     let edits: [(&str, &str, usize); 5] = [
-        // c.ts and d.ts keep their parses, as copies with `force`.
+        // c.ts and d.ts keep their parses.
         ("tsconfig.json", &force, 0),
-        // The fast path parses the edited files with `force` (a copy with
-        // the old options would make both scripts and report TS2451).
+        // The fast path parses the edited files with `force` (the options
+        // of the kept parses would make both scripts and report TS2451).
         ("src/c.ts", "const x = 2;\n", 0),
         ("src/d.ts", "const x = 3;\n", 0),
         // Their parses read the module indicator options now, so they are

@@ -362,9 +362,9 @@ impl Watcher {
     pub fn start(&mut self, ctx: &Context) {
         // PORT: not in Go. From the second build on, a new parse of a file
         // that an earlier build published is a freeable file version
-        // (`ast::set_watch_process`, `program::mark_freeable_parses`), so
-        // it is freed with its last holder, as Go's GC frees an old
-        // `*ast.SourceFile`. The first version of each file stays static.
+        // (`ast::freeable_path`), so it is freed with its last holder, as
+        // Go's GC frees an old `*ast.SourceFile`. The first version of each
+        // file stays static.
         crate::ast::set_watch_process();
         self.content_mapper_host =
             new_content_mapper_host(ctx, &self.sys, self.config.compiler_options());
