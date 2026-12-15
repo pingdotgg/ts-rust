@@ -47,7 +47,7 @@ pub fn analyze_unnecessary_fail_yieldable_error(
                     && tp.is_effect_api(call.expression(), member!("fail"))
                 {
                     if !call.arguments().is_empty() {
-                        let arg = call.arguments().get(0);
+                        let arg = call.arguments().at(0);
                         let arg_type = tp.get_type_at_location(arg);
                         if arg_type.is_some() && tp.is_of_kind(arg_type, EffectKind::YieldableError) {
                             return Some(UnnecessaryFailYieldableErrorMatch {

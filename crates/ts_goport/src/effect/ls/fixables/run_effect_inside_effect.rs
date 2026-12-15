@@ -25,7 +25,7 @@ pub static RUN_EFFECT_INSIDE_EFFECT_FIX: Fixable = Fixable {
         };
         let block = run.generator.body();
         let known = yielded_name(ctx.tp, block, getter);
-        let argument = node.arguments().get(0).pos();
+        let argument = node.arguments().at(0).pos();
         let insert_at = ctx.byte_pos_to_lsp_position(argument);
         ctx.action(description, &mut |tracker| {
             let effect = find_module_identifier(sf, "Effect");
@@ -55,7 +55,7 @@ fn yielded_name(tp: &mut TypeParser<'_>, block: Node, getter: &ExportMember) -> 
             continue;
         }
         let declarations = statement.declaration_list().declarations().nodes();
-        let declaration = declarations.get(0);
+        let declaration = declarations.at(0);
         let value = declaration.initializer();
         if declarations.len() == 1
             && value.kind() == SyntaxKind::YieldExpression
@@ -94,5 +94,5 @@ fn insert_yield(tracker: &mut Tracker, block: Node, effect: &str, getter: &str, 
         ..NodeOptions::default()
     };
     let sf = get_source_file_of_node(block);
-    tracker.insert_node_at(sf, block.statements().get(0).pos(), statement, options);
+    tracker.insert_node_at(sf, block.statements().at(0).pos(), statement, options);
 }

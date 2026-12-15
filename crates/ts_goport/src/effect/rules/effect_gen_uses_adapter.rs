@@ -35,6 +35,6 @@ fn check_effect_gen_uses_adapter(ctx: &mut RuleContext<'_, '_>, n: Node) {
         return;
     }
 
-    let adapter_param = gen_result.generator_function.parameters().get(0);
+    let adapter_param = gen_result.generator_function.parameters().at(0);
     ctx.report_node(adapter_param, diag::The_adapter_of_Effect_gen_is_not_required_anymore_it_is_now_just_an_alias_of_pipe_effect_effectGenUsesAdapter, &[]);
 }

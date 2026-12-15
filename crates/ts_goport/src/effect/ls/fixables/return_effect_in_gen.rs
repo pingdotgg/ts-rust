@@ -8,7 +8,7 @@ pub static RETURN_EFFECT_IN_GEN_FIX: Fixable = Fixable {
     error_codes: &[377014],
     fix_ids: &["returnEffectInGen_fix"],
     fix: Fix::Nodes(&[SyntaxKind::ReturnStatement], |ctx, node| {
-        if ctx.touches(node) && returns_effect_in_gen(ctx.tp, node) {
+        if returns_effect_in_gen(ctx.tp, node) && ctx.touches(node) {
             let returned = node.expression();
             yield_star(ctx, "Add yield* statement", returned, returned);
         }

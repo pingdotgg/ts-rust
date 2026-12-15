@@ -50,7 +50,7 @@ pub fn flat_map_conditional(tp: &mut TypeParser<'_>, step: Step) -> Option<Filte
     let other = if passes { fallback } else { branch.result };
     let fail = tp.effect_call(other, member!("fail"));
     let (method, otherwise) = if fail.is_some() {
-        ("filterOrFail", fail.arguments().get(0))
+        ("filterOrFail", fail.arguments().at(0))
     } else if tp.is_effect_expression(other) {
         ("filterOrElse", other)
     } else {
@@ -67,5 +67,5 @@ pub fn flat_map_conditional(tp: &mut TypeParser<'_>, step: Step) -> Option<Filte
 
 fn is_identity_succeed(tp: &mut TypeParser<'_>, node: Node, symbol: SymbolId) -> bool {
     let call = tp.effect_call(node, member!("succeed"));
-    tp.refers_to(call.arguments().get(0), symbol)
+    tp.refers_to(call.arguments().at(0), symbol)
 }

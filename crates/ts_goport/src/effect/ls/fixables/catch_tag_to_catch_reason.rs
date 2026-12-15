@@ -12,7 +12,7 @@ pub static CATCH_TAG_TO_CATCH_REASON_FIX: Fixable = Fixable {
             return;
         };
         let tag = unwrap_expression(step.args()[0]);
-        if ctx.touches(step.callee()) && method == "catchTag" && handler.can_fix(ctx.tp) {
+        if handler.can_fix(ctx.tp) && method == "catchTag" && ctx.touches(step.callee()) {
             ctx.action(
                 "Replace with Effect.catchReason or Effect.catchReasons",
                 &mut |tracker| {

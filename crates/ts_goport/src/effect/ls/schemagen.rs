@@ -7,6 +7,7 @@
 //! factory (`g.Tracker.New*`). The port keeps that factory.
 
 use crate::effect::ls::rewriter::{access, call};
+use crate::effect::typeparser::NodeAt;
 use crate::effect::typeparser::{EffectMajorVersion, TypeParser, find_module_identifier};
 use crate::prelude::*;
 
@@ -563,7 +564,7 @@ impl<'f> SchemaGen<'f> {
                 if parameters.is_nil() || parameters.nodes().len() != 1 {
                     return Err(ERR_INDEX_SIGNATURE_MULTIPLE_PARAMETERS);
                 }
-                let param = parameters.nodes().get(0);
+                let param = parameters.nodes().at(0);
                 let param_type = param.type_();
                 if param_type.is_nil() {
                     return Err(ERR_REQUIRED_EXPLICIT_TYPES);
@@ -1061,7 +1062,7 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
                 if expr.kind() == SyntaxKind::CallExpression {
                     let args = expr.arguments();
                     if !args.is_empty() {
-                        literals.push(args.get(0));
+                        literals.push(args.at(0));
                         continue;
                     }
                 }

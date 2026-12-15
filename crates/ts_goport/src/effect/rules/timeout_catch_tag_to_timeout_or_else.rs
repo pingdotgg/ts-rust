@@ -115,10 +115,10 @@ fn timeout_ignores_error(tp: &mut TypeParser<'_>, handler: Node) -> bool {
     if parameters.is_empty() {
         return true;
     }
-    if !is_plain_parameter(parameters.get(0)) {
+    if !is_plain_parameter(parameters.at(0)) {
         return false;
     }
-    let symbol = tp.get_symbol_at_location(parameters.get(0).name());
+    let symbol = tp.get_symbol_at_location(parameters.at(0).name());
     symbol.is_some()
         && !uses_parameter(tp, symbol, handler.body())
         && !uses_parameter(tp, symbol, handler.type_())

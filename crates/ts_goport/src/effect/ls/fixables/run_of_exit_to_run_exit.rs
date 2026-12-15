@@ -9,14 +9,12 @@ pub static RUN_OF_EXIT_TO_RUN_EXIT_FIX: Fixable = Fixable {
     fix: Fix::File(|ctx| {
         for m in runs_of_exit(ctx.tp, ctx.source_file) {
             let description = format!("Replace with Effect.{}", m.new_name);
-            if ctx.touches(m.at)
-                && ctx.action(&description, &mut |tracker| {
+            if ctx.touches(m.at) {
+                ctx.action(&description, &mut |tracker| {
                     if remove_exit(tracker, ctx.source_file, m.exit) {
                         tracker.rename_effect_method(m.runner, m.new_name);
                     }
-                })
-            {
-                return;
+                });
             }
         }
     }),
@@ -38,7 +36,7 @@ fn remove_exit(tracker: &mut Tracker, sf: Node, exit: Step) -> bool {
             return call.kind() == SyntaxKind::CallExpression
                 && call.expression() == callee
                 && call.arguments().len() == 1
-                && whole(tracker, call, call.arguments().get(0));
+                && whole(tracker, call, call.arguments().at(0));
         }
         TransformationKind::Pipe => 1,
         TransformationKind::Pipeable => 0,
@@ -65,17 +63,17 @@ fn remove_exit(tracker: &mut Tracker, sf: Node, exit: Step) -> bool {
     let arguments = call.arguments();
     if arguments.len() == first_argument + 1 {
         let subject = if first_argument == 1 {
-            arguments.get(0)
+            arguments.at(0)
         } else {
             module_of(call.expression())
         };
         return subject.is_some() && whole(tracker, call, subject);
     }
-    let start = |i| get_token_pos_of_node(arguments.get(i), sf, false);
+    let start = |i| get_token_pos_of_node(arguments.at(i), sf, false);
     let range = if index < arguments.len() - 1 {
         TextRange::new(start(index), start(index + 1))
     } else if index > 0 {
-        TextRange::new(arguments.get(index - 1).end(), arguments.get(index).end())
+        TextRange::new(arguments.at(index - 1).end(), arguments.at(index).end())
     } else {
         return false;
     };

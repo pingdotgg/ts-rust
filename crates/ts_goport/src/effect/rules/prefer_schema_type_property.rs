@@ -20,7 +20,7 @@ pub static PREFER_SCHEMA_TYPE_PROPERTY: Rule = Rule {
 /// type.
 pub fn schema_type_of(tp: &mut TypeParser<'_>, node: Node) -> Node {
     let (name, args) = (node.type_name(), node.type_arguments());
-    let query = args.get(0);
+    let query = args.at(0);
     if args.len() == 1
         && name.kind() == SyntaxKind::QualifiedName
         && name.right().text() == "Type"

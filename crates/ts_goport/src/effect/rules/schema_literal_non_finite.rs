@@ -20,7 +20,7 @@ fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) {
                     node.expression(),
                     member!("Literals"),
                 ) {
-                    let arg = node.arguments().get(0);
+                    let arg = node.arguments().at(0);
                     if arg.is_some() && arg.kind() == SyntaxKind::ArrayLiteralExpression {
                         values.extend(arg.elements());
                     }
@@ -31,7 +31,7 @@ fn run_schema_literal_non_finite(ctx: &mut RuleContext<'_, '_>) {
                     node.expression(),
                     member!("tag"),
                 ) {
-                    values = vec![node.arguments().get(0)];
+                    values = vec![node.arguments().at(0)];
                 }
 
                 for value in values {

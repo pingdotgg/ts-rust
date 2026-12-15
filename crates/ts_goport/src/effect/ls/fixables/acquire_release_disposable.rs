@@ -22,7 +22,7 @@ pub static ACQUIRE_RELEASE_DISPOSABLE_FIX: Fixable = Fixable {
             };
             let new_callee = tracker.effect_method(module, "acquireDisposable");
             let f = tracker.node_factory();
-            let acquire = f.deep_clone_node(node.arguments().get(0));
+            let acquire = f.deep_clone_node(node.arguments().at(0));
             tracker.replace_by_new(node, call(f, new_callee, &[acquire]));
         });
     }),

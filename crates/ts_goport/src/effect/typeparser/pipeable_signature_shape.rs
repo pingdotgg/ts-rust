@@ -837,7 +837,7 @@ pub fn is_no_infer_alias_declaration(c: &mut Checker, declaration: Node) -> bool
         binder = c.get_symbol_at_location_exported(type_parameter.name());
     }
     binder.is_some()
-        && is_type_parameter_type_node(c, indexed_object_type.elements().get(0), binder)
+        && is_type_parameter_type_node(c, indexed_object_type.elements().at(0), binder)
         && is_type_parameter_type_node(c, indexed_index_type.check_type(), binder)
         && indexed_index_type.extends_type().is_some()
         && indexed_index_type.extends_type().kind() == SyntaxKind::AnyKeyword

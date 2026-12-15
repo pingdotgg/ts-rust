@@ -11,7 +11,7 @@ pub static CATCH_ALL_TAG_DISPATCH_TO_CATCH_TAG_FIX: Fixable = Fixable {
         let Some((_, handler)) = catch_all_tag_dispatch(ctx.tp, step) else {
             return;
         };
-        if ctx.touches(step.callee()) && handler.can_fix(ctx.tp) {
+        if handler.can_fix(ctx.tp) && ctx.touches(step.callee()) {
             ctx.action(
                 "Replace with Effect.catchTag or Effect.catchTags",
                 &mut |tracker| {

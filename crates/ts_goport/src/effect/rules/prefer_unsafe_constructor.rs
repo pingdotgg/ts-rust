@@ -81,7 +81,7 @@ fn analyze_prefer_unsafe_constructor_node(
     }
 
     // The argument must itself be a direct constructor call, not a variable or composed effect.
-    let inner = skip_parentheses(node.arguments().get(0));
+    let inner = skip_parentheses(node.arguments().at(0));
     if inner.is_nil() || inner.kind() != SyntaxKind::CallExpression {
         return None;
     }

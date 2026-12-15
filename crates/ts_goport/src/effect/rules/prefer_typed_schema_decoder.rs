@@ -52,7 +52,7 @@ pub fn typed_inputs(tp: &mut TypeParser<'_>, sf: Node) -> Vec<(Node, &'static st
         {
             continue;
         }
-        let (schema, input) = (made.arguments().get(0), node.arguments().get(0));
+        let (schema, input) = (made.arguments().at(0), node.arguments().at(0));
         let new = typed_input(tp, made.expression(), schema, input, TypeId::NIL);
         found.extend(new.filter(|new| found.iter().all(|other| other.0 != new.0)));
     }

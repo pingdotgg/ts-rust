@@ -28,7 +28,7 @@ pub static LAYER_MERGE_ALL_WITH_DEPENDENCIES_FIX: Fixable = Fixable {
             } else {
                 f.deep_clone_node(layer)
             };
-            let provider = f.deep_clone_node(args.get(i));
+            let provider = f.deep_clone_node(args.at(i));
             let merge = call(f, access(f, layer, "provideMerge"), &[provider]);
             set_parent_in_children(merge);
             let options = NodeOptions {

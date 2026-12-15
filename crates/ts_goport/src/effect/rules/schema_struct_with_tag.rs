@@ -73,7 +73,7 @@ fn analyze_schema_struct_with_tag_node(
         return (SchemaStructWithTagMatch::default(), false);
     }
 
-    let arg = node.arguments().get(0);
+    let arg = node.arguments().at(0);
     if arg.is_nil() || arg.kind() != SyntaxKind::ObjectLiteralExpression {
         return (SchemaStructWithTagMatch::default(), false);
     }
@@ -109,11 +109,11 @@ fn analyze_schema_struct_with_tag_node(
         if init.argument_list().is_nil() || init.arguments().len() != 1 {
             return (SchemaStructWithTagMatch::default(), false);
         }
-        if init.arguments().get(0).kind() != SyntaxKind::StringLiteral {
+        if init.arguments().at(0).kind() != SyntaxKind::StringLiteral {
             return (SchemaStructWithTagMatch::default(), false);
         }
 
-        let tag_value = init.arguments().get(0).text().to_string();
+        let tag_value = init.arguments().at(0).text().to_string();
 
         // Collect all properties except _tag
         let mut other_props: Vec<Node> = Vec::new();

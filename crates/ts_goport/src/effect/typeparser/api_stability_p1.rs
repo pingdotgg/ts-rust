@@ -715,7 +715,7 @@ pub fn stability_of_declaration_tag(declaration: Node) -> String {
                 }
                 let comment = tag.comment();
                 if comment.is_some() && !comment.nodes().is_empty() {
-                    let first = comment.nodes().get(0);
+                    let first = comment.nodes().at(0);
                     if first.kind() == SyntaxKind::JsDocText {
                         let value = first.text().trim();
                         if value == "stable" || value == "unstable" || value == "experimental" {
@@ -1642,8 +1642,8 @@ mod tests {
 
     fn first_declaration(source: &'static str) -> Node {
         let root = parse_root("/test.ts", source, ScriptKind::TS);
-        let statement = root.statements().get(0);
-        statement.declaration_list().declarations().nodes().get(0)
+        let statement = root.statements().at(0);
+        statement.declaration_list().declarations().nodes().at(0)
     }
 
     /// Go: rules/stability_api_usage_test.go TestStabilityOfDeclaration.
@@ -1772,9 +1772,9 @@ mod tests {
             "export interface I { /** @stability unstable */ a: string\n /** @stability experimental */\n b: string }",
             ScriptKind::TS,
         );
-        let members = root.statements().get(0).members();
-        assert_eq!(stability_tag_of_declaration(members.get(0)), "");
-        assert_eq!(stability_tag_of_declaration(members.get(1)), "experimental");
+        let members = root.statements().at(0).members();
+        assert_eq!(stability_tag_of_declaration(members.at(0)), "");
+        assert_eq!(stability_tag_of_declaration(members.at(1)), "experimental");
     }
 
     /// A JS `@typedef` or `@callback` is reparsed into a type alias that
@@ -1800,7 +1800,7 @@ mod tests {
                 stability_tag_of_declaration(statement),
             ));
             if statement.kind() == SyntaxKind::ClassDeclaration {
-                let member = statement.members().get(0);
+                let member = statement.members().at(0);
                 got.push((
                     member.name().text().to_string(),
                     stability_tag_of_declaration(member),

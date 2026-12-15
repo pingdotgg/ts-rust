@@ -2,7 +2,7 @@
 //! what a function of Effect makes.
 
 use crate::effect::typeparser::{
-    CONTEXT, DATA, EFFECT, EffectMajorVersion, ExportMember, MODEL, Module, SCHEMA, SQL_MODEL,
+    CONTEXT, DATA, EFFECT, EffectMajorVersion, ExportMember, MODEL, Module, NodeAt, SCHEMA, SQL_MODEL,
     TypeParser,
 };
 use crate::prelude::*;
@@ -107,7 +107,7 @@ impl TypeParser<'_> {
         let call = |which| if which == First { first } else { last };
         let mut self_type = Node::NIL;
         if let Some(which) = maker.self_type {
-            self_type = call(which).type_arguments().get(0);
+            self_type = call(which).type_arguments().at(0);
             if self_type.is_nil() {
                 return None;
             }
@@ -120,14 +120,14 @@ impl TypeParser<'_> {
             self_type,
             key: first_text(call(maker.key)),
             tag: first_text(last),
-            options: last.arguments().get(1),
+            options: last.arguments().at(1),
         })
     }
 }
 
 /// The first argument when it is a text.
 fn first_text(call: Node) -> Node {
-    let argument = call.arguments().get(0);
+    let argument = call.arguments().at(0);
     if is_string_literal(argument) {
         argument
     } else {

@@ -74,8 +74,8 @@ pub fn analyze_race_first_with_sleep_to_timeout(
                 {
                     continue;
                 }
-                left = tp.longest_piping_flow_at(array.elements().get(0), true);
-                right = tp.longest_piping_flow_at(array.elements().get(1), true);
+                left = tp.longest_piping_flow_at(array.elements().at(0), true);
+                right = tp.longest_piping_flow_at(array.elements().at(1), true);
             } else {
                 continue;
             }

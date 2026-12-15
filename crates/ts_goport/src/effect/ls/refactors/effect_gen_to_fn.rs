@@ -153,7 +153,7 @@ fn skip_return_block(node: Node) -> Node {
     if statements.len() != 1 {
         return node;
     }
-    let stmt = statements.get(0);
+    let stmt = statements.at(0);
     if stmt.kind() != SyntaxKind::ReturnStatement {
         return node;
     }
@@ -308,7 +308,7 @@ mod tests {
         let pos = text.find("gen(").expect("a gen call") as i32;
         let call = astnav::get_token_at_position(sf, pos).parent();
         assert_eq!(call.kind(), SyntaxKind::CallExpression);
-        let generator_function = call.arguments().get(0);
+        let generator_function = call.arguments().at(0);
         let parsed = EffectGenParsed {
             func_node: call.parent(),
             // typeparser EffectGenCall gives no module for a named import.

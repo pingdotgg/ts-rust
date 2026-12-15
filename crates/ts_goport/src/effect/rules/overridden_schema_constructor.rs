@@ -43,7 +43,7 @@ fn only_calls_super(constructor: Node) -> bool {
     if body.kind() != SyntaxKind::Block || body.statements().len() != 1 {
         return false;
     }
-    let statement = body.statements().get(0);
+    let statement = body.statements().at(0);
     if statement.kind() != SyntaxKind::ExpressionStatement {
         return false;
     }

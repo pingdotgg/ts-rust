@@ -143,7 +143,7 @@ impl TypeParser<'_> {
                             if i >= arguments.len() {
                                 break;
                             }
-                            let arg = arguments.get(i);
+                            let arg = arguments.at(i);
                             if arg.is_nil() {
                                 continue;
                             }

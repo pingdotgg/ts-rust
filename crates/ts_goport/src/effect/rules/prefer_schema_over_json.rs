@@ -120,7 +120,7 @@ fn check_effect_try_simple(tp: &mut TypeParser<'_>, node: Node, is_v4: bool) -> 
     }
 
     // Parse the first argument as a lazy expression (thunk=false, like the TS reference)
-    let Some(lazy_expr) = parse_lazy_expression(node.arguments().get(0), LazyExpressionFlags::NONE)
+    let Some(lazy_expr) = parse_lazy_expression(node.arguments().at(0), LazyExpressionFlags::NONE)
     else {
         return Node::NIL;
     };
@@ -145,7 +145,7 @@ fn check_effect_try_object(tp: &mut TypeParser<'_>, node: Node) -> Node {
     }
 
     // First argument must be an object literal
-    let arg = node.arguments().get(0);
+    let arg = node.arguments().at(0);
     if arg.is_nil() || arg.kind() != SyntaxKind::ObjectLiteralExpression {
         return Node::NIL;
     }

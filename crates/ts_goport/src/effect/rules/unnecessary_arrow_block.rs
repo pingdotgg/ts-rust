@@ -24,7 +24,7 @@ pub fn only_returned(function: Node) -> Node {
     if body.kind() != SyntaxKind::Block || body.statements().len() != 1 {
         return Node::NIL;
     }
-    let statement = body.statements().get(0);
+    let statement = body.statements().at(0);
     if statement.kind() != SyntaxKind::ReturnStatement {
         return Node::NIL;
     }

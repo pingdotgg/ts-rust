@@ -267,7 +267,7 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
     if node.kind() == SyntaxKind::CallExpression {
         let arguments = node.arguments();
         if !arguments.is_empty() {
-            let effect_thunk_arg = arguments.get(0);
+            let effect_thunk_arg = arguments.at(0);
             let callee = node.expression();
             if tp.is_effect_api(callee, member!("sync"))
                 || tp.is_effect_api(callee, member!("promise"))

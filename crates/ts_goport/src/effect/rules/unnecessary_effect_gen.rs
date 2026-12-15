@@ -32,7 +32,7 @@ pub fn unnecessary_effect_gen(tp: &mut TypeParser<'_>, node: Node) -> Option<Onl
     {
         return None;
     }
-    let statement = body.statements().get(0);
+    let statement = body.statements().at(0);
     let returns = statement.kind() == SyntaxKind::ReturnStatement;
     let yielded = statement.expression();
     let effect = yielded.expression();

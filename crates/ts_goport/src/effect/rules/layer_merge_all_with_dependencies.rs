@@ -11,7 +11,7 @@ pub static LAYER_MERGE_ALL_WITH_DEPENDENCIES: Rule = Rule {
     only: None,
     check: Check::Popped(&[SyntaxKind::CallExpression], |ctx, node| {
         for (i, names) in merged_providers(ctx.tp, node) {
-            ctx.report_node(node.arguments().get(i), diag::This_layer_provides_0_which_is_required_by_another_layer_in_the_same_Layer_mergeAll_call_Layer_mergeAll_creates_layers_in_parallel_so_dependencies_between_layers_will_not_be_satisfied_Consider_moving_this_layer_into_a_Layer_provideMerge_after_the_Layer_mergeAll_effect_layerMergeAllWithDependencies, &[&names]);
+            ctx.report_node(node.arguments().at(i), diag::This_layer_provides_0_which_is_required_by_another_layer_in_the_same_Layer_mergeAll_call_Layer_mergeAll_creates_layers_in_parallel_so_dependencies_between_layers_will_not_be_satisfied_Consider_moving_this_layer_into_a_Layer_provideMerge_after_the_Layer_mergeAll_effect_layerMergeAllWithDependencies, &[&names]);
         }
     }),
 };

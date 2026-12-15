@@ -104,7 +104,7 @@ pub fn parse_lazy_expression(
         if body.statement_list().is_nil() || body.statements().len() != 1 {
             return None;
         }
-        let stmt = body.statements().get(0);
+        let stmt = body.statements().at(0);
         if stmt.kind() != SyntaxKind::ReturnStatement {
             return None;
         }

@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 
 use crate::ast::visitor::{NodeVisitorHooks, new_node_visitor};
 use crate::effect::ls::rewriter::Tracker;
+use crate::effect::typeparser::NodeAt;
 use crate::effect::typeparser::{PipingFlow, Step, TransformationKind, applied_call_of, step_call};
 use crate::prelude::*;
 
@@ -277,7 +278,7 @@ impl Tracker {
                 call(
                     f,
                     operator,
-                    &[f.deep_clone_node(transformation_node.arguments().get(0))],
+                    &[f.deep_clone_node(transformation_node.arguments().at(0))],
                 )
             }
         };
@@ -410,7 +411,7 @@ impl Tracker {
                                 && arguments.is_some()
                                 && arguments.nodes().len() == 1
                             {
-                                return arguments.nodes().get(0);
+                                return arguments.nodes().at(0);
                             }
                         }
                         return updated;

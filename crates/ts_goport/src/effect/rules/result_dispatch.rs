@@ -35,7 +35,7 @@ pub enum Tagged {
 
 pub fn tag_handler(tp: &mut TypeParser<'_>, node: Node, tagged: Tagged) -> Option<TagHandler> {
     let returning = parse_returning_dispatch(node)?;
-    let name = returning.params.get(0).name();
+    let name = returning.params.at(0).name();
     if returning.params.len() != 1 || name.kind() != SyntaxKind::Identifier {
         return None;
     }
@@ -73,7 +73,7 @@ pub fn tag_handler(tp: &mut TypeParser<'_>, node: Node, tagged: Tagged) -> Optio
         });
     }
     let fail = unwrap_expression(returning.dispatch.fallback);
-    let refailed = unwrap_expression(fail.arguments().get(0));
+    let refailed = unwrap_expression(fail.arguments().at(0));
     let refails = fail.arguments().len() == 1
         && tp.is_effect_api(fail.expression(), member!("fail"))
         && tp.is_name_of(refailed, symbol);

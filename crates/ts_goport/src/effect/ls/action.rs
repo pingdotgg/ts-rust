@@ -27,7 +27,7 @@ pub struct Fixable {
 }
 
 /// What a code fix looks at to find the place of the diagnostic, as `Check`
-/// says it for a rule. The first place that gives an action ends the fix.
+/// says it for a rule.
 #[derive(Clone, Copy)]
 pub enum Fix {
     File(fn(&mut ActionContext<'_, '_>)),
@@ -78,6 +78,8 @@ pub struct ActionContext<'a, 'c> {
     pub kind: &'static str,
     /// What the fixes or refactors gave.
     pub actions: RefCell<Vec<CodeAction>>,
+    /// The number of actions before this fix.
+    before: usize,
 }
 
 impl<'a, 'c> ActionContext<'a, 'c> {
@@ -124,6 +126,7 @@ impl<'a, 'c> ActionContext<'a, 'c> {
             converters: Rc::clone(&service.converters),
             kind: "",
             actions: RefCell::default(),
+            before: 0,
         }
     }
 
@@ -136,31 +139,43 @@ impl<'a, 'c> ActionContext<'a, 'c> {
             return;
         }
         let sf = self.source_file;
-        let found = self.actions.borrow().len();
+        self.before = self.actions.borrow().len();
         match fix {
             Fix::File(fix) => fix(self),
             Fix::Nodes(kinds, fix) => {
-                let nodes = self.tp.nodes_of(sf, kinds);
-                self.fix_first(found, nodes, fix);
+                for node in self.tp.nodes_of(sf, kinds) {
+                    fix(self, node);
+                }
             }
             Fix::Popped(kinds, fix) => {
-                let nodes = self.tp.nodes_popped(sf, kinds);
-                self.fix_first(found, nodes, fix);
+                for node in self.tp.nodes_popped(sf, kinds) {
+                    fix(self, node);
+                }
             }
-            Fix::Steps(fix) => self.fix_first_step(found, &mut |ctx, step| fix(ctx, step)),
-            Fix::Rename(find) => self.fix_first_step(found, &mut |ctx, step| {
-                if let Some(new) = find(ctx.tp, step) {
-                    ctx.change_step(step, new.method, &mut |tracker| {
+            _ => {
+                for step in self.tp.steps(sf) {
+                    self.fix_step(fix, step);
+                }
+            }
+        }
+    }
+
+    fn fix_step(&mut self, fix: Fix, step: Step) {
+        match fix {
+            Fix::Steps(fix) => fix(self, step),
+            Fix::Rename(find) => {
+                if let Some(new) = find(self.tp, step) {
+                    self.change_step(step, new.method, &mut |tracker| {
                         tracker.rename_effect_method(step.callee(), new.method);
                         for (node, part) in new.parts {
                             tracker.replace(node, part);
                         }
                     });
                 }
-            }),
-            Fix::Replace(find) => self.fix_first_step(found, &mut |ctx, step| {
-                if let Some(new) = find(ctx.tp, step) {
-                    ctx.change_step(step, new.method, &mut |tracker| {
+            }
+            Fix::Replace(find) => {
+                if let Some(new) = find(self.tp, step) {
+                    self.change_step(step, new.method, &mut |tracker| {
                         let f = tracker.node_factory();
                         let arguments = new.arguments.into_iter().filter(|node| node.is_some());
                         let arguments = arguments.map(|node| f.deep_clone_node(node));
@@ -168,16 +183,8 @@ impl<'a, 'c> ActionContext<'a, 'c> {
                         tracker.replace_step(step, callee, &arguments.collect::<Vec<_>>());
                     });
                 }
-            }),
-        }
-    }
-
-    fn fix_first_step(&mut self, found: usize, fix: &mut dyn FnMut(&mut Self, Step)) {
-        for step in self.tp.steps(self.source_file) {
-            fix(self, step);
-            if self.actions.borrow().len() > found {
-                return;
             }
+            _ => {}
         }
     }
 
@@ -186,15 +193,6 @@ impl<'a, 'c> ActionContext<'a, 'c> {
     pub fn change_step(&self, step: Step, method: &str, edit: &mut dyn FnMut(&mut Tracker)) {
         if self.touches(step.callee()) {
             self.action(&format!("Replace with Effect.{method}"), edit);
-        }
-    }
-
-    fn fix_first(&mut self, found: usize, nodes: List<Node>, fix: fn(&mut Self, Node)) {
-        for node in nodes {
-            fix(self, node);
-            if self.actions.borrow().len() > found {
-                return;
-            }
         }
     }
 
@@ -212,15 +210,15 @@ impl<'a, 'c> ActionContext<'a, 'c> {
             .take_while(|node| node.is_some())
     }
 
-    /// The request is about the error range of `node`.
+    /// The request is about the error range of `node`, and this fix has no
+    /// action from another place. A fix asks this last: as in Go, it looks at
+    /// all places of the file, because that can change what the checker says to
+    /// a later request.
     #[must_use]
     pub fn touches(&self, node: Node) -> bool {
-        self.touches_range(get_error_range_for_node(self.source_file, node))
-    }
-
-    #[must_use]
-    pub fn touches_range(&self, range: TextRange) -> bool {
-        range.intersects(self.span) || self.span.contained_by(range)
+        let range = get_error_range_for_node(self.source_file, node);
+        self.actions.borrow().len() == self.before
+            && (range.intersects(self.span) || self.span.contained_by(range))
     }
 
     /// Go `NewFixAction` and `NewRefactorAction`: adds an action with the edits

@@ -8,6 +8,7 @@
 //! (the module is not glob re-exported, as Go qualifies them with the package).
 //! Go `*MappedType` parameters are the mapped `TypeId`.
 
+use crate::effect::typeparser::NodeAt;
 use crate::prelude::*;
 
 // Go: shim/checker/integration.go GetNonDistributedTypeParameter
@@ -183,7 +184,7 @@ pub fn get_declared_index_infos_of_symbol(c: &mut Checker, symbol: SymbolId) -> 
             if parameters.len() != 1 {
                 continue;
             }
-            let key_node = parameters.get(0).type_();
+            let key_node = parameters.at(0).type_();
             if key_node.is_nil() {
                 continue;
             }

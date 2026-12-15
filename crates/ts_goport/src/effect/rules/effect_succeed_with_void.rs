@@ -60,7 +60,7 @@ pub fn analyze_effect_succeed_with_void(
                 && tp.is_effect_api(n.expression(), member!("succeed"))
             {
                 if n.argument_list().is_some() && !n.arguments().is_empty() {
-                    let arg = n.arguments().get(0);
+                    let arg = n.arguments().at(0);
                     if is_void_expression(arg) {
                         let mut effect_module = Node::NIL;
                         if n.expression().kind() == SyntaxKind::PropertyAccessExpression {

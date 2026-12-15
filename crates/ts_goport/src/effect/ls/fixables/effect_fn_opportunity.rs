@@ -40,7 +40,6 @@ pub static EFFECT_FN_OPPORTUNITY_FIX: Fixable = Fixable {
                     write_effect_fn(ctx, tracker, &function, &form);
                 });
             }
-            return;
         }
     }),
 };

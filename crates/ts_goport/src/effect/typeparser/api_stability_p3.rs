@@ -3129,7 +3129,7 @@ pub fn api_stability_index_signature_key_node(declaration: Node) -> Node {
     if parameters.len() != 1 {
         return Node::NIL;
     }
-    let parameter = parameters.get(0);
+    let parameter = parameters.at(0);
     if parameter.is_nil() || parameter.kind() != SyntaxKind::Parameter {
         return Node::NIL;
     }

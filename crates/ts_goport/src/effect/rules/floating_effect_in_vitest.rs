@@ -96,7 +96,7 @@ fn floating_effect_vitest_callback(ctx: &mut RuleContext<'_, '_>, call: Node) ->
     }
     let args = call.arguments();
     for i in start..args.len() {
-        let callback = args.get(i);
+        let callback = args.at(i);
         if vitest_callback_returns_effect(ctx.tp, callback) {
             return callback;
         }

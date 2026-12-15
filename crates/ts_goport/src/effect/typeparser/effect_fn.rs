@@ -252,7 +252,7 @@ impl TypeParser<'_> {
 
                 // Extract trace expression from curried form: Effect.fn("name")(...)
                 if !expr.argument_list().is_nil() && !expr.arguments().is_empty() {
-                    trace_expression = expr.arguments().get(0);
+                    trace_expression = expr.arguments().at(0);
                 }
             } else {
                 expression_to_check = expr;

@@ -122,7 +122,7 @@ pub fn analyze_node_builtin_import(
                     if call_expr.arguments().len() != 1 {
                         continue;
                     }
-                    let arg = call_expr.arguments().get(0);
+                    let arg = call_expr.arguments().at(0);
                     if arg.kind() != SyntaxKind::StringLiteral {
                         continue;
                     }

@@ -86,7 +86,7 @@ fn build_function_to_arrow_replacement(tracker: &Tracker, node: Node) -> Node {
     if body.kind() == SyntaxKind::Block {
         let statements = body.statements();
         if statements.len() == 1 {
-            let stmt = statements.get(0);
+            let stmt = statements.at(0);
             if stmt.kind() == SyntaxKind::ReturnStatement && stmt.expression().is_some() {
                 // Concise body: just the expression
                 new_body = f.deep_clone_node(stmt.expression());

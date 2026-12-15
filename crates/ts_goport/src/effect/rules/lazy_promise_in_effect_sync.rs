@@ -19,7 +19,7 @@ fn run_lazy_promise_in_effect_sync(ctx: &mut RuleContext<'_, '_>) {
                 && node.argument_list().is_some()
                 && !node.arguments().is_empty()
             {
-                let lazy_arg = node.arguments().get(0);
+                let lazy_arg = node.arguments().at(0);
                 let lazy_arg_type = ctx.tp.get_type_at_location(lazy_arg);
                 if lazy_arg_type.is_some() && thunk_returns_promise(ctx.tp, lazy_arg_type) {
                     ctx.report_node(lazy_arg, diag::This_Effect_sync_thunk_returns_a_Promise_Use_Effect_promise_or_Effect_tryPromise_to_represent_async_work_effect_lazyPromiseInEffectSync, &[]);

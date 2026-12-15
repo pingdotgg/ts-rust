@@ -31,7 +31,7 @@ fn run_duplicate_package(ctx: &mut RuleContext<'_, '_>) {
     let target;
     let stmts = ctx.source_file.statements();
     if !stmts.is_empty() {
-        target = stmts.get(0);
+        target = stmts.at(0);
     } else {
         target = ctx.source_file;
     }

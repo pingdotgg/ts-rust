@@ -45,7 +45,7 @@ pub fn analyze_sync_to_succeed(
                 && node.arguments().len() == 1
             {
                 let lazy =
-                    parse_lazy_expression(node.arguments().get(0), LazyExpressionFlags::THUNK);
+                    parse_lazy_expression(node.arguments().at(0), LazyExpressionFlags::THUNK);
                 if let Some(lazy) = lazy
                     && tp.is_expression_value_stable_at_location(lazy.expression, node)
                 {

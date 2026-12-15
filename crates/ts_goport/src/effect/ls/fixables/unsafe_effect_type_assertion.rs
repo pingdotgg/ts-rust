@@ -7,7 +7,7 @@ pub static UNSAFE_EFFECT_TYPE_ASSERTION_FIX: Fixable = Fixable {
     error_codes: &[377075],
     fix_ids: &["unsafeEffectTypeAssertion_fix"],
     fix: Fix::Popped(ASSERTIONS, |ctx, node| {
-        if ctx.touches(node) && !narrowed_channels(ctx.tp, node).is_empty() {
+        if !narrowed_channels(ctx.tp, node).is_empty() && ctx.touches(node) {
             ctx.action("Remove the unsafe assertion", &mut |tracker| {
                 tracker.replace(node, node.expression());
             });

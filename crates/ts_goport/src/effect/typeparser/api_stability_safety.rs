@@ -2119,10 +2119,10 @@ impl ApiStabilitySafetyScan<'_> {
                 SyntaxKind::IndexSignature => {
                     let parameters = node.parameters();
                     if parameters.len() == 1
-                        && parameters.get(0).kind() == SyntaxKind::Parameter
+                        && parameters.at(0).kind() == SyntaxKind::Parameter
                         && self.type_node_mentions_unbound_parameter_scoped(
                             tp,
-                            parameters.get(0).type_(),
+                            parameters.at(0).type_(),
                             subst,
                             bindings,
                             visiting,
@@ -2781,8 +2781,8 @@ impl ApiStabilitySafetyScan<'_> {
             SyntaxKind::IndexSignature => {
                 let mut verdict = Safe;
                 let parameters = member.parameters();
-                if parameters.len() == 1 && parameters.get(0).kind() == SyntaxKind::Parameter {
-                    verdict = self.type_node(tp, parameters.get(0).type_(), subst, bindings, true);
+                if parameters.len() == 1 && parameters.at(0).kind() == SyntaxKind::Parameter {
+                    verdict = self.type_node(tp, parameters.at(0).type_(), subst, bindings, true);
                 }
                 combine_safety(
                     verdict,
@@ -3551,8 +3551,8 @@ mod tests {
         let root = parse(
             "interface I { [Symbol.iterator](): void; [Symbol.other]: 1; [key]: 2; [Other.iterator]: 3 }",
         );
-        let members = root.statements().get(0).members();
-        let expression = |i: usize| members.get(i).name().expression();
+        let members = root.statements().at(0).members();
+        let expression = |i: usize| members.at(i).name().expression();
         assert!(api_stability_well_known_symbol_name(expression(0)));
         assert_eq!(
             api_stability_well_known_symbol_display_name(expression(0)),
@@ -3572,25 +3572,25 @@ mod tests {
         let root = parse(
             "class C { get a(): string { return '' } set b(v: number) {} c = 1 }\ntype T<A, B = string> = A",
         );
-        let members = root.statements().get(0).members();
+        let members = root.statements().at(0).members();
         assert_eq!(
-            declaration_annotation_node_of(members.get(0)).kind(),
+            declaration_annotation_node_of(members.at(0)).kind(),
             SyntaxKind::StringKeyword
         );
         assert_eq!(
-            declaration_annotation_node_of(members.get(1)).kind(),
+            declaration_annotation_node_of(members.at(1)).kind(),
             SyntaxKind::NumberKeyword
         );
-        assert!(declaration_annotation_node_of(members.get(2)).is_nil());
-        let alias = root.statements().get(1);
+        assert!(declaration_annotation_node_of(members.at(2)).is_nil());
+        let alias = root.statements().at(1);
         assert_eq!(
             declaration_annotation_node_of(alias).kind(),
             SyntaxKind::TypeReference
         );
         let parameters = alias.type_parameter_list().nodes();
-        assert!(parameters.get(0).default_type().is_nil());
+        assert!(parameters.at(0).default_type().is_nil());
         assert_eq!(
-            parameters.get(1).default_type().kind(),
+            parameters.at(1).default_type().kind(),
             SyntaxKind::StringKeyword
         );
     }

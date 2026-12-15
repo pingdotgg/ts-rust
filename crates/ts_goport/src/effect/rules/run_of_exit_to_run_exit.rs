@@ -45,7 +45,7 @@ pub fn runs_of_exit(tp: &mut TypeParser<'_>, sf: Node) -> Vec<RunOfExit> {
     for node in tp.nodes_of(sf, &[SyntaxKind::CallExpression]) {
         if !node.arguments().is_empty()
             && exit_runner(tp, node.expression()).is_some()
-            && let Some(flow) = tp.longest_piping_flow_at(node.arguments().get(0), false)
+            && let Some(flow) = tp.longest_piping_flow_at(node.arguments().at(0), false)
             && let Some(&last) = flow.transformations().last()
         {
             add(tp, last, node.expression());

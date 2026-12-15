@@ -9,10 +9,8 @@ pub static MISSED_PIPEABLE_OPPORTUNITY_FIX: Fixable = Fixable {
     fix_ids: &["missedPipeableOpportunity_fix"],
     fix: Fix::File(|ctx| {
         for flow in ctx.tp.piping_flows(ctx.source_file, false) {
-            if !ctx.touches(flow.node()) {
-                continue;
-            }
-            if let Some(range) = pipeable_steps(ctx.tp, ctx.options, flow) {
+            let range = pipeable_steps(ctx.tp, ctx.options, flow);
+            if let Some(range) = range.filter(|_| ctx.touches(flow.node())) {
                 ctx.action("Convert to pipe style", &mut |tracker| {
                     let subject = effect_before(flow, range.start);
                     if subject.is_some() {
@@ -20,7 +18,6 @@ pub static MISSED_PIPEABLE_OPPORTUNITY_FIX: Fixable = Fixable {
                         tracker.replace_by_new(flow.node(), new);
                     }
                 });
-                return;
             }
         }
     }),

@@ -73,7 +73,7 @@ pub fn effect_before(flow: PipingFlow, index: usize) -> Node {
         if step.kind() != TransformationKind::Call {
             return Node::NIL;
         }
-        node = node.arguments().get(0);
+        node = node.arguments().at(0);
     }
     node
 }

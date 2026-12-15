@@ -8,13 +8,10 @@ pub static OPTION_MATCH_TO_FROM_OPTION_FIX: Fixable = Fixable {
     fix_ids: &["optionMatchToFromOption_fix"],
     fix: Fix::File(|ctx| {
         for m in options_to_effects(ctx.tp, ctx.source_file) {
-            if m.can_fix
-                && ctx.touches(m.at)
-                && ctx.action("Replace with Effect.fromOption", &mut |t| {
+            if m.can_fix && ctx.touches(m.at) {
+                ctx.action("Replace with Effect.fromOption", &mut |t| {
                     use_from_option(t, m)
-                })
-            {
-                return;
+                });
             }
         }
     }),

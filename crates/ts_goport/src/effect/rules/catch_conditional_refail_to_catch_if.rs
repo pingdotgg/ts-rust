@@ -95,7 +95,7 @@ fn is_refail(
     let call = skip_parentheses(node);
     call.arguments().len() == 1
         && tp.is_effect_api(call.expression(), fail)
-        && tp.refers_to(call.arguments().get(0), symbol)
+        && tp.refers_to(call.arguments().at(0), symbol)
 }
 
 /// The condition reads the parameter in a call, in a property or in a

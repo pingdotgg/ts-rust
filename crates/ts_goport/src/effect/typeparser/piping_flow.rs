@@ -285,17 +285,17 @@ impl PipingFlow {
             match transformation.kind() {
                 TransformationKind::Call => {
                     if arguments.len() == 1 {
-                        return arguments.get(0);
+                        return arguments.at(0);
                     }
                 }
                 TransformationKind::DataFirst => {
                     if !arguments.is_empty() {
-                        return arguments.get(0);
+                        return arguments.at(0);
                     }
                 }
                 TransformationKind::DataLast => {
                     if !arguments.is_empty() {
-                        return arguments.get(arguments.len() - 1);
+                        return arguments.at(arguments.len() - 1);
                     }
                 }
                 _ => {}
@@ -440,7 +440,7 @@ impl TypeParser<'_> {
         }
 
         // Spread elements like f(...args) should not be treated as single-arg calls
-        if node.arguments().get(0).kind() == SyntaxKind::SpreadElement {
+        if node.arguments().at(0).kind() == SyntaxKind::SpreadElement {
             return None;
         }
 
@@ -449,7 +449,7 @@ impl TypeParser<'_> {
             callee: node.expression(),
             args: List::NIL,
             type_arguments_src: node,
-            subject: node.arguments().get(0),
+            subject: node.arguments().at(0),
         };
         self.decompose_curried_pipeable(&mut result);
         Some(result)
@@ -615,7 +615,7 @@ impl TypeParser<'_> {
             && !node.arguments().is_empty()
             && self.is_effect_api(node.expression(), member)
         {
-            node.arguments().get(0)
+            node.arguments().at(0)
         } else {
             Node::NIL
         }

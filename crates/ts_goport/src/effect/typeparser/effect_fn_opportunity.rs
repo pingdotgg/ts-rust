@@ -60,7 +60,7 @@ impl TypeParser<'_> {
         }
 
         // The function must be the first argument
-        if parent.arguments().get(0) != fn_node {
+        if parent.arguments().at(0) != fn_node {
             return false;
         }
 
@@ -449,7 +449,7 @@ fn find_single_return_expression(body: Node) -> Node {
     if body.statement_list().is_nil() || body.statements().len() != 1 {
         return Node::NIL;
     }
-    let stmt = body.statements().get(0);
+    let stmt = body.statements().at(0);
     if stmt.is_nil() || stmt.kind() != SyntaxKind::ReturnStatement {
         return Node::NIL;
     }
@@ -524,7 +524,7 @@ impl TypeParser<'_> {
             return Node::NIL;
         }
 
-        expr.arguments().get(0)
+        expr.arguments().at(0)
     }
 
     /// areParametersReferencedIn checks if any of the function's parameter symbols
@@ -670,9 +670,9 @@ impl TypeParser<'_> {
         if direct_method == method
             && !call_expr.argument_list().is_nil()
             && call_expr.arguments().len() >= 2
-            && call_expr.arguments().get(1) == implementation_expr
+            && call_expr.arguments().at(1) == implementation_expr
         {
-            return layer_service_name_from_expression(call_expr.arguments().get(0));
+            return layer_service_name_from_expression(call_expr.arguments().at(0));
         }
 
         // Check curried form: Layer.method(tag)(impl)
@@ -685,9 +685,9 @@ impl TypeParser<'_> {
                     && !inner_call.arguments().is_empty()
                     && !call_expr.argument_list().is_nil()
                     && !call_expr.arguments().is_empty()
-                    && call_expr.arguments().get(0) == implementation_expr
+                    && call_expr.arguments().at(0) == implementation_expr
                 {
-                    return layer_service_name_from_expression(inner_call.arguments().get(0));
+                    return layer_service_name_from_expression(inner_call.arguments().at(0));
                 }
             }
         }
@@ -855,7 +855,7 @@ impl TypeParser<'_> {
             return String::new();
         }
         // objectLiteral must be the first argument
-        if call_expr.arguments().get(0) != object_literal {
+        if call_expr.arguments().at(0) != object_literal {
             return String::new();
         }
         // The call expression must be a PropertyAccessExpression with name "of"

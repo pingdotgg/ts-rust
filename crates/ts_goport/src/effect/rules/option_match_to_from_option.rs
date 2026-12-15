@@ -111,7 +111,7 @@ fn option_conditional(tp: &mut TypeParser<'_>, node: Node) -> Option<OptionToEff
         return None;
     }
     let succeed = tp.effect_call(some, member!("succeed"));
-    let value = skip_parentheses(succeed.arguments().get(0));
+    let value = skip_parentheses(succeed.arguments().at(0));
     if value.kind() != SyntaxKind::PropertyAccessExpression
         || value.question_dot_token().is_some()
         || get_text_of_node(value.name()) != "value"
@@ -144,7 +144,7 @@ fn option_to_effect(
     if effect_module.is_nil() {
         effect_module = effect_module_expression(fail.expression());
     }
-    let failure = fail.arguments().get(0);
+    let failure = fail.arguments().at(0);
     let default_failure = is_default_no_such_element_error(tp, failure);
     Some(OptionToEffect {
         at,

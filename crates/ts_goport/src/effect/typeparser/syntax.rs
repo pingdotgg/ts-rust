@@ -28,6 +28,18 @@ pub fn unwrap_expression(mut node: Node) -> Node {
     node
 }
 
+/// Reads a node of a list that can be too short.
+pub trait NodeAt {
+    /// Nil when there is no such node.
+    fn at(self, index: usize) -> Node;
+}
+
+impl NodeAt for NodeSlice {
+    fn at(self, index: usize) -> Node {
+        self.iter().nth(index).unwrap_or(Node::NIL)
+    }
+}
+
 impl TypeParser<'_> {
     /// `node` is a name of `symbol`.
     pub fn is_name_of(&mut self, node: Node, symbol: SymbolId) -> bool {
