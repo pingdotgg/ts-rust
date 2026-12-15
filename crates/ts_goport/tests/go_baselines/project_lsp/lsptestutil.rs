@@ -50,11 +50,10 @@ impl lsp::Reader for LspReader {
 /// The message after a trip through its JSON form, as the Go byte pipes
 /// give it (see the module comment).
 fn json_round_trip(msg: &lsproto::Message) -> lsproto::Message {
-    let data = msg
-        .marshal_json()
-        .unwrap_or_else(|err| panic!("failed to encode message as JSON: {}", err.error()));
+    let data = ts_goport::frontend::json::json_marshal(msg, &[])
+        .unwrap_or_else(|err| panic!("failed to encode message as JSON: {}", err.message));
     let mut copy = lsproto::Message::default();
-    copy.unmarshal_json(&data)
+    copy.unmarshal_json(data.as_bytes())
         .unwrap_or_else(|err| panic!("failed to decode message JSON: {}", err.error()));
     copy
 }

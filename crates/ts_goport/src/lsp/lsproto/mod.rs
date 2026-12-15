@@ -27,8 +27,9 @@ pub mod prelude {
     pub(super) use super::lsp::json_type;
     pub use super::{baseproto::*, jsonrpc::*, lsp::*, lsp_generated::*, util::*};
     pub use crate::frontend::json::{
-        JsonDecoder, JsonError, JsonOption, JsonToken, MarshalerTo, UnmarshalerFrom, json_marshal,
-        json_new_decoder, json_unmarshal, json_unmarshal_decode, json_unmarshal_dyn,
+        JsonDecoder, JsonError, JsonOption, JsonToken, MarshalerTo, UnmarshalerFrom,
+        has_replaced_text, json_marshal, json_marshal_dyn, json_new_decoder, json_unmarshal,
+        json_unmarshal_decode, json_unmarshal_dyn,
     };
     pub use crate::frontend::json_ext::{self, *};
     pub use crate::frontend::json_shape::{
