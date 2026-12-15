@@ -266,16 +266,14 @@ fn find_entry(entries: &HandleSet<Entry>, key: [u64; 2]) -> Entry {
 
 /// The entry of `key`. A new one gets `value`.
 fn entry(entries: &HandleSet<Entry>, heap: &Bump, key: [u64; 2], value: u32) -> Entry {
-    let hash = hash(key);
-    let found = entries.find(hash, |entry| entry.has(key));
-    if found.is_some() {
-        return found;
-    }
-    let new = Entry::alloc(heap);
-    new.set_first(key[0]);
-    new.set_second(key[1]);
-    new.value().init(value);
-    entries.insert(hash, |entry| entry.has(key), new)
+    let make = || {
+        let new = Entry::alloc(heap);
+        new.set_first(key[0]);
+        new.set_second(key[1]);
+        new.value().init(value);
+        new
+    };
+    entries.find_or_make(hash(key), |entry| entry.has(key), make)
 }
 
 // ── The table of a checker ────────────────────────────────────────────

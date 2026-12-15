@@ -247,7 +247,7 @@ impl Checker {
         let slots = not_augmented.slots();
         let frame = if self.has_frames() {
             self.begin_fact(slot(
-                Name::from(name),
+                key.unwrap_or_else(|| Name::from(name)),
                 skip_object_function_property_augment,
             ))
         } else {
