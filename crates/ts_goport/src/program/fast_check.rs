@@ -144,9 +144,10 @@ pub struct OrderSigns {
     /// (`Checker::get_resolved_base_constraint`). The place of the cut
     /// depends on the type that was asked for first.
     pub cut_constraint: bool,
-    /// The text of a relation error stopped at a deeply nested type
-    /// (`Checker::recursive_type_related_to`). The depth depends on the place
-    /// where a type reference was made first.
+    /// The text of a relation error stops at types that are nested too
+    /// deeply, or would stop there with other type ids
+    /// (`Checker::recursive_type_related_to`). The ids depend on the place
+    /// where each type was made first.
     pub nested_error: bool,
 }
 

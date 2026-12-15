@@ -7,7 +7,7 @@
 //! `UnmarshalerFrom`.
 
 use crate::frontend::json::{
-    JsonDecoder, JsonError, JsonToken, append_json_quote, json_unmarshal_dyn,
+    JsonDecoder, JsonError, JsonToken, append_json_quote, json_unmarshal_dyn, unquote_name,
 };
 use crate::frontend::json_ext::{
     self, LspAny, SemanticError, unmarshal_kind_error, wrap_method_error,
@@ -142,34 +142,36 @@ pub fn go_type(shape: &Shape) -> String {
 
 /// Go v2 `omitzero`: `reflect.Value.IsZero`.
 /// PORT: a `Vec` and a map cannot tell nil from empty, so empty is zero.
-#[must_use]
-pub fn is_zero(v: Ref<'_, Json>) -> bool {
-    match v.view() {
+fn is_zero(v: &View<'_, Json>) -> bool {
+    match v {
         View::Bool(v) => !v,
-        View::Int(v) => v == 0,
-        View::Uint(v) => v == 0,
+        View::Int(v) => *v == 0,
+        View::Uint(v) => *v == 0,
         // Go reflect: a float is zero only when all bits are zero.
         View::Float(v) => v.to_bits() == 0,
         View::Str(v) => v.is_empty(),
-        View::Struct(v) => v.fields().all(|(_, v)| is_zero(v)),
+        View::Struct(v) => v.fields().all(|(_, v)| is_zero(&v.view())),
         View::Option(v) => v.is_none(),
-        View::List(v) => v.items().len() == 0,
+        View::List(v) => v.is_empty(),
         View::Custom(v) => v.is_zero(),
     }
 }
 
 /// Go `json.MarshalEncode`.
 pub fn write(v: Ref<'_, Json>, enc: &mut String) -> Result<(), JsonError> {
-    let name = v.shape().name();
-    match v.view() {
-        View::Bool(v) => enc.push_str(if v { "true" } else { "false" }),
-        View::Int(v) => json_ext::append_int(enc, v),
-        View::Uint(v) => json_ext::append_uint(enc, v),
-        View::Float(v) => return json_ext::marshal_float(enc, v),
+    write_view(&v.view(), v.shape(), enc)
+}
+
+fn write_view(v: &View<'_, Json>, shape: &Shape, enc: &mut String) -> Result<(), JsonError> {
+    match v {
+        View::Bool(v) => enc.push_str(if *v { "true" } else { "false" }),
+        View::Int(v) => json_ext::append_int(enc, *v),
+        View::Uint(v) => json_ext::append_uint(enc, *v),
+        View::Float(v) => return json_ext::marshal_float(enc, *v),
         View::Str(v) => append_json_quote(enc, v),
-        View::Struct(v) => return write_struct(&v, name, enc),
+        View::Struct(v) => return write_struct(v, shape, enc),
         View::Option(None) => enc.push_str("null"),
-        View::Option(Some(v)) => return write(v, enc),
+        View::Option(Some(v)) => return write(*v, enc),
         View::List(v) => {
             enc.push('[');
             for (i, item) in v.items().enumerate() {
@@ -185,13 +187,13 @@ pub fn write(v: Ref<'_, Json>, enc: &mut String) -> Result<(), JsonError> {
     Ok(())
 }
 
-fn write_struct(v: &StructRef<'_, Json>, name: &str, enc: &mut String) -> Result<(), JsonError> {
+fn write_struct(v: &StructRef<'_, Json>, shape: &Shape, enc: &mut String) -> Result<(), JsonError> {
     match v.rules() {
         Rules::Literal(text) => {
             enc.push_str(text);
             return Ok(());
         }
-        Rules::Union(union) => return write_union(v, union, name, enc),
+        Rules::Union(union) => return write_union(v, union, shape, enc),
         Rules::Plain(_) | Rules::NotNull(_) | Rules::Message => {}
     }
     enc.push('{');
@@ -203,44 +205,60 @@ fn write_struct(v: &StructRef<'_, Json>, name: &str, enc: &mut String) -> Result
 /// Writes the members of an object whose text starts at `start`.
 fn write_members(v: &StructRef<'_, Json>, start: usize, enc: &mut String) -> Result<(), JsonError> {
     for (field, value) in v.fields() {
-        match value.view() {
-            View::Struct(inner) if is_inline(v, field.flags) => {
-                write_members(&inner, start, enc)?;
-            }
-            _ => write_member(field.name(), field.flags, value, start, enc)?,
+        if field.flags & INLINE != 0
+            && matches!(v.rules(), Rules::Plain(_))
+            && let View::Struct(inner) = value.view()
+        {
+            write_members(&inner, start, enc)?;
+        } else {
+            write_member(field.name(), field.flags, value, start, enc)?;
         }
     }
     Ok(())
 }
 
 fn write_member(
-    name: &str,
+    name: &'static str,
     flags: u8,
     value: Ref<'_, Json>,
     start: usize,
     enc: &mut String,
 ) -> Result<(), JsonError> {
-    if flags & SKIP != 0 || flags & OMIT_ZERO != 0 && is_zero(value) {
+    let view = value.view();
+    if flags & (OMIT_ZERO | OMIT_EMPTY | SKIP) != 0 && is_omitted(&view, flags) {
         return Ok(());
     }
     let before = enc.len();
-    if before > start {
-        enc.push(',');
-    }
-    append_json_quote(enc, name);
-    enc.push(':');
+    // PERF: the name is in a table, so it needs no escape (`Field::new`).
+    enc.push_str(if before > start { ",\"" } else { "\"" });
+    enc.push_str(name);
+    enc.push_str("\":");
     let at = enc.len();
-    write(value, enc)?;
+    write_view(&view, value.shape(), enc)?;
     if flags & OMIT_EMPTY != 0 && matches!(&enc[at..], "null" | "\"\"" | "{}" | "[]") {
         enc.truncate(before);
     }
     Ok(())
 }
 
-/// Writes an object with these members: name, field flags and value.
+/// Whether a member with these flags is left out, as far as the value shows
+/// it. `OMIT_EMPTY` needs the text of the other values.
+fn is_omitted(v: &View<'_, Json>, flags: u8) -> bool {
+    flags & SKIP != 0
+        || match v {
+            // Zero, and the text is `null`, `""` or `[]`.
+            View::Option(None) => true,
+            View::Str(v) => v.is_empty(),
+            View::List(v) => v.is_empty(),
+            _ => flags & OMIT_ZERO != 0 && is_zero(v),
+        }
+}
+
+/// Writes an object with these members: name (that needs no escape), field
+/// flags and value.
 pub fn write_object(
     enc: &mut String,
-    members: &[(&str, u8, Ref<'_, Json>)],
+    members: &[(&'static str, u8, Ref<'_, Json>)],
 ) -> Result<(), JsonError> {
     enc.push('{');
     let start = enc.len();
@@ -251,15 +269,11 @@ pub fn write_object(
     Ok(())
 }
 
-fn is_inline(v: &StructRef<'_, Json>, flags: u8) -> bool {
-    flags & INLINE != 0 && matches!(v.rules(), Rules::Plain(_))
-}
-
 // Go: the generated `MarshalJSONTo` of a union.
 fn write_union(
     v: &StructRef<'_, Json>,
     union: &Union,
-    name: &str,
+    shape: &Shape,
     enc: &mut String,
 ) -> Result<(), JsonError> {
     let mut fields = v.fields().filter_map(|(_, v)| match v.view() {
@@ -269,10 +283,11 @@ fn write_union(
     let first = fields.next();
     // Go: lsp.go assertOnlyOne, assertAtMostOne
     if fields.next().is_some() || first.is_none() && !union.nullable {
+        let name = shape.unboxed().name();
         crate::core::go_panic(if union.nullable {
-            format!("more than one element of {} is set", name)
+            format!("more than one element of {name} is set")
         } else {
-            format!("exactly one element of {} should be set", name)
+            format!("exactly one element of {name} should be set")
         });
     }
     match first {
@@ -292,7 +307,7 @@ fn write_union(
 /// (`json_ext::wrap_method_error`).
 pub fn read(v: Mut<'_, Json>, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
     let shape = v.shape();
-    read_method(v, dec).map_err(|err| wrap_method_error(err, || go_type(shape)))
+    read_method(v, dec).map_err(|err| wrap_method_error(err, shape))
 }
 
 /// `read` as the `UnmarshalJSONFrom` method of the type: a plain error stays
@@ -386,9 +401,9 @@ fn read_plain(
         JsonToken::Null if matches!(v.rules(), Rules::Plain(_)) => reset(v),
         JsonToken::BeginObject => {
             while dec.peek_kind() != b'}' {
-                let JsonToken::String(name) = dec.read_token()? else {
-                    unreachable!("object member names are strings")
-                };
+                // Go reads the name as a value, which gives the error text of
+                // a name that is not a string.
+                let name = unquote_name(dec.read_value()?);
                 match member(v.reborrow(), &name) {
                     Some((flags, v)) if flags & GO_INT != 0 => read_go_int(v, dec)?,
                     Some((_, v)) => read(v, dec)?,
@@ -548,7 +563,7 @@ fn read_union(
             }
             let arm = json_object_has_key(data, keys).or(*last);
             if let Some(i) = arm {
-                return read_arm(v, i, |v| json_ext::unmarshal_read_value_dyn(data, v));
+                return read_arm(v, i, |v| json_ext::unmarshal_read_value(data, v));
             }
             for i in *tries {
                 if read_arm(v, *i, |v| json_unmarshal_dyn(data, v, &[])).is_ok() {
