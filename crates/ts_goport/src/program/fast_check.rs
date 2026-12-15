@@ -479,6 +479,7 @@ impl Pass {
         let globals = checker.get_global_diagnostics().len();
         checker.limit_decides = false;
         checker.first_file_decides = false;
+        checker.cycle_decides = false;
         let diagnostics = check(checker, file);
         if checker.first_file_decides && !is_new {
             return false;
@@ -487,7 +488,10 @@ impl Pass {
             // The check of the file can have ended early.
             return true;
         }
-        let mut depends_on_order = checker.limit_decides || checker.first_file_decides;
+        // The errors do not tell each cycle.
+        let has_cycle = std::mem::take(&mut checker.cycle_decides);
+        let mut depends_on_order =
+            checker.limit_decides || checker.first_file_decides || has_cycle && !self.workers;
         let mut asked = Vec::new();
         let mut errors = Vec::new();
         for found in &checker.job.diagnostics.all()[seen..] {
@@ -503,7 +507,7 @@ impl Pass {
             }
         }
         let is_own_cycle = |&(_, place, code, _): &_| place == i && CYCLE_CODES.contains(&code);
-        if !depends_on_order && errors.iter().any(is_own_cycle) {
+        if !depends_on_order && (has_cycle || errors.iter().any(is_own_cycle)) {
             depends_on_order = !Self::is_same_backwards(checker, file, check, &diagnostics);
             if depends_on_order {
                 let name = source_file_file_name(file);

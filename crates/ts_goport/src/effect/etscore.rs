@@ -243,7 +243,7 @@ pub const SWITCHES: [(&str, bool); 14] = [
 /// Go `EffectPluginOptions`. An option of the config that is empty or zero
 /// is not set (Go `omitzero`), except the 3 strict allow lists, which build
 /// info writes as `[]` when the config sets `[]`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct EffectPluginOptions {
     pub switches: [bool; SWITCHES.len()],
     pub mermaid_provider: &'static str,
@@ -256,6 +256,15 @@ pub struct EffectPluginOptions {
     pub base: OverrideOptions,
     pub overrides: Vec<Override>,
 }
+
+/// Go `reflect.DeepEqual` (patch 028).
+impl PartialEq for EffectPluginOptions {
+    fn eq(&self, other: &Self) -> bool {
+        self.values(&Value::NilList) == other.values(&Value::NilList)
+    }
+}
+
+impl Eq for EffectPluginOptions {}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Override {
@@ -384,7 +393,29 @@ impl<'a> ResolvedEffectPluginOptions<'a> {
 
 // Go: etscore/options_parser.go
 
-type Values = IndexMap<String, Value>;
+pub(super) type Values = IndexMap<String, Value>;
+
+/// What the options are read from. It tells which empty lists are nil in Go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Origin {
+    /// The config: only `keyPatterns` with no pattern (`parseKeyPatterns`).
+    Config,
+    /// The options of another config (`extends`): each list, as Go copies it
+    /// with `append([]T(nil), ...)` (`cloneEffectOptions`). The port keeps nil
+    /// apart where Go output or its build info compare tells them apart:
+    /// - the 3 root allow lists: a root `[]` is not written then;
+    /// - the override lists and each `skipLeadingPath`: build info writes nil as
+    ///   `[]` and reads it back as an empty list, so Go checks every file again
+    ///   (`SlicePtr`).
+    ///
+    /// For the other lists the port has no nil: it is not written, as the
+    /// port's empty. Go writes a `[]` (or `{}`) that a config without `extends`
+    /// sets, and the port does not (text only; `PORTING.md`, "Where the port
+    /// differs").
+    Extends,
+    /// Build info: none. Go `json.Unmarshal` makes an empty list of `[]`.
+    BuildInfo,
+}
 
 // Go (`@effect/tsgo@0.46.1` options_parser.go, the type switches at :20,
 // :283, :413 and :429): each map read takes both
@@ -486,20 +517,21 @@ fn severities(value: &Value) -> Named<Severity> {
     severities
 }
 
-// Go: etscore/options_parser.go parseKeyPatterns, which gives nil when no
-// item is a pattern.
-fn key_patterns(list: &[Value]) -> Option<Vec<KeyPattern>> {
+// Go: etscore/options_parser.go parseKeyPatterns
+fn key_patterns(list: &[Value], origin: Origin) -> Option<Vec<KeyPattern>> {
     let mut patterns = Vec::new();
     for values in list.iter().filter_map(as_map) {
         let text = |name: &str| values.get(name).and_then(as_str);
         let mut pattern = KeyPattern::of(text("target").unwrap_or("service"));
         pattern.pattern = text("pattern").unwrap_or(pattern.pattern);
         if let Some(folders) = texts(values.get("skipLeadingPath"), true) {
-            pattern.skip_leading_path = Some(folders);
+            let is_nil = folders.is_empty() && origin == Origin::Extends;
+            pattern.skip_leading_path = (!is_nil).then_some(folders);
         }
         patterns.push(pattern);
     }
-    (!patterns.is_empty()).then_some(patterns)
+    let is_nil = patterns.is_empty() && origin != Origin::BuildInfo;
+    (!is_nil).then_some(patterns)
 }
 
 // Go: etscore/options_parser.go ParseFromPlugins
@@ -510,7 +542,8 @@ pub fn parse_from_plugins(value: &Value) -> Option<EffectPluginOptions> {
     if plugin.get("diagnosticSeverity").is_some_and(Value::is_nil) {
         return None;
     }
-    let mut result = EffectPluginOptions::read(plugin, SWITCHES.map(|(_, on)| on));
+    let defaults = SWITCHES.map(|(_, on)| on);
+    let mut result = EffectPluginOptions::read(plugin, defaults, Origin::Config);
     result.base.diagnostic_severity.get_or_insert_default();
     Some(result)
 }
@@ -518,7 +551,11 @@ pub fn parse_from_plugins(value: &Value) -> Option<EffectPluginOptions> {
 impl EffectPluginOptions {
     /// The options that `values` sets. The others are zero, and the switches
     /// stay as they are in `switches`.
-    fn read(values: &Values, mut switches: [bool; SWITCHES.len()]) -> Self {
+    pub(super) fn read(
+        values: &Values,
+        mut switches: [bool; SWITCHES.len()],
+        origin: Origin,
+    ) -> Self {
         for (on, (name, _)) in switches.iter_mut().zip(SWITCHES) {
             *on = values.get(name).and_then(as_bool).unwrap_or(*on);
         }
@@ -538,14 +575,14 @@ impl EffectPluginOptions {
             barrel_import_packages: packages(values.get("barrelImportPackages")),
             import_aliases: aliases(values.get("importAliases")).unwrap_or_default(),
             top_level_named_reexports: modes.find(|m| m.as_str() == mode).unwrap_or_default(),
-            base: OverrideOptions::read(values, true),
-            overrides: overrides(values.get("overrides")),
+            base: OverrideOptions::read(values, true, origin),
+            overrides: overrides(values.get("overrides"), origin),
         }
     }
 }
 
 // Go: etscore/options_parser.go parseOverrides
-fn overrides(value: Option<&Value>) -> Vec<Override> {
+fn overrides(value: Option<&Value>, origin: Origin) -> Vec<Override> {
     let list = value.and_then(as_list).unwrap_or_default();
     let mut overrides = Vec::new();
     for values in list.iter().filter_map(as_map) {
@@ -556,7 +593,7 @@ fn overrides(value: Option<&Value>) -> Vec<Override> {
             ..Override::default()
         };
         if let Some(options) = values.get("options").and_then(as_map) {
-            result.options = OverrideOptions::read(options, false);
+            result.options = OverrideOptions::read(options, false, origin);
         }
         overrides.push(result);
     }
@@ -568,36 +605,32 @@ impl OverrideOptions {
     /// The options that `values` sets. The root of the config has them too:
     /// there an empty or zero one is not set, and the last 2 lists skip an
     /// item that is not a text.
-    fn read(values: &Values, is_root: bool) -> Self {
+    fn read(values: &Values, is_root: bool, origin: Origin) -> Self {
         let get = |name: &str| values.get(name);
-        let names = |i: usize| texts(get(NAME_LISTS[i]), is_root && i >= 2).map(Some);
-        let mut options = OverrideOptions {
-            diagnostic_severity: get("diagnosticSeverity").map(severities),
-            pipeable_min_arg_count: get("pipeableMinArgCount").and_then(as_int),
-            key_patterns: get("keyPatterns").and_then(as_list).map(key_patterns),
-            extended_key_detection: get("extendedKeyDetection").and_then(as_bool),
-            names: std::array::from_fn(names),
+        let names = |i: usize| {
+            let names = texts(get(NAME_LISTS[i]), is_root && i >= 2)?;
+            let has_nil = origin == Origin::Extends || is_root && i == NameList::EffectFn as usize;
+            let is_nil = names.is_empty() && has_nil;
+            (!(is_root && is_nil)).then(|| (!is_nil).then_some(names))
         };
-        if is_root {
-            if options.pipeable_min_arg_count == Some(0) {
-                options.pipeable_min_arg_count = None;
-            }
-            if options.extended_key_detection == Some(false) {
-                options.extended_key_detection = None;
-            }
-            if matches!(options.key_patterns, Some(None)) {
-                options.key_patterns = None;
-            }
-            let effect_fn = &mut options.names[NameList::EffectFn as usize];
-            if matches!(effect_fn, Some(Some(names)) if names.is_empty()) {
-                *effect_fn = None;
-            }
+        let patterns = get("keyPatterns").and_then(as_list);
+        let patterns = patterns.map(|list| key_patterns(list, origin));
+        OverrideOptions {
+            diagnostic_severity: get("diagnosticSeverity").map(severities),
+            pipeable_min_arg_count: get("pipeableMinArgCount")
+                .and_then(as_int)
+                .filter(|count| !is_root || *count != 0),
+            key_patterns: patterns
+                .filter(|list| !is_root || list.iter().flatten().next().is_some()),
+            extended_key_detection: get("extendedKeyDetection")
+                .and_then(as_bool)
+                .filter(|on| !is_root || *on),
+            names: std::array::from_fn(names),
         }
-        options
     }
 
-    /// Adds the options that are set to `out`.
-    fn write(&self, out: &mut Values, is_root: bool) {
+    /// Adds the options that are set to `out`, with `nil` for a nil list.
+    fn write(&self, out: &mut Values, is_root: bool, nil: &Value) {
         let mut severities = self.diagnostic_severity.as_ref().map(severities_value);
         let mut count = self.pipeable_min_arg_count.map(Value::Int);
         // The root has these two after other ones.
@@ -605,19 +638,19 @@ impl OverrideOptions {
             put(out, "diagnosticSeverity", severities.take());
             put(out, "pipeableMinArgCount", count.take());
         }
-        // A nil list is written as `[]` (json v2), as a non-nil one.
-        if let Some(patterns) = &self.key_patterns {
-            let patterns = patterns.as_deref().unwrap_or_default();
-            put(out, "keyPatterns", Some(key_patterns_value(patterns)));
-        }
+        let patterns = self.key_patterns.as_ref();
+        let patterns = patterns.map(|list| key_patterns_value(list.as_deref(), nil));
+        put(out, "keyPatterns", patterns);
         let extended = self.extended_key_detection.map(Value::Bool);
         put(out, "extendedKeyDetection", extended);
         put(out, "pipeableMinArgCount", count);
         for (name, names) in NAME_LISTS.iter().zip(&self.names) {
-            if let Some(names) = names {
-                let names = names.as_deref().unwrap_or_default();
-                put(out, name, Some(list_value(names)));
-            }
+            let names = names.as_ref();
+            put(
+                out,
+                name,
+                names.map(|names| list_value(names.as_deref(), nil)),
+            );
         }
         put(out, "diagnosticSeverity", severities);
     }
@@ -626,10 +659,16 @@ impl OverrideOptions {
 // Go: the JSON form of `EffectPluginOptions` (its `json:",omitzero"` tags),
 // which patch 028 writes to `.tsbuildinfo` as `effect`.
 impl EffectPluginOptions {
-    /// The options as a JSON value. Zero fields are left out, as Go
-    /// `omitzero` does.
+    /// The options as a JSON value. A nil list is written as `[]` (json v2),
+    /// as one that is empty.
     #[must_use]
     pub fn to_value(&self) -> Value {
+        Value::Map(self.values(&Value::List(Vec::new())))
+    }
+
+    /// The options by name, with `nil` for a nil list. Zero fields are left out,
+    /// as Go `omitzero` does.
+    pub(super) fn values(&self, nil: &Value) -> Values {
         let mut out = Values::new();
         let mut switches = SWITCHES.iter().zip(self.switches);
         let mut put_switches = |out: &mut Values, count: usize| {
@@ -662,42 +701,34 @@ impl EffectPluginOptions {
         put_map(&mut out, "importAliases", aliases);
         let mode = self.top_level_named_reexports.as_str();
         put_text(&mut out, "topLevelNamedReexports", mode);
-        self.base.write(&mut out, true);
+        self.base.write(&mut out, true, nil);
         let mut overrides = Vec::new();
         for o in &self.overrides {
             let mut out = Values::new();
             put_list(&mut out, "include", &o.include);
             put_list(&mut out, "exclude", &o.exclude);
             let mut options = Values::new();
-            o.options.write(&mut options, false);
+            o.options.write(&mut options, false, nil);
             put_map(&mut out, "options", options);
             overrides.push(Value::Map(out));
         }
         if !overrides.is_empty() {
             put(&mut out, "overrides", Some(Value::List(overrides)));
         }
-        Value::Map(out)
+        out
     }
 
     /// The options from their JSON value (`to_value`). Missing fields are
     /// zero, as Go `json.Unmarshal` leaves them.
     #[must_use]
     pub fn from_value(value: &Value) -> Option<EffectPluginOptions> {
-        let mut result = EffectPluginOptions::read(as_map(value)?, Default::default());
-        // Go `json.Unmarshal` reads an override `"keyPatterns": []` as a
-        // pointer to an empty, non-nil slice (`parseKeyPatterns` of a config
-        // gives nil).
-        for o in &mut result.overrides {
-            if let Some(patterns) = &mut o.options.key_patterns {
-                patterns.get_or_insert_default();
-            }
-        }
-        Some(result)
+        let values = as_map(value)?;
+        Some(Self::read(values, Default::default(), Origin::BuildInfo))
     }
 }
 
 /// Adds the option when it has a value.
-fn put(out: &mut Values, name: &str, value: Option<Value>) {
+pub(super) fn put(out: &mut Values, name: &str, value: Option<Value>) {
     if let Some(value) = value {
         out.insert(name.to_string(), value);
     }
@@ -713,7 +744,7 @@ fn put_text(out: &mut Values, name: &str, text: &str) {
 
 fn put_list(out: &mut Values, name: &str, texts: &[&'static str]) {
     if !texts.is_empty() {
-        put(out, name, Some(list_value(texts)));
+        put(out, name, Some(list_value(Some(texts), &Value::Nil)));
     }
 }
 
@@ -727,7 +758,10 @@ fn text_value(text: &str) -> Value {
     Value::String(text.to_string())
 }
 
-fn list_value(texts: &[&'static str]) -> Value {
+fn list_value(texts: Option<&[&'static str]>, nil: &Value) -> Value {
+    let Some(texts) = texts else {
+        return nil.clone();
+    };
     Value::List(texts.iter().map(|text| text_value(text)).collect())
 }
 
@@ -739,15 +773,18 @@ fn severities_value(severities: &Named<Severity>) -> Value {
     Value::Map(out)
 }
 
-fn key_patterns_value(patterns: &[KeyPattern]) -> Value {
+fn key_patterns_value(patterns: Option<&[KeyPattern]>, nil: &Value) -> Value {
+    let Some(patterns) = patterns else {
+        return nil.clone();
+    };
     let mut list = Vec::new();
     for pattern in patterns {
         let mut out = Values::new();
         put(&mut out, "target", Some(text_value(pattern.target)));
         put(&mut out, "pattern", Some(text_value(pattern.pattern)));
-        // No `omitzero`: a nil list is written as `[]` (json v2).
-        let folders = pattern.skip_leading_path.as_deref().unwrap_or_default();
-        put(&mut out, "skipLeadingPath", Some(list_value(folders)));
+        // No `omitzero`.
+        let folders = list_value(pattern.skip_leading_path.as_deref(), nil);
+        put(&mut out, "skipLeadingPath", Some(folders));
         list.push(Value::Map(out));
     }
     Value::List(list)
