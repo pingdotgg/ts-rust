@@ -35,7 +35,7 @@ use std::time::SystemTime;
 // (the incremental snapshot) uses interior mutability.
 pub trait ProgramLike {
     fn options(&self) -> &'static CompilerOptions;
-    fn get_bind_diagnostics(&self, file: Node) -> Vec<Diagnostic>;
+    fn bind_source_files(&self);
     fn get_global_diagnostics(&self) -> Vec<Diagnostic>;
     fn get_semantic_diagnostics(&self, file: Node) -> Vec<Diagnostic>;
     fn get_declaration_diagnostics(&self, file: Node) -> Vec<Diagnostic>;
@@ -57,9 +57,9 @@ impl ProgramLike for CompilerProgram {
     fn options(&self) -> &'static CompilerOptions {
         options()
     }
-    // Go: compiler/program.go:816 GetBindDiagnostics
-    fn get_bind_diagnostics(&self, file: Node) -> Vec<Diagnostic> {
-        get_bind_diagnostics(file)
+    // Go: compiler/program.go:600 BindSourceFiles
+    fn bind_source_files(&self) {
+        bind_all();
     }
     // Go: compiler/program.go GetGlobalDiagnostics
     fn get_global_diagnostics(&self) -> Vec<Diagnostic> {
@@ -193,15 +193,14 @@ pub fn emit_files_and_report_errors(input: &EmitInput) -> CompileAndEmitResult {
     let mut all_diagnostics = get_diagnostics_of_any_program(
         None, // #4699: Go nil files
         false,
-        &mut |file| {
+        &mut || {
             // Options diagnostics include global diagnostics (even though we collect them separately),
             // and global diagnostics create checkers, which then bind all of the files. Do this binding
             // early so we can track the time.
             let _trace = tracing::push(tracing::Phase::Bind, "bindSourceFiles", &[], true);
             let bind_start = input.sys.now();
-            let diags = program_like.get_bind_diagnostics(file);
+            program_like.bind_source_files();
             times.borrow_mut().bind_time = since(input.sys, bind_start);
-            diags
         },
         &mut |file| {
             let _trace = tracing::push(tracing::Phase::Check, "checkSourceFiles", &[], true);

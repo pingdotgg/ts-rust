@@ -7,14 +7,17 @@
 //! know an entry by an `Elem`: its size, the offsets of its key and value and
 //! its drop function. There are three layers:
 //! - the methods of `Core` are not generic: one copy in the program,
-//! - `find`, `find_or_add` and `insert` are generic over the key and the
-//!   query: one copy for each key type,
+//! - `find` and `insert` are generic over the key and the query: one copy for
+//!   each key type,
 //! - the methods of `IndexMap` turn the pointers back into references.
 //!
 //! The entries are an array in insertion order, so no table detail reaches
 //! the iteration order. `slots` maps the hash of a key to its index: a power
 //! of two with linear probing and at most 3/4 load. A slot has 32 bits of the
 //! hash, so the table can move an entry without its key.
+//!
+//! A map stays whole after a panic in code of a key or a value. But a panic in a
+//! drop leaks the entries after it, as in a map of `std`.
 //!
 //! The hash is always Fx (`rustc_hash`).
 
@@ -236,7 +239,8 @@ impl Core {
         self.len -= 1;
     }
 
-    /// Drops the entries from `from` on.
+    /// Drops the entries from `from` on. They are out of the map before the first
+    /// drop, because a drop can panic.
     unsafe fn drop_from(&mut self, from: usize, elem: &Elem) {
         let len = std::mem::replace(&mut self.len, from as u32) as usize;
         if let Some(drop) = elem.drop {
@@ -289,33 +293,40 @@ impl Core {
         unsafe { ptr::read(&raw const new.0) }
     }
 
-    /// Keeps the entries for which `keep` is true.
+    /// Keeps the entries for which `keep` is true. The others are dropped after
+    /// the last call of `keep`.
     unsafe fn retain(&mut self, elem: &Elem, keep: &mut dyn FnMut(*mut u8) -> bool) {
-        let mut hashes = vec![0; self.len as usize];
+        // The slot of each entry, or 0 when the entry goes.
+        let mut stay = vec![0; self.len as usize];
         for &s in &self.slots {
             if s != 0 {
-                hashes[index_of_slot(s)] = hash_of_slot(s);
+                stay[index_of_slot(s)] = s;
             }
         }
-        // When `keep` or a drop panics, the map is empty and the entries leak.
-        self.len = 0;
+        // `keep` can panic. So it runs for all entries before the map changes.
+        for (i, s) in stay.iter_mut().enumerate() {
+            // SAFETY: the contract of this function.
+            if !keep(unsafe { self.at(i, elem) }) {
+                *s = 0;
+            }
+        }
         self.slots.fill(0);
         let mut kept = 0;
-        for (i, &hash) in hashes.iter().enumerate() {
-            // SAFETY: `i` and `kept` are in the array, and `kept <= i`.
-            unsafe {
-                let from = self.ptr.as_ptr().add(i * elem.size());
-                if keep(from) {
-                    let to = self.ptr.as_ptr().add(kept * elem.size());
-                    to.copy_from(from, elem.size());
-                    self.put(slot(hash, kept));
-                    kept += 1;
-                } else if let Some(drop) = elem.drop {
-                    drop(from);
+        for (i, &s) in stay.iter().enumerate() {
+            if s != 0 {
+                if i != kept {
+                    // SAFETY: two entries. The one at `kept` goes, so it moves to the end.
+                    unsafe {
+                        let (a, b) = (self.at(kept, elem), self.at(i, elem));
+                        ptr::swap_nonoverlapping(a, b, elem.size());
+                    }
                 }
+                self.put(slot(hash_of_slot(s), kept));
+                kept += 1;
             }
         }
-        self.len = kept as u32;
+        // SAFETY: the contract of this function. No slot has an entry from `kept` on.
+        unsafe { self.drop_from(kept, elem) }
     }
 }
 
@@ -360,19 +371,19 @@ where
     ptr::null_mut()
 }
 
-/// The value of `key` and `true`, or the place for it in a new entry at the end
-/// and `false`: the caller must write that entry at once.
+/// Drops a key and a value that are in no map. `Elem` drops only whole entries, so
+/// this makes a map of one entry.
+#[cold]
+#[inline(never)]
 #[allow(unsafe_code)]
-unsafe fn find_or_add<K: Hash + Eq>(core: &mut Core, key: &K, elem: &Elem) -> (*mut u8, bool) {
-    let hash = hash_key(key);
-    // SAFETY: the contract of the callers.
+unsafe fn drop_parts(key: *const u8, key_size: usize, value: *const u8, size: usize, elem: &Elem) {
+    let mut one = Core::new();
+    // SAFETY: `add` makes the entry, and it is written before the drop.
     unsafe {
-        let ptr = find_hash::<K, K>(core, hash, key, elem);
-        if ptr.is_null() {
-            (core.add(hash, elem).add(elem.value as usize), false)
-        } else {
-            (ptr, true)
-        }
+        let entry = one.add(0, elem);
+        ptr::copy_nonoverlapping(key, entry.add(elem.key as usize), key_size);
+        ptr::copy_nonoverlapping(value, entry.add(elem.value as usize), size);
+        one.drop_all(elem);
     }
 }
 
@@ -387,18 +398,29 @@ unsafe fn insert<K: Hash + Eq>(
     value_size: usize,
     elem: &Elem,
 ) -> bool {
+    /// Runs its function when a panic ends the scope.
+    struct OnPanic<F: Fn()>(F);
+    impl<F: Fn()> Drop for OnPanic<F> {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
     // SAFETY: the contract of this function. The places are in an entry.
     unsafe {
-        let (place, found) = find_or_add(core, &*key, elem);
-        if found {
+        // The hash or equality function of the key can panic.
+        let guard = OnPanic(|| drop_parts(key.cast(), size_of::<K>(), value, value_size, elem));
+        let hash = hash_key(&*key);
+        let place = find_hash::<K, K>(core, hash, &*key, elem);
+        std::mem::forget(guard);
+        if place.is_null() {
+            let entry = core.add(hash, elem);
+            ptr::copy_nonoverlapping(value, entry.add(elem.value as usize), value_size);
+            entry.add(elem.key as usize).cast::<K>().write(key.read());
+        } else {
             ptr::swap_nonoverlapping(place, value, value_size);
             key.drop_in_place();
-        } else {
-            ptr::copy_nonoverlapping(value, place, value_size);
-            let entry = place.sub(elem.value as usize);
-            entry.add(elem.key as usize).cast::<K>().write(key.read());
         }
-        found
+        !place.is_null()
     }
 }
 
@@ -673,20 +695,21 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
 
     pub fn entry(&mut self, key: K) -> Entry<'_, K, V> {
         let hash = hash_key(&key);
-        // SAFETY: `ELEM` describes the entries.
+        // SAFETY: `ELEM` describes the entries, and `find_hash` gives null or a
+        // value of the map, which the entry borrows.
         #[allow(unsafe_code)]
-        let value = unsafe { find_hash::<K, K>(&self.core, hash, &key, Self::ELEM) };
-        if value.is_null() {
-            Entry::Vacant(VacantEntry {
+        let value = unsafe {
+            find_hash::<K, K>(&self.core, hash, &key, Self::ELEM)
+                .cast::<V>()
+                .as_mut()
+        };
+        match value {
+            Some(value) => Entry::Occupied(OccupiedEntry { value }),
+            None => Entry::Vacant(VacantEntry {
                 map: self,
                 hash,
                 key,
-            })
-        } else {
-            Entry::Occupied(OccupiedEntry {
-                value: value.cast(),
-                map: self,
-            })
+            }),
         }
     }
 }
@@ -815,14 +838,12 @@ impl<'a, K, V> IntoIterator for &'a mut IndexMap<K, V> {
 // ── Entries ───────────────────────────────────────────────────────────
 
 pub enum Entry<'a, K, V> {
-    Occupied(OccupiedEntry<'a, K, V>),
+    Occupied(OccupiedEntry<'a, V>),
     Vacant(VacantEntry<'a, K, V>),
 }
 
-pub struct OccupiedEntry<'a, K, V> {
-    /// A value of `map`.
-    value: *mut V,
-    map: &'a mut IndexMap<K, V>,
+pub struct OccupiedEntry<'a, V> {
+    value: &'a mut V,
 }
 
 pub struct VacantEntry<'a, K, V> {
@@ -854,28 +875,10 @@ impl<'a, K, V> Entry<'a, K, V> {
     }
 }
 
-impl<'a, K, V> OccupiedEntry<'a, K, V> {
-    #[inline]
-    pub fn get_mut(&mut self) -> &mut V {
-        // SAFETY: a value of the map, which this struct borrows.
-        #[allow(unsafe_code)]
-        unsafe {
-            &mut *self.value
-        }
-    }
-
+impl<'a, V> OccupiedEntry<'a, V> {
     #[inline]
     pub fn into_mut(self) -> &'a mut V {
-        // SAFETY: as in `get_mut`.
-        #[allow(unsafe_code)]
-        unsafe {
-            &mut *self.value
-        }
-    }
-
-    pub fn index(&self) -> usize {
-        let elem = IndexMap::<K, V>::ELEM;
-        self.map.core.index_of(self.value.cast(), elem)
+        self.value
     }
 }
 
@@ -1092,6 +1095,7 @@ impl<'a, K> IntoIterator for &'a IndexSet<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::rc::Rc;
 
     /// Random operations give what a vector of pairs gives, in the same order.
@@ -1163,6 +1167,21 @@ mod tests {
         compare(300, |n| u128::from(n) << 90);
         compare(60, |n| n.to_string());
         compare(1, |_| ());
+    }
+
+    #[test]
+    fn a_panic_in_retain_changes_nothing() {
+        let mut map: IndexMap<String, u32> = (0..9).map(|n| (n.to_string(), n)).collect();
+        let before = map.clone();
+        let panics = || {
+            map.retain(|_, n| {
+                assert!(*n < 5, "a test panic");
+                n.is_multiple_of(2)
+            });
+        };
+        assert!(catch_unwind(AssertUnwindSafe(panics)).is_err());
+        assert_eq!(map.as_slice(), before.as_slice());
+        assert!(map.keys().all(|k| map.get(k) == before.get(k)));
     }
 
     #[test]
