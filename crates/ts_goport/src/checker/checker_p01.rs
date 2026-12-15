@@ -1087,6 +1087,9 @@ pub struct Checker {
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
     pub type_resolutions: Vec<TypeResolution>,
+    /// Shared rule `depth`: the lowest entry of `type_resolutions` that a
+    /// cycle of base constraints came back to.
+    pub(crate) constraint_cycle: usize,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
     pub call_resolution_stack: Vec<Node>,
@@ -1515,6 +1518,7 @@ impl Checker {
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
             type_resolutions: Vec::new(),
+            constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
             call_resolution_stack: Vec::new(),
