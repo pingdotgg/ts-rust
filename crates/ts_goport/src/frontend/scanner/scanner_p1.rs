@@ -1946,6 +1946,8 @@ impl<'a> Scanner<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use goport_cell::atom::{Atom, known_atom};
+    use goport_cell::known;
 
     /// Go `textToKeyword[text]` read from the table.
     fn table_keyword(text: &str) -> SyntaxKind {
@@ -1975,5 +1977,15 @@ mod tests {
         }
         assert_eq!(text_to_keyword(""), SyntaxKind::Unknown);
         assert_eq!(text_to_keyword("{"), SyntaxKind::Unknown);
+    }
+
+    /// `Node::text_is_keyword` is a range test: the first names of
+    /// `known_names.in` are the keywords.
+    #[test]
+    fn the_first_known_names_are_the_keywords() {
+        for (i, &(text, _)) in TEXT_TO_KEYWORD.iter().enumerate() {
+            assert_eq!(Atom::new(text), known_atom(i), "{text}");
+        }
+        assert_eq!(known_atom(TEXT_TO_KEYWORD.len() - 1), known!("of"));
     }
 }
