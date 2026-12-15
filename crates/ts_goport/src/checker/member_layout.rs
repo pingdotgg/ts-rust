@@ -10,7 +10,8 @@
 //! PORT: Go at the pin makes all members in `resolveObjectTypeMembers`. The
 //! result here is the same, because the resolve keeps what the pin decides
 //! at that moment: which members the type shares with its source, how many
-//! symbols it makes (`Checker::symbol_count`), and the members of each base.
+//! symbols it makes (`Checker::symbol_count`) and their ids, and the members
+//! of each base.
 //!
 //! All reads and writes of the two fields go through this file.
 
@@ -42,7 +43,7 @@ goport_cell::heap_struct! {
 
     /// The members of one type.
     // Go: checker/types.go LazyState (ts#64915)
-    pub struct LazyMembers: (24) {
+    pub struct LazyMembers: (32) {
         layout, set_layout: MemberLayout = 0;
         /// Nil when the declared members are the members.
         mapper, set_mapper: MapperId = 4;
@@ -57,6 +58,10 @@ goport_cell::heap_struct! {
         /// this type: here the first 32, then the others.
         shared, set_shared: u32 = 16;
         more_shared, set_more_shared: List<u32> = 20;
+        /// The ids of the members that are not shared, one after the other
+        /// from this one, or in `ids` when they do not follow each other.
+        first_id, set_first_id: u32 = 24;
+        ids, set_ids: List<u32> = 28;
     }
 }
 
@@ -271,7 +276,8 @@ impl Checker {
         } else if lazy.mapper().is_nil() || lazy.is_shared(origin as usize) {
             symbol
         } else {
-            let member = self.new_instantiated_symbol(symbol, lazy.mapper());
+            let id = lazy.id_of(origin as usize);
+            let member = self.new_instantiated_symbol(symbol, lazy.mapper(), id);
             // `new_lazy_members` counted it.
             self.symbol_count -= 1;
             member
@@ -288,11 +294,30 @@ impl LazyMembers {
     /// `shared` or `more_shared` has the bit of declared named member `i`.
     #[inline]
     fn is_shared(self, i: usize) -> bool {
-        let bits = match (i / 32).checked_sub(1) {
+        self.shared_word(i / 32) >> (i % 32) & 1 != 0
+    }
+
+    #[inline]
+    fn shared_word(self, i: usize) -> u32 {
+        match i.checked_sub(1) {
             None => self.shared(),
-            Some(word) => self.more_shared()[word],
-        };
-        bits >> (i % 32) & 1 != 0
+            Some(i) => self.more_shared()[i],
+        }
+    }
+
+    /// The id that Go gives to declared named member `i`, which is not
+    /// shared.
+    fn id_of(self, i: usize) -> u32 {
+        // The members before it that are not shared.
+        let words: u32 = (0..i / 32)
+            .map(|word| self.shared_word(word).count_zeros())
+            .sum();
+        let place = words + (!self.shared_word(i / 32) & ((1 << (i % 32)) - 1)).count_ones();
+        if self.ids().is_nil() {
+            self.first_id() + place
+        } else {
+            self.ids()[place as usize]
+        }
     }
 }
 
@@ -321,13 +346,15 @@ impl Checker {
     /// The first part of the members of an instantiated type, at the place
     /// of Go `instantiateSymbolTable`: which of the declared members does
     /// `instantiateSymbol` give back now? The others are new symbols of the
-    /// type, so they count now, and are made when they are read.
+    /// type, so they count now and take their ids now, and are made when they
+    /// are read.
     // PORT: an answer can change later, when the type of a member is known.
     pub(super) fn new_lazy_members(
         &mut self,
         named: List<SymbolId>,
         mapper: MapperId,
     ) -> LazyMembers {
+        let mut ids: SmallVec<[u32; 32]> = SmallVec::new();
         let words: SmallVec<[u32; 4]> = named
             .chunks(32)
             .map(|symbols| {
@@ -336,14 +363,23 @@ impl Checker {
                     if self.is_unaffected_by_instantiation(symbol, mapper) {
                         bits |= 1 << i;
                     } else {
-                        self.symbol_count += 1;
+                        ids.push(self.take_symbol_id());
                     }
                 }
                 bits
             })
             .collect();
+        self.symbol_count += ids.len() as u32;
         let lazy = LazyMembers::alloc(&self.heap);
         lazy.set_mapper(mapper);
+        if let (Some(&first), Some(&last)) = (ids.first(), ids.last()) {
+            lazy.set_first_id(first);
+            // A declared member took its own id between two of them, or
+            // another checker has the block of ids after this one.
+            if last - first != ids.len() as u32 - 1 {
+                lazy.set_ids(self.list(&ids));
+            }
+        }
         if let Some((&first, more)) = words.split_first() {
             lazy.set_shared(first);
             lazy.set_more_shared(self.list(more));
@@ -566,6 +602,45 @@ type T1 = Derived<string>;
                 assert!(c.get_properties(t)[0] == own && c.get_members(t).get("value") == value);
             },
         );
+    }
+
+    /// Go gives the new members their ids at the resolve. The name of a
+    /// unique symbol holds such an id, and `--generateTrace` prints it.
+    #[test]
+    fn a_member_has_the_id_of_the_resolve() {
+        // 40 members. Each fourth one is shared.
+        let members: String = (10..50)
+            .map(|i| format!("m{i}: {}; ", if i % 4 == 0 { "string" } else { "T" }))
+            .collect();
+        let text = format!(
+            "interface Many<T> {{ {members} }}\ntype T0 = Many<number>;\ntype T1 = Many<string>;\n"
+        );
+        with_diagnostics_of_a(&[("a.ts", text)], OPTIONS, |c, _, types| {
+            // Five ids are left in the block, and another checker has the next
+            // block.
+            let split = |c: &mut Checker| {
+                while c.take_symbol_id() % 256 != 250 {}
+                crate::ast::SymbolIdGenerator::default().next_id();
+            };
+            for (t, other_block) in [(types[0], false), (types[1], true)] {
+                while c.take_symbol_id() % 256 != 0 {}
+                if other_block {
+                    split(c);
+                }
+                let before = c.take_symbol_id();
+                c.resolve_structured_type_members(t);
+                let after = c.take_symbol_id();
+                let last = c.get_property_of_type(t, "m49").go_id();
+                assert_eq!(last, after - 1);
+                let ids: Vec<u32> = (10..50)
+                    .filter(|i| i % 4 != 0)
+                    .map(|i| c.get_property_of_type(t, &*format!("m{i}")).go_id())
+                    .collect();
+                assert_eq!((ids[0], ids[29]), (before + 1, last));
+                assert!(ids.is_sorted_by(|a, b| a < b));
+                assert_eq!(last - before == 30, !other_block);
+            }
+        });
     }
 
     /// A type with no type arguments and no bases has the declared table, as
