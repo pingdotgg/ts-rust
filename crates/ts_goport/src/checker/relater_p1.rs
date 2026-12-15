@@ -2070,7 +2070,10 @@ impl Checker {
                     // As for a type parameter: the first half maps the type
                     // parameter of the mapped type.
                     Self::for_each_mapper_target(mapper.m2(), f);
-                } else if t.object_flags().intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) {
+                } else if t
+                    .object_flags()
+                    .intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
+                {
                     // The second half is the mapper of the first caller
                     // (checker.go:22900).
                     Self::for_each_mapper_target(mapper.m1(), f);

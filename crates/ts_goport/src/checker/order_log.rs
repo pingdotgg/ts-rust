@@ -9,11 +9,13 @@ use std::io::Write as _;
 
 #[derive(Default)]
 pub struct OrderLog {
-    pairs: RefCell<FxHashMap<(TypeId, TypeId), (i32, u32)>>,
+    pairs: RefCell<FxHashMap<(TypeId, TypeId), (i32, u32, (TypeId, TypeId))>>,
+    decider: std::cell::Cell<(TypeId, TypeId)>,
     deep: RefCell<Vec<(TypeId, &'static str, Vec<TypeId>, bool, bool, bool)>>,
     sums: RefCell<FxHashMap<&'static str, [u64; 6]>>,
     symbols: RefCell<FxHashSet<(SymbolId, SymbolId)>>,
-    in_union: std::cell::Cell<bool>,
+    structure: std::cell::Cell<bool>,
+    go_order: std::cell::Cell<bool>,
 }
 
 pub fn from_env() -> Option<Box<OrderLog>> {
@@ -21,29 +23,53 @@ pub fn from_env() -> Option<Box<OrderLog>> {
 }
 
 impl Checker {
-    /// `step` is the structural answer, 0 when only the place decides.
-    pub(crate) fn log_pair(&self, t1: TypeId, t2: TypeId, step: i32) {
-        let Some(log) = &self.order_log else { return };
-        if !log.in_union.get() {
-            return;
+    /// Two types reach the step where Go compares ids.
+    pub(crate) fn log_structure(&self) {
+        if let Some(log) = &self.order_log {
+            log.structure.set(true);
         }
-        let (a, b, step) = if t1.bits() < t2.bits() {
-            (t1, t2, step)
-        } else {
-            (t2, t1, -step)
-        };
-        let mut pairs = log.pairs.borrow_mut();
-        pairs.entry((a, b)).or_insert((step.signum(), 0)).1 += 1;
     }
 
-    /// The pairs of one union whose order the last step of `compare_types` gives.
+    /// The log asks for the answer of Go: the order of the handles.
+    pub(crate) fn log_wants_go_order(&self, t1: TypeId, t2: TypeId) -> bool {
+        self.order_log.as_ref().is_some_and(|log| {
+            log.decider.set((t1, t2));
+            log.go_order.get()
+        })
+    }
+
+    /// The pairs of one union whose order Go gives by an id, of the two types
+    /// or of their parts.
     pub(crate) fn log_union(&self, types: &[TypeId]) {
         let Some(log) = &self.order_log else { return };
-        log.in_union.set(true);
         for pair in types.windows(2) {
-            self.compare_types(pair[0], pair[1]);
+            let (a, b) = if pair[0].bits() < pair[1].bits() {
+                (pair[0], pair[1])
+            } else {
+                (pair[1], pair[0])
+            };
+            log.structure.set(false);
+            let ours = self.compare_type_parts(a, b);
+            if !log.structure.get() {
+                continue;
+            }
+            log.go_order.set(true);
+            let go = self.compare_type_parts(a, b);
+            log.go_order.set(false);
+            // -1: as in Go, 1: turned, 0: only the place decides.
+            let step = if ours == 0 {
+                0
+            } else if ours.signum() == go.signum() {
+                -1
+            } else {
+                1
+            };
+            let mut pairs = log.pairs.borrow_mut();
+            pairs
+                .entry((a, b))
+                .or_insert((step, 0, log.decider.get()))
+                .1 += 1;
         }
-        log.in_union.set(false);
     }
 
     pub(crate) fn log_symbols(&self, s1: SymbolId, s2: SymbolId) {
@@ -168,6 +194,25 @@ impl Checker {
         }
     }
 
+    /// The chain of sources of an object type.
+    fn chain(&self, t: TypeId, depth: u32) -> String {
+        if t.is_nil() || depth > 5 {
+            return "-".to_owned();
+        }
+        let mut text = format!("{}{}", self.class(t), t.bits());
+        if t.kind() == TypeKind::Object && t.has_given_members() && t.made_from().is_some() {
+            let from = t.made_from();
+            let _ = write!(
+                text,
+                "@{}({},{})",
+                from.place(),
+                self.chain(from.left(), depth + 1),
+                self.chain(from.right(), depth + 1)
+            );
+        }
+        text
+    }
+
     fn log_part(&self, t: TypeId, text: &str, from: usize) -> String {
         let mut text: String = text.chars().skip(from).take(160).collect();
         let _ = write!(
@@ -180,6 +225,7 @@ impl Checker {
             t.id(),
             t.symbol().bits(),
         );
+        let _ = write!(text, " chain {}", self.chain(t, 0));
         text
     }
 
@@ -191,7 +237,7 @@ impl Checker {
         let pairs = std::mem::take(&mut *log.pairs.borrow_mut());
         let mut pairs: Vec<_> = pairs.into_iter().collect();
         pairs.sort_by_key(|p| (p.0.0.bits(), p.0.1.bits()));
-        for ((a, b), (step, n)) in pairs {
+        for ((a, b), (step, n, (d1, d2))) in pairs {
             let (ta, tb) = (self.full_text(a), self.full_text(b));
             let same = ta == tb;
             let from = ta
@@ -201,10 +247,20 @@ impl Checker {
                 .count();
             let from = if same || from < 60 { 0 } else { from - 40 };
             let (ta, tb) = (self.log_part(a, &ta, from), self.log_part(b, &tb, from));
+            let by = if step == -1 || same || d1 == a || d1 == b {
+                "itself".to_owned()
+            } else {
+                let (t1, t2) = (self.full_text(d1), self.full_text(d2));
+                format!(
+                    "{} || {}",
+                    self.log_part(d1, &t1, 0),
+                    self.log_part(d2, &t2, 0)
+                )
+            };
             let start = |t: TypeId| self.start_number(t).is_some();
             let _ = writeln!(
                 out,
-                "PAIR {} {} n={n} {} {:?} | {ta} | {tb} @{file}",
+                "PAIR {} {} n={n} {} {:?} | {ta} | {tb} | BY {by} @{file}",
                 if start(a) && start(b) {
                     "start"
                 } else {
