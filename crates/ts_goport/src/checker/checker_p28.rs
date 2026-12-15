@@ -1014,7 +1014,9 @@ impl Checker {
                 || types[1].flags().intersects(TypeFlags::UNION))
         {
             let (mut id1, mut id2) = (types[0], types[1]);
-            if id1.id() > id2.id() {
+            // Go compares the ids. Any order does, if it is the same in each
+            // call.
+            if id1.bits() > id2.bits() {
                 std::mem::swap(&mut id1, &mut id2);
             }
             let key = UnionOfUnionKey {

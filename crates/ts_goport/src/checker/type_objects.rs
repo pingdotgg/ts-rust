@@ -549,10 +549,10 @@ impl TypeId {
     pub const IS_HEIGHT: u32 = 1 << 31;
 
     // Go: checker/types.go:827 (*Type).Id
-    /// The name of this type in keys, trace files and the API. Two types never
-    /// have the same one. It has no order: with heights it is the handle, or a
-    /// random number in a test (`SharedRules::place`).
-    #[inline(always)]
+    /// The name of this type in trace files and in the API. Two types never
+    /// have the same one. With heights it is the handle, or a random number in
+    /// a test (`SharedRules::place`), so it has no order. A key takes the
+    /// handle in both modes.
     pub fn id(self) -> u32 {
         let number = self.number();
         if number.wrapping_sub(1) < Self::IS_HEIGHT - 1 {

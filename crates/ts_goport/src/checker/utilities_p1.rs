@@ -569,6 +569,7 @@ impl Checker {
 
     /// `compare_symbols_worker` without its last step: 0 also for two
     /// symbols that have one declaration, or none, and one name.
+    #[inline(always)]
     fn compare_symbols_by_declaration(&self, s1: SymbolId, s2: SymbolId) -> i32 {
         if s1 == s2 {
             return 0;
@@ -1083,7 +1084,7 @@ impl Checker {
         if self.shared_rules.type_order {
             return self.compare_type_structure(t1, t2);
         }
-        clamp_compare(i64::from(t1.id()) - i64::from(t2.id()))
+        clamp_compare(i64::from(t1.number()) - i64::from(t2.number()))
     }
 
     /// Go `t1.checker.compareSymbols` in `CompareTypes`. Under

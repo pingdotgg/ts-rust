@@ -413,7 +413,7 @@ impl InferenceStack {
             let prev_entry = self.entries[prev as usize];
             if prev_entry.id == id {
                 entry.prev = prev;
-                // `inference_stack_ids` has made the heights.
+                // `invoke_once` has made the heights.
                 entry.steps =
                     prev_entry.steps + u32::from(t.number() >= self.types[prev as usize].number());
             }
@@ -1119,6 +1119,11 @@ impl Checker {
             // PORT: perf. Each stack entry keeps its recursion ids, so the
             // deeply nested checks below compare ids instead of reading
             // every entry's type again (see `inference_stack_ids`).
+            if self.shared_rules.heights {
+                // The stacks compare the numbers of their types.
+                self.type_height(source);
+                self.type_height(target);
+            }
             let first = s.source_stack.set_ids.len();
             let ids = self.inference_stack_ids(source, &mut s.source_stack.set_ids);
             s.source_stack.push_ids(source, ids, first);
@@ -1241,7 +1246,7 @@ impl Checker {
             if matching {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
                 // type ids are an indicator of newer instantiations caused by recursion.
-                let id = self.type_height(t);
+                let id = t.number();
                 if id >= last_type_id {
                     count += 1;
                     if count >= max_depth {
@@ -1272,8 +1277,6 @@ impl Checker {
     // valid while the entry is on the stack.
     #[inline]
     pub fn inference_stack_ids(&self, t: TypeId, out: &mut Vec<RecursionKey>) -> StackIds {
-        // `InferenceStack::push` compares the number of `t`.
-        self.type_height(t);
         if !t.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED)
             && !t
                 .flags()

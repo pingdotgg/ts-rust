@@ -1807,7 +1807,8 @@ impl Checker {
         ignore_constraints: bool,
     ) -> (RelationKey, bool) {
         let (mut source, mut target) = (source, target);
-        if is_identity && source.id() > target.id() {
+        // Go compares the ids. Any order does, if it is the same in each call.
+        if is_identity && source.bits() > target.bits() {
             std::mem::swap(&mut source, &mut target);
         }
         if self.is_type_reference_with_generic_arguments(source)
@@ -1820,10 +1821,17 @@ impl Checker {
                 ignore_constraints,
             );
         }
+        // PERF: `id()` of both, with one test. This function must stay small
+        // enough to be inlined.
+        let (source, target) = if self.shared_rules.heights {
+            (source.bits(), target.bits())
+        } else {
+            (source.number(), target.number())
+        };
         (
             RelationKey::Plain(PlainRelationKey {
-                source: source.id(),
-                target: target.id(),
+                source,
+                target,
                 intersection_state: intersection_state.0,
             }),
             false,
