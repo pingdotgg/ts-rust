@@ -2510,6 +2510,7 @@ pub fn is_hyphenated_jsx_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checker::tables::tests::{THREADS, threads};
 
     /// `Relation` against a `HashMap`, with plain keys that pack, plain keys
     /// that do not, and generic keys, so all three tables grow and overwrite.
@@ -2563,7 +2564,6 @@ mod tests {
     /// stays, for all kinds of keys.
     #[test]
     fn checkers_of_a_store_have_one_relation() {
-        const THREADS: usize = 8;
         const COUNT: u32 = if cfg!(miri) { 40 } else { 6000 };
         let key = |i: u32| {
             let (source, target) = (i / 40 + 1, u32::MAX - i % 40);
@@ -2584,43 +2584,24 @@ mod tests {
             RelationComparisonResult::FAILED,
         ];
         let store = Relation::new(true);
-        let start = std::sync::Barrier::new(THREADS);
-        let work = |thread: usize, mut relation: Relation| {
-            let heap = Bump::new();
-            start.wait();
-            let mut found: Vec<_> = (0..COUNT)
-                .map(|i| {
-                    let i = if thread % 2 == 0 { i } else { COUNT - 1 - i };
-                    let result = results[(i as usize + thread / 2) % 2];
-                    let before = relation.get(key(i));
-                    let after = relation.set(&heap, key(i), result);
-                    let known = before != RelationComparisonResult::NONE;
-                    assert!(after == if known { before } else { relation.get(key(i)) });
-                    after
-                })
-                .collect();
-            if thread % 2 != 0 {
-                found.reverse();
+        let found = threads(|thread, heap| {
+            let mut relation = store.share();
+            let mut found = vec![RelationComparisonResult::NONE; COUNT as usize];
+            for i in 0..COUNT {
+                let i = if thread % 2 == 0 { i } else { COUNT - 1 - i };
+                let before = relation.get(key(i));
+                let own = results[(i + thread / 2) as usize % 2];
+                let result = relation.set(heap, key(i), own);
+                assert!(before == RelationComparisonResult::NONE || before == result);
+                assert!(relation.get(key(i)) == result);
+                found[i as usize] = result;
             }
             assert!(relation.size() >= COUNT as i32 / 1024 * 1024);
-            (found, heap)
-        };
-        let found: Vec<_> = std::thread::scope(|scope| {
-            let threads: Vec<_> = (0..THREADS)
-                .map(|thread| {
-                    let (relation, work) = (store.share(), &work);
-                    scope.spawn(move || work(thread, relation))
-                })
-                .collect();
-            threads.into_iter().map(|t| t.join().unwrap()).collect()
+            found
         });
         for (results, _) in &found {
             assert!(*results == found[0].0, "a thread has another result");
         }
-        for (i, &result) in (0..COUNT).zip(&found[0].0) {
-            assert_eq!(store.get(key(i)), result);
-        }
-        let told = COUNT as usize / 1024 * 1024 * THREADS;
-        assert_eq!(store.size() as usize, told);
+        assert_eq!(store.size() as u32, COUNT / 1024 * 1024 * THREADS);
     }
 }

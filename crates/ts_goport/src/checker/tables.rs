@@ -374,18 +374,18 @@ impl ObjectIds {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::checker::relater_p1::CacheKeyMap;
     use goport_cell::fact::{Write, commit};
     use std::sync::Barrier;
 
-    const THREADS: u32 = 8;
+    pub const THREADS: u32 = 8;
     const KEYS: u32 = if cfg!(miri) { 40 } else { 3000 };
 
     /// Runs `work` in all threads at the same time. Their heaps live as long
     /// as the results.
-    fn threads<R: Send>(work: impl Fn(u32, &Bump) -> R + Sync) -> Vec<(R, Bump)> {
+    pub fn threads<R: Send>(work: impl Fn(u32, &Bump) -> R + Sync) -> Vec<(R, Bump)> {
         let start = Barrier::new(THREADS as usize);
         std::thread::scope(|scope| {
             let handles: Vec<_> = (0..THREADS)
@@ -625,6 +625,7 @@ mod tests {
         assert!(table.fact(&heap, t(1)).is_none());
         assert!(table.share().get(t(1)).is_none());
     }
+
     #[test]
     fn an_id_is_of_one_object() {
         let mut alone = ObjectIds::new(false);

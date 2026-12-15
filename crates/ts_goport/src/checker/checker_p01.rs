@@ -9,6 +9,7 @@
 //! `crate::flags` and are not repeated here.
 
 use crate::checker::checker_p34::SettledAnswers;
+use crate::checker::member_layout::MemberLayouts;
 use crate::checker::tables::{ObjectIds, Table};
 use crate::diagnostics::Message;
 use crate::gostd::Context;
@@ -995,7 +996,7 @@ pub struct Checker {
     /// `get_alternative_containing_modules` whose import loop found nothing.
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
     /// Go `memberLayoutCache` (ts#64915).
-    pub(crate) member_layouts: crate::checker::member_layout::MemberLayouts,
+    pub(crate) member_layouts: MemberLayouts,
     /// By `Properties::id` (`pair_properties`).
     pub(crate) long_lists: FxHashMap<u32, crate::checker::relater_p2::LongList>,
     /// PERF: not in Go. See `MatchingReferenceMemo`.
@@ -1199,7 +1200,7 @@ impl Checker {
             within_unreachable_code: false,
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
-            member_layouts: Default::default(),
+            member_layouts: MemberLayouts::new(store),
             long_lists: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),

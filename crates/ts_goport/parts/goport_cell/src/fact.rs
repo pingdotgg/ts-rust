@@ -140,6 +140,19 @@ impl<'a, T: Word> FactIn<'a, T> {
         T::from_bits(self.untyped().publish_first(value.to_bits()))
     }
 
+    /// `publish` when other threads can write this field now, else `init`.
+    // PERF: a locked instruction waits for all stores before it: about 80
+    // cycles in the checker.
+    #[inline]
+    #[must_use]
+    pub fn put(self, value: T, shared: bool) -> T {
+        if shared {
+            return self.publish(value);
+        }
+        self.init(value);
+        value
+    }
+
     /// Sets the value with one store, also to nil or when there is one, but
     /// not to `u32::MAX`. Only while no other thread can reach the object: in
     /// a new object, and in each object when the threads share none.

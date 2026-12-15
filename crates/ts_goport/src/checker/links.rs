@@ -317,7 +317,7 @@ impl Links {
 
     /// True when other threads have these links too.
     #[inline]
-    fn is_shared(&self) -> bool {
+    pub(super) fn is_shared(&self) -> bool {
         self.node_records.is_shared()
     }
 
@@ -770,6 +770,7 @@ impl NodeLinks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checker::tables::tests::{THREADS, threads};
 
     fn symbols<const N: usize>(heap: &Bump) -> [SymbolId; N] {
         std::array::from_fn(|_| SymbolId::new(heap, SymbolFlags::NONE, "s"))
@@ -881,7 +882,6 @@ mod tests {
     /// one struct of each kind, one id, and all bits that somebody set.
     #[test]
     fn checkers_of_a_store_have_the_same_links() {
-        const THREADS: usize = 8;
         const COUNT: usize = if cfg!(miri) { 20 } else { 2000 };
         let heap = Bump::new();
         let factory = NodeFactory::new();
@@ -897,78 +897,62 @@ mod tests {
         let nodes: Vec<Node> = (0..COUNT).map(new_node).collect();
         let store = Links::new(true);
         let kinds = REFERENCE_KINDS.map(|(bit, _)| bit);
-        let start = std::sync::Barrier::new(THREADS);
-        let work = |thread: usize, links: &Links| {
-            let heap = Bump::new();
-            let mut found = Vec::new();
-            start.wait();
+        let shares: Vec<Links> = (0..THREADS).map(|_| store.share()).collect();
+        let shares = std::sync::Mutex::new(shares);
+        let results = threads(|thread, heap| {
+            let links = shares.lock().unwrap().pop().unwrap();
+            let thread = thread as usize;
+            let mut found = vec![[0; 6]; COUNT + 1];
             for i in 0..=COUNT {
                 // Each second thread goes the other way.
-                let i = if thread.is_multiple_of(2) {
-                    i
-                } else {
-                    COUNT - i
-                };
+                let i = if thread % 2 == 0 { i } else { COUNT - i };
                 let symbol = symbols[i];
-                let mut records = [0; 6];
+                let records = &mut found[i];
                 for step in 0..3 {
                     // The threads make the records in another order.
                     match (thread + step) % 3 {
                         // Go panics when nil gets an id.
                         0 if symbol.is_nil() => {}
-                        0 => records[0] = links.value(&heap, symbol).bits(),
+                        0 => records[0] = links.value(heap, symbol).bits(),
                         1 => {
-                            let alias: AliasSymbolLinks = links.symbol_record(&heap, symbol);
+                            let alias: AliasSymbolLinks = links.symbol_record(heap, symbol);
                             records[1] = alias.bits();
                         }
                         _ => {
-                            let late: LateBoundLinks = links.symbol_record(&heap, symbol);
+                            let late: LateBoundLinks = links.symbol_record(heap, symbol);
                             records[2] = late.bits();
                         }
                     }
                 }
-                links.add_bits(links.of(&heap, symbol).state(), kinds[thread % 3]);
-                let marks: MarkedAssignmentSymbolLinks = links.symbol_record(&heap, symbol);
+                links.add_bits(links.of(heap, symbol).state(), kinds[thread % 3]);
+                let marks: MarkedAssignmentSymbolLinks = links.symbol_record(heap, symbol);
                 links.mark_last_assignment(marks, (thread * 10 + i) as i32);
                 if let Some(&node) = nodes.get(i) {
-                    let node_links: NodeLinks = links.node_record(&heap, node);
+                    let node_links: NodeLinks = links.node_record(heap, node);
                     links.add_bits(node_links.flag_bits(), NodeCheckFlags(1 << thread));
-                    let signature: SignatureLinks = links.node_record(&heap, node);
+                    let signature: SignatureLinks = links.node_record(heap, node);
                     records[3] = node_links.bits();
                     records[4] = signature.bits();
-                    let t = TypeId::of((i * THREADS + thread) as u32 + 1);
-                    let entry = links.node_types.make(&heap, node.id());
+                    let t = TypeId::of((i * 8 + thread) as u32 + 1);
+                    let entry = links.node_types.make(heap, node.id());
                     records[5] = entry.publish(t).bits();
                 }
-                found.push(records);
             }
-            if !thread.is_multiple_of(2) {
-                found.reverse();
-            }
-            (found, heap)
-        };
-        let results: Vec<_> = std::thread::scope(|scope| {
-            let threads: Vec<_> = (0..THREADS)
-                .map(|thread| {
-                    let (links, work) = (store.share(), &work);
-                    scope.spawn(move || work(thread, &links))
-                })
-                .collect();
-            threads.into_iter().map(|t| t.join().unwrap()).collect()
+            found
         });
         let first = &results[0].0;
         for (found, _) in &results {
             assert!(found == first, "a thread has other records");
         }
-        let mut all: Vec<u32> = first
-            .iter()
-            .flat_map(|records| records[..5].to_vec())
-            .collect();
-        all.retain(|&record| record != 0);
-        let len = all.len();
-        all.sort_unstable();
-        all.dedup();
-        assert_eq!(all.len(), len, "each struct is its own");
+        let is_unique = |mut numbers: Vec<u32>| {
+            let len = numbers.len();
+            numbers.sort_unstable();
+            numbers.dedup();
+            numbers.len() == len && numbers[0] != 0
+        };
+        let (nil, some) = first.split_last().unwrap();
+        let records = some.iter().flat_map(|records| records[..5].to_vec());
+        assert!(is_unique(records.chain(nil[1..3].to_vec()).collect()));
         let mut ids = Vec::new();
         for (i, &symbol) in symbols.iter().enumerate() {
             let links = store.of(&heap, symbol);
@@ -976,28 +960,23 @@ mod tests {
             if symbol.is_some() {
                 assert_eq!(links.bits(), first[i][0]);
                 bits += HAS_ID;
+                ids.push(symbol.go_id());
             }
             assert_eq!(links.state().plain() % CHECKER, bits);
             let marks: MarkedAssignmentSymbolLinks = store.symbol_record(&heap, symbol);
-            assert_eq!(marks.last_assignment_pos() as usize, (THREADS - 1) * 10 + i);
-            if symbol.is_some() {
-                ids.push(symbol.go_id());
-            }
+            assert_eq!(marks.last_assignment_pos() as usize, 70 + i);
         }
+        assert!(is_unique(ids));
         for (i, &node) in nodes.iter().enumerate() {
             let node_links: NodeLinks = find(store.node_chain(node));
             assert_eq!(node_links.flags(), NodeCheckFlags((1 << THREADS) - 1));
             let t = store.node_types.find(node.known_id()).published();
             assert_eq!(t.bits(), first[i][5]);
-            assert_eq!((t.bits() as usize - 1) / THREADS, i);
-            ids.push(node.known_id());
+            assert_eq!((t.bits() as usize - 1) / 8, i);
         }
-        assert!(!ids.contains(&0));
-        for ids in [&mut ids[..COUNT].to_vec(), &mut ids[COUNT..].to_vec()] {
-            ids.sort_unstable();
-            ids.dedup();
-            assert_eq!(ids.len(), COUNT, "each has an id of its own");
-        }
+        assert!(is_unique(
+            nodes.iter().map(|node| node.known_id()).collect()
+        ));
     }
 
     /// The TS2322 message texts of `a.ts` (`source`) with `options`, in a
