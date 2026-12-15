@@ -676,6 +676,11 @@ thread_local! {
 // program's slot, because the cache is borrowed.
 fn with_tables<R>(f: impl FnOnce(&VersionTables) -> R) -> R {
     let program = prog();
+    // SIZE: the two arms below give each caller two copies of its `f`. A
+    // lock costs nothing with one thread, so the module needs no cache.
+    if cfg!(target_family = "wasm") {
+        return f(&held_tables(program));
+    }
     let slot = match &state_of(program).tables {
         TablesSlot::Leaked(tables) => return f(tables),
         TablesSlot::Version(slot) => slot,
@@ -751,6 +756,7 @@ impl Deref for HeldTables {
 /// The tables of `program`: this thread's copy when it holds one, else the
 /// ones in its slot. Panics when the program is released and this thread
 /// holds no copy, as `with_tables`.
+#[cfg_attr(target_family = "wasm", inline(never))]
 fn held_tables(program: &'static GoProgram) -> HeldTables {
     let slot = match &state_of(program).tables {
         TablesSlot::Leaked(tables) => return HeldTables::Leaked(tables),
