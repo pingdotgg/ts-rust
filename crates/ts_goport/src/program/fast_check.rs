@@ -21,6 +21,7 @@ use std::collections::VecDeque;
 use std::sync::Condvar;
 
 use super::*;
+use crate::checker::store_stats::Stats;
 
 /// Checks one file with a checker.
 pub(super) type Check = fn(&mut Checker, Node) -> Vec<Diagnostic>;
@@ -257,6 +258,8 @@ impl Pass {
             .map(|(queue, &kept)| checked(&queue[..kept]).len())
             .collect();
         if workers {
+            #[cfg(feature = "stress")]
+            crate::fast_mode::set_store_pauses();
             let queue = one_queue(queues.into_iter().flatten().collect(), &files, &weights);
             // A test can leave files out.
             open = queue.len();
@@ -410,6 +413,10 @@ impl Pass {
         state.results[i] = Some(diagnostics);
         state.open -= 1;
         if depends_on_order {
+            Stats::add_redo(|| {
+                let signs = checker.order_signs;
+                format!("{}: {signs:?}", source_file_file_name(file))
+            });
             self.stop(&mut state);
         } else if state.open == 0 {
             self.done.notify_all();
@@ -446,7 +453,14 @@ impl Pass {
             } else {
                 checker_index_for_file(file)
             };
-            state.order_errors.contains(&(owner, file, code, pos))
+            let agrees = state.order_errors.contains(&(owner, file, code, pos));
+            if !agrees {
+                Stats::add_redo(|| {
+                    let name = source_file_file_name(file);
+                    format!("{name}: only others met TS{code} at {pos}")
+                });
+            }
+            agrees
         })
     }
 
@@ -464,7 +478,11 @@ impl Pass {
             drop(state);
             std::panic::resume_unwind(panic);
         }
-        if state.stopped || !self.owners_agree(&state) {
+        let is_good = !state.stopped && self.owners_agree(&state);
+        if self.workers {
+            Stats::print();
+        }
+        if !is_good {
             self.stop(&mut state);
             return None;
         }

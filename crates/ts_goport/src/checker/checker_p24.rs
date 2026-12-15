@@ -1859,7 +1859,7 @@ impl Checker {
         match cache_key {
             None => self.pop_active_mapper(),
             Some((cache_index, alias_key)) => {
-                let low = self.low();
+                let low = self.low_for_cache();
                 let cache = &mut self.active_type_mappers_caches[cache_index];
                 if low != FINAL {
                     cache.low = cache.low.min(low);

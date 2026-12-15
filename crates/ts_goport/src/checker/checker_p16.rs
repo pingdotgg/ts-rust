@@ -121,7 +121,7 @@ impl Checker {
         }
         // Inlined `c.addSuggestionDiagnostic`, so the discarded diagnostic can be returned.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
-            return self.job.suggestion_diagnostics.add(diagnostic).clone();
+            return self.add_suggestion(diagnostic).clone();
         }
         diagnostic
     }

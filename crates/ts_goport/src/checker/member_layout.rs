@@ -637,10 +637,13 @@ impl Checker {
                 }
                 self.member_layouts.answers[place] = answers;
             }
+            // Another thread can find the type of a member now.
             #[cfg(debug_assertions)]
-            for (i, &symbol) in symbols.iter().enumerate() {
-                let shared = self.is_unaffected_by_instantiation(symbol, mapper);
-                assert_eq!(shared, answers.shared >> i & 1 != 0, "{:?}", symbol.name());
+            if !self.has_frames() || crate::fast_mode::is_one_thread() {
+                for (i, &symbol) in symbols.iter().enumerate() {
+                    let shared = self.is_unaffected_by_instantiation(symbol, mapper);
+                    assert_eq!(shared, answers.shared >> i & 1 != 0, "{:?}", symbol.name());
+                }
             }
             words.push(answers.shared);
             place += 1;

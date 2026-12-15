@@ -377,8 +377,8 @@ impl TypeId {
         }
     }
 
-    /// True when `known_members` has them, or another thread is before the
-    /// second step (`ResolvedMembers::publish`).
+    /// True when `known_members` has them, or when another thread is before
+    /// the last step (`ResolvedMembers::complete`).
     pub(super) fn has_claimed_members(self) -> bool {
         let signatures: Fact<List<SignatureId>> = Fact::at(self.bits(), SIGNATURES);
         signatures.published().is_some()
@@ -398,13 +398,17 @@ impl ResolvedMembers {
         })
     }
 
-    /// The second step.
-    pub(super) fn publish(self, t: TypeId) {
+    /// The second step: the other words. It only stores (`fact::commit`).
+    pub(super) fn fill(self, t: TypeId) {
         let to = Self::of(t.bits());
         to.set_call_signature_count(self.call_signature_count());
         to.set_index_infos(self.index_infos());
         to.put_has_lazy_members(self.has_lazy_members(), true);
         to.copy_tables(self);
+    }
+
+    /// The last step: other threads see them.
+    pub(super) fn complete(t: TypeId) {
         raw::or32(t.bits(), OBJECT_FLAGS, ObjectFlags::MEMBERS_RESOLVED.0);
     }
 

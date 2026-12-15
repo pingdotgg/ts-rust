@@ -97,7 +97,7 @@ impl Checker {
     pub fn push_contextual_type(&mut self, node: Node, t: TypeId, is_cache: bool) {
         self.contextual_infos.push(ContextualInfo {
             time: self.now(),
-            low: self.low(),
+            low: self.low_for_cache(),
             node,
             t,
             is_cache,

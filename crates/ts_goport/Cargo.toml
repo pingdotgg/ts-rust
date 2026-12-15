@@ -47,6 +47,9 @@ flate2 = "=1.1.10"
 # there with crates/ts_goport/scripts/copy-libs.sh (build-release.sh does
 # this).
 noembed = ["goport_core/noembed", "goport_util/noembed"]
+# Tests of the store: with GOPORT_STORE_PAUSE=<seed> its threads stop at random
+# places (goport_cell/src/stress.rs).
+stress = ["goport_core/stress"]
 
 [lints]
 workspace = true

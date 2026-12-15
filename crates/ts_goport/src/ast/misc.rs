@@ -773,9 +773,15 @@ impl DiagnosticsCollection {
     // #4825: returns the stored diagnostic: an equal one that is already
     // stored, or `diagnostic`.
     pub fn add(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
+        let id = self.add_at(diagnostic);
+        &mut self.diagnostics[id]
+    }
+
+    /// `add`: gives back the position in `all`.
+    pub fn add_at(&mut self, diagnostic: Diagnostic) -> usize {
         let key = get_diagnostic_location_key(&diagnostic);
         if let Some(existing) = self.find_equal(key, &diagnostic) {
-            return &mut self.diagnostics[existing];
+            return existing;
         }
         let id = self.diagnostics.len();
         match self.diagnostic_index.entry(key) {
@@ -797,6 +803,11 @@ impl DiagnosticsCollection {
             self.non_file_diagnostics_sorted = false;
         }
         self.diagnostics.push(diagnostic);
+        id
+    }
+
+    /// The stored diagnostic at this position in `all`.
+    pub fn at_mut(&mut self, id: usize) -> &mut Diagnostic {
         &mut self.diagnostics[id]
     }
 
@@ -829,6 +840,12 @@ impl DiagnosticsCollection {
     // Go: ast/diagnostic.go:330 Lookup
     // PORT: returns the stored diagnostic (Go returns the pointer).
     pub fn lookup(&mut self, diagnostic: &Diagnostic) -> Option<&mut Diagnostic> {
+        let id = self.position(diagnostic)?;
+        Some(&mut self.diagnostics[id])
+    }
+
+    /// `lookup`: gives back the position in `all`.
+    pub fn position(&mut self, diagnostic: &Diagnostic) -> Option<usize> {
         let diagnostics = if diagnostic.file().is_some() {
             self.get_diagnostics_for_file_locked(diagnostic.file_name)
         } else {
@@ -837,7 +854,7 @@ impl DiagnosticsCollection {
         let (i, ok) = binary_search_func(&diagnostics, diagnostic, |&id, &d| {
             compare_diagnostics(&self.diagnostics[id], d)
         });
-        ok.then(|| &mut self.diagnostics[diagnostics[i]])
+        ok.then(|| diagnostics[i])
     }
 
     // Go: ast/diagnostic.go:346 GetGlobalDiagnostics

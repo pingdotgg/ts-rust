@@ -1254,7 +1254,7 @@ impl Checker {
             let effects = self.effects();
             t = self.get_apparent_type_of_contextual_type_worker(node, context_flags);
             if self.effects() == effects {
-                let low = self.low();
+                let low = self.low_for_cache();
                 let info = &mut self.contextual_infos[index];
                 info.low = info.low.min(low);
                 info.apparent_type = t;

@@ -934,7 +934,7 @@ pub struct Checker {
     pub flow_invocation_count: i32,
     /// The count at the start of the `get_type_of_expression` that runs now, or -1.
     pub flow_count_reader: i32,
-    pub flow_type_cache: FxHashMap<Node, (TypeId, Time)>,
+    pub flow_type_cache: FlowTypeCache,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
     /// PORT: has no reachable flow node with the bit of this checker.
@@ -1161,7 +1161,7 @@ impl Checker {
             flow_analysis_disabled: false,
             flow_invocation_count: 0,
             flow_count_reader: -1,
-            flow_type_cache: FxHashMap::default(),
+            flow_type_cache: FlowTypeCache::default(),
             last_flow_node: FlowNodeId::NIL,
             last_flow_node_reachable: false,
             flow_node_reachable: FxHashMap::default(),

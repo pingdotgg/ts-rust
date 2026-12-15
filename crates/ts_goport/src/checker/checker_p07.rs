@@ -144,7 +144,7 @@ impl Checker {
                 //               ^^^^^^
                 // variable renaming in function type notation is confusing,
                 // so we forbid it even if noUnusedLocals is not enabled
-                self.job.renamed_binding_elements_in_types.push(node);
+                self.add_renamed_element(node);
                 return;
             }
             if is_object_binding_pattern(node.parent())
@@ -1118,7 +1118,7 @@ impl Checker {
         if self.serialization_level >= MAX_SERIALIZATION_LEVEL {
             return;
         }
-        if let Some(stored) = self.job.diagnostics.lookup(reported) {
+        if let Some(stored) = self.find_error(reported) {
             for d in related {
                 stored.add_related_info(Some(d));
             }

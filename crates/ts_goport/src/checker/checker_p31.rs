@@ -1028,11 +1028,7 @@ impl Checker {
             }
         }
         let has_errors = self.job.diagnostics.count != errors;
-        let links = self.source_file_links(source_file);
-        links.requested_external_emit_helpers |= helpers;
-        if has_errors {
-            links.missing_external_emit_helpers |= helpers;
-        }
+        self.add_helpers(source_file, helpers, has_errors);
     }
 
     // Go: checker/checker.go:29238 hasSignatureWithArityGreaterThan

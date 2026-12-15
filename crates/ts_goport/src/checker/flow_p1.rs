@@ -327,7 +327,7 @@ impl Checker {
             if shared_flow.is_some() {
                 // Record visited node and the associated type in the cache.
                 self.shared_flows.push(SharedFlow {
-                    low: self.low(),
+                    low: self.low_for_cache(),
                     flow: shared_flow,
                     flow_type: t,
                 });

@@ -29,6 +29,7 @@ pub mod map;
 pub mod record;
 pub mod shape;
 pub mod shared;
+pub mod stress;
 #[cfg(all(target_pointer_width = "64", not(miri)))]
 mod sys;
 pub mod table;
