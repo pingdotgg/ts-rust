@@ -79,7 +79,7 @@ fn shared_map_is_equal_to_typed_map() {
     compare(300, |_, n| n, |_, n| n);
     compare(300, |_, n| n.to_string(), |_, _| ());
     compare(60, |count, n| (count.clone(), n), |_, n| n.to_string());
-    compare(9, |_, n| n as u8, |count, n| (n, count.clone()));
+    compare(9, |_, n| n.to_le_bytes()[0], |count, n| (n, count.clone()));
     compare(
         60,
         |_, n| u128::from(n) << 90,

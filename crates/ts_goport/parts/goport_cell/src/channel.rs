@@ -109,15 +109,12 @@ impl Core {
                 Wait::Forever => None,
             };
             state.receiver_waits = true;
-            state = match left {
-                Some(left) => {
-                    let woken = self.message.wait_timeout(state, left);
-                    woken.unwrap_or_else(PoisonError::into_inner).0
-                }
-                None => {
-                    let woken = self.message.wait(state);
-                    woken.unwrap_or_else(PoisonError::into_inner)
-                }
+            state = if let Some(left) = left {
+                let woken = self.message.wait_timeout(state, left);
+                woken.unwrap_or_else(PoisonError::into_inner).0
+            } else {
+                let woken = self.message.wait(state);
+                woken.unwrap_or_else(PoisonError::into_inner)
             };
             state.receiver_waits = false;
         }
@@ -208,6 +205,8 @@ pub fn sync_channel<T>(bound: usize) -> (SyncSender<T>, Receiver<T>) {
     (sender, receiver)
 }
 
+// The two ends decide which threads can have the messages.
+#[allow(clippy::arc_with_non_send_sync)]
 fn new_core(bound: usize) -> Arc<Core> {
     assert!(bound != 0, "a channel has room for one message or more");
     Arc::new(Core {
@@ -350,7 +349,9 @@ mod tests {
         }
         assert_eq!(next, [200; 4]);
         assert_eq!(receive.try_recv(), Err(TryRecvError::Disconnected));
-        threads.into_iter().for_each(|t| t.join().unwrap());
+        for thread in threads {
+            thread.join().unwrap();
+        }
     }
 
     #[test]

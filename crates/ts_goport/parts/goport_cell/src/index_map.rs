@@ -21,6 +21,8 @@
 // As in `heap.rs`.
 #![allow(clippy::cast_possible_truncation, clippy::missing_panics_doc)]
 #![allow(clippy::must_use_candidate)]
+// The small wrappers of the shared code: see `IndexMap::find`.
+#![allow(clippy::inline_always)]
 
 use rustc_hash::FxBuildHasher;
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
@@ -792,6 +794,15 @@ impl<'a, K, V> IntoIterator for &'a IndexMap<K, V> {
     #[inline]
     fn into_iter(self) -> Iter<'a, K, V> {
         self.iter()
+    }
+}
+
+impl<'a, K, V> IntoIterator for &'a mut IndexMap<K, V> {
+    type Item = (&'a K, &'a mut V);
+    type IntoIter = IterMut<'a, K, V>;
+    #[inline]
+    fn into_iter(self) -> IterMut<'a, K, V> {
+        self.iter_mut()
     }
 }
 

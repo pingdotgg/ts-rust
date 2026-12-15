@@ -6,6 +6,9 @@
 //! behavior is the one of std, but a `LazyLock` whose initializer panicked
 //! runs it again at the next use.
 
+// As in `heap.rs`.
+#![allow(clippy::missing_panics_doc, clippy::missing_errors_doc)]
+
 use std::cell::UnsafeCell;
 use std::fmt;
 use std::mem::MaybeUninit;
