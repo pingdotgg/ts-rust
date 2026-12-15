@@ -42,6 +42,21 @@ impl goport_cell::list::Scalar for Tristate {
     }
 }
 
+impl goport_cell::list::Word for Tristate {
+    #[inline(always)]
+    fn to_bits(self) -> u32 {
+        self as u32
+    }
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        match bits {
+            0 => Self::Unknown,
+            1 => Self::False,
+            _ => Self::True,
+        }
+    }
+}
+
 impl Tristate {
     // Go: core/tristate.go:15 IsTrue
     #[must_use]

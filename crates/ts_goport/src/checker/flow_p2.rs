@@ -976,13 +976,16 @@ impl Checker {
     // Go: checker/flow.go:1573 getFinalArrayType
     // PORT: Go takes `*EvolvingArrayType`; this takes the evolving array `TypeId`.
     pub fn get_final_array_type(&mut self, t: TypeId) -> TypeId {
-        if t.as_evolving_array_type().final_array_type().is_nil() {
+        let slot = t.as_evolving_array_type().final_array_type();
+        let mut final_array_type = self.get(slot);
+        if final_array_type.is_nil() {
+            let frame = self.begin();
             let element_type = t.as_evolving_array_type().element_type();
-            let final_array_type = self.create_final_array_type(element_type);
-            t.as_evolving_array_type()
-                .set_final_array_type(final_array_type);
+            final_array_type = self.create_final_array_type(element_type);
+            self.set(slot, final_array_type);
+            self.end(frame);
         }
-        t.as_evolving_array_type().final_array_type()
+        final_array_type
     }
 
     // Go: checker/flow.go:1580 createFinalArrayType

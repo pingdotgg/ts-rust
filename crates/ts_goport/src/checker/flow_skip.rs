@@ -1750,7 +1750,8 @@ impl Checker {
                 if flow.flags().intersects(FlowFlags::ASSIGNMENT) {
                     passed = root.is_empty() || assigned_name(flow.node()) != root;
                 } else if flow.flags().intersects(FlowFlags::CALL) {
-                    let signature = self.find_signature_links(flow.node()).effects_signature();
+                    let links = self.find_signature_links(flow.node());
+                    let signature = self.get(links.effects_signature());
                     passed = signature.is_nil() || signature == self.unknown_signature;
                 }
             }
@@ -1956,7 +1957,7 @@ impl Checker {
         if cand.call.is_some() {
             // getTypeAtFlowCall (flow.go:288): a cached "none" effects
             // signature continues; a real one nests or reads a return type.
-            let signature = self.find_signature_links(cand.call).effects_signature();
+            let signature = self.get(self.find_signature_links(cand.call).effects_signature());
             if signature.is_nil() {
                 return Settle::Unsettled;
             }

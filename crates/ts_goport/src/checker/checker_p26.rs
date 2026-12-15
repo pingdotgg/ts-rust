@@ -1131,12 +1131,9 @@ impl Checker {
 
     // Go: checker/checker.go:24510 computeEnumMemberValues
     pub fn compute_enum_member_values(&mut self, node: Node) {
-        let node_links = self.node_links(node);
-        if !(node_links
-            .flags()
-            .intersects(NodeCheckFlags::ENUM_VALUES_COMPUTED))
-        {
-            node_links.set_flags(node_links.flags() | NodeCheckFlags::ENUM_VALUES_COMPUTED);
+        if self.get(EnumValues(node)) == 0 {
+            let frame = self.begin();
+            self.set_unfinished(EnumValues(node), 1);
             let mut auto_value: Option<Number> = Some(Number::new(0.0));
             let mut previous = Node::NIL;
             for member in node.members() {
@@ -1154,6 +1151,8 @@ impl Checker {
                 }
                 previous = member;
             }
+            self.set(EnumValues(node), 1);
+            self.end(frame);
         }
     }
 
