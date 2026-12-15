@@ -208,6 +208,20 @@ impl ParseTask {
         }
 
         loader.count_file(self.lib_file.is_some());
+        if self.lib_file.is_some() {
+            self.metadata = SourceFileMetaData {
+                implied_node_format: ModuleKind::COMMON_JS,
+                ..Default::default()
+            };
+        } else {
+            self.metadata = match &mut worker_load {
+                Some(load) => {
+                    loader.note_worker_logs(&load.meta_logs);
+                    std::mem::take(&mut load.meta)
+                }
+                None => loader.load_source_file_meta_data(&self.normalized_file_path),
+            };
+        }
         // Not before the tests above, which a worker does not make: with the
         // options of a referenced project it can find a file that this
         // program does not support.
@@ -216,20 +230,6 @@ impl ParseTask {
         {
             self.take_worker_load(loader, load);
             return;
-        }
-        if self.lib_file.is_some() {
-            self.metadata = SourceFileMetaData {
-                implied_node_format: ModuleKind::COMMON_JS,
-                ..Default::default()
-            };
-        } else {
-            self.metadata = match worker_load {
-                Some(load) => {
-                    loader.note_worker_logs(&load.meta_logs);
-                    load.meta
-                }
-                None => loader.load_source_file_meta_data(&self.normalized_file_path),
-            };
         }
         // The project host parses the file for its content mapper
         // supplemental files (tsgo#4712).
@@ -353,8 +353,6 @@ impl ParseTask {
     /// thread takes the file and makes the synthetic imports.
     // PORT: not in Go.
     fn take_worker_load(&mut self, loader: &FileLoader, load: &mut FileLoad) {
-        loader.note_worker_logs(&load.meta_logs);
-        self.metadata = std::mem::take(&mut load.meta);
         self.file = loader.parse_source_file(self);
         let Some(file) = self.file.clone() else {
             return;
