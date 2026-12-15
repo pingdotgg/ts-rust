@@ -714,7 +714,9 @@ impl Checker {
         if intersection_state == IntersectionState::NONE {
             self.note_call(Related(kind, id), Call::Related(source, target, kind));
         }
-        let frame = self.begin();
+        // The variances of a type inside of it can compare the same types with
+        // a new stack.
+        let frame = self.begin_fact(Related(kind, id));
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
