@@ -1147,19 +1147,23 @@ impl Drop for Pages {
             }
             #[cfg(target_pointer_width = "64")]
             {
+                let page = chunk / PAGE_UNITS;
                 // PERF: a release interrupts all threads of the process, and
                 // the next use of the pages costs faults. The small memory of
-                // one step (the nodes that the emit of a file makes) comes
-                // back soon, so it is cleared by hand. With 16 checkers the
-                // releases were a third of the CPU time of TypeORM.
-                if self.owner == 0 && pages <= FILL {
-                    for offset in (0..pages as usize * PAGE).step_by(8) {
-                        raw::store64(chunk, offset, 0);
-                    }
+                // one step (the nodes that the emit of a file makes) is
+                // cleared by hand, and the next step takes it again. With 16
+                // checkers the releases were a third of the CPU time of
+                // TypeORM.
+                let taken = if self.owner == 0 && pages <= FILL {
+                    zero(chunk, chunk + pages * PAGE_UNITS);
+                    THREAD_RUN.try_with(|run| run.take_back(page, pages))
                 } else {
                     region::release(at, pages as usize * PAGE);
+                    Ok(false)
+                };
+                if taken != Ok(true) {
+                    give_pages(page, pages);
                 }
-                give_pages(chunk / PAGE_UNITS, pages);
             }
             chunk = before;
         }

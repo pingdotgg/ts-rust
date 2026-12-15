@@ -740,16 +740,19 @@ impl KnownSymlinks {
         ),
     ) {
         // PERF: files of one directory share their resolutions, and the first
-        // call for a resolution makes all of its entries.
-        let mut seen: FxHashSet<*const ResolvedModule> = FxHashSet::default();
+        // call for a resolution makes all of its entries. The map keeps each
+        // one alive, so no other resolution can get its address.
+        let mut seen: FxHashMap<*const ResolvedModule, Arc<ResolvedModule>> = FxHashMap::default();
         for_each_resolved_module(
             &mut |resolution: &Arc<ResolvedModule>,
                   _module_name: &str,
                   _mode: ResolutionMode,
                   _file_path: &Path| {
-                if resolution.original_path.is_empty() || !seen.insert(Arc::as_ptr(resolution)) {
+                let address = Arc::as_ptr(resolution);
+                if resolution.original_path.is_empty() || seen.contains_key(&address) {
                     return;
                 }
+                seen.insert(address, resolution.clone());
                 self.process_resolution(&resolution.original_path, &resolution.resolved_file_name);
             },
             None,
