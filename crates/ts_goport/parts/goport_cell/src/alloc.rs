@@ -1471,7 +1471,7 @@ mod tests {
         let shared: [Mutex<Vec<Block>>; 4] = Default::default();
         for round in 0..if cfg!(miri) { 2 } else { 4 } {
             std::thread::scope(|scope| {
-                for thread in 0..THREADS {
+                let start = |thread| {
                     let shared = &shared;
                     scope.spawn(move || {
                         let mut random =
@@ -1499,7 +1499,12 @@ mod tests {
                                 }
                             }
                         }
-                    });
+                    })
+                };
+                // The end of the scope does not wait for `at_thread_end`.
+                let threads: Vec<_> = (0..THREADS).map(start).collect();
+                for thread in threads {
+                    thread.join().unwrap();
                 }
             });
         }

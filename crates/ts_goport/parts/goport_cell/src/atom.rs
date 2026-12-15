@@ -437,6 +437,7 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_known_names_are_constants() {
+        let _one = crate::heap::ONE_TEST.lock();
         assert_eq!(Atom::new(""), Atom::EMPTY);
         assert_eq!(Atom::EMPTY.as_str(), "");
         assert_eq!(Atom::get("nothing interned this"), None);
