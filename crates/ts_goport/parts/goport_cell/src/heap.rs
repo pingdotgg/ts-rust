@@ -95,17 +95,28 @@ mod region {
     /// The bytes that a `u32` handle can reach.
     pub const SIZE: usize = 1 << (32 + super::UNIT_SHIFT);
     /// Nothing is mapped here after the region: a list of 2^32 words that
-    /// starts at the last handle ends in it.
-    const GUARD: usize = 16 << 30;
+    /// starts at the last handle ends in it. macOS on arm64 keeps the last
+    /// GiB before 64 GiB for its commpage, which nothing can write.
+    const GUARD: usize = if cfg!(target_vendor = "apple") {
+        15 << 30
+    } else {
+        16 << 30
+    };
 
     /// Linux: 1 GiB. The static, non-PIE tsc is below it, and nothing uses
     /// the `brk` heap after it. A 32-bit displacement holds it, so it costs
     /// no instruction on x86-64.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub const BASE: usize = 1 << 30;
-    /// macOS keeps the low 4 GiB for `__PAGEZERO` and the dyld shared cache
-    /// from 6 GiB on; Windows has its shared user data below 2 GiB.
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    /// Windows: 16 TiB and 16 GiB. The stacks, the heaps and the PEB start at
+    /// a random place in the first TiB (high-entropy ASLR), and the images are
+    /// near 128 TiB. Without a bit that a handle also has, the compiler takes
+    /// more instructions for a field on arm64.
+    #[cfg(windows)]
+    pub const BASE: usize = (16 << 40) + (16 << 30);
+    /// macOS: 16 GiB. The low 4 GiB are `__PAGEZERO`, and on arm64 the dyld
+    /// shared cache has 6 to 12 GiB.
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     pub const BASE: usize = 16 << 30;
 
     #[inline(always)]

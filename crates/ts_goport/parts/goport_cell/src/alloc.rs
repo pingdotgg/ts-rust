@@ -1181,13 +1181,14 @@ impl<T> Shared<T> {
 mod sys {
     use super::{GRANULES, SHIFT, small};
 
-    /// The region starts after the object heap, which ends below 50 GiB. In
-    /// a static Linux binary nothing else is there. macOS on arm64 keeps the
-    /// addresses from 64 to 448 GiB for the GPU.
+    /// The region starts after the object heap (`heap.rs` tells what else
+    /// has addresses). macOS on arm64 keeps 64 to 448 GiB for the GPU.
     #[inline(always)]
     pub const fn base() -> usize {
         if cfg!(target_vendor = "apple") {
             1 << 40
+        } else if cfg!(windows) {
+            32 << 40
         } else {
             64 << 30
         }
