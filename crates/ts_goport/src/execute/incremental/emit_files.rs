@@ -1264,19 +1264,6 @@ fn skip_dts_output_of_composite(
     if !context.composite {
         return false;
     }
-    let mut old_signature = String::new();
-    let old_signature_format = entry.old_emit_signature.as_ref();
-    if let Some(format) = old_signature_format {
-        if !format.signature.is_empty() {
-            old_signature = format.signature.clone();
-        } else {
-            old_signature = format
-                .signature_with_different_options
-                .as_ref()
-                .expect("signatureWithDifferentOptions")[0]
-                .clone();
-        }
-    }
     if new_signature.is_empty() {
         new_signature = compute_hash(
             get_text_handling_source_map_for_signature(text, data),
@@ -1284,27 +1271,29 @@ fn skip_dts_output_of_composite(
         );
     }
     let mut shared = context.shared.lock().expect("emit files lock");
-    // Dont write dts files if they didn't change
-    if new_signature == old_signature {
-        // If the signature was encoded as string the dts map options match so nothing to do
-        if old_signature_format.is_some_and(|format| format.signature == old_signature) {
-            data.skipped_dts_write = true;
-            return true;
-        } else {
+    match &entry.old_emit_signature {
+        // Dont write dts files if they didn't change
+        Some(old) if new_signature == old.signature => {
+            // If the signature was encoded as string the dts map options match so nothing to do
+            if !old.with_different_options {
+                data.skipped_dts_write = true;
+                return true;
+            }
             // Mark as differsOnlyInMap so that we can reverse the timestamp with --build so that
             // the downstream projects dont detect this as change in d.ts file
             *differs_only_in_map = context.build;
         }
-    } else {
-        shared
-            .latest_changed_dts_files
-            .insert(path.clone(), output_file_name.to_string());
+        _ => {
+            shared
+                .latest_changed_dts_files
+                .insert(path.clone(), output_file_name.to_string());
+        }
     }
     shared.emit_signatures.insert(
         path.clone(),
         EmitSignature {
             signature: new_signature,
-            signature_with_different_options: None,
+            with_different_options: false,
         },
     );
     false

@@ -120,58 +120,21 @@ impl ToSnapshot<'_> {
         ))
     }
 
-    // Go: incremental/buildinfotosnapshot.go:66 toBuildInfoDiagnosticsWithFileName
-    // PORT: Go `core.Map` gives nil (`None`) for nil and an empty slice for
-    // an empty one.
-    fn to_build_info_diagnostics_with_file_name(
-        &self,
-        diagnostics: Option<&Vec<BuildInfoDiagnostic>>,
-    ) -> Option<Vec<BuildInfoDiagnosticWithFileName>> {
-        let diagnostics = diagnostics?;
-        let converted = diagnostics
-            .iter()
-            .map(|d| {
-                let mut file = Path::default();
-                if d.file.0 != 0 {
-                    file = self.to_file_path(d.file);
-                }
-                BuildInfoDiagnosticWithFileName {
-                    file,
-                    no_file: d.no_file,
-                    pos: d.pos,
-                    end: d.end,
-                    code: d.code,
-                    category: d.category,
-                    source: d.source.clone(),
-                    message_text: d.message_text.clone(),
-                    message_key: d.message_key.clone(),
-                    message_args: d.message_args.clone(),
-                    message_chain: self
-                        .to_build_info_diagnostics_with_file_name(d.message_chain.as_ref()),
-                    related_information: self
-                        .to_build_info_diagnostics_with_file_name(d.related_information.as_ref()),
-                    reports_unnecessary: d.reports_unnecessary,
-                    reports_deprecated: d.reports_deprecated,
-                    skipped_on_no_emit: d.skipped_on_no_emit,
-                    repopulate_info: from_build_info_repopulate_info(d.repopulate_info.as_ref()),
-                }
-            })
-            .collect();
-        Some(converted)
-    }
-
     // Go: incremental/buildinfotosnapshot.go:93 toDiagnosticsOrBuildInfoDiagnosticsWithFileName
+    // and incremental/buildinfotosnapshot.go:66 toBuildInfoDiagnosticsWithFileName
     fn to_diagnostics_or_build_info_diagnostics_with_file_name(
         &self,
         dig: &BuildInfoDiagnosticsOfFile,
     ) -> DiagnosticsOrBuildInfoDiagnosticsWithFileName {
+        let mut build_info_diagnostics = dig.diagnostics.clone();
+        BuildInfoDiagnostic::for_each_mut(&mut build_info_diagnostics, &mut |d| {
+            if d.file.0 != 0 {
+                d.file_path = self.to_file_path(d.file);
+            }
+        });
         DiagnosticsOrBuildInfoDiagnosticsWithFileName {
-            diagnostics: None,
-            build_info_diagnostics: self
-                .to_build_info_diagnostics_with_file_name(Some(&dig.diagnostics))
-                .unwrap_or_default(),
-            // PORT: testing (see `DiagnosticsOrBuildInfoDiagnosticsWithFileName`)
-            id: new_diagnostics_id(),
+            build_info_diagnostics,
+            ..Default::default()
         }
     }
 
@@ -189,14 +152,14 @@ impl ToSnapshot<'_> {
         for (index, build_info_file_info) in self.build_info.file_infos.iter().flatten().enumerate()
         {
             let path = self.to_file_path(BuildInfoFileId(index as i32 + 1));
-            let info = build_info_file_info.get_file_info();
+            let info = build_info_file_info.get_file_info().clone();
             // Add default emit signature as file's signature
             if !info.signature.is_empty() && is_composite {
                 self.snapshot.emit_signatures.insert(
                     path.clone(),
                     EmitSignature {
                         signature: info.signature.clone(),
-                        signature_with_different_options: None,
+                        with_different_options: false,
                     },
                 );
             }
@@ -343,18 +306,4 @@ fn go_index<T>(s: &[T], i: i64) -> &T {
             s.len()
         )),
     }
-}
-
-// Go: incremental/buildinfotosnapshot.go:99 fromBuildInfoRepopulateInfo
-#[must_use]
-pub fn from_build_info_repopulate_info(
-    info: Option<&BuildInfoRepopulateInfo>,
-) -> Option<RepopulateInfoRef> {
-    let info = info?;
-    Some(RepopulateInfoRef::new(RepopulateDiagnosticInfo {
-        kind: info.kind,
-        module_reference: info.module_reference.clone(),
-        mode: info.mode,
-        package_name: info.package_name.clone(),
-    }))
 }

@@ -1,6 +1,7 @@
 //! Port of execute/incremental/snapshot.go from line 133 (after
-//! `emitSignature`, which is in `hash.rs`): the build info diagnostics with
-//! file names, the diagnostics repopulation, and the `snapshot` state.
+//! `emitSignature`, which is in `hash.rs`): the conversions of the build info
+//! diagnostics, with the diagnostics repopulation, and the `snapshot` state.
+//! Go `buildInfoDiagnosticWithFileName` is in `BuildInfoDiagnostic`.
 //!
 //! PORT: Go `*compiler.Program` parameters are dropped and the current
 //! program (`prog()`) is read through the `program.rs` free functions. Go
@@ -12,6 +13,7 @@
 //! PERF: the map keys are long paths, so the maps use the Fx hasher instead
 //! of SipHash. The hasher does not change the order: it is insertion order.
 
+use super::build_info::{BuildInfoDiagnostic, BuildInfoRepopulateInfo};
 use super::hash::FileInfo;
 use super::hash::*;
 use super::reference_map::ReferenceMap;
@@ -19,42 +21,9 @@ use crate::emitter::program_emit::WriteFileData;
 use crate::frontend::prelude::*;
 use std::cell::OnceCell;
 
-/// Go `*ast.RepopulateDiagnosticInfo`, as `Diagnostic::repopulate_info`
-/// returns it (`Arc`, because a `Diagnostic` crosses the checker threads).
-pub type RepopulateInfoRef = std::sync::Arc<RepopulateDiagnosticInfo>;
-
-// Go: incremental/snapshot.go:133 buildInfoDiagnosticWithFileName
-// PORT: Go `diagnostics.Category` is kept as the raw Go value, like
-// `BuildInfoDiagnostic.category` (`diagnostics::Category(raw)` gives the Go
-// value). The Go slices are `Option`s, because the build info leaves out a
-// nil slice but writes an empty one (`omitzero`, buildInfo.go:209 to :211).
-// A read empty list stays empty (`core.Map`, buildinfotosnapshot.go:85 to
-// :87), so it is written again as `[]` (snapshottobuildinfo.go:140 to
-// :142).
-#[derive(Clone, Debug, Default)]
-pub struct BuildInfoDiagnosticWithFileName {
-    // filename if it is for a File thats other than its stored for
-    pub file: Path,
-    pub no_file: bool,
-    pub pos: i32,
-    pub end: i32,
-    pub code: i32,
-    pub category: i32,
-    pub source: String,
-    pub message_text: String,
-    pub message_key: String,
-    pub message_args: Option<Vec<String>>,
-    pub message_chain: Option<Vec<BuildInfoDiagnosticWithFileName>>,
-    pub related_information: Option<Vec<BuildInfoDiagnosticWithFileName>>,
-    pub reports_unnecessary: bool,
-    pub reports_deprecated: bool,
-    pub skipped_on_no_emit: bool,
-    pub repopulate_info: Option<RepopulateInfoRef>,
-}
-
 /// The Go byte offsets of the port text range `loc` in `file`.
 // PORT: Go keeps diagnostic positions as byte offsets of the file text, and
-// `BuildInfoDiagnosticWithFileName` holds them as Go does. The port text is
+// `BuildInfoDiagnostic` holds them as Go does. The port text is
 // the port form of the Go text (see `scanner_util::GO_STRING_MARKER`), whose
 // offsets differ after a unit, so a `Diagnostic` range is converted when it
 // becomes one (`go_text_range`) and back (`port_text_range`). A nil file
@@ -91,7 +60,8 @@ pub fn port_text_range(file: Node, pos: i32, end: i32) -> TextRange {
 #[derive(Clone, Debug)]
 pub struct DiagnosticsOrBuildInfoDiagnosticsWithFileName {
     pub diagnostics: Option<Vec<Diagnostic>>,
-    pub build_info_diagnostics: Vec<BuildInfoDiagnosticWithFileName>,
+    /// Go `buildInfoDiagnostics`: they have a `file_path`.
+    pub build_info_diagnostics: Vec<BuildInfoDiagnostic>,
     pub id: u64,
 }
 
@@ -112,46 +82,21 @@ pub fn new_diagnostics_id() -> u64 {
     NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-impl BuildInfoDiagnosticWithFileName {
+impl BuildInfoDiagnostic {
     // Go: incremental/snapshot.go:158 toDiagnostic
     #[must_use]
     pub fn to_diagnostic(&self, file: Node) -> Diagnostic {
-        let mut file_for_diagnostic = Node::NIL;
-        if !self.file.is_empty() {
-            file_for_diagnostic = get_source_file_by_path(&self.file);
+        let file_for_diagnostic = if !self.file_path.is_empty() {
+            get_source_file_by_path(&self.file_path)
         } else if !self.no_file {
-            file_for_diagnostic = file;
+            file
+        } else {
+            Node::NIL
+        };
+        if let Some(info) = &self.repopulate_info {
+            return self.repopulate(info, file_for_diagnostic);
         }
-
-        if self.repopulate_info.is_some() {
-            return repopulate_diagnostic_chain(self, file_for_diagnostic);
-        }
-
-        let message_chain = self
-            .message_chain
-            .iter()
-            .flatten()
-            .map(|msg| msg.to_diagnostic(file_for_diagnostic))
-            .collect();
-        let related_information = self
-            .related_information
-            .iter()
-            .flatten()
-            .map(|info| info.to_diagnostic(file_for_diagnostic))
-            .collect();
-        let mut diagnostic = new_diagnostic_from_serialized(
-            file_for_diagnostic,
-            port_text_range(file_for_diagnostic, self.pos, self.end),
-            self.code,
-            crate::diagnostics::Category(self.category),
-            &self.message_key,
-            self.message_args.clone().unwrap_or_default(),
-            message_chain,
-            related_information,
-            self.reports_unnecessary,
-            self.reports_deprecated,
-            self.skipped_on_no_emit,
-        );
+        let mut diagnostic = self.to_diagnostic_without_repopulate(file_for_diagnostic);
         if !self.source.is_empty() || !self.message_text.is_empty() {
             diagnostic.set_external_data(&self.source, &self.message_text);
         }
@@ -159,20 +104,7 @@ impl BuildInfoDiagnosticWithFileName {
     }
 
     // Go: incremental/snapshot.go:212 toDiagnosticWithoutRepopulate
-    #[must_use]
-    pub fn to_diagnostic_without_repopulate(&self, file: Node) -> Diagnostic {
-        let message_chain = self
-            .message_chain
-            .iter()
-            .flatten()
-            .map(|msg| msg.to_diagnostic(file))
-            .collect();
-        let related_information = self
-            .related_information
-            .iter()
-            .flatten()
-            .map(|info| info.to_diagnostic(file))
-            .collect();
+    fn to_diagnostic_without_repopulate(&self, file: Node) -> Diagnostic {
         new_diagnostic_from_serialized(
             file,
             port_text_range(file, self.pos, self.end),
@@ -180,112 +112,97 @@ impl BuildInfoDiagnosticWithFileName {
             crate::diagnostics::Category(self.category),
             &self.message_key,
             self.message_args.clone().unwrap_or_default(),
-            message_chain,
-            related_information,
+            Self::to_diagnostics(self.message_chain.as_deref(), file),
+            Self::to_diagnostics(self.related_information.as_deref(), file),
             self.reports_unnecessary,
             self.reports_deprecated,
             self.skipped_on_no_emit,
         )
     }
-}
 
-// Go: incremental/snapshot.go:199 repopulateDiagnosticChain
-// repopulateDiagnosticChain recomputes a diagnostic chain entry that depends on
-// program state which may have changed between incremental builds.
-#[must_use]
-pub fn repopulate_diagnostic_chain(b: &BuildInfoDiagnosticWithFileName, file: Node) -> Diagnostic {
-    let info = b
-        .repopulate_info
-        .clone()
-        .expect("repopulateDiagnosticChain without repopulate info");
-    match info.kind {
-        RepopulateDiagnosticKind::MODE_MISMATCH => repopulate_mode_mismatch_chain(b, file),
-        RepopulateDiagnosticKind::MODULE_NOT_FOUND => {
-            repopulate_module_not_found_chain(b, file, &info)
+    /// Go `toDiagnostic` for each of `list`, in `file`.
+    fn to_diagnostics(list: Option<&[Self]>, file: Node) -> Vec<Diagnostic> {
+        list.unwrap_or_default()
+            .iter()
+            .map(|diagnostic| diagnostic.to_diagnostic(file))
+            .collect()
+    }
+
+    // Go: incremental/snapshot.go:199 repopulateDiagnosticChain, with
+    // incremental/snapshot.go:236 repopulateModeMismatchChain and
+    // incremental/snapshot.go:263 repopulateModuleNotFoundChain
+    // repopulateDiagnosticChain recomputes a diagnostic chain entry that depends on
+    // program state which may have changed between incremental builds.
+    pub fn repopulate(&self, info: &BuildInfoRepopulateInfo, file: Node) -> Diagnostic {
+        let details = match info.kind {
+            _ if file.is_nil() => None,
+            RepopulateDiagnosticKind::MODE_MISMATCH => {
+                Some(create_mode_mismatch_details(prog(), file))
+            }
+            RepopulateDiagnosticKind::MODULE_NOT_FOUND => Some(create_module_not_found_chain(
+                prog(),
+                file,
+                &info.module_reference,
+                info.mode,
+                if info.package_name.is_empty() {
+                    &info.module_reference
+                } else {
+                    &info.package_name
+                },
+            )),
+            _ => None,
+        };
+        let Some(details) = details else {
+            // Fall back to using the stored (possibly stale) data
+            return self.to_diagnostic_without_repopulate(file);
+        };
+        new_diagnostic_from_serialized(
+            file,
+            port_text_range(file, self.pos, self.end),
+            details.message.code() as i32,
+            details.message.category(),
+            details.message.key(),
+            details.args,
+            Self::to_diagnostics(self.message_chain.as_deref(), file),
+            Vec::new(),
+            false,
+            false,
+            false,
+        )
+    }
+
+    /// The fields of `d` but its file, its flags and the diagnostics in it.
+    #[must_use]
+    pub fn new(d: &Diagnostic) -> Self {
+        // PORT: Go byte offsets (see `go_text_range`).
+        let (pos, end) = go_text_range(d.file(), d.loc());
+        let message_args = d.message_args();
+        BuildInfoDiagnostic {
+            pos,
+            end,
+            code: d.code(),
+            category: d.category().0,
+            source: d.source().to_string(),
+            message_text: d.message_text().to_string(),
+            message_key: d.message_key().to_string(),
+            message_args: (!message_args.is_empty()).then(|| message_args.to_vec()),
+            repopulate_info: d.repopulate_info().as_deref().cloned(),
+            ..Default::default()
         }
-        // Fall back to using the stored (possibly stale) data
-        _ => b.to_diagnostic_without_repopulate(file),
-    }
-}
-
-// Go: incremental/snapshot.go:236 repopulateModeMismatchChain
-#[must_use]
-pub fn repopulate_mode_mismatch_chain(
-    b: &BuildInfoDiagnosticWithFileName,
-    file: Node,
-) -> Diagnostic {
-    if file.is_nil() {
-        return b.to_diagnostic_without_repopulate(file);
     }
 
-    let details = create_mode_mismatch_details(prog(), file);
-
-    let next_chain = b
-        .message_chain
-        .iter()
-        .flatten()
-        .map(|msg| msg.to_diagnostic(file))
-        .collect();
-
-    new_diagnostic_from_serialized(
-        file,
-        port_text_range(file, b.pos, b.end),
-        details.message.code() as i32,
-        details.message.category(),
-        details.message.key(),
-        details.args,
-        next_chain,
-        Vec::new(),
-        false,
-        false,
-        false,
-    )
-}
-
-// Go: incremental/snapshot.go:263 repopulateModuleNotFoundChain
-#[must_use]
-pub fn repopulate_module_not_found_chain(
-    b: &BuildInfoDiagnosticWithFileName,
-    file: Node,
-    info: &RepopulateDiagnosticInfo,
-) -> Diagnostic {
-    if file.is_nil() {
-        return b.to_diagnostic_without_repopulate(file);
+    // Go: incremental/programtosnapshot.go:448 astDiagToBuildInfoDiag
+    #[must_use]
+    pub fn from_diagnostic(d: &Diagnostic) -> Self {
+        let mut b = Self::new(d);
+        b.message_chain = Some(
+            d.message_chain()
+                .iter()
+                .map(Self::from_diagnostic)
+                .collect(),
+        );
+        b
     }
-
-    let mut package_name = info.package_name.as_str();
-    if package_name.is_empty() {
-        package_name = &info.module_reference;
-    }
-
-    let details = create_module_not_found_chain(
-        prog(),
-        file,
-        &info.module_reference,
-        info.mode,
-        package_name,
-    );
-
-    let next_chain = b
-        .message_chain
-        .iter()
-        .flatten()
-        .map(|msg| msg.to_diagnostic(file))
-        .collect();
-
-    new_diagnostic_from_serialized(
-        file,
-        port_text_range(file, b.pos, b.end),
-        details.message.code() as i32,
-        details.message.category(),
-        details.message.key(),
-        details.args,
-        next_chain,
-        Vec::new(),
-        false,
-        false,
-        false,
-    )
 }
 
 impl DiagnosticsOrBuildInfoDiagnosticsWithFileName {

@@ -1473,13 +1473,13 @@ impl BuildTask {
             }
             if input_time > build_info_time {
                 let mut same_text = false;
-                if build_info.is_incremental()
-                    && let (Some(file_info), resolved_input_path) =
-                        reader.get_build_info_file_info(input_path)
-                {
-                    let version = file_info.version();
-                    same_text =
-                        !version.is_empty() && has_version(resolved_input_path.as_str(), version);
+                if build_info.is_incremental() {
+                    let (file_id, resolved_input_path) =
+                        reader.get_build_info_file_info(input_path);
+                    same_text = build_info.file_info(file_id).is_some_and(|file_info| {
+                        let version = file_info.get_file_info().version();
+                        !version.is_empty() && has_version(resolved_input_path.as_str(), version)
+                    });
                 }
                 if !same_text {
                     return UpToDateStatus::of_files(
@@ -1538,7 +1538,7 @@ impl BuildTask {
                     );
                 }
                 if input_time > build_info_time {
-                    let version = file_info.version();
+                    let version = file_info.get_file_info().version();
                     if version.is_empty() || !has_version(input_file, version) {
                         return UpToDateStatus::of_files(
                             UpToDateStatusType::InputFileNewer,

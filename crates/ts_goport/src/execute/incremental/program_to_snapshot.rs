@@ -6,6 +6,7 @@
 //! every file is sent to its checker thread first
 //! (`start_referenced_files_job`), and the rest runs in file order.
 
+use super::build_info::BuildInfoDiagnostic;
 use super::checker_access::*;
 use super::hash::FileInfo;
 use super::hash::*;
@@ -907,7 +908,7 @@ pub fn repopulate_diagnostics_of_file(
     file: Node,
 ) -> DiagnosticsOrBuildInfoDiagnosticsWithFileName {
     if let Some(diagnostics) = &diags.diagnostics {
-        let Some(repopulated) = repopulate_diagnostics_list(diagnostics, file) else {
+        let Some(repopulated) = repopulate_diagnostics_list(diagnostics, file, false) else {
             return diags.clone();
         };
         return DiagnosticsOrBuildInfoDiagnosticsWithFileName {
@@ -919,108 +920,38 @@ pub fn repopulate_diagnostics_of_file(
     diags.clone()
 }
 
-// Go: incremental/programtosnapshot.go:381 repopulateDiagnosticsList
+// Go: incremental/programtosnapshot.go:381 repopulateDiagnosticsList and
+// incremental/programtosnapshot.go:403 repopulateDiagnosticMessageChain
 // repopulateDiagnosticsList repopulates diagnostic chains in a list of diagnostics.
-// Returns nil if no diagnostics needed repopulation (i.e., no changes were made).
-#[must_use]
-pub fn repopulate_diagnostics_list(diags: &[Diagnostic], file: Node) -> Option<Vec<Diagnostic>> {
-    let mut changed = false;
-    let mut result = Vec::with_capacity(diags.len());
-    for d in diags {
-        if let Some(repopulated) = repopulate_diagnostic_message_chain(d.message_chain(), file) {
-            let mut clone = d.clone();
-            clone.set_message_chain(repopulated);
-            result.push(clone);
-            changed = true;
-        } else {
-            result.push(d.clone());
-        }
-    }
-    if !changed {
-        return None;
-    }
-    Some(result)
-}
-
-// Go: incremental/programtosnapshot.go:403 repopulateDiagnosticMessageChain
 // repopulateDiagnosticMessageChain repopulates chains that have repopulate info.
-// Returns nil if no changes were made.
-#[must_use]
-pub fn repopulate_diagnostic_message_chain(
-    chain: &[Diagnostic],
+// Returns nil if no diagnostics needed repopulation (i.e., no changes were made).
+// PORT: `is_chain` is true for a message chain. Only its diagnostics are
+// checked for repopulate info.
+fn repopulate_diagnostics_list(
+    diags: &[Diagnostic],
     file: Node,
+    is_chain: bool,
 ) -> Option<Vec<Diagnostic>> {
-    if chain.is_empty() {
-        return None;
-    }
     let mut changed = false;
-    let mut result = Vec::with_capacity(chain.len());
-    for c in chain {
-        if let Some(repopulate_info) = c.repopulate_info() {
-            // Convert to buildInfoDiagnosticWithFileName and repopulate
-            // PORT: `repopulate_diagnostic_chain` reads the Go offsets in `file`.
-            let (pos, end) = go_text_range(file, c.loc());
-            let mut b = BuildInfoDiagnosticWithFileName {
-                pos,
-                end,
-                code: c.code(),
-                category: c.category().0,
-                source: c.source().to_string(),
-                message_text: c.message_text().to_string(),
-                message_key: c.message_key().to_string(),
-                message_args: Some(c.message_args().to_vec()),
-                repopulate_info: Some(repopulate_info),
-                ..Default::default()
-            };
-            // Recursively handle nested chains
-            for nested in c.message_chain() {
-                b.message_chain
-                    .get_or_insert_with(Vec::new)
-                    .push(ast_diag_to_build_info_diag(nested));
-            }
-            result.push(repopulate_diagnostic_chain(&b, file));
-            changed = true;
-        } else {
-            // Check nested chains
-            if let Some(nested) = repopulate_diagnostic_message_chain(c.message_chain(), file) {
-                let mut clone = c.clone();
-                clone.set_message_chain(nested);
-                result.push(clone);
+    let result = diags
+        .iter()
+        .map(|d| {
+            if is_chain && let Some(info) = d.repopulate_info() {
                 changed = true;
-            } else {
-                result.push(c.clone());
+                let mut b = BuildInfoDiagnostic::from_diagnostic(d);
+                // PORT: `repopulate` reads the Go offsets in `file`.
+                (b.pos, b.end) = go_text_range(file, d.loc());
+                return b.repopulate(&info, file);
             }
-        }
-    }
-    if !changed {
-        return None;
-    }
-    Some(result)
-}
-
-// Go: incremental/programtosnapshot.go:448 astDiagToBuildInfoDiag
-#[must_use]
-pub fn ast_diag_to_build_info_diag(d: &Diagnostic) -> BuildInfoDiagnosticWithFileName {
-    // PORT: Go byte offsets (see `go_text_range`).
-    let (pos, end) = go_text_range(d.file(), d.loc());
-    let mut b = BuildInfoDiagnosticWithFileName {
-        pos,
-        end,
-        code: d.code(),
-        category: d.category().0,
-        source: d.source().to_string(),
-        message_text: d.message_text().to_string(),
-        message_key: d.message_key().to_string(),
-        message_args: Some(d.message_args().to_vec()),
-        repopulate_info: d.repopulate_info(),
-        ..Default::default()
-    };
-    for nested in d.message_chain() {
-        b.message_chain
-            .get_or_insert_with(Vec::new)
-            .push(ast_diag_to_build_info_diag(nested));
-    }
-    b
+            let mut d = d.clone();
+            if let Some(chain) = repopulate_diagnostics_list(d.message_chain(), file, true) {
+                changed = true;
+                d.set_message_chain(chain);
+            }
+            d
+        })
+        .collect();
+    changed.then_some(result)
 }
 
 #[cfg(test)]
@@ -1050,7 +981,7 @@ mod tests {
             "mapper warning",
         );
 
-        let serialized = ast_diag_to_build_info_diag(&diagnostic);
+        let serialized = BuildInfoDiagnostic::from_diagnostic(&diagnostic);
         assert_eq!(serialized.source, "vue");
         assert_eq!(serialized.message_text, "mapper warning");
 
