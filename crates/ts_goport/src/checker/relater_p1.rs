@@ -776,8 +776,7 @@ impl Checker {
             return false;
         }
         // PORT: Go keys by `ast.GetSymbolId`; `EnumRelationKey` holds symbol handles.
-        // The Go calls give the symbols their ids, so they are made too
-        // (`ValueSymbolLinkStore`).
+        // The Go calls give the symbols their ids, so they are made too.
         get_symbol_id(source_symbol);
         get_symbol_id(target_symbol);
         let key = EnumRelationKey {

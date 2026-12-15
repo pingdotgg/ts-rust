@@ -1751,7 +1751,7 @@ impl Checker {
 /// Slots of `Checker::control_flow_containers` (16 KiB). On T3 Code, the
 /// gate projects and 5 realworld4 repos, the misses of 1024 slots are at most
 /// 2 points more than those of a memo with no limit (effect: 38% against
-/// 23%). 256 slots cost effect 0.07% more instructions; a `LinkStore` memo
+/// 23%). 256 slots cost effect 0.07% more instructions; a memo for each node
 /// costs more instructions than this table everywhere except effect.
 pub const CONTROL_FLOW_CONTAINER_SLOTS: usize = 1024;
 

@@ -77,7 +77,7 @@ impl Checker {
         let ctx = scopes_ctx(b);
         // PORT: the map is keyed by `SymbolId`, which stands for Go
         // `ast.GetSymbolId(symbol)`. That call gives the symbol its id, so it
-        // is made too (`ValueSymbolLinkStore`).
+        // is made too.
         get_symbol_id(symbol);
         let old_type = ctx.borrow_mut().enclosing_symbol_types.insert(symbol, t);
         Box::new(move || {
