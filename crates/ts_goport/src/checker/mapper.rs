@@ -444,6 +444,7 @@ impl Checker {
             let inference = &self.inference_context(n).inferences[i];
             if t == inference.type_parameter {
                 let fix = fixing && !inference.is_fixed;
+                // The inferred type can change until the inference is fixed.
                 self.infer_memo.unsettled += 1;
                 if fix {
                     // Before we commit to a particular inference (and thus lock out any further inferences),

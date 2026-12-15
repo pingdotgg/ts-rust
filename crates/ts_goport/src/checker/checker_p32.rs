@@ -1451,6 +1451,7 @@ impl Checker {
         // that could cause infinite recursion. Instead, return anySignature.
         let signature;
         if self.signature_links.get(call_target).resolved_signature == self.resolving_signature {
+            // The answer is another one after the resolution.
             self.infer_memo.unsettled += 1;
             signature = self.resolving_signature;
         } else {

@@ -1001,6 +1001,7 @@ impl Checker {
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) {
         let flags = t.flags();
         let object_flags = t.object_flags();
+        // The members can be seen before all of them are there.
         self.infer_memo.partial += 1;
         if flags.intersects(TypeFlags::OBJECT) {
             if object_flags.intersects(ObjectFlags::REFERENCE) {
@@ -1215,6 +1216,7 @@ impl Checker {
             ) {
                 return data.resolved_base_types();
             }
+            // The base types can be seen one by one.
             self.infer_memo.partial += 1;
             let t_symbol = t.symbol();
             if t.object_flags().intersects(ObjectFlags::TUPLE) {

@@ -418,7 +418,9 @@ impl Checker {
         let never = skip_type_parentheses(root.node().false_type()).kind();
         if !crate::fast_mode::enabled()
             || never != SyntaxKind::NeverKeyword
-            || !extends_type.object_flags().intersects(ObjectFlags::REFERENCE)
+            || !extends_type
+                .object_flags()
+                .intersects(ObjectFlags::REFERENCE)
         {
             return None;
         }
@@ -438,13 +440,9 @@ impl Checker {
         {
             let tag = self.get_mapped_type(arguments[i], mapper);
             if tag.flags().intersects(TypeFlags::STRING_LITERAL)
-                && self
-                    .get_properties_of_type(target)
-                    .into_iter()
-                    .any(|p| {
-                        !p.flags().intersects(SymbolFlags::OPTIONAL)
-                            && self.get_type_of_symbol(p) == tp
-                    })
+                && self.get_properties_of_type(target).into_iter().any(|p| {
+                    !p.flags().intersects(SymbolFlags::OPTIONAL) && self.get_type_of_symbol(p) == tp
+                })
             {
                 return Some((target, i, self.get_regular_type_of_literal_type(tag)));
             }

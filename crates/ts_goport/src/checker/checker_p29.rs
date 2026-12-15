@@ -722,6 +722,7 @@ impl Checker {
             || symbol.is_some()
                 && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
                 && self.get_members_of_symbol(symbol).is_empty();
+        // The answer can be another one after the members are resolved.
         self.infer_memo.unsettled += u32::from(!resolved && !empty);
         empty
     }

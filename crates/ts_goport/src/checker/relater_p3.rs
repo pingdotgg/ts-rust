@@ -468,6 +468,7 @@ impl Checker {
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
             ) >= 0;
+        // The answer is another one after the resolution.
         self.infer_memo.unsettled += u32::from(resolving);
         resolving
     }
