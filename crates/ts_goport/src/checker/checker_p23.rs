@@ -912,8 +912,9 @@ impl Checker {
 
     // Go: checker/checker.go:21425 getTypeOfMappedSymbol
     pub fn get_type_of_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
-        if self.value_symbol_links(symbol).resolved_type().is_nil() {
-            let mapped_type = self.value_symbol_links(symbol).containing_type();
+        let links = self.value_symbol_links(symbol);
+        if links.resolved_type().is_nil() {
+            let mapped_type = links.containing_type();
             let pushed = self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
                 TypeSystemPropertyName::TYPE,
@@ -953,13 +954,11 @@ impl Checker {
                 prop_type = self.remove_missing_or_undefined_type(prop_type);
             }
             if self.pop_type_resolution() {
-                let links = self.value_symbol_links(symbol);
                 if links.resolved_type().is_nil() {
                     links.set_resolved_type(prop_type);
                 }
             } else {
                 let error_type = self.error_type;
-                let links = self.value_symbol_links(symbol);
                 if links.resolved_type().is_nil() {
                     links.set_resolved_type(error_type);
                 }
@@ -973,7 +972,7 @@ impl Checker {
                 );
             }
         }
-        self.value_symbol_links(symbol).resolved_type()
+        links.resolved_type()
     }
 
     // Return the lower bound of the key type in a mapped type. Intuitively, the lower
@@ -1426,15 +1425,13 @@ impl Checker {
                 CheckFlags::REST_PARAMETER,
             );
             // Go `links := c.valueSymbolLinks.Get(restParamSymbol)` gives the id here.
-            self.value_symbol_links(rest_param_symbol);
+            let links = self.value_symbol_links(rest_param_symbol);
             let type_at_position = self.get_type_at_position(shorter, longest_count);
             let mut resolved_type = self.create_array_type(type_at_position);
-            self.value_symbol_links(rest_param_symbol)
-                .set_resolved_type(resolved_type);
+            links.set_resolved_type(resolved_type);
             if shorter == right {
                 resolved_type = self.instantiate_type(resolved_type, mapper);
-                self.value_symbol_links(rest_param_symbol)
-                    .set_resolved_type(resolved_type);
+                links.set_resolved_type(resolved_type);
             }
             params[longest_count as usize] = rest_param_symbol;
         }

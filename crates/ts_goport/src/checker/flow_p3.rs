@@ -154,13 +154,12 @@ impl Checker {
     pub fn is_exhaustive_switch_statement(&mut self, node: Node) -> bool {
         // flowskip1 verify: an effect site (flow_skip.rs).
         self.flow_skip.effects += 1;
-        let state = self.find_switch_statement_links(node).exhaustive_state();
+        let links = self.switch_statement_links(node);
+        let state = links.exhaustive_state();
         if state == ExhaustiveState::UNKNOWN {
             // Indicate resolution is in process
-            self.switch_statement_links(node)
-                .set_exhaustive_state(ExhaustiveState::COMPUTING);
+            links.set_exhaustive_state(ExhaustiveState::COMPUTING);
             let is_exhaustive = self.compute_exhaustive_switch_statement(node);
-            let links = self.switch_statement_links(node);
             if links.exhaustive_state() == ExhaustiveState::COMPUTING {
                 links.set_exhaustive_state(if is_exhaustive {
                     ExhaustiveState::TRUE
@@ -170,10 +169,9 @@ impl Checker {
             }
         } else if state == ExhaustiveState::COMPUTING {
             // Resolve circularity to false
-            self.switch_statement_links(node)
-                .set_exhaustive_state(ExhaustiveState::FALSE);
+            links.set_exhaustive_state(ExhaustiveState::FALSE);
         }
-        self.find_switch_statement_links(node).exhaustive_state() == ExhaustiveState::TRUE
+        links.exhaustive_state() == ExhaustiveState::TRUE
     }
 
     // Go: checker/flow.go:1949 computeExhaustiveSwitchStatement
@@ -237,7 +235,8 @@ impl Checker {
     // Go: checker/flow.go:1989 getSwitchClauseTypeOfWitnesses
     // PORT: Go nil is an empty list (see computeExhaustiveSwitchStatement).
     pub fn get_switch_clause_type_of_witnesses(&mut self, node: Node) -> List<Name> {
-        let mut result = self.find_switch_statement_links(node).witnesses();
+        let links = self.switch_statement_links(node);
+        let mut result = links.witnesses();
         if result.is_nil() {
             let clauses = node.case_block().clauses().nodes().to_vec();
             let mut witnesses: Vec<Name> = vec![Name::default(); clauses.len()];
@@ -254,7 +253,7 @@ impl Checker {
                 }
             }
             result = List::new(&self.heap, &witnesses);
-            self.switch_statement_links(node).set_witnesses(result);
+            links.set_witnesses(result);
         }
         result
     }
@@ -285,7 +284,8 @@ impl Checker {
 
     // Go: checker/flow.go:2026 getSwitchClauseTypes
     pub fn get_switch_clause_types(&mut self, node: Node) -> List<TypeId> {
-        let mut result = self.find_switch_statement_links(node).switch_types();
+        let links = self.switch_statement_links(node);
+        let mut result = links.switch_types();
         if result.is_nil() {
             let clauses = node.case_block().clauses().nodes().to_vec();
             let mut types: Vec<TypeId> = vec![TypeId::NIL; clauses.len()];
@@ -293,7 +293,7 @@ impl Checker {
                 types[i] = self.get_type_of_switch_clause(*clause);
             }
             result = List::new(&self.heap, &types);
-            self.switch_statement_links(node).set_switch_types(result);
+            links.set_switch_types(result);
         }
         result
     }
@@ -1301,9 +1301,8 @@ impl Checker {
                 if assignment_kind != AssignmentKind::NONE {
                     let symbol = self.get_resolved_symbol(node);
                     if self.is_parameter_or_mutable_local_variable(symbol) {
-                        let pos = self
-                            .find_marked_assignment_symbol_links(symbol)
-                            .last_assignment_pos();
+                        let links = self.marked_assignment_symbol_links(symbol);
+                        let pos = links.last_assignment_pos();
                         if pos == 0 || pos != i32::MAX {
                             let value_declaration = symbol.value_declaration();
                             let referencing_function =
@@ -1316,12 +1315,10 @@ impl Checker {
                             } else {
                                 i32::MAX
                             };
-                            self.marked_assignment_symbol_links(symbol)
-                                .set_last_assignment_pos(last_assignment_pos);
+                            links.set_last_assignment_pos(last_assignment_pos);
                         }
                         if assignment_kind == AssignmentKind::DEFINITE {
-                            self.marked_assignment_symbol_links(symbol)
-                                .set_has_definite_assignment(true);
+                            links.set_has_definite_assignment(true);
                         }
                     }
                 }

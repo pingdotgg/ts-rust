@@ -1552,7 +1552,7 @@ impl Checker {
                 let children_prop_symbol =
                     self.new_symbol(SymbolFlags::PROPERTY, &jsx_children_property_name);
                 // Go `links := c.valueSymbolLinks.Get(childrenPropSymbol)` gives the id here.
-                self.value_symbol_links(children_prop_symbol);
+                let children_links = self.value_symbol_links(children_prop_symbol);
                 let resolved_type;
                 if child_types.len() == 1 {
                     resolved_type = child_types[0];
@@ -1567,8 +1567,7 @@ impl Checker {
                     let union = self.get_union_type(&child_types);
                     resolved_type = self.create_array_type(union);
                 }
-                self.value_symbol_links(children_prop_symbol)
-                    .set_resolved_type(resolved_type);
+                children_links.set_resolved_type(resolved_type);
                 // Fake up a property declaration for the children
                 let children_name = self
                     .factory

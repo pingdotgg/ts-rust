@@ -689,9 +689,9 @@ impl Checker {
                 let mut current = get_enclosing_block_scope_container(node.parent());
                 while current.is_some() {
                     if !is_source_file(current) || is_external_or_common_js_module(current) {
-                        self.node_links(current).set_flags(
-                            self.node_links(current).flags()
-                                | NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER,
+                        self.add_node_check_flags(
+                            current,
+                            NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER,
                         );
                     }
                     current = get_enclosing_block_scope_container(current);
@@ -802,8 +802,7 @@ impl Checker {
             .flags()
             .intersects(NodeCheckFlags::TYPE_CHECKED)
         {
-            self.node_links(node)
-                .set_flags(self.node_links(node).flags() | NodeCheckFlags::TYPE_CHECKED);
+            self.add_node_check_flags(node, NodeCheckFlags::TYPE_CHECKED);
             self.check_grammar_regular_expression_literal(node);
         }
         self.global_reg_exp_type

@@ -712,7 +712,8 @@ impl Checker {
         symbol: SymbolId,
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
-        if self.find_variance_links(symbol).variances().is_nil() {
+        let links = self.variance_links(symbol);
+        if links.variances().is_nil() {
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
             let mut trace = self.tracer.map(|tr| {
@@ -747,9 +748,8 @@ impl Checker {
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
-                if self.find_variance_links(symbol).variances().is_nil() {
-                    let value = self.list_non_nil(&[]);
-                    self.variance_links(symbol).set_variances(value);
+                if links.variances().is_nil() {
+                    links.set_variances(self.list_non_nil(&[]));
                 }
             } else {
                 let save_resolution_start = self.resolution_start;
@@ -822,15 +822,14 @@ impl Checker {
                     }
                     // If variance computation was restarted due to a circularity we may have already
                     // computed variances for this generic type. If so, we exit early.
-                    if !self.find_variance_links(symbol).variances().is_empty() {
+                    if !links.variances().is_empty() {
                         break;
                     }
                     variances[i] = variance;
                 }
                 // Store the results unless a restarted computation has already stored them.
-                if self.find_variance_links(symbol).variances().is_empty() {
-                    let value = self.list_non_nil(&variances);
-                    self.variance_links(symbol).set_variances(value);
+                if links.variances().is_empty() {
+                    links.set_variances(self.list_non_nil(&variances));
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -838,17 +837,13 @@ impl Checker {
                 }
             }
             if let Some(args) = trace.as_mut().and_then(crate::tracing::Pop::args_mut) {
-                let formatted: Vec<String> = self
-                    .find_variance_links(symbol)
-                    .variances()
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect();
+                let formatted: Vec<String> =
+                    links.variances().iter().map(ToString::to_string).collect();
                 args.push(("variances", formatted.into()));
             }
             drop(trace);
         }
-        self.find_variance_links(symbol).variances()
+        links.variances()
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.

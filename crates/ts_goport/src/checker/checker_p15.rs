@@ -676,8 +676,7 @@ impl Checker {
                         self.concat_lists(left_prop.declarations(), right_prop.declarations());
                     let flags = SymbolFlags::PROPERTY | (left_prop.flags() & SymbolFlags::OPTIONAL);
                     let result = self.new_symbol(flags, left_name);
-                    // Go `links := c.valueSymbolLinks.Get(result)` gives the id here.
-                    self.value_symbol_links(result);
+                    let links = self.value_symbol_links(result);
                     // Optimization: avoid calculating the union type if spreading into the exact same type.
                     // This is common, e.g. spreading one options bag into another where the bags have the
                     // same type, or have properties which overlap. If the unions are large, it may turn out
@@ -688,7 +687,7 @@ impl Checker {
                     let right_type_without_undefined =
                         self.remove_missing_or_undefined_type(right_type);
                     if left_type_without_undefined == right_type_without_undefined {
-                        self.value_symbol_links(result).set_resolved_type(left_type);
+                        links.set_resolved_type(left_type);
                     } else {
                         let union = self.get_union_type_ex(
                             &[left_type, right_type_without_undefined],
@@ -696,14 +695,14 @@ impl Checker {
                             TypeAliasId::NIL,
                             TypeId::NIL,
                         );
-                        self.value_symbol_links(result).set_resolved_type(union);
+                        links.set_resolved_type(union);
                     }
-                    self.spread_links(result).set_left_spread(left_prop);
-                    self.spread_links(result).set_right_spread(right_prop);
+                    let spread_links = self.spread_links(result);
+                    spread_links.set_left_spread(left_prop);
+                    spread_links.set_right_spread(right_prop);
                     result.set_declarations(declarations);
                     let name_type = self.value_symbol_links(left_prop).name_type();
-                    self.value_symbol_links(result)
-                        .set_name_type(&self.heap, name_type);
+                    links.set_name_type(&self.heap, name_type);
                     members.set(&self.heap, left_name, result);
                 }
             } else {
@@ -881,24 +880,20 @@ impl Checker {
                         CheckFlags::NONE
                     };
                 let result = self.new_symbol_ex(flags, prop.name(), check_flags);
-                // Go `links := c.valueSymbolLinks.Get(result)` gives the id here.
-                self.value_symbol_links(result);
+                let links = self.value_symbol_links(result);
                 if is_setonly_accessor {
-                    let undefined_type = self.undefined_type;
-                    self.value_symbol_links(result)
-                        .set_resolved_type(undefined_type);
+                    links.set_resolved_type(self.undefined_type);
                 } else {
                     let prop_type = self.get_type_of_symbol(prop);
                     let resolved = self.add_optionality_ex(
                         prop_type, true, /*isProperty*/
                         true, /*isOptional*/
                     );
-                    self.value_symbol_links(result).set_resolved_type(resolved);
+                    links.set_resolved_type(resolved);
                 }
                 result.set_declarations(prop.declarations());
                 let name_type = self.value_symbol_links(prop).name_type();
-                self.value_symbol_links(result)
-                    .set_name_type(&self.heap, name_type);
+                links.set_name_type(&self.heap, name_type);
                 self.mapped_symbol_links(result).set_synthetic_origin(prop);
                 members.set(&self.heap, prop.name(), result);
             }
@@ -945,19 +940,17 @@ impl Checker {
             };
         let result = self.new_symbol_ex(flags, prop.name(), check_flags);
         // Go `links := c.valueSymbolLinks.Get(result)` gives the id here.
-        self.value_symbol_links(result);
+        let links = self.value_symbol_links(result);
         if is_setonly_accessor {
             let undefined_type = self.undefined_type;
-            self.value_symbol_links(result)
-                .set_resolved_type(undefined_type);
+            links.set_resolved_type(undefined_type);
         } else {
             let prop_type = self.get_type_of_symbol(prop);
-            self.value_symbol_links(result).set_resolved_type(prop_type);
+            links.set_resolved_type(prop_type);
         }
         result.set_declarations(prop.declarations());
         let name_type = self.value_symbol_links(prop).name_type();
-        self.value_symbol_links(result)
-            .set_name_type(&self.heap, name_type);
+        links.set_name_type(&self.heap, name_type);
         self.mapped_symbol_links(result).set_synthetic_origin(prop);
         result
     }
@@ -1296,10 +1289,7 @@ impl Checker {
                             .flags()
                             .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER)
                         {
-                            self.node_links(parent).set_flags(
-                                self.node_links(parent).flags()
-                                    | NodeCheckFlags::IN_CHECK_IDENTIFIER,
-                            );
+                            self.add_node_check_flags(parent, NodeCheckFlags::IN_CHECK_IDENTIFIER);
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
                             let mut parent_type_constraint = TypeId::NIL;

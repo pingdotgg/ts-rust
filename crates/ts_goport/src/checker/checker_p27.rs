@@ -1048,16 +1048,15 @@ impl Checker {
         );
         if combined_flags.intersects(ElementFlags::VARIABLE) {
             let number_type = self.number_type;
-            self.value_symbol_links(length_symbol)
-                .set_resolved_type(number_type);
+            let length_links = self.value_symbol_links(length_symbol);
+            length_links.set_resolved_type(number_type);
         } else {
             let mut literal_types: Vec<TypeId> = Vec::new();
             for i in min_length..=(arity as i32) {
                 literal_types.push(self.get_number_literal_type(Number(i as f64)));
             }
             let union = self.get_union_type(&literal_types);
-            self.value_symbol_links(length_symbol)
-                .set_resolved_type(union);
+            length_links.set_resolved_type(union);
         }
         members.set(&self.heap, length_symbol.name(), length_symbol);
         let t = self.new_object_type(ObjectFlags::TUPLE | ObjectFlags::REFERENCE, SymbolId::NIL);

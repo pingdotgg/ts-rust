@@ -195,7 +195,8 @@ impl Checker {
 
     // Go: checker/checker.go:10632 assignParameterType
     pub fn assign_parameter_type(&mut self, parameter: SymbolId, contextual_type: TypeId) {
-        if self.value_symbol_links(parameter).resolved_type().is_some() {
+        let links = self.value_symbol_links(parameter);
+        if links.resolved_type().is_some() {
             return;
         }
         let declaration = parameter.value_declaration();
@@ -214,17 +215,15 @@ impl Checker {
             && declaration.initializer().is_nil()
             && is_optional_declaration(declaration);
         let resolved_type = self.add_optionality_ex(t, false, is_optional);
-        self.value_symbol_links(parameter)
-            .set_resolved_type(resolved_type);
+        links.set_resolved_type(resolved_type);
         if declaration.is_some() && !is_identifier(declaration.name()) {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
-            if self.value_symbol_links(parameter).resolved_type() == self.unknown_type {
+            if links.resolved_type() == self.unknown_type {
                 let binding_pattern_type =
                     self.get_type_from_binding_pattern(declaration.name(), false, false);
-                self.value_symbol_links(parameter)
-                    .set_resolved_type(binding_pattern_type);
+                links.set_resolved_type(binding_pattern_type);
             }
-            let resolved_type = self.value_symbol_links(parameter).resolved_type();
+            let resolved_type = links.resolved_type();
             self.assign_binding_element_types(declaration.name(), resolved_type);
         }
     }
@@ -388,9 +387,9 @@ impl Checker {
             {
                 let mut lexical_scope = get_enclosing_block_scope_container(node);
                 while lexical_scope.is_some() {
-                    self.node_links(lexical_scope).set_flags(
-                        self.node_links(lexical_scope).flags()
-                            | NodeCheckFlags::CONTAINS_CLASS_WITH_PRIVATE_IDENTIFIERS,
+                    self.add_node_check_flags(
+                        lexical_scope,
+                        NodeCheckFlags::CONTAINS_CLASS_WITH_PRIVATE_IDENTIFIERS,
                     );
                     lexical_scope = get_enclosing_block_scope_container(lexical_scope);
                 }
