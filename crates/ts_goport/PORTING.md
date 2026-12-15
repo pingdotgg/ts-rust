@@ -484,59 +484,47 @@ methods reach the AST through it.
 
 ## Program (owned by program.rs)
 
-`core::GoProgram` and `core::GoFile` are fixed. **Pending Theo's approval
-(A1, multi-program plan):** this model replaces one program per process.
-The batch that adds it is not accepted until Theo approves.
+`core::GoProgram` is fixed. **Pending Theo's approval (A1, multi-program
+plan):** this model replaces one program per process. The batch that adds
+it is not accepted until Theo approves.
 
 - `GoProgram` is one program version (Go makes a new `Program` for each
-  edit). It has an `id` (`core::next_program_id`), the file ids in Go order
-  (`source_file_order`), options, binder symbols and its program state. It
-  has no file list.
-- `GoFile` is one file version. The file registry (`ast/store.rs`) owns it
-  from `publish_file_stores` on, or its `FileVersion` for a freeable file
-  version; read it with `ast::go_file(id)` (a `FileRef` guard) or
-  `ast::with_go_file(id, |g| ..)`. Program versions share the file
-  versions they have in common, as Go shares unchanged `SourceFile`
-  objects.
-- The per-version program tables (files by path, file metadata,
-  diagnostics, checker file associations, the declaration diagnostic cache
-  and the Go frontend copies in `GoSharedState`) are in
-  `program::VersionTables`, behind an `Arc` in the leaked `ProgramState`.
-  Read them with `with_tables(|tables| ..)`, which caches the current
-  version's `Arc` in a thread-local, so a hit costs no atomic operation.
-  A closure must not enter another program. An accessor that returned a
-  `&'static` borrow of the tables returns an `Arc` clone
-  (`get_redirect_for_resolution`, `get_project_reference_from_source`,
-  `get_go_symlink_cache`, ...). The program of a one-program process
-  leaks its tables and reads them with no lock or thread-local.
+  edit). It has an `id` (`core::next_program_id`), the options and its
+  program state.
+- `ast::SourceFile` is one parsed file (Go `*ast.SourceFile`). It is in an
+  `Arc`, and every thread can read it and its nodes. The loader, the parse
+  caches and the program versions share the `Arc`, as Go shares the
+  pointer. The file registry (`ast/file_version.rs`) finds the file of a
+  node: `ast::source_file(node)`, `ast::go_file(node.file_index())`.
+- What all threads read of a program version is in
+  `program::VersionTables`, behind an `Arc` in the leaked `ProgramState`:
+  the program files, the checker of each file, the declaration diagnostic
+  cache, and in `GoSharedState` the maps of the frontend program. These are
+  the maps that the loader made (`ProcessedFiles`), shared by `Arc`. No
+  table is made again for a version, and a version from Go's
+  `UpdateProgram` shares every map that the edit did not change.
+  Read the tables with `with_tables(|tables| ..)`, which keeps the `Arc` of
+  the current version in a thread-local, so a hit costs no atomic
+  operation. A closure must not enter another program. The program of a
+  one-program process leaks its tables and reads them with no lock or
+  thread-local.
 - `program::release_program` frees the checker pool, the emit pool, the
   frontend and the tables of a version. The frontend `NewProgram` goes
-  with its last `Rc` holder. Its parses stay: the publish that gives a
-  file its `GoFile` keeps that file's parse, because the `GoFile` borrows
-  it (a freeable file version, below, is the exception). `GoSharedState`
-  owns its copies of the frontend data. The module resolutions are not
-  copied: the frontend keeps them in an `Arc` map of `Arc<ResolvedModule>`,
-  and `GoSharedState` shares that map (a lookup borrows the name through
-  `module::ModeAwareKey`). Each checker worker frees its
-  checker and the synthetic nodes it made (`free_synthetic_nodes`), and
-  each emit thread frees its synthetic nodes. A worker, bind, emit or
-  search thread gets a copy of the tables `Arc` in its `WorkerSeed` and
-  keeps it until it ends, so a thread can finish its work after the
-  release, as a Go goroutine that holds the program does. A read of a
-  released version's tables on a thread with no copy panics ("program
-  version N is released"). `GOPORT_KEEP_VERSION_TABLES=1` keeps them (A/B
-  runs and a field fallback). The `GoProgram` shell and the static file
-  versions (the first version of each file, but a leased one, below) stay
-  leaked for now. A
-  one-program process forgets its checkers and the
-  synthetic nodes of both pools at the end, like Go. Watch mode uses
+  with its last `Rc` holder. Each checker worker frees its checker and the
+  nodes that it made (`free_synthetic_nodes`), and each emit thread frees
+  the nodes that it made. A worker, bind, emit or search thread gets a
+  copy of the tables `Arc` in its `WorkerSeed` and keeps it until it ends,
+  so a thread can finish its work after the release, as a Go goroutine
+  that holds the program does. A read of a released version's tables on a
+  thread with no copy panics ("program version N is released").
+  `GOPORT_KEEP_VERSION_TABLES=1` keeps them (A/B runs and a field
+  fallback). The `GoProgram` shell and the static files (below) stay
+  leaked. A one-program process forgets its checkers and the nodes of both
+  pools at the end, like Go. Watch mode uses
   `program::release_program_in_background`: the old checker pool stops
   without a wait, and the old checkers are freed on the pool threads while
   the new build runs. A full build keeps the old frontend program until
-  after the status report, so its free is not in the rebuild time. From
-  its second build on, `tsc --watch` makes the new parses of published
-  paths freeable file versions (below, watchfree1), so a rebuild frees the
-  versions it replaced, as Go's GC does.
+  after the status report, so its free is not in the rebuild time.
 - The parse tasks of a load go with the loader. Go's garbage collector
   frees them. Here the `sub_tasks` and `loaded_task` links make an `Rc`
   cycle when files import each other, so the `FilesParser` drop takes
@@ -549,131 +537,75 @@ The batch that adds it is not accepted until Theo approves.
   and the parse tasks of a load. The dispatch loop drops them after each
   message, while no message waits (`drop_garbage`); more than 16 are
   dropped even when messages wait. Other threads drop them at once.
-- Freeable file versions (lsshells M3a to M3d, `ast/file_version.rs`). In
-  a language server or API process (`project::new_session`), a parse cache
-  parse of a path that a publish on this thread published before gets a
-  `FileVersion`. An API source file lease (`acquire_source_file`, apimem1)
-  notes its path before its parse, so its parse gets one even as the first
-  version of the path, and the release of its last lease frees it, as Go's
-  GC frees the leased `*ast.SourceFile` (`project::drop_released_lease`).
-  In a `tsc --watch` process (`Watcher::start`,
-  `ast::set_watch_process`; watchfree1) each build does the same for its
-  new parses (`program::mark_freeable_parses`), and parses ahead
-  (prefetch) only in a build with an empty source file cache: the first
-  build, and a build after an overflow or a config change. A parse
-  worker's parse of a published path is then a freeable parse too
-  (`CompilerHost::freeable_worker_parses`, watchcfg1 round c): its detached
-  store owns its nodes and its text is shared, so the file version frees
-  it, and a worker parse that the loader does not take is freed with the
-  pool after the load. Go parses every file again after a config change. Here the build after it keeps the parse of a file whose
-  text is the same and that has no diagnostics in the last snapshot
-  (`WatchCompilerHost::reuse_parse`, watchcfg1; Go's error summary groups
-  errors by file object, and a copied diagnostic keeps the old one), when
-  its parse options are the same or differ only in module indicator
-  options that its parse did not read (a file with an import or export):
-  then it keeps a copy with the new options (`parser::parse_with_options`,
-  the parse worker rule of `read_module_indicator_options`). The parse
-  workers skip these parses (`cached_source_file_refs`, each for the module
-  indicator options that it read, `FileRefs::of_kept_parse`) and parse the
+- Static and freeable files (`ast/file_version.rs`). A static file lives
+  until the process ends. All files of a one-program process are static,
+  and so is the first parse of each path in the other processes. A freeable
+  file is a later parse of a path in a language server, API or watch
+  process (`ast::freeable_path`; `tsc --watch` and `tsc -b --watch` set
+  `ast::set_watch_process`). It dies with its last `Arc`, as Go's GC frees
+  a file. The holders are the parse caches, the frontend program, the
+  `VersionTables` of each program version that has the file, an API lease,
+  and what keeps diagnostics (below). An API lease (`acquire_source_file`)
+  notes its path before the parse, so its file is freeable even as the
+  first parse of the path.
+  A file owns the memory of its parse, its bind and its caches (lazy JSDoc,
+  tokens, API and language service data: `SourceFile::caches`), so all of
+  it goes with the file. A read of a node does not ask the registry, so a
+  thread reads the nodes of a freeable file only while a holder lives. Two
+  guards help: a thread that reads a freeable file pins it until the next
+  pin release (`release_file_version_pins`: when a `ReleasedProgram` drops,
+  and after the answer when a lease ends) or its own end, and the memory of
+  a dead file stays until the second pin release after its death. A read
+  of a dead file by its id panics ("file version N is released"). File ids
+  are never used again.
+  `GOPORT_FREE_FILE_VERSIONS=0` makes all files static, and `=1` makes
+  later parses freeable in any process (`goport_multiprog`).
+- Parses that watch mode keeps (not in Go, for time). Go `tsc --watch`
+  parses every file again after a config change. Here that build keeps the
+  parse of a file whose text is the same and that has no diagnostics in
+  the last snapshot (`WatchCompilerHost::reuse_parse`; Go's error summary
+  groups errors by file object, and a copied diagnostic keeps the old
+  one). Its parse options must be the same, or differ only in the module
+  indicator options while the parse did not read them
+  (`SourceFileInfo::is_parse_with`). The parse workers skip the parses
+  that the host keeps (`CompilerHost::cached_source_files`) and parse the
   other files, as Go does on goroutines. The watch file system is not the
   plain OS file system, so a changed lib is a live parse, not a
   `lib_parse.bin` load. A diagnostic that a watch build copies from the
-  last build (Go `repopulateDiagnosticsOfFile`) points at the file
-  versions of the build that made it, and Go prints it from them: the new
-  snapshot holds them (`Snapshot::held_file_versions`). `tsc -b --watch`
-  (`Orchestrator::start`) does the same for the program of each task. Go
-  parses every file of each project that it builds again in each cycle
-  (`resetCaches`); here a file keeps its parse while its modification time
-  does not change, no watch event names it and no build wrote it since the
-  parse (`BuildHost::watch_source_file`, as Go `tsc --watch` keeps its
-  files; the end of each build drops the kept parses of the files that it
-  wrote, `BuildHost::drop_written_watch_sources`), so a cycle parses only
-  the changed files, on the loading thread.
+  last build (Go `repopulateDiagnosticsOfFile`) points at the files of the
+  build that made it, and Go prints it from them: the new snapshot holds
+  them (`Snapshot::held_file_versions`).
+  `tsc -b --watch`: Go parses every file of each project that it builds
+  again in each cycle (`resetCaches`). Here a file keeps its parse while
+  its modification time does not change, no watch event names it and no
+  build wrote it since the parse (`BuildHost::watch_source_file`,
+  `BuildHost::drop_written_watch_sources`), so a cycle parses only the
+  changed files, on the loading thread.
   A `.d.ts` or `.json` file still comes through `source_files` (Go
   `sourceFiles`) first, which keeps the first parse of a cycle until the
   cycle ends, as in Go: a project that builds beside an upstream project
   (no reference) can read the upstream `.d.ts` before that build writes
   it, and a downstream project of the same cycle then gets the old parse
   (bwsig1, `build_watch_keeps_the_first_dts_parse_of_a_cycle`).
-  A config change keeps the parses too: their key holds the parse options,
-  and a parse with other module indicator options that it did not read is
-  kept as a copy, as in `tsc --watch`
-  (`BuildHost::keep_watch_sources_for_config_change`). A config change
-  that gives a project other module indicator inputs
-  (`ModuleIndicatorInputs`) drops the kept parses of that project's files
-  that read their options when the file's options under the new inputs
-  are not those of the parse
-  (`BuildHost::drop_kept_parses_whose_module_indicator_options_change`);
-  the parses of the other projects stay. An overflow drops all. Parse
-  workers parse ahead in the first build and in the cycles with a config
-  change or an overflow (`BuildHost::prefetch`); they skip the kept
-  parses, as in `tsc --watch`.
-  A task keeps the versions that its errors point at until its next build
-  or a reset of its status (`BuildTask::held_file_versions`). A file
-  version's parse holds it (`ParsedSourceFile::version`), and so do the
-  `VersionTables` of each program version that has the file, so a
-  seeded thread keeps it too. A thread that reads it pins it until the
-  next pin release (`release_file_version_pins`: run when a
-  `ReleasedProgram` drops, and after the answer when a lease release lets
-  go of the last holder of a freeable parse,
-  `release_file_version_pins_later`) or its end, and a `FileRef` guard
-  holds it. The
-  registry keeps a `Weak`. At publish the version takes its `FileStore`
-  and its `GoFile` (M3b). Its node records and kids (`NodeRecord`,
-  `NodeKids`; 40 bytes per node, and 2 in the kind column) are in its node shell, the registry
-  block of its id (a pooled block, AST node records step 4), so a header or child
-  read of the edited file stays inline (a pinned read per node read made
-  edits 3 to 4 ms slower); the child link column is dropped, and the
-  binder's child walk reads the node data. With owned nodes (M3c; on by
-  default in a language server or API process since M3g,
-  `GOPORT_OWNED_NODES=0` turns them off) its parse was a freeable parse
-  (`enter_freeable_parse`, opened by the parse cache), so its store owns
-  its astdata nodes, list table, JSDoc cache and parse diagnostics
-  (`OwnedAst`), and they are freed with its store, when the version dies
-  or after it on a free thread (`FileVersion::take_data`); its node data
-  reads are pinned reads, and its lists are `StoreList` handles. Only with
-  them do 1000-edit sessions pass memory. Their cost against R139 (M3g, pin B):
-  session instructions +6.40% on effect and +4.68% on query-core (+2.2%
-  with owned nodes off); edit median +0.5 to +2.1 ms on effect and +0.8 to
-  +1.7 ms on query-core in 200-edit sessions, +0.9 ms (query-core) and
-  +1.0 to +1.2 ms (effect) in 1000-edit sessions. The CLI costs
-  (instructions: query +1.38%, hono +0.48%, zod +0.18%, effect +0.19%)
-  come from the M3 merge, not from owned nodes. The planned fix of the
-  read cost is the AST node records plan
-  (`target/continuation-r97-goport/ast-design/study.md`). A prefetched parse keeps its
-  nodes leaked (its node column is in the shell), and so does every parse
-  with owned nodes off, as before M3c. Its
-  `SourceFileInfo` owns copies of
-  the parse lists (`KeptData::Owned`), so the publish keeps no parse, and
-  its name table, position map, declaration map and identifier set are
-  fields of the version, as in Go. When its last holder lets go, the store
-  and the `GoFile` are freed, a later read of the id panics, and each
-  per-file
-  thread-local map (`PerFileMap`: `SOURCE_FILE_DATA`, `TOKEN_CACHES`,
-  `TOKEN_FACTORIES`, `NODE_IDS`, `SUBTREE_FACTS`, `JOINED_TEXT`,
-  `DECORATORS`) forgets the entries of the file at its next write. Its
-  symbols and tables in the binder lineage are whole chunks of its own
-  (M3d); after it dies, the next bind frees them, and a read of one of its
-  symbol or table ids panics (index out of bounds). Its pooled block goes
-  back to the pool (see "Pooled node blocks" above); its small `BlockFile`,
-  its foreign parents and its text stay leaked for now. The first publish, the
-  first version of each file (but a leased one, above) and every CLI
-  publish except `tsc --watch` and `tsc -b --watch` never get one.
-  `GOPORT_FREE_FILE_VERSIONS=0` turns this off, `=1` turns it on in any
-  process; there `update_program_version` (`goport_multiprog`) also gives
-  each new parse of a published path a version, so a leak record can
-  measure it.
+  A config change keeps the parses too
+  (`BuildHost::keep_watch_sources_for_config_change`). When it gives a
+  project other module indicator inputs (`ModuleIndicatorInputs`), the
+  kept parses of that project's files that read their options go, unless
+  the new inputs give the same options
+  (`BuildHost::drop_kept_parses_whose_module_indicator_options_change`).
+  An overflow drops all. The parse workers parse ahead in the first build
+  and in the cycles with a config change or an overflow
+  (`BuildHost::prefetch`).
+  A task keeps the files that its errors point at until its next build or
+  a reset of its status (`BuildTask::held_file_versions`).
 - A `tsc -b` build (`goport_build`, `tsgo -b`) is a multi-program process,
   like Go: each project's program is a version made with `new_program` and
   `program::new_program_version`, and it is released when its task
   reports. The build host shares its parsed `.d.ts` and `.json` files
   between the programs, and the parse workers of a later program do not
-  parse them again (`CompilerHost::cached_source_file_names`, not in Go).
-  A file that one program parsed and left out (a deduplicated package)
-  can be a program file of a later one, so the build
-  host notes each parse that it keeps (`program::note_parsed_source_file`)
-  and a publish gives it its complete `GoFile`. The publish asserts that
-  every program file is a source file. The programs are made on one
+  parse them again (`CompilerHost::cached_source_files`, not in Go). A file
+  that one program parsed and left out (a deduplicated package) can be a
+  program file of a later one. The programs are made on one
   thread, but each program's check starts on its own checker pool when
   the program is made (`incremental::Program::start_check`), and a
   released pool frees its checkers in the background
@@ -705,10 +637,9 @@ The batch that adds it is not accepted until Theo approves.
   wait for the d.ts twins and the emit pool,
   `program::send_checker_barrier`), in the order they end, or in build
   order when the outputs of the tasks overlap. A project's emit
-  runs on its own checker threads and its own emit pool
-  (see Threads): the emit resolver needs the file's checker, which lives
-  on its worker thread, and synthetic nodes are thread-local
-  (`ast/synthetic.rs`).
+  runs on its own checker threads and its own emit pool (see Threads):
+  the emit resolver needs the file's checker, which lives on its worker
+  thread.
 
   Known gaps (README "Known problems", K2). Go loads the programs of the
   started tasks at the same time; here they load one at a time on one
@@ -881,7 +812,7 @@ The batch that adds it is not accepted until Theo approves.
   main and with the fallback (`t3-incremental-bench.sh -c web-global`, wall
   medians of 5 runs: 2.40 -> 4.97 s on main, 2.42 -> 5.18 s with it).
 
-`program.rs` defines `SourceFileInfo`, `load`, `bind_all`, the Go
+`program.rs` defines `load`, `bind_all`, the Go
 `Program` methods as free functions with Go snake names (`get_resolved_module(file, name, mode)` ->
 `*module.ResolvedModule` port as `Option<ResolvedModule>` struct with Go
 fields, `get_source_file_for_resolved_module(name) -> Node`, ...), the
@@ -1152,25 +1083,18 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   panics on a thread with no current program.
 - Programs and the program state are read only after load, so they hold
   only thread-safe data (`Arc`, `OnceLock`, `Mutex`).
-- Files bind in parallel, each into its own arena, and join the binder
-  lineage in file order (`program::bind_all`). The ids equal a serial bind.
-  A file version binds once (Go `BindOnce`): a later program version binds
-  only its new file versions and adds them to the same lineage. The
-  program's binder symbols (`program::bound_symbols()`, a `BoundSymbols`
-  guard) are a copy of the lineage in its `VersionTables`, so a release
-  frees them (lsshells M2c). A freeable file version starts and ends on a
-  chunk start (`SymbolArena::end_chunk`), so its ids and the ids after it
-  skip to that start, and its chunks are freed when it dies (M3d). Ids are
-  never used again.
+- Files bind in parallel (`program::bind_all`). A bind writes only the
+  memory of its file: the symbols, the flow nodes and the bind fields of
+  the nodes. A file binds once (Go `BindOnce`), so a later program version
+  binds only its new files.
 - Each program has its own checker pool. Each checker is made on its own
   worker thread and stays there (Go `checkerPool`: 4 checkers, file `i`
   goes to checker `i % 4`). The loading thread sends jobs and merges the
   results in file order. `program::release_program` joins the workers of
   the pool; the released program must not be current on the calling thread.
-- Thread-local state (synthetic nodes, node and symbol ids, lazy JSDoc,
-  caches) is per thread. A worker starts from a copy of the loading
-  thread's state (`WorkerSeed`), so each checker's results depend only on
-  its own files, not on thread timing.
+- Every thread can read the nodes of every parsed file, and of a synthetic
+  tree while its owner lives (`ast/heaps.rs` has the owners). A worker
+  starts with the current program and its tables (`WorkerSeed`).
 - Symbol ids: Go has two kinds (ts#64711). A `valueSymbolLinks` read (Go
   `symbolLinkStore`) gives a symbol that has no id a block id: 2^48 + n,
   from a block of 256 ids that the store's generator takes from the block
@@ -1313,8 +1237,8 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   the module specifier caches per program (`modulespecifiers/host.rs`), so
   checkers of different programs do not share them.
 - The Go frontend program is not thread-safe. Only the loading thread reads
-  it (one frontend per program version); checker code reads the copies in
-  `program::go_frontend::GoSharedState`.
+  it (one frontend per program version); checker code reads the maps that
+  it shares with `program::go_frontend::GoSharedState`.
 - Emit (`emitter/`, `transformers/`, `printer/`, `bin/goport_emit.rs`)
   runs each file on its checker's thread with no checker borrowed
   (`program::run_on_checker_threads_for_files`); the emit resolver borrows
