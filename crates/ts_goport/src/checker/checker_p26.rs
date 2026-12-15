@@ -8,6 +8,7 @@ use crate::checker::recheck::Call;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use goport_cell::atom::Known;
+use goport_cell::writers::allow;
 
 const ZERO: Known = Known::new("0");
 const LENGTH: Known = Known::new("length");
@@ -1118,8 +1119,11 @@ impl Checker {
                 self.create_computed_enum_type(symbol)
             };
             if enum_type.flags().intersects(TypeFlags::UNION) {
-                enum_type.set_flags(enum_type.flags() | TypeFlags::ENUM_LITERAL);
-                enum_type.set_symbol(symbol);
+                // Another thread can have made the union, for the same symbol.
+                allow(|| {
+                    enum_type.set_flags(enum_type.flags() | TypeFlags::ENUM_LITERAL);
+                    enum_type.set_symbol(symbol);
+                });
             }
             enum_type = self.finish(frame, declared_type, enum_type);
         }

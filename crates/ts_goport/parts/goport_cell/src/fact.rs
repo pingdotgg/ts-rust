@@ -20,6 +20,7 @@ use crate::heap::{EMPTY, NIL, raw, units};
 use crate::list::Word;
 use crate::shared::pause;
 use crate::stress::{Place, pause_at};
+use crate::writers::{self, Shared};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -160,6 +161,7 @@ impl<'a, T: Word> FactIn<'a, T> {
     // cycles in the checker.
     #[inline]
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn put(self, value: T, shared: bool) -> T {
         if shared {
             return self.publish(value);
@@ -172,8 +174,10 @@ impl<'a, T: Word> FactIn<'a, T> {
     /// not to `u32::MAX`. Only while no other thread can reach the object: in
     /// a new object, and in each object when the threads share none.
     #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn init(self, value: T) {
         debug_assert!(value.to_bits() != BUSY, "the value of a fact is wrong");
+        writers::check(self.object);
         self.store(value.to_bits());
     }
 
@@ -254,6 +258,7 @@ impl FactIn<'_> {
     #[inline(always)]
     fn publish_first(self, value: u32) -> u32 {
         self.check(value);
+        writers::note(value);
         match raw::swap32(self.object, usize::from(self.offset), NIL, value) {
             NIL => value,
             BUSY => self.publish_after_wait(value),
@@ -310,6 +315,7 @@ impl FactIn<'_> {
 pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
     for write in &*group {
         write.fact.check(write.value);
+        writers::note(write.value);
     }
     // Stable: the last write of a fact stays the last.
     group.sort_by_key(|write| write.fact.key());
@@ -332,7 +338,9 @@ pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
         }
     }
     pause_at(Place::Taken);
+    let shared = Shared::new();
     fill();
+    drop(shared);
     for write in &group[..taken] {
         write.fact.store(write.value);
     }

@@ -1071,6 +1071,10 @@ impl Checker {
             errors,
             foreign_nodes,
         } = start;
+        // The start has these nodes when it is over.
+        if foreign_nodes.is_some() {
+            goport_cell::writers::begin();
+        }
         let [
             subtype_relation,
             strict_subtype_relation,

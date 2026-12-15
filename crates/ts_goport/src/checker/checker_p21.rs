@@ -5,6 +5,7 @@
 
 use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
+use goport_cell::writers::allow;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 
@@ -1602,9 +1603,12 @@ impl Checker {
                 new_return_signature.set_type_parameters(inferred_type_parameters);
                 let new_return_type = self.get_or_create_type_from_signature(new_return_signature);
                 let instantiated_mapper = instantiated_signature.mapper();
-                new_return_type
-                    .as_object_type()
-                    .set_mapper(instantiated_mapper);
+                // No other thread has the signature, so none has its type.
+                allow(|| {
+                    new_return_type
+                        .as_object_type()
+                        .set_mapper(instantiated_mapper);
+                });
                 let new_instantiated_signature = self.clone_signature(instantiated_signature);
                 new_instantiated_signature
                     .resolved_return_type()

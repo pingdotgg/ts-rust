@@ -1086,7 +1086,6 @@ impl Checker {
         // TypeParameters() is allTypeParameters without the trailing this type.
         let resolved_type_arguments = self.list(&type_parameters);
         let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
-        let _ = self.set_final(Instantiation(key, 0), t);
         type_parameters.push(this_type);
         t.set_this_type(this_type);
         t.set_all_type_parameters(self.list(&type_parameters));
@@ -1100,6 +1099,7 @@ impl Checker {
         t.set_fixed_length(fixed_length);
         t.set_combined_flags(combined_flags);
         t.set_readonly(readonly);
+        let _ = self.set_final(Instantiation(key, 0), t);
         t
     }
 
