@@ -1,3 +1,4 @@
+use crate::checker::infer_memo::{InferenceAction, InferenceCall};
 use crate::checker::inference_p2::NormalizedSlot;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -508,6 +509,11 @@ pub struct InferenceState {
     // this pooled state. An empty slot holds pair 0, which no real pair is.
     pub definitely_unrelated: Option<DefinitelyUnrelatedCache>,
     pub generation: u64,
+    // PORT: perf. Not in Go. The mark of the open action of `invoke_once`,
+    // while it has only made calls, and the calls of all open actions
+    // (`Checker::infer_action`). Both are empty after a walk.
+    pub open_action: Option<u64>,
+    pub calls: Vec<InferenceCall>,
     pub next: Option<Rc<RefCell<InferenceState>>>,
 }
 
@@ -546,6 +552,8 @@ impl Checker {
                 target_stack,
                 definitely_unrelated: _,
                 generation,
+                open_action: _,
+                calls: _,
                 next,
             } = &mut *guard;
             // Go `clear(n.visited)`. It writes no slot (see
@@ -607,6 +615,7 @@ impl Checker {
             // We are inferring from an 'any' type. We want to infer this type for every type parameter
             // referenced in the target type, so we record it as the propagation type and infer from the
             // target to itself. Then, as we find candidates we substitute the propagation type.
+            self.infer_memo.ask();
             let save_propagation_type = n.propagation_type;
             n.propagation_type = source;
             self.infer_from_types(n, target, target);
@@ -719,6 +728,7 @@ impl Checker {
         }
         if target.flags().intersects(TypeFlags::TYPE_VARIABLE) {
             // Skip inference if the source is "blocked", which is used by the language service to
+            self.infer_memo.ask();
             // prevent inference on nodes currently being edited.
             if self.is_from_inference_blocked_source(source) {
                 return;
@@ -1090,7 +1100,7 @@ impl Checker {
         n: &mut InferenceState,
         source: TypeId,
         target: TypeId,
-        action: fn(&mut Checker, &mut InferenceState, TypeId, TypeId),
+        action: InferenceAction,
     ) {
         let key = InferenceKey {
             source,
@@ -1099,6 +1109,7 @@ impl Checker {
             contravariant: n.contravariant,
             bivariant: n.bivariant,
         };
+        self.log_call(n, (key, action));
         // PORT: the insert after a miss finds the probed slots in cache.
         {
             let s = &mut *n;
@@ -1135,7 +1146,7 @@ impl Checker {
         }
         let expanding_flags = n.expanding_flags;
         if expanding_flags != ExpandingFlags::BOTH {
-            action(self, n, source, target);
+            self.infer_action(n, key, action);
         } else {
             n.inference_priority = InferencePriority::CIRCULARITY;
         }

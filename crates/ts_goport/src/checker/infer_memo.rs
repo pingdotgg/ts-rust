@@ -1,13 +1,17 @@
-//! A memo of whole inference walks (`infer_types`).
+//! Two memos of inference walks (`infer_types`).
 //!
-//! Not in Go. Go walks the same source and target again and again: each use
-//! of `Schema.optional(..)` in the same contextual type infers from the same
-//! contextual return type, from inferences without candidates.
+//! Not in Go. Go walks the same pairs of types again and again: each use of
+//! `Schema.optional(..)` in the same contextual type infers from the same
+//! contextual return type, from inferences without candidates, and most
+//! walks go through the members of the same few interfaces.
+//! - `InferMemo::walks` has the inferences after a whole walk. Its key is
+//!   the source, the target, the start priority and the inferences before
+//!   the walk.
+//! - `InferMemo::actions` has the calls that an action of `invoke_once`
+//!   made, by the `InferenceKey` of the action.
 //!
-//! A walk is a function of its source, its target, the start priority, the
-//! inferences of its context (this is the key) and the state of the checker.
-//! It is kept only when it left the checker as it was and read only values
-//! that are final, so Go's next walk with the same key takes the same path:
+//! Work is kept only when it left the checker as it was and read only values
+//! that are final. Then Go takes the same path the next time:
 //! - It allocated nothing in the heap. All types, symbols, signatures,
 //!   mappers and their lists live there. So it made no type, and filled no
 //!   lazy field with a new object.
@@ -18,19 +22,26 @@
 //!   (`ConstTypeVariableMemo::mark`), a return type or a signature in
 //!   resolution, the empty variance list of an open computation, the answer
 //!   "not empty" for an anonymous type without members, an inference of
-//!   another context, a checked expression.
+//!   another context, the cache of an active mapper, a checked expression.
 //! - No call was open that shows a part of its result before its end
 //!   (`partial`): base types, members, late-bound members, and the flag of a
 //!   reduced intersection.
 //! - No later write changed a last-writer-wins field that it can have read
-//!   (`ConstTypeVariableMemo::overwrites`, a part of the key).
+//!   (`ConstTypeVariableMemo::overwrites`).
 //!
-//! The other lazy fields get one value, once. The walk itself changes only
-//! the priority, the top level flag and the candidates of the inferences
-//! (Go inferFromTypes, inference.go:154), and Go clears the cached inferences
-//! exactly when one of these changes (clearCachedInferences). So a kept walk
-//! is the record of the inferences after it.
+//! The other lazy fields get one value, once.
+//!
+//! A walk itself changes only the priority, the top level flag and the
+//! candidates of the inferences (Go inferFromTypes, inference.go:154), and Go
+//! clears the cached inferences exactly when one of these changes
+//! (clearCachedInferences). So the inferences after it are all of its result.
+//!
+//! An action that is kept also read nothing of the `InferenceState` that is
+//! not in its key (`ask`), outside of its calls of `invoke_once`. So these
+//! calls are all of its result. They run as in Go: `visited`, the stacks and
+//! the priorities are those of the current walk.
 
+use crate::checker::inference_p1::InferenceKey;
 use crate::prelude::*;
 
 /// Walks with fewer steps (calls of `infer_from_types`) are not kept: the
@@ -39,44 +50,53 @@ const MIN_STEPS: u32 = 16;
 /// Calls with more inferences are not kept.
 const MAX_INFERENCES: usize = 8;
 
+/// The action of `invoke_once`.
+pub type InferenceAction = fn(&mut Checker, &mut InferenceState, TypeId, TypeId);
+/// A call of `invoke_once`.
+pub type InferenceCall = (InferenceKey, InferenceAction);
+
 /// `Checker::infer_memo`.
 #[derive(Default)]
 pub struct InferMemo {
     /// The key of a walk to the inferences after it (`push_inferences`). An
     /// empty list: it changed nothing.
     walks: FxHashMap<Box<[u32]>, Box<[u32]>>,
+    /// The buffer of the last key of `walks`.
+    key: Vec<u32>,
+    /// The key of an action to its calls: a range of `calls`.
+    actions: FxHashMap<InferenceKey, (u32, u32)>,
+    calls: Vec<InferenceCall>,
+    /// The `ConstTypeVariableMemo::overwrites` of `actions`.
+    overwrites: u32,
     /// Calls of `infer_from_types`.
     pub steps: u32,
     /// Moves when a value is read that can still change.
     pub unsettled: u32,
     /// The open calls that show a part of their result before their end.
     pub partial: u32,
-    /// The buffer of the last key.
-    key: Vec<u32>,
+    asked: std::cell::Cell<u32>,
 }
 
-/// What a walk must leave as it was to be kept.
-#[derive(PartialEq, Eq)]
-struct Mark {
-    heap: u64,
-    instantiations: u32,
-    total_instantiations: u32,
-    diagnostics: i32,
-    unsettled: (u32, u64),
+impl InferMemo {
+    /// Notes that an action reads the inferences or changes the state of the
+    /// walk.
+    #[inline]
+    pub fn ask(&self) {
+        self.asked.set(self.asked.get().wrapping_add(1));
+    }
 }
 
 impl Checker {
-    fn infer_memo_mark(&self) -> Mark {
-        Mark {
-            heap: self.heap.mark(),
-            instantiations: self.instantiation_count,
-            total_instantiations: self.total_instantiation_count,
-            diagnostics: self.diagnostics.count as i32 + self.suggestion_diagnostics.count as i32,
-            unsettled: (
-                self.infer_memo.unsettled,
-                self.const_type_variable_memo.mark,
-            ),
-        }
+    /// Moves when the checker makes, instantiates or reports something, or
+    /// reads a value that can still change. A sum: each part only grows.
+    #[inline]
+    fn infer_memo_mark(&self) -> u64 {
+        self.heap.mark()
+            + u64::from(self.total_instantiation_count)
+            + self.diagnostics.count as u64
+            + self.suggestion_diagnostics.count as u64
+            + u64::from(self.infer_memo.unsettled)
+            + self.const_type_variable_memo.mark
     }
 
     /// Appends all that a walk reads and writes of the inferences of `n`.
@@ -102,6 +122,11 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) {
+        // With a blocked source (`is_from_inference_blocked_source`, only in
+        // the language service) a walk infers less.
+        if !self.skip_direct_inference_nodes.is_empty() {
+            return self.infer_from_types(s, source, target);
+        }
         if !target.long_inference() {
             let steps = self.infer_memo.steps;
             self.infer_from_types(s, source, target);
@@ -164,5 +189,65 @@ impl Checker {
         }
         self.reliability_flags |= flags;
         self.infer_memo.key = key;
+    }
+
+    /// `infer_memo_mark` with the reads of the inference state.
+    #[inline]
+    fn action_mark(&self) -> u64 {
+        self.infer_memo_mark() + u64::from(self.infer_memo.asked.get())
+    }
+
+    /// Notes a call of `invoke_once` for the open action.
+    #[inline]
+    pub fn log_call(&mut self, n: &mut InferenceState, call: InferenceCall) {
+        if n.open_action.is_some() {
+            if n.open_action == Some(self.action_mark()) {
+                n.calls.push(call);
+            } else {
+                n.open_action = None;
+            }
+        }
+    }
+
+    /// Runs the action of `invoke_once`, or makes the calls that it made the
+    /// last time.
+    pub fn infer_action(
+        &mut self,
+        n: &mut InferenceState,
+        key: InferenceKey,
+        action: InferenceAction,
+    ) {
+        let caller = n.open_action.take();
+        let overwrites = self.const_type_variable_memo.overwrites;
+        if self.infer_memo.overwrites != overwrites {
+            self.infer_memo.overwrites = overwrites;
+            self.infer_memo.actions.clear();
+        }
+        if let Some(&(start, end)) = self.infer_memo.actions.get(&key) {
+            for i in start..end {
+                let (call, action) = self.infer_memo.calls[i as usize];
+                (n.priority, n.contravariant, n.bivariant) =
+                    (call.priority, call.contravariant, call.bivariant);
+                self.invoke_once(n, call.source, call.target, action);
+            }
+            (n.priority, n.contravariant, n.bivariant) =
+                (key.priority, key.contravariant, key.bivariant);
+        } else {
+            let start = n.calls.len();
+            n.open_action = Some(self.action_mark());
+            action(self, n, key.source, key.target);
+            if n.open_action == Some(self.action_mark())
+                && self.infer_memo.partial == 0
+                && self.reliability_flags == RelationComparisonResult::NONE
+            {
+                let memo = &mut self.infer_memo;
+                let first = memo.calls.len() as u32;
+                memo.calls.extend_from_slice(&n.calls[start..]);
+                memo.actions.insert(key, (first, memo.calls.len() as u32));
+            }
+            n.calls.truncate(start);
+        }
+        // The work of the calls is not work of the caller.
+        n.open_action = caller.map(|_| self.action_mark());
     }
 }

@@ -1419,6 +1419,7 @@ impl Checker {
     // Go: checker/inference.go:1531 getInferenceInfoForType
     pub fn get_inference_info_for_type(&self, n: &InferenceState, t: TypeId) -> Option<usize> {
         if t.flags().intersects(TypeFlags::TYPE_VARIABLE) {
+            self.infer_memo.ask();
             let t = self.get_non_distributed_type_parameter(t);
             for (i, inference) in self
                 .inference_context(n.inferences)
