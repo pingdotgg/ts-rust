@@ -163,10 +163,11 @@ mod region {
         let _ = (at, len);
     }
 
-    /// Gives the memory of `len` bytes at `at` back. It then reads as zeros.
-    pub fn release(at: usize, len: usize) {
+    /// Makes `len` bytes at `at` zeros. Without `keep`, the system gets the
+    /// memory.
+    pub fn release(at: usize, len: usize, keep: bool) {
         // On macOS, a new mapping for each chunk costs more than the zeros.
-        let zeros = if cfg!(target_vendor = "apple") {
+        let zeros = if keep || cfg!(target_vendor = "apple") {
             at..at
         } else {
             // SAFETY: the range is one chunk inside the region, and the
@@ -236,7 +237,7 @@ mod region {
     }
     pub fn fill(_at: usize, _len: usize) {}
 
-    pub fn release(at: usize, len: usize) {
+    pub fn release(at: usize, len: usize, _keep: bool) {
         // SAFETY: `at..at + len` is a chunk that `take_pages` gave out, so it
         // is live memory, and its `Bump` is being dropped.
         #[allow(unsafe_code)]
@@ -410,6 +411,16 @@ fn add_range(free: &mut Vec<(u32, u32)>, page: u32, pages: u32) {
     }
 }
 
+/// The pages of `FREE` that kept their memory (`free_chunk`).
+#[cfg(target_pointer_width = "64")]
+static KEPT: AtomicU32 = AtomicU32::new(0);
+/// At most so many pages (32 MiB). The system gets the rest.
+// PERF: `tsc -b` drops a program and its checkers for each project. A page
+// that goes to the system and comes back costs more than its zeros, and all
+// threads stop for it. 40 small projects: half the page faults.
+#[cfg(target_pointer_width = "64")]
+const KEEP: u32 = (32 << 20) / PAGE as u32;
+
 /// The pages that this thread took from the region and that no `Bump` has.
 #[cfg(target_pointer_width = "64")]
 struct Run {
@@ -507,7 +518,24 @@ fn free_pages(n: u32) -> Option<u32> {
     } else {
         free[i] = (page + n, pages - n);
     }
+    // They can be pages without memory. So `KEPT` can be too small, by as
+    // much as the living owners have. Only this makes it smaller, and only
+    // one thread has the lock.
+    let kept = KEPT.load(Ordering::Relaxed);
+    KEPT.fetch_sub(kept.min(n), Ordering::Relaxed);
     Some(page)
+}
+
+/// The pages of a chunk that nothing uses go to `FREE`, as zeros.
+#[cfg(target_pointer_width = "64")]
+fn free_chunk(page: u32, n: u32) {
+    // Threads that do this at the same time can keep a bit more.
+    let keep = KEPT.load(Ordering::Relaxed) + n <= KEEP;
+    if keep {
+        KEPT.fetch_add(n, Ordering::Relaxed);
+    }
+    region::release(page_address(page), n as usize * PAGE, keep);
+    give_pages(page, n);
 }
 
 /// The region grows by this many pages (32 MiB). Windows counts them as
@@ -635,7 +663,7 @@ pub(crate) fn discard(h: u32, bytes: usize) {
         let at = address(h).next_multiple_of(PAGE);
         let end = (address(h) + bytes) & !(PAGE - 1);
         if at < end {
-            region::release(at, end - at);
+            region::release(at, end - at, false);
         }
     }
 }
@@ -647,6 +675,7 @@ pub(crate) fn discard(h: u32, bytes: usize) {
 #[doc(hidden)]
 pub mod raw {
     use super::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, EMPTY, Ordering, address};
+    use std::sync::atomic::AtomicBool;
 
     macro_rules! access {
         ($atomic:ty, $int:ty, $at:ident, $load:ident, $store:ident) => {
@@ -703,12 +732,31 @@ pub mod raw {
         at64(h, offset).store(value, Ordering::Release);
     }
 
+    /// See `set_one_thread`.
+    static ONE_THREAD: AtomicBool = AtomicBool::new(false);
+
+    /// Says that no two threads publish at the same time (`publish32`), as
+    /// in a check with one checker thread that no other thread works beside.
+    // PERF: a locked instruction waits until all earlier writes are done. The
+    // ids of nodes and the links of symbols took 3% of the cycles of VS Code.
+    pub fn set_one_thread() {
+        ONE_THREAD.store(true, Ordering::Relaxed);
+    }
+
     /// Sets a field that is still 0. Returns the value it then has: `value`,
     /// or the value that another thread published first.
     #[inline]
     #[must_use]
     pub fn publish32(h: u32, offset: usize, value: u32) -> u32 {
         debug_assert!(h > EMPTY, "write to a nil object");
+        if ONE_THREAD.load(Ordering::Relaxed) {
+            let first = load32_acquire(h, offset);
+            if first == 0 {
+                store32_release(h, offset, value);
+                return value;
+            }
+            return first;
+        }
         match at32(h, offset).compare_exchange(0, value, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => value,
             Err(first) => first,
@@ -1127,13 +1175,14 @@ impl Drop for Pages {
         let mut chunk = self.chunks;
         while chunk != NIL {
             let (before, pages) = (raw::load32(chunk, 0), raw::load32(chunk, 4));
-            let at = address(chunk);
             if self.owner != 0 {
                 set_owner(chunk / PAGE_UNITS, pages, 0);
             }
             LIVE_PAGES.fetch_sub(pages, Ordering::Relaxed);
             #[cfg(not(target_pointer_width = "64"))]
             {
+                let at = address(chunk);
+                region::release(at, pages as usize * PAGE, true);
                 let layout = std::alloc::Layout::from_size_align(pages as usize * PAGE, PAGE)
                     .expect("chunk layout");
                 let block = std::ptr::with_exposed_provenance_mut::<u8>(at);
@@ -1146,10 +1195,7 @@ impl Drop for Pages {
                 }
             }
             #[cfg(target_pointer_width = "64")]
-            {
-                region::release(at, pages as usize * PAGE);
-                give_pages(chunk / PAGE_UNITS, pages);
-            }
+            free_chunk(chunk / PAGE_UNITS, pages);
             chunk = before;
         }
     }

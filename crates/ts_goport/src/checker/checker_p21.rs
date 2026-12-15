@@ -3,7 +3,7 @@
 //! and index info lookup, structured member resolution, base types, and
 //! signature instantiation.
 
-use crate::checker::member_layout::{LayoutBase, LazyMembers};
+use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::borrow::Cow;
@@ -375,28 +375,48 @@ impl Checker {
     pub fn get_properties_of_union_or_intersection_type(&mut self, t: TypeId) -> List<SymbolId> {
         let d = t.as_union_or_intersection_type();
         if d.resolved_properties().is_nil() {
-            let t_flags = t.flags();
-            if t_flags.intersects(TypeFlags::INTERSECTION)
-                && d.types().into_iter().all(|u| {
-                    is_resolved_plain_object(u)
-                        && !u.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
-                })
-            {
-                let props = self.get_properties_of_object_intersection(t);
-                d.set_resolved_properties(self.list_non_nil(&props));
-                return d.resolved_properties();
-            }
             let mut checked: FxHashSet<Name> = FxHashSet::default();
             let mut props: Vec<SymbolId> = Vec::new();
-            for current in d.types() {
+            let t_flags = t.flags();
+            let types = d.types();
+            let has_tables = t_flags.intersects(TypeFlags::INTERSECTION)
+                && types.into_iter().all(|u| {
+                    is_resolved_plain_object(u)
+                        && !u.symbol().flags().intersects(SymbolFlags::VALUE_MODULE)
+                });
+            for (i, current) in types.into_iter().enumerate() {
                 let current_props = self.lazy_properties_of_type(current);
                 // PORT: room for this constituent's properties up front. A
                 // union usually stops after its first constituent, so the set
                 // and the list grow once.
-                checked.reserve(current_props.len());
+                if !has_tables {
+                    checked.reserve(current_props.len());
+                }
                 props.reserve(current_props.len());
-                for prop_name in current_props.names() {
-                    if checked.insert(prop_name) {
+                let names = current_props.names();
+                for (k, (prop_name, declared)) in names.zip(current_props.declared()).enumerate() {
+                    // PERF: most names of an intersection are in the table of
+                    // one constituent. That property is the property of the
+                    // intersection, and a later lookup finds it again. So the
+                    // property cache gets it only when a table can still
+                    // change.
+                    if has_tables
+                        && !types
+                            .into_iter()
+                            .enumerate()
+                            .any(|(j, u)| j != i && u.layout_members().get(prop_name).is_some())
+                        && !self.is_declared_by_call(declared)
+                        && d.property_cache_without_function_property_augment()
+                            .get(prop_name)
+                            .is_nil()
+                    {
+                        let prop = self.property_at(current_props, k, declared);
+                        if self.infer_memo.partial != 0 {
+                            self.property_cache_table(t, true)
+                                .set(&self.heap, prop_name, prop);
+                        }
+                        props.push(prop);
+                    } else if checked.insert(prop_name) {
                         // PORT: a `Name` key, so the lookups compare ids.
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
                             t,
@@ -419,40 +439,6 @@ impl Checker {
             d.set_resolved_properties(self.list_non_nil(&props));
         }
         d.resolved_properties()
-    }
-
-    /// `get_properties_of_union_or_intersection_type` for an intersection of
-    /// object types with a complete member table. Not in Go.
-    // PERF: most names are in one constituent. Its property is the property
-    // of the intersection, so this looks in the other tables and does not
-    // fill the property cache.
-    fn get_properties_of_object_intersection(&mut self, t: TypeId) -> Vec<SymbolId> {
-        let types = t.types();
-        let mut props = Vec::new();
-        for (i, current) in types.into_iter().enumerate() {
-            let current_props = self.lazy_properties_of_type(current);
-            for (k, declared) in current_props.declared().enumerate() {
-                let name = declared.name();
-                let mut others = types.into_iter().enumerate();
-                match others
-                    .position(|(j, u)| j != i && is_value_member(u, u.layout_members().get(name)))
-                {
-                    None => props.push(self.property_at(current_props, k, declared)),
-                    Some(j) if j < i => {} // in the list
-                    Some(_) => {
-                        let prop = self.get_property_of_union_or_intersection_type_key(
-                            t,
-                            TableKey::Name(name),
-                            true, /*skipObjectFunctionPropertyAugment*/
-                        );
-                        if prop.is_some() {
-                            props.push(prop);
-                        }
-                    }
-                }
-            }
-        }
-        props
     }
 
     // Go: checker/checker.go:19323 getPropertyOfType
@@ -762,6 +748,7 @@ impl Checker {
     /// are made again too.
     pub fn rebuild_augment_filters(&mut self) {
         self.member_layouts.clear();
+        self.long_lists.clear();
         let of = self.augment_filters.of;
         self.augment_filters = AugmentFilters::default();
         for (slot, g) in of.into_iter().enumerate() {
@@ -1119,7 +1106,7 @@ impl Checker {
         let mut construct_signatures = resolved.declared_construct_signatures();
         let mut index_infos = resolved.declared_index_infos();
         let mut mapper = MapperId::NIL;
-        let mut named_members = List::NIL;
+        let mut named_members = NamedMembers::default();
         let mut lazy = LazyMembers::NIL;
         if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);

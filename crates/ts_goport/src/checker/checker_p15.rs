@@ -991,11 +991,13 @@ impl Checker {
             return true;
         }
         if self.is_valid_const_assertion_argument(node) {
-            let count = self.total_instantiation_count;
+            let counts = |c: &Checker| (c.total_instantiation_count, c.type_count, c.symbol_count);
+            let before = counts(self);
             let t = self.get_contextual_type(node, ContextFlags::NONE);
-            // A call that instantiates counts again the next time, and in the
-            // flow analysis of a loop no resolved signature is kept.
-            if count == self.total_instantiation_count && self.flow_loop_stack.is_empty() {
+            // A call that instantiates or makes types can do so again the
+            // next time, and in the flow analysis of a loop no resolved
+            // signature is kept.
+            if before == counts(self) && self.flow_loop_stack.is_empty() {
                 *contextual_type = Some(t);
             }
             if self.is_const_type_variable(t, 0) {

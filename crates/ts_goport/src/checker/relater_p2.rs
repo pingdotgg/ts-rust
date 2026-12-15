@@ -5,8 +5,71 @@ use crate::prelude::*;
 use goport_cell::map::HMap;
 use smallvec::{SmallVec, smallvec};
 
-use super::checker_p21::{augment_filter_add_members, augment_filter_bits, augment_filter_has};
+use super::checker_p21::{augment_filter_bits, augment_filter_has};
 use super::member_layout::Properties;
+
+/// A property list with this many properties or more is a long list.
+const LONG_LIST: usize = 16;
+
+/// What `Checker::pair_properties` keeps of a long property list.
+// PERF: a JSX element has some attributes, and its props type can have
+// hundreds of optional properties. The walk then goes from the attributes to
+// the properties, and not over all properties for each element.
+pub(crate) struct LongList {
+    /// A bit for each property that needs a look for every source: it is
+    /// required, or Object or Function can have its name.
+    asked: Box<[u64]>,
+    /// The places of the properties, from 1 on, in an open hash table by
+    /// their names. 0 is an empty slot.
+    by_name: Box<[u16]>,
+}
+
+impl LongList {
+    fn new(properties: Properties, augment_filter: &[u64; 4]) -> Self {
+        let n = properties.len();
+        let mut asked = vec![0; n.div_ceil(64)];
+        let mut by_name = vec![0; (n + n / 3).next_power_of_two()];
+        for (i, property) in properties.declared().enumerate() {
+            let name = property.name();
+            if is_required_property(property)
+                || augment_filter_has(augment_filter, augment_filter_bits(&name))
+            {
+                asked[i / 64] |= 1 << (i % 64);
+            }
+            let mut slot = Self::first_slot(name);
+            while by_name[slot & (by_name.len() - 1)] != 0 {
+                slot += 1;
+            }
+            let slot = slot & (by_name.len() - 1);
+            by_name[slot] = i as u16 + 1;
+        }
+        Self {
+            asked: asked.into(),
+            by_name: by_name.into(),
+        }
+    }
+
+    fn first_slot(name: Name) -> usize {
+        (name.id().wrapping_mul(0x9E37_79B1) >> 16) as usize
+    }
+
+    fn find(&self, properties: Properties, name: Name) -> Option<usize> {
+        let mut slot = Self::first_slot(name);
+        loop {
+            let i = usize::from(self.by_name[slot & (self.by_name.len() - 1)]).checked_sub(1)?;
+            if properties.declared_at(i).name() == name {
+                return Some(i);
+            }
+            slot += 1;
+        }
+    }
+}
+
+/// Go `!(prop.Flags&Optional != 0 || prop.CheckFlags&CheckFlagsPartial != 0)`.
+fn is_required_property(property: SymbolId) -> bool {
+    !property.flags().intersects(SymbolFlags::OPTIONAL)
+        && !property.check_flags().intersects(CheckFlags::PARTIAL)
+}
 
 impl Checker {
     // Go: checker/relater.go:909 findBestTypeForInvokable
@@ -172,10 +235,7 @@ impl Checker {
         let target_props = self.lazy_properties_of_type(target);
         let mut next = 0;
         for (i, declared) in target_props.declared().enumerate() {
-            if require_optional_properties
-                || !declared.flags().intersects(SymbolFlags::OPTIONAL)
-                    && !declared.check_flags().intersects(CheckFlags::PARTIAL)
-            {
+            if require_optional_properties || is_required_property(declared) {
                 // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
                 // PORT: Go tests this before the flags. Neither test has an
                 // effect, and most properties of a JSX target are optional.
@@ -215,67 +275,95 @@ impl Checker {
         SymbolId::NIL
     }
 
-    /// The walk of Go `getUnmatchedProperty` for `properties_related_to`:
-    /// the properties of `target` that the last loop there reads (the
-    /// arguments of `property_at`), and the property of `source` for each.
-    /// `Err`: the unmatched property. A nil property of `source` is one that
-    /// Go looks up only in the last loop.
-    ///
-    /// PERF: Go looks a required property up in both loops. And a JSX element
-    /// has some attributes where its props type has hundreds of optional
-    /// properties: the filter drops most of them without a lookup.
+    /// The walk of Go `getUnmatchedProperty` for `properties_related_to`.
+    /// Returns the unmatched property, or puts into `pairs` the properties of
+    /// `target` that the last loop there reads (the arguments of
+    /// `property_at`), each with the property of `source`. A nil property of
+    /// `source` is one that Go looks up only in the last loop.
+    // PERF: Go looks a required property up in both loops.
     pub fn pair_properties(
         &mut self,
         source: TypeId,
         target_props: Properties,
         require_optional_properties: bool,
-    ) -> Result<SmallVec<[(u32, SymbolId, SymbolId); 16]>, SymbolId> {
-        let mut pairs = SmallVec::new();
+        pairs: &mut SmallVec<[(u32, SymbolId, SymbolId); 16]>,
+    ) -> SymbolId {
         let mut next = 0;
-        let mut filter = None;
-        for (i, target_prop) in target_props.declared().enumerate() {
+        let mut pair = |c: &mut Checker, i: usize, target_prop: SymbolId| {
             let mut source_prop = SymbolId::NIL;
-            if require_optional_properties
-                || !target_prop.flags().intersects(SymbolFlags::OPTIONAL)
-                    && !target_prop.check_flags().intersects(CheckFlags::PARTIAL)
+            // TODO: remove the last test when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
+            if (require_optional_properties || is_required_property(target_prop))
+                && !c.is_static_private_identifier_property(target_prop)
             {
-                // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
-                if !self.is_static_private_identifier_property(target_prop) {
-                    source_prop =
-                        self.get_property_of_type_in_order(source, target_prop.name(), &mut next);
-                    if source_prop.is_nil() {
-                        return Err(self.property_at(target_props, i, target_prop));
-                    }
+                source_prop =
+                    c.get_property_of_type_in_order(source, target_prop.name(), &mut next);
+                if source_prop.is_nil() {
+                    return c.property_at(target_props, i, target_prop);
                 }
-            } else if filter
-                .get_or_insert_with(|| self.property_name_filter(source, target_props.len()))
-                .is_some_and(|filter| {
-                    !augment_filter_has(&filter, augment_filter_bits(&target_prop.name()))
-                })
-            {
-                continue;
             }
             pairs.push((i as u32, target_prop, source_prop));
+            SymbolId::NIL
+        };
+        let places = if require_optional_properties || target_props.len() < LONG_LIST {
+            None
+        } else {
+            self.places_to_pair(source, target_props)
+        };
+        if let Some(places) = places {
+            for i in places {
+                let unmatched = pair(self, i as usize, target_props.declared_at(i as usize));
+                if unmatched.is_some() {
+                    return unmatched;
+                }
+            }
+        } else {
+            for (i, target_prop) in target_props.declared().enumerate() {
+                let unmatched = pair(self, i, target_prop);
+                if unmatched.is_some() {
+                    return unmatched;
+                }
+            }
         }
-        Ok(pairs)
+        SymbolId::NIL
     }
 
-    /// The names that `get_property_of_type` can find in `t`. None when a
-    /// lookup that finds nothing can change the state of the checker, and
-    /// when `t` has so many members that the filter costs more than the
-    /// `count` lookups.
-    fn property_name_filter(&self, t: TypeId, count: usize) -> Option<[u64; 4]> {
-        let object_flags = t.object_flags() & (ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::MAPPED);
-        if !t.flags().intersects(TypeFlags::OBJECT)
+    /// The properties of a long list that are required or that
+    /// `get_property_of_type` can find in `source`. None when a lookup that
+    /// finds nothing can change the state of the checker.
+    fn places_to_pair(
+        &mut self,
+        source: TypeId,
+        target_props: Properties,
+    ) -> Option<SmallVec<[u32; 32]>> {
+        let object_flags =
+            source.object_flags() & (ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::MAPPED);
+        if !source.flags().intersects(TypeFlags::OBJECT)
             || object_flags != ObjectFlags::MEMBERS_RESOLVED
             || self.members_in_progress != 0
-            || t.layout_members().len() >= count
+            || target_props.len() >= usize::from(u16::MAX)
+            || source.layout_members().slots() >= target_props.len()
         {
             return None;
         }
-        let mut filter = self.augment_filters.all?;
-        augment_filter_add_members(&mut filter, t);
-        Some(filter)
+        let filter = self.augment_filters.all?;
+        let list = self
+            .long_lists
+            .entry(target_props.id())
+            .or_insert_with(|| LongList::new(target_props, &filter));
+        let mut asked: SmallVec<[u64; 8]> = SmallVec::from_slice(&list.asked);
+        for (name, _) in source.layout_members() {
+            if let Some(i) = list.find(target_props, name) {
+                asked[i / 64] |= 1 << (i % 64);
+            }
+        }
+        let mut places = SmallVec::new();
+        for (word, mut bits) in asked.into_iter().enumerate() {
+            while bits != 0 {
+                places.push(word as u32 * 64 + bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+        }
+        Some(places)
     }
 
     // PORT: Go package function; it makes a list, so it is a `Checker` method.

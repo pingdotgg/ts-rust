@@ -12,8 +12,9 @@
 //!   that has none. A merge does not do that. It gives up
 //!   (`TypeOrder::needs_id`), and Go's sort runs.
 //! - The steps are transitive but in two places: two files with one index in
-//!   `compareNodes`, and an instantiation expression type against another
-//!   object type whose symbol has the same name. When a compare of this
+//!   `compareNodes`, and an instantiation expression type (`f<string>`)
+//!   against another object type whose symbol has the same name (a spread can
+//!   give the symbol of such a type to a new type). When a compare of this
 //!   checker meets one of them, the checker stops to merge
 //!   (`TypeOrder::not_transitive`).
 //! - Two types that are equal in the steps before such a place have only
