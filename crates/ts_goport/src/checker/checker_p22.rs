@@ -807,7 +807,7 @@ impl Checker {
         if resolved.is_nil() {
             return self.finish(frame, sig.resolved_return_type(), t);
         }
-        self.end(frame);
+        self.end_known(frame, sig.resolved_return_type());
         resolved
     }
 

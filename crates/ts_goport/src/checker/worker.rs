@@ -15,6 +15,7 @@ use crate::checker::member_layout::MemberLayouts;
 use crate::checker::tables::{ObjectIds, Table};
 use crate::prelude::*;
 use goport_cell::map::HMap;
+use goport_cell::store_only::StoreOnly;
 
 /// All that a worker has from the start.
 pub(crate) struct Start {
@@ -29,7 +30,7 @@ pub(crate) struct Start {
     pub augment_filters: AugmentFilters,
     pub weak_bits_off: bool,
     pub errors: Arc<Vec<Diagnostic>>,
-    pub foreign_nodes: Option<Arc<ForeignNodes>>,
+    pub foreign_nodes: StoreOnly<Arc<ForeignNodes>>,
 }
 
 // The first checker sends it to the threads of the others.
@@ -54,7 +55,7 @@ impl Start {
             augment_filters: AugmentFilters::default(),
             weak_bits_off: false,
             errors: Arc::default(),
-            foreign_nodes: None,
+            foreign_nodes: StoreOnly::default(),
         }
     }
 }
@@ -162,7 +163,8 @@ impl Checker {
         }
         self.publish_start();
         self.start_errors = Arc::new(self.job.diagnostics.all().to_vec());
-        self.foreign_nodes = Some(Arc::new(ForeignNodes::new(self.program, &self.job)));
+        let nodes = ForeignNodes::new(self.program, &self.job);
+        self.foreign_nodes = StoreOnly::new(true, || Arc::new(nodes));
         self.end_file();
         self.job = FileJob::with_errors(self.start_errors.iter().cloned());
     }
