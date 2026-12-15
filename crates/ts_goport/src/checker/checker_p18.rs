@@ -1309,14 +1309,12 @@ impl Checker {
         {
             return self.finish(frame, links.resolved_type(), t);
         }
-        self.end_known(frame, links.resolved_type());
-        if self.has_frames() {
-            // Another thread was faster.
-            let known = self.get_final(links.resolved_type());
-            if known.is_some() && !self.is_parameter_of_context_sensitive_signature(symbol) {
-                return known;
-            }
+        let winner = self.end_known(frame, links.resolved_type());
+        if winner.is_some() && !self.is_parameter_of_context_sensitive_signature(symbol) {
+            return winner;
         }
+        // Go gives this to the first asker, and the value of a computation
+        // inside of this one to all others.
         t
     }
 
