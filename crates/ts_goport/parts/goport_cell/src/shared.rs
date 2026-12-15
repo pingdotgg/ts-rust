@@ -330,6 +330,7 @@ impl Shards {
         for array in &self.arrays {
             array.store(new.0, Release);
         }
+        // Not the end slot: a search in the old array must still end there.
         Arrays::retire(old, end as usize * width::<WIDE>());
         true
     }
@@ -735,8 +736,24 @@ impl Shards {
 mod tests {
     use super::*;
 
+    /// The entries before the end slot of each array.
+    fn entries<const WIDE: bool>(shards: &Shards) -> usize {
+        let mut arrays: Vec<u32> = (0..SHARDS).map(|s| shards.array_of(s).slots()).collect();
+        // A private table has one array.
+        arrays.dedup();
+        arrays.retain(|&slots| slots != NIL);
+        let count = |slots| {
+            (0..)
+                .map(|i| slot::<WIDE>(slots, i))
+                .take_while(|&at| !is_end::<WIDE>(at))
+                .filter(|&at| raw::load64(at, 0) as u32 != NIL)
+                .count()
+        };
+        arrays.into_iter().map(count).sum()
+    }
+
     /// Keys with a home near the end of an array fill its tail up to the end
-    /// slot, long before the array is 3/4 full.
+    /// slot, long before the array is 3/4 full. No entry takes the end slot.
     #[test]
     fn many_keys_at_the_end_of_an_array() {
         let n = if cfg!(miri) { 24 } else { 1000 };
@@ -751,11 +768,15 @@ mod tests {
             (3, PairMap::shared(), HandleSet::shared()),
         ] {
             let fill = || {
-                for (&key, &hash) in keys.iter().zip(&hashes) {
+                for (i, (&key, &hash)) in keys.iter().zip(&hashes).enumerate() {
                     let value = key as u32 | 1;
                     assert_eq!(map.insert(key, value), value);
                     assert_eq!(set.insert(hash, |other| other == value, value), value);
                     assert_eq!(map.get(key), Some(value));
+                    if threads == 1 {
+                        assert_eq!(entries::<true>(&map.shards), i + 1);
+                        assert_eq!(entries::<false>(&set.shards), i + 1);
+                    }
                 }
             };
             std::thread::scope(|scope| {
@@ -768,6 +789,8 @@ mod tests {
                 assert_eq!(map.get(key), Some(value));
                 assert_eq!(set.find(hash, |other| other == value), value);
             }
+            assert_eq!(entries::<true>(&map.shards), n);
+            assert_eq!(entries::<false>(&set.shards), n);
         }
     }
 }
