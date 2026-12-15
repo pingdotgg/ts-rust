@@ -1439,7 +1439,8 @@ impl Checker {
         check_mode: CheckMode,
     ) {
         // Check if function expression is contextually typed and assign parameter types if so.
-        if self.get(ContextChecked(node)) != 0 {
+        let slot = ContextChecked(node);
+        if self.get(slot) != NodeCheckFlags::NONE {
             return;
         }
         let frame = self.begin();
@@ -1447,10 +1448,10 @@ impl Checker {
         // If a type check is started at a function expression that is an argument of a function call, obtaining the
         // contextual type may recursively get back to here during overload resolution of the call. If so, we will have
         // already assigned contextual types.
-        if self.get(ContextChecked(node)) == 0 {
-            self.set_unfinished(ContextChecked(node), 1);
+        if self.get(slot) == NodeCheckFlags::NONE {
+            self.set_unfinished(slot, NodeCheckFlags::CONTEXT_CHECKED);
             self.assign_contextual_types(node, contextual_signature, check_mode);
-            let _ = self.set(ContextChecked(node), 1);
+            let _ = self.set(slot, NodeCheckFlags::CONTEXT_CHECKED);
         }
         self.end(frame);
     }

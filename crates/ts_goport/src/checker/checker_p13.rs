@@ -41,21 +41,27 @@ impl Checker {
     // Go: checker/checker.go:11452 parameterInitializerContainsUndefined
     pub fn parameter_initializer_contains_undefined(&mut self, declaration: Node) -> bool {
         let slot = InitializerIsUndefined(declaration);
-        if self.get(slot) == Tristate::Unknown {
+        let mut known = self.get(slot);
+        if known == NodeCheckFlags::NONE {
             let frame = self.begin();
             let contains_undefined = self.compute_initializer_contains_undefined(declaration);
-            // Go returns true without a value for a circularity.
+            known = self.get(slot);
             if let Some(contains_undefined) = contains_undefined
-                && self.get(slot) == Tristate::Unknown
+                && known == NodeCheckFlags::NONE
             {
-                let _ = self.set(slot, bool_to_tristate(contains_undefined));
+                known = NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED;
+                if contains_undefined {
+                    known |= NodeCheckFlags::INITIALIZER_IS_UNDEFINED;
+                }
+                known = self.set(slot, known);
             }
             self.end(frame);
+            // Go returns true without a value for a circularity.
             if contains_undefined.is_none() {
                 return true;
             }
         }
-        self.get(slot).is_true()
+        known.intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED)
     }
 
     /// None for a circularity.
@@ -360,7 +366,7 @@ impl Checker {
             self.check_property_not_used_before_declaration(prop, node, right);
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
             self.mark_property_as_referenced(prop, node, is_self_type_access);
-            self.link_symbol(node, prop);
+            let prop = self.link_symbol(node, prop);
             // PERF: a write access to a property is always an assignment
             // target, so most reads need no walk for their access kind.
             let is_target = assignment_kind != AssignmentKind::NONE;

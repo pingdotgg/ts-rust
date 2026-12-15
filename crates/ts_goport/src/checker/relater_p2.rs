@@ -520,23 +520,26 @@ impl Checker {
                     .check_flags()
                     .intersects(CheckFlags::SYNTHETIC_PROPERTY)
             {
-                if !prop
-                    .check_flags()
-                    .intersects(CheckFlags::IS_DISCRIMINANT_COMPUTED)
-                {
-                    prop.set_check_flags(prop.check_flags() | CheckFlags::IS_DISCRIMINANT_COMPUTED);
+                let slot = Discriminant(prop);
+                let mut known = self.get(slot);
+                if known == CheckFlags::NONE {
+                    known = CheckFlags::IS_DISCRIMINANT_COMPUTED;
                     if prop
                         .check_flags()
                         .contains(CheckFlags::NON_UNIFORM_AND_LITERAL)
-                        && {
-                            let prop_type = self.get_type_of_symbol(prop);
-                            !self.is_generic_type(prop_type)
-                        }
                     {
-                        prop.set_check_flags(prop.check_flags() | CheckFlags::IS_DISCRIMINANT);
+                        let frame = self.begin();
+                        self.set_unfinished(slot, known);
+                        let prop_type = self.get_type_of_symbol(prop);
+                        if !self.is_generic_type(prop_type) {
+                            known |= CheckFlags::IS_DISCRIMINANT;
+                        }
+                        known = self.finish(frame, slot, known);
+                    } else {
+                        known = self.set_final(slot, known);
                     }
                 }
-                return prop.check_flags().intersects(CheckFlags::IS_DISCRIMINANT);
+                return known.intersects(CheckFlags::IS_DISCRIMINANT);
             }
         }
         false
@@ -727,6 +730,7 @@ impl Checker {
         discriminator: &mut dyn Discriminator,
     ) -> TypeId {
         let types = target.types();
+        let reads = self.unfinished_reads();
         let mut include: SmallVec<[Ternary; 16]> = smallvec![Ternary::FALSE; types.len()];
         for (i, &t) in types.iter().enumerate() {
             if !t.flags().intersects(TypeFlags::PRIMITIVE) && {
@@ -763,7 +767,10 @@ impl Checker {
             }
             if !mismatched {
                 // A type that is being resolved can be another type later.
-                if !is_narrowed && self.type_resolutions.is_empty() {
+                if !is_narrowed
+                    && self.type_resolutions.is_empty()
+                    && reads == self.unfinished_reads()
+                {
                     discriminator.set_matches_all(n);
                 }
                 continue;

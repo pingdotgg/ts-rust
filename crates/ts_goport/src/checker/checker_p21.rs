@@ -330,10 +330,9 @@ impl Checker {
                 self.get(slot.resolved_base_constraint()).is_some()
             }
             TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED => match r.target {
-                TypeSystemEntity::Node(n) => self
-                    .find_node_links(n)
-                    .flags()
-                    .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED),
+                TypeSystemEntity::Node(n) => {
+                    self.get(InitializerIsUndefined(n)) != NodeCheckFlags::NONE
+                }
                 _ => panic!("interface conversion: TypeSystemEntity is not *ast.Node"),
             },
             // Go `Get` gives no id here: each push site read the symbol first.
@@ -984,8 +983,11 @@ impl Checker {
         if let Some(&info) = self.applicable_index_infos.get(&key) {
             return info;
         }
+        let reads = self.unfinished_reads();
         let info = self.find_applicable_index_info_worker(index_infos, key_type, ends);
-        if info.is_nil() || info.key_type() != self.unknown_type {
+        if (info.is_nil() || info.key_type() != self.unknown_type)
+            && reads == self.unfinished_reads()
+        {
             self.applicable_index_infos.insert(key, info);
         }
         info

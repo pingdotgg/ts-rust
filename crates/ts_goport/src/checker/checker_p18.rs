@@ -358,10 +358,12 @@ impl Checker {
             decl.symbol().is_some(),
             "The member is expected to have a symbol."
         );
-        if self.linked_symbol(decl).is_nil() {
+        let mut linked = self.linked_symbol(decl);
+        if linked.is_nil() {
             // In the event we attempt to resolve the late-bound name of this member recursively,
             // fall back to the early-bound name of this member.
-            self.link_symbol(decl, decl.symbol());
+            linked = decl.symbol();
+            self.set_unfinished(NodeSymbol(decl), linked);
             let decl_name = if is_binary_expression(decl) {
                 decl.left()
             } else {
@@ -423,10 +425,11 @@ impl Checker {
                 if late_symbol.parent().is_nil() {
                     late_symbol.set_parent(parent);
                 }
-                self.link_symbol(decl, late_symbol);
+                linked = late_symbol;
             }
+            linked = self.link_symbol(decl, linked);
         }
-        self.linked_symbol(decl)
+        linked
     }
 
     // Go: checker/checker.go:16476 lateBindIndexSignature

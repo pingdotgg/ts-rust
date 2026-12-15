@@ -599,19 +599,20 @@ impl Checker {
             node_id: node,
             type_id: expr_type,
         };
-        if let Some(cached) = self.instantiation_expression_types.get(&key).copied() {
-            if cached.is_some() {
-                return cached;
-            }
+        let slot = InstantiationExpressionType(key);
+        let mut result = self.get(slot);
+        if result.is_some() {
+            return result;
         }
+        let frame = self.begin();
         let mut state = InstantiationExpressionTypeState {
             node,
             type_arguments: type_arguments.nodes(),
             has_some_applicable_signature: false,
             non_applicable_type: TypeId::NIL,
         };
-        let result = self.instantiation_expression_get_instantiated_type(&mut state, expr_type);
-        self.instantiation_expression_types.insert(key, result);
+        result = self.instantiation_expression_get_instantiated_type(&mut state, expr_type);
+        result = self.finish(frame, slot, result);
         let error_type = if state.has_some_applicable_signature {
             state.non_applicable_type
         } else {

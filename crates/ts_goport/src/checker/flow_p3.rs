@@ -1018,13 +1018,16 @@ impl Checker {
     // Go: checker/flow.go:2513 isReachableFlowNode
     pub fn is_reachable_flow_node(&mut self, flow: FlowNodeId) -> bool {
         self.note_flow_effect();
+        let reads = self.unfinished_reads();
         let result = self.is_reachable_flow_node_worker(
             &mut FlowState::default(),
             flow,
             false, /*noCacheCheck*/
         );
-        self.last_flow_node = flow;
-        self.last_flow_node_reachable = result;
+        if reads == self.unfinished_reads() {
+            self.last_flow_node = flow;
+            self.last_flow_node_reachable = result;
+        }
         result
     }
 
@@ -1048,9 +1051,12 @@ impl Checker {
                     if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
                         return reachable;
                     }
+                    let reads = self.unfinished_reads();
                     let reachable =
                         self.is_reachable_flow_node_worker(f, flow, true /*noCacheCheck*/);
-                    if reachable && !self.flow_bit.is_empty() {
+                    if reads != self.unfinished_reads() {
+                        // The answer can change.
+                    } else if reachable && !self.flow_bit.is_empty() {
                         flow.set_flags(flow.flags() | self.flow_bit);
                     } else {
                         self.flow_node_reachable.insert(flow, reachable);

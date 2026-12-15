@@ -95,7 +95,10 @@ impl Checker {
     /// `effects`, with all that is made in the heap and the checked expressions.
     #[inline]
     fn infer_memo_mark(&self) -> u64 {
-        self.heap.place() + self.effects() + u64::from(self.infer_memo.checked_expressions)
+        self.heap.place()
+            + self.effects()
+            + u64::from(self.infer_memo.checked_expressions)
+            + self.unfinished_reads()
     }
 
     /// Appends all that a walk reads and writes of `inferences`.

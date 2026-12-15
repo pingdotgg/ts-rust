@@ -16,7 +16,7 @@
 
 use crate::prelude::*;
 use goport_cell::heap_struct;
-use goport_cell::list::List;
+use goport_cell::list::{List, Word};
 use goport_cell::table::NameMap;
 
 // Go: checker/types.go:37 IndexKind
@@ -338,7 +338,6 @@ pub struct SourceFileLinks {
     pub local_jsx_fragment_namespace: Name,
     pub local_jsx_factory: Node,
     pub local_jsx_fragment_factory: Node,
-    pub jsx_fragment_type: TypeId,
 }
 
 // Go: checker/types.go:593 typeFlagNames
