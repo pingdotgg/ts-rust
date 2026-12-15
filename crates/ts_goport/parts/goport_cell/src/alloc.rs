@@ -1560,4 +1560,25 @@ mod tests {
         assert!(unused <= KEEP, "{unused}");
         Block::new(100 * MIB, 8, &mut Random(1));
     }
+
+    /// Something else is where the region grows to. The region goes on after
+    /// it and does not change it.
+    #[test]
+    #[cfg(not(any(miri, target_family = "wasm")))]
+    fn the_region_goes_on_after_other_memory() {
+        let _one = ONE_TEST.lock();
+        let other = PAGES.with(|pages| pages.mapped) + sys::STEP + 5 * sys::ALIGN;
+        assert_eq!(sys::map(other, sys::ALIGN), Some(other));
+        let other = address(other);
+        // SAFETY: the memory was mapped just now.
+        unsafe { other.write(7) };
+        let mut random = Random(5);
+        let blocks: Vec<_> = (0..64)
+            .map(|_| Block::new(2 << 20, 8, &mut random))
+            .collect();
+        assert!(blocks.iter().any(|block| block.p > other));
+        drop(blocks);
+        // SAFETY: as above.
+        assert_eq!(unsafe { other.read() }, 7);
+    }
 }

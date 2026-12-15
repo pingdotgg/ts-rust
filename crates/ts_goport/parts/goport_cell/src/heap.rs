@@ -117,10 +117,12 @@ mod region {
         sys::reserve(BASE, SIZE, GUARD);
     }
 
-    /// Maps `len` bytes of zeros at `at`, or a number of steps later when
-    /// something else is there. Returns the address.
-    pub fn map(at: usize, len: usize) -> Option<usize> {
-        sys::map(at, len, super::STEP as usize * super::PAGE, BASE + SIZE)
+    /// Maps `len` bytes of zeros at `at`, or with `later`, a number of steps
+    /// after it when something else is there. Returns the address.
+    pub fn map(at: usize, len: usize, later: bool) -> Option<usize> {
+        let end = if later { usize::MAX } else { at + len };
+        let step = super::STEP as usize * super::PAGE;
+        sys::map(at, len, step, end.min(BASE + SIZE))
     }
 
     /// The first use of `len` bytes at `at` comes soon.
@@ -204,7 +206,7 @@ mod region {
     }
 
     #[cfg(miri)]
-    pub fn map(at: usize, len: usize) -> Option<usize> {
+    pub fn map(at: usize, len: usize, _later: bool) -> Option<usize> {
         (at + len <= base() + PAGES as usize * super::PAGE).then_some(at)
     }
     #[cfg(miri)]
@@ -484,15 +486,19 @@ impl Region {
         if n > region::PAGES - self.mapped {
             fail(&"the program needs more than 32 GiB of compiler heap");
         }
-        // Near a memory limit, only what is needed.
-        for n in [n.next_multiple_of(STEP), n.next_multiple_of(RUN)] {
+        // Near a memory limit, and when something else is in the way, only
+        // what is needed.
+        for (n, later) in [
+            (n.next_multiple_of(STEP), false),
+            (n.next_multiple_of(RUN), true),
+        ] {
             let size = n as usize * PAGE;
-            let Some(at) = region::map(page_address(self.mapped), size) else {
+            let Some(at) = region::map(page_address(self.mapped), size, later) else {
                 continue;
             };
             let first = ((at - region::base()) / PAGE) as u32;
             if first != self.mapped {
-                // Something else is in the way: go on after it.
+                // Go on after it.
                 give_pages(self.next, self.mapped - self.next);
                 self.next = first;
             }
@@ -861,3 +867,29 @@ pub fn live_bytes() -> usize {
 /// A test that looks at freed memory runs alone: another one could use it.
 #[cfg(test)]
 pub(crate) static ONE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(all(test, target_pointer_width = "64", not(miri)))]
+mod tests {
+    use super::*;
+    use crate::list::List;
+
+    /// Something else is where the region grows to. The region uses the
+    /// space before it, goes on after it, and does not change it.
+    #[test]
+    fn the_region_goes_on_after_other_memory() {
+        let _one = ONE_TEST.lock();
+        let mapped = REGION.with(|region| region.mapped);
+        let other = mapped + STEP + 3 * RUN;
+        let at = page_address(other);
+        assert_eq!(region::map(at, RUN as usize * PAGE, false), Some(at));
+        raw::store64(other * PAGE_UNITS, 0, 7);
+        let heap = Bump::new();
+        // Each list takes 2 MiB of the region.
+        let items: Vec<u32> = (0..300_000).collect();
+        let lists: Vec<_> = (0..64).map(|_| List::new(&heap, &items)).collect();
+        assert!(lists.iter().all(|list| **list == *items));
+        assert!(REGION.with(|region| region.next) > other + RUN);
+        assert_eq!(raw::load64(other * PAGE_UNITS, 0), 7);
+        assert_eq!(raw::load64(other * PAGE_UNITS, 8), 0);
+    }
+}
