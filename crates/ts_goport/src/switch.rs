@@ -1,6 +1,7 @@
-//! The debug switches of the port: environment variables with a name that
-//! starts with `GOPORT_`. A wasm module has none. There each switch is a
-//! constant, so the code of its other side is not in the module.
+//! What a wasm module does not have, so that its code is not in the module:
+//! - the debug switches of the port: environment variables with a name that
+//!   starts with `GOPORT_`. On wasm each switch is a constant;
+//! - threads (`NoThreads`).
 
 /// The value of the switch `name`. `None` on wasm.
 #[inline]
@@ -25,4 +26,19 @@ macro_rules! read_once {
             *VALUE.get_or_init(|| $value)
         }
     };
+}
+
+/// Nothing can start a thread on wasm. A type that works with threads has a
+/// field of this type there, so it has no value, and the compiler knows that
+/// no code for it can run.
+#[cfg(target_family = "wasm")]
+pub type NoThreads = std::convert::Infallible;
+
+/// # Panics
+///
+/// Always.
+#[cfg(target_family = "wasm")]
+#[must_use]
+pub fn no_threads() -> NoThreads {
+    unreachable!("wasm has no threads")
 }

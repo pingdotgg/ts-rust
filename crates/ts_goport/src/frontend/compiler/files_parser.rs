@@ -3579,6 +3579,8 @@ impl PrefetchShared {
 /// The parse workers of one program load and their jobs. Dropping it
 /// closes the queue and waits for the workers.
 struct PrefetchPool {
+    #[cfg(target_family = "wasm")]
+    _never: crate::switch::NoThreads,
     shared: Arc<PrefetchShared>,
     threads: Vec<std::thread::JoinHandle<()>>,
     /// True once the workers of content-mapped jobs started
@@ -3597,6 +3599,8 @@ struct PrefetchPool {
 impl PrefetchPool {
     fn start(config: PrefetchConfig, workers: usize) -> Self {
         let mut pool = Self {
+            #[cfg(target_family = "wasm")]
+            _never: crate::switch::no_threads(),
             shared: Arc::new(PrefetchShared::new(config)),
             threads: Vec::new(),
             mapped_workers: false,
@@ -3623,11 +3627,6 @@ impl PrefetchPool {
     }
 
     fn spawn_workers(&mut self, workers: usize, mapped_only: bool) {
-        // wasm32-wasip1 has no threads, so no worker can start. Saying so
-        // leaves the worker thread out of the wasm module.
-        if cfg!(target_family = "wasm") {
-            return;
-        }
         for _ in 0..workers {
             let shared = self.shared.clone();
             // A worker that cannot start only makes the parse less parallel.

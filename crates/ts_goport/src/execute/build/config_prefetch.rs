@@ -250,6 +250,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// graph and the build info files of its tasks. Dropping it closes the
 /// queue; each thread ends after its job.
 pub struct PrefetchPool {
+    #[cfg(target_family = "wasm")]
+    _never: crate::switch::NoThreads,
     shared: Arc<Shared>,
 }
 
@@ -260,6 +262,8 @@ impl PrefetchPool {
         reads_build_info: bool,
     ) -> Self {
         PrefetchPool {
+            #[cfg(target_family = "wasm")]
+            _never: crate::switch::no_threads(),
             shared: Arc::new(Shared {
                 queue: Mutex::new(Queue {
                     configs: VecDeque::new(),
