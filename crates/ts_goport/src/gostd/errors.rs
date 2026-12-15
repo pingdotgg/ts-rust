@@ -404,33 +404,12 @@ fn is_unexported(err: &GoError, target: &GoError, target_comparable: bool) -> bo
 /// (`T`). Go also accepts an interface type as the target; the port has no
 /// such caller. No ported error kind has an `As(any) bool` method.
 pub fn as_<T: Any + Clone>(err: &GoError, target: &mut T) -> bool {
-    as_unexported(err, target)
-}
-
-// Go: errors/wrap.go:121 as
-// PORT: named `as_unexported` because Go `As` is `as_`.
-fn as_unexported<T: Any + Clone>(err: &GoError, target: &mut T) -> bool {
-    let mut err = err.clone();
-    loop {
-        if let Some(v) = err.downcast::<T>() {
-            *target = v;
-            return true;
+    match as_type(err) {
+        Some(value) => {
+            *target = value;
+            true
         }
-        match err.unwrapped() {
-            Unwrapped::One(u) => match u {
-                Some(u) => err = u,
-                None => return false,
-            },
-            Unwrapped::Many(errs) => {
-                for err in &errs {
-                    if as_unexported(err, target) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-            Unwrapped::None => return false,
-        }
+        None => false,
     }
 }
 
@@ -442,32 +421,26 @@ fn as_unexported<T: Any + Clone>(err: &GoError, target: &mut T) -> bool {
 /// PORT: `(E, bool)` is `Option<T>`; `T` is a value type made with
 /// `from_value`.
 pub fn as_type<T: Any + Clone>(err: &GoError) -> Option<T> {
-    as_type_unexported::<T>(err)
+    find_type(err, TypeId::of::<T>())?.downcast()
 }
 
+// Go: errors/wrap.go:121 as
 // Go: errors/wrap.go:176 asType
-// PORT: named `as_type_unexported` because Go `AsType` is `as_type`. The
-// lazily allocated `ppe` only serves `As(any) bool` methods, which no ported
-// error kind has.
-fn as_type_unexported<T: Any + Clone>(err: &GoError) -> Option<T> {
+/// The first error in the tree of `err` with a value of the type `ty`.
+// PORT: Go has this walk in `as` and in `asType`. The lazily allocated `ppe`
+// of `asType` only serves `As(any) bool` methods, which no ported error kind
+// has.
+fn find_type(err: &GoError, ty: TypeId) -> Option<GoError> {
     let mut err = err.clone();
     loop {
-        if let Some(e) = err.downcast::<T>() {
-            return Some(e);
+        if let ErrorRepr::Value(e) = &*err.0
+            && e.value.value_type_id() == ty
+        {
+            return Some(err);
         }
         match err.unwrapped() {
-            Unwrapped::One(u) => match u {
-                Some(u) => err = u,
-                None => return None,
-            },
-            Unwrapped::Many(errs) => {
-                for err in &errs {
-                    if let Some(x) = as_type_unexported::<T>(err) {
-                        return Some(x);
-                    }
-                }
-                return None;
-            }
+            Unwrapped::One(u) => err = u?,
+            Unwrapped::Many(errs) => return errs.iter().find_map(|err| find_type(err, ty)),
             Unwrapped::None => return None,
         }
     }
