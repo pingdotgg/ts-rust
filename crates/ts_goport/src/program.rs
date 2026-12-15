@@ -161,10 +161,14 @@ pub fn wait_for_background_releases() {
 /// queue of each worker. Only the loading thread has pools, one for each
 /// program version (`POOLS`).
 struct CheckerPool {
-    #[cfg(not(target_family = "wasm"))]
-    workers: Vec<std::sync::mpsc::Sender<Job>>,
+    /// Before the job queues, so that the end of the process detaches each
+    /// thread while it still waits for a job. glibc `pthread_detach` reads
+    /// the thread after a thread that ends at that moment can free itself:
+    /// a rare SIGSEGV after the output.
     #[cfg(not(target_family = "wasm"))]
     threads: Vec<std::thread::JoinHandle<()>>,
+    #[cfg(not(target_family = "wasm"))]
+    workers: Vec<std::sync::mpsc::Sender<Job>>,
     /// wasm has one thread: the checkers stay on the loading thread, and
     /// each job runs when it is sent (`send_thread_job`).
     #[cfg(target_family = "wasm")]
@@ -265,8 +269,9 @@ impl CheckerPool {
 /// Each thread starts from a `WorkerSeed`, like a checker worker.
 #[cfg(not(target_family = "wasm"))]
 struct EmitPool {
-    sender: EmitPoolSender,
+    /// Before the queue, as in `CheckerPool`.
     threads: Vec<std::thread::JoinHandle<()>>,
+    sender: EmitPoolSender,
 }
 
 /// The jobs that wait for a thread of an emit pool.

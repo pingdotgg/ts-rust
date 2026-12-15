@@ -3601,14 +3601,15 @@ impl PrefetchPool {
     /// load, as Go waits for every parse task of a load (filesparser.go:270
     /// `w.wg.RunAndWait()`).
     fn discard(mut self) {
-        self.shared.close();
-        if self.handed {
-            for thread in self.threads.drain(..) {
-                let _ = thread.join();
-            }
+        if !self.handed {
+            // Dropping a join handle detaches its thread: before the close,
+            // as in `program::CheckerPool`.
+            self.threads.clear();
         }
-        // Dropping a join handle detaches its thread.
-        self.threads.clear();
+        self.shared.close();
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
     }
 }
 
