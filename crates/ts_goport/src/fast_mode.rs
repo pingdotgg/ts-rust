@@ -10,15 +10,13 @@
 //!   still wins, and `tsc -b` keeps Go's 4 (it can check several projects
 //!   at once);
 //! - the fast name order of `some_property_reduces_to_never`
-//!   (`GOPORT_FAST_NEVER_ORDER`, `checker/checker_p24.rs`);
-//! - one jemalloc arena per checker (`jemalloc_layout::ArenaClaims`).
+//!   (`GOPORT_FAST_NEVER_ORDER`, `checker/checker_p24.rs`).
 //!
 //! `GOPORT_FAST_SPLIT=cost` (an experiment, off by default) replaces Go's
 //! split with `cost_split`.
 //!
-//! Two parts also have their own switch: `GOPORT_FAST_NEVER_ORDER=0` and
-//! `GOPORT_FAST_ARENAS=0` turn that part off in fast mode, and
-//! `GOPORT_FAST_NEVER_ORDER=1` turns the first one on without it.
+//! The last part also has its own switch: `GOPORT_FAST_NEVER_ORDER=0` turns it
+//! off in fast mode, and `=1` turns it on without fast mode.
 //!
 //! Fast mode is deterministic: each file goes to the checker of Go's split
 //! for the chosen count (or of the cost split with `GOPORT_FAST_SPLIT=cost`,
@@ -32,8 +30,7 @@
 //! counts included, stays Go's. Fast mode changes the counts, and it can
 //! change the output where Go's output depends on the checker count (as Go
 //! with more checkers) and where a stolen file changes which files share a
-//! checker (from run to run; see the lane reports,
-//! `target/continuation-r97-goport/fastmode1` and `fastmode2`).
+//! checker (from run to run).
 
 use std::cmp::Reverse;
 use std::sync::OnceLock;
@@ -88,7 +85,7 @@ pub fn take_flag(args: &mut [String]) {
 /// option takes no value that starts with "-"). So the other arguments
 /// parse as in Go, and only Go's unknown option error for `--fast` goes.
 /// Not in a response file (`@file`): Go reads it as an unknown option.
-// PORT: not in Go (followups49). The walk is Go's `parseStrings` with the
+// PORT: not in Go. The walk is Go's `parseStrings` with the
 // port's `parse_option_value` on a scratch parser, so each option takes
 // the arguments it takes in Go.
 fn blank_flags(args: &mut [String], build: bool) -> bool {
@@ -170,12 +167,6 @@ pub fn part(name: &str) -> bool {
 pub fn steal() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| enabled() && std::env::var("GOPORT_FAST_STEAL").as_deref() == Ok("1"))
-}
-
-/// One jemalloc arena per checker (`GOPORT_FAST_ARENAS`). Read once.
-pub fn own_arenas() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| enabled() && part("GOPORT_FAST_ARENAS"))
 }
 
 /// The checker count of fast mode for a program with `source_files` files
@@ -303,7 +294,7 @@ mod tests {
     }
 
     /// `--fast` is taken where Go's parser reads an option name, and kept
-    /// where an option takes it as its value (followups49: each case gives
+    /// where an option takes it as its value (each case gives
     /// Go's output at fed0bf24149f with the taken `--fast` as "").
     #[test]
     fn take_flag_reads_the_command_line_as_go() {

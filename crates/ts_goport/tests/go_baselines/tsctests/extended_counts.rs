@@ -201,3 +201,35 @@ fn single_threaded_declaration_diagnostics_run_the_last_file_first() {
         "Symbols, Types, Instantiations with a.ts first, then with b.ts first"
     );
 }
+
+#[test]
+fn a_kept_union_call_uses_the_id_of_its_origin_type() {
+    // Each relation of `Columns[T]` to `A | B | C | D | undefined` maps the
+    // named unions again. Go `getUnionTypeWorker` then makes an origin type
+    // that it drops. The port keeps the call (`UnionCalls`) and only uses the
+    // type id: 10 times here.
+    let (counts, output) = counts(
+        "es5",
+        &[
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"strict":true,"noEmit":true,"types":[],"lib":["es5"]},"files":["a.ts"]}"#,
+            ),
+            (
+                "a.ts",
+                "type A = \"a1\" | \"a2\";\n\
+                 type B = \"b1\" | \"b2\";\n\
+                 type C = \"c1\" | \"c2\";\n\
+                 type D = \"d1\" | \"d2\";\n\
+                 interface Columns { a: A; b: B; c: C; d: D }\n\
+                 declare function parent<X extends A | B | C | D | undefined>(column?: X): X;\n\
+                 export function parentOf<T extends keyof Columns>(column: Columns[T]) {\n\
+                     return parent(column);\n\
+                 }\n",
+            ),
+        ],
+    );
+    assert!(!output.contains("error TS"), "{output}");
+    // Go at 3e9236361fa9. Without the ids the port makes 1568 types.
+    assert_eq!(counts, [3892, 1578, 414], "Symbols, Types, Instantiations");
+}

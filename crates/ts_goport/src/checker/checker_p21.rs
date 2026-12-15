@@ -92,22 +92,13 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19124 getCombinedNodeFlagsCached
-    // PORT: the result has no binder-added bit (`BINDER_ADDED_FLAGS`). Every
-    // caller (and `get_declaration_node_flags_from_symbol`) tests parser
-    // bits only: block scope, `CONSTANT`, `AMBIENT` and the deprecated tag.
-    // A caller that needs a binder bit uses `get_combined_node_flags`.
-    // PERF: lsshells M3 repair. The walk reads no binder data, which is a
-    // pinned read for the edited file in a language server; `narrow_type`
-    // and the discriminant checks made it one of the most frequent reads of
-    // that file.
     pub fn get_combined_node_flags_cached(&mut self, node: Node) -> NodeFlags {
         // we hold onto the last node and result to speed up repeated lookups against the same node.
         if self.last_get_combined_node_flags_node == node {
             return self.last_get_combined_node_flags_result;
         }
         self.last_get_combined_node_flags_node = node;
-        self.last_get_combined_node_flags_result =
-            get_combined_parser_flags(node, PARSER_ONLY_FLAGS);
+        self.last_get_combined_node_flags_result = get_combined_node_flags(node);
         self.last_get_combined_node_flags_result
     }
 
@@ -120,15 +111,13 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19139 getEffectivePropertyNameForPropertyNameNode
-    // PERF: a name read from the tree is borrowed (`property_name_text`), so
-    // most calls make no String.
     pub fn get_effective_property_name_for_property_name_node(
         &mut self,
         node: Node,
     ) -> (Cow<'static, str>, bool) {
-        let name = property_name_text(node);
+        let name = get_property_name_for_property_name_node(node);
         if name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
-            return (name, true);
+            return (Cow::Borrowed(name), true);
         } else if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
             let links = self.find_computed_name_links(node);
@@ -152,9 +141,8 @@ impl Checker {
     /// `Name` of Go's string, or `None` when Go's `ok` is false. Equal texts
     /// give equal names, so `a`, `"a"`, `["a"]` and a computed name whose
     /// type is the literal "a" give one key, as Go's string does.
-    // PERF: parentname1. An Identifier or PrivateIdentifier reads the name
-    // interned with its store slot (`text_name`): no text read and no
-    // intern. The other names intern Go's string.
+    // PERF: An identifier has its name: no text read and no intern. The other
+    // names intern Go's string.
     pub fn get_effective_property_name_key(&mut self, node: Node) -> Option<Name> {
         if matches!(
             node.kind(),
@@ -445,7 +433,7 @@ impl Checker {
     /// name: a name of property to look up in a given type
     // PORT: `name` is a `&str` or a `Name` (`TableKey`). With a `Name`, the
     // members lookup compares ids instead of hashing and comparing text.
-    // PERF (sentdisc1): the key goes to the body by its variant, as a
+    // PERF: the key goes to the body by its variant, as a
     // `Name` or a `&str` in registers. Rust passes a `TableKey` (16 bytes)
     // by pointer: the caller wrote it with two 8-byte stores just before
     // the call, and the body read it back at once with one 16-byte load,
@@ -512,7 +500,7 @@ impl Checker {
             if skip_object_function_property_augment {
                 return SymbolId::NIL;
             }
-            // PERF (propfilt1): Go next reads the signatures of `t` and
+            // PERF: Go next reads the signatures of `t` and
             // looks the name up in the function type and in Object
             // (checker.go:19326-19341, getPropertyOfObjectType at :21807).
             // When those types are resolved, each lookup is one map read,
@@ -718,7 +706,7 @@ impl Checker {
 
     // Go: checker/checker.go:19387 getTypeOfPropertyOfType
     // Return the type of the given property in the given type, or nil if no such property exists
-    // PERF: intern1 fix 7. A `Name` key looks the property up by id.
+    // PERF: A `Name` key looks the property up by id.
     pub fn get_type_of_property_of_type<'a>(
         &mut self,
         t: TypeId,
@@ -885,7 +873,7 @@ impl Checker {
         target == self.number_type
             && (source == self.numeric_string_type
                 || source.flags().intersects(TypeFlags::STRING_LITERAL)
-                    && is_numeric_literal_name(self.get_string_literal_value_ref(source)))
+                    && is_numeric_literal_name(self.get_string_literal_value(source)))
     }
 
     // Go: checker/checker.go:19501 resolveStructuredTypeMembers
@@ -1194,10 +1182,9 @@ impl Checker {
             // The class derives from a "class-like" constructor function, check that we have at least one construct signature
             // with a matching number of type parameters and use the return type of the first instantiated signature. Elsewhere
             // we check that all instantiated signatures return the same type.
-            let type_argument_nodes = base_type_node.type_arguments().to_vec();
             let constructors = self.get_instantiated_constructors_for_type_arguments(
                 base_constructor_type,
-                &type_argument_nodes,
+                &base_type_node.type_arguments(),
                 base_type_node,
             );
             if constructors.is_empty() {
@@ -1743,7 +1730,7 @@ impl Checker {
     }
 }
 
-/// PERF (propfilt1): 256-bit filters of the member names of the 4 types
+/// PERF: 256-bit filters of the member names of the 4 types
 /// that `get_property_of_type_ex` falls back to, 2 bits for each name
 /// (`augment_filter_bits`). No Go counterpart.
 #[derive(Clone, Copy, Default)]
@@ -1844,7 +1831,7 @@ type T9 = string;
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
@@ -2275,7 +2262,7 @@ type T2 = new () => {};
         });
     }
 
-    /// The union waits for all 4 types (R183 reviewer item 2).
+    /// The union waits for all 4 types.
     /// `initialize_checker` sets Object before Function, CallableFunction
     /// and NewableFunction (Go checker.go:1364-1367). A filter of Object
     /// built between them must not make a union of Object's names alone:
@@ -2497,7 +2484,6 @@ declare const p2: {{ b: number }};
         assert_eq!(of[AUGMENT_OBJECT], globals[AUGMENT_OBJECT]);
     }
 
-    /// Skeptic program e25 (propfilt1-skeptic-c, R183 reviewer item 3).
     /// The merge of `./x` resolves Object (its `export=` reads
     /// `p.toString`), the merge of `./g` (`export = globalThis`) adds
     /// `late1` and `late2` to the members of Object in place, and the merge

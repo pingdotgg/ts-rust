@@ -1,4 +1,5 @@
 use crate::frontend::prelude::*;
+use crate::gostd::strings;
 use std::sync::LazyLock;
 
 // This file ports tsoptions/tsconfigparsing.go lines 1 to 900.
@@ -17,10 +18,9 @@ fn leak_option(o: CommandLineOption) -> &'static CommandLineOption {
 // PORT: Go `collections.Set[tspath.RootedFilePath]` is
 // `FxHashSet<&'static str>`. Readers sort the keys (`core.InsertSorted`),
 // so order does not matter. The names are config source file names
-// (`source_file_file_name`), which the file store keeps for the whole run,
-// so each entry shares the name's bytes as a Go string header does. A
-// `String` per entry used about 4.8x Go's memory on a 5,000-config
-// `extends` chain (bunprobe1 R4).
+// (`source_file_file_name`), so each entry shares the name's bytes as a Go
+// string header does. A `String` per entry used about 4.8x Go's memory on a
+// 5,000-config `extends` chain (bunprobe1 R4).
 #[derive(Clone, Debug, Default)]
 pub struct ExtendsResult {
     pub options: CompilerOptions,
@@ -473,15 +473,12 @@ pub fn parse_own_config_of_json_source_file(
 // or borrow it and never share it. Go `[]tspath.RootedFilePath` is
 // `Vec<&'static str>`: the entries share the config source file names, as
 // in `ExtendsResult`.
+// PORT: Go embeds `*ast.SourceFile`. `source_file` is its node.
 #[derive(Clone, Debug, Default)]
-// PORT: Go embeds `*ast.SourceFile`. `source_file` is its root node, and
-// `path` and `file_name` keep its `Path()` and `FileName()`.
 pub struct TsConfigSourceFile {
     pub extended_source_files: Vec<&'static str>,
     pub config_file_specs: Option<ConfigFileSpecs>,
     pub source_file: Node,
-    pub path: Path,
-    pub file_name: String,
 }
 
 // Go: tsoptions/tsconfigparsing.go:215 tsconfigToSourceFile
@@ -494,32 +491,23 @@ pub fn tsconfig_to_source_file(tsconfig_source_file: Option<&TsConfigSourceFile>
 
 // Go: tsoptions/tsconfigparsing.go:222 NewTsconfigSourceFileFromFilePath
 // PORT: Go returns a pointer to a new value; this returns the value. The
-// parser keeps source text for the program, so the text is leaked.
-// PORT: Go keeps the parser fields (`ParseOptions()`) on the returned
-// `*ast.SourceFile`. The port keeps them in the parse, so the parse is
-// recorded (`program::note_parsed_source_file`), as for other parses
-// outside a program. Then the API encoder finds them for the config file
-// (`getConfigSourceFile`), and a program version that publishes the file's
-// store gives it its parser fields.
+// file is static: diagnostics keep its nodes.
 pub fn new_tsconfig_source_file_from_file_path(
     config_file_name: &str,
     config_path: Path,
     config_source_text: &str,
 ) -> TsConfigSourceFile {
-    let source_file = Rc::new(parse_source_file(
+    let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: config_file_name.to_string(),
             path: config_path,
             ..Default::default()
         },
-        FileText::Static(Box::leak(config_source_text.to_string().into_boxed_str())),
+        FileText::new(config_source_text.to_string(), false),
         ScriptKind::JSON,
-    ));
-    crate::program::note_parsed_source_file(&source_file);
+    );
     TsConfigSourceFile {
         source_file: source_file.root,
-        path: source_file.path().clone(),
-        file_name: source_file.file_name().to_string(),
         ..Default::default()
     }
 }
@@ -554,11 +542,8 @@ pub fn convert_config_file_to_object(
     source_file: Node,
     json_conversion_notifier: Option<&mut JsonConversionNotifier<'_>>,
 ) -> (CompilerOptionsValue, Vec<Diagnostic>) {
-    let mut root_expression = Node::NIL;
     let statements = source_file.statements();
-    if !statements.is_empty() {
-        root_expression = statements.get(0).expression();
-    }
+    let root_expression = statements.first().map_or(Node::NIL, Node::expression);
     if root_expression.is_some() && root_expression.kind() != SyntaxKind::ObjectLiteralExpression {
         let mut base_file_name = "tsconfig.json";
         if get_base_file_name(source_file_file_name(source_file)) == "jsconfig.json" {
@@ -712,7 +697,7 @@ pub fn convert_json_option_of_list_type(
             .enumerate()
             .map(|(index, v)| {
                 if value_expression.is_some() {
-                    expression = value_expression.elements().get(index);
+                    expression = value_expression.elements()[index];
                 }
                 let (result, err) = convert_json_option(
                     elements,
@@ -746,13 +731,12 @@ pub const CONFIG_DIR_TEMPLATE: &str = "${configDir}";
 const CONFIG_DIR_TEMPLATE_LOWER: &str = "${configdir}";
 
 // Go: tsoptions/tsconfigparsing.go:358 startsWithConfigDirTemplate
-// PORT: Go `strings.ToLower` (`strings_to_lower`), not `to_lowercase`:
-// `${confİgDir}` (U+0130) starts with the template in Go.
+// `${confİgDir}` (U+0130) starts with the template.
 pub fn starts_with_config_dir_template(value: &CompilerOptionsValue) -> bool {
     let CompilerOptionsValue::String(str) = value else {
         return false;
     };
-    super::decls::strings_to_lower(str).starts_with(CONFIG_DIR_TEMPLATE_LOWER)
+    strings::to_lower(str).starts_with(CONFIG_DIR_TEMPLATE_LOWER)
 }
 
 // Go: tsoptions/tsconfigparsing.go:362 normalizeNonListOptionValue
@@ -959,7 +943,7 @@ pub fn get_extends_config_path_or_array(
         for (index, file_name) in values.iter().enumerate() {
             let mut expression = Node::NIL;
             if value_expression.is_some() {
-                expression = value_expression.elements().get(index);
+                expression = value_expression.elements()[index];
             }
             if let CompilerOptionsValue::String(file_name) = file_name {
                 let (val, err) =
@@ -1097,7 +1081,7 @@ impl CommandLineOptionNameMap {
     pub fn get(&self, name: &str) -> Option<&'static CommandLineOption> {
         match self.0.get(name) {
             Some(opt) => Some(*opt),
-            None => self.0.get(&super::decls::strings_to_lower(name)).copied(),
+            None => self.0.get(&strings::to_lower(name)).copied(),
         }
     }
 
@@ -1137,7 +1121,7 @@ pub fn command_line_options_to_map(
         FxHashMap::with_capacity_and_hasher(compiler_options.len() * 2, Default::default());
     for option in compiler_options {
         result.insert(option.name.to_string(), option);
-        result.insert(option.name.to_lowercase(), option);
+        result.insert(option.name.to_ascii_lowercase(), option);
     }
     CommandLineOptionNameMap(result)
 }
@@ -1289,13 +1273,13 @@ pub fn parse_config_file_text_to_json(
             path,
             ..Default::default()
         },
-        FileText::Static(Box::leak(json_text.to_string().into_boxed_str())),
+        FileText::new(json_text.to_string(), false),
         ScriptKind::JSON,
     )
     .root;
     let (config, mut errors) =
         convert_config_file_to_object(json_source_file /*jsonConversionNotifier*/, None);
-    let diagnostics = parsed_source_file_diagnostics(json_source_file);
+    let diagnostics = source_file_diagnostics(json_source_file);
     if !diagnostics.is_empty() {
         errors = vec![diagnostics[0].clone()];
     }
@@ -1421,17 +1405,16 @@ pub fn convert_object_literal_expression_to_json(
                 args!["?"],
             ));
         }
-        let mut text_of_key = String::new();
+        let mut key_text = "";
         if !is_computed_non_literal_name(element.name()) {
-            (text_of_key, _) = try_get_text_of_property_name(element.name());
+            key_text = get_text_of_property_name(element.name());
         }
-        let key_text = text_of_key;
         let mut option: Option<&'static CommandLineOption> = None;
         if !key_text.is_empty()
             && let Some(object_option) = object_option
             && !object_option.element_options.is_nil()
         {
-            option = object_option.element_options.get(&key_text);
+            option = object_option.element_options.get(key_text);
             if option.is_some_and(|o| o.name != key_text) {
                 option = None;
             }
@@ -1452,11 +1435,11 @@ pub fn convert_object_literal_expression_to_json(
             // Notify key value set, if user asked for it
             if let Some(notifier) = json_conversion_notifier.as_deref_mut() {
                 let err =
-                    (notifier.on_property_set)(&key_text, &value, element, object_option, option);
+                    (notifier.on_property_set)(key_text, &value, element, object_option, option);
                 errors.extend(err);
             }
             if let Some(result) = &mut result {
-                result.insert(key_text, value);
+                result.insert(key_text.to_string(), value);
             }
         }
     }
@@ -1665,11 +1648,8 @@ fn normalize_json_value(value: CompilerOptionsValue) -> CompilerOptionsValue {
 // convertToObject converts the json syntax tree into the json value
 // Go: tsoptions/tsconfigparsing.go:832 convertToObject
 pub fn convert_to_object(source_file: Node) -> (CompilerOptionsValue, Vec<Diagnostic>) {
-    let mut root_expression = Node::NIL;
     let statements = source_file.statements();
-    if !statements.is_empty() {
-        root_expression = statements.get(0).expression();
-    }
+    let root_expression = statements.first().map_or(Node::NIL, Node::expression);
     convert_to_json(
         source_file,
         root_expression,

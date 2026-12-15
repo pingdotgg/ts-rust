@@ -13,7 +13,6 @@ use std::process::{Command, Output};
 /// The variables that turn fast mode or one of its parts on or off.
 const FAST_VARS: &[&str] = &[
     "GOPORT_FAST",
-    "GOPORT_FAST_ARENAS",
     "GOPORT_FAST_NEVER_ORDER",
     "GOPORT_FAST_SPLIT",
     "GOPORT_FAST_SPLIT_DEP",

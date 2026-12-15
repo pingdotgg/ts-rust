@@ -39,7 +39,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ts_goport::ast::source_file_info;
+use ts_goport::core::{GoProgram, enter_program};
 use ts_goport::execute::tsc::EXIT_UNPORTED;
+use ts_goport::program::{self, try_load_version, update_program_version};
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -126,20 +129,14 @@ fn programs_after_an_unrelated_program() {
     assert_new_c_error(&pair);
 }
 
-/// lsshells M3b. `GOPORT_FREE_FILE_VERSIONS=1` turns freeing on in
-/// `goport_multiprog` (a CLI process, where it is off by default), and
-/// `GOPORT_OWNED_NODES=1` makes the parse of each freed version own its
-/// nodes (M3c, off by default), so the checker reads them in scopes.
-const FREE_FILE_VERSIONS: &[(&str, &str)] = &[
-    ("GOPORT_FREE_FILE_VERSIONS", "1"),
-    ("GOPORT_OWNED_NODES", "1"),
-];
+/// Turns freeing on in `goport_multiprog` (a CLI process, where it is off by
+/// default).
+const FREE_FILE_VERSIONS: (&str, &str) = ("GOPORT_FREE_FILE_VERSIONS", "1");
 
-/// lsshells M3b: with freeing on, each new parse of B is a freeable file
-/// version (its store and `GoFile` belong to the version, not to a leaked
-/// tier 1 publish), and `goport_multiprog` checks that. A and B still report
-/// like fresh runs, for an edit that keeps the imports (only the changed
-/// file is new) and for one that adds an import (every file is new).
+/// With freeing on, each new parse of B is a freeable file version, and
+/// `goport_multiprog` checks that. A and B still report like fresh runs, for
+/// an edit that keeps the imports (only the changed file is new) and for one
+/// that adds an import (every file is new).
 // PORT: no Go counterpart.
 #[test]
 fn freeable_file_versions_report_like_fresh_runs() {
@@ -147,7 +144,7 @@ fn freeable_file_versions_report_like_fresh_runs() {
         "free-keeps-imports",
         Some("edits/a.ts"),
         false,
-        FREE_FILE_VERSIONS,
+        &[FREE_FILE_VERSIONS],
     );
     assert!(
         pair.reused,
@@ -158,7 +155,7 @@ fn freeable_file_versions_report_like_fresh_runs() {
         "free-changes-imports",
         Some("edits/a-imports.ts"),
         false,
-        FREE_FILE_VERSIONS,
+        &[FREE_FILE_VERSIONS],
     );
     assert!(
         !pair.reused,
@@ -167,8 +164,8 @@ fn freeable_file_versions_report_like_fresh_runs() {
     assert_new_c_error(&pair);
 }
 
-/// lsshells M3b: `goport_multiprog cycles` with freeing on frees every
-/// freeable file version once no program has it: after the last release,
+/// `goport_multiprog cycles` with freeing on frees every freeable file
+/// version once no program has it: after the last release,
 /// each version it made is dead. Each report equals the report of the last
 /// version with the same text (`cycles` checks it). A CLI process with the
 /// flag unset makes no file version and frees nothing.
@@ -178,7 +175,7 @@ fn cycles_free_file_versions_only_when_the_flag_is_on() {
     const CYCLES: usize = 4;
     let (made, dead) = run_cycles("cycles-default", CYCLES, &[]);
     assert_eq!((made, dead), (0, 0), "a CLI process makes no file version");
-    let (made, dead) = run_cycles("cycles-free", CYCLES, FREE_FILE_VERSIONS);
+    let (made, dead) = run_cycles("cycles-free", CYCLES, &[FREE_FILE_VERSIONS]);
     assert!(
         made >= CYCLES,
         "each cycle parses the changed file again, so it makes a file version (made {made})"
@@ -189,33 +186,54 @@ fn cycles_free_file_versions_only_when_the_flag_is_on() {
     );
 }
 
-/// editfast1: with `GOPORT_CHECK_VERSION_TABLES=1`, `goport_multiprog`
-/// builds the tables of each version that replaces files of the old one in
-/// place (`go_frontend::reused_tables`) again from its files alone, and
-/// panics when they differ. A pair passes with it, and so do cycles, where
-/// each version starts from tables made that way and the file versions are
-/// freeable. The cycles still free every file version.
+/// A version that replaces the changed file in place shares the maps of the
+/// old version (Go `ReuseProgram`). It answers from them what a full build
+/// of the same files answers.
 // PORT: no Go counterpart.
 #[test]
 fn reused_version_tables_equal_a_full_build() {
-    const CHECK: (&str, &str) = ("GOPORT_CHECK_VERSION_TABLES", "1");
-    const CYCLES: usize = 4;
-    let pair = check_pair_with_env("tables-check", Some("edits/a.ts"), false, &[CHECK]);
+    let root = scratch_dir("tables-check");
+    let project = root.join("project");
+    copy_dir(Path::new(FIXTURE), &project);
+    let changed = project.join(CHANGED);
+    let config = norm(&project.join("tsconfig.json"));
+    let load = || try_load_version(&config, |_| {}).expect("load the fixture");
+    let old = load();
+    write(&changed, &read(&project.join("edits/a.ts")));
+    let (new, reused) = update_program_version(old, &norm(&changed));
     assert!(
-        pair.reused,
+        reused,
         "an edit with the same imports must reuse the other files"
     );
-    assert_new_c_error(&pair);
-    let env = [FREE_FILE_VERSIONS[0], FREE_FILE_VERSIONS[1], CHECK];
-    let (made, dead) = run_cycles("tables-check-cycles", CYCLES, &env);
-    assert!(
-        made >= CYCLES,
-        "each cycle parses the changed file again, so it makes a file version (made {made})"
-    );
-    assert_eq!(
-        dead, made,
-        "a file version outlives every program that had it (a missed holder)"
-    );
+    assert_eq!(version_answers(new), version_answers(load()));
+    fs::remove_dir_all(&root).unwrap_or_else(|error| panic!("remove {}: {error}", root.display()));
+}
+
+/// What `version` answers from its maps for each file, and for each file
+/// that it imports.
+fn version_answers(version: &'static GoProgram) -> Vec<String> {
+    let _scope = enter_program(Some(version));
+    let files = program::source_files().into_iter();
+    let answers = files.map(|file| {
+        let info = source_file_info(file);
+        let imports = info.imports.iter().map(|import| {
+            let module = program::get_resolved_module_from_module_specifier(file, import)?;
+            let target = program::get_source_file_for_resolved_module(&module);
+            let name = source_file_info(target).file_name().to_owned();
+            Some((module.resolved_file_name, name))
+        });
+        format!(
+            "{} {:?} {:?} {} {} {:?} {:?}",
+            info.file_name(),
+            program::get_source_file_meta_data(info.path().as_str()),
+            program::get_emit_module_format_of_file(file),
+            program::is_source_file_default_library(info.path().as_str()),
+            program::is_source_file_from_external_library(file),
+            program::get_redirect_targets(info.path()),
+            imports.collect::<Vec<_>>(),
+        )
+    });
+    answers.collect()
 }
 
 /// Runs `goport_multiprog cycles` `count` times on a new copy of the fixture

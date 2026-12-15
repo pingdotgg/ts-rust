@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/class_self_mismatch.go:12 ClassSelfMismatchFix
 pub static CLASS_SELF_MISMATCH_FIX: Fixable = Fixable {
-    name: "classSelfMismatch",
-    description: "Replace Self type parameter with the correct class name",
-    // Go: tsdiag.The_Self_type_parameter_for_this_class_should_be_0_effect_classSelfMismatch
     error_codes: &[377046],
     fix_ids: &["classSelfMismatch_fix"],
     run: run_class_self_mismatch_fix,

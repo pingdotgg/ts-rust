@@ -93,7 +93,7 @@ impl Checker {
                 if result {
                     let type_argument = type_arguments.as_ref().unwrap()[i];
                     let instantiated = self.instantiate_type(constraint, mapper);
-                    let error_node = element_or_nil_p04(&node.type_arguments().to_vec(), i);
+                    let error_node = element_or_nil_p04(&node.type_arguments(), i);
                     result = self.check_type_assignable_to(
                         type_argument,
                         instantiated,
@@ -599,9 +599,8 @@ impl Checker {
         self.check_source_element(node.argument());
         let attributes = node.attributes();
         if attributes.is_some() {
-            let import_attributes = attributes;
-            self.check_grammar_import_attribute_values(import_attributes);
-            self.get_resolution_mode_override(import_attributes, true /*reportErrors*/);
+            self.check_grammar_import_attribute_values(attributes);
+            self.get_resolution_mode_override(attributes, true /*reportErrors*/);
         }
         self.check_type_reference_or_import(node);
         self.check_import_attributes(node);

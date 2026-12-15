@@ -6,16 +6,13 @@ use crate::effect::rule::*;
 use crate::effect::typeparser::*;
 use crate::prelude::*;
 
-use super::outdated_api_db::{EFFECT_MODULE_MIGRATION_DB, Migration, MigrationTag};
+use super::outdated_api_db::MIGRATION_HINTS;
 
 /// Go `OutdatedApi`: detects usage of Effect v3 APIs in projects targeting
 /// Effect v4.
 pub static OUTDATED_API: Rule = Rule {
     name: "outdatedApi",
-    group: "correctness",
-    description: "Detects usage of APIs that have been removed or renamed in Effect v4",
     default_severity: Severity::Warning,
-    supported_effect: &["v4"],
     codes: &[377052, 377053],
     run: run_outdated_api,
 };
@@ -35,7 +32,7 @@ fn run_outdated_api(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
             m.location,
             diag::This_project_targets_Effect_v4_but_this_code_uses_the_Effect_v3_API_0_The_referenced_API_belongs_to_the_v3_surface_rather_than_the_configured_v4_surface_1_effect_outdatedApi,
             Vec::new(),
-            vec![m.property_name.clone(), m.migration_hint.clone()],
+            vec![m.property_name.clone(), m.migration_hint.to_string()],
         ));
     }
 
@@ -58,8 +55,7 @@ pub struct OutdatedApiMatch {
     pub source_file: Node,
     pub location: TextRange,
     pub property_name: String,
-    pub migration_hint: String,
-    pub migration: Migration,
+    pub migration_hint: &'static str,
 }
 
 // Go: AnalyzeOutdatedApi
@@ -80,7 +76,7 @@ pub fn analyze_outdated_api(tp: &mut TypeParser<'_>, sf: Node) -> Vec<OutdatedAp
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }
@@ -95,12 +91,11 @@ fn check_outdated_api_property_access(
     n: Node,
 ) -> Option<OutdatedApiMatch> {
     // Go: prop := n.AsPropertyAccessExpression()
-    let prop = n;
-    if prop.is_nil() {
+    if n.is_nil() {
         return None;
     }
 
-    let name_node = prop.name();
+    let name_node = n.name();
     if name_node.is_nil() {
         return None;
     }
@@ -110,15 +105,10 @@ fn check_outdated_api_property_access(
         return None;
     }
 
-    let migration = *EFFECT_MODULE_MIGRATION_DB.get(identifier_name)?;
-
-    // Skip unchanged entries — they exist in both v3 and v4
-    if migration.tag == MigrationTag::Unchanged {
-        return None;
-    }
+    let migration_hint = *MIGRATION_HINTS.get(identifier_name)?;
 
     // Get the type of the expression (left side of the property access)
-    let expr = prop.expression();
+    let expr = n.expression();
     if expr.is_nil() {
         return None;
     }
@@ -147,19 +137,6 @@ fn check_outdated_api_property_access(
         source_file: sf,
         location: get_error_range_for_node(sf, name_node),
         property_name: identifier_name.to_string(),
-        migration_hint: migration_hint_text(&migration),
-        migration,
+        migration_hint,
     })
-}
-
-// Go: migrationHintText
-fn migration_hint_text(m: &Migration) -> String {
-    match m.tag {
-        MigrationTag::Removed => m.alternative_pattern.to_string(),
-        MigrationTag::RenamedSameBehaviour => format!("Renamed to {}.", m.new_name),
-        MigrationTag::RenamedAndNeedsOptions => {
-            format!("Renamed to {}. {}", m.new_name, m.options_instructions)
-        }
-        _ => String::new(),
-    }
 }

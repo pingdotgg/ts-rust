@@ -331,7 +331,7 @@ impl Checker {
                 );
                 set_node_parent(reference.expression(), reference);
                 set_node_parent(reference, static_block);
-                set_node_flow_node(reference, static_block.return_flow_node());
+                reference.set_flow_node(static_block.return_flow_node());
                 let optional_type = self.get_optional_type(prop_type, false);
                 let flow_type = self.get_flow_type_of_reference_ex(
                     reference,
@@ -374,7 +374,7 @@ impl Checker {
         };
         set_node_parent(reference.expression(), reference);
         set_node_parent(reference, constructor);
-        set_node_flow_node(reference, constructor.return_flow_node());
+        reference.set_flow_node(constructor.return_flow_node());
         let optional_type = self.get_optional_type(prop_type, false);
         let flow_type = self.get_flow_type_of_reference_ex(
             reference,
@@ -1067,7 +1067,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:5523 checkImportBinding
-    // SIZE (inlineout1): out of line. PGO put a copy in a hot caller; it runs once per import
+    // SIZE: out of line. PGO put a copy in a hot caller; it runs once per import
     // binding.
     #[inline(never)]
     pub fn check_import_binding(&mut self, node: Node) {
@@ -1434,7 +1434,7 @@ impl Checker {
             // find immediate value referenced by exported name (SymbolFlags.Alias is set so we don't chase down aliases)
             let symbol = self.resolve_name(
                 exported_name,
-                exported_name.text(),
+                exported_name.text_name(),
                 SymbolFlags::VALUE
                     | SymbolFlags::TYPE
                     | SymbolFlags::NAMESPACE

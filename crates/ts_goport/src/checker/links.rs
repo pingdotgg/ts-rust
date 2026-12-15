@@ -9,7 +9,8 @@
 //!   that asks for the links of a symbol takes them (`SymbolId::links_state`
 //!   has its number). Another checker keeps a record of its own, as a Go
 //!   checker has no links for a symbol of another checker;
-//! - the symbol, type and signature of a node are entries of three tables;
+//! - the symbol, type and signature of a node are entries of three tables,
+//!   by the id of the node (`Node::id`). Only a node with links has an id;
 //! - each other struct is a `LinkRecord` in the chain of its symbol
 //!   (`ValueSymbolLinks::extra`) or node (`Links::node_records`). A chain
 //!   has one or two records.
@@ -20,7 +21,6 @@
 
 use crate::checker::emit_resolver_p1::JSXLinks;
 use crate::prelude::*;
-use goport_cell::heap::EMPTY;
 use goport_cell::index::IndexTable;
 use goport_cell::list::Word;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -237,7 +237,6 @@ pub struct Links {
     /// The `ValueSymbolLinks` of each symbol whose own links another checker
     /// has (`other_index`). Their `id` is the state of the owner.
     others: IndexTable,
-    nodes: NodeIndex,
     /// Go `symbolNodeLinks`: `SymbolNodeLinks.resolvedSymbol`.
     node_symbols: IndexTable,
     /// Go `typeNodeLinks`: `TypeNodeLinks.resolvedType`.
@@ -253,13 +252,13 @@ pub struct Links {
     containers: Vec<ContainingSymbolLinks>,
 }
 
-/// The index of `symbol` in `Links::others`.
-// PERF: from the handle, so it needs no field and no hash. A symbol has 64
+/// The index of `symbol` in `Links::others`. Nil has one too: 0 is no index.
+// PERF: from the handle, so it needs no field and no hash. A symbol takes 64
 // bytes (8 units), so two symbols never start in the same 8 units.
 #[inline(always)]
 fn other_index(symbol: SymbolId) -> u32 {
-    const { assert!(SymbolId::BYTES >= 64) };
-    symbol.bits() / 8
+    const { assert!(SymbolId::BYTES.next_multiple_of(8) >= 64) };
+    symbol.bits() / 8 + 1
 }
 
 impl Default for Links {
@@ -270,7 +269,6 @@ impl Default for Links {
             state: number * CHECKER + HAS_ID,
             ids: SymbolIdGenerator::default(),
             others: IndexTable::default(),
-            nodes: NodeIndex::default(),
             node_symbols: IndexTable::default(),
             node_types: IndexTable::default(),
             node_signatures: IndexTable::default(),
@@ -380,11 +378,12 @@ impl Links {
         symbol.links().set_state(self.state - HAS_ID);
     }
 
-    /// Go `symbolLinkStore.Get` of a new symbol of this checker.
+    /// Go `symbolLinkStore.Get` of a new symbol of this checker, with an id
+    /// of `ids`.
     #[inline]
-    fn own_value(&self, symbol: SymbolId) -> ValueSymbolLinks {
+    fn own_value(&self, symbol: SymbolId, id: u32) -> ValueSymbolLinks {
         let links = symbol.links();
-        links.set_id(self.ids.next_id());
+        links.set_id(id);
         links.set_state(self.state);
         links
     }
@@ -483,7 +482,24 @@ impl Checker {
     /// Go `valueSymbolLinks.Get` of a symbol that this checker made just now.
     #[inline]
     pub(crate) fn new_value_symbol_links(&self, symbol: SymbolId) -> ValueSymbolLinks {
-        self.links.own_value(symbol)
+        self.new_value_symbol_links_with_id(symbol, self.take_symbol_id())
+    }
+
+    /// `new_value_symbol_links` with an id that `take_symbol_id` gave.
+    #[inline]
+    pub(crate) fn new_value_symbol_links_with_id(
+        &self,
+        symbol: SymbolId,
+        id: u32,
+    ) -> ValueSymbolLinks {
+        self.links.own_value(symbol, id)
+    }
+
+    /// The id that the next new symbol gets. For a symbol that is made later
+    /// than in Go: call this where Go makes it.
+    #[inline]
+    pub(crate) fn take_symbol_id(&self) -> u32 {
+        self.links.ids.next_id()
     }
 
     /// Notes that `symbol` is a new symbol of this checker.
@@ -540,49 +556,47 @@ impl Checker {
     }
 
     // Go: checker/links.go:16 nodeLinkStore
-    // PORT: Go gives each node of a read a block node id
-    // (`NodeIdGenerator`); no node id reaches output, so the port gives none.
+    // PORT: Go gives each node of a read an id (`NodeIdGenerator`). Here only
+    // a node that gets links has one: no node id reaches output. Nil has no
+    // links.
     /// Go `symbolNodeLinks.Get(node).resolvedSymbol`: the symbol that the
     /// node refers to, or nil.
     #[inline]
     pub fn linked_symbol(&self, node: Node) -> SymbolId {
-        SymbolId::of(self.links.node_symbols.get(self.links.nodes.get(node)))
+        SymbolId::of(self.links.node_symbols.get(node.known_id()))
     }
 
     pub fn link_symbol(&mut self, node: Node, symbol: SymbolId) {
-        let index = self.links.nodes.give(&self.heap, node);
         self.links
             .node_symbols
-            .set(&self.heap, index, symbol.bits());
+            .set(&self.heap, node.id(), symbol.bits());
     }
 
     /// Go `typeNodeLinks.Get(node).resolvedType`.
     #[inline]
     pub fn linked_type(&self, node: Node) -> TypeId {
-        TypeId::of(self.links.node_types.get(self.links.nodes.get(node)))
+        TypeId::of(self.links.node_types.get(node.known_id()))
     }
 
     pub fn link_type(&mut self, node: Node, t: TypeId) {
-        let index = self.links.nodes.give(&self.heap, node);
-        self.links.node_types.set(&self.heap, index, t.bits());
+        self.links.node_types.set(&self.heap, node.id(), t.bits());
     }
 
     /// Go `signatureLinks.Get(node).resolvedSignature`.
     #[inline]
     pub fn linked_signature(&self, node: Node) -> SignatureId {
-        SignatureId::of(self.links.node_signatures.get(self.links.nodes.get(node)))
+        SignatureId::of(self.links.node_signatures.get(node.known_id()))
     }
 
     pub fn link_signature(&mut self, node: Node, signature: SignatureId) {
-        let index = self.links.nodes.give(&self.heap, node);
         self.links
             .node_signatures
-            .set(&self.heap, index, signature.bits());
+            .set(&self.heap, node.id(), signature.bits());
     }
 
     #[inline]
     fn node_chain(&self, node: Node) -> LinkChain {
-        LinkChain::of(self.links.node_records.get(self.links.nodes.get(node)))
+        LinkChain::of(self.links.node_records.get(node.known_id()))
     }
 
     #[inline]
@@ -597,47 +611,10 @@ impl Checker {
     #[inline(never)]
     fn add_node_record(&mut self, node: Node, kind: u8, size: usize) -> LinkChain {
         let record = add(&self.heap, self.node_chain(node), kind, size);
-        let index = self.links.nodes.give(&self.heap, node);
         self.links
             .node_records
-            .set(&self.heap, index, record.bits());
+            .set(&self.heap, node.id(), record.bits());
         record
-    }
-
-    /// PORT: not in Go. A memo of the parent walk of
-    /// `get_conditional_flow_type_of_type` from `node`
-    /// (`conditional_flow_steps`), or nil before the first walk.
-    // PERF: no steps is the most common answer, so it needs no record: the
-    // chain of the node then ends with `EMPTY`, which reads as a nil record.
-    pub(crate) fn flow_steps(&self, node: Node) -> List<Node> {
-        let mut record = self.node_chain(node);
-        while record.bits() > EMPTY {
-            if record.kind() == TypeNodeLinks::KIND {
-                let steps = TypeNodeLinks::of(record.bits()).flow_steps();
-                if steps.is_some() {
-                    return steps;
-                }
-            }
-            record = record.next();
-        }
-        List::from_bits(record.bits())
-    }
-
-    pub(crate) fn set_flow_steps(&mut self, node: Node, steps: List<Node>) {
-        if !steps.is_empty() {
-            self.type_node_links(node).set_flow_steps(steps);
-            return;
-        }
-        let mut last = self.node_chain(node);
-        if last.is_nil() {
-            let index = self.links.nodes.give(&self.heap, node);
-            self.links.node_records.set(&self.heap, index, EMPTY);
-            return;
-        }
-        while last.next().bits() > EMPTY {
-            last = last.next();
-        }
-        last.set_next(LinkChain::of(EMPTY));
     }
 
     /// Go `sourceFileLinks.Get(file)`.
@@ -706,7 +683,7 @@ mod tests {
         links.value(&heap, first);
         links.value(&heap, second);
         links.value(&heap, first);
-        links.own_value(new);
+        links.own_value(new, links.ids.next_id());
         links.of(&heap, memo);
         assert_eq!(memo.go_id(), 0, "the memo read gave none");
         let explicit = get_symbol_id(global);
@@ -814,7 +791,7 @@ mod tests {
                 let scope = crate::core::enter_program(Some(program));
                 let messages: Vec<String> = program
                     .source_files()
-                    .filter(|file| file.info.file_name.ends_with("/a.ts"))
+                    .filter(|file| file.info.file_name().ends_with("/a.ts"))
                     .flat_map(|file| crate::program::get_semantic_diagnostics(file.root))
                     .map(|d| crate::program::format_diagnostic(&d))
                     .collect();

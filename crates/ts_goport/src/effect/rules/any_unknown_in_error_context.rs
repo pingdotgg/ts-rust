@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// requirements (R) channels of Effect and Layer types.
 pub static ANY_UNKNOWN_IN_ERROR_CONTEXT: Rule = Rule {
     name: "anyUnknownInErrorContext",
-    group: "correctness",
-    description: "Detects 'any' or 'unknown' types in Effect error or requirements channels",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377030],
     run: run_any_unknown_in_error_context,
 };
@@ -30,7 +27,7 @@ fn run_any_unknown_in_error_context(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagno
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = ctx.tp.node_order(ctx.source_file);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 

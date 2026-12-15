@@ -499,7 +499,7 @@ impl Checker {
     // each property is checked once and not on every inference pass.
     pub fn check_contextual_deprecations(&mut self, node: Node) {
         let contextual_type = self.get_apparent_type_of_contextual_type(node, ContextFlags::NONE);
-        for property in node.properties().to_vec() {
+        for property in node.properties() {
             if self.is_canceled() {
                 return;
             }
@@ -515,7 +515,7 @@ impl Checker {
         if contextual_type.is_nil() {
             return;
         }
-        // PERF (jsxname1): the property name's `Name` (`text_name`), so the
+        // PERF: the property name's `Name` (`text_name`), so the
         // lookup compares name ids.
         let prop = self.get_property_of_type(contextual_type, name.text_name());
         if prop.is_nil() || prop.declarations().is_empty() {
@@ -566,14 +566,12 @@ impl Checker {
     // Go: checker/checker.go:13638 getSpreadType
     pub fn get_spread_type(
         &mut self,
-        left: TypeId,
-        right: TypeId,
+        mut left: TypeId,
+        mut right: TypeId,
         symbol: SymbolId,
         object_flags: ObjectFlags,
         readonly: bool,
     ) -> TypeId {
-        let mut left = left;
-        let mut right = right;
         if left.flags().intersects(TypeFlags::ANY) || right.flags().intersects(TypeFlags::ANY) {
             return self.any_type;
         }
@@ -640,7 +638,7 @@ impl Checker {
             return self.get_intersection_type(&[left, right]);
         }
         let members = SymbolTable::new(&self.heap);
-        // PERF (jsxname1): names are `Name`s, so the set and the member
+        // PERF: names are `Name`s, so the set and the member
         // lookups compare name ids and copy no text.
         let mut skipped_private_members: FxHashSet<Name> = FxHashSet::default();
         let index_infos = if left == self.empty_object_type {
@@ -980,40 +978,18 @@ impl Checker {
     }
 
     // Go: checker/checker.go:13866 isConstContext
-    // PERF: deferbody1. Go reads `node.Kind`, `node.Parent` and
-    // `parent.Kind` as fields, more than once across the tests and helpers.
-    // Here each read was a registry lookup, so the node's view, its kind, its
-    // parent and the parent's kind are read once and passed on. The tests
-    // and their order are Go's.
     pub fn is_const_context(&mut self, node: Node) -> bool {
-        let view = NodeRef::new(node);
-        let parent = view.parent();
-        let parent_kind = parent.kind();
-        // Go `ast.IsConstAssertion(parent)`.
-        if matches!(
-            parent_kind,
-            SyntaxKind::AsExpression | SyntaxKind::TypeAssertionExpression
-        ) && is_const_type_reference(parent.type_())
-        {
+        let parent = node.parent();
+        if is_const_assertion(parent) || is_inline_import_attributes(node) {
             return true;
         }
-        let kind = view.kind();
-        // Go `c.isInlineImportAttributes(node)`; its first two tests are here,
-        // on the kinds read above, so most nodes make no call.
-        if kind == SyntaxKind::ObjectLiteralExpression
-            && parent_kind == SyntaxKind::PropertyAssignment
-            && is_inline_import_attributes(node, parent.node())
-        {
-            return true;
-        }
-        if self.is_valid_const_assertion_argument_of(node, kind) {
+        if self.is_valid_const_assertion_argument(node) {
             let contextual_type = self.get_contextual_type(node, ContextFlags::NONE);
             if self.is_const_type_variable(contextual_type, 0) {
                 return true;
             }
         }
-        let parent = parent.node();
-        match parent_kind {
+        match parent.kind() {
             SyntaxKind::ParenthesizedExpression
             | SyntaxKind::ArrayLiteralExpression
             | SyntaxKind::SpreadElement => self.is_const_context(parent),
@@ -1026,14 +1002,7 @@ impl Checker {
 
     // Go: checker/checker.go:13891 isValidConstAssertionArgument
     pub fn is_valid_const_assertion_argument(&mut self, node: Node) -> bool {
-        self.is_valid_const_assertion_argument_of(node, node.kind())
-    }
-
-    /// `is_valid_const_assertion_argument` of `node`, whose kind `kind` the
-    /// caller has read already (`is_const_context`).
-    #[inline]
-    fn is_valid_const_assertion_argument_of(&mut self, node: Node, kind: SyntaxKind) -> bool {
-        match kind {
+        match node.kind() {
             SyntaxKind::StringLiteral
             | SyntaxKind::NoSubstitutionTemplateLiteral
             | SyntaxKind::NumericLiteral
@@ -1201,9 +1170,7 @@ impl Checker {
         node: Node,
         ignore_arrow_functions: bool,
     ) -> bool {
-        // PERF: checkid1. Each node and its parent are read through views
-        // (`find_ancestor_or_quit_ref`). The tests and their order are Go's.
-        find_ancestor_or_quit_ref(node, |node: NodeRef| match node.kind() {
+        find_ancestor_or_quit(node, |node| match node.kind() {
             SyntaxKind::PropertyDeclaration | SyntaxKind::ClassStaticBlockDeclaration => {
                 FindAncestorResult::FIND_ANCESTOR_TRUE
             }
@@ -1218,11 +1185,7 @@ impl Checker {
                 }
             }
             SyntaxKind::Block => {
-                // `is_function_like_declaration(node.Parent)`: a nil parent
-                // is not function-like.
-                let parent_kind = node.parent().kind_or_unknown();
-                if is_function_like_declaration_kind(parent_kind)
-                    && parent_kind != SyntaxKind::ArrowFunction
+                if is_function_like_declaration(node.parent()) && !is_arrow_function(node.parent())
                 {
                     FindAncestorResult::FIND_ANCESTOR_QUIT
                 } else {
@@ -1393,21 +1356,14 @@ impl Checker {
                                 Node::NIL, /*flowContainer*/
                                 get_flow_node_of_node(location),
                             );
-                            let position = match func
+                            let mut index = func
                                 .parameters()
-                                .to_vec()
                                 .iter()
-                                .position(|&p| p == declaration)
-                            {
-                                Some(i) => i as i64,
-                                None => -1,
-                            };
-                            let index = position
-                                - if get_this_parameter(func).is_some() {
-                                    1
-                                } else {
-                                    0
-                                };
+                                .position(|p| p == declaration)
+                                .map_or(-1, |i| i as i32);
+                            if get_this_parameter(func).is_some() {
+                                index -= 1;
+                            }
                             let index_type = self
                                 .get_number_literal_type(crate::jsnum::Number::from(index as f64));
                             t = self.get_indexed_access_type(narrowed_type, index_type);
@@ -1532,10 +1488,6 @@ impl Checker {
         }
         let mut symbol = SymbolId::NIL;
         if !node_is_missing(node) {
-            // PERF: U1 (a). The name interned at parse (`Node::text_name`)
-            // goes to the resolver with its text (`resolver_name_text`), so
-            // neither the node data nor an intern is needed.
-            let text = resolver_name_text(node.text_name());
             // PERF: the resolver builds the Go
             // `getCannotFindNameDiagnosticForName(node)` message only when
             // the name is not found (see `NameNotFound`).
@@ -1543,7 +1495,7 @@ impl Checker {
             symbol = resolve_name(
                 self,
                 node,
-                text,
+                node.text_name(),
                 SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
                 Some(NameNotFound::CannotFindName(node)),
                 !is_write_only_access(node),
@@ -1570,12 +1522,9 @@ impl Checker {
         if resolved_symbol.is_some() && resolved_symbol != self.unknown_symbol {
             return resolved_symbol;
         }
-        let text = reference.text();
-        let resolve_name = self.resolve_name.clone();
-        resolve_name(
-            self,
+        self.resolve_name(
             reference,
-            &text,
+            reference.text_name(),
             SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE | SymbolFlags::ALIAS,
             None,
             false, /*isUse*/
@@ -1859,19 +1808,14 @@ impl ConstTypeVariableMemo {
 }
 
 // Go: checker/checker.go:13875 isInlineImportAttributes
-// PERF: deferbody1. The caller (`is_const_context`) has tested Go's first two
-// tests on the kinds it read: `node` is an object literal and `parent`, its
-// parent, a property assignment.
-fn is_inline_import_attributes(node: Node, parent: Node) -> bool {
-    debug_assert!(
-        is_object_literal_expression(node)
-            && is_property_assignment(parent)
-            && parent == node.parent()
-    );
-    if parent.initializer() != node {
+fn is_inline_import_attributes(node: Node) -> bool {
+    let property = node.parent();
+    if !is_object_literal_expression(node)
+        || !is_property_assignment(property)
+        || property.initializer() != node
+    {
         return false;
     }
-    let property = parent;
     if (!is_identifier(property.name()) && !is_string_literal_like(property.name()))
         || property.name().text() != "with"
     {

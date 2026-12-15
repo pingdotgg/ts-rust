@@ -9,8 +9,6 @@ use crate::ls::autoimport::prelude::*;
 // - Go passes `v.program` where a `modulespecifiers.ModuleSpecifierGenerationHost`
 //   is needed. The host for the installed program is
 //   `modulespecifiers::ProgramHost` (PORT: installed program, plan D-LS1).
-// - Go `*ast.SourceFile` passed as an `ast.HasFileName` to a program method
-//   is `source_file_has_file_name(file)`.
 
 use crate::effect::ls::autoimportstyle::{self, FixTransformer};
 use crate::effect::rulerunner::enabled_options;
@@ -52,15 +50,6 @@ pub struct View {
     pub should_use_require_for_fixes: Cell<Option<bool>>,
 }
 
-/// Go passes an `*ast.SourceFile` where a program method takes an
-/// `ast.HasFileName`.
-// PORT: ts_goport program methods take `&dyn HasFileName`; a file root
-// `Node` does not implement it, so its file name and path are copied
-// (Go `ast.NewHasFileName`).
-pub fn source_file_has_file_name(file: Node) -> HasFileNameImpl {
-    new_has_file_name(source_file_file_name(file), &source_file_info(file).path)
-}
-
 // Go: ls/autoimport/view.go:37 NewView
 // PORT: Go takes `typeChecker` and stores it in the view (ts#64178). The
 // Rust checker is a `RefCell` that the caller already borrows, so the view
@@ -73,18 +62,14 @@ pub fn new_view(
     program: Rc<compiler::NewProgram>,
     preferences: modulespecifiers::UserPreferences,
 ) -> View {
-    let mut importing_file_path = tspath::Path(source_file_info(importing_file).path.clone());
-    // PORT: Go `importingFile.CanonicalSourceFile()` is read from the program's
-    // `ParsedSourceFile` for the file root `Node` (see `ls/utilities.rs`).
-    if let Some(canonical) = program
-        .get_source_file_by_path(&importing_file_path)
-        .and_then(|file| file.canonical_source_file())
-    {
-        importing_file_path = canonical.path().clone();
+    let mut importing_file_path = source_file_info(importing_file).path().clone();
+    let canonical = source_file_canonical_source_file(importing_file);
+    if canonical.is_some() {
+        importing_file_path = source_file_info(canonical).path().clone();
     }
     let conditions = module::get_conditions(
         program.options(),
-        program.get_default_resolution_mode_for_file(&source_file_has_file_name(importing_file)),
+        program.get_default_resolution_mode_for_file(&*source_file(importing_file)),
     )
     .into_iter()
     .collect();
@@ -121,11 +106,9 @@ impl View {
     // Go: ls/autoimport/view.go:58 getAllowedEndings
     pub fn get_allowed_endings(&self) -> Vec<modulespecifiers::ModuleSpecifierEnding> {
         if self.allowed_endings.borrow().is_none() {
-            let resolution_mode =
-                self.program
-                    .get_default_resolution_mode_for_file(&source_file_has_file_name(
-                        self.importing_file,
-                    ));
+            let resolution_mode = self
+                .program
+                .get_default_resolution_mode_for_file(&*source_file(self.importing_file));
             // PORT: Go passes `v.program` as the host; see the file header.
             let allowed_endings = modulespecifiers::get_allowed_endings_in_preferred_order(
                 &self.preferences,
@@ -200,7 +183,7 @@ impl View {
         search_fn: &dyn Fn(&RegistryBucket) -> Vec<Rc<Export>>,
     ) -> Vec<Rc<Export>> {
         let mut results: Vec<Rc<Export>> = Vec::new();
-        let importing_file_path = tspath::Path(source_file_info(self.importing_file).path.clone());
+        let importing_file_path = source_file_info(self.importing_file).path().clone();
 
         if let Some(bucket) = self.registry.projects.get(&self.project_id) {
             let exports = search_fn(&**bucket);
@@ -381,7 +364,7 @@ impl View {
             };
             if e.package_name == "@types/node" || e.path.0.contains("/node_modules/@types/node/") {
                 if UNPREFIXED_NODE_CORE_MODULES
-                    .contains_key(key.ambient_module_or_package_name.as_str())
+                    .contains(&key.ambient_module_or_package_name.as_str())
                 {
                     // Group URI-style and non-URI style node core modules together so the ranking logic
                     // is allowed to drop one if an explicit preference is detected.

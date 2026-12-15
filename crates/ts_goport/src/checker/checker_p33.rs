@@ -5,78 +5,7 @@
 
 use crate::jsnum::Number;
 use crate::prelude::*;
-
-/// The result of `get_effective_call_arguments`: Go `[]*ast.Node`.
-// PERF: callcopy1. Go returns the call's own argument list without a copy.
-// `Slice` is that list; it is `Copy`, so a caller that needs only a length
-// or a position reads it in place. The other cases build a new list.
-#[derive(Debug)]
-pub enum EffectiveArgs {
-    /// The call's arguments, with no spread (`node.arguments()`).
-    Slice(NodeSlice),
-    /// Synthetic arguments: spreads of tuple types, tagged templates, JSX,
-    /// decorators and `instanceof`.
-    Owned(Vec<Node>),
-}
-
-impl EffectiveArgs {
-    #[must_use]
-    pub fn len(&self) -> usize {
-        match self {
-            Self::Slice(args) => args.len(),
-            Self::Owned(args) => args.len(),
-        }
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Go `args[i]`. Panics when `i` is out of range, like Go.
-    #[must_use]
-    pub fn get(&self, i: usize) -> Node {
-        match self {
-            Self::Slice(args) => args.get(i),
-            Self::Owned(args) => args[i],
-        }
-    }
-
-    #[must_use]
-    pub fn iter(&self) -> EffectiveArgsIter<'_> {
-        match self {
-            Self::Slice(args) => EffectiveArgsIter::Slice(args.iter()),
-            Self::Owned(args) => EffectiveArgsIter::Owned(args.iter()),
-        }
-    }
-}
-
-/// Iterator over `EffectiveArgs`. Yields `Node` by value.
-pub enum EffectiveArgsIter<'a> {
-    Slice(NodeSliceIter),
-    Owned(std::slice::Iter<'a, Node>),
-}
-
-impl Iterator for EffectiveArgsIter<'_> {
-    type Item = Node;
-
-    #[inline]
-    fn next(&mut self) -> Option<Node> {
-        match self {
-            Self::Slice(iter) => iter.next(),
-            Self::Owned(iter) => iter.next().copied(),
-        }
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        match self {
-            Self::Slice(iter) => iter.size_hint(),
-            Self::Owned(iter) => iter.size_hint(),
-        }
-    }
-}
-
-impl ExactSizeIterator for EffectiveArgsIter<'_> {}
+use smallvec::{SmallVec, smallvec};
 
 impl Checker {
     // Go: checker/checker.go:30564 getContextualTypeForObjectLiteralElement
@@ -276,66 +205,43 @@ impl Checker {
 
     // Returns the effective arguments for an expression that works like a function invocation.
     // Go: checker/checker.go:30686 getEffectiveCallArguments
-    // PERF: portonly1 item 5. Go tests the kind with `ast.IsX(node)`, a field
-    // read each. Here each test was a store read, so the kind is read once.
-    pub fn get_effective_call_arguments(&mut self, node: Node) -> EffectiveArgs {
-        let kind = node.kind();
-        if kind == SyntaxKind::JsxOpeningFragment {
+    pub fn get_effective_call_arguments(&mut self, node: Node) -> NodeSlice {
+        if is_jsx_opening_fragment(node) {
             // This attributes Type does not include a children property yet, the same way a fragment created with <React.Fragment> does not at this stage
-            let empty_fresh_jsx_object_type = self.empty_fresh_jsx_object_type;
-            return EffectiveArgs::Owned(vec![self.create_synthetic_expression(
-                node,
-                empty_fresh_jsx_object_type,
-                false,
-                Node::NIL,
-            )]);
-        } else if kind == SyntaxKind::TaggedTemplateExpression {
+            let t = self.empty_fresh_jsx_object_type;
+            let arg = self.create_synthetic_expression(node, t, false, Node::NIL);
+            self.factory.new_node_slice(&[arg])
+        } else if is_tagged_template_expression(node) {
             let template = node.template();
-            let get_global_template_strings_array_type =
-                self.get_global_template_strings_array_type.clone();
-            let template_strings_array_type = get_global_template_strings_array_type(self);
-            let first_arg = self.create_synthetic_expression(
-                template,
-                template_strings_array_type,
-                false,
-                Node::NIL,
-            );
-            if !is_template_expression(template) {
-                return EffectiveArgs::Owned(vec![first_arg]);
+            let t = (self.get_global_template_strings_array_type.clone())(self);
+            let first_arg = self.create_synthetic_expression(template, t, false, Node::NIL);
+            let mut args: SmallVec<[Node; 8]> = smallvec![first_arg];
+            if is_template_expression(template) {
+                let spans = template.template_spans().nodes();
+                args.extend(spans.iter().map(Node::expression));
             }
-            let spans = template.template_spans().nodes();
-            let mut args = Vec::with_capacity(spans.len() + 1);
-            args.push(first_arg);
-            for span in spans.iter() {
-                args.push(span.expression());
-            }
-            return EffectiveArgs::Owned(args);
-        } else if kind == SyntaxKind::Decorator {
-            return EffectiveArgs::Owned(self.get_effective_decorator_arguments(node));
-        } else if kind == SyntaxKind::BinaryExpression {
+            self.factory.new_node_slice(&args)
+        } else if is_decorator(node) {
+            self.get_effective_decorator_arguments(node)
+        } else if is_binary_expression(node) {
             // Handles instanceof operator
-            return EffectiveArgs::Owned(vec![node.left()]);
-        } else if matches!(
-            kind,
-            SyntaxKind::JsxOpeningElement | SyntaxKind::JsxSelfClosingElement
-        ) {
-            if node.attributes().properties().len() != 0
-                || (kind == SyntaxKind::JsxOpeningElement
-                    && node.parent().children().nodes().len() != 0)
+            self.factory.new_node_slice(&[node.left()])
+        } else if is_jsx_opening_like_element(node) {
+            if !node.attributes().properties().is_empty()
+                || is_jsx_opening_element(node) && !node.parent().children().nodes().is_empty()
             {
-                return EffectiveArgs::Owned(vec![node.attributes()]);
+                return self.factory.new_node_slice(&[node.attributes()]);
             }
-            return EffectiveArgs::Owned(Vec::new());
-        }
-        // PERF: callcopy1. Without a spread the result is the argument list
-        // itself (`NodeSlice` is program data), like Go, which returns
-        // `node.Arguments()` without a copy. The spread search is
-        // `get_spread_argument_index` on the slice.
-        let args = node.arguments();
-        if let Some(spread_index) = args.iter().position(is_spread_argument) {
+            NodeSlice::NIL
+        } else {
+            let args = node.arguments();
+            let Some(spread_index) = args.iter().position(is_spread_argument) else {
+                return args;
+            };
             // Create synthetic arguments from spreads of tuple types.
-            let mut effective_args: Vec<Node> = args.iter().take(spread_index).collect();
-            for arg in args.iter().skip(spread_index) {
+            let mut effective_args: SmallVec<[Node; 8]> =
+                SmallVec::from_slice(&args[..spread_index]);
+            for &arg in &args[spread_index..] {
                 let mut spread_type = TypeId::NIL;
                 // We can call checkExpressionCached because spread expressions never have a contextual type.
                 if is_spread_element(arg) {
@@ -354,21 +260,19 @@ impl Checker {
                         if flags.intersects(ElementFlags::REST) {
                             synthetic_type = self.create_array_type(t);
                         }
-                        let synthetic_arg = self.create_synthetic_expression(
+                        effective_args.push(self.create_synthetic_expression(
                             arg,
                             synthetic_type,
                             flags.intersects(ElementFlags::VARIABLE),
                             element_infos[i].labeled_declaration(),
-                        );
-                        effective_args.push(synthetic_arg);
+                        ));
                     }
                 } else {
                     effective_args.push(arg);
                 }
             }
-            return EffectiveArgs::Owned(effective_args);
+            self.factory.new_node_slice(&effective_args)
         }
-        EffectiveArgs::Slice(args)
     }
 
     // Go: checker/checker.go:30752 getSpreadArgumentIndex
@@ -381,14 +285,8 @@ impl Checker {
 }
 
 // Go: checker/checker.go:30756 isSpreadArgument
-// PERF: portonly1 item 5. Go reads `arg.Kind` twice as a field; here the
-// kind is one store read.
 pub fn is_spread_argument(arg: Node) -> bool {
-    match arg.kind() {
-        SyntaxKind::SpreadElement => true,
-        SyntaxKind::SyntheticExpression => arg.is_spread(),
-        _ => false,
-    }
+    is_spread_element(arg) || is_synthetic_expression(arg) && arg.is_spread()
 }
 
 impl Checker {
@@ -430,17 +328,16 @@ impl Checker {
 
     // Returns the synthetic argument list for a decorator invocation.
     // Go: checker/checker.go:30786 getEffectiveDecoratorArguments
-    pub fn get_effective_decorator_arguments(&mut self, node: Node) -> Vec<Node> {
+    pub fn get_effective_decorator_arguments(&mut self, node: Node) -> NodeSlice {
         let expr = node.expression();
         let signature = self.get_decorator_call_signature(node);
         if signature.is_some() {
-            let parameters = signature.parameters();
-            let mut args = Vec::with_capacity(parameters.len());
-            for param in parameters {
+            let mut args: SmallVec<[Node; 4]> = SmallVec::new();
+            for param in signature.parameters() {
                 let param_type = self.get_type_of_symbol(param);
                 args.push(self.create_synthetic_expression(expr, param_type, false, Node::NIL));
             }
-            return args;
+            return self.factory.new_node_slice(&args);
         }
         panic!("Decorator signature not found")
     }
@@ -1085,7 +982,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:31199 getTypeOfPropertyOfContextualTypeEx
-    // PERF: intern1 fix 7. A `Name` key looks the properties up by id
+    // PERF: A `Name` key looks the properties up by id
     // (`get_type_of_concrete_property_of_contextual_type`); the text is read
     // only for a mapped type or an index info.
     pub fn get_type_of_property_of_contextual_type_ex<'a>(
@@ -1254,7 +1151,7 @@ impl Checker {
         &mut self,
         t: TypeId,
         name: &str,
-        name_type: TypeId,
+        mut name_type: TypeId,
     ) -> TypeId {
         if self.is_tuple_type(t)
             && is_numeric_literal_name(name)
@@ -1271,7 +1168,6 @@ impl Checker {
                 return rest_type;
             }
         }
-        let mut name_type = name_type;
         if name_type.is_nil() {
             name_type = self.get_string_literal_type(name);
         }

@@ -31,20 +31,18 @@ impl TypeParser<'_> {
         if parameter_node.is_nil() || parameter_node.kind() != SyntaxKind::Parameter {
             return (node, NodeList::NIL, Node::NIL);
         }
-        let parameter_declaration = parameter_node;
-        if parameter_declaration.name().is_nil()
-            || parameter_declaration.name().kind() != SyntaxKind::Identifier
-            || parameter_declaration.dot_dot_dot_token().is_some()
-            || parameter_declaration.initializer().is_some()
+        if parameter_node.name().is_nil()
+            || parameter_node.name().kind() != SyntaxKind::Identifier
+            || parameter_node.dot_dot_dot_token().is_some()
+            || parameter_node.initializer().is_some()
         {
             return (node, NodeList::NIL, Node::NIL);
         }
 
-        let expression = skip_parentheses(lazy.expression);
-        if expression.is_nil() || expression.kind() != SyntaxKind::CallExpression {
+        let call = skip_parentheses(lazy.expression);
+        if call.is_nil() || call.kind() != SyntaxKind::CallExpression {
             return (node, NodeList::NIL, Node::NIL);
         }
-        let call = expression;
         if call.expression().is_nil()
             || call.argument_list().is_nil()
             || call.arguments().len() != 1
@@ -57,7 +55,7 @@ impl TypeParser<'_> {
             return (node, NodeList::NIL, Node::NIL);
         }
 
-        let parameter_symbol = self.get_symbol_at_location(parameter_declaration.name());
+        let parameter_symbol = self.get_symbol_at_location(parameter_node.name());
         let argument_symbol = self.get_symbol_at_location(argument);
         if parameter_symbol.is_nil()
             || argument_symbol.is_nil()

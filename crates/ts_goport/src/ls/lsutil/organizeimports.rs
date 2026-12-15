@@ -2,9 +2,7 @@ use crate::ls::lsutil::prelude::*;
 
 use crate::frontend::core_binarysearch::binary_search_unique_func;
 use crate::frontend::stringutil_ls;
-use crate::gostd::norm;
-use crate::gostd::unicode;
-use crate::gostd::unicode_tables::{self, RangeTable};
+use crate::gostd::{norm, strings, unicode};
 
 // Port of Go `ls/lsutil/organizeimports.go`.
 
@@ -150,8 +148,8 @@ fn compare_organize_imports_unicode_strings(
 
     if accents {
         let cmp = compare_organize_imports_unicode_keys(
-            &strings_to_lower(a),
-            &strings_to_lower(b),
+            &strings::to_lower(a),
+            &strings::to_lower(b),
             numeric,
         );
         if cmp != 0 {
@@ -171,7 +169,7 @@ fn compare_organize_imports_unicode_strings(
 
 // Go: ls/lsutil/organizeimports.go:133 naturalCollationKey
 fn natural_collation_key(s: &str) -> String {
-    strings_to_lower(&remove_diacritics(s))
+    strings::to_lower(&remove_diacritics(s))
 }
 
 // Go: ls/lsutil/organizeimports.go:137 removeDiacritics
@@ -181,7 +179,8 @@ fn remove_diacritics(s: &str) -> String {
     let nfd = norm::NFD.append(s.as_bytes());
     String::from_utf8_lossy(&nfd)
         .chars()
-        .filter(|&r| !unicode_is(&unicode_tables::MN, r as u32))
+        // Go: !unicode.Is(unicode.Mn, r)
+        .filter(|&r| r.is_ascii() || unicode::general_category(r) != "Mn")
         .collect()
 }
 
@@ -304,38 +303,6 @@ fn compare_organize_imports_case(a: &str, b: &str, case_first: OrganizeImportsCa
     a_runes.len().cmp(&b_runes.len()) as i32
 }
 
-// Go: unicode/letter.go:163 Is
-/// Go `unicode.Is`: reports whether the rune is in the table of ranges.
-/// PORT: the same scan as `gostd::collate`; Go's linear and binary searches
-/// give the same answer.
-fn unicode_is(range_tab: &RangeTable, r: u32) -> bool {
-    let r16 = range_tab.r16;
-    if let Some(&(_, hi, _)) = r16.last()
-        && r <= u32::from(hi)
-    {
-        return r16.iter().any(|&(lo, hi, stride)| {
-            let (lo, hi, stride) = (u32::from(lo), u32::from(hi), u32::from(stride));
-            lo <= r && r <= hi && (stride == 1 || (r - lo) % stride == 0)
-        });
-    }
-    let r32 = range_tab.r32;
-    if let Some(&(lo, _, _)) = r32.first()
-        && r >= lo
-    {
-        return r32.iter().any(|&(lo, hi, stride)| {
-            lo <= r && r <= hi && (stride == 1 || (r - lo) % stride == 0)
-        });
-    }
-    false
-}
-
-// PORT: Go `strings.ToLower` maps each rune with `unicode.ToLower`. Rust
-// `str::to_lowercase` uses the full mapping of a newer Unicode and the
-// final-sigma rule, which Go does not.
-fn strings_to_lower(s: &str) -> String {
-    s.chars().map(unicode::to_lower).collect()
-}
-
 // Go: ls/lsutil/organizeimports.go:248 getOrganizeImportsPresetStringComparer
 fn get_organize_imports_preset_string_comparer(sort: OrganizeImportsSort) -> StringComparer {
     match sort {
@@ -368,9 +335,8 @@ fn get_organize_imports_string_comparer(
 fn get_module_specifier_expression(declaration: Node) -> Node {
     match declaration.kind() {
         SyntaxKind::ImportEqualsDeclaration => {
-            let import_equals = declaration;
-            if import_equals.module_reference().kind() == SyntaxKind::ExternalModuleReference {
-                return import_equals.module_reference().expression();
+            if declaration.module_reference().kind() == SyntaxKind::ExternalModuleReference {
+                return declaration.module_reference().expression();
             }
             Node::NIL
         }
@@ -380,9 +346,8 @@ fn get_module_specifier_expression(declaration: Node) -> Node {
             if !declarations.is_empty() {
                 let initializer = declarations.get(0).initializer();
                 if initializer.is_some() && initializer.kind() == SyntaxKind::CallExpression {
-                    let call_expr = initializer;
-                    if !call_expr.arguments().is_empty() {
-                        return call_expr.arguments().get(0);
+                    if !initializer.arguments().is_empty() {
+                        return initializer.arguments().get(0);
                     }
                 }
             }
@@ -447,11 +412,10 @@ const IMPORT_KIND_ORDER_UNKNOWN: i32 = 7;
 fn get_import_kind_order(s1: Node) -> i32 {
     match s1.kind() {
         SyntaxKind::ImportDeclaration => {
-            let import_decl = s1;
-            if import_decl.import_clause().is_nil() {
+            if s1.import_clause().is_nil() {
                 return IMPORT_KIND_ORDER_SIDE_EFFECT;
             }
-            let import_clause = import_decl.import_clause();
+            let import_clause = s1.import_clause();
             if import_clause.is_type_only() {
                 return IMPORT_KIND_ORDER_TYPE_ONLY;
             }
@@ -674,17 +638,14 @@ fn detect_named_import_organization_by_sort(
         return None;
     }
 
-    let mut named_imports_by_decl: Vec<Vec<Node>> =
-        Vec::with_capacity(import_decls_with_named.len());
-    for &imp in &import_decls_with_named {
-        let clause = imp.import_clause();
-        let named_imports = clause.named_bindings();
-        named_imports_by_decl.push(named_imports.elements().to_vec());
-    }
+    let named_imports_by_decl: Vec<NodeSlice> = import_decls_with_named
+        .iter()
+        .map(|imp| imp.import_clause().named_bindings().elements())
+        .collect();
 
     if !both_named_imports || types_to_test.is_empty() {
         let mut names_list: Vec<Vec<String>> = Vec::with_capacity(named_imports_by_decl.len());
-        for imports in &named_imports_by_decl {
+        for &imports in &named_imports_by_decl {
             let mut names: Vec<String> = Vec::with_capacity(imports.len());
             for imp in imports {
                 names.push(imp.name().text().to_string());
@@ -894,7 +855,7 @@ pub fn get_named_import_specifier_comparer_with_detection(
                 detect_from_decl.named_import_comparer,
             );
         } else if source_file.is_some() {
-            let all_imports = filter_import_declarations(&source_file.statements().to_vec());
+            let all_imports = filter_import_declarations(&source_file.statements());
             let detect_from_file = detect_named_import_organization_by_sort(
                 &all_imports,
                 &comparers_to_test,

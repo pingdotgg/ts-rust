@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// MissingReturnYieldStar suggests "return yield*" for Effects that never succeed.
 pub static MISSING_RETURN_YIELD_STAR: Rule = Rule {
     name: "missingReturnYieldStar",
-    group: "correctness",
-    description: "Suggests using return yield* for Effects that never succeed",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377006],
     run: run_missing_return_yield_star,
 };
@@ -58,7 +55,7 @@ pub fn analyze_missing_return_yield_star(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }
@@ -76,10 +73,9 @@ fn visit(
         let expr = n.expression();
         let unwrapped = skip_outer_expressions(expr, OuterExpressionKinds::OEK_ALL);
         if unwrapped.is_some() && unwrapped.kind() == SyntaxKind::YieldExpression {
-            let yield_ = unwrapped;
-            if yield_.asterisk_token().is_some()
-                && yield_.expression().is_some()
-                && should_report_missing_return_yield_star(tp, n, unwrapped, yield_.expression())
+            if unwrapped.asterisk_token().is_some()
+                && unwrapped.expression().is_some()
+                && should_report_missing_return_yield_star(tp, n, unwrapped, unwrapped.expression())
             {
                 matches.push(MissingReturnYieldStarMatch {
                     source_file: sf,

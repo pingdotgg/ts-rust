@@ -417,14 +417,13 @@ impl TypeParser<'_> {
         }
 
         cached!(self, parse_pipe_call, node, 'compute: {
-            let call = node;
-            if call.expression().is_nil() {
+            if node.expression().is_nil() {
                 break 'compute None;
             }
 
             // Case 1: PropertyAccessExpression — either Namespace.pipe(...) or expr.pipe(...)
-            if call.expression().kind() == SyntaxKind::PropertyAccessExpression {
-                let prop_access = call.expression();
+            if node.expression().kind() == SyntaxKind::PropertyAccessExpression {
+                let prop_access = node.expression();
                 if prop_access.name().is_nil() {
                     break 'compute None;
                 }
@@ -436,15 +435,15 @@ impl TypeParser<'_> {
 
                 // Check if this is Function.pipe from "effect" package
                 if self
-                    .is_node_reference_to_effect_package_export(call.expression(), member!("pipe"))
+                    .is_node_reference_to_effect_package_export(node.expression(), member!("pipe"))
                 {
                     // This is pipe(subject, f1, f2, ...) via namespace access (e.g., Function.pipe)
-                    if call.argument_list().is_nil() || call.arguments().is_empty() {
+                    if node.argument_list().is_nil() || node.arguments().is_empty() {
                         break 'compute None;
                     }
-                    let arguments = call.arguments().to_vec();
+                    let arguments = node.arguments();
                     break 'compute Some(self.build_parsed_pipe_call_result(
-                        call,
+                        node,
                         arguments[0],
                         &arguments[1..],
                         TransformationKind::Pipe,
@@ -457,32 +456,28 @@ impl TypeParser<'_> {
                 if subject.is_nil() {
                     break 'compute None;
                 }
-                let mut args: Vec<Node> = Vec::new();
-                if !call.argument_list().is_nil() {
-                    args = call.arguments().to_vec();
-                }
                 break 'compute Some(self.build_parsed_pipe_call_result(
-                    call,
+                    node,
                     subject,
-                    &args,
+                    &node.arguments(),
                     TransformationKind::Pipeable,
                 ));
             }
 
             // Case 2: Identifier — bare pipe(subject, f1, f2, ...)
-            if call.expression().kind() == SyntaxKind::Identifier {
+            if node.expression().kind() == SyntaxKind::Identifier {
                 if !self
-                    .is_node_reference_to_effect_package_export(call.expression(), member!("pipe"))
+                    .is_node_reference_to_effect_package_export(node.expression(), member!("pipe"))
                 {
                     break 'compute None;
                 }
 
-                if call.argument_list().is_nil() || call.arguments().is_empty() {
+                if node.argument_list().is_nil() || node.arguments().is_empty() {
                     break 'compute None;
                 }
-                let arguments = call.arguments().to_vec();
+                let arguments = node.arguments();
                 break 'compute Some(self.build_parsed_pipe_call_result(
-                    call,
+                    node,
                     arguments[0],
                     &arguments[1..],
                     TransformationKind::Pipe,
@@ -534,26 +529,25 @@ impl TypeParser<'_> {
             return None;
         }
 
-        let call = node;
-        if call.expression().is_nil() || call.argument_list().is_nil() {
+        if node.expression().is_nil() || node.argument_list().is_nil() {
             return None;
         }
 
-        if call.arguments().len() != 1 {
+        if node.arguments().len() != 1 {
             return None;
         }
 
         // Spread elements like f(...args) should not be treated as single-arg calls
-        if call.arguments().get(0).kind() == SyntaxKind::SpreadElement {
+        if node.arguments().get(0).kind() == SyntaxKind::SpreadElement {
             return None;
         }
 
         let mut result = ParsedSingleArgCallResult {
-            node: call,
-            callee: call.expression(),
+            node,
+            callee: node.expression(),
             args: Vec::new(),
-            type_arguments_src: call,
-            subject: call.arguments().get(0),
+            type_arguments_src: node,
+            subject: node.arguments().get(0),
         };
         self.decompose_curried_pipeable(Some(&mut result));
         Some(Rc::new(result))
@@ -573,10 +567,9 @@ impl TypeParser<'_> {
         if factory.is_nil() || factory.kind() != SyntaxKind::CallExpression {
             return;
         }
-        let factory_call = factory;
-        if factory_call.expression().is_nil()
-            || factory_call.argument_list().is_nil()
-            || factory_call.arguments().is_empty()
+        if factory.expression().is_nil()
+            || factory.argument_list().is_nil()
+            || factory.arguments().is_empty()
         {
             return;
         }
@@ -594,14 +587,14 @@ impl TypeParser<'_> {
             return;
         }
 
-        let callee_type = self.get_type_at_location(factory_call.expression());
+        let callee_type = self.get_type_at_location(factory.expression());
         let subject_type = self.get_type_at_location(result.subject);
         if callee_type.is_nil() || subject_type.is_nil() {
             return;
         }
-        let factory_arguments = factory_call.arguments().to_vec();
+        let factory_arguments = factory.arguments();
         let mut argument_types: Vec<TypeId> = Vec::with_capacity(factory_arguments.len());
-        for &argument in &factory_arguments {
+        for argument in factory_arguments {
             argument_types.push(self.get_type_at_location(argument));
         }
         let witness = PipeableSignatureWitness {
@@ -638,8 +631,8 @@ impl TypeParser<'_> {
                     subject_index,
                     Some(&witness),
                 ) {
-                    result.callee = factory_call.expression();
-                    result.args = factory_arguments;
+                    result.callee = factory.expression();
+                    result.args = factory_arguments.to_vec();
                     result.type_arguments_src = factory;
                     return;
                 }
@@ -675,10 +668,9 @@ impl TypeParser<'_> {
             return None;
         }
 
-        let call = node;
-        if call.expression().is_nil()
-            || call.argument_list().is_nil()
-            || call.arguments().is_empty()
+        if node.expression().is_nil()
+            || node.argument_list().is_nil()
+            || node.arguments().is_empty()
         {
             return None;
         }
@@ -1145,11 +1137,8 @@ impl TypeParser<'_> {
             let mut args: Vec<Node> = Vec::new();
 
             if arg.kind() == SyntaxKind::CallExpression {
-                let call_expr = arg;
-                callee = call_expr.expression();
-                if !call_expr.argument_list().is_nil() && !call_expr.arguments().is_empty() {
-                    args = call_expr.arguments().to_vec();
-                }
+                callee = arg.expression();
+                args = arg.arguments().to_vec();
             } else {
                 // Constant (e.g., Effect.asVoid used as a bare reference)
                 callee = arg;
@@ -1213,11 +1202,8 @@ impl TypeParser<'_> {
             let mut args: Vec<Node> = Vec::new();
 
             if arg.kind() == SyntaxKind::CallExpression {
-                let call_expr = arg;
-                callee = call_expr.expression();
-                if !call_expr.argument_list().is_nil() && !call_expr.arguments().is_empty() {
-                    args = call_expr.arguments().to_vec();
-                }
+                callee = arg.expression();
+                args = arg.arguments().to_vec();
             } else {
                 callee = arg;
             }

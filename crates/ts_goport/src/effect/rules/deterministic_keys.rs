@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// follow a deterministic, location-based naming convention.
 pub static DETERMINISTIC_KEYS: Rule = Rule {
     name: "deterministicKeys",
-    group: "style",
-    description: "Enforces deterministic naming for service/tag/error identifiers based on class names",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377049],
     run: run_deterministic_keys,
 };
@@ -70,7 +67,7 @@ pub fn analyze_deterministic_keys(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
@@ -255,8 +252,7 @@ fn match_custom_pattern(
 
     while let Some(current) = nodes_to_visit.pop_front() {
         if is_call_expression(current) {
-            let call = current;
-            let arguments = call.argument_list();
+            let arguments = current.argument_list();
             if arguments.is_some() {
                 for (i, arg) in arguments.nodes().iter().enumerate() {
                     if !is_string_literal(arg) {
@@ -282,15 +278,11 @@ fn match_custom_pattern(
                         let pos = decl.pos();
                         let end = decl.end();
                         if pos >= 0 && end >= pos && (end as usize) <= param_text.len() {
-                            // PORT: Go slices the bytes; the text is lowered as Go
-                            // `strings.ToLower` does (one rune at a time).
+                            // PORT: Go slices the bytes.
                             let decl_text = String::from_utf8_lossy(
                                 &param_text.as_bytes()[pos as usize..end as usize],
                             );
-                            let lowered: String = decl_text
-                                .chars()
-                                .map(crate::gostd::unicode::to_lower)
-                                .collect();
+                            let lowered = crate::gostd::strings::to_lower(&decl_text);
                             if lowered.contains("@effect-identifier") {
                                 return Some(DeterministicKeyMatchInner {
                                     class_name: class_node.name(),
@@ -321,6 +313,6 @@ pub(crate) fn get_package_json_directory(_program: &'static GoProgram, sf: Node)
     // The port's program always has it, and `get_source_file_meta_data`
     // reads the current program of the thread (as `PackageJsonForSourceFile`
     // does).
-    let meta = get_source_file_meta_data(&source_file_info(sf).path);
+    let meta = get_source_file_meta_data(&source_file_info(sf).path());
     meta.package_json_directory
 }

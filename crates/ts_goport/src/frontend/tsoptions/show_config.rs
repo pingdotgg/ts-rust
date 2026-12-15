@@ -1,8 +1,8 @@
 //! Port of tsoptions/showconfig.go (`tsc --showConfig`).
 
 use crate::frontend::prelude::*;
+use goport_util::json_struct;
 
-use crate::execute::incremental::build_info::marshal_any;
 use crate::execute::incremental::snapshot_to_build_info::is_zero_compiler_option_value;
 
 // Go: tsoptions/showconfig.go:11 computeFn
@@ -130,58 +130,15 @@ pub struct TsConfig {
     pub compile_on_save: Option<bool>,
 }
 
-// Go: tsoptions/showconfig.go:49 TSConfig (JSON v2 struct marshaler)
-// PORT: Go marshals the struct by reflection in field order with the tags
-// `json:"compilerOptions"`, `json:"references,omitzero"`,
-// `json:"files,omitzero"`, `json:"include,omitzero"`,
-// `json:"exclude,omitzero"` and `json:"compileOnSave,omitzero"`. The
-// `any` values use the v2 marshaler for their dynamic type (`marshal_any`),
-// and the options map uses `collections.OrderedMap.MarshalJSONTo` (members
-// in insertion order).
-impl MarshalerTo for TsConfig {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        enc.push('{');
-        enc.push_str("\"compilerOptions\":");
-        enc.push('{');
-        for (i, (k, v)) in self.compiler_options.iter().enumerate() {
-            if i > 0 {
-                enc.push(',');
-            }
-            k.marshal_json_to(enc)?;
-            enc.push(':');
-            marshal_any(enc, v)?;
-        }
-        enc.push('}');
-        if !self.references.is_empty() {
-            enc.push_str(",\"references\":[");
-            for (i, r) in self.references.iter().enumerate() {
-                if i > 0 {
-                    enc.push(',');
-                }
-                marshal_any(enc, r)?;
-            }
-            enc.push(']');
-        }
-        if !self.files.is_empty() {
-            enc.push_str(",\"files\":");
-            self.files.marshal_json_to(enc)?;
-        }
-        if !self.include.is_empty() {
-            enc.push_str(",\"include\":");
-            self.include.marshal_json_to(enc)?;
-        }
-        if !self.exclude.is_empty() {
-            enc.push_str(",\"exclude\":");
-            self.exclude.marshal_json_to(enc)?;
-        }
-        if let Some(compile_on_save) = self.compile_on_save {
-            enc.push_str(",\"compileOnSave\":");
-            compile_on_save.marshal_json_to(enc)?;
-        }
-        enc.push('}');
-        Ok(())
-    }
-}
+// Go: tsoptions/showconfig.go:49 TSConfig
+json_struct!("tsoptions" "TSConfig" TsConfig {
+    compiler_options: "compilerOptions" plain,
+    references: "references" omitzero,
+    files: "files" omitzero,
+    include: "include" omitzero,
+    exclude: "exclude" omitzero,
+    compile_on_save: "compileOnSave" omitzero,
+});
 
 // Go: tsoptions/showconfig.go:60 ConvertToTSConfig
 // ConvertToTSConfig generates a complete tsconfig representation for --showConfig output,

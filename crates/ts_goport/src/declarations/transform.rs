@@ -12,20 +12,20 @@
 
 use super::DeclarationEmitHost;
 use super::diagnostics::{
-    GetSymbolAccessibilityDiagnostic, SymbolAccessibilityDiagnostic, bound_symbol_declarations,
-    create_diagnostic_for_node, create_get_symbol_accessibility_diagnostic_for_node,
+    GetSymbolAccessibilityDiagnostic, SymbolAccessibilityDiagnostic, create_diagnostic_for_node,
+    create_get_symbol_accessibility_diagnostic_for_node,
     create_get_symbol_accessibility_diagnostic_for_node_name,
 };
 use super::tracker::{SymbolTrackerImpl, SymbolTrackerSharedState, new_symbol_tracker};
 use super::util::{
-    can_produce_diagnostics_kind, is_declaration_and_not_visible, is_enclosing_declaration_kind,
+    can_produce_diagnostics, is_declaration_and_not_visible, is_enclosing_declaration,
     needs_scope_marker,
 };
-use crate::ast::visitor::syntax_list_children;
 use crate::checker::nodebuilder_types::{InternalNodeBuilderFlags, NodeBuilderFlags};
+use crate::frontend::scanner::{get_leading_comment_ranges, get_trailing_comment_ranges};
 use crate::frontend::tspath;
 use crate::prelude::*;
-use crate::printer::{CommentRange, EmitContext, EmitResolver, SymbolAccessibilityResult};
+use crate::printer::{EmitContext, EmitResolver, SymbolAccessibilityResult};
 use crate::transformers::utilities::is_original_node_single_line;
 
 // Go: transformers/declarations/transform.go:23 ReferencedFilePair
@@ -55,7 +55,7 @@ pub(crate) fn get_this_property_assignment_key(
         let (name_text, ok) = try_get_text_of_property_name(name);
         if ok {
             return ThisPropertyAssignmentKey {
-                name: name_text,
+                name: name_text.to_string(),
                 node: Node::NIL,
                 is_static,
                 is_private,
@@ -88,7 +88,6 @@ pub struct DeclarationTransformer {
     pub(crate) state: Rc<RefCell<SymbolTrackerSharedState>>,
     pub(crate) resolver: Rc<dyn EmitResolver>,
     pub(crate) declaration_file_path: String,
-    pub(crate) declaration_map_path: String,
 
     pub(crate) needs_declare: bool,
     pub(crate) needs_scope_fix_marker: bool,
@@ -130,7 +129,6 @@ pub fn new_declaration_transformer(
     resolver: Rc<dyn EmitResolver>,
     compiler_options: &'static CompilerOptions,
     declaration_file_path: &str,
-    declaration_map_path: &str,
 ) -> DeclarationTransformer {
     let emit_context = resolver.emit_context().clone();
     let state = Rc::new(RefCell::new(SymbolTrackerSharedState {
@@ -141,13 +139,8 @@ pub fn new_declaration_transformer(
         isolated_declarations: compiler_options.isolated_declarations.is_true(),
         strip_internal: compiler_options.strip_internal.is_true(),
         current_source_file: Node::NIL,
-        resolver: resolver.clone(),
     }));
-    let tracker = Rc::new(new_symbol_tracker(
-        host.clone(),
-        resolver.clone(),
-        state.clone(),
-    ));
+    let tracker = Rc::new(new_symbol_tracker(resolver.clone(), state.clone()));
     // TODO: Use new host GetOutputPathsFor method instead of passing in entrypoint paths (which will also better support bundled emit)
     DeclarationTransformer {
         emit_context,
@@ -157,7 +150,6 @@ pub fn new_declaration_transformer(
         state,
         resolver,
         declaration_file_path: declaration_file_path.to_string(),
-        declaration_map_path: declaration_map_path.to_string(),
         needs_declare: false,
         needs_scope_fix_marker: false,
         result_has_scope_marker: false,
@@ -183,7 +175,6 @@ pub fn new_declaration_transformer(
 
 /// Go `declarationEmitNodeBuilderFlags`.
 // Go: transformers/declarations/transform.go:214 declarationEmitNodeBuilderFlags
-#[allow(dead_code)]
 pub(crate) const DECLARATION_EMIT_NODE_BUILDER_FLAGS: NodeBuilderFlags =
     NodeBuilderFlags::MULTILINE_OBJECT_LITERALS
         .union(NodeBuilderFlags::WRITE_CLASS_EXPRESSION_AS_TYPE_LITERAL)
@@ -195,7 +186,6 @@ pub(crate) const DECLARATION_EMIT_NODE_BUILDER_FLAGS: NodeBuilderFlags =
 
 /// Go `declarationEmitInternalNodeBuilderFlags`.
 // Go: transformers/declarations/transform.go:222 declarationEmitInternalNodeBuilderFlags
-#[allow(dead_code)]
 pub(crate) const DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS: InternalNodeBuilderFlags =
     InternalNodeBuilderFlags::ALLOW_UNRESOLVED_NAMES
         .union(InternalNodeBuilderFlags::REWRITE_MODULE_SPECIFIERS);
@@ -262,6 +252,7 @@ impl DeclarationTransformer {
             }
 
             let text = source_file_text(source_file);
+            let factory = self.emit_context.factory().as_node_factory();
             let mut comment_ranges: Vec<CommentRange> = Vec::new();
 
             if previous_sibling.is_some() {
@@ -276,8 +267,8 @@ impl DeclarationTransformer {
                         ..Default::default()
                     }),
                 );
-                comment_ranges.extend(get_trailing_comment_ranges(&text, trailing_pos));
-                comment_ranges.extend(get_leading_comment_ranges(&text, node.pos()));
+                comment_ranges.extend(get_trailing_comment_ranges(factory, &text, trailing_pos));
+                comment_ranges.extend(get_leading_comment_ranges(factory, &text, node.pos()));
             } else {
                 let trailing_pos = skip_trivia_ex(
                     &text,
@@ -287,7 +278,7 @@ impl DeclarationTransformer {
                         ..Default::default()
                     }),
                 );
-                comment_ranges.extend(get_trailing_comment_ranges(&text, trailing_pos));
+                comment_ranges.extend(get_trailing_comment_ranges(factory, &text, trailing_pos));
             }
 
             if let Some(last) = comment_ranges.last() {
@@ -313,7 +304,11 @@ impl DeclarationTransformer {
         if node.is_nil() || node.kind() == SyntaxKind::JsxText {
             return Vec::new();
         }
-        get_leading_comment_ranges(&source_file_text(source_file), node.pos())
+        get_leading_comment_ranges(
+            self.emit_context.factory().as_node_factory(),
+            &source_file_text(source_file),
+            node.pos(),
+        )
     }
 
     // Go: transformers/declarations/transform.go:225 DeclarationTransformer.visit
@@ -360,7 +355,7 @@ impl DeclarationTransformer {
             | SyntaxKind::MissingDeclaration
             | SyntaxKind::ExpressionStatement => Node::NIL,
             // parts of things, things we just visit children of
-            kind => self.visit_declaration_subtree(node, kind),
+            _ => self.visit_declaration_subtree(node),
         }
     }
 
@@ -445,23 +440,19 @@ impl DeclarationTransformer {
         // binder gave an `ASSIGNMENT` symbol (`transform_expando_assignment`
         // returns early for any other node). Elsewhere they only walk: an
         // unchanged tree makes no node, and each diagnostic context is
-        // restored. So a parsed file with neither skips them. A factory
-        // SourceFile always walks.
-        let (cjs_walk, expando_walk) = if is_synthetic_node(node) {
-            (true, true)
-        } else {
-            let cjs = source_file_info(node).common_js_module_indicator.is_some();
-            let expando = node
-                .go_file()
-                .file_bind
-                .get()
-                .is_none_or(|bind| bind.has_expando_assignments);
-            (cjs, cjs || expando)
+        // restored. So a file with neither skips them.
+        let (cjs, expando) = {
+            let file = source_file(node);
+            let bind = file.file_bind.get();
+            (
+                file.common_js_module_indicator().is_some(),
+                bind.is_none_or(|bind| bind.has_expando_assignments),
+            )
         };
-        if cjs_walk {
+        if cjs {
             self.visit_cjs_export_assignments(node); // collect nested module.exports= assignments
         }
-        if expando_walk {
+        if cjs || expando {
             self.visit_nested_expression(node); // collect expando members (requires any export assignment be located in advance)
         }
         let source_statements = node.statement_list();
@@ -469,23 +460,17 @@ impl DeclarationTransformer {
         let mut combined_statements =
             self.transform_and_replace_late_painted_statements(statements);
         combined_statements = self.append_cjs_exports(combined_statements);
-        // setTextRange
-        // PORT: a synthetic list fixes its `Loc` at creation, so Go
-        // `combinedStatements.Loc = statements.Loc` makes the list again. The
-        // list is always new here, so no other holder sees the change.
-        combined_statements =
-            new_synthetic_node_list(&combined_statements.nodes().to_vec(), statements.loc());
+        combined_statements.set_loc(statements.loc()); // setTextRange
         if is_external_or_common_js_module(node) {
             if is_in_js_file(node) {
-                let export_equals = {
-                    node.symbol()
-                        .exports()
-                        .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
-                };
+                let export_equals = node
+                    .symbol()
+                    .exports()
+                    .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
                 if export_equals.is_some() {
-                    let declarations = bound_symbol_declarations(export_equals);
+                    let declarations = export_equals.declarations();
                     if declarations.len() > 1 {
-                        for node in declarations {
+                        for &node in declarations.iter() {
                             self.state.borrow_mut().add_diagnostic(create_diagnostic_for_node(
                                 node,
                                 diag::Multiple_module_exports_assignments_cannot_be_serialized_for_declaration_emit,
@@ -501,9 +486,10 @@ impl DeclarationTransformer {
                 let marker = create_empty_exports(self.emit_context.factory().as_node_factory());
                 let mut new_list = combined_statements.nodes().to_vec();
                 new_list.push(marker);
-                // PORT: Go `NewNodeList(newList)` then `withMarker.Loc = combinedStatements.Loc`.
-                let with_marker = new_synthetic_node_list(&new_list, combined_statements.loc());
-                combined_statements = with_marker;
+                combined_statements = self
+                    .emit_context
+                    .factory()
+                    .new_node_list_with_loc(&new_list, combined_statements.loc());
             }
         }
         // ts#64159 (transform.go:375): Go `tx.declarationFilePath.Directory()`.
@@ -516,9 +502,7 @@ impl DeclarationTransformer {
         let lib_reference_directives = self.get_lib_references();
         let type_reference_directives = self.get_type_references();
         let referenced_files = self.get_referenced_files(&output_file_path);
-        // PORT: the result is always a new factory SourceFile (the statement
-        // list above is always new), so the Go field writes go to its slot.
-        update_synthetic_source_file(result, |d| {
+        update_source_file_info(result, |d| {
             d.lib_reference_directives = lib_reference_directives;
             d.type_reference_directives = type_reference_directives;
             d.is_declaration_file = true;
@@ -586,9 +570,9 @@ impl DeclarationTransformer {
                 continue; // deleted
             }
             if replacement.kind() == SyntaxKind::SyntaxList {
-                let children = syntax_list_children(replacement);
+                let children = replacement.syntax_children();
                 if !self.needs_scope_fix_marker || !self.result_has_external_module_indicator {
-                    for &elem in &children {
+                    for elem in children {
                         if needs_scope_marker(elem) {
                             self.needs_scope_fix_marker = true;
                         }
@@ -689,26 +673,15 @@ impl DeclarationTransformer {
         &mut self,
         input: Node,
     ) -> (bool, CleanupDiagnosticContext) {
-        self.setup_diagnostic_context_of_kind(input, input.kind())
-    }
-
-    /// `setup_diagnostic_context` of a node of kind `kind`.
-    // PERF: emitast2. The caller has read the kind (`visit_declaration_subtree`).
-    fn setup_diagnostic_context_of_kind(
-        &mut self,
-        input: Node,
-        kind: SyntaxKind,
-    ) -> (bool, CleanupDiagnosticContext) {
-        let can_produce_diagnostic = can_produce_diagnostics_kind(kind);
+        let can_produce_diagnostic = can_produce_diagnostics(input);
         let old_within_object_literal_type = self.suppress_new_diagnostic_contexts;
-        // PERF: pure kind tests; read each kind once. The parent kind is still
-        // read only for a type literal or mapped type, as in Go.
-        let should_enter_suppress_new_diagnostics_context_context =
-            matches!(kind, SyntaxKind::TypeLiteral | SyntaxKind::MappedType)
-                && !matches!(
-                    input.parent().kind(),
-                    SyntaxKind::TypeAliasDeclaration | SyntaxKind::JsTypeAliasDeclaration
-                );
+        let should_enter_suppress_new_diagnostics_context_context = matches!(
+            input.kind(),
+            SyntaxKind::TypeLiteral | SyntaxKind::MappedType
+        ) && !matches!(
+            input.parent().kind(),
+            SyntaxKind::TypeAliasDeclaration | SyntaxKind::JsTypeAliasDeclaration
+        );
 
         let old_diag = self
             .state
@@ -736,20 +709,11 @@ impl DeclarationTransformer {
     }
 
     // Go: transformers/declarations/transform.go:568 DeclarationTransformer.visitDeclarationSubtree
-    // PERF: emitast2. `kind` is the kind of `input`, which `visit` has read.
-    // The kind tests below use it: a kind read of a factory node goes to the
-    // synthetic arena each time.
-    fn visit_declaration_subtree(&mut self, input: Node, kind: SyntaxKind) -> Node {
+    fn visit_declaration_subtree(&mut self, input: Node) -> Node {
         if self.should_strip_internal(input) {
             return Node::NIL;
         }
-        // Go `ast.IsDeclaration(input)`.
-        let is_declaration = if kind == SyntaxKind::TypeParameter {
-            input.parent().is_some()
-        } else {
-            is_declaration_node(input)
-        };
-        if is_declaration {
+        if is_declaration(input) {
             if is_declaration_and_not_visible(&self.emit_context, &*self.resolver, input) {
                 return Node::NIL;
             }
@@ -795,15 +759,15 @@ impl DeclarationTransformer {
         }
 
         // Elide implementation signatures from overload sets
-        if is_function_like_kind(kind) && self.resolver.is_implementation_of_overload(input) {
+        if is_function_like(input) && self.resolver.is_implementation_of_overload(input) {
             return Node::NIL;
         }
 
-        if kind == SyntaxKind::SemicolonClassElement {
+        if is_semicolon_class_element(input) {
             return Node::NIL;
         }
 
-        if kind == SyntaxKind::HeritageClause {
+        if is_heritage_clause(input) {
             let types = input.types().nodes();
             if types.len() == 0 || (types.len() == 1 && node_is_missing(types.get(0))) {
                 return Node::NIL;
@@ -811,14 +775,14 @@ impl DeclarationTransformer {
         }
 
         let previous_enclosing_declaration = self.enclosing_declaration;
-        if is_enclosing_declaration_kind(kind) {
+        if is_enclosing_declaration(input) {
             self.enclosing_declaration = input;
         }
 
         let (can_produce_diagnostic, cleanup_diagnostic_context) =
-            self.setup_diagnostic_context_of_kind(input, kind);
+            self.setup_diagnostic_context(input);
 
-        let result = match kind {
+        let result = match input.kind() {
             SyntaxKind::MappedType => self.transform_mapped_type_node(input),
             SyntaxKind::HeritageClause => self.transform_heritage_clause(input),
             SyntaxKind::MethodSignature => self.transform_method_signature_declaration(input),
@@ -979,7 +943,7 @@ fn throw_diagnostic() -> GetSymbolAccessibilityDiagnostic {
 // Go: transformers/declarations/transform.go:315 nodeOrSyntaxListChildren
 pub(crate) fn node_or_syntax_list_children(node: Node) -> Vec<Node> {
     if is_syntax_list(node) {
-        return syntax_list_children(node);
+        return node.syntax_children().to_vec();
     }
     vec![node]
 }
@@ -1007,201 +971,11 @@ pub(crate) fn create_empty_exports(factory: &NodeFactory) -> Node {
 // PORT: `getLibReferences` and `getTypeReferences` have the same loop over a
 // different field; it is shared here.
 fn retained_references(refs: &[FileReference]) -> Vec<FileReference> {
-    let mut result = Vec::new();
-    for r#ref in refs {
-        if !r#ref.preserve {
-            continue;
-        }
-        result.push(FileReference {
+    let preserved = refs.iter().filter(|r#ref| r#ref.preserve);
+    preserved
+        .map(|r#ref| FileReference {
             range: TextRange::new(-1, -1),
-            file_name: r#ref.file_name.clone(),
-            resolution_mode: r#ref.resolution_mode,
-            preserve: r#ref.preserve,
-        });
-    }
-    result
-}
-
-// Go: scanner/scanner.go:2800 GetLeadingCommentRanges
-// PORT: Go takes the node factory only to allocate the ranges; it is dropped.
-// The Go iterator is collected into a Vec; every caller reads all of it.
-fn get_leading_comment_ranges(text: &str, pos: i32) -> Vec<CommentRange> {
-    iterate_comment_ranges(text, pos, false)
-}
-
-// Go: scanner/scanner.go:2804 GetTrailingCommentRanges
-// PORT: see get_leading_comment_ranges.
-fn get_trailing_comment_ranges(text: &str, pos: i32) -> Vec<CommentRange> {
-    iterate_comment_ranges(text, pos, true)
-}
-
-/// Go `utf8.DecodeRuneInString(text[pos:])` for `pos < len(text)`. A
-/// position that is not a char boundary gives `(RuneError, 1)`, like Go on
-/// invalid UTF-8.
-fn decode_rune(text: &str, pos: usize) -> (char, usize) {
-    match text.get(pos..).and_then(|rest| rest.chars().next()) {
-        Some(ch) => (ch, ch.len_utf8()),
-        None => (char::REPLACEMENT_CHARACTER, 1),
-    }
-}
-
-// Go: scanner/scanner.go:2475 isShebangTrivia
-// PORT: the scanner_util copy is private.
-fn is_shebang_trivia(text: &str, pos: usize) -> bool {
-    let bytes = text.as_bytes();
-    if bytes.len() < 2 {
-        return false;
-    }
-    assert!(
-        pos == 0,
-        "Shebangs check must only be done at the start of the file"
-    );
-    bytes[0] == b'#' && bytes[1] == b'!'
-}
-
-// Go: scanner/scanner.go:2485 scanShebangTrivia
-// PORT: the scanner_util copy is private.
-fn scan_shebang_trivia(text: &str, pos: usize) -> usize {
-    let mut pos = pos + 2;
-    while pos < text.len() {
-        let (ch, size) = decode_rune(text, pos);
-        if is_line_break(ch) {
-            break;
-        }
-        pos += size;
-    }
-    pos
-}
-
-// Go: scanner/scanner.go:2814 iterateCommentRanges
-/*
-Returns an iterator over each comment range following the provided position.
-
-Single-line comment ranges include the leading double-slash characters but not the ending
-line break. Multi-line comment ranges include the leading slash-asterisk and trailing
-asterisk-slash characters.
-*/
-// PORT: Go yields lazily; this collects the ranges into a Vec.
-fn iterate_comment_ranges(text: &str, pos: i32, trailing: bool) -> Vec<CommentRange> {
-    let mut out = Vec::new();
-    let new_comment_range =
-        |kind: SyntaxKind, pos: usize, end: usize, has_trailing_new_line: bool| CommentRange {
-            text_range: TextRange::new(pos as i32, end as i32),
-            kind,
-            has_trailing_new_line,
-        };
-    if pos < 0 {
-        return out;
-    }
-    let mut pos = pos as usize;
-    let bytes = text.as_bytes();
-    let mut pending_pos: usize = 0;
-    let mut pending_end: usize = 0;
-    let mut pending_kind = SyntaxKind::Unknown;
-    let mut pending_has_trailing_new_line = false;
-    let mut has_pending_comment_range = false;
-    let mut collecting = trailing;
-    if pos == 0 {
-        collecting = true;
-        if is_shebang_trivia(text, pos) {
-            pos = scan_shebang_trivia(text, pos);
-        }
-    }
-    'scan: while pos < text.len() {
-        let (ch, size) = decode_rune(text, pos);
-        match ch {
-            '\r' | '\n' => {
-                if ch == '\r' && pos + 1 < text.len() && bytes[pos + 1] == b'\n' {
-                    pos += 1;
-                }
-                pos += 1;
-                if trailing {
-                    break 'scan;
-                }
-
-                collecting = true;
-                if has_pending_comment_range {
-                    pending_has_trailing_new_line = true;
-                }
-
-                continue;
-            }
-            '\t' | '\u{000B}' | '\u{000C}' | ' ' => {
-                pos += 1;
-                continue;
-            }
-            '/' => {
-                let next_char = if pos + 1 < text.len() {
-                    bytes[pos + 1]
-                } else {
-                    0
-                };
-                let mut has_trailing_new_line = false;
-                if next_char == b'/' || next_char == b'*' {
-                    let kind = if next_char == b'/' {
-                        SyntaxKind::SingleLineCommentTrivia
-                    } else {
-                        SyntaxKind::MultiLineCommentTrivia
-                    };
-
-                    let start_pos = pos;
-                    pos += 2;
-                    if next_char == b'/' {
-                        while pos < text.len() {
-                            let (c, s) = decode_rune(text, pos);
-                            if is_line_break(c) {
-                                has_trailing_new_line = true;
-                                break;
-                            }
-                            pos += s;
-                        }
-                    } else if let Some(i) = bytes[pos..].windows(2).position(|w| w == b"*/") {
-                        pos += i + 2;
-                    } else {
-                        pos = text.len();
-                    }
-
-                    if collecting {
-                        if has_pending_comment_range {
-                            out.push(new_comment_range(
-                                pending_kind,
-                                pending_pos,
-                                pending_end,
-                                pending_has_trailing_new_line,
-                            ));
-                        }
-
-                        pending_pos = start_pos;
-                        pending_end = pos;
-                        pending_kind = kind;
-                        pending_has_trailing_new_line = has_trailing_new_line;
-                        has_pending_comment_range = true;
-                    }
-
-                    continue;
-                }
-                break 'scan;
-            }
-            _ => {
-                if !ch.is_ascii() && is_white_space_like(ch) {
-                    if has_pending_comment_range && is_line_break(ch) {
-                        pending_has_trailing_new_line = true;
-                    }
-                    pos += size;
-                    continue;
-                }
-                break 'scan;
-            }
-        }
-    }
-
-    if has_pending_comment_range {
-        out.push(new_comment_range(
-            pending_kind,
-            pending_pos,
-            pending_end,
-            pending_has_trailing_new_line,
-        ));
-    }
-    out
+            ..r#ref.clone()
+        })
+        .collect()
 }

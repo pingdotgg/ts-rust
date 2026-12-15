@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/lazy_effect.go LazyEffect
 pub static LAZY_EFFECT: Rule = Rule {
     name: "lazyEffect",
-    group: "antipattern",
-    description: "Suggests avoiding exported zero-argument functions and service members that lazily return Effect or Stream values",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377091],
     run: run_lazy_effect,
 };

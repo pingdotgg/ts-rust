@@ -11,7 +11,7 @@
 //! split the emit of all affected files at the wait for the emit jobs, so
 //! `Program::start_emit` can send them behind the check.
 
-use super::affected_files::collect_all_affected_files;
+use super::affected_files::{collect_all_affected_files, path_of};
 use super::hash::FileInfo;
 use super::hash::*;
 use super::program::{Program, SignatureUpdateKind};
@@ -57,11 +57,6 @@ pub struct EmitFilesHandler<'a> {
     /// PORT: not in Go. Where the write callbacks of `get_emit_options`
     /// send the writes (`Writes`).
     writes: Writes,
-}
-
-/// Go `file.Path()` as a `tspath.Path`.
-fn path_of(file: Node) -> Path {
-    Path(source_file_info(file).path.clone())
 }
 
 /// Go `err.Error()` of a file system error.
@@ -1341,14 +1336,6 @@ pub(crate) struct StartedEmit {
     write_file: Option<WriteFile>,
     /// The writes of the emit, with `buffer_early_emit_writes`.
     buffer: Option<WriteBuffer>,
-    /// `program::thread_state_fingerprint` of this thread after the start.
-    /// The emit pool starts from a copy of this thread's state, so between
-    /// the start and the finish this thread must not change it, else the
-    /// pool would start from other state than without the early start.
-    /// `None` with `buffer_early_emit_writes`: `tsc -b` makes other
-    /// programs on this thread meanwhile, and their state is not the
-    /// state of this program.
-    fingerprint: Option<(usize, usize)>,
 }
 
 /// PORT: not in Go (perf). The first half of `emit_files(program, options,
@@ -1387,9 +1374,6 @@ pub(crate) fn start_emit_files(program: &Program, options: EmitOptions) -> Start
         queued,
         batch,
         write_file: options.write_file,
-        fingerprint: buffer
-            .is_none()
-            .then(crate::program::thread_state_fingerprint),
         buffer,
     }
 }
@@ -1424,13 +1408,6 @@ pub(crate) fn finish_emit_files(
             },
         "finish_emit_files: the emit options differ from the started ones"
     );
-    if let Some(fingerprint) = started.fingerprint {
-        debug_assert_eq!(
-            crate::program::thread_state_fingerprint(),
-            fingerprint,
-            "the loading thread changed its synthetic nodes or lazy JSDoc during the early emit"
-        );
-    }
     let mut handler = EmitFilesHandler {
         program,
         is_for_dts_errors: false,

@@ -12,7 +12,7 @@ pub struct ParsedLazyExpression {
     /// The original ArrowFunction or FunctionExpression node
     pub node: Node,
     /// Parameter declarations (empty when parsed with thunk=true)
-    pub params: Vec<Node>,
+    pub params: NodeSlice,
     /// The function body as written (Expression or Block)
     pub body: Node,
     /// The inner expression (return value)
@@ -57,21 +57,19 @@ pub fn parse_lazy_expression(
 
     match node.kind() {
         SyntaxKind::ArrowFunction => {
-            let fn_ = node;
-            type_params = fn_.type_parameter_list();
-            params = fn_.parameter_list();
-            body = fn_.body();
+            type_params = node.type_parameter_list();
+            params = node.parameter_list();
+            body = node.body();
         }
         SyntaxKind::FunctionExpression => {
-            let fn_ = node;
-            if fn_.asterisk_token().is_some()
+            if node.asterisk_token().is_some()
                 && !flags.intersects(LazyExpressionFlags::ALLOW_GENERATOR)
             {
                 return None;
             }
-            type_params = fn_.type_parameter_list();
-            params = fn_.parameter_list();
-            body = fn_.body();
+            type_params = node.type_parameter_list();
+            params = node.parameter_list();
+            body = node.body();
         }
         _ => return None,
     }
@@ -93,20 +91,13 @@ pub fn parse_lazy_expression(
         return None;
     }
 
-    // Build params list
-    let mut param_nodes: Vec<Node> = Vec::new();
-    if !params.is_nil() {
-        param_nodes = params.nodes().to_vec();
-    }
-
     // Extract the inner expression
     let expr: Node;
     if body.kind() == SyntaxKind::Block {
-        let block = body;
-        if block.statement_list().is_nil() || block.statements().len() != 1 {
+        if body.statement_list().is_nil() || body.statements().len() != 1 {
             return None;
         }
-        let stmt = block.statements().get(0);
+        let stmt = body.statements().get(0);
         if stmt.kind() != SyntaxKind::ReturnStatement {
             return None;
         }
@@ -122,7 +113,7 @@ pub fn parse_lazy_expression(
 
     Some(Rc::new(ParsedLazyExpression {
         node,
-        params: param_nodes,
+        params: params.nodes(),
         body,
         expression: expr,
     }))

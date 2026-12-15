@@ -3,6 +3,9 @@
 //! identifier reporting, quick expression types and non-null checks.
 
 use crate::prelude::*;
+use goport_cell::atom::Known;
+
+const DONE: Known = Known::new("done");
 
 impl Checker {
     // Gets the *yield* and *return* types of an `IteratorResult`-like type.
@@ -105,7 +108,7 @@ impl Checker {
         // > [done] is the result status of an iterator `next` method call. If the end of the iterator was reached `done` is `true`.
         // > If the end was not reached `done` is `false` and a value is available.
         // > If a `done` property (either own or inherited) does not exist, it is consider to have the value `false`.
-        let done = self.get_type_of_property_of_type(t, "done");
+        let done = self.get_type_of_property_of_type(t, DONE);
         let done_type = if done.is_some() {
             done
         } else {
@@ -464,7 +467,7 @@ impl Checker {
                     // Program method, ported as a free function; `Path()` reads the
                     // `SourceFileInfo.path` field.
                     let redirect = get_project_reference_from_output_dts(
-                        &source_file_info(get_source_file_of_node(const_enum_declaration)).path,
+                        &source_file_info(get_source_file_of_node(const_enum_declaration)).path(),
                     );
                     if match &redirect {
                         None => true,
@@ -1031,7 +1034,7 @@ impl Checker {
 
     // Go: checker/checker.go:7384 reportUnusedVariables
     pub fn report_unused_variables(&mut self, node: Node) {
-        let declarations = node.declarations().nodes().to_vec();
+        let declarations = node.declarations().nodes();
         if declarations.len() > 1 && self.every_unreferenced_variable_declaration(&declarations) {
             self.report_unused_variable(
                 node,
@@ -1054,13 +1057,12 @@ impl Checker {
 
     // Go: checker/checker.go:7393 reportUnusedParameters
     pub fn report_unused_parameters(&mut self, node: Node) {
-        let parameters = node.parameters().to_vec();
-        self.report_unused_variable_declarations(&parameters);
+        self.report_unused_variable_declarations(&node.parameters());
     }
 
     // Go: checker/checker.go:7397 reportUnusedBindingElements
     pub fn report_unused_binding_elements(&mut self, node: Node) {
-        let declarations = node.elements().to_vec();
+        let declarations = node.elements();
         if declarations.len() > 1 && self.every_unreferenced_variable_declaration(&declarations) {
             self.report_unused_variable(
                 node,
@@ -1102,8 +1104,7 @@ impl Checker {
             return true;
         }
         if is_binding_pattern(name) {
-            let elements = node.name().elements().to_vec();
-            return self.every_unreferenced_variable_declaration(&elements);
+            return self.every_unreferenced_variable_declaration(&name.elements());
         }
         let symbol = self.get_symbol_of_declaration(node);
         if self

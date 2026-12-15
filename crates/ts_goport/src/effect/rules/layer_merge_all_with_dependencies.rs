@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// creates layers in parallel, these dependencies will not be satisfied.
 pub static LAYER_MERGE_ALL_WITH_DEPENDENCIES: Rule = Rule {
     name: "layerMergeAllWithDependencies",
-    group: "antipattern",
-    description: "Detects interdependencies in Layer.mergeAll calls where one layer provides a service that another layer requires",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377035],
     run: run_layer_merge_all_with_dependencies,
 };
@@ -48,7 +45,7 @@ pub struct LayerMergeAllWithDependenciesMatch {
     /// Index of the provider argument in the call's argument list
     pub provider_index: i32,
     /// All arguments of the mergeAll call
-    pub all_args: Vec<Node>,
+    pub all_args: NodeSlice,
     /// Formatted string of provided type names
     pub provided_types: String,
 }
@@ -63,7 +60,7 @@ pub fn analyze_layer_merge_all_with_dependencies(
 
     // Stack-based traversal
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
@@ -98,17 +95,16 @@ fn analyze_layer_merge_all_call(
     if node.kind() != SyntaxKind::CallExpression {
         return Vec::new();
     }
-    let call = node;
 
     // Check if this is Layer.mergeAll
-    if !tp.is_node_reference_to_effect_layer_module_api(call.expression(), member!("mergeAll")) {
+    if !tp.is_node_reference_to_effect_layer_module_api(node.expression(), member!("mergeAll")) {
         return Vec::new();
     }
 
-    if call.argument_list().is_nil() || call.arguments().len() < 2 {
+    if node.argument_list().is_nil() || node.arguments().len() < 2 {
         return Vec::new();
     }
-    let args = call.arguments().to_vec();
+    let args = node.arguments();
 
     // Parse all layer arguments
     let mut layer_infos: Vec<LayerInfo> = Vec::new();
@@ -117,7 +113,7 @@ fn analyze_layer_merge_all_call(
     // order of the type names in the message. The port keeps insertion order.
     let mut actually_provided_map: IndexMap<TypeId, Node> = IndexMap::new();
 
-    for &arg in &args {
+    for arg in args {
         let arg_type = tp.get_type_at_location(arg);
         if arg_type.is_nil() {
             continue;
@@ -175,7 +171,7 @@ fn analyze_layer_merge_all_call(
 
     // Build matches for providers, iterating in argument order for determinism
     let mut matches = Vec::new();
-    for (arg_index, &arg) in args.iter().enumerate() {
+    for (arg_index, arg) in args.iter().enumerate() {
         let Some(consumers) = provider_to_consumers.get(&arg) else {
             continue;
         };
@@ -200,7 +196,7 @@ fn analyze_layer_merge_all_call(
             call_node: node,
             provider_arg: arg,
             provider_index: arg_index as i32,
-            all_args: args.clone(),
+            all_args: args,
             provided_types: type_names.join(", "),
         });
     }

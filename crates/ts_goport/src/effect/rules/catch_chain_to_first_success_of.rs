@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Go: rules/catch_chain_to_first_success_of.go CatchChainToFirstSuccessOf
 pub static CATCH_CHAIN_TO_FIRST_SUCCESS_OF: Rule = Rule {
     name: "catchChainToFirstSuccessOf",
-    group: "style",
-    description: "Suggests Effect.firstSuccessOf for consecutive error-independent Effect.catch fallbacks when the error type is preserved",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377107],
     run: run_catch_chain_to_first_success_of,
 };

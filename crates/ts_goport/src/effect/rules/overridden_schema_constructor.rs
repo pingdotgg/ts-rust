@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/overridden_schema_constructor.go OverriddenSchemaConstructor
 pub static OVERRIDDEN_SCHEMA_CONSTRUCTOR: Rule = Rule {
     name: "overriddenSchemaConstructor",
-    group: "correctness",
-    description: "Prevents overriding constructors in Schema classes which breaks decoding behavior",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377044],
     run: run_overridden_schema_constructor,
 };
@@ -56,7 +53,7 @@ pub fn analyze_overridden_schema_constructor(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut node_to_visit: Vec<u32> = order.children(0).collect();
 
@@ -105,18 +102,16 @@ fn check_overridden_schema_constructor(
     if node.kind() != SyntaxKind::ClassDeclaration {
         return None;
     }
-    let class_decl = node;
-    if class_decl.member_list().is_nil() {
+    if node.member_list().is_nil() {
         return None;
     }
 
-    for member in class_decl.member_list().nodes().iter() {
+    for member in node.member_list().nodes().iter() {
         if member.kind() == SyntaxKind::Constructor {
             if is_allowed_constructor(member) {
                 continue;
             }
-            let ctor = member;
-            let has_body = ctor.body().is_some() && ctor.body().kind() == SyntaxKind::Block;
+            let has_body = member.body().is_some() && member.body().kind() == SyntaxKind::Block;
             return Some(OverriddenSchemaConstructorMatch {
                 source_file: sf,
                 location: get_error_range_for_node(sf, member),
@@ -133,11 +128,10 @@ fn check_overridden_schema_constructor(
 /// exactly 2 parameters to super(). This pattern is used internally by Schema and is allowed.
 // Go: rules/overridden_schema_constructor.go isAllowedConstructor
 fn is_allowed_constructor(ctor_node: Node) -> bool {
-    let ctor = ctor_node;
-    if ctor.body().is_nil() || ctor.body().kind() != SyntaxKind::Block {
+    if ctor_node.body().is_nil() || ctor_node.body().kind() != SyntaxKind::Block {
         return false;
     }
-    let block = ctor.body();
+    let block = ctor_node.body();
     if block.statement_list().is_nil() || block.statement_list().nodes().len() != 1 {
         return false;
     }
@@ -152,19 +146,18 @@ fn is_allowed_constructor(ctor_node: Node) -> bool {
         return false;
     }
 
-    let call = expr;
-    if call.expression().kind() != SyntaxKind::SuperKeyword {
+    if expr.expression().kind() != SyntaxKind::SuperKeyword {
         return false;
     }
 
     // Constructor must have exactly 2 parameters
-    if ctor.parameter_list().is_nil() || ctor.parameter_list().nodes().len() != 2 {
+    if ctor_node.parameter_list().is_nil() || ctor_node.parameter_list().nodes().len() != 2 {
         return false;
     }
 
     // Collect parameter names (must all be simple identifiers)
     let mut expected_names: Vec<String> = Vec::with_capacity(2);
-    for param in ctor.parameter_list().nodes().iter() {
+    for param in ctor_node.parameter_list().nodes().iter() {
         let name = param.name();
         if name.is_nil() || name.kind() != SyntaxKind::Identifier {
             return false;
@@ -173,11 +166,11 @@ fn is_allowed_constructor(ctor_node: Node) -> bool {
     }
 
     // super() call must have exactly 2 arguments matching parameter names in order
-    if call.argument_list().is_nil() || call.argument_list().nodes().len() != 2 {
+    if expr.argument_list().is_nil() || expr.argument_list().nodes().len() != 2 {
         return false;
     }
 
-    for (i, arg) in call.argument_list().nodes().iter().enumerate() {
+    for (i, arg) in expr.argument_list().nodes().iter().enumerate() {
         if arg.kind() != SyntaxKind::Identifier {
             return false;
         }

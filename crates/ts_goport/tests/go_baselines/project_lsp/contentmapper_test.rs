@@ -11,9 +11,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Once};
 
+use ts_goport::ast::SourceFile;
 use ts_goport::contentmapper::{self, ProcessExitState};
 use ts_goport::frontend::compiler::NewProgram;
-use ts_goport::frontend::parser::ParsedSourceFile;
 use ts_goport::frontend::vfs::Fs;
 use ts_goport::gostd::{GoError, strconv};
 use ts_goport::ipc;
@@ -178,7 +178,7 @@ fn write_file(utils: &SessionUtils, path: &str, content: &str) {
 }
 
 /// Go `program.GetSourceFile(name)`, which must not be nil.
-fn source_file(program: &NewProgram, name: &str) -> Rc<ParsedSourceFile> {
+fn source_file(program: &NewProgram, name: &str) -> Arc<SourceFile> {
     program
         .get_source_file(name)
         .unwrap_or_else(|| panic!("expected {name} in the program"))
@@ -530,7 +530,7 @@ child_test! {
             .get_source_file(BOX_PATH)
             .expect("expected app.box to remain loaded");
         assert!(
-            !Rc::ptr_eq(&updated, &original),
+            !Arc::ptr_eq(&updated, &original),
             "expected the watched content-mapped file to be reparsed"
         );
         assert!(
@@ -577,7 +577,7 @@ child_test! {
 
         let rebuilt_box = source_file(&program(&session, MAIN_URI), BOX_PATH);
         assert!(
-            Rc::ptr_eq(&rebuilt_box, &box_file),
+            Arc::ptr_eq(&rebuilt_box, &box_file),
             "expected the unchanged content-mapped file to be reused from the parse cache, not re-transformed"
         );
         session.close();
@@ -744,13 +744,13 @@ child_test! {
         assert!(
             old_program
                 .get_source_file_by_path(old_supplemental[0].path())
-                .is_some_and(|file| Rc::ptr_eq(&file, &old_supplemental[0]))
+                .is_some_and(|file| Arc::ptr_eq(&file, &old_supplemental[0]))
         );
         assert!(
             old_program
                 .files_by_path()
                 .get(old_supplemental[0].path())
-                .is_some_and(|file| Rc::ptr_eq(file, &old_supplemental[0]))
+                .is_some_and(|file| Arc::ptr_eq(file, &old_supplemental[0]))
         );
 
         write_file(&utils, BOX_PATH, "declare const supplementalValue: string;\n");
@@ -766,8 +766,8 @@ child_test! {
         let new_supplemental = new_canonical.supplemental_source_files();
         assert_eq!(new_supplemental.len(), 1);
         assert_eq!(new_supplemental[0].path(), old_supplemental[0].path());
-        assert!(!Rc::ptr_eq(&new_canonical, &old_canonical));
-        assert!(!Rc::ptr_eq(&new_supplemental[0], &old_supplemental[0]));
+        assert!(!Arc::ptr_eq(&new_canonical, &old_canonical));
+        assert!(!Arc::ptr_eq(&new_supplemental[0], &old_supplemental[0]));
         let new_supplemental_hash = new_supplemental[0].source_hash();
         assert_eq!(
             new_supplemental_hash,
@@ -778,7 +778,7 @@ child_test! {
             new_program
                 .files_by_path()
                 .get(new_supplemental[0].path())
-                .is_some_and(|file| Rc::ptr_eq(file, &new_supplemental[0]))
+                .is_some_and(|file| Arc::ptr_eq(file, &new_supplemental[0]))
         );
         assert!(new_supplemental[0].text.contains("supplementalValue: string"));
         let main_file = source_file(&new_program, "/home/project/main.ts");
@@ -846,7 +846,7 @@ child_test! {
         assert!(
             main_program
                 .get_source_file(BOX_PATH)
-                .is_some_and(|file| Rc::ptr_eq(&file, &mapped_file))
+                .is_some_and(|file| Arc::ptr_eq(&file, &mapped_file))
         );
         session.close();
     }

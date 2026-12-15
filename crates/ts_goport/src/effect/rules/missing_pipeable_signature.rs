@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/missing_pipeable_signature.go MissingPipeableSignature
 pub static MISSING_PIPEABLE_SIGNATURE: Rule = Rule {
     name: "missingPipeableSignature",
-    group: "style",
-    description: "Reports exported fixed-arity functions whose call signatures have no corresponding pipeable overload",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377101],
     run: check_missing_pipeable_signatures,
 };

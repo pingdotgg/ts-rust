@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/flat_map_ignored_param_to_and_then.go FlatMapIgnoredParamToAndThen
 pub static FLAT_MAP_IGNORED_PARAM_TO_AND_THEN: Rule = Rule {
     name: "flatMapIgnoredParamToAndThen",
-    group: "style",
-    description: "Suggests using Effect.andThen instead of Effect.flatMap when a zero-parameter callback returns an existing Effect value",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377132],
     run: run_flat_map_ignored_param_to_and_then,
 };

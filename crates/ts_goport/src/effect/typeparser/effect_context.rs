@@ -220,20 +220,18 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
     {
         node.for_each_child(|child| w.reset_pending_flags(child));
 
-        let obj = node;
-        for prop in obj.properties().iter() {
+        for prop in node.properties().iter() {
             if prop.is_nil() || prop.kind() != SyntaxKind::PropertyAssignment {
                 continue;
             }
-            let assignment = prop;
-            if assignment.name().is_nil() || assignment.initializer().is_nil() {
+            if prop.name().is_nil() || prop.initializer().is_nil() {
                 continue;
             }
-            if assignment.name().text() != "try" {
+            if prop.name().text() != "try" {
                 continue;
             }
             w.set_pending_enable_flags(
-                assignment.initializer(),
+                prop.initializer(),
                 EffectContextFlags::PENDING_NEXT_FUNCTION_IS_EFFECT_THUNK,
             );
         }
@@ -261,18 +259,16 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
         let body = effect_fn.body();
         let gen_fn = effect_fn.generator_function();
         if body.is_some() && gen_fn.is_some() {
-            let body_node = body;
-            w.set_pending_enable_flags(body_node, EffectContextFlags::CAN_YIELD_EFFECT);
-            *tp.links().effect_yield_generator_function.get(body_node) = gen_fn;
+            w.set_pending_enable_flags(body, EffectContextFlags::CAN_YIELD_EFFECT);
+            *tp.links().effect_yield_generator_function.get(body) = gen_fn;
         }
     }
 
     if node.kind() == SyntaxKind::CallExpression {
-        let call = node;
-        let arguments = call.arguments();
+        let arguments = node.arguments();
         if !arguments.is_empty() {
             let effect_thunk_arg = arguments.get(0);
-            let callee = call.expression();
+            let callee = node.expression();
             if tp.is_node_reference_to_effect_module_api(callee, member!("sync"))
                 || tp.is_node_reference_to_effect_module_api(callee, member!("promise"))
                 || tp.is_node_reference_to_effect_module_api(callee, member!("callback"))

@@ -90,15 +90,6 @@ pub fn get_resolved_type_from_type_node(c: &Checker, node: Node) -> TypeId {
     c.linked_type(node)
 }
 
-// Go: shim/checker/integration.go GetConditionalTypeBranchType
-/// GetConditionalTypeBranchType returns the branch type of a conditional type
-/// only when the checker has already materialized the declared branch node. It
-/// is a cached-field peek, not a resolver: an unresolved branch returns nil, so
-/// callers that inspect represented components never force instantiation.
-pub fn get_conditional_type_branch_type(c: &Checker, t: TypeId, true_branch: bool) -> TypeId {
-    get_resolved_type_from_type_node(c, get_conditional_type_branch_node(c, t, true_branch))
-}
-
 // Go: shim/checker/integration.go GetResolvedTypeArguments
 /// GetResolvedTypeArguments returns the type arguments already recorded on a
 /// reference type without resolving or instantiating them. A deferred reference

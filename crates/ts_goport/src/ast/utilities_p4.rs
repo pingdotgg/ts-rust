@@ -1,7 +1,7 @@
 //! Port of typescript-go `internal/ast/utilities.go` lines 2729-3631.
 
+use super::node::has_function_like_data;
 use crate::prelude::*;
-use std::borrow::Cow;
 
 // Go: ast/utilities.go:2877 IsRequireCall
 pub fn is_require_call(node: Node, require_string_literal_like_argument: bool) -> bool {
@@ -32,19 +32,24 @@ pub fn is_require_variable_statement(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:2900 GetJSXImplicitImportBase
-pub fn get_jsx_implicit_import_base(compiler_options: &CompilerOptions, file: Node) -> String {
-    let jsx_import_source_pragma = get_pragma_from_source_file(file, "jsximportsource");
-    let jsx_runtime_pragma = get_pragma_from_source_file(file, "jsxruntime");
-    if get_pragma_argument(jsx_runtime_pragma.as_deref(), "factory") == "classic" {
+pub fn get_jsx_implicit_import_base(
+    compiler_options: &CompilerOptions,
+    file: &SourceFileInfo,
+) -> String {
+    // Go `GetPragmaFromSourceFile`: the last one wins.
+    let pragma = |name: &str| file.pragmas.iter().rfind(|pragma| pragma.name == name);
+    let jsx_import_source_pragma = pragma("jsximportsource");
+    let jsx_runtime_pragma = pragma("jsxruntime");
+    if get_pragma_argument(jsx_runtime_pragma, "factory") == "classic" {
         return String::new();
     }
     if compiler_options.jsx == JsxEmit::REACT_JSX
         || compiler_options.jsx == JsxEmit::REACT_JSX_DEV
         || !compiler_options.jsx_import_source.is_empty()
         || jsx_import_source_pragma.is_some()
-        || get_pragma_argument(jsx_runtime_pragma.as_deref(), "factory") == "automatic"
+        || get_pragma_argument(jsx_runtime_pragma, "factory") == "automatic"
     {
-        let mut result = get_pragma_argument(jsx_import_source_pragma.as_deref(), "factory");
+        let mut result = get_pragma_argument(jsx_import_source_pragma, "factory");
         if result.is_empty() {
             result = compiler_options.jsx_import_source.clone();
         }
@@ -80,20 +85,13 @@ pub fn get_pragma_from_source_file(file: Node, name: &str) -> Option<FileRef<Pra
     if file.is_nil() {
         return None;
     }
-    let info = source_file_info(file);
+    let file = source_file(file);
     // Last one wins.
-    let index = info
+    let index = file
         .pragmas
         .iter()
         .rposition(|pragma| pragma.name == name)?;
-    Some(match info {
-        FileRef::Static(info) => FileRef::Static(&info.pragmas[index]),
-        FileRef::Pinned { version, .. } => FileRef::Pinned {
-            version,
-            key: index,
-            get: |version, index| &version.go_file().info.pragmas[index],
-        },
-    })
+    Some(file.part(index, |file, index| &file.pragmas[index]))
 }
 
 // Go: ast/utilities.go:2942 GetPragmaArgument
@@ -110,8 +108,7 @@ pub fn get_pragma_argument(pragma: Option<&Pragma>, name: &str) -> String {
 // Of the form: `const x = require("x")` or `const { x } = require("x")` or with `var` or `let`
 // The variable must not be exported and must not have a type annotation, even a jsdoc one.
 // The initializer must be a call to `require` with a string literal or a string literal-like argument.
-pub fn is_variable_declaration_initialized_to_require(node: Node) -> bool {
-    let mut node = node;
+pub fn is_variable_declaration_initialized_to_require(mut node: Node) -> bool {
     if node.kind() == SyntaxKind::BindingElement {
         node = node.parent().parent();
     }
@@ -184,11 +181,6 @@ pub fn is_module_exports_access_expression(node: Node) -> bool {
     false
 }
 
-// Go: ast/utilities.go:3007 IsModuleExportsQualifiedName
-pub fn is_module_exports_qualified_name(node: Node) -> bool {
-    is_qualified_name(node) && is_module_identifier(node.left()) && node.right().text() == "exports"
-}
-
 // Go: ast/utilities.go:3011 IsCheckJSEnabledForFile
 pub fn is_check_js_enabled_for_file(source_file: Node, compiler_options: &CompilerOptions) -> bool {
     if let Some(enabled) = with_source_file_info(source_file, |info| {
@@ -212,8 +204,7 @@ pub fn is_plain_js_file(file: Node, check_js: Tristate) -> bool {
 }
 
 // Go: ast/utilities.go:3022 GetLeftmostAccessExpression
-pub fn get_leftmost_access_expression(expr: Node) -> Node {
-    let mut expr = expr;
+pub fn get_leftmost_access_expression(mut expr: Node) -> Node {
     while is_access_expression(expr) {
         expr = expr.expression();
     }
@@ -323,9 +314,7 @@ pub fn node_has_kind(node: Node, kind: SyntaxKind) -> bool {
 
 // Go: ast/utilities.go:3108 IsContextualKeyword
 pub fn is_contextual_keyword(token: SyntaxKind) -> bool {
-    // PORT: compare discriminants; crate::astdata::SyntaxKind does not derive Ord.
-    SyntaxKind::FIRST_CONTEXTUAL_KEYWORD as u16 <= token as u16
-        && token as u16 <= SyntaxKind::LAST_CONTEXTUAL_KEYWORD as u16
+    SyntaxKind::FIRST_CONTEXTUAL_KEYWORD <= token && token <= SyntaxKind::LAST_CONTEXTUAL_KEYWORD
 }
 
 // Go: ast/utilities.go:3112 IsThisInTypeQuery
@@ -333,10 +322,9 @@ pub fn is_this_in_type_query(node: Node) -> bool {
     if !is_this_identifier(node) {
         return false;
     }
-    // PERF: noderef1 G1. The parents are read through views (`NodeRef`).
-    let mut node = NodeRef::new(node);
+    let mut node = node;
     let mut parent = node.parent();
-    while parent.kind() == SyntaxKind::QualifiedName && parent.node().left() == node.node() {
+    while parent.kind() == SyntaxKind::QualifiedName && parent.left() == node {
         node = parent;
         parent = node.parent();
     }
@@ -443,31 +431,6 @@ pub fn is_variable_parameter_or_property(node: Node) -> bool {
     )
 }
 
-// PORT: Go `node.FunctionLikeData() != nil`. These are exactly the node kinds
-// whose Go data embeds `FunctionLikeBase` (directly, through
-// `FunctionLikeWithBodyBase`, `AccessorDeclarationBase` or
-// `FunctionOrConstructorTypeNodeBase`). For them Go `node.Type()` returns
-// `FunctionLikeData().Type`.
-fn has_function_like_data_p4(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::FunctionDeclaration
-            | SyntaxKind::CallSignature
-            | SyntaxKind::ConstructSignature
-            | SyntaxKind::Constructor
-            | SyntaxKind::IndexSignature
-            | SyntaxKind::MethodSignature
-            | SyntaxKind::MethodDeclaration
-            | SyntaxKind::GetAccessor
-            | SyntaxKind::SetAccessor
-            | SyntaxKind::FunctionType
-            | SyntaxKind::ConstructorType
-            | SyntaxKind::ArrowFunction
-            | SyntaxKind::FunctionExpression
-            | SyntaxKind::JsDocSignature
-    )
-}
-
 // Go: ast/utilities.go:3186 GetTypeAnnotationNode
 pub fn get_type_annotation_node(node: Node) -> Node {
     match node.kind() {
@@ -495,7 +458,7 @@ pub fn get_type_annotation_node(node: Node) -> Node {
         | SyntaxKind::JsDocNonNullableType
         | SyntaxKind::JsDocOptionalType => node.type_(),
         _ => {
-            if has_function_like_data_p4(node) {
+            if has_function_like_data(node) {
                 // Go: funcLike.Type
                 return node.type_();
             }
@@ -592,8 +555,7 @@ pub fn is_identifier_in_non_emitting_heritage_clause(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:3268 isPartOfPossiblyValidTypeOrAbstractComputedPropertyName
-pub fn is_part_of_possibly_valid_type_or_abstract_computed_property_name(node: Node) -> bool {
-    let mut node = node;
+pub fn is_part_of_possibly_valid_type_or_abstract_computed_property_name(mut node: Node) -> bool {
     while node_kind_is(
         node,
         &[SyntaxKind::Identifier, SyntaxKind::PropertyAccessExpression],
@@ -620,15 +582,7 @@ pub fn is_shorthand_property_name_use_site(use_site: Node) -> bool {
 }
 
 // Go: ast/utilities.go:3285 GetPropertyNameForPropertyNameNode
-pub fn get_property_name_for_property_name_node(name: Node) -> String {
-    property_name_text(name).into_owned()
-}
-
-// Go: ast/utilities.go:3285 GetPropertyNameForPropertyNameNode
-// Same logic, but it does not allocate. Node texts are `&'static str`, so
-// only the minus-signed numeric name (`[-1]`) needs a new String. Hot
-// callers (getLiteralTypeFromPropertyName) use this to skip a String per call.
-pub fn property_name_text(name: Node) -> Cow<'static, str> {
+pub fn get_property_name_for_property_name_node(name: Node) -> &'static str {
     match name.kind() {
         SyntaxKind::Identifier
         | SyntaxKind::PrivateIdentifier
@@ -636,26 +590,23 @@ pub fn property_name_text(name: Node) -> Cow<'static, str> {
         | SyntaxKind::NoSubstitutionTemplateLiteral
         | SyntaxKind::NumericLiteral
         | SyntaxKind::BigIntLiteral
-        | SyntaxKind::JsxNamespacedName => {
-            return Cow::Borrowed(name.text());
-        }
+        | SyntaxKind::JsxNamespacedName => name.text(),
         SyntaxKind::ComputedPropertyName => {
             let name_expression = name.expression();
             if is_string_or_numeric_literal_like(name_expression) {
-                return Cow::Borrowed(name_expression.text());
+                return name_expression.text();
             }
             if is_signed_numeric_literal(name_expression) {
                 let text = name_expression.operand().text();
                 if name_expression.operator() == SyntaxKind::MinusToken {
-                    return Cow::Owned(format!("-{text}"));
+                    return Name::from(format!("-{text}")).as_str();
                 }
-                return Cow::Borrowed(text);
+                return text;
             }
-            return Cow::Borrowed(INTERNAL_SYMBOL_NAME_MISSING.as_str());
+            INTERNAL_SYMBOL_NAME_MISSING.as_str()
         }
-        _ => {}
+        _ => panic!("Unhandled case in getPropertyNameForPropertyNameNode"),
     }
-    panic!("Unhandled case in getPropertyNameForPropertyNameNode")
 }
 
 // Go: ast/utilities.go:3307 IsPartOfTypeOnlyImportOrExportDeclaration
@@ -689,46 +640,9 @@ pub fn is_resolution_mode_override_host(node: Node) -> bool {
     )
 }
 
-// PORT: Go reads the `Attributes` field of ImportTypeNode, ImportDeclaration
-// and ExportDeclaration. In Rust `node.attributes()` is the Go `Node.Attributes()`
-// method (JSX only), and fields.rs does not generate a clashing field accessor.
-// The `Attributes` field is the only child of kind `ImportAttributes` on these
-// kinds, so we find it with `for_each_child`.
-fn import_attributes_field_p4(node: Node) -> Node {
-    let mut attributes = Node::NIL;
-    node.for_each_child(&mut |child: Node| {
-        if child.kind() == SyntaxKind::ImportAttributes {
-            attributes = child;
-            return true;
-        }
-        false
-    });
-    attributes
-}
-
 // Go: ast/utilities.go:3334 HasResolutionModeOverride
 pub fn has_resolution_mode_override(node: Node) -> bool {
-    if node.is_nil() {
-        return false;
-    }
-    let mut attributes = Node::NIL;
-    match node.kind() {
-        SyntaxKind::ImportType => {
-            attributes = import_attributes_field_p4(node);
-        }
-        SyntaxKind::ImportDeclaration | SyntaxKind::JsImportDeclaration => {
-            attributes = import_attributes_field_p4(node);
-        }
-        SyntaxKind::ExportDeclaration => {
-            attributes = import_attributes_field_p4(node);
-        }
-        _ => {}
-    }
-    if attributes.is_some() {
-        let (_, ok) = attributes.get_resolution_mode_override(None);
-        return ok;
-    }
-    false
+    is_resolution_mode_override_host(node) && node.attributes().get_resolution_mode_override(None).1
 }
 
 // Go: ast/utilities.go:3354 IsStringTextContainingNode
@@ -738,9 +652,7 @@ pub fn is_string_text_containing_node(node: Node) -> bool {
 
 // Go: ast/utilities.go:3358 IsTemplateLiteralKind
 pub fn is_template_literal_kind(kind: SyntaxKind) -> bool {
-    // PORT: compare discriminants; crate::astdata::SyntaxKind does not derive Ord.
-    SyntaxKind::FIRST_TEMPLATE_TOKEN as u16 <= kind as u16
-        && kind as u16 <= SyntaxKind::LAST_TEMPLATE_TOKEN as u16
+    SyntaxKind::FIRST_TEMPLATE_TOKEN <= kind && kind <= SyntaxKind::LAST_TEMPLATE_TOKEN
 }
 
 // Go: ast/utilities.go:3362 IsTemplateLiteralToken
@@ -1084,7 +996,7 @@ pub fn replace_modifiers(factory: &NodeFactory, node: Node, modifier_array: Modi
     }
     panic!(
         "Node that does not have modifiers tried to have modifier replaced: {}",
-        node.kind() as i32
+        i32::from(node.kind().0)
     )
 }
 

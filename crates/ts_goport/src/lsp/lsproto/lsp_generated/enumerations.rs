@@ -47,26 +47,7 @@ impl SemanticTokenType {
     pub const LABEL: SemanticTokenType = SemanticTokenType(Cow::Borrowed("label"));
 }
 
-impl IsZero for SemanticTokenType {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for SemanticTokenType {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for SemanticTokenType {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.SemanticTokenType")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, SemanticTokenType, "lsproto.SemanticTokenType");
 
 // A set of predefined token modifiers. This set is not fixed
 // an clients can specify additional token types via the
@@ -95,26 +76,7 @@ impl SemanticTokenModifier {
         SemanticTokenModifier(Cow::Borrowed("defaultLibrary"));
 }
 
-impl IsZero for SemanticTokenModifier {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for SemanticTokenModifier {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for SemanticTokenModifier {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.SemanticTokenModifier")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, SemanticTokenModifier, "lsproto.SemanticTokenModifier");
 
 // The document diagnostic report kinds.
 //
@@ -133,26 +95,11 @@ impl DocumentDiagnosticReportKind {
         DocumentDiagnosticReportKind(Cow::Borrowed("unchanged"));
 }
 
-impl IsZero for DocumentDiagnosticReportKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for DocumentDiagnosticReportKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for DocumentDiagnosticReportKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.DocumentDiagnosticReportKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    DocumentDiagnosticReportKind,
+    "lsproto.DocumentDiagnosticReportKind"
+);
 
 // Predefined error codes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -195,24 +142,7 @@ impl ErrorCode {
     pub const REQUEST_CANCELLED: ErrorCode = ErrorCode(-32800);
 }
 
-impl IsZero for ErrorCode {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for ErrorCode {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for ErrorCode {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_int_as(dec, "lsproto.ErrorCode")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, ErrorCode, "lsproto.ErrorCode");
 
 const _ERROR_CODE_NAME: &str = "RequestFailedServerCancelledContentModifiedRequestCancelledParseErrorInternalErrorInvalidParamsMethodNotFoundInvalidRequestServerNotInitializedUnknownErrorCode";
 
@@ -275,26 +205,7 @@ impl FoldingRangeKind {
     pub const REGION: FoldingRangeKind = FoldingRangeKind(Cow::Borrowed("region"));
 }
 
-impl IsZero for FoldingRangeKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for FoldingRangeKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for FoldingRangeKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.FoldingRangeKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, FoldingRangeKind, "lsproto.FoldingRangeKind");
 
 // A symbol kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -329,24 +240,7 @@ impl SymbolKind {
     pub const TYPE_PARAMETER: SymbolKind = SymbolKind(26);
 }
 
-impl IsZero for SymbolKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for SymbolKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for SymbolKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.SymbolKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, SymbolKind, "lsproto.SymbolKind");
 
 const _SYMBOL_KIND_NAME: &str = "FileModuleNamespacePackageClassMethodPropertyFieldConstructorEnumInterfaceFunctionVariableConstantStringNumberBooleanArrayObjectKeyNullEnumMemberStructEventOperatorTypeParameter";
 const _SYMBOL_KIND_INDEX: [u16; 27] = [
@@ -384,24 +278,7 @@ impl SymbolTag {
     pub const DEPRECATED: SymbolTag = SymbolTag(1);
 }
 
-impl IsZero for SymbolTag {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for SymbolTag {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for SymbolTag {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.SymbolTag")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, SymbolTag, "lsproto.SymbolTag");
 
 const _SYMBOL_TAG_NAME: &str = "Deprecated";
 const _SYMBOL_TAG_INDEX: [u16; 2] = [0, 10];
@@ -444,26 +321,7 @@ impl UniquenessLevel {
     pub const GLOBAL: UniquenessLevel = UniquenessLevel(Cow::Borrowed("global"));
 }
 
-impl IsZero for UniquenessLevel {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for UniquenessLevel {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for UniquenessLevel {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.UniquenessLevel")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, UniquenessLevel, "lsproto.UniquenessLevel");
 
 // The moniker kind.
 //
@@ -481,26 +339,7 @@ impl MonikerKind {
     pub const LOCAL: MonikerKind = MonikerKind(Cow::Borrowed("local"));
 }
 
-impl IsZero for MonikerKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for MonikerKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for MonikerKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.MonikerKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, MonikerKind, "lsproto.MonikerKind");
 
 // Inlay hint kinds.
 //
@@ -515,24 +354,7 @@ impl InlayHintKind {
     pub const PARAMETER: InlayHintKind = InlayHintKind(2);
 }
 
-impl IsZero for InlayHintKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for InlayHintKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for InlayHintKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.InlayHintKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, InlayHintKind, "lsproto.InlayHintKind");
 
 const _INLAY_HINT_KIND_NAME: &str = "TypeParameter";
 const _INLAY_HINT_KIND_INDEX: [u16; 3] = [0, 4, 13];
@@ -576,24 +398,7 @@ impl MessageType {
     pub const DEBUG: MessageType = MessageType(5);
 }
 
-impl IsZero for MessageType {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for MessageType {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for MessageType {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.MessageType")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, MessageType, "lsproto.MessageType");
 
 const _MESSAGE_TYPE_NAME: &str = "ErrorWarningInfoLogDebug";
 const _MESSAGE_TYPE_INDEX: [u16; 6] = [0, 5, 12, 16, 19, 24];
@@ -634,24 +439,7 @@ impl TextDocumentSyncKind {
     pub const INCREMENTAL: TextDocumentSyncKind = TextDocumentSyncKind(2);
 }
 
-impl IsZero for TextDocumentSyncKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for TextDocumentSyncKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for TextDocumentSyncKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.TextDocumentSyncKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, TextDocumentSyncKind, "lsproto.TextDocumentSyncKind");
 
 const _TEXT_DOCUMENT_SYNC_KIND_NAME: &str = "NoneFullIncremental";
 const _TEXT_DOCUMENT_SYNC_KIND_INDEX: [u16; 4] = [0, 4, 8, 19];
@@ -690,24 +478,11 @@ impl TextDocumentSaveReason {
     pub const FOCUS_OUT: TextDocumentSaveReason = TextDocumentSaveReason(3);
 }
 
-impl IsZero for TextDocumentSaveReason {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for TextDocumentSaveReason {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for TextDocumentSaveReason {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.TextDocumentSaveReason")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    TextDocumentSaveReason,
+    "lsproto.TextDocumentSaveReason"
+);
 
 const _TEXT_DOCUMENT_SAVE_REASON_NAME: &str = "ManualAfterDelayFocusOut";
 const _TEXT_DOCUMENT_SAVE_REASON_INDEX: [u16; 4] = [0, 6, 16, 24];
@@ -764,24 +539,7 @@ impl CompletionItemKind {
     pub const TYPE_PARAMETER: CompletionItemKind = CompletionItemKind(25);
 }
 
-impl IsZero for CompletionItemKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for CompletionItemKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for CompletionItemKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.CompletionItemKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, CompletionItemKind, "lsproto.CompletionItemKind");
 
 const _COMPLETION_ITEM_KIND_NAME: &str = "TextMethodFunctionConstructorFieldVariableClassInterfaceModulePropertyUnitValueEnumKeywordSnippetColorFileReferenceFolderEnumMemberConstantStructEventOperatorTypeParameter";
 const _COMPLETION_ITEM_KIND_INDEX: [u16; 26] = [
@@ -821,24 +579,7 @@ impl CompletionItemTag {
     pub const DEPRECATED: CompletionItemTag = CompletionItemTag(1);
 }
 
-impl IsZero for CompletionItemTag {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for CompletionItemTag {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for CompletionItemTag {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.CompletionItemTag")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, CompletionItemTag, "lsproto.CompletionItemTag");
 
 const _COMPLETION_ITEM_TAG_NAME: &str = "Deprecated";
 const _COMPLETION_ITEM_TAG_INDEX: [u16; 2] = [0, 10];
@@ -882,24 +623,7 @@ impl InsertTextFormat {
     pub const SNIPPET: InsertTextFormat = InsertTextFormat(2);
 }
 
-impl IsZero for InsertTextFormat {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for InsertTextFormat {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for InsertTextFormat {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.InsertTextFormat")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, InsertTextFormat, "lsproto.InsertTextFormat");
 
 const _INSERT_TEXT_FORMAT_NAME: &str = "PlainTextSnippet";
 const _INSERT_TEXT_FORMAT_INDEX: [u16; 3] = [0, 9, 16];
@@ -948,24 +672,7 @@ impl InsertTextMode {
     pub const ADJUST_INDENTATION: InsertTextMode = InsertTextMode(2);
 }
 
-impl IsZero for InsertTextMode {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for InsertTextMode {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for InsertTextMode {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.InsertTextMode")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, InsertTextMode, "lsproto.InsertTextMode");
 
 const _INSERT_TEXT_MODE_NAME: &str = "asIsadjustIndentation";
 const _INSERT_TEXT_MODE_INDEX: [u16; 3] = [0, 4, 21];
@@ -1003,24 +710,7 @@ impl DocumentHighlightKind {
     pub const WRITE: DocumentHighlightKind = DocumentHighlightKind(3);
 }
 
-impl IsZero for DocumentHighlightKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for DocumentHighlightKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for DocumentHighlightKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.DocumentHighlightKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, DocumentHighlightKind, "lsproto.DocumentHighlightKind");
 
 const _DOCUMENT_HIGHLIGHT_KIND_NAME: &str = "TextReadWrite";
 const _DOCUMENT_HIGHLIGHT_KIND_INDEX: [u16; 4] = [0, 4, 8, 13];
@@ -1113,26 +803,7 @@ impl CodeActionKind {
     pub const SOURCE_FIX_ALL: CodeActionKind = CodeActionKind(Cow::Borrowed("source.fixAll"));
 }
 
-impl IsZero for CodeActionKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for CodeActionKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for CodeActionKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.CodeActionKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, CodeActionKind, "lsproto.CodeActionKind");
 
 // Code action tags are extra annotations that tweak the behavior of a code action.
 //
@@ -1145,24 +816,7 @@ impl CodeActionTag {
     pub const LLM_GENERATED: CodeActionTag = CodeActionTag(1);
 }
 
-impl IsZero for CodeActionTag {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for CodeActionTag {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for CodeActionTag {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.CodeActionTag")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, CodeActionTag, "lsproto.CodeActionTag");
 
 const _CODE_ACTION_TAG_NAME: &str = "LLMGenerated";
 const _CODE_ACTION_TAG_INDEX: [u16; 2] = [0, 12];
@@ -1199,26 +853,7 @@ impl TraceValue {
     pub const VERBOSE: TraceValue = TraceValue(Cow::Borrowed("verbose"));
 }
 
-impl IsZero for TraceValue {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for TraceValue {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for TraceValue {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.TraceValue")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, TraceValue, "lsproto.TraceValue");
 
 // Describes the content type that a client supports in various
 // result literals like `Hover`, `ParameterInfo` or `CompletionItem`.
@@ -1235,26 +870,7 @@ impl MarkupKind {
     pub const MARKDOWN: MarkupKind = MarkupKind(Cow::Borrowed("markdown"));
 }
 
-impl IsZero for MarkupKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for MarkupKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for MarkupKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.MarkupKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, MarkupKind, "lsproto.MarkupKind");
 
 // Predefined Language kinds
 //
@@ -1330,26 +946,7 @@ impl LanguageKind {
     pub const YAML: LanguageKind = LanguageKind(Cow::Borrowed("yaml"));
 }
 
-impl IsZero for LanguageKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for LanguageKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for LanguageKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.LanguageKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, LanguageKind, "lsproto.LanguageKind");
 
 // Describes how an provider was triggered.
 //
@@ -1364,24 +961,11 @@ impl InlineCompletionTriggerKind {
     pub const AUTOMATIC: InlineCompletionTriggerKind = InlineCompletionTriggerKind(2);
 }
 
-impl IsZero for InlineCompletionTriggerKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for InlineCompletionTriggerKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for InlineCompletionTriggerKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.InlineCompletionTriggerKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    InlineCompletionTriggerKind,
+    "lsproto.InlineCompletionTriggerKind"
+);
 
 const _INLINE_COMPLETION_TRIGGER_KIND_NAME: &str = "InvokedAutomatic";
 const _INLINE_COMPLETION_TRIGGER_KIND_INDEX: [u16; 3] = [0, 7, 16];
@@ -1428,26 +1012,7 @@ impl PositionEncodingKind {
     pub const UTF32: PositionEncodingKind = PositionEncodingKind(Cow::Borrowed("utf-32"));
 }
 
-impl IsZero for PositionEncodingKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for PositionEncodingKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for PositionEncodingKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.PositionEncodingKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, PositionEncodingKind, "lsproto.PositionEncodingKind");
 
 // The file event type
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1462,24 +1027,7 @@ impl FileChangeType {
     pub const DELETED: FileChangeType = FileChangeType(3);
 }
 
-impl IsZero for FileChangeType {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for FileChangeType {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for FileChangeType {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.FileChangeType")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, FileChangeType, "lsproto.FileChangeType");
 
 const _FILE_CHANGE_TYPE_NAME: &str = "CreatedChangedDeleted";
 const _FILE_CHANGE_TYPE_INDEX: [u16; 4] = [0, 7, 14, 21];
@@ -1516,24 +1064,7 @@ impl WatchKind {
     pub const DELETE: WatchKind = WatchKind(4);
 }
 
-impl IsZero for WatchKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for WatchKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for WatchKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.WatchKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, WatchKind, "lsproto.WatchKind");
 
 const _WATCH_KIND_NAME: &str = "CreateChangeDelete";
 const _WATCH_KIND_INDEX: [u16; 4] = [0, 6, 12, 18];
@@ -1588,24 +1119,7 @@ impl DiagnosticSeverity {
     pub const HINT: DiagnosticSeverity = DiagnosticSeverity(4);
 }
 
-impl IsZero for DiagnosticSeverity {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for DiagnosticSeverity {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for DiagnosticSeverity {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.DiagnosticSeverity")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, DiagnosticSeverity, "lsproto.DiagnosticSeverity");
 
 const _DIAGNOSTIC_SEVERITY_NAME: &str = "ErrorWarningInformationHint";
 const _DIAGNOSTIC_SEVERITY_INDEX: [u16; 5] = [0, 5, 12, 23, 27];
@@ -1648,24 +1162,7 @@ impl DiagnosticTag {
     pub const DEPRECATED: DiagnosticTag = DiagnosticTag(2);
 }
 
-impl IsZero for DiagnosticTag {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for DiagnosticTag {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for DiagnosticTag {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.DiagnosticTag")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, DiagnosticTag, "lsproto.DiagnosticTag");
 
 const _DIAGNOSTIC_TAG_NAME: &str = "UnnecessaryDeprecated";
 const _DIAGNOSTIC_TAG_INDEX: [u16; 3] = [0, 11, 21];
@@ -1705,24 +1202,7 @@ impl CompletionTriggerKind {
     pub const TRIGGER_FOR_INCOMPLETE_COMPLETIONS: CompletionTriggerKind = CompletionTriggerKind(3);
 }
 
-impl IsZero for CompletionTriggerKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for CompletionTriggerKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for CompletionTriggerKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.CompletionTriggerKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, CompletionTriggerKind, "lsproto.CompletionTriggerKind");
 
 const _COMPLETION_TRIGGER_KIND_NAME: &str =
     "InvokedTriggerCharacterTriggerForIncompleteCompletions";
@@ -1766,24 +1246,7 @@ impl ApplyKind {
     pub const MERGE: ApplyKind = ApplyKind(2);
 }
 
-impl IsZero for ApplyKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for ApplyKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for ApplyKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.ApplyKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, ApplyKind, "lsproto.ApplyKind");
 
 const _APPLY_KIND_NAME: &str = "ReplaceMerge";
 const _APPLY_KIND_INDEX: [u16; 3] = [0, 7, 12];
@@ -1822,24 +1285,11 @@ impl SignatureHelpTriggerKind {
     pub const CONTENT_CHANGE: SignatureHelpTriggerKind = SignatureHelpTriggerKind(3);
 }
 
-impl IsZero for SignatureHelpTriggerKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for SignatureHelpTriggerKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for SignatureHelpTriggerKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.SignatureHelpTriggerKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    SignatureHelpTriggerKind,
+    "lsproto.SignatureHelpTriggerKind"
+);
 
 const _SIGNATURE_HELP_TRIGGER_KIND_NAME: &str = "InvokedTriggerCharacterContentChange";
 const _SIGNATURE_HELP_TRIGGER_KIND_INDEX: [u16; 4] = [0, 7, 23, 36];
@@ -1880,24 +1330,7 @@ impl CodeActionTriggerKind {
     pub const AUTOMATIC: CodeActionTriggerKind = CodeActionTriggerKind(2);
 }
 
-impl IsZero for CodeActionTriggerKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for CodeActionTriggerKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for CodeActionTriggerKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.CodeActionTriggerKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, CodeActionTriggerKind, "lsproto.CodeActionTriggerKind");
 
 const _CODE_ACTION_TRIGGER_KIND_NAME: &str = "InvokedAutomatic";
 const _CODE_ACTION_TRIGGER_KIND_INDEX: [u16; 3] = [0, 7, 16];
@@ -1936,26 +1369,11 @@ impl FileOperationPatternKind {
     pub const FOLDER: FileOperationPatternKind = FileOperationPatternKind(Cow::Borrowed("folder"));
 }
 
-impl IsZero for FileOperationPatternKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for FileOperationPatternKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for FileOperationPatternKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.FileOperationPatternKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    FileOperationPatternKind,
+    "lsproto.FileOperationPatternKind"
+);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ResourceOperationKind(pub Cow<'static, str>);
@@ -1969,26 +1387,7 @@ impl ResourceOperationKind {
     pub const DELETE: ResourceOperationKind = ResourceOperationKind(Cow::Borrowed("delete"));
 }
 
-impl IsZero for ResourceOperationKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for ResourceOperationKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for ResourceOperationKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.ResourceOperationKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, ResourceOperationKind, "lsproto.ResourceOperationKind");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FailureHandlingKind(pub Cow<'static, str>);
@@ -2011,26 +1410,7 @@ impl FailureHandlingKind {
     pub const UNDO: FailureHandlingKind = FailureHandlingKind(Cow::Borrowed("undo"));
 }
 
-impl IsZero for FailureHandlingKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for FailureHandlingKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for FailureHandlingKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.FailureHandlingKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, FailureHandlingKind, "lsproto.FailureHandlingKind");
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PrepareSupportDefaultBehavior(pub u32);
@@ -2041,24 +1421,11 @@ impl PrepareSupportDefaultBehavior {
     pub const IDENTIFIER: PrepareSupportDefaultBehavior = PrepareSupportDefaultBehavior(1);
 }
 
-impl IsZero for PrepareSupportDefaultBehavior {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for PrepareSupportDefaultBehavior {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for PrepareSupportDefaultBehavior {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_uint_as(dec, "lsproto.PrepareSupportDefaultBehavior")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    PrepareSupportDefaultBehavior,
+    "lsproto.PrepareSupportDefaultBehavior"
+);
 
 const _PREPARE_SUPPORT_DEFAULT_BEHAVIOR_NAME: &str = "Identifier";
 const _PREPARE_SUPPORT_DEFAULT_BEHAVIOR_INDEX: [u16; 2] = [0, 10];
@@ -2090,26 +1457,7 @@ impl TokenFormat {
     pub const RELATIVE: TokenFormat = TokenFormat(Cow::Borrowed("relative"));
 }
 
-impl IsZero for TokenFormat {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for TokenFormat {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for TokenFormat {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.TokenFormat")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, TokenFormat, "lsproto.TokenFormat");
 
 // Layout style for a VSContainerElement's children, mirroring VS's Microsoft.VisualStudio.Text.Adornments.ContainerElementStyle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -2122,24 +1470,11 @@ impl VSContainerElementStyle {
     pub const STACKED: VSContainerElementStyle = VSContainerElementStyle(1);
 }
 
-impl IsZero for VSContainerElementStyle {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for VSContainerElementStyle {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for VSContainerElementStyle {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_int_as(dec, "lsproto.VSContainerElementStyle")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    VSContainerElementStyle,
+    "lsproto.VSContainerElementStyle"
+);
 
 const _VS_CONTAINER_ELEMENT_STYLE_NAME: &str = "WrappedStacked";
 const _VS_CONTAINER_ELEMENT_STYLE_INDEX: [u16; 3] = [0, 7, 14];
@@ -2183,24 +1518,7 @@ impl LogVerbosity {
     pub const ERROR: LogVerbosity = LogVerbosity(5);
 }
 
-impl IsZero for LogVerbosity {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for LogVerbosity {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for LogVerbosity {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_int_as(dec, "lsproto.LogVerbosity")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, LogVerbosity, "lsproto.LogVerbosity");
 
 const _LOG_VERBOSITY_NAME: &str = "OffTraceDebugInfoWarningError";
 const _LOG_VERBOSITY_INDEX: [u16; 7] = [0, 3, 8, 13, 17, 24, 29];
@@ -2237,24 +1555,11 @@ impl DiagnosticFlakeLogLevel {
     pub const PANIC: DiagnosticFlakeLogLevel = DiagnosticFlakeLogLevel(2);
 }
 
-impl IsZero for DiagnosticFlakeLogLevel {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for DiagnosticFlakeLogLevel {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for DiagnosticFlakeLogLevel {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_int_as(dec, "lsproto.DiagnosticFlakeLogLevel")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    DiagnosticFlakeLogLevel,
+    "lsproto.DiagnosticFlakeLogLevel"
+);
 
 const _DIAGNOSTIC_FLAKE_LOG_LEVEL_NAME: &str = "OffLogPanic";
 const _DIAGNOSTIC_FLAKE_LOG_LEVEL_INDEX: [u16; 4] = [0, 3, 6, 11];
@@ -2303,24 +1608,7 @@ impl VSReferenceKind {
     pub const UNKNOWN: VSReferenceKind = VSReferenceKind(17);
 }
 
-impl IsZero for VSReferenceKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for VSReferenceKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for VSReferenceKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_int_as(dec, "lsproto.VSReferenceKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, VSReferenceKind, "lsproto.VSReferenceKind");
 
 const _VS_REFERENCE_KIND_NAME: &str = "InactiveCommentStringReadWriteReferenceNameQualifiedTypeArgumentTypeConstraintBaseTypeConstructorDestructorImportDeclarationAddressOfNotReferenceUnknown";
 const _VS_REFERENCE_KIND_INDEX: [u16; 19] = [
@@ -2355,26 +1643,7 @@ impl CodeLensKind {
     pub const IMPLEMENTATIONS: CodeLensKind = CodeLensKind(Cow::Borrowed("implementations"));
 }
 
-impl IsZero for CodeLensKind {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for CodeLensKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for CodeLensKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.CodeLensKind")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, CodeLensKind, "lsproto.CodeLensKind");
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AutoImportFixKind(pub i32);
@@ -2392,24 +1661,7 @@ impl AutoImportFixKind {
     pub const PROMOTE_TYPE_ONLY: AutoImportFixKind = AutoImportFixKind(4);
 }
 
-impl IsZero for AutoImportFixKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for AutoImportFixKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for AutoImportFixKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_int_as(dec, "lsproto.AutoImportFixKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, AutoImportFixKind, "lsproto.AutoImportFixKind");
 
 const _AUTO_IMPORT_FIX_KIND_NAME: &str =
     "UseNamespaceJsdocTypeImportAddToExistingAddNewPromoteTypeOnly";
@@ -2449,24 +1701,7 @@ impl ImportKind {
     pub const COMMON_JS: ImportKind = ImportKind(3);
 }
 
-impl IsZero for ImportKind {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for ImportKind {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for ImportKind {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_int_as(dec, "lsproto.ImportKind")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, ImportKind, "lsproto.ImportKind");
 
 const _IMPORT_KIND_NAME: &str = "NamedDefaultNamespaceCommonJS";
 const _IMPORT_KIND_INDEX: [u16; 5] = [0, 5, 12, 21, 29];
@@ -2502,24 +1737,7 @@ impl AddAsTypeOnly {
     pub const NOT_ALLOWED: AddAsTypeOnly = AddAsTypeOnly(4);
 }
 
-impl IsZero for AddAsTypeOnly {
-    fn is_zero(&self) -> bool {
-        self.0 == 0
-    }
-}
-
-impl MarshalerTo for AddAsTypeOnly {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        self.0.marshal_json_to(enc)
-    }
-}
-
-impl UnmarshalerFrom for AddAsTypeOnly {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        self.0 = unmarshal_int_as(dec, "lsproto.AddAsTypeOnly")?;
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(Json, AddAsTypeOnly, "lsproto.AddAsTypeOnly");
 
 const _ADD_AS_TYPE_ONLY_NAME: &str = "AllowedRequiredNotAllowed";
 
@@ -2606,23 +1824,8 @@ impl ClassificationTypeName {
         ClassificationTypeName(Cow::Borrowed("identifier"));
 }
 
-impl IsZero for ClassificationTypeName {
-    fn is_zero(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl MarshalerTo for ClassificationTypeName {
-    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-        <str as MarshalerTo>::marshal_json_to(&self.0, enc)
-    }
-}
-
-impl UnmarshalerFrom for ClassificationTypeName {
-    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-        let mut v = String::new();
-        unmarshal_string_as(dec, &mut v, "lsproto.ClassificationTypeName")?;
-        self.0 = Cow::Owned(v);
-        Ok(())
-    }
-}
+goport_cell::shape_newtype!(
+    Json,
+    ClassificationTypeName,
+    "lsproto.ClassificationTypeName"
+);

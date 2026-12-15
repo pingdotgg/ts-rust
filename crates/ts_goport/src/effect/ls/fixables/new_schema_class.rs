@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/new_schema_class.go:12 NewSchemaClassFix
 pub static NEW_SCHEMA_CLASS_FIX: Fixable = Fixable {
-    name: "newSchemaClass",
-    description: "Replace new Schema class construction with .make",
-    // Go: tsdiag.This_Schema_class_is_constructed_with_new_0_make_can_be_used_to_construct_the_Schema_class_instance_effect_newSchemaClass
     error_codes: &[377094],
     fix_ids: &["newSchemaClass_fix"],
     run: run_new_schema_class_fix,
@@ -39,7 +36,7 @@ fn run_new_schema_class_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeAction>
             let cloned_args: Vec<Node> = m
                 .arguments
                 .iter()
-                .map(|&arg| f.deep_clone_node(arg))
+                .map(|arg| f.deep_clone_node(arg))
                 .collect();
 
             let replacement = f.new_call_expression(

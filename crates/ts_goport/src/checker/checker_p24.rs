@@ -21,8 +21,7 @@ use std::sync::OnceLock;
 // and the API server), as `GOPORT_FLOWSKIP` does. That can also change the
 // output near the TS2589 limit (5,000,000 instantiations in one statement or
 // expression, `instantiate_type_with_alias`): with fewer instantiations, a
-// TS2589 that Go reports can go away, and the types after it can change
-// (nevfast1 skeptic repro r02-ts2589-count).
+// TS2589 that Go reports can go away, and the types after it can change.
 pub fn fast_never_order_from_env() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
@@ -481,7 +480,7 @@ impl Checker {
             // id (Go's does too, checker.go:22170), so that read gives no
             // id, and the write type does not read `clone`. Go's order needs
             // a second read of the links here, which cost zod 0.012% more
-            // --singleThreaded instructions (followups76).
+            // --singleThreaded instructions.
             let write_type = self.get_write_type_of_symbol(single_prop);
             let links = self.value_symbol_links(clone);
             links.set_containing_type(&self.heap, containing_type);
@@ -677,9 +676,8 @@ impl Checker {
      * type itself.
      */
     // Go: checker/checker.go:22191 getApparentType
-    pub fn get_apparent_type(&mut self, t: TypeId) -> TypeId {
+    pub fn get_apparent_type(&mut self, mut t: TypeId) -> TypeId {
         let original_type = t;
-        let mut t = t;
         if t.flags().intersects(TypeFlags::INSTANTIABLE) {
             t = self.get_base_constraint_of_type(t);
             if t.is_nil() {
@@ -702,6 +700,9 @@ impl Checker {
                 original_type,
                 false, /*needsApparentType*/
             );
+        } else if flags.intersects(TypeFlags::OBJECT) {
+            // PERF: the most frequent type, and no test below is true for it.
+            return t;
         } else if flags.intersects(TypeFlags::INTERSECTION) {
             return self.get_apparent_type_of_intersection_type(t, original_type);
         } else if flags.intersects(TypeFlags::STRING_LIKE) {
@@ -808,9 +809,8 @@ impl Checker {
      * no constituent property has type 'never', but the intersection of the constituent property types is 'never'.
      */
     // Go: checker/checker.go:22281 getReducedType
-    // PORT: split in two. This part returns `t` for the common case (not a
-    // union with intersections and not an intersection) without the frame of
-    // the slow part. The slow part repeats the same tests.
+    // PORT: split in two. This part has the answers that need no work and no
+    // frame. The slow part repeats the same tests.
     #[inline]
     pub fn get_reduced_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::UNION) {
@@ -820,7 +820,15 @@ impl Checker {
             {
                 return t;
             }
-        } else if !t.flags().intersects(TypeFlags::INTERSECTION) {
+            let reduced_type = t.as_union_type().resolved_reduced_type();
+            if reduced_type.is_some() {
+                return reduced_type;
+            }
+        } else if !t.flags().intersects(TypeFlags::INTERSECTION)
+            || t.object_flags()
+                & (ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED | ObjectFlags::IS_NEVER_INTERSECTION)
+                == ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED
+        {
             return t;
         }
         self.get_reduced_type_slow(t)
@@ -1108,7 +1116,7 @@ impl Checker {
                 return self.get_reduced_type(cached);
             }
         }
-        // PERF (sentdisc1): an intersection whose never test is done and
+        // PERF: an intersection whose never test is done and
         // false is its own reduced type, and its apparent type is its cached
         // one (an intersection is not instantiable, so getApparentType reads
         // getApparentTypeOfIntersectionType). Both reads change no state, so
@@ -1589,19 +1597,6 @@ impl Checker {
         keys.append(other_keys);
     }
 
-    // Go: checker/checker.go:22573 isDeclarationContainedBy
-    pub fn is_declaration_contained_by(&self, symbol: SymbolId, container: SymbolId) -> bool {
-        let declaration = symbol.value_declaration();
-        if declaration.is_some() {
-            for d in container.declarations() {
-                if declaration.loc().contained_by(d.loc()) {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     /// `is_declaration_contained_by` with the container's declaration ranges
     /// already read (`get_named_members`).
     fn is_declaration_contained_in(
@@ -1646,7 +1641,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:22597 instantiateType
-    // PERF (instfast1): a copy of `instantiate_type_with_alias` with no
+    // PERF: a copy of `instantiate_type_with_alias` with no
     // alias (all but a few hundred calls on T3 server), so it has no alias
     // tests.
     #[inline(never)]
@@ -1709,7 +1704,7 @@ impl Checker {
             b.write_alias(alias);
             b.hash()
         });
-        // PERF (instfast1): a mapper that was not active got a new cache at
+        // PERF: a mapper that was not active got a new cache at
         // the top, and the caches past the active length are always empty
         // (`pop_active_mapper`), so Go's lookup in it always misses and is
         // skipped. Only an active mapper's cache gets the result.
@@ -1733,7 +1728,7 @@ impl Checker {
         self.total_instantiation_count += 1;
         self.instantiation_count += 1;
         self.instantiation_stack.push(t);
-        // PERF (instfast1): a type parameter (about 43% of the misses on T3
+        // PERF: a type parameter (about 43% of the misses on T3
         // server) is the first case of `instantiate_type_worker`, done here
         // without its frame. The alias is not used there either.
         let result = if is_type_parameter {
@@ -1981,9 +1976,8 @@ impl Checker {
         &mut self,
         t: TypeId,
         m: MapperId,
-        alias: TypeAliasId,
+        mut alias: TypeAliasId,
     ) -> TypeId {
-        let mut alias = alias;
         let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
             return self.get_mapped_type(t, m);
@@ -2161,8 +2155,8 @@ impl DeclarationSet {
     fn insert(&mut self, node: Node) -> bool {
         let mask = self.slots.len() - 1;
         // Fibonacci hashing: the top bits of the product pick the first slot.
-        let shift = 64 - self.slots.len().trailing_zeros();
-        let mut i = (node.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> shift) as usize;
+        let shift = 32 - self.slots.len().trailing_zeros();
+        let mut i = (node.bits().wrapping_mul(0x9E37_79B9) >> shift) as usize;
         loop {
             let slot = self.slots[i];
             if slot.is_nil() {
@@ -2320,7 +2314,7 @@ type I<T extends A<string> | A<number>> = A<string> & T & { kind: "b" };
         let got = with_alias_types(SOURCE, |c, types| {
             c.fast_never_order = true;
             let (d, i) = (types[0], types[1]);
-            let constituents = i.types().to_vec();
+            let constituents = i.types();
             let props: Vec<SymbolId> = constituents[..2]
                 .iter()
                 .map(|&u| {
@@ -2532,8 +2526,7 @@ type I = A & M;
     }
 
     /// `DeclarationSet::add` gives the list of Go `core.AppendIfUnique`
-    /// (a scan per add), before and after the table takes over, for nodes
-    /// of several files.
+    /// (a scan per add), before and after the table takes over.
     #[test]
     fn declaration_set_keeps_the_append_if_unique_list() {
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
@@ -2550,13 +2543,13 @@ type I = A & M;
                 .map(|_| {
                     seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                     let k = (seed >> 33) % distinct;
-                    Node(((k % 3 + 1) << 32) | (k * 7 + 1))
+                    Node::of((k * 7 + 1) as u32)
                 })
                 .collect();
             cases.push(nodes);
         }
         // Every node distinct: the table is filled to its bound.
-        cases.push((1..=64).map(|k| Node((1 << 32) | k)).collect());
+        cases.push((1..=64).map(Node::of).collect());
         for nodes in cases {
             let mut want: Vec<Node> = Vec::new();
             for &node in &nodes {
@@ -2579,9 +2572,8 @@ type I = A & M;
     /// a free slot, takes the scan and is listed once.
     #[test]
     fn declaration_set_grows_past_its_hint() {
-        let node = |k: u64| Node(((k % 3 + 1) << 32) | k);
-        let mut nodes: Vec<Node> = (1..=300).map(node).collect();
-        nodes.extend((1..=300).step_by(7).map(node));
+        let mut nodes: Vec<Node> = (1..=300).map(Node::of).collect();
+        nodes.extend((1..=300).step_by(7).map(Node::of));
         nodes.insert(40, Node::NIL);
         nodes.push(Node::NIL);
         let mut want: Vec<Node> = Vec::new();
@@ -2606,19 +2598,18 @@ type I = A & M;
     }
 
     /// `Node::NIL` added while the list is scanned, before the table takes
-    /// over (R183 reviewer item 7): the fill puts each other listed node in
+    /// over: the fill puts each other listed node in
     /// the table, NIL stays listed once, and the later adds of NIL and of
     /// listed nodes (the first 20 again) push nothing. NIL as the add that fills the table
     /// (the 16th node) too. Go `core.AppendIfUnique` (core.go:380) lists a
     /// nil element like any other.
     #[test]
     fn declaration_set_lists_nil_added_before_the_table() {
-        let node = |k: u64| Node(((k % 3 + 1) << 32) | k);
         for nil_at in [0, 3, DeclarationSet::SCAN - 1] {
-            let mut nodes: Vec<Node> = (1..=100).map(node).collect();
+            let mut nodes: Vec<Node> = (1..=100).map(Node::of).collect();
             nodes.insert(nil_at, Node::NIL);
-            nodes.extend([Node::NIL, node(50), Node::NIL, node(100)]);
-            nodes.extend((1..=20).map(node));
+            nodes.extend([Node::NIL, Node::of(50), Node::NIL, Node::of(100)]);
+            nodes.extend((1..=20).map(Node::of));
             let mut want: Vec<Node> = Vec::new();
             for &node in &nodes {
                 if !want.contains(&node) {

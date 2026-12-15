@@ -10,22 +10,17 @@
 
 use super::external_module_info::create_external_helpers_import_declaration_if_needed;
 use super::utilities::{
-    create_empty_imports, get_external_module_name_literal, is_declaration_file_of,
-    is_external_module_file, rewrite_module_specifier,
+    create_empty_imports, get_external_module_name_literal, rewrite_module_specifier,
 };
 use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
-use crate::transformers::transformer::{
-    TransformOptions, TransformReferenceResolver, Transformer, TransformerBox,
-};
+use crate::transformers::transformer::{TransformOptions, Transformer, TransformerBox};
 use crate::transformers::utilities::single_or_many;
 
 // Go: transformers/moduletransforms/esmodule.go:14 ESModuleTransformer
 pub struct ESModuleTransformer {
     emit_context: Rc<EmitContext>,
     compiler_options: &'static CompilerOptions,
-    #[allow(dead_code)]
-    resolver: Rc<dyn TransformReferenceResolver>,
     get_emit_module_format_of_file: Rc<dyn Fn(Node) -> ModuleKind>,
     /// ts#64581: the output extension rewrites of the content mappers.
     content_mapper_extension_rewrites: Vec<crate::frontend::tspath::ExtensionRewrite>,
@@ -33,8 +28,6 @@ pub struct ESModuleTransformer {
     use_case_sensitive_file_names: bool,
     current_source_file: Node,
     import_require_statements: Option<ImportRequireStatements>,
-    #[allow(dead_code)]
-    helper_name_substitutions: FxHashMap<String, Node>,
 }
 
 // Go: transformers/moduletransforms/esmodule.go:26 importRequireStatements
@@ -49,13 +42,11 @@ pub fn new_es_module_transformer(opts: &TransformOptions) -> TransformerBox {
     Box::new(ESModuleTransformer {
         emit_context: opts.context.clone(),
         compiler_options,
-        resolver: opts.resolver.clone(),
         get_emit_module_format_of_file: opts.get_emit_module_format_of_file.clone(),
         content_mapper_extension_rewrites: opts.content_mapper_extension_rewrites.clone(),
         use_case_sensitive_file_names: opts.use_case_sensitive_file_names,
         current_source_file: Node::NIL,
         import_require_statements: None,
-        helper_name_substitutions: FxHashMap::default(),
     })
 }
 
@@ -84,8 +75,8 @@ impl ESModuleTransformer {
 
     // Go: transformers/moduletransforms/esmodule.go:58 ESModuleTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if is_declaration_file_of(node)
-            || !(is_external_module_file(node) || self.compiler_options.get_isolated_modules())
+        if source_file_info(node).is_declaration_file
+            || !(is_external_module(node) || self.compiler_options.get_isolated_modules())
         {
             return node;
         }
@@ -110,7 +101,7 @@ impl ESModuleTransformer {
             );
         if external_helpers_import_declaration.is_some() || self.import_require_statements.is_some()
         {
-            let result_statements = result.statements().to_vec();
+            let result_statements = result.statements();
             let (prologue, rest) = f.split_standard_prologue(&result_statements);
             let (custom, rest) = f.split_custom_prologue(rest);
             let mut statements: Vec<Node> = prologue.to_vec();
@@ -132,7 +123,7 @@ impl ESModuleTransformer {
             result = f.update_source_file(result, statement_list, node.end_of_file_token());
         }
 
-        if is_external_module_file(result)
+        if is_external_module(result)
             && self.compiler_options.get_emit_module_kind() != ModuleKind::PRESERVE
             && !result.statements().iter().any(is_external_module_indicator)
         {
@@ -334,7 +325,7 @@ impl ESModuleTransformer {
 
     // Go: transformers/moduletransforms/esmodule.go:261 ESModuleTransformer.visitImportOrRequireCall
     fn visit_import_or_require_call(&mut self, node: Node) -> Node {
-        let args = node.arguments().to_vec();
+        let args = node.arguments();
         if args.is_empty() {
             return self.with_visitor(|v| v.visit_each_child(node));
         }
@@ -415,11 +406,9 @@ impl ESModuleTransformer {
         if self.import_require_statements.is_none() {
             let create_require_name = f.new_unique_name_ex(
                 "_createRequire",
-                AutoGenerateOptions {
-                    flags: GeneratedIdentifierFlags::OPTIMISTIC
-                        | GeneratedIdentifierFlags::FILE_LEVEL,
-                    ..Default::default()
-                },
+                AutoGenerateOptions::of(
+                    GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
+                ),
             );
             let import_statement = f.new_import_declaration(
                 ModifierList::NIL, /*modifiers*/
@@ -439,11 +428,9 @@ impl ESModuleTransformer {
 
             let require_helper_name = f.new_unique_name_ex(
                 "__require",
-                AutoGenerateOptions {
-                    flags: GeneratedIdentifierFlags::OPTIMISTIC
-                        | GeneratedIdentifierFlags::FILE_LEVEL,
-                    ..Default::default()
-                },
+                AutoGenerateOptions::of(
+                    GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
+                ),
             );
             let require_statement = f.new_variable_statement(
                 ModifierList::NIL, /*modifiers*/

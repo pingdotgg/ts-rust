@@ -25,8 +25,7 @@ pub struct PipeableTypePair {
 }
 
 // Go: typeparser/pipeable_signature_shape.go rawSignature
-pub fn raw_signature(signature: SignatureId) -> SignatureId {
-    let mut signature = signature;
+pub fn raw_signature(mut signature: SignatureId) -> SignatureId {
     while signature.is_some() && signature.target().is_some() {
         signature = signature.target();
     }
@@ -837,15 +836,14 @@ pub fn is_no_infer_alias_declaration(c: &mut Checker, declaration: Node) -> bool
     if binder.is_nil() {
         binder = c.get_symbol_at_location_exported(type_parameter.name());
     }
-    let conditional = indexed_index_type;
     binder.is_some()
         && is_type_parameter_type_node(c, indexed_object_type.elements().get(0), binder)
-        && is_type_parameter_type_node(c, conditional.check_type(), binder)
-        && conditional.extends_type().is_some()
-        && conditional.extends_type().kind() == SyntaxKind::AnyKeyword
-        && is_numeric_literal_type_node(conditional.true_type(), "0")
-        && conditional.false_type().is_some()
-        && conditional.false_type().kind() == SyntaxKind::NeverKeyword
+        && is_type_parameter_type_node(c, indexed_index_type.check_type(), binder)
+        && indexed_index_type.extends_type().is_some()
+        && indexed_index_type.extends_type().kind() == SyntaxKind::AnyKeyword
+        && is_numeric_literal_type_node(indexed_index_type.true_type(), "0")
+        && indexed_index_type.false_type().is_some()
+        && indexed_index_type.false_type().kind() == SyntaxKind::NeverKeyword
 }
 
 // Go: typeparser/pipeable_signature_shape.go isTypeParameterTypeNode

@@ -170,7 +170,6 @@ impl Checker {
     // `compare_types` reads do not change after a type is made, so Go's
     // repeat makes the same comparisons with the same results, and the one
     // effect of a comparison (a lazy symbol id) came with the first call.
-    // A long first call searches on entries (`contains_types_by_entries`).
     // Go's only caller is `isTypeSubsetOf` (from flow.go and relater.go:2754);
     // `removeSubtypes` (checker.go:26534) does not call it.
     pub fn is_type_subset_of_union(&mut self, source: TypeId, target: TypeId) -> bool {
@@ -183,12 +182,7 @@ impl Checker {
             if keep && let Some(&answer) = self.union_subset_answers.get(&(source, target)) {
                 return answer;
             }
-            // The entries cost about one comparison per type.
-            let answer = if work >= 4 * (n + m) {
-                self.contains_types_by_entries(&targets, &sources)
-            } else {
-                sources.iter().all(|&t| self.contains_type(&targets, t))
-            };
+            let answer = self.contains_types(&targets, &sources);
             if keep {
                 self.union_subset_answers.insert((source, target), answer);
             }
@@ -2216,9 +2210,7 @@ mod union_subset_tests {
 
     /// `is_type_subset_of_union` gives Go's answer (each source member
     /// searched in the target) on first and repeat calls, and keeps only
-    /// the answers of long searches. The first calls from `Huge` or `Most`
-    /// (300 and 260 types) to a target of 20 types or more search on
-    /// entries (`contains_types_by_entries`).
+    /// the answers of long searches.
     #[test]
     fn kept_subset_answers_are_go_answers() {
         let literals = |r: std::ops::Range<usize>| {

@@ -17,9 +17,6 @@ use crate::prelude::*;
 
 // Go: refactors/async_await_to_gen_try_promise.go:14 AsyncAwaitToGenTryPromise
 pub static ASYNC_AWAIT_TO_GEN_TRY_PROMISE: Refactor = Refactor {
-    name: "asyncAwaitToGenTryPromise",
-    description: "Convert async/await to Effect.gen (with error handling)",
-    kind: "rewrite.effect.asyncAwaitToGenTryPromise",
     run: run_async_await_to_gen_try_promise,
 };
 

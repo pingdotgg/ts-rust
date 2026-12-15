@@ -456,6 +456,8 @@ go_enum!(CachedTypeKind, i32 {
     DECORATOR_CONTEXT_STATIC = 19; // CachedTypeKindDecoratorContextStatic
     DECORATOR_CONTEXT_PRIVATE = 20; // CachedTypeKindDecoratorContextPrivate
     DECORATOR_CONTEXT_PRIVATE_STATIC = 21; // CachedTypeKindDecoratorContextPrivateStatic
+    SIMPLIFIED_CONDITIONAL_TYPE_FOR_READING = 22; // CachedTypeKindSimplifiedConditionalTypeForReading
+    SIMPLIFIED_CONDITIONAL_TYPE_FOR_WRITING = 23; // CachedTypeKindSimplifiedConditionalTypeForWriting
 });
 
 go_flags!(InferenceFlags, u32 {

@@ -47,9 +47,8 @@
 #                                             --bins DIR: push DIR/tsgo (checked against DIR/bins.sha256 when there)
 #                                             and run on it, no build; a meta.txt sha256 that differs is an error.
 #                                             Use it for revision evidence (the candidate's release bins).
-#                                             Without --bins: a stable release tsgo built on the testbox. Its bytes
-#                                             depend on the host (jemalloc's configure reads the CPU's virtual address
-#                                             bits), so --expect SHA256 (12 to 64 hex) warns when it differs
+#                                             Without --bins: a stable release tsgo built on the testbox.
+#                                             --expect SHA256 (12 to 64 hex) warns when it differs
 #        testbox.sh perf [--mode M] [--rounds N] LABEL BIN... [-- TSGO_ARG...]
 #                                             perf.sh on the testbox (default --mode both, 3 rounds): pushes the
 #                                             bins, fetches the result to the main checkout's perf dir (LABEL must

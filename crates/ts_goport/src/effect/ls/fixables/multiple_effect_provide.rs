@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: fixables/multiple_effect_provide.go:15 MultipleEffectProvideFix
 pub static MULTIPLE_EFFECT_PROVIDE_FIX: Fixable = Fixable {
-    name: "multipleEffectProvide",
-    description: "Combine into a single provide",
-    // Go: tsdiag.This_expression_chains_multiple_Effect_provide_calls_Providing_Layers_in_multiple_calls_in_a_chain_can_break_service_lifecycle_behavior_compared_with_a_single_combined_provide_with_merged_layers_effect_multipleEffectProvide
     error_codes: &[377033],
     fix_ids: &["multipleEffectProvide_fix"],
     run: run_multiple_effect_provide_fix,

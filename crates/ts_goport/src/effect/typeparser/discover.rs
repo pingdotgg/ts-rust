@@ -201,7 +201,7 @@ impl TypeParser<'_> {
                 depends_on_effect = peer_deps.contains_key("effect");
             }
 
-            let meta = get_source_file_meta_data(&source_file_info(sf).path);
+            let meta = get_source_file_meta_data(&source_file_info(sf).path());
             let pkg_dir = meta.package_json_directory;
 
             result.push(DiscoveredPackage {

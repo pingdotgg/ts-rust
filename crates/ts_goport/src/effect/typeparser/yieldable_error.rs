@@ -37,7 +37,7 @@ impl TypeParser<'_> {
                     continue;
                 };
                 let (name, ok) = pkg.fields.name.get_value();
-                if !ok || !crate::frontend::vfs::vfsmatch::equal_fold(name.as_bytes(), b"effect") {
+                if !ok || !crate::gostd::strings::equal_fold(name.as_bytes(), b"effect") {
                     continue;
                 }
 

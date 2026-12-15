@@ -41,10 +41,6 @@ pub struct GoPanic {
     /// The Go panic value as the Go runtime prints it (port form). It is
     /// also the Go `%v` of the value that `recover()` returns.
     pub message: String,
-    /// The Go type of a value whose type is a named string type, such as
-    /// `lsproto.DocumentUri` (`go_panic_typed`). The runtime prints it as
-    /// `<type>("<message>")`. `None` for a plain string or an error.
-    pub go_type: Option<&'static str>,
     /// A Go `recover()` raised the value again with `panic(r)`
     /// (`go_repanic`). The runtime adds ` [recovered, repanicked]`.
     pub repanicked: bool,
@@ -65,16 +61,11 @@ pub struct GoPanic {
 }
 
 impl GoPanic {
-    /// The value as Go `printpanicval` prints it: a typed value is
-    /// `<type>("<message>")`, and each newline in the message is followed
-    /// by a tab (Go `printindented`).
+    /// The value as Go `printpanicval` prints it: each newline in the
+    /// message is followed by a tab (Go `printindented`).
     #[must_use]
     pub fn value_text(&self) -> String {
-        let message = self.message.replace('\n', "\n\t");
-        match self.go_type {
-            Some(go_type) => format!("{go_type}(\"{message}\")"),
-            None => message,
-        }
+        self.message.replace('\n', "\n\t")
     }
 }
 
@@ -88,23 +79,6 @@ impl GoPanic {
 pub fn go_panic(message: String) -> ! {
     std::panic::panic_any(GoPanic {
         message,
-        go_type: None,
-        repanicked: false,
-        recovered_before: Vec::new(),
-        fault_address: None,
-        location: std::panic::Location::caller(),
-    })
-}
-
-/// `go_panic` with a value of the named Go string type `go_type`, for
-/// example `panic("overlay not found: " + uri)` where `uri` is a
-/// `lsproto.DocumentUri`. `recover()` gives the same text, but the runtime
-/// prints `panic: <go_type>("<message>")`.
-#[track_caller]
-pub fn go_panic_typed(go_type: &'static str, message: String) -> ! {
-    std::panic::panic_any(GoPanic {
-        message,
-        go_type: Some(go_type),
         repanicked: false,
         recovered_before: Vec::new(),
         fault_address: None,
@@ -457,7 +431,6 @@ pub fn go_nil_dereference() -> ! {
 pub fn go_nil_dereference_at(address: u64) -> ! {
     std::panic::panic_any(GoPanic {
         message: NIL_DEREFERENCE.to_string(),
-        go_type: None,
         repanicked: false,
         recovered_before: Vec::new(),
         fault_address: Some(address),
@@ -627,8 +600,7 @@ mod tests {
     // Go `printpanics` (go1.27.1 runtime/panic.go:734) for a panic in the
     // deferred function that recovered another one, raised again by
     // `WaitGroup.Go`. The texts are Go's stderr for ipc `AsyncConn` with a
-    // handler that panics and a panic answer that panics (followups39
-    // `go test -overlay`), with a handler value of one and of two lines.
+    // handler that panics and a panic answer that panics, with a handler value of one and of two lines.
     #[test]
     fn go_after_recover_prints_the_recovered_panic_first() {
         let write_panic = || {
@@ -804,7 +776,7 @@ mod tests {
     }
 
     // Go `printpanics` prints the oldest panic first. The text is Go's
-    // stderr (go1.27.1, followups41) for a deferred function that recovers
+    // stderr (go1.27.1) for a deferred function that recovers
     // "first" and calls a function whose deferred function recovers
     // "second" and panics again.
     #[test]

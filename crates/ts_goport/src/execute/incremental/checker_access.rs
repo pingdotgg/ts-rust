@@ -54,7 +54,7 @@ pub fn get_resolved_type_reference_directives_in_file(
 
 // Go: compiler/program.go:1829 GetDefaultLibFile
 #[must_use]
-pub fn get_default_lib_file(path: &Path) -> Option<Rc<LibFile>> {
+pub fn get_default_lib_file(path: &Path) -> Option<Arc<LibFile>> {
     frontend_program().lib_files.get(path).cloned()
 }
 

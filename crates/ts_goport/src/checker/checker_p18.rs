@@ -98,7 +98,7 @@ impl Checker {
                 }
             }
         }
-        // PERF: intern1 fix 9. The export lookups by the identifier's `Name`
+        // PERF: The export lookups by the identifier's `Name`
         // compare ids; the text is read only for a diagnostic.
         let right_name = right.text_name();
         let exports = self.get_exports_of_symbol(namespace);
@@ -178,7 +178,7 @@ impl Checker {
         let id = get_first_identifier(node);
         let mut symbol = self.resolve_name(
             id,
-            id.text(),
+            id.text_name(),
             SymbolFlags::VALUE,
             None,  /*nameNotFoundMessage*/
             true,  /*isUse*/
@@ -529,9 +529,8 @@ impl Checker {
     // Go: checker/checker.go:16556 getExportsOfModuleWorker
     pub fn get_exports_of_module_worker(
         &mut self,
-        module_symbol: SymbolId,
+        mut module_symbol: SymbolId,
     ) -> (SymbolTable, NameMap<StarExport>) {
-        let mut module_symbol = module_symbol;
         let size_hint = module_symbol.exports().len();
         let mut state = ExportsOfModuleVisitState {
             visited_symbols: Vec::new(),
@@ -823,10 +822,9 @@ impl Checker {
     // Go: checker/checker.go:16719 resolveAliasWithDeprecationCheck
     pub fn resolve_alias_with_deprecation_check(
         &mut self,
-        symbol: SymbolId,
+        mut symbol: SymbolId,
         location: Node,
     ) -> SymbolId {
-        let mut symbol = symbol;
         if !symbol.flags().intersects(SymbolFlags::ALIAS)
             || self.is_deprecated_symbol(symbol)
             || self.get_declaration_of_alias_symbol(symbol).is_nil()
@@ -894,11 +892,10 @@ impl Checker {
     // Go: checker/checker.go:16775 getSymbolFlagsEx
     pub fn get_symbol_flags_ex(
         &mut self,
-        symbol: SymbolId,
+        mut symbol: SymbolId,
         exclude_type_only_meanings: bool,
         exclude_local_meanings: bool,
     ) -> SymbolFlags {
-        let mut symbol = symbol;
         let mut seen_symbols: FxHashSet<SymbolId> = FxHashSet::default();
         let mut flags = SymbolFlags::NONE;
         if !exclude_local_meanings {
@@ -1026,9 +1023,12 @@ impl Checker {
     }
 
     // Go: checker/checker.go:16862 GetTypeOfSymbolAtLocation
-    pub fn get_type_of_symbol_at_location(&mut self, symbol: SymbolId, location: Node) -> TypeId {
+    pub fn get_type_of_symbol_at_location(
+        &mut self,
+        symbol: SymbolId,
+        mut location: Node,
+    ) -> TypeId {
         let symbol = self.get_export_symbol_of_value_symbol_if_exported(symbol);
-        let mut location = location;
         if location.is_some() {
             // If we have an identifier or a property access at the given location, if the location is
             // an dotted name expression, and if the location is not an assignment target, obtain the type

@@ -125,9 +125,8 @@ impl TypeParser<'_> {
         }
         let mut sym = self.get_symbol_at_location(node);
         if sym.is_nil() && node.kind() == SyntaxKind::PropertyAccessExpression {
-            let prop = node;
-            if prop.name().is_some() {
-                sym = self.get_symbol_at_location(prop.name());
+            if node.name().is_some() {
+                sym = self.get_symbol_at_location(node.name());
             }
         }
 
@@ -139,8 +138,7 @@ impl TypeParser<'_> {
         sym
     }
 
-    pub fn resolve_constant_alias_symbol(&mut self, sym: SymbolId) -> SymbolId {
-        let mut sym = sym;
+    pub fn resolve_constant_alias_symbol(&mut self, mut sym: SymbolId) -> SymbolId {
         let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
         while sym.is_some() {
             if seen.contains(&sym) {
@@ -160,12 +158,12 @@ impl TypeParser<'_> {
             {
                 return sym;
             }
-            let declaration = declaration_node;
-            if declaration.initializer().is_nil() {
+            if declaration_node.initializer().is_nil() {
                 return sym;
             }
 
-            let next = self.get_symbol_at_location(skip_parentheses(declaration.initializer()));
+            let next =
+                self.get_symbol_at_location(skip_parentheses(declaration_node.initializer()));
             if next.is_nil() {
                 return sym;
             }
@@ -306,9 +304,6 @@ fn package_name_is(
     pkg.is_some_and(|pkg| {
         let name = &pkg.fields.name;
         name.valid
-            && crate::frontend::vfs::vfsmatch::equal_fold(
-                name.value.as_bytes(),
-                package_name.as_bytes(),
-            )
+            && crate::gostd::strings::equal_fold(name.value.as_bytes(), package_name.as_bytes())
     })
 }

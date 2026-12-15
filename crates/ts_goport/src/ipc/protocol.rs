@@ -13,7 +13,7 @@ pub type Message = jsonrpc::Message;
 // Go: ipc/protocol.go:11 Protocol
 // Protocol defines the interface for reading and writing API messages.
 // PORT: Go `*jsonrpc.ID` parameters are `Option<&jsonrpc::ID>` (nil is
-// `None`); Go `any` params and results are `Option<Box<dyn AnyValue>>`
+// `None`); Go `any` params and results are `Option<AnyValue>`
 // (nil is `None`). The methods take `&mut self` because the reader and
 // writer buffers change; the connections keep the protocol in a `RefCell`.
 pub trait Protocol {
@@ -24,19 +24,16 @@ pub trait Protocol {
         &mut self,
         id: Option<&jsonrpc::ID>,
         method: &str,
-        params: Option<Box<dyn AnyValue>>,
+        params: Option<AnyValue>,
     ) -> Result<(), GoError>;
     // WriteNotification writes a notification message (no ID).
-    fn write_notification(
-        &mut self,
-        method: &str,
-        params: Option<Box<dyn AnyValue>>,
-    ) -> Result<(), GoError>;
+    fn write_notification(&mut self, method: &str, params: Option<AnyValue>)
+    -> Result<(), GoError>;
     // WriteResponse writes a successful response.
     fn write_response(
         &mut self,
         id: Option<&jsonrpc::ID>,
-        result: Option<Box<dyn AnyValue>>,
+        result: Option<AnyValue>,
     ) -> Result<(), GoError>;
     // WriteError writes an error response.
     fn write_error(

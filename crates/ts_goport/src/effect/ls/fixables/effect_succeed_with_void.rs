@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/effect_succeed_with_void.go:12 EffectSucceedWithVoidFix
 pub static EFFECT_SUCCEED_WITH_VOID_FIX: Fixable = Fixable {
-    name: "effectSucceedWithVoid",
-    description: "Replace with Effect.void",
-    // Go: tsdiag.Effect_void_represents_the_same_outcome_as_Effect_succeed_undefined_or_Effect_succeed_void_0_effect_effectSucceedWithVoid
     error_codes: &[377016],
     fix_ids: &["effectSucceedWithVoid_fix"],
     run: run_effect_succeed_with_void_fix,

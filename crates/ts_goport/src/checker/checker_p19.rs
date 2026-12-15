@@ -192,7 +192,8 @@ impl Checker {
         } else if flags.intersects(SymbolFlags::VALUE_MODULE)
             && value_declaration.is_some()
             && is_source_file(value_declaration)
-            && with_source_file_info(value_declaration, |info| info.common_js_module_indicator)
+            && source_file(value_declaration)
+                .common_js_module_indicator()
                 .is_some()
         {
             let resolved_module =
@@ -1028,10 +1029,9 @@ fn xxh3_hash128_4to8(first: u64, last: u64, l: u64) -> (u64, u64) {
 /// The 9..=16 byte path of `xxh3_hash128`, from the first and last 8 bytes
 /// (little endian) and the length `l`. Returns `(hi, lo)`.
 #[inline(always)]
-fn xxh3_hash128_9to16(input_lo: u64, input_hi: u64, l: u64) -> (u64, u64) {
+fn xxh3_hash128_9to16(input_lo: u64, mut input_hi: u64, l: u64) -> (u64, u64) {
     let bitflipl = xxh_key64(32) ^ xxh_key64(40);
     let bitfliph = xxh_key64(48) ^ xxh_key64(56);
-    let mut input_hi = input_hi;
     let m = ((input_lo ^ input_hi ^ bitflipl) as u128).wrapping_mul(XXH_PRIME64_1 as u128);
     let mut m_h = (m >> 64) as u64;
     let mut m_l = m as u64;
@@ -1792,16 +1792,6 @@ pub fn get_conditional_type_key(
     get_type_instantiation_key(type_arguments, alias, for_constraint)
 }
 
-// Go: checker/checker.go:18063 getNodeListKey
-pub fn get_node_list_key(nodes: &[Node]) -> CacheHashKey {
-    let mut b = KeyBuilder::default();
-    b.write_int(nodes.len() as i32);
-    for &n in nodes {
-        b.write_node(n);
-    }
-    b.hash()
-}
-
 impl Checker {
     // Go: checker/checker.go:18045 getRelationKey
     // PORT: perf. A plain key is returned as its key bytes, not hashed (see
@@ -1893,29 +1883,6 @@ impl Checker {
     // Go: checker/checker.go:18078 isNonDeferredTypeReference
     pub fn is_non_deferred_type_reference(&self, t: TypeId) -> bool {
         t.object_flags().intersects(ObjectFlags::REFERENCE) && t.as_type_reference().node().is_nil()
-    }
-
-    // Return true if type parameter originates in an unconstrained declaration in a type parameter list
-    // Go: checker/checker.go:18083 isUnconstrainedTypeParameter
-    pub fn is_unconstrained_type_parameter(&self, tp: TypeId) -> bool {
-        let mut target = tp.target();
-        if target.is_nil() {
-            target = tp;
-        }
-        let target_symbol = target.symbol();
-        if target_symbol.is_nil() {
-            return false;
-        }
-        for d in target_symbol.declarations() {
-            if is_type_parameter_declaration(d)
-                && (d.constraint().is_some()
-                    || is_mapped_type_node(d.parent())
-                    || is_infer_type_node(d.parent()))
-            {
-                return false;
-            }
-        }
-        true
     }
 
     // Go: checker/checker.go:18099 isNullOrUndefined

@@ -214,7 +214,7 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
     }
 
     let module_symbol = ch.get_merged_symbol_exported(file.symbol());
-    let module_id = file_module_id(tspath::Path(source_file_info(file).path.clone()));
+    let module_id = file_module_id(source_file_info(file).path().clone());
     let module_file_name = source_file_file_name(file).to_string();
     let skipped = ch.skip_alias_exported(symbol);
     let target = ch.get_merged_symbol_exported(skipped);

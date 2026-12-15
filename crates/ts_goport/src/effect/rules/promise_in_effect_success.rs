@@ -8,24 +8,21 @@ use crate::prelude::*;
 
 pub static PROMISE_IN_EFFECT_SUCCESS: Rule = Rule {
     name: "promiseInEffectSuccess",
-    group: "correctness",
-    description: "Detects Promise types in Effect success channels where they are not awaited",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377108],
     run: run_promise_in_effect_success,
 };
 
 fn run_promise_in_effect_success(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    // PERF: the node is a node order index (effperf4).
+    // PERF: the node is a node order index.
     struct StackEntry {
         index: u32,
         visited: bool,
     }
 
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = ctx.tp.node_order(ctx.source_file);
     let mut stack = vec![StackEntry {
         index: 0,

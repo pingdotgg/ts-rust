@@ -11,8 +11,6 @@ use crate::ls::prelude::*;
 /// effectDiagnosticsComment provides completions for @effect-diagnostics and
 /// @effect-diagnostics-next-line directives when typing @ inside a comment.
 pub static EFFECT_DIAGNOSTICS_COMMENT: Completion = Completion {
-    name: "effectDiagnosticsComment",
-    description: "Provides @effect-diagnostics completion inside comments",
     run: run_effect_diagnostics_comment,
 };
 

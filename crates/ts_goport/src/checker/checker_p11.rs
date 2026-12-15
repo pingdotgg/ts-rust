@@ -282,12 +282,11 @@ impl Checker {
         if type_parameters.is_empty() {
             return candidate;
         }
-        let type_argument_nodes: Vec<Node> =
-            if self.call_like_expression_may_have_type_arguments(node) {
-                node.type_arguments().to_vec()
-            } else {
-                Vec::new()
-            };
+        let type_argument_nodes = if self.call_like_expression_may_have_type_arguments(node) {
+            node.type_arguments()
+        } else {
+            NodeSlice::NIL
+        };
         let instantiated = if !type_argument_nodes.is_empty() {
             let type_arguments =
                 self.get_type_arguments_from_nodes(&type_argument_nodes, &type_parameters);
@@ -329,10 +328,9 @@ impl Checker {
     // Go: checker/checker.go:9779 getTypeArgumentsFromNodes
     pub fn get_type_arguments_from_nodes(
         &mut self,
-        type_argument_nodes: &[Node],
+        mut type_argument_nodes: &[Node],
         type_parameters: &[TypeId],
     ) -> Vec<TypeId> {
-        let mut type_argument_nodes = type_argument_nodes;
         if type_argument_nodes.len() > type_parameters.len() {
             type_argument_nodes = &type_argument_nodes[..type_parameters.len()];
         }
@@ -611,10 +609,9 @@ impl Checker {
             );
             self.add_diagnostic(d);
         } else if s.candidate_for_type_argument_error.is_some() {
-            let type_arguments = s.node.type_arguments().to_vec();
             self.check_type_arguments(
                 s.candidate_for_type_argument_error,
-                &type_arguments,
+                &s.node.type_arguments(),
                 true, /*reportErrors*/
                 head_message,
             );
@@ -859,7 +856,7 @@ impl Checker {
         }
         let symbol = self.resolve_name(
             node.expression(),
-            node.expression().text(),
+            node.expression().text_name(),
             SymbolFlags::VALUE,
             None,  /*nameNotFoundMessage*/
             false, /*isUse*/
@@ -887,8 +884,7 @@ impl Checker {
 }
 
 // Go: checker/checker.go:10065 getErrorNodeForCallNode
-pub fn get_error_node_for_call_node(node: Node) -> Node {
-    let mut node = node;
+pub fn get_error_node_for_call_node(mut node: Node) -> Node {
     if is_call_expression(node) {
         node = node.expression();
         if is_property_access_expression(node) {
@@ -1305,7 +1301,7 @@ impl Checker {
                 if will_transform_static_elements_of_decorated_class
                     && class_element_or_class_element_parameter_is_decorated(false, member, node)
                 {
-                    let first_decorator = node_slice_element_or_nil(node.decorators(), 0);
+                    let first_decorator = node.decorators().first().copied().unwrap_or(Node::NIL);
                     if first_decorator.is_some() {
                         return first_decorator;
                     }
@@ -1341,7 +1337,7 @@ impl Checker {
         let location;
         if will_transform_es_decorators && class_or_constructor_parameter_is_decorated(false, node)
         {
-            let first_decorator = node_slice_element_or_nil(node.decorators(), 0);
+            let first_decorator = node.decorators().first().copied().unwrap_or(Node::NIL);
             location = if first_decorator.is_some() {
                 first_decorator
             } else {

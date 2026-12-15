@@ -11,9 +11,6 @@ use crate::prelude::*;
 
 // Go: fixables/flat_map_conditional_to_filter_or_fail.go:12 FlatMapConditionalToFilterOrFailFix
 pub static FLAT_MAP_CONDITIONAL_TO_FILTER_OR_FAIL_FIX: Fixable = Fixable {
-    name: "flatMapConditionalToFilterOrFail",
-    description: "Replace a conditional Effect.flatMap identity filter with Effect.filterOrFail or Effect.filterOrElse",
-    // Go: tsdiag.Effect_0_expresses_this_conditional_validation_more_directly_than_Effect_flatMap_with_an_identity_Effect_succeed_branch_effect_flatMapConditionalToFilterOrFail
     error_codes: &[377120],
     fix_ids: &["flatMapConditionalToFilterOrFail_fix"],
     run: run_flat_map_conditional_to_filter_or_fail_fix,

@@ -52,19 +52,17 @@ impl TypeParser<'_> {
                     return false;
                 }
 
-                let declaration_node = value_declaration;
-                let declaration = declaration_node;
-                if declaration.initializer().is_nil()
-                    || declaration_node.parent().is_nil()
-                    || declaration_node.parent().kind() != SyntaxKind::VariableDeclarationList
+                if value_declaration.initializer().is_nil()
+                    || value_declaration.parent().is_nil()
+                    || value_declaration.parent().kind() != SyntaxKind::VariableDeclarationList
                 {
                     return false;
                 }
-                if !declaration_node
+                if !value_declaration
                     .parent()
                     .flags()
                     .intersects(NodeFlags::CONST)
-                    || get_source_file_of_node(declaration_node)
+                    || get_source_file_of_node(value_declaration)
                         != get_source_file_of_node(location)
                 {
                     return false;
@@ -74,7 +72,7 @@ impl TypeParser<'_> {
                 // const's value is stable across nested lexical scopes as long as its
                 // initializer occurs before the use; the same-container restriction would
                 // incorrectly reject module constants referenced inside a function.
-                return declaration.initializer().end() <= location.pos();
+                return value_declaration.initializer().end() <= location.pos();
             }
             _ => {}
         }

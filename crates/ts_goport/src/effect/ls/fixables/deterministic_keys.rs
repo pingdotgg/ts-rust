@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/deterministic_keys.go:12 DeterministicKeysFix
 pub static DETERMINISTIC_KEYS_FIX: Fixable = Fixable {
-    name: "deterministicKeys",
-    description: "Replace key with expected deterministic key",
-    // Go: tsdiag.This_key_does_not_match_the_deterministic_key_for_this_declaration_The_expected_key_is_0_effect_deterministicKeys
     error_codes: &[377049],
     fix_ids: &["deterministicKeys_fix"],
     run: run_deterministic_keys_fix,

@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// to a variable/parameter expecting a Layer with fewer or no requirements.
 pub static MISSING_LAYER_CONTEXT: Rule = Rule {
     name: "missingLayerContext",
-    group: "correctness",
-    description: "Detects Layer values with unhandled context requirements",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377034],
     run: run_missing_layer_context,
 };

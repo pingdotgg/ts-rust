@@ -14,11 +14,7 @@ use super::external_module_info::{
     create_external_helpers_import_declaration_if_needed, get_export_needs_import_star_helper,
     get_import_needs_import_default_helper, get_import_needs_import_star_helper,
 };
-use super::utilities::{
-    common_js_module_indicator_of, external_module_indicator_of, get_external_module_name_literal,
-    is_declaration_file_of, is_effective_external_module_file, is_external_module_file,
-    rewrite_module_specifier,
-};
+use super::utilities::{get_external_module_name_literal, rewrite_module_specifier};
 use crate::ast::visitor::NodeVisitor;
 use crate::frontend::tspath;
 use crate::prelude::*;
@@ -26,10 +22,7 @@ use crate::transformers::modifier_visitor::extract_modifiers;
 use crate::transformers::transformer::{
     TransformOptions, TransformReferenceResolver, Transformer, TransformerBox,
 };
-use crate::transformers::utilities::{
-    convert_variable_declaration_to_assignment_expression, is_generated_identifier, is_local_name,
-    single_or_many,
-};
+use crate::transformers::utilities::{is_generated_identifier, single_or_many};
 
 /// Names the Go visitor fields of `CommonJSModuleTransformer`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,8 +335,8 @@ impl CommonJSModuleTransformer {
 
     // Go: transformers/moduletransforms/commonjsmodule.go:230 CommonJSModuleTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if is_declaration_file_of(node)
-            || !(is_effective_external_module_file(node, self.compiler_options)
+        if source_file_info(node).is_declaration_file
+            || !(is_effective_external_module(node, self.compiler_options)
                 || node
                     .subtree_facts()
                     .intersects(SubtreeFacts::SUBTREE_CONTAINS_DYNAMIC_IMPORT))
@@ -354,7 +347,6 @@ impl CommonJSModuleTransformer {
         self.current_source_file = node;
         self.current_module_info = Some(Rc::new(collect_external_module_info(
             node,
-            self.compiler_options,
             &self.emit_context,
             &*self.resolver,
         )));
@@ -370,16 +362,16 @@ impl CommonJSModuleTransformer {
         if tspath::file_extension_is_one_of(
             source_file_file_name(file),
             tspath::SUPPORTED_JS_EXTENSIONS_FLAT,
-        ) && common_js_module_indicator_of(file).is_some()
+        ) && source_file(file).common_js_module_indicator().is_some()
         {
-            let external_module_indicator = external_module_indicator_of(file);
+            let external_module_indicator = source_file_info(file).external_module_indicator;
             if external_module_indicator.is_nil()
                 || external_module_indicator.kind() == SyntaxKind::SourceFile
             {
                 return false;
             }
         }
-        if self.module_info().export_equals.is_nil() && is_external_module_file(file) {
+        if self.module_info().export_equals.is_nil() && is_external_module(file) {
             return true;
         }
         false
@@ -425,7 +417,7 @@ impl CommonJSModuleTransformer {
         ec.start_variable_environment();
 
         // emit standard prologue directives (e.g. "use strict")
-        let node_statements = node.statements().to_vec();
+        let node_statements = node.statements();
         let (prologue, rest) = f.split_standard_prologue(&node_statements);
         let mut statements: Vec<Node> = prologue.to_vec();
 
@@ -513,7 +505,7 @@ impl CommonJSModuleTransformer {
                 false, /*hasImportDefault*/
             );
         if external_helpers_import_declaration.is_some() {
-            let result_statements = result.statements().to_vec();
+            let result_statements = result.statements();
             let (prologue, rest) = f.split_standard_prologue(&result_statements);
             let (custom, rest) = f.split_custom_prologue(rest);
             let mut statements: Vec<Node> = prologue.to_vec();
@@ -609,7 +601,7 @@ impl CommonJSModuleTransformer {
                 }
 
                 SyntaxKind::NamedImports => {
-                    for import_binding in named_bindings.elements().to_vec() {
+                    for import_binding in named_bindings.elements() {
                         statements = self.append_exports_of_declaration(
                             statements,
                             import_binding,
@@ -657,7 +649,7 @@ impl CommonJSModuleTransformer {
             return statements;
         }
 
-        for decl in node.declarations().nodes().to_vec() {
+        for decl in node.declarations().nodes() {
             statements = self.append_exports_of_binding_element(
                 statements,
                 decl,
@@ -684,7 +676,7 @@ impl CommonJSModuleTransformer {
         }
 
         if is_binding_pattern(decl.name()) {
-            for element in decl.name().elements().to_vec() {
+            for element in decl.name().elements() {
                 if !is_omitted_expression(element) {
                     statements = self.append_exports_of_binding_element(
                         statements,
@@ -1171,7 +1163,7 @@ impl CommonJSModuleTransformer {
             ec.assign_comment_and_source_map_ranges(var_statement, node);
             statements.push(var_statement);
 
-            for specifier in node.export_clause().elements().to_vec() {
+            for specifier in node.export_clause().elements() {
                 let specifier_name = specifier.property_name_or_name();
                 let export_needs_import_default = module_export_name_is_default(specifier_name);
 

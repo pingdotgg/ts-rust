@@ -3,15 +3,57 @@
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
+use goport_cell::atom::Known;
 
 // PORT: Go `getInstantiationExpressionType` keeps its state in closure
 // variables shared by nested recursive closures. This struct holds that
 // shared state; the closures are the `instantiation_expression_*` methods.
 struct InstantiationExpressionTypeState {
     node: Node,
-    type_arguments: Vec<Node>,
+    type_arguments: NodeSlice,
     has_some_applicable_signature: bool,
     non_applicable_type: TypeId,
+}
+
+const REQUIRE: Known = Known::new("require");
+const EXPORTS: Known = Known::new("exports");
+const OBJECT: Known = Known::new("Object");
+const PROMISE: Known = Known::new("Promise");
+const WEAK_MAP: Known = Known::new("WeakMap");
+const WEAK_SET: Known = Known::new("WeakSet");
+const REFLECT: Known = Known::new("Reflect");
+
+// Go: checker/checker.go:10727 needCollisionCheckForIdentifier
+fn need_collision_check_for_identifier(node: Node, identifier: Node, name: Known) -> bool {
+    if identifier.is_some() && !identifier.text_is(&name.into()) {
+        return false;
+    }
+    if matches!(
+        node.kind(),
+        SyntaxKind::PropertyDeclaration
+            | SyntaxKind::PropertySignature
+            | SyntaxKind::MethodDeclaration
+            | SyntaxKind::MethodSignature
+            | SyntaxKind::GetAccessor
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::PropertyAssignment
+    ) {
+        // it is ok to have member named '_super', '_this', `Promise`, etc. - member access is always qualified
+        return false;
+    }
+    if node.flags().intersects(NodeFlags::AMBIENT) {
+        // ambient context - no codegen impact
+        return false;
+    }
+    if (is_import_clause(node) || is_import_equals_declaration(node) || is_import_specifier(node))
+        && is_type_only_import_or_export_declaration(node)
+    {
+        // type-only imports do not require collision checks against runtime values.
+        return false;
+    }
+    let root = get_root_declaration(node);
+    // The test is true for an overload: it has no codegen impact.
+    !(is_parameter_declaration(root) && node_is_missing(root.parent().body()))
 }
 
 impl Checker {
@@ -31,7 +73,7 @@ impl Checker {
     // If the given type is an object or union type with a single signature, and if that signature has at
     // least as many parameters as the given function, return the signature. Otherwise return undefined.
     // Go: checker/checker.go:10533 getContextualCallSignature
-    // PERF: portonly1 item 6. Go `core.Filter` (checker.go:10535) returns
+    // PERF: Go `core.Filter` (checker.go:10535) returns
     // the input slice when every element passes and copies only otherwise.
     // The port collected the passing signatures into a new Vec each call.
     pub fn get_contextual_call_signature(&mut self, t: TypeId, node: Node) -> SignatureId {
@@ -85,21 +127,9 @@ impl Checker {
         let mut target_parameter_count: i32 = 0;
         while (target_parameter_count as usize) < parameters.len() {
             let param = parameters.get(target_parameter_count as usize);
-            // PERF: portonly1 item 6. Go reads the three fields of the
-            // parameter struct (checker.go:10564 isAritySmaller); `parameter_parts`
-            // reads them with one node data load, not one lookup each.
-            let stops = match parameter_parts(param) {
-                Some(parts) => {
-                    parts.initializer.is_some()
-                        || parts.question_token.is_some()
-                        || parts.dot_dot_dot_token.is_some()
-                }
-                None => {
-                    param.initializer().is_some()
-                        || param.question_token().is_some()
-                        || has_dot_dot_dot_token(param)
-                }
-            };
+            let stops = param.initializer().is_some()
+                || param.question_token().is_some()
+                || has_dot_dot_dot_token(param);
             if stops {
                 break;
             }
@@ -276,14 +306,15 @@ impl Checker {
         node: Node,
         name: Node,
     ) {
-        // No need to check for require or exports for ES6 modules and later
-        if get_emit_module_format_of_file(get_source_file_of_node(node)) >= ModuleKind::ES2015 {
+        if name.is_nil()
+            || !need_collision_check_for_identifier(node, name, REQUIRE)
+                && !need_collision_check_for_identifier(node, name, EXPORTS)
+        {
             return;
         }
-        if name.is_nil()
-            || !self.need_collision_check_for_identifier(node, name, "require")
-                && !self.need_collision_check_for_identifier(node, name, "exports")
-        {
+        // No need to check for require or exports for ES6 modules and later
+        // PERF: Go tests this first. It is a lookup in the program, and most names do not pass the test above.
+        if get_emit_module_format_of_file(get_source_file_of_node(node)) >= ModuleKind::ES2015 {
             return;
         }
         // Uninstantiated modules shouldnt do this check
@@ -308,7 +339,7 @@ impl Checker {
     pub fn check_collision_with_global_object_in_generated_code(&mut self, node: Node, name: Node) {
         if name.is_nil()
             || is_class_like(node)
-            || !self.need_collision_check_for_identifier(node, name, "Object")
+            || !need_collision_check_for_identifier(node, name, OBJECT)
         {
             return;
         }
@@ -331,48 +362,6 @@ impl Checker {
                 args![declaration_name_to_string(name), declaration_name_to_string(name)],
             );
         }
-    }
-
-    // Go: checker/checker.go:10727 needCollisionCheckForIdentifier
-    pub fn need_collision_check_for_identifier(
-        &mut self,
-        node: Node,
-        identifier: Node,
-        name: &str,
-    ) -> bool {
-        if identifier.is_some() && identifier.text() != name {
-            return false;
-        }
-        match node.kind() {
-            SyntaxKind::PropertyDeclaration
-            | SyntaxKind::PropertySignature
-            | SyntaxKind::MethodDeclaration
-            | SyntaxKind::MethodSignature
-            | SyntaxKind::GetAccessor
-            | SyntaxKind::SetAccessor
-            | SyntaxKind::PropertyAssignment => {
-                // it is ok to have member named '_super', '_this', `Promise`, etc. - member access is always qualified
-                return false;
-            }
-            _ => {}
-        }
-        if node.flags().intersects(NodeFlags::AMBIENT) {
-            // ambient context - no codegen impact
-            return false;
-        }
-        if is_import_clause(node) || is_import_equals_declaration(node) || is_import_specifier(node)
-        {
-            // type-only imports do not require collision checks against runtime values.
-            if is_type_only_import_or_export_declaration(node) {
-                return false;
-            }
-        }
-        let root = get_root_declaration(node);
-        if is_parameter_declaration(root) && node_is_missing(root.parent().body()) {
-            // just an overload - no codegen impact
-            return false;
-        }
-        true
     }
 
     // Go: checker/checker.go:10755 setNodeLinksForPrivateIdentifierScope
@@ -404,8 +393,8 @@ impl Checker {
         name: Node,
     ) {
         if self.language_version <= ScriptTarget::ES2021
-            && (self.need_collision_check_for_identifier(node, name, "WeakMap")
-                || self.need_collision_check_for_identifier(node, name, "WeakSet"))
+            && (need_collision_check_for_identifier(node, name, WEAK_MAP)
+                || need_collision_check_for_identifier(node, name, WEAK_SET))
         {
             self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
                 c.check_weak_map_set_collision(node);
@@ -440,7 +429,7 @@ impl Checker {
     ) {
         if name.is_nil()
             || self.language_version >= ScriptTarget::ES2017
-            || !self.need_collision_check_for_identifier(node, name, "Promise")
+            || !need_collision_check_for_identifier(node, name, PROMISE)
         {
             return;
         }
@@ -473,7 +462,7 @@ impl Checker {
     ) {
         if name.is_some()
             && self.language_version <= ScriptTarget::ES2021
-            && self.need_collision_check_for_identifier(node, name, "Reflect")
+            && need_collision_check_for_identifier(node, name, REFLECT)
         {
             self.add_deferred_diagnostic(Rc::new(move |c: &mut Checker| {
                 c.check_reflect_collision(node);
@@ -618,7 +607,7 @@ impl Checker {
         }
         let mut state = InstantiationExpressionTypeState {
             node,
-            type_arguments: type_arguments.nodes().to_vec(),
+            type_arguments: type_arguments.nodes(),
             has_some_applicable_signature: false,
             non_applicable_type: TypeId::NIL,
         };
@@ -656,11 +645,11 @@ impl Checker {
         state: &mut InstantiationExpressionTypeState,
         signatures: &[SignatureId],
     ) -> Vec<SignatureId> {
-        let type_arguments = &state.type_arguments;
+        let type_arguments = state.type_arguments;
         let mut applicable_signatures: Vec<SignatureId> = Vec::new();
         for sig in signatures.iter().copied() {
             if !sig.type_parameters().is_empty()
-                && self.has_correct_type_argument_arity(sig, type_arguments)
+                && self.has_correct_type_argument_arity(sig, &type_arguments)
             {
                 applicable_signatures.push(sig);
             }
@@ -668,7 +657,7 @@ impl Checker {
         let mut result = Vec::with_capacity(applicable_signatures.len());
         for sig in applicable_signatures {
             let type_argument_types =
-                self.check_type_arguments(sig, type_arguments, true /*reportErrors*/, None);
+                self.check_type_arguments(sig, &type_arguments, true /*reportErrors*/, None);
             if let Some(type_argument_types) = type_argument_types {
                 result.push(self.get_signature_instantiation(
                     sig,
@@ -870,7 +859,7 @@ impl Checker {
             // PORT: Go `ast.GetSourceFileOfNode(node).Path()` is the SourceFile
             // `path` field, read through `source_file_info`.
             let source_file_meta_data =
-                get_source_file_meta_data(&source_file_info(get_source_file_of_node(node)).path);
+                get_source_file_meta_data(&source_file_info(get_source_file_of_node(node)).path());
             if source_file_meta_data.implied_node_format != ModuleKind::ES_NEXT {
                 self.error(
                     node,
@@ -1329,9 +1318,7 @@ impl Checker {
 
     // Go: checker/checker.go:11267 checkSyntheticExpression
     pub fn check_synthetic_expression(&mut self, node: Node) -> TypeId {
-        // PORT: Go `node.AsSyntheticExpression().Type.(*Type)` is kept in the
-        // synthetic node slot and read with `synthetic_expression_type`.
-        let t: TypeId = synthetic_expression_type(node);
+        let t = node.synthetic_type();
         if node.is_spread() {
             let number_type = self.number_type;
             return self.get_indexed_access_type(t, number_type);
@@ -1460,18 +1447,13 @@ impl Checker {
         let declaration_container = self.get_control_flow_container(declaration);
         let mut flow_container = self.get_control_flow_container(node);
         let is_outer_variable = flow_container != declaration_container;
-        // PERF: chkA. The parent and its kind are read once, for the tests
-        // below that read `node.Parent` in Go.
-        let (parent, parent_kind) = node_parent_and_kind(node);
-        let is_spread_destructuring_assignment_target = parent_kind == SyntaxKind::SpreadAssignment
-            && {
-                let grandparent = parent.parent();
-                grandparent.is_some() && self.is_destructuring_assignment_target(grandparent)
-            };
+        let parent = node.parent();
+        let is_spread_destructuring_assignment_target = is_spread_assignment(parent)
+            && parent.parent().is_some()
+            && self.is_destructuring_assignment_target(parent.parent());
         let is_module_exports = symbol.flags().intersects(SymbolFlags::MODULE_EXPORTS);
         let type_is_automatic = t == self.auto_type || t == self.auto_array_type;
-        let is_automatic_type_in_non_null =
-            type_is_automatic && parent_kind == SyntaxKind::NonNullExpression;
+        let is_automatic_type_in_non_null = type_is_automatic && is_non_null_expression(parent);
         // When the control flow originates in a function expression, arrow function, method, or accessor, and
         // we are referencing a closed-over const variable or parameter or mutable local variable past its last
         // assignment, we extend the origin of the control flow analysis to include the immediately enclosing
@@ -1508,8 +1490,8 @@ impl Checker {
                         .intersects(TypeFlags::ANY_OR_UNKNOWN | TypeFlags::VOID)
                     || is_in_type_query(node)
                     || self.is_in_ambient_or_type_node(node)
-                    || parent_kind == SyntaxKind::ExportSpecifier)
-            || parent_kind == SyntaxKind::NonNullExpression
+                    || is_export_specifier(node.parent()))
+            || is_non_null_expression(node.parent())
             || is_variable_declaration(declaration) && declaration.exclamation_token().is_some()
             || declaration.flags().intersects(NodeFlags::AMBIENT);
         let initial_type;
@@ -1546,7 +1528,7 @@ impl Checker {
         // A variable is considered uninitialized when it is possible to analyze the entire control flow graph
         // from declaration to use, and when the variable's declared type doesn't include undefined but the
         // control flow based type does include undefined.
-        // PERF: chkA. Go calls `isEvolvingArrayOperationTarget(node)` first,
+        // PERF: Go calls `isEvolvingArrayOperationTarget(node)` first,
         // but its answer matters only for an automatic type. For any other
         // type only its element assignment part runs, at the same point,
         // because that part can make types. The length, push and unshift part
@@ -1599,15 +1581,4 @@ impl Checker {
         }
         flow_type
     }
-}
-
-/// The parent of `node` and the parent's kind: one store lookup for a node of
-/// a published store whose parent is in the same store (`NodeRef`). The
-/// kind of a nil parent is `SyntaxKind::Unknown`.
-// PERF: noderef1 G1. Through the view, so it is the same inline code as a
-// parent step of a `NodeRef` walk.
-#[inline]
-pub fn node_parent_and_kind(node: Node) -> (Node, SyntaxKind) {
-    let parent = NodeRef::new(node).parent();
-    (parent.node(), parent.kind_or_unknown())
 }

@@ -548,8 +548,7 @@ pub mod syntax {
     use std::fmt;
     use std::sync::LazyLock;
 
-    use super::unicode;
-    use crate::gostd::unicode_tables::{self, RangeTable, map_get};
+    use crate::gostd::unicode::{self, Ranges};
 
     /// Go `rune`.
     pub type Rune = i32;
@@ -2086,17 +2085,17 @@ pub mod syntax {
 
             if self.flags & FOLD_CASE == 0 || fold.is_none() {
                 if sign > 0 {
-                    append_table(r, tab);
+                    append_table(r, &tab);
                 } else {
-                    append_negated_table(r, tab);
+                    append_negated_table(r, &tab);
                 }
             } else if let Some(fold) = fold {
                 // Merge and clean tab and fold in a temporary buffer.
                 // This is necessary for the negative case and just tidy
                 // for the positive case.
                 let mut tmp = Vec::new();
-                append_table(&mut tmp, tab);
-                append_table(&mut tmp, fold);
+                append_table(&mut tmp, &tab);
+                append_table(&mut tmp, &fold);
                 clean_class(&mut tmp);
                 if sign > 0 {
                     append_class(r, &tmp);
@@ -2683,31 +2682,6 @@ pub mod syntax {
         Some(CharGroup { sign, class })
     }
 
-    // Go: regexp/syntax/parse.go:1638 anyTable
-    static ANY_TABLE: RangeTable = RangeTable {
-        r16: &[(0, u16::MAX, 1)], // 1<<16 - 1
-        r32: &[(1 << 16, MAX_RUNE as u32, 1)],
-        latin_offset: 0,
-    };
-
-    // Go: regexp/syntax/parse.go:1643 asciiTable
-    static ASCII_TABLE: RangeTable = RangeTable {
-        r16: &[(0, 0x7F, 1)],
-        r32: &[],
-        latin_offset: 0,
-    };
-
-    // Go: regexp/syntax/parse.go:1647 asciiFoldTable
-    static ASCII_FOLD_TABLE: RangeTable = RangeTable {
-        r16: &[
-            (0, 0x7F, 1),
-            (0x017F, 0x017F, 1), // Old English long s (ſ), folds to S/s.
-            (0x212A, 0x212A, 1), // Kelvin K, folds to K/k.
-        ],
-        r32: &[],
-        latin_offset: 0,
-    };
-
     // Go: regexp/syntax/parse.go:1657 aliases
     /// aliases is a lazily constructed copy of unicode.CategoryAliases and unicode.Scripts
     /// but with the keys passed through canonicalName, to support inexact matches.
@@ -2726,10 +2700,10 @@ pub mod syntax {
             categories: HashMap::new(),
             scripts: HashMap::new(),
         };
-        for &(name, actual) in unicode_tables::CATEGORY_ALIASES {
+        for &(name, actual) in unicode::category_aliases() {
             aliases.categories.insert(canonical_name(name), actual);
         }
-        for &(name, _) in unicode_tables::SCRIPTS {
+        for name in unicode::script_names() {
             aliases.scripts.insert(canonical_name(name), name);
         }
         aliases
@@ -2780,43 +2754,48 @@ pub mod syntax {
     /// and the table of additional fold-equivalent code points.
     /// If sign < 0, the result should be inverted.
     // PORT: returns None for Go's nil table.
-    fn unicode_table(
-        name: &str,
-    ) -> Option<(&'static RangeTable, Option<&'static RangeTable>, i32)> {
+    fn unicode_table(name: &str) -> Option<(Ranges, Option<Ranges>, i32)> {
         let name = canonical_name(name);
+        let category = |name| Some((unicode::category(name)?, unicode::fold(name).cloned(), 1));
+        let script = |name| Some((unicode::script(name)?, unicode::fold(name).cloned(), 1));
 
         // Special cases: Any, Assigned, and ASCII.
         // Also LC is the only non-canonical Categories key, so handle it here.
         match name.as_str() {
-            "Any" => return Some((&ANY_TABLE, Some(&ANY_TABLE), 1)),
+            // Go: regexp/syntax/parse.go:1638 anyTable
+            "Any" => {
+                let any = vec![(0, MAX_RUNE as u32)];
+                return Some((any.clone(), Some(any), 1));
+            }
             "Assigned" => {
                 // invert Cn (unassigned)
-                return Some((&unicode_tables::CN, Some(&unicode_tables::CN), -1));
+                let (unassigned, _, _) = category("Cn")?;
+                return Some((unassigned.clone(), Some(unassigned), -1));
             }
-            "Ascii" => return Some((&ASCII_TABLE, Some(&ASCII_FOLD_TABLE), 1)),
-            "Lc" => {
-                let t = map_get(unicode_tables::CATEGORIES, "LC")?;
-                return Some((t, map_get(unicode_tables::FOLD_CATEGORY, "LC"), 1));
+            // Go: regexp/syntax/parse.go:1643 asciiTable, :1647 asciiFoldTable
+            "Ascii" => {
+                let fold = vec![
+                    (0, 0x7F),
+                    (0x017F, 0x017F), // Old English long s (ſ), folds to S/s.
+                    (0x212A, 0x212A), // Kelvin K, folds to K/k.
+                ];
+                return Some((vec![(0, 0x7F)], Some(fold), 1));
             }
+            "Lc" => return category("LC"),
             _ => {}
         }
-        if let Some(t) = map_get(unicode_tables::CATEGORIES, &name) {
-            return Some((t, map_get(unicode_tables::FOLD_CATEGORY, &name), 1));
-        }
-        if let Some(t) = map_get(unicode_tables::SCRIPTS, &name) {
-            return Some((t, map_get(unicode_tables::FOLD_SCRIPT, &name), 1));
+        if let Some(table) = category(&name).or_else(|| script(&name)) {
+            return Some(table);
         }
 
         // unicode.CategoryAliases makes liberal use of underscores in its names
         // (they are defined that way by Unicode), but we want to match ignoring
         // the underscores, so make our own map with canonical names.
         if let Some(&actual) = ALIASES.categories.get(&name) {
-            let t = map_get(unicode_tables::CATEGORIES, actual)?;
-            return Some((t, map_get(unicode_tables::FOLD_CATEGORY, actual), 1));
+            return category(actual);
         }
         if let Some(&actual) = ALIASES.scripts.get(&name) {
-            let t = map_get(unicode_tables::SCRIPTS, actual)?;
-            return Some((t, map_get(unicode_tables::FOLD_SCRIPT, actual), 1));
+            return script(actual);
         }
         None
     }
@@ -2975,55 +2954,25 @@ pub mod syntax {
         }
     }
 
-    /// The ranges of a RangeTable, R16 then R32, as runes.
-    fn table_ranges(x: &RangeTable) -> impl Iterator<Item = (Rune, Rune, Rune)> + '_ {
-        let r16 = x
-            .r16
-            .iter()
-            .map(|&(lo, hi, stride)| (Rune::from(lo), Rune::from(hi), Rune::from(stride)));
-        let r32 = x
-            .r32
-            .iter()
-            .map(|&(lo, hi, stride)| (lo as Rune, hi as Rune, stride as Rune));
-        r16.chain(r32)
-    }
-
     // Go: regexp/syntax/parse.go:2088 appendTable
     /// appendTable appends x to the class r.
-    fn append_table(r: &mut Vec<Rune>, x: &RangeTable) {
-        for (lo, hi, stride) in table_ranges(x) {
-            if stride == 1 {
-                append_range(r, lo, hi);
-                continue;
-            }
-            let mut c = lo;
-            while c <= hi {
-                append_range(r, c, c);
-                c += stride;
-            }
+    // PORT: `Ranges` has no strides.
+    fn append_table(r: &mut Vec<Rune>, x: &Ranges) {
+        for &(lo, hi) in x {
+            append_range(r, lo as Rune, hi as Rune);
         }
     }
 
     // Go: regexp/syntax/parse.go:2113 appendNegatedTable
     /// appendNegatedTable appends the negation of x to the class r.
-    fn append_negated_table(r: &mut Vec<Rune>, x: &RangeTable) {
+    fn append_negated_table(r: &mut Vec<Rune>, x: &Ranges) {
         let mut next_lo: Rune = 0; // lo end of next class to add
-        for (lo, hi, stride) in table_ranges(x) {
-            if stride == 1 {
-                if next_lo <= lo - 1 {
-                    append_range(r, next_lo, lo - 1);
-                }
-                next_lo = hi + 1;
-                continue;
+        for &(lo, hi) in x {
+            let (lo, hi) = (lo as Rune, hi as Rune);
+            if next_lo <= lo - 1 {
+                append_range(r, next_lo, lo - 1);
             }
-            let mut c = lo;
-            while c <= hi {
-                if next_lo <= c - 1 {
-                    append_range(r, next_lo, c - 1);
-                }
-                next_lo = c + 1;
-                c += stride;
-            }
+            next_lo = hi + 1;
         }
         if next_lo <= MAX_RUNE {
             append_range(r, next_lo, MAX_RUNE);
@@ -3859,106 +3808,6 @@ pub mod syntax {
 
             f
         }
-    }
-}
-
-/// Go `unicode`: the simple case folding that `regexp/syntax` uses, over
-/// the generated tables of `unicode_tables` (`CaseRanges`, `caseOrbit` and
-/// `asciiFold`).
-mod unicode {
-    use super::syntax::{MAX_RUNE, Rune};
-    use crate::gostd::unicode_tables::{ASCII_FOLD, CASE_ORBIT, CASE_RANGES, CaseRange};
-
-    const UPPER_CASE: usize = 0;
-    const LOWER_CASE: usize = 1;
-
-    /// Go `unicode.MaxASCII`.
-    const MAX_ASCII: Rune = 0x7F;
-
-    // Go: unicode/letter.go:354 SimpleFold
-    /// SimpleFold iterates over Unicode code points equivalent under
-    /// the Unicode-defined simple case folding. Among the code points
-    /// equivalent to rune (including rune itself), SimpleFold returns the
-    /// smallest rune > r if one exists, or else the smallest rune >= 0.
-    /// If r is not a valid Unicode code point, SimpleFold(r) returns r.
-    pub fn simple_fold(r: Rune) -> Rune {
-        if !(0..=MAX_RUNE).contains(&r) {
-            return r;
-        }
-
-        if r <= MAX_ASCII {
-            return Rune::from(ASCII_FOLD[r as usize]);
-        }
-
-        // Consult caseOrbit table for special cases.
-        let mut lo = 0;
-        let mut hi = CASE_ORBIT.len();
-        while lo < hi {
-            let m = (lo + hi) >> 1;
-            if Rune::from(CASE_ORBIT[m].0) < r {
-                lo = m + 1;
-            } else {
-                hi = m;
-            }
-        }
-        if lo < CASE_ORBIT.len() && Rune::from(CASE_ORBIT[lo].0) == r {
-            return Rune::from(CASE_ORBIT[lo].1);
-        }
-
-        // No folding specified. This is a one- or two-element
-        // equivalence class containing rune and ToLower(rune)
-        // and ToUpper(rune) if they are different from rune.
-        if let Some(cr) = lookup_case_range(r, CASE_RANGES) {
-            let l = convert_case(LOWER_CASE, r, cr);
-            if l != r {
-                return l;
-            }
-            return convert_case(UPPER_CASE, r, cr);
-        }
-        r
-    }
-
-    // Go: unicode/letter.go:211 lookupCaseRange
-    /// lookupCaseRange returns the CaseRange mapping for rune r or None if no
-    /// mapping exists for r.
-    fn lookup_case_range(r: Rune, case_range: &[CaseRange]) -> Option<&CaseRange> {
-        // binary search over ranges
-        let mut lo = 0;
-        let mut hi = case_range.len();
-        while lo < hi {
-            let m = (lo + hi) >> 1;
-            let cr = &case_range[m];
-            if cr.0 as Rune <= r && r <= cr.1 as Rune {
-                return Some(cr);
-            }
-            if r < cr.0 as Rune {
-                hi = m;
-            } else {
-                lo = m + 1;
-            }
-        }
-        None
-    }
-
-    // Go: unicode/letter.go:231 convertCase
-    /// convertCase converts r to _case using CaseRange cr.
-    fn convert_case(case: usize, r: Rune, cr: &CaseRange) -> Rune {
-        let delta = cr.2[case];
-        if delta > MAX_RUNE {
-            // In an Upper-Lower sequence, which always starts with
-            // an UpperCase letter, the real deltas always look like:
-            //	{0, 1, 0}    UpperCase (Lower is next)
-            //	{-1, 0, -1}  LowerCase (Upper, Title are previous)
-            // The characters at even offsets from the beginning of the
-            // sequence are upper case; the ones at odd offsets are lower.
-            // The correct mapping can be done by clearing or setting the low
-            // bit in the sequence offset.
-            // The constants UpperCase and TitleCase are even while LowerCase
-            // is odd so we take the low bit from _case.
-            let lo = cr.0 as Rune;
-            return lo + ((r - lo) & !1 | (case & 1) as Rune);
-        }
-        r + delta
     }
 }
 

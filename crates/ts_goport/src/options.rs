@@ -6,8 +6,6 @@
 //! `ScriptKind`) are defined in `crate::flags` with the Go values. Their Go
 //! methods are added here as inherent impls.
 
-use crate::frontend::json::{JsonDecoder, JsonError, MarshalerTo, UnmarshalerFrom};
-use crate::frontend::json_ext::{IsZero, SemanticError};
 use crate::frontend::tspath;
 use crate::prelude::*;
 
@@ -80,25 +78,6 @@ impl Tristate {
             return value;
         }
         self
-    }
-
-    // Go: core/tristate.go:42 UnmarshalJSON
-    pub fn unmarshal_json(&mut self, data: &[u8]) {
-        *self = match data {
-            b"true" => Tristate::True,
-            b"false" => Tristate::False,
-            _ => Tristate::Unknown,
-        };
-    }
-
-    // Go: core/tristate.go:54 MarshalJSON
-    #[must_use]
-    pub fn marshal_json(self) -> &'static [u8] {
-        match self {
-            Tristate::True => b"true",
-            Tristate::False => b"false",
-            Tristate::Unknown => b"null",
-        }
     }
 
     // Go: core/tristate_stringer_generated.go String
@@ -537,16 +516,6 @@ impl CompilerOptions {
         self.declaration_map == Tristate::True && self.get_emit_declarations()
     }
 
-    // Go: core/compileroptions.go:361 HasJsonModuleEmitEnabled
-    #[must_use]
-    pub fn has_json_module_emit_enabled(&self) -> bool {
-        match self.get_emit_module_kind() {
-            ModuleKind::SYSTEM | ModuleKind::UMD => return false,
-            _ => {}
-        }
-        true
-    }
-
     // Go: core/compileroptions.go:369 GetPathsBasePath
     #[must_use]
     pub fn get_paths_base_path(&self, current_directory: &str) -> String {
@@ -581,6 +550,18 @@ impl ModuleKind {
         ModuleKind::NODE18 <= self && self <= ModuleKind::NODE_NEXT
             || self == ModuleKind::PRESERVE
             || self == ModuleKind::ES_NEXT
+    }
+
+    // Go: core/compileroptions.go:217 SupportsDeferredImports (ts#63915)
+    #[must_use]
+    pub fn supports_deferred_imports(self) -> bool {
+        self == ModuleKind::ES_NEXT || self == ModuleKind::PRESERVE
+    }
+
+    // Go: core/compileroptions.go:221 SupportsSourcePhaseImports (ts#63915)
+    #[must_use]
+    pub fn supports_source_phase_imports(self) -> bool {
+        self == ModuleKind::ES_NEXT || self == ModuleKind::NODE_NEXT || self == ModuleKind::PRESERVE
     }
 
     // Go: core/modulekind_stringer_generated.go String
@@ -840,40 +821,3 @@ fn tspath_for_each_ancestor_directory(
         directory = parent_path;
     }
 }
-
-// PORT: Go `core.ModuleKind` (and its alias `core.ResolutionMode`) and
-// `core.ScriptKind` are Go int32 types with no JSON methods, so JSON uses the
-// v2 int arshaler. The params of ts#64247, ts#64292 and ts#64216 decode
-// them. Errors name the Go type. The impls are here, with the types: the api is in
-// the upper crate (orphan rule).
-macro_rules! core_int_json {
-    ($($ty:ident: $go:literal),* $(,)?) => {$(
-        impl MarshalerTo for $ty {
-            fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {
-                self.0.marshal_json_to(enc)
-            }
-        }
-
-        impl UnmarshalerFrom for $ty {
-            fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {
-                self.0
-                    .unmarshal_json_from(dec)
-                    .map_err(|err| match SemanticError::of(&err) {
-                        Some(mut s) => {
-                            s.go_type = $go.to_string();
-                            s.into_json_error()
-                        }
-                        None => err,
-                    })
-            }
-        }
-
-        impl IsZero for $ty {
-            fn is_zero(&self) -> bool {
-                self.0 == 0
-            }
-        }
-    )*};
-}
-
-core_int_json!(ModuleKind: "core.ModuleKind", ScriptKind: "core.ScriptKind");

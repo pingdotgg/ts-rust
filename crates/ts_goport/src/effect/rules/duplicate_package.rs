@@ -18,10 +18,7 @@ struct DuplicatePackageDiag {
 /// are loaded into the program.
 pub static DUPLICATE_PACKAGE: Rule = Rule {
     name: "duplicatePackage",
-    group: "correctness",
-    description: "Warns when multiple versions of an Effect-related package are detected in the program",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377051],
     run: run_duplicate_package,
 };

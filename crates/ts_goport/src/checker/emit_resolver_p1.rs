@@ -33,7 +33,7 @@ use std::rc::Weak;
 goport_cell::heap_struct! {
     // Go: checker/emitresolver.go:20 JSXLinks
     /// Links for jsx.
-    pub struct JSXLinks: (8 + size_of::<Node>()) {
+    pub struct JSXLinks: (12) {
         import_ref, set_import_ref: Node = 8;
     }
 }
@@ -138,32 +138,11 @@ impl EmitResolver {
     }
 
     // Go: checker/emitresolver.go:154 EmitResolver.aliasMarkingVisitorWorker
-    // PORT: `paths` (aliaswalk1): when set, the walk enters only the
-    // children on them (`AliasWalkPaths`). Go enters every child.
-    fn alias_marking_visitor_worker(
-        &self,
-        c: &mut Checker,
-        node: Node,
-        paths: Option<&AliasWalkPaths>,
-    ) -> bool {
+    fn alias_marking_visitor_worker(&self, c: &mut Checker, node: Node) -> bool {
         if let Some(target) = alias_marking_target(node) {
             self.mark_linked_aliases(c, target);
         }
-        self.alias_marking_visit_children(c, node, paths)
-    }
-
-    // Go: `node.ForEachChild(r.aliasMarkingVisitor)`, with the children that
-    // are not on `paths` left out.
-    fn alias_marking_visit_children(
-        &self,
-        c: &mut Checker,
-        node: Node,
-        paths: Option<&AliasWalkPaths>,
-    ) -> bool {
-        node.for_each_child(|child| {
-            paths.is_none_or(|paths| paths.enters(child))
-                && self.alias_marking_visitor_worker(c, child, paths)
-        })
+        node.for_each_child(|child| self.alias_marking_visitor_worker(c, child))
     }
 
     // Go: checker/emitresolver.go:172 EmitResolver.markLinkedAliases
@@ -177,7 +156,7 @@ impl EmitResolver {
         {
             export_symbol = c.resolve_name(
                 node,
-                node.text(),
+                node.text_name(),
                 SymbolFlags::VALUE
                     | SymbolFlags::TYPE
                     | SymbolFlags::NAMESPACE
@@ -216,7 +195,7 @@ impl EmitResolver {
                     let first_identifier = get_first_identifier(internal_module_reference);
                     let import_symbol = c.resolve_name(
                         declaration,
-                        first_identifier.text(),
+                        first_identifier.text_name(),
                         SymbolFlags::VALUE
                             | SymbolFlags::TYPE
                             | SymbolFlags::NAMESPACE
@@ -401,7 +380,7 @@ impl Checker {
 
         let symbol = self.resolve_name(
             enclosing_declaration,
-            first_identifier.text(),
+            first_identifier.text_name(),
             meaning,
             None,
             false,
@@ -603,10 +582,9 @@ pub(super) fn is_common_js_module_exports(node: Node) -> bool {
     if is_binary_expression(node)
         && is_expression_statement(node.parent())
         && is_source_file(node.parent().parent())
-        && with_source_file_info(node.parent().parent(), |info| {
-            info.common_js_module_indicator
-        })
-        .is_some()
+        && source_file(node.parent().parent())
+            .common_js_module_indicator()
+            .is_some()
     {
         let kind = get_assignment_declaration_kind(node);
         if kind == JSDeclarationKind::MODULE_EXPORTS || kind == JSDeclarationKind::EXPORTS_PROPERTY
@@ -615,32 +593,6 @@ pub(super) fn is_common_js_module_exports(node: Node) -> bool {
         }
     }
     false
-}
-
-/// The nodes that the alias marking walk (`alias_marking_visitor_worker`)
-/// must enter in a published, alias-free store with local parents: each
-/// node of the store that the walk can act on (an ExportAssignment, an
-/// ExportSpecifier, and in a CommonJS file a BinaryExpression that is the
-/// expression of a source file statement, see `is_common_js_module_exports`)
-/// and its ancestors. One bit per slot.
-// PERF: aliaswalk1. Go walks every node of the file. The port did the
-// same, and in an edited file each node data read is a scoped read: on an
-// effect Option.ts edit the walk took 133 us against 56 us in Go (stable
-// build, mini-743d, bpftrace). A scan of the kind column (no node data
-// read) finds the nodes that the walk can act on, and their parent chains
-// give the paths to them: 17 us.
-// The Go parser sets the parent of each child of a node when it finishes
-// the node (`overrideParentInImmediateChildren`, `set_parent_in_store_children`
-// here), so the parent chain of a node of the tree is the path of
-// `ForEachChild` calls that reaches it. The walk then enters the nodes on
-// those paths in Go order and leaves out only subtrees with no node to act
-// on: it marks the same aliases in the same order. A node that is not in
-// the tree (JSDoc, a discarded speculative parse) can add a path that the
-// walk never reaches.
-struct AliasWalkPaths {
-    /// The store id.
-    file: usize,
-    bits: Vec<u64>,
 }
 
 /// The node that the alias marking walk passes to `mark_linked_aliases` at
@@ -656,90 +608,6 @@ fn alias_marking_target(node: Node) -> Option<Node> {
         }
         SyntaxKind::ExportSpecifier => Some(node.property_name_or_name()),
         _ => None,
-    }
-}
-
-/// The `alias_marking_target`s of the walk under `node`, in walk order. It
-/// leaves out the children that are not on `paths`; `None` enters every
-/// child, as Go does. The debug check of `AliasWalkPaths` compares the two
-/// lists. It reads only syntax, so it changes nothing.
-fn alias_marking_targets(node: Node, paths: Option<&AliasWalkPaths>, targets: &mut Vec<Node>) {
-    node.for_each_child(|child| {
-        if paths.is_none_or(|paths| paths.enters(child)) {
-            targets.extend(alias_marking_target(child));
-            alias_marking_targets(child, paths, targets);
-        }
-        false
-    });
-}
-
-impl AliasWalkPaths {
-    /// The paths of source file `file`, a node of a published, alias-free
-    /// store with local parents. `common_js` is true when the file has a
-    /// `common_js_module_indicator`.
-    fn new(file: Node, common_js: bool) -> Self {
-        let store = file.file_index();
-        let slots = file_store_slot_count(store);
-        let mut paths = Self {
-            file: store,
-            bits: vec![0; slots.div_ceil(64)],
-        };
-        // Slot 0 is nil. Every other slot of an alias-free store is a node,
-        // whose `Node::new` is the slot handle (`core::Node`).
-        // PERF: the handle with no `Node::new`, so a slot costs one store
-        // lookup (the kind read), not two.
-        let base = (store as u64) << 32;
-        for index in 1..slots {
-            let node = Node(base | (index as u64 + 1));
-            debug_assert_eq!(
-                node,
-                Node::new(store, crate::astdata::NodeId::new(index as u32)),
-                "the slot handle of an alias-free store is its node"
-            );
-            let acts = match node.kind() {
-                SyntaxKind::ExportAssignment | SyntaxKind::ExportSpecifier => true,
-                // The tests of `is_common_js_module_exports` before the one
-                // of the assignment kind. A node that is not in the tree can
-                // have a nil parent, which those tests do not read.
-                SyntaxKind::BinaryExpression => {
-                    common_js && {
-                        let statement = node.parent();
-                        statement.is_some()
-                            && is_expression_statement(statement)
-                            && statement.parent().is_some()
-                            && is_source_file(statement.parent())
-                    }
-                }
-                _ => false,
-            };
-            if acts {
-                paths.add_path(node);
-            }
-        }
-        paths
-    }
-
-    /// Adds `node` and its ancestors, up to the first one that is on a path.
-    fn add_path(&mut self, mut node: Node) {
-        while node.is_some() && node.file_index() == self.file {
-            let index = node.node_id().index();
-            let (word, bit) = (index / 64, 1u64 << (index % 64));
-            if self.bits[word] & bit != 0 {
-                return;
-            }
-            self.bits[word] |= bit;
-            node = node.parent();
-        }
-    }
-
-    /// False when the walk can leave `node` out: a node of the store that is
-    /// on no path. A node of another store is entered.
-    fn enters(&self, node: Node) -> bool {
-        if node.file_index() != self.file {
-            return true;
-        }
-        let index = node.node_id().index();
-        self.bits[index / 64] & (1u64 << (index % 64)) != 0
     }
 }
 
@@ -783,17 +651,6 @@ impl crate::printer::EmitResolver for EmitResolver {
         EmitResolver::emit_context(self)
     }
 
-    // PORT: not in Go (Go `make(ast.SymbolTable)` in the declaration transformer).
-    fn make_symbol_table(&self, entries: &[(&str, SymbolId)]) -> SymbolTable {
-        self.with_checker(|c| {
-            let table = SymbolTable::new(&c.heap);
-            for &(name, symbol) in entries {
-                table.set(&c.heap, name, symbol);
-            }
-            table
-        })
-    }
-
     // Go: checker/emitresolver.go:548 EmitResolver.GetReferencedExportContainer
     fn get_referenced_export_container(&self, node: Node, prefix_locals: bool) -> Node {
         EmitResolver::get_referenced_export_container(self, node, prefix_locals)
@@ -822,11 +679,6 @@ impl crate::printer::EmitResolver for EmitResolver {
     // Go: checker/emitresolver.go:625 EmitResolver.GetReferencedMemberValueDeclaration
     fn get_referenced_member_value_declaration(&self, node: Node) -> Node {
         EmitResolver::get_referenced_member_value_declaration(self, node)
-    }
-
-    // PORT: not in Go (Go reads `symbol.ValueDeclaration` directly).
-    fn symbol_value_declaration(&self, symbol: SymbolId) -> Node {
-        symbol.value_declaration()
     }
 
     // Go: checker/emitresolver.go:387 EmitResolver.IsReferencedAliasDeclaration
@@ -894,50 +746,10 @@ impl crate::printer::EmitResolver for EmitResolver {
             if std::mem::replace(&mut c.source_file_links(file).aliases_marked, true) {
                 return;
             }
-            // PERF: hono P7-C2, query Q7-1. The walk acts only on an
-            // ExportAssignment, an ExportSpecifier or a BinaryExpression
-            // that `is_common_js_module_exports` accepts, which needs the
-            // file's `common_js_module_indicator`. In an alias-free store the
-            // walk visits only nodes of this store, and with local parents
-            // the source file that test reads is this file. So when the
-            // store has neither kind and the file has no indicator, the walk
-            // does nothing. Synthetic files have no store facts and walk.
-            // aliaswalk1: otherwise it enters only the paths to the nodes
-            // it can act on (`AliasWalkPaths`).
-            let mut paths = None;
-            if let Some(facts) = frozen_node_store_facts(file)
-                && facts.alias_free
-                && facts.parents_local
-            {
-                let common_js =
-                    with_source_file_info(file, |info| info.common_js_module_indicator).is_some();
-                if !facts.has_export_alias_kind && !common_js {
-                    return;
-                }
-                paths = Some(AliasWalkPaths::new(file, common_js));
-            }
             // TODO: Does this even *have* to be an upfront walk? If it's not possible for a
             // import a = a.b.c statement to chain into exposing a statement in a sibling scope,
             // it could at least be pushed into scope entry -  then it wouldn't need to be recursive.
-            if let Some(paths) = paths.as_ref() {
-                // The pruned walk marks the aliases of the full walk, in
-                // the same order (debug builds only).
-                debug_assert_eq!(
-                    {
-                        let mut targets = Vec::new();
-                        alias_marking_targets(file, Some(paths), &mut targets);
-                        targets
-                    },
-                    {
-                        let mut targets = Vec::new();
-                        alias_marking_targets(file, None, &mut targets);
-                        targets
-                    },
-                    "the alias walk paths of {} leave out a target",
-                    source_file_file_name(file)
-                );
-            }
-            self.alias_marking_visit_children(c, file, paths.as_ref());
+            file.for_each_child(|child| self.alias_marking_visitor_worker(c, child));
         })
     }
 

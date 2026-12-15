@@ -12,10 +12,7 @@ use crate::prelude::*;
 // Go: rules/nested_effect_gen_yield.go NestedEffectGenYield
 pub static NESTED_EFFECT_GEN_YIELD: Rule = Rule {
     name: "nestedEffectGenYield",
-    group: "style",
-    description: "Warns when yielding a nested bare Effect.gen inside an existing Effect generator context",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377083],
     run: run_nested_effect_gen_yield,
 };
@@ -56,23 +53,22 @@ pub fn analyze_nested_effect_gen_yield(
         node: Node,
     ) {
         if node.kind() == SyntaxKind::YieldExpression {
-            let yield_expr = node;
-            if yield_expr.asterisk_token().is_some()
-                && yield_expr.expression().is_some()
+            if node.asterisk_token().is_some()
+                && node.expression().is_some()
                 && tp
                     .get_effect_context_flags(node)
                     .intersects(EffectContextFlags::CAN_YIELD_EFFECT)
-                && tp.effect_gen_call(yield_expr.expression()).is_some()
+                && tp.effect_gen_call(node.expression()).is_some()
             {
                 matches.push(NestedEffectGenYieldMatch {
-                    location: get_error_range_for_node(sf, yield_expr.expression()),
+                    location: get_error_range_for_node(sf, node.expression()),
                 });
             }
         }
     }
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         visit(tp, sf, &mut matches, n);
     }

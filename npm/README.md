@@ -95,9 +95,7 @@ The release workflow (`.github/workflows/release.yml`) makes a release:
    version is the tag without the `v`.
 2. It builds the tsc on Linux x64 and Linux arm64 (static musl, non-PIE: it starts on any Linux of
    its arch; each builds natively on a Blacksmith runner of that arch), on an arm64 Mac (both
-   macOS tscs: jemalloc does not cross-build for macOS with zig, but Apple's clang builds it for
-   x86-64 on an arm64 Mac), and on Windows x64 and arm64 (MSVC, the C runtime linked in, the
-   system allocator), from the same source. Each is a PGO build trained on its own platform (see
+   macOS tscs), and on Windows x64 and arm64 (MSVC, the C runtime linked in), from the same source. Each is a PGO build trained on its own platform (see
    below), except darwin-x64 and win32-arm64: these ship a plain fat-LTO build, about 10 to 13%
    slower on a check, because their PGO builds took 76 and 48 minutes. Blacksmith has no arm64
    Windows runner, so win32-arm64 builds on GitHub's `windows-11-arm`.

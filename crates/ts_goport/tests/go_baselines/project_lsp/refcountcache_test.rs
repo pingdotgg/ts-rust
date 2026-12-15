@@ -1,17 +1,17 @@
 //! Port of Go `internal/project/refcountcache_test.go` (`TestRefCountingCaches`).
 //!
-//! PORT: Go `file.Hash` is `xxh3_128(file.Text())` for a program file (see
-//! `project::parsecache::HashedSourceFile`); the Rust `ParsedSourceFile`
-//! has no hash field, so `key` computes it.
+//! PORT: Go `file.Hash` is `xxh3_128(file.Text())` for a program file
+//! (Rust `SourceFile::source_hash`).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
-use ts_goport::ast::{ContentMapperSourceFileInfo, source_file_info, source_file_is_bound};
+use ts_goport::ast::{ContentMapperSourceFileInfo, SourceFile, source_file_is_bound};
 use ts_goport::contentmapper::SourceFiles;
 use ts_goport::flags::ScriptKind;
 use ts_goport::frontend::compiler::DuplicateSourceFile;
-use ts_goport::frontend::parser::{self, ParsedSourceFile, SourceFileParseOptions};
+use ts_goport::frontend::parser::{self, SourceFileParseOptions};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::frontend::vfs::Fs;
 use ts_goport::gostd::GoError;
@@ -19,9 +19,9 @@ use ts_goport::lsp::lsproto;
 use ts_goport::options::Tristate;
 use ts_goport::project::{
     APICreateProgramRequest, APIReconfigureProgramRequest, APISnapshotRequest, ConfiguredProjectID,
-    ContentMappedParseCache, ContentMappedParseCacheKey, FileChangeSummary, FileHandle,
-    HashedSourceFile, ParseCache, ParseCacheKey, ProgramUpdateKind, RefCountCacheEntry,
-    RefCountCacheOptions, ResourceRequest, Session, SnapshotChange, UpdateReason, acquire_bound,
+    ContentMappedParseCache, ContentMappedParseCacheKey, FileChangeSummary, FileHandle, ParseCache,
+    ParseCacheKey, ProgramUpdateKind, RefCountCacheEntry, RefCountCacheOptions, ResourceRequest,
+    Session, SnapshotChange, UpdateReason, acquire_bound,
     content_mapped_parse_cache_key_for_duplicate, content_mapped_parse_cache_key_for_file,
     new_cached_file_handle, new_content_mapped_parse_cache, new_overlay, new_parse_cache,
     new_parse_cache_key, new_ref_count_cache, new_synthetic_project_id, set_source_file_hash,
@@ -38,32 +38,27 @@ use super::util::*;
 #[test]
 fn test_content_mapped_parse_cache_bundle_lifetime() {
     let cache = new_content_mapped_parse_cache(RefCountCacheOptions::default());
-    let key = ContentMappedParseCacheKey::new(
-        &SourceFileParseOptions {
+    let key = ContentMappedParseCacheKey {
+        options: SourceFileParseOptions {
             file_name: "/component.vue".to_string(),
             path: Path("/component.vue".to_string()),
             ..Default::default()
         },
-        0,
-    );
-    let canonical = Rc::new(parser::parse_source_file(
-        &SourceFileParseOptions {
-            file_name: "/canonical.ts".to_string(),
-            path: Path("/canonical.ts".to_string()),
-            ..Default::default()
-        },
-        "",
-        ScriptKind::TS,
-    ));
-    let supplemental = Rc::new(parser::parse_source_file(
-        &SourceFileParseOptions {
-            file_name: "/supplemental.ts".to_string(),
-            path: Path("/supplemental.ts".to_string()),
-            ..Default::default()
-        },
-        "",
-        ScriptKind::TS,
-    ));
+        hash: 0,
+    };
+    let empty_file = |name: &str| {
+        parser::parse_source_file(
+            &SourceFileParseOptions {
+                file_name: name.to_string(),
+                path: Path(name.to_string()),
+                ..Default::default()
+            },
+            "",
+            ScriptKind::TS,
+        )
+    };
+    let canonical = empty_file("/canonical.ts");
+    let supplemental = empty_file("/supplemental.ts");
     let produced = SourceFiles {
         canonical: Some(canonical.clone()),
         supplemental: vec![supplemental.clone()],
@@ -73,21 +68,21 @@ fn test_content_mapped_parse_cache_bundle_lifetime() {
     let acquired = cache
         .acquire_or_error(key.clone(), || Ok::<_, GoError>(produced))
         .expect("assert.NilError");
-    assert!(Rc::ptr_eq(
+    assert!(Arc::ptr_eq(
         acquired.canonical.as_ref().expect("canonical"),
         &canonical
     ));
-    assert!(Rc::ptr_eq(&acquired.supplemental[0], &supplemental));
+    assert!(Arc::ptr_eq(&acquired.supplemental[0], &supplemental));
     let reused = cache
         .acquire_or_error(key.clone(), || -> Result<SourceFiles, GoError> {
             panic!("cached bundle should be reused")
         })
         .expect("assert.NilError");
-    assert!(Rc::ptr_eq(
+    assert!(Arc::ptr_eq(
         reused.canonical.as_ref().expect("canonical"),
         &canonical
     ));
-    assert!(Rc::ptr_eq(&reused.supplemental[0], &supplemental));
+    assert!(Arc::ptr_eq(&reused.supplemental[0], &supplemental));
 
     // Canonical and supplemental files share the bundle's refcount and disappear after its final release.
     ContentMappedParseCache::deref(&cache, &key);
@@ -117,14 +112,17 @@ fn test_content_mapped_parse_cache_key_reconstruction() {
         parse_options: acquire_options.clone(),
         ..Default::default()
     });
-    let expected = ContentMappedParseCacheKey::new(&acquire_options, hash);
+    let expected = ContentMappedParseCacheKey {
+        options: acquire_options.clone(),
+        hash,
+    };
     assert_eq!(content_mapped_parse_cache_key_for_file(&file), expected);
 
     let duplicate = DuplicateSourceFile {
         parse_options: mapped_options,
         content_mapper_parse_options: acquire_options,
         text: file.text.clone(),
-        hash: file.hash.get(),
+        hash: file.hash.get().copied(),
         script_kind: ScriptKind::UNKNOWN,
         content_mapper: "mapper".to_string(),
         is_content_mapper_failure_stub: false,
@@ -159,14 +157,10 @@ fn test_parse_cache_binds_before_publishing() {
     let key = new_parse_cache_key(&parse_options, file_handle.hash(), file_handle.kind());
     let cache = new_parse_cache(RefCountCacheOptions::default());
 
-    let file = acquire_bound(&cache, key.clone(), file_handle, "/").file;
+    let file = acquire_bound(&cache, key.clone(), file_handle);
 
     assert!(source_file_is_bound(file.root));
-    assert!(
-        source_file_info(file.root)
-            .common_js_module_indicator
-            .is_some()
-    );
+    assert!(file.common_js_module_indicator().is_some());
     ParseCache::deref(&cache, &key);
 }
 
@@ -191,24 +185,20 @@ fn test_parse_cache_acquire_existing_uses_full_key() {
     let file = cache.acquire(key.clone(), file_handle);
 
     let acquired = cache.acquire_existing(&key).expect("assert.Assert(t, ok)");
-    assert!(Rc::ptr_eq(&acquired.file, &file.file));
+    assert!(Arc::ptr_eq(&acquired, &file));
     ParseCache::deref(&cache, &key);
 
+    let options = |edit: fn(&mut SourceFileParseOptions)| {
+        let mut key = key.clone();
+        edit(&mut key.options);
+        key
+    };
     let mismatches = [
         (
             "file name",
-            ParseCacheKey {
-                file_name: "/INDEX.ts".to_string(),
-                ..key.clone()
-            },
+            options(|o| o.file_name = "/INDEX.ts".to_string()),
         ),
-        (
-            "path",
-            ParseCacheKey {
-                path: Path("/INDEX.ts".to_string()),
-                ..key.clone()
-            },
-        ),
+        ("path", options(|o| o.path = Path("/INDEX.ts".to_string()))),
         (
             "hash",
             ParseCacheKey {
@@ -225,17 +215,11 @@ fn test_parse_cache_acquire_existing_uses_full_key() {
         ),
         (
             "jsx parse option",
-            ParseCacheKey {
-                jsx: true,
-                ..key.clone()
-            },
+            options(|o| o.external_module_indicator_options.jsx = true),
         ),
         (
             "force parse option",
-            ParseCacheKey {
-                force: true,
-                ..key.clone()
-            },
+            options(|o| o.external_module_indicator_options.force = true),
         ),
     ];
     for (name, mismatch) in &mismatches {
@@ -314,32 +298,21 @@ fn setup(files: FileMap) -> Rc<Session> {
 }
 
 /// Go `NewParseCacheKey(f.ParseOptions(), f.Hash, f.ScriptKind)`.
-fn key(f: &ParsedSourceFile) -> ParseCacheKey {
-    new_parse_cache_key(
-        f.parse_options(),
-        xxhash_rust::xxh3::xxh3_128(f.text.as_bytes()),
-        f.script_kind,
-    )
+fn key(f: &SourceFile) -> ParseCacheKey {
+    new_parse_cache_key(f.parse_options(), f.source_hash(), f.script_kind)
 }
 
 /// Go `NewParseCacheKey(dup.ParseOptions, dup.Hash, dup.ScriptKind)`.
 fn dup_key(dup: &DuplicateSourceFile) -> ParseCacheKey {
-    new_parse_cache_key(
-        &dup.parse_options,
-        xxhash_rust::xxh3::xxh3_128(dup.text.as_bytes()),
-        dup.script_kind,
-    )
+    new_parse_cache_key(&dup.parse_options, dup.source_hash(), dup.script_kind)
 }
 
 /// Go `session.parseCache.entries.Load(key)`.
-fn load(
-    session: &Session,
-    key: &ParseCacheKey,
-) -> Option<Rc<RefCountCacheEntry<HashedSourceFile>>> {
+fn load(session: &Session, key: &ParseCacheKey) -> Option<Rc<RefCountCacheEntry<Arc<SourceFile>>>> {
     session.parse_cache.entries.borrow().get(key).cloned()
 }
 
-fn ref_count(entry: &RefCountCacheEntry<HashedSourceFile>) -> i32 {
+fn ref_count(entry: &RefCountCacheEntry<Arc<SourceFile>>) -> i32 {
     entry.ref_count.get()
 }
 
@@ -384,9 +357,9 @@ child_test! {
         session.wait_for_background_tasks();
         let new_main = p.get_source_file(MAIN).unwrap();
         let new_main_entry = load(&session, &key(&new_main)).expect("new main entry");
-        assert!(!Rc::ptr_eq(&new_main, &main));
+        assert!(!Arc::ptr_eq(&new_main, &main));
         assert!(!Rc::ptr_eq(&new_main_entry, &main_entry));
-        assert!(Rc::ptr_eq(&p.get_source_file(UTILS).unwrap(), &utils));
+        assert!(Arc::ptr_eq(&p.get_source_file(UTILS).unwrap(), &utils));
         // Old snapshot is deref'd immediately when replaced by UpdateSnapshot,
         // so old mainEntry is already disposed and utils refCount is already 1.
         assert_eq!(ref_count(&main_entry), 0);
@@ -439,7 +412,7 @@ child_test! {
         let program2 = program_of(&session, MAIN_URI);
         session.wait_for_background_tasks();
         let main2 = program2.get_source_file(MAIN).unwrap();
-        assert!(Rc::ptr_eq(&main, &main2), "main.ts source file should be reused");
+        assert!(Arc::ptr_eq(&main, &main2), "main.ts source file should be reused");
 
         // main.ts refCount should be 1: the old snapshot was immediately deref'd
         // when replaced, so only the new snapshot holds a ref.
@@ -512,7 +485,8 @@ fn project_entries(session: &Session) -> usize {
         .borrow()
         .keys()
         .filter(|key| {
-            key.file_name
+            key.options
+                .file_name
                 .starts_with("/user/username/projects/myproject/src/")
         })
         .count()
@@ -616,7 +590,7 @@ child_test! {
             assert!(
                 load(&session, &key).is_some(),
                 "live program references a deleted parse-cache entry: {}",
-                key.file_name
+                key.options.file_name
             );
         };
         for file in rebuilt_program.source_files() {
@@ -655,7 +629,7 @@ fn ref_counts_of(session: &Session, suffix: &str) -> Vec<i32> {
         .entries
         .borrow()
         .iter()
-        .filter(|(key, _)| key.file_name.ends_with(suffix))
+        .filter(|(key, _)| key.options.file_name.ends_with(suffix))
         .map(|(_, entry)| ref_count(entry))
         .collect()
 }

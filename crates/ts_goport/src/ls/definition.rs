@@ -344,9 +344,7 @@ pub fn combine_definition_responses(
 
 // Go: ls/definition.go:195 getDeclarationNameForKeyword
 pub fn get_declaration_name_for_keyword(node: Node) -> Node {
-    if (node.kind() as u16) >= (SyntaxKind::FIRST_KEYWORD as u16)
-        && (node.kind() as u16) <= (SyntaxKind::LAST_KEYWORD as u16)
-    {
+    if node.kind() >= SyntaxKind::FIRST_KEYWORD && node.kind() <= SyntaxKind::LAST_KEYWORD {
         if is_variable_declaration_list(node.parent()) {
             if let Some(decl) = node.parent().declarations().nodes().first() {
                 if decl.name().is_some() {

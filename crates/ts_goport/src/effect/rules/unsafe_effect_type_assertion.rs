@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static UNSAFE_EFFECT_TYPE_ASSERTION: Rule = Rule {
     name: "unsafeEffectTypeAssertion",
-    group: "correctness",
-    description: "Detects unsafe type assertions that narrow Effect, Stream, or Layer error or requirements channels",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377075],
     run: run_unsafe_effect_type_assertion,
 };
@@ -72,7 +69,7 @@ pub fn analyze_unsafe_effect_type_assertion(
         (TypeId::NIL, TypeId::NIL, false)
     }
     // PERF: Go walks the tree with a stack of nodes; this stack holds node
-    // order indexes and pushes and pops at the same points (effperf4).
+    // order indexes and pushes and pops at the same points.
     let order = tp.node_order(sf);
     let mut nodes_to_visit: Vec<u32> = order.children(0).collect();
 

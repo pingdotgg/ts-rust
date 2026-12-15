@@ -2735,8 +2735,9 @@ function generateCode(): Map<string, string> {
         }
     }
 
-    function deriveLine(t: Traits, ordered = false): string {
-        const d = ["Clone"];
+    function deriveLine(t: Traits, ordered = false, typeName = ""): string {
+        // `json_type!` gives the other types a `Clone` that reads the shape.
+        const d = t.copy || ordered || typeName === "Registration" ? ["Clone"] : [];
         if (t.copy) d.push("Copy");
         d.push("Debug", "Default", "PartialEq");
         if (t.eq) d.push("Eq");
@@ -2770,121 +2771,32 @@ function generateCode(): Map<string, string> {
         });
     }
 
-    // zeroExpr is the Go reflect IsZero test for a field value.
-    function zeroExpr(expr: string, rustType: string): string {
-        if (rustType.startsWith("Option<")) return `${expr}.is_none()`;
-        if (rustType.startsWith("Vec<") || rustType.startsWith("IndexMap<") || rustType === "String") return `${expr}.is_empty()`;
-        if (rustType === "bool") return `!${expr}`;
-        if (rustType === "i32" || rustType === "u32" || rustType === "u64") return `${expr} == 0`;
-        // PORT: Go reflect IsZero is true only for +0.0.
-        if (rustType === "f64") return `${expr}.to_bits() == 0`;
-        if (rustType === "[u32; 2]") return `${expr} == [0, 0]`;
-        if (rustType === "DocumentUri" || rustType === "URI") return `${expr}.0.is_empty()`;
-        return `${expr}.is_zero()`;
-    }
-
-    function writeIsZero(typeName: string, fields: RustField[], comment: string) {
-        writeLine(`impl IsZero for ${typeName} {`);
-        writeLine(`    // ${comment}`);
-        writeLine(`    fn is_zero(&self) -> bool {`);
-        if (fields.length === 0) {
-            writeLine(`        true`);
-        }
-        else {
-            writeLine(`        ${fields.map(f => zeroExpr(`self.${f.rustName}`, f.rustType)).join("\n            && ")}`);
-        }
-        writeLine(`    }`);
-        writeLine(`}`);
+    // writeShape writes the JSON form of a type (`json_type!` in lsp.rs):
+    // `rules` is a `json_shape::Rules`, and each field has its JSON name and
+    // its flags. One engine (goport_util json_shape.rs) reads and writes all
+    // types, where Go has generated methods and reflection.
+    function writeShape(typeName: string, rules: string, fields: RustField[], flags: (f: RustField) => string[]) {
+        const traits = namedTraits.get(typeName) ?? allTraits;
+        const list = fields.map(f => `    ${f.rustName}: ${rustStr(f.jsonName === "-" ? "" : f.jsonName)} ${flags(f).join(" | ") || "0"},\n`);
+        writeLine(`json_type!(${traits.copy ? "copy " : ""}${typeName}: ${rules} {`);
+        write(list.join(""));
+        writeLine(`});`);
         writeLine("");
     }
 
-    // marshalFieldStmt writes one struct member with the JSON v2 default
-    // rules: omitzero skips the zero value; a non-omitzero nil pointer
-    // writes null; a non-omitzero slice or map always writes [] or {}.
-    function marshalFieldStmt(f: RustField): string {
-        const name = rustStr(f.jsonName);
-        const value = `&self.${f.rustName}`;
-        if (!f.omitzero) {
-            return `marshal_field(enc, &mut first, ${name}, ${value})?;`;
-        }
-        if (f.rustType.startsWith("Option<")) {
-            return `marshal_opt_field(enc, &mut first, ${name}, ${value})?;`;
-        }
-        if (f.rustType === "DocumentUri" || f.rustType === "URI") {
-            return `if !(${zeroExpr(`self.${f.rustName}`, f.rustType)}) {\n            marshal_field(enc, &mut first, ${name}, ${value})?;\n        }`;
-        }
-        return `marshal_field_omitzero(enc, &mut first, ${name}, ${value})?;`;
+    function marshalFlags(f: RustField): string[] {
+        if (f.jsonName === "-") return ["SKIP"];
+        return f.omitzero ? ["OMIT_ZERO"] : [];
     }
 
-    function writeReflectMarshal(typeName: string, fields: RustField[]) {
-        const members = fields.filter(f => f.jsonName !== "-");
-        writeLine(`impl MarshalerTo for ${typeName} {`);
-        writeLine(`    // PORT: Go marshals ${typeName} with the JSON v2 default struct arshaler.`);
-        writeLine(`    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {`);
-        writeLine(`        write_object_start(enc);`);
-        if (members.length > 0) {
-            writeLine(`        let mut first = true;`);
-        }
-        for (const f of members) {
-            writeLine(`        ${marshalFieldStmt(f)}`);
-        }
-        writeLine(`        write_object_end(enc);`);
-        writeLine(`        Ok(())`);
-        writeLine(`    }`);
-        writeLine(`}`);
-        writeLine("");
-    }
-
-    // writeReflectUnmarshal is the JSON v2 default struct unmarshaler for a
-    // type that has no generated UnmarshalJSONFrom in Go: null sets the zero
-    // value, an object sets fields by exact member name and skips unknown
-    // names, and any other kind is an error.
-    function writeReflectUnmarshal(typeName: string, fields: RustField[]) {
-        const members = fields.filter(f => f.jsonName !== "-");
-        writeLine(`impl UnmarshalerFrom for ${typeName} {`);
-        writeLine(`    // PORT: Go has no UnmarshalJSONFrom for ${typeName}; this is the JSON v2`);
-        writeLine(`    // default struct arshaler.`);
-        writeLine(`    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {`);
-        writeLine(`        match dec.peek_kind() {`);
-        writeLine(`            b'n' => {`);
-        writeLine(`                dec.read_token()?;`);
-        writeLine(`                *self = ${typeName}::default();`);
-        writeLine(`                Ok(())`);
-        writeLine(`            }`);
-        writeLine(`            b'{' => {`);
-        writeLine(`                dec.read_token()?;`);
-        writeLine(`                while dec.peek_kind() != b'}' {`);
-        writeLine(`                    let mut name = String::new();`);
-        writeLine(`                    json_unmarshal_decode(dec, &mut name)?;`);
-        if (members.length === 0) {
-            writeLine(`                    dec.skip_value()?;`);
-        }
-        else {
-            writeLine(`                    match name.as_str() {`);
-            for (const f of members) {
-                writeLine(`                        ${rustStr(f.jsonName)} => json_unmarshal_decode(dec, &mut self.${f.rustName})?,`);
-            }
-            writeLine(`                        _ => dec.skip_value()?,`);
-            writeLine(`                    }`);
-        }
-        writeLine(`                }`);
-        writeLine(`                dec.read_token()?;`);
-        writeLine(`                Ok(())`);
-        writeLine(`            }`);
-        writeLine(`            _ => {`);
-        writeLine(`                dec.skip_value()?;`);
-        writeLine(`                Err(JsonError {`);
-        writeLine(`                    message: ${rustStr(`cannot unmarshal JSON value into Go lsproto.${typeName}`)}.to_string(),`);
-        writeLine(`                })`);
-        writeLine(`            }`);
-        writeLine(`        }`);
-        writeLine(`    }`);
-        writeLine(`}`);
-        writeLine("");
+    // writeReflectShape is the JSON v2 default struct arshaler, for a type
+    // that has no generated method in Go.
+    function writeReflectShape(typeName: string, fields: RustField[]) {
+        writeShape(typeName, `Plain("lsproto.")`, fields, marshalFlags);
     }
 
     function writeStructDefinition(typeName: string, fields: RustField[], includeDocumentation: boolean) {
-        writeLine(deriveLine(namedTraits.get(typeName)!));
+        writeLine(deriveLine(namedTraits.get(typeName)!, false, typeName));
         if (fields.length === 0) {
             writeLine(`pub struct ${typeName} {}`);
             writeLine("");
@@ -2909,71 +2821,36 @@ function generateCode(): Map<string, string> {
         writeLine("");
     }
 
-    /**
-     * Generate Rust code for discriminator-based union dispatch.
-     * Assumes a variable named `data` (the raw JSON value) is in scope.
-     * Returns true if all match arms return (exhaustive).
-     */
-    function generateDiscriminatorDispatch(
-        disc: NonNullable<ReturnType<typeof findDiscriminatorField>>,
-        indent: string,
-    ): boolean {
-        writeLine(`${indent}match json_object_raw_field(data, ${rustStr(disc.fieldName)}).0.as_slice() {`);
-        for (const [value, entry] of disc.mapping) {
-            writeLine(`${indent}    ${rustByteStr(`"${value}"`)} => {`);
-            writeLine(`${indent}        let v = self.${rustFieldName(entry.fieldName)}.insert(Default::default());`);
-            writeLine(`${indent}        return unmarshal_read_value(data, ${derefBoxed(entry)});`);
-            writeLine(`${indent}    }`);
-        }
-        let exhaustive = false;
-        if (disc.unmapped.length > 0) {
-            writeLine(`${indent}    _ => {`);
-            exhaustive = generateUnmappedFallback(disc.unmapped, indent + "        ");
-            writeLine(`${indent}    }`);
-        }
-        else {
-            writeLine(`${indent}    _ => {}`);
-        }
-        writeLine(`${indent}}`);
-        return exhaustive;
+    // rustArm is a union field in a table: its index in the Rust struct.
+    function armIndex(entry: UnionEntry): number {
+        const index = currentFields.findIndex(f => f.goName === entry.fieldName);
+        if (index < 0) throw new Error(`${currentUnion}: no field ${entry.fieldName}`);
+        return index;
     }
 
-    /**
-     * Generate streaming discriminator dispatch for unions with at most one
-     * unmapped fallback arm. Fields after the discriminator decode directly
-     * from the active decoder; fields before it are replayed by the helper.
-     *
-     * PORT: Go (#63934) emits `scanDiscriminatedStruct` and
-     * `unmarshalDiscriminatedArm`; the Rust helpers are in lsp.rs.
-     */
-    function generateStreamingDiscriminatorDispatch(
-        name: string,
-        disc: NonNullable<ReturnType<typeof findDiscriminatorField>>,
-        indent: string,
-    ) {
-        writeLine(`${indent}let state = scan_discriminated_struct(dec, ${rustStr(name)}, ${rustStr(disc.fieldName)})?;`);
-        writeLine(`${indent}match state.discriminator_value.as_slice() {`);
-        for (const [value, entry] of disc.mapping) {
-            writeLine(`${indent}    ${rustByteStr(`"${value}"`)} => {`);
-            writeStreamingArm(entry, indent + "        ");
-            writeLine(`${indent}    }`);
-        }
-        writeLine(`${indent}    _ => {`);
-        if (disc.unmapped.length === 1) {
-            writeStreamingArm(disc.unmapped[0], indent + "        ");
-        }
-        else {
-            writeLine(`${indent}        return Err(state.invalid_discriminator());`);
-        }
-        writeLine(`${indent}    }`);
-        writeLine(`${indent}}`);
+    // tagCase reads an object whose member `disc.fieldName` gives the field.
+    // Members after it decode from the active decoder; members before it are
+    // replayed.
+    // PORT: Go (#63934) emits `scanDiscriminatedStruct` and
+    // `unmarshalDiscriminatedArm`; the Rust helpers are in json_union.rs.
+    function tagCase(kind: string, disc: NonNullable<ReturnType<typeof findDiscriminatorField>>): string {
+        const values = [...disc.mapping].map(([value, entry]) => `(${rustStr(value)}, ${armIndex(entry)})`);
+        const other = disc.unmapped.length === 1 ? `Some(${armIndex(disc.unmapped[0])})` : "None";
+        return `Case::Tag(${kind}, &Tag { name: ${rustStr(disc.fieldName)}, values: &[${values.join(", ")}], other: ${other} })`;
     }
 
-    // Go: return unmarshalDiscriminatedArm(state, &o.X)
-    function writeStreamingArm(entry: UnionEntry, indent: string) {
-        writeLine(`${indent}let v = unmarshal_discriminated_arm(&state, dec)?;`);
-        writeLine(`${indent}self.${rustFieldName(entry.fieldName)} = Some(${entryIsBoxed(entry) ? "Box::new(v)" : "v"});`);
-        writeLine(`${indent}return Ok(());`);
+    // keysCase reads a value that is buffered first: the members of an object
+    // give the field, then the last field is the only one left, or each field
+    // that is left is tried.
+    function keysCase(kind: string, entries: UnionEntry[]): string {
+        const pres = findPresenceDiscriminator(entries);
+        const { allChecks, finalUnmapped } = pres ? collectAllPresenceChecks(pres) : { allChecks: [], finalUnmapped: entries };
+        const keys = allChecks.map(c => `(${rustStr(c.jsonFieldName)}, ${armIndex(c.entry)})`);
+        // Exactly 1 entry: it's the only remaining variant after dispatch, so
+        // its error is the error of the union.
+        const last = pres && finalUnmapped.length === 1 ? `Some(${armIndex(finalUnmapped[0])})` : "None";
+        const tries = last === "None" ? finalUnmapped.map(armIndex) : [];
+        return `Case::Keys(${kind}, &Keys { keys: &[${keys.join(", ")}], last: ${last}, tries: &[${tries.join(", ")}] })`;
     }
 
     function canStreamDiscriminator(
@@ -2990,38 +2867,6 @@ function generateCode(): Map<string, string> {
             const name = entry.originalType.name;
             return !hasCustomStructureCodec(name) && model.structures.some(structure => structure.name === name);
         });
-    }
-
-    /**
-     * Generate try-each fallback code for unmapped entries, chaining into
-     * presence dispatch if possible before falling back to raw try-each.
-     * Assumes a variable named `data` is in scope.
-     * Returns true if all generated paths return (exhaustive).
-     */
-    function generateUnmappedFallback(
-        unmapped: UnionEntry[],
-        indent: string,
-    ): boolean {
-        if (unmapped.length <= 1) {
-            // Exactly 1 entry: it's the only remaining variant after dispatch,
-            // so use a hard error return instead of speculative err == nil.
-            for (const entry of unmapped) {
-                writeLine(`${indent}let v = self.${rustFieldName(entry.fieldName)}.insert(Default::default());`);
-                writeLine(`${indent}return unmarshal_read_value(data, ${derefBoxed(entry)});`);
-            }
-            return unmapped.length === 1;
-        }
-        // Try chaining presence dispatch on the remaining subset
-        const pres = findPresenceDiscriminator(unmapped);
-        if (pres) {
-            return generatePresenceDispatch(pres, indent);
-        }
-        else {
-            for (const entry of unmapped) {
-                writeTryEach(entry, indent);
-            }
-            return false;
-        }
     }
 
     /**
@@ -3045,77 +2890,16 @@ function generateCode(): Map<string, string> {
         return { allChecks, finalUnmapped: remaining };
     }
 
-    /**
-     * Generate Rust code for presence-based union dispatch.
-     * Assumes a variable named `data` is in scope.
-     * Collects all presence checks iteratively, then emits a single flat
-     * match on json_object_has_key(data, &[key1, key2, ...]) so data is scanned once.
-     * Returns true if all match arms return (exhaustive).
-     */
-    function generatePresenceDispatch(
-        pres: NonNullable<ReturnType<typeof findPresenceDiscriminator>>,
-        indent: string,
-    ): boolean {
-        const { allChecks, finalUnmapped } = collectAllPresenceChecks(pres);
-        const args = allChecks.map(c => rustStr(c.jsonFieldName)).join(", ");
-        writeLine(`${indent}match json_object_has_key(data, &[${args}]) {`);
-        for (let i = 0; i < allChecks.length; i++) {
-            writeLine(`${indent}    ${i} => {`);
-            writeLine(`${indent}        // ${allChecks[i].jsonFieldName}`);
-            writeLine(`${indent}        let v = self.${rustFieldName(allChecks[i].entry.fieldName)}.insert(Default::default());`);
-            writeLine(`${indent}        return unmarshal_read_value(data, ${derefBoxed(allChecks[i].entry)});`);
-            writeLine(`${indent}    }`);
-        }
-        if (finalUnmapped.length > 0) {
-            writeLine(`${indent}    _ => {`);
-            if (finalUnmapped.length === 1) {
-                // Only one variant left after dispatch — use hard error return.
-                const entry = finalUnmapped[0];
-                writeLine(`${indent}        let v = self.${rustFieldName(entry.fieldName)}.insert(Default::default());`);
-                writeLine(`${indent}        return unmarshal_read_value(data, ${derefBoxed(entry)});`);
-            }
-            else {
-                for (const entry of finalUnmapped) {
-                    writeTryEach(entry, indent + "        ");
-                }
-            }
-            writeLine(`${indent}    }`);
-        }
-        else {
-            writeLine(`${indent}    _ => {}`);
-        }
-        writeLine(`${indent}}`);
-        // Exhaustive if the default case has a single hard-returning entry
-        return finalUnmapped.length === 1;
-    }
-
-    // The union type whose unmarshal code is being written (for Box checks).
+    // The union type whose shape is being written.
     let currentUnion = "";
-
-    function entryIsBoxed(entry: UnionEntry): boolean {
-        return boxedEdges.has(`${currentUnion}.${entry.fieldName}`);
-    }
-
-    // derefBoxed is the `&mut T` to decode into, given `let v = field.insert(..)`.
-    function derefBoxed(entry: UnionEntry): string {
-        return entryIsBoxed(entry) ? "&mut **v" : "v";
-    }
-
-    // Go: var vX T; if err := json.Unmarshal(data, &vX); err == nil { o.X = &vX; return nil }
-    function writeTryEach(entry: UnionEntry, indent: string) {
-        const field = rustFieldName(entry.fieldName);
-        const rustType = fieldGoTypeToRust(currentUnion, entry.typeName);
-        writeLine(`${indent}let mut v_${field}: ${rustType} = Default::default();`);
-        writeLine(`${indent}if json_unmarshal(data, &mut v_${field}, &[]).is_ok() {`);
-        writeLine(`${indent}    self.${field} = Some(${entryIsBoxed(entry) ? `Box::new(v_${field})` : `v_${field}`});`);
-        writeLine(`${indent}    return Ok(());`);
-        writeLine(`${indent}}`);
-    }
+    let currentFields: RustField[] = [];
 
     // ------------------------------------------------------------------
     // Structures
     // ------------------------------------------------------------------
     const reflectionStructs: string[] = [];
+    // `GO_MAPS` of json_shape.rs.
+    const goMapTypes = ["map[string]string", "map[string]interface {}", "map[string]*lsproto.ChangeAnnotation"];
 
     model.structures.forEach((structure, index) => {
         if (index % structuresPerFile === 0) {
@@ -3191,56 +2975,32 @@ function generateCode(): Map<string, string> {
             return p.optional || resolved.needsPointer || resolved.name.startsWith("[]") || resolved.name.startsWith("map[");
         }) || false;
         if ((requiredProps.length > 0 || hasNullRejectableFields) && !hasCustomStructureCodec(structure.name)) {
-            // PORT: Go generates the decode loop for each structure. Here each structure
-            // gets a member table and a member function, and the loop is the shared
-            // unmarshal_structure (lsp.rs).
             const members = structure.properties;
             if (members.length > 64) {
-                throw new Error(`${structure.name}: unmarshal_structure takes at most 64 members, got ${members.length}`);
+                throw new Error(`${structure.name}: json_shape reads at most 64 members, got ${members.length}`);
             }
-            writeLine(`impl UnmarshalerFrom for ${structure.name} {`);
-            writeLine(`    // Go: (s *${structure.name}) UnmarshalJSONFrom`);
-            writeLine(`    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {`);
-            writeLine(`        const MEMBERS: &[StructureMember] = &[`);
-            for (const prop of members) {
-                const required = !prop.optional && !prop.omitzeroValue;
+            // Go: (s *X) UnmarshalJSONFrom
+            writeShape(structure.name, "Message", fields, f => {
+                const prop = f.prop!;
+                const flags = marshalFlags(f);
+                if (!prop.optional && !prop.omitzeroValue) flags.push("REQUIRED");
                 // Reject null for fields whose types cannot represent null but whose Go types
                 // silently accept it (pointers, slices, maps).
                 const resolvedType = resolveType(prop.type);
                 const goTypeAcceptsNull = (prop.optional || resolvedType.needsPointer || resolvedType.name.startsWith("[]") || resolvedType.name.startsWith("map[")) && !prop.omitzeroValue;
-                const rejectNull = goTypeAcceptsNull && !typeCanBeNull(prop.type);
-                writeLine(`            StructureMember { quoted: ${rustStr(`"${prop.name}"`)}, required: ${required}, reject_null: ${rejectNull} },`);
-            }
-            writeLine(`        ];`);
-            writeLine(`        unmarshal_structure(dec, MEMBERS, &mut |i, dec| match i {`);
-            members.forEach((prop, i) => {
-                // The last member is the `_` arm: `i` is always a member index.
-                const arm = i === members.length - 1 ? "_" : `${i}`;
-                const resolvedType = resolveType(prop.type);
-                const field = `&mut self.${rustFieldName(goFieldName(prop))}`;
+                if (goTypeAcceptsNull && !typeCanBeNull(prop.type)) flags.push("NO_NULL");
                 if (resolvedType.name.startsWith("map[string]")) {
                     // PORT: `IndexMap<String, V>` decodes as Go `collections.OrderedMap`; a Go
-                    // map field gets the v2 map arshaler's kind error (`unmarshal_go_map`).
-                    writeLine(`            ${arm} => unmarshal_go_map(dec, ${field}, ${rustStr(goReflectTypeName(resolvedType.name))}),`);
+                    // map field gets the v2 map arshaler's kind error.
+                    flags.push(`go_map(${goMapTypes.indexOf(goReflectTypeName(resolvedType.name))})`);
                 }
-                else {
-                    writeLine(`            ${arm} => json_unmarshal_decode(dec, ${field}),`);
-                }
+                return flags;
             });
-            writeLine(`        })`);
-            writeLine(`    }`);
-            writeLine(`}`);
-            writeLine("");
         }
         else if (structure.name !== "Registration") {
             reflectionStructs.push(structure.name);
-            writeReflectUnmarshal(structure.name, fields);
+            writeReflectShape(structure.name, fields);
         }
-
-        if (structure.name !== "Registration") {
-            writeReflectMarshal(structure.name, fields);
-        }
-        writeIsZero(structure.name, fields, "PORT: Go reflect.Value.IsZero (omitzero).");
 
         // Generate RegisterOptions struct and custom Registration marshal/unmarshal
         // right after the Registration struct definition.
@@ -3252,130 +3012,19 @@ function generateCode(): Map<string, string> {
             writeLine(`// Exactly one field should be set. The set field determines the method for the registration.`);
             writeStructDefinition("RegisterOptions", regFields, false);
 
-            // MarshalJSONTo for Registration
-            writeLine(`impl MarshalerTo for Registration {`);
-            writeLine(`    // Go: (s *Registration) MarshalJSONTo`);
-            writeLine(`    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {`);
-
-            // Assert RegisterOptions is set and exactly one field is set
-            writeLine(`        let Some(register_options) = &self.register_options else {`);
-            writeLine(`            crate::core::go_panic("RegisterOptions must be set".to_string());`);
-            writeLine(`        };`);
-            const regParts = regFields.map(r => `bool_to_int(register_options.${r.rustName}.is_some())`);
-            writeLine(`        assert_only_one(`);
-            writeLine(`            "exactly one element of RegisterOptions should be set",`);
-            writeLine(`            ${regParts.join("\n                + ")},`);
-            writeLine(`        );`);
-            writeLine("");
-
-            writeLine(`        write_object_start(enc);`);
-            writeLine(`        let mut first = true;`);
-            writeLine(`        marshal_field(enc, &mut first, "id", &self.id)?;`);
-            writeLine(`        let mut method: &str = "";`);
-            writeLine(`        let mut opts: Option<&dyn MarshalerTo> = None;`);
-            regFields.forEach((r, i) => {
-                const reg = registrationMethods[i];
-                writeLine(`        ${i === 0 ? "if" : "} else if"} let Some(v) = &register_options.${r.rustName} {`);
-                writeLine(`            method = ${rustStr(reg.registrationMethod)};`);
-                writeLine(`            opts = Some(v);`);
-            });
-            writeLine(`        }`);
-            writeLine(`        // PORT: Go writes the method as a raw JSON string value; the method`);
-            writeLine(`        // names need no escaping, so the string marshaler writes the same bytes.`);
-            writeLine(`        marshal_field(enc, &mut first, "method", &method)?;`);
-            writeLine(`        marshal_field(enc, &mut first, "registerOptions", &opts)?;`);
-            writeLine(`        write_object_end(enc);`);
-            writeLine(`        Ok(())`);
-            writeLine(`    }`);
-            writeLine(`}`);
-            writeLine("");
-
-            // UnmarshalJSONFrom for Registration
-            writeLine(`impl UnmarshalerFrom for Registration {`);
-            writeLine(`    // Go: (s *Registration) UnmarshalJSONFrom`);
-            writeLine(`    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {`);
-            writeLine(`        *self = Registration::default();`);
-            writeLine(`        const MISSING_ID: u64 = 1 << 0;`);
-            writeLine(`        const MISSING_METHOD: u64 = 1 << 1;`);
-            writeLine(`        const _MISSING_LAST: u64 = 1 << 2;`);
-            writeLine(`        let mut missing = _MISSING_LAST - 1;`);
-            writeLine("");
-            writeLine(`        let k = dec.peek_kind();`);
-            writeLine(`        if k != b'{' {`);
-            writeLine(`            return Err(err_not_object(k));`);
-            writeLine(`        }`);
-            writeLine(`        dec.read_token()?;`);
-            writeLine("");
-            writeLine(`        let mut method = String::new();`);
-            writeLine(`        let mut raw_register_options: &[u8] = &[];`);
-            writeLine("");
-            writeLine(`        while dec.peek_kind() != b'}' {`);
-            writeLine(`            let name = dec.read_value()?;`);
-            writeLine(`            match name {`);
-            writeLine(`                b"\\"id\\"" => {`);
-            writeLine(`                    missing &= !MISSING_ID;`);
-            writeLine(`                    json_unmarshal_decode(dec, &mut self.id)?;`);
-            writeLine(`                }`);
-            writeLine(`                b"\\"method\\"" => {`);
-            writeLine(`                    missing &= !MISSING_METHOD;`);
-            writeLine(`                    json_unmarshal_decode(dec, &mut method)?;`);
-            writeLine(`                }`);
-            writeLine(`                b"\\"registerOptions\\"" => {`);
-            writeLine(`                    let v = dec.read_value()?;`);
-            writeLine(`                    raw_register_options = v;`);
-            writeLine(`                }`);
-            writeLine(`                _ => {`);
-            writeLine(`                    dec.skip_value()?;`);
-            writeLine(`                }`);
-            writeLine(`            }`);
-            writeLine(`        }`);
-            writeLine("");
-            writeLine(`        dec.read_token()?;`);
-            writeLine("");
-            writeLine(`        if missing != 0 {`);
-            writeLine(`            let mut missing_props: Vec<String> = Vec::new();`);
-            writeLine(`            if missing & MISSING_ID != 0 {`);
-            writeLine(`                missing_props.push("id".to_string());`);
-            writeLine(`            }`);
-            writeLine(`            if missing & MISSING_METHOD != 0 {`);
-            writeLine(`                missing_props.push("method".to_string());`);
-            writeLine(`            }`);
-            writeLine(`            return Err(err_missing(&missing_props));`);
-            writeLine(`        }`);
-            writeLine("");
-            writeLine(`        if !raw_register_options.is_empty() {`);
-            writeLine(`            let register_options = self.register_options.insert(RegisterOptions::default());`);
-            writeLine(`            // Go: switch Method(method) { case MethodX: ... }`);
-            writeLine(`            let m = Method(Cow::Owned(method.clone()));`);
-            regFields.forEach((r, i) => {
-                const reg = registrationMethods[i];
-                writeLine(`            ${i === 0 ? "if" : "} else if"} m == Method::${rustConstName(reg.fieldName)} {`);
-                writeLine(`                let mut v = ${reg.optionsTypeName}::default();`);
-                writeLine(`                json_unmarshal(raw_register_options, &mut v, &[])?;`);
-                writeLine(`                register_options.${r.rustName} = Some(v);`);
-            });
-            writeLine(`            } else {`);
-            writeLine(`                return Err(JsonError {`);
-            writeLine(`                    message: format!("unknown registration method: {}", method),`);
-            writeLine(`                });`);
-            writeLine(`            }`);
-            writeLine(`        } else {`);
-            writeLine(`            return Err(JsonError {`);
-            writeLine(`                message: format!("missing registerOptions for method: {}", method),`);
-            writeLine(`            });`);
-            writeLine(`        }`);
-            writeLine("");
-            writeLine(`        Ok(())`);
-            writeLine(`    }`);
-            writeLine(`}`);
+            // The codec of Registration is in lsp.rs.
+            writeLine(`/// The method of each field of \`RegisterOptions\`.`);
+            writeLine(`pub const REGISTRATION_METHODS: [&str; ${registrationMethods.length}] = [`);
+            for (const reg of registrationMethods) {
+                writeLine(`    ${rustStr(reg.registrationMethod)},`);
+            }
+            writeLine(`];`);
             writeLine("");
 
             // PORT: Go never marshals or decodes RegisterOptions alone
-            // (Registration does); these are the JSON v2 default arshalers.
+            // (Registration does); this is the JSON v2 default arshaler.
             reflectionStructs.push("RegisterOptions");
-            writeReflectUnmarshal("RegisterOptions", regFields);
-            writeReflectMarshal("RegisterOptions", regFields);
-            writeIsZero("RegisterOptions", regFields, "PORT: Go reflect.Value.IsZero (omitzero).");
+            writeReflectShape("RegisterOptions", regFields);
         }
 
         if (compareStructures.has(structure.name)) {
@@ -3517,38 +3166,9 @@ function generateCode(): Map<string, string> {
         writeLine("}");
         writeLine("");
 
-        // PORT: Go reflect IsZero of the underlying string or integer.
-        writeLine(`impl IsZero for ${enumeration.name} {`);
-        writeLine(`    fn is_zero(&self) -> bool {`);
-        writeLine(isString ? `        self.0.is_empty()` : `        self.0 == 0`);
-        writeLine(`    }`);
-        writeLine(`}`);
-        writeLine("");
-
         // PORT: Go uses the JSON v2 default string or integer arshalers for
         // named string and integer types (no value check).
-        writeLine(`impl MarshalerTo for ${enumeration.name} {`);
-        writeLine(`    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {`);
-        writeLine(isString ? `        <str as MarshalerTo>::marshal_json_to(&self.0, enc)` : `        self.0.marshal_json_to(enc)`);
-        writeLine(`    }`);
-        writeLine(`}`);
-        writeLine("");
-
-        // PORT: the errors name the Go type, as the v2 default arshalers do.
-        writeLine(`impl UnmarshalerFrom for ${enumeration.name} {`);
-        writeLine(`    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {`);
-        if (isString) {
-            writeLine(`        let mut v = String::new();`);
-            writeLine(`        unmarshal_string_as(dec, &mut v, ${rustStr(`lsproto.${enumeration.name}`)})?;`);
-            writeLine(`        self.0 = Cow::Owned(v);`);
-        }
-        else {
-            const helper = baseType === "uint32" ? "unmarshal_uint_as" : "unmarshal_int_as";
-            writeLine(`        self.0 = ${helper}(dec, ${rustStr(`lsproto.${enumeration.name}`)})?;`);
-        }
-        writeLine(`        Ok(())`);
-        writeLine(`    }`);
-        writeLine(`}`);
+        writeLine(`goport_cell::shape_newtype!(Json, ${enumeration.name}, ${rustStr(`lsproto.${enumeration.name}`)});`);
         writeLine("");
 
         // Generate String() method for non-string enums
@@ -3884,6 +3504,7 @@ function generateCode(): Map<string, string> {
     for (const [name, members] of typeInfo.unionTypes.entries()) {
         currentUnion = name;
         const fields = rustFields(name, unionGoFields(members));
+        currentFields = fields;
 
         let hasLocations = false;
         for (const f of fields) {
@@ -3897,54 +3518,8 @@ function generateCode(): Map<string, string> {
         // Get the field names and types for marshal/unmarshal methods
         const fieldEntries = unionGoEntries(members);
 
-        // Marshal method
-        writeLine(`impl MarshalerTo for ${name} {`);
-        writeLine(`    // Go: (o *${name}) MarshalJSONTo`);
-        writeLine(`    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {`);
-
         // Determine if this union contained null (check if any member has containedNull = true)
         const unionContainedNull = members.some(member => member.containedNull);
-        // Always assert for non-nullable unions; for nullable unions, only when there are multiple fields.
-        if (!unionContainedNull || fieldEntries.length > 1) {
-            const sum = fieldEntries.map(e => `bool_to_int(self.${rustFieldName(e.fieldName)}.is_some())`).join("\n                + ");
-            if (unionContainedNull) {
-                writeLine(`        assert_at_most_one(`);
-                writeLine(`            ${rustStr(`more than one element of ${name} is set`)},`);
-            }
-            else {
-                writeLine(`        assert_only_one(`);
-                writeLine(`            ${rustStr(`exactly one element of ${name} should be set`)},`);
-            }
-            writeLine(`            ${sum},`);
-            writeLine(`        );`);
-            writeLine("");
-        }
-
-        for (const entry of fieldEntries) {
-            writeLine(`        if let Some(v) = &self.${rustFieldName(entry.fieldName)} {`);
-            writeLine(`            return v.marshal_json_to(enc);`);
-            writeLine(`        }`);
-        }
-
-        // If all fields are nil, marshal as null (only for unions that can contain null)
-        if (unionContainedNull) {
-            writeLine(`        // Go: enc.WriteToken(json.Null)`);
-            writeLine(`        enc.push_str("null");`);
-            writeLine(`        Ok(())`);
-        }
-        else {
-            writeLine(`        panic!("unreachable")`);
-        }
-        writeLine(`    }`);
-        writeLine(`}`);
-        writeLine("");
-
-        // Unmarshal method
-        writeLine(`impl UnmarshalerFrom for ${name} {`);
-        writeLine(`    // Go: (o *${name}) UnmarshalJSONFrom`);
-        writeLine(`    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {`);
-        writeLine(`        *self = ${name}::default();`);
-        writeLine("");
 
         // Group field entries by their expected JSON token kind for optimized dispatch.
         const kindMap = new Map<string, typeof fieldEntries>();
@@ -4100,146 +3675,29 @@ function generateCode(): Map<string, string> {
         const distinctKinds = kindMap.size + (unionContainedNull ? 1 : 0);
         const canDispatch = !hasUnknownKinds && distinctKinds >= 2;
 
-        // Check if all kind groups are unambiguous (exactly 1 entry each).
-        // When unambiguous, we can UnmarshalDecode directly without buffering.
-        const allUnambiguous = canDispatch && Array.from(kindMap.values()).every(entries => entries.length === 1);
-
-        // Rust match arm pattern for the Go case that goKindCasesForJsonKind writes
-        // (`case 't', 'f':` becomes `b't' | b'f'`).
-        function rustKindPattern(kind: string): string {
-            const chars = [...goKindCasesForJsonKind(kind).matchAll(/'(.)'/g)].map(m => m[1]);
-            if (chars.length === 0) {
-                throw new Error(`Unexpected JSON kind ${kind}`);
+        // Go: (o *X) MarshalJSONTo and UnmarshalJSONFrom
+        function caseOf(kind: string, entries: UnionEntry[]): string {
+            const disc = findDiscriminatorField(entries);
+            if (!disc) return keysCase(kind, entries);
+            if (!canStreamDiscriminator(disc)) {
+                throw new Error(`${name}: json_shape has no buffered discriminator`);
             }
-            return chars.map(c => `b'${c}'`).join(" | ");
+            return tagCase(kind, disc);
         }
-
-        function writeDirectDecode(kind: string, entry: UnionEntry) {
-            const field = rustFieldName(entry.fieldName);
-            if (kind === "boolean") {
-                writeLine(`                self.${field} = Some(kind == b't');`);
-                writeLine(`                dec.read_token()?;`);
-                writeLine(`                return Ok(());`);
-            }
-            else {
-                writeLine(`                let v = self.${field}.insert(Default::default());`);
-                writeLine(`                return json_unmarshal_decode(dec, ${derefBoxed(entry)});`);
-            }
-        }
-
-        let fallbackExhaustive = false;
-        const hasBooleanKind = kindMap.has("boolean");
+        const cases: string[] = [];
         if (canDispatch) {
-            // allUnambiguous: PeekKind + UnmarshalDecode directly, no ReadValue buffer needed.
-            // Otherwise (mixed case): some kind groups have multiple entries.
-            // Use PeekKind to dispatch, then ReadValue + try-each within ambiguous groups,
-            // or UnmarshalDecode directly for unambiguous groups.
-            if (hasBooleanKind) {
-                writeLine(`        let kind = dec.peek_kind();`);
-                writeLine(`        match kind {`);
-            }
-            else {
-                writeLine(`        match dec.peek_kind() {`);
-            }
-
-            if (unionContainedNull) {
-                writeLine(`            b'n' => {`);
-                writeLine(`                dec.read_token()?;`);
-                writeLine(`                return Ok(());`);
-                writeLine(`            }`);
-            }
-
             for (const [kind, entries] of kindMap) {
-                writeLine(`            ${rustKindPattern(kind)} => {`);
-                if (allUnambiguous || entries.length === 1) {
-                    // Unambiguous: decode directly
-                    writeDirectDecode(kind, entries[0]);
-                }
-                else {
-                    let exhaustive = false;
-                    const disc = findDiscriminatorField(entries);
-                    if (disc && canStreamDiscriminator(disc)) {
-                        generateStreamingDiscriminatorDispatch(name, disc, "                ");
-                        exhaustive = true;
-                    }
-                    else {
-                        // Ambiguous non-discriminated objects need the complete
-                        // value for presence checks or speculative decoding.
-                        writeLine(`                let data = dec.read_value()?;`);
-                    }
-                    if (disc && !canStreamDiscriminator(disc)) {
-                        exhaustive = generateDiscriminatorDispatch(disc, "                ");
-                    }
-                    else if (!disc) {
-                        const pres = findPresenceDiscriminator(entries);
-                        if (pres) {
-                            exhaustive = generatePresenceDispatch(pres, "                ");
-                        }
-                        else {
-                            for (const entry of entries) {
-                                writeTryEach(entry, "                ");
-                            }
-                        }
-                    }
-                    if (!exhaustive) {
-                        writeLine(`                return Err(err_invalid_value(${rustStr(name)}, data));`);
-                    }
-                }
-                writeLine(`            }`);
+                // `case 't', 'f':` is the kind `f`.
+                const chars = [...goKindCasesForJsonKind(kind).matchAll(/'(.)'/g)].map(m => m[1]);
+                const k = `b'${chars.includes("f") ? "f" : chars[0]}'`;
+                cases.push(entries.length === 1 ? `Case::Field(${k}, ${armIndex(entries[0])})` : caseOf(k, entries));
             }
-
-            writeLine(`            _ => {`);
-            writeLine(`                return Err(err_invalid_kind(${rustStr(name)}, dec.peek_kind()));`);
-            writeLine(`            }`);
-            writeLine(`        }`);
         }
         else {
-            // Fallback for unknown kinds (e.g. `any`). Discriminated object
-            // unions can still stream; other unions use ReadValue + try-each.
-            let exhaustive = false;
-            const disc = findDiscriminatorField(fieldEntries);
-            if (disc && canStreamDiscriminator(disc)) {
-                generateStreamingDiscriminatorDispatch(name, disc, "        ");
-                exhaustive = true;
-            }
-            else {
-                writeLine(`        let data = dec.read_value()?;`);
-                if (unionContainedNull) {
-                    writeLine(`        if data == b"null" {`);
-                    writeLine(`            return Ok(());`);
-                    writeLine(`        }`);
-                    writeLine("");
-                }
-            }
-            if (disc && !canStreamDiscriminator(disc)) {
-                exhaustive = generateDiscriminatorDispatch(disc, "        ");
-            }
-            else if (!disc) {
-                const pres = findPresenceDiscriminator(fieldEntries);
-                if (pres) {
-                    exhaustive = generatePresenceDispatch(pres, "        ");
-                }
-                else {
-                    for (const entry of fieldEntries) {
-                        writeTryEach(entry, "        ");
-                    }
-                }
-            }
-            fallbackExhaustive = exhaustive;
+            // Fallback for unknown kinds (e.g. `any`): any value.
+            cases.push(caseOf("0", fieldEntries));
         }
-
-        if (canDispatch) {
-            // Dispatch paths have an exhaustive match with a default arm, nothing after the match.
-        }
-        else if (!fallbackExhaustive) {
-            // Fallback paths: the final error references `data` which is in scope.
-            writeLine(`        Err(err_invalid_value(${rustStr(name)}, data))`);
-        }
-        writeLine(`    }`);
-        writeLine(`}`);
-        writeLine("");
-
-        writeIsZero(name, fields, "PORT: Go reflect.Value.IsZero (all fields nil).");
+        writeShape(name, `Union(Union { cases: &[${cases.join(", ")}], nullable: ${unionContainedNull} })`, fields.map(f => ({ ...f, jsonName: "-" })), () => []);
 
         // Generate GetLocations method
         if (hasLocations) {
@@ -4268,28 +3726,7 @@ function generateCode(): Map<string, string> {
         writeLine(`pub struct ${name};`);
         writeLine("");
 
-        writeLine(`impl MarshalerTo for ${name} {`);
-        writeLine(`    // Go: (o ${name}) MarshalJSONTo`);
-        writeLine(`    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {`);
-        writeLine(`        enc.push_str(${rustStr(jsonValue)});`);
-        writeLine(`        Ok(())`);
-        writeLine(`    }`);
-        writeLine(`}`);
-        writeLine("");
-
-        writeLine(`impl UnmarshalerFrom for ${name} {`);
-        writeLine(`    // Go: (o *${name}) UnmarshalJSONFrom`);
-        writeLine(`    fn unmarshal_json_from(&mut self, dec: &mut JsonDecoder<'_>) -> Result<(), JsonError> {`);
-        writeLine(`        let v = dec.read_value()?;`);
-        writeLine(`        if v != ${rustByteStr(jsonValue)} {`);
-        writeLine(`            return Err(err_literal_mismatch(${rustStr(name)}, ${rustStr(jsonValue)}, v));`);
-        writeLine(`        }`);
-        writeLine(`        Ok(())`);
-        writeLine(`    }`);
-        writeLine(`}`);
-        writeLine("");
-
-        writeIsZero(name, [], "PORT: Go reflect.Value.IsZero of struct{}.");
+        writeShape(name, `Literal(${rustStr(jsonValue)})`, [], () => []);
     }
 
     // Go `struct{}` (an empty object literal type, `EmptyObject` in union names).
@@ -4297,17 +3734,7 @@ function generateCode(): Map<string, string> {
     writeLine(deriveLine(allTraits));
     writeLine("pub struct EmptyObject;");
     writeLine("");
-    writeLine(`impl MarshalerTo for EmptyObject {`);
-    writeLine(`    // PORT: Go marshals struct{} with the JSON v2 default struct arshaler.`);
-    writeLine(`    fn marshal_json_to(&self, enc: &mut String) -> Result<(), JsonError> {`);
-    writeLine(`        write_object_start(enc);`);
-    writeLine(`        write_object_end(enc);`);
-    writeLine(`        Ok(())`);
-    writeLine(`    }`);
-    writeLine(`}`);
-    writeLine("");
-    writeReflectUnmarshal("EmptyObject", []);
-    writeIsZero("EmptyObject", [], "PORT: Go reflect.Value.IsZero of struct{}.");
+    writeReflectShape("EmptyObject", []);
 
     // ------------------------------------------------------------------
     // Resolved capabilities
@@ -4315,16 +3742,6 @@ function generateCode(): Map<string, string> {
     startFile("resolved_capabilities.rs");
 
     if (clientCapsStructure) {
-        writeLine("// Helper function for dereferencing pointers with zero value fallback");
-        writeLine("// Go: derefOr");
-        writeLine("pub fn deref_or<T: Clone + Default>(v: &Option<T>) -> T {");
-        writeLine("    if let Some(v) = v {");
-        writeLine("        return v.clone();");
-        writeLine("    }");
-        writeLine("    T::default()");
-        writeLine("}");
-        writeLine("");
-
         for (const { structure, isMain } of resolvedStructures) {
             if (isMain) {
                 // Generate the main ResolvedClientCapabilities type and function
@@ -4375,55 +3792,25 @@ function generateCode(): Map<string, string> {
         const fields = rustFields(typeName, resolvedGoFields(structure));
         writeStructDefinition(typeName, fields, true);
 
-        // Generate the conversion function (Go: method on the pointer receiver;
-        // a nil receiver is None).
-        const sourceFields = rustFields(structure.name, structureGoFields(structure));
-        writeLine(`impl ${structure.name} {`);
-        writeLine(`    // Go: (v *${structure.name}) ${methodName}`);
-        writeLine(`    pub fn resolve(v: Option<&${structure.name}>) -> ${typeName} {`);
-        writeLine(`        let Some(v) = v else {`);
-        writeLine(`            return ${typeName}::default();`);
-        writeLine(`        };`);
-        writeLine(`        ${typeName} {`);
-        structure.properties.forEach((prop, i) => {
-            const type = resolveType(prop.type);
-            const source = sourceFields[i];
-            const accessPath = `v.${source.rustName}`;
-
-            // For reference types that are structures, call the resolve method
-            if (prop.type.kind === "reference") {
-                const refStructure = model.structures.find(s => s.name === type.name);
-                if (refStructure) {
-                    let arg: string;
-                    if (source.rustType.startsWith("Option<Box<")) arg = `${accessPath}.as_deref()`;
-                    else if (source.rustType.startsWith("Option<")) arg = `${accessPath}.as_ref()`;
-                    else arg = `Some(&${accessPath})`;
-                    writeLine(`            ${source.rustName}: ${type.name}::resolve(${arg}),`);
-                    return;
-                }
-            }
-
-            // For other types, dereference if pointer
-            if (prop.optional || type.needsPointer) {
-                if (!source.rustType.startsWith("Option<")) {
-                    throw new Error(`derefOr on a non-pointer field ${structure.name}.${source.goName}`);
-                }
-                writeLine(`            ${source.rustName}: deref_or(&${accessPath}),`);
-            }
-            else {
-                writeLine(`            ${source.rustName}: ${copyOrClone(accessPath, source.goType)},`);
-            }
-        });
-        writeLine(`        }`);
-        writeLine(`    }`);
-        writeLine(`}`);
-        writeLine("");
-
         // PORT: Go marshals Resolved structures by reflection (the server logs
-        // them) and never decodes them; both default arshalers are emitted.
-        writeReflectMarshal(typeName, fields);
-        writeReflectUnmarshal(typeName, fields);
-        writeIsZero(typeName, fields, "PORT: Go reflect.Value.IsZero (omitzero).");
+        // them) and never decodes them.
+        writeReflectShape(typeName, fields);
+
+        // The conversion function (Go: method on the pointer receiver; a nil
+        // receiver is None). Go generates one for each structure.
+        if (isMain) {
+            writeLine(`impl ${structure.name} {`);
+            writeLine(`    // Go: (v *${structure.name}) Resolve`);
+            writeLine(`    pub fn resolve(v: Option<&${structure.name}>) -> ${typeName} {`);
+            writeLine(`        let mut resolved = ${typeName}::default();`);
+            writeLine(`        if let Some(v) = v {`);
+            writeLine(`            json_shape::resolve(Ref::new(v), Mut::new(&mut resolved));`);
+            writeLine(`        }`);
+            writeLine(`        resolved`);
+            writeLine(`    }`);
+            writeLine(`}`);
+            writeLine("");
+        }
     }
 
     // ------------------------------------------------------------------
@@ -4445,11 +3832,11 @@ function generateCode(): Map<string, string> {
 // built as consts from a Method.
 // ----------------------------------------------------------------------
 function requestInfoLiteral(methodName: string): string {
-    return `RequestInfo::new(Method::${rustConstName(methodName)})`;
+    return `RequestInfo::new(&Method::${rustConstName(methodName)})`;
 }
 
 function notificationInfoLiteral(methodName: string): string {
-    return `NotificationInfo::new(Method::${rustConstName(methodName)})`;
+    return `NotificationInfo::new(&Method::${rustConstName(methodName)})`;
 }
 
 

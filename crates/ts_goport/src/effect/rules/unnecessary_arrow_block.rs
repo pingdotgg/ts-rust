@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/unnecessary_arrow_block.go UnnecessaryArrowBlock
 pub static UNNECESSARY_ARROW_BLOCK: Rule = Rule {
     name: "unnecessaryArrowBlock",
-    group: "style",
-    description: "Suggests using a concise arrow body when the block only returns an expression",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377084],
     run: run_unnecessary_arrow_block,
 };
@@ -53,7 +50,7 @@ pub fn analyze_unnecessary_arrow_block(
     let mut matches = Vec::new();
 
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in tp.node_order(sf).nodes() {
         if n.kind() == SyntaxKind::ArrowFunction
             && let Some(m) = analyze_unnecessary_arrow_block_node(sf, n)
@@ -67,13 +64,11 @@ pub fn analyze_unnecessary_arrow_block(
 
 // Go: rules/unnecessary_arrow_block.go analyzeUnnecessaryArrowBlockNode
 fn analyze_unnecessary_arrow_block_node(sf: Node, n: Node) -> Option<UnnecessaryArrowBlockMatch> {
-    let arrow_fn = n;
-    if arrow_fn.is_nil() || arrow_fn.body().is_nil() || arrow_fn.body().kind() != SyntaxKind::Block
-    {
+    if n.is_nil() || n.body().is_nil() || n.body().kind() != SyntaxKind::Block {
         return None;
     }
 
-    let body = arrow_fn.body();
+    let body = n.body();
     // PORT: Go also returns nil for a nil `Statements` list; an empty slice
     // has the same result.
     if body.statements().len() != 1 {
@@ -92,9 +87,9 @@ fn analyze_unnecessary_arrow_block_node(sf: Node, n: Node) -> Option<Unnecessary
 
     Some(UnnecessaryArrowBlockMatch {
         source_file: sf,
-        location: get_error_range_for_node(sf, arrow_fn.body()),
+        location: get_error_range_for_node(sf, n.body()),
         arrow_function: n,
-        body_block: arrow_fn.body(),
+        body_block: n.body(),
         returned_expression,
     })
 }

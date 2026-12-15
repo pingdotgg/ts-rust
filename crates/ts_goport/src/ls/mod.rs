@@ -15,7 +15,6 @@ pub mod completions_p1;
 pub mod completions_p2;
 pub mod completions_p3;
 pub mod completions_p4;
-pub mod constants;
 pub mod crossproject;
 pub mod definition;
 pub mod diagnostics;
@@ -63,7 +62,6 @@ pub use completions_p1::*;
 pub use completions_p2::*;
 pub use completions_p3::*;
 pub use completions_p4::*;
-pub use constants::*;
 pub use crossproject::*;
 pub use definition::*;
 pub use diagnostics::*;
@@ -103,12 +101,12 @@ pub mod prelude {
         codeactions_fixclassincorrectlyimplementsinterface::*,
         codeactions_fixmissingtypeannotation::*, codeactions_importfixes::*,
         codeactions_missingmemberfixer::*, codelens::*, completions_p1::*, completions_p2::*,
-        completions_p3::*, completions_p4::*, constants::*, crossproject::*, definition::*,
-        diagnostics::*, displaypartswriter::*, documenthighlights::*, file_rename::*,
-        findallreferences_p1::*, findallreferences_p2::*, folding::*, format::*, host::*, hover::*,
-        hovericon::*, import_tracker::*, inlay_hints::*, jsdoc::*, jsdoc_snippet::*,
-        languageservice::*, linkedediting::*, organizeimports::*, program_view::*, rename::*,
-        search_thread::*, selectionranges::*, semantictokens::*, signaturehelp::*, source_map::*,
+        completions_p3::*, completions_p4::*, crossproject::*, definition::*, diagnostics::*,
+        displaypartswriter::*, documenthighlights::*, file_rename::*, findallreferences_p1::*,
+        findallreferences_p2::*, folding::*, format::*, host::*, hover::*, hovericon::*,
+        import_tracker::*, inlay_hints::*, jsdoc::*, jsdoc_snippet::*, languageservice::*,
+        linkedediting::*, organizeimports::*, program_view::*, rename::*, search_thread::*,
+        selectionranges::*, semantictokens::*, signaturehelp::*, source_map::*,
         sourcedefinition::*, string_completions::*, symbols::*, utilities::*,
     };
     pub use crate::astnav;

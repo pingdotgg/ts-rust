@@ -653,10 +653,10 @@ export const value = wrap({ items: [] as Json[] });";
     let mut record = |caption: &str, data: String| {
         output.push_str(&format!("// {caption}\n{data}\n\n"));
     };
-    let marshal = |value: &dyn ts_goport::frontend::json::MarshalerTo| -> String {
-        ts_goport::frontend::json::json_marshal_indent_dyn(value, "", "  ")
+    fn marshal<T: ts_goport::frontend::json::MarshalerTo>(value: &T) -> String {
+        ts_goport::frontend::json::json_marshal_indent(value, "", "  ")
             .unwrap_or_else(|err| panic!("{err:?}"))
-    };
+    }
     let check = |record: &mut dyn FnMut(&str, String)| {
         let report = service
             .provide_diagnostics(

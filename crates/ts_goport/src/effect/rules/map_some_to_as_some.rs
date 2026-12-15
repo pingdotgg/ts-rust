@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/map_some_to_as_some.go MapSomeToAsSome
 pub static MAP_SOME_TO_AS_SOME: Rule = Rule {
     name: "mapSomeToAsSome",
-    group: "style",
-    description: "Suggests using Effect.asSome instead of Effect.map when the mapper only wraps the success value with Option.some",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377114],
     run: run_map_some_to_as_some,
 };
@@ -87,10 +84,7 @@ fn is_option_some_mapper(tp: &mut TypeParser<'_>, node: Node) -> bool {
         return false;
     }
     if parameter.is_some() {
-        let parameter_declaration = parameter;
-        if parameter_declaration.is_nil()
-            || parameter_declaration.question_token().is_some()
-            || parameter_declaration.type_().is_some()
+        if parameter.is_nil() || parameter.question_token().is_some() || parameter.type_().is_some()
         {
             return false;
         }

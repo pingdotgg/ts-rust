@@ -140,7 +140,7 @@ pub struct TypeParser<'c> {
     pub program: &'static GoProgram,
     pub checker: &'c mut Checker,
     /// PORT: the node order of the file the rules run on
-    /// (`TypeParser::node_order`, effperf4). Not in Go.
+    /// (`TypeParser::node_order`). Not in Go.
     pub node_order: Option<Rc<NodeOrder>>,
 }
 
@@ -316,11 +316,11 @@ fn new_links(links: &mut Option<Box<EffectLinks>>) -> &mut EffectLinks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::synthetic::SYNTHETIC_NODE_FILE;
 
     #[test]
     fn node_cache_slots_keep_cached_nil() {
-        let nodes = [5, 6].map(|n| Node((SYNTHETIC_NODE_FILE as u64) << 32 | n));
+        let f = NodeFactory::new();
+        let nodes = [f.new_identifier("a"), f.new_identifier("b")];
 
         let mut types: LinkStore<TypeId> = LinkStore::default();
         for node in nodes {

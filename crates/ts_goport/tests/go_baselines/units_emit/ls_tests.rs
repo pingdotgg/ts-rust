@@ -6,11 +6,12 @@
 //! and the `withConfig` subtest of TestUserPreferencesRoundtrip
 //! (`UserPreferences::with_config` is `pub(crate)`).
 
-use super::{Subtests, assert_equal, leak};
+use super::{Subtests, assert_equal};
 use indexmap::IndexMap;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use ts_goport::ast::FileText;
 use ts_goport::astnav;
 use ts_goport::format;
 use ts_goport::frontend::json::{json_marshal, json_unmarshal};
@@ -47,7 +48,7 @@ fn parse(name: &str, text: &str, kind: ScriptKind) -> Node {
             path: Path(name.to_string()),
             ..Default::default()
         },
-        leak(text),
+        FileText::Shared(text.into()),
         kind,
     )
     .root

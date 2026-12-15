@@ -78,10 +78,9 @@ impl Checker {
     pub fn get_type_with_this_argument(
         &mut self,
         t: TypeId,
-        this_argument: TypeId,
+        mut this_argument: TypeId,
         need_apparent_type: bool,
     ) -> TypeId {
-        let mut this_argument = this_argument;
         if t.object_flags().intersects(ObjectFlags::REFERENCE) {
             let target = t.target();
             let type_arguments = self.get_type_arguments(t);
@@ -117,10 +116,9 @@ impl Checker {
     // Go: checker/checker.go:20034 addInheritedMembers
     pub fn add_inherited_members(
         &mut self,
-        symbols: SymbolTable,
+        mut symbols: SymbolTable,
         base_symbols: &[SymbolId],
     ) -> SymbolTable {
-        let mut symbols = symbols;
         for &base in base_symbols {
             if !self.is_static_private_identifier_property(base) {
                 if symbols.is_nil() {
@@ -409,24 +407,6 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:20229 findIndexInfo
-    // PORT: Go has both a package-level `findIndexInfo` (checker.go:19594,
-    // ported elsewhere as `Checker::find_index_info`) and this `*Checker`
-    // method with the same body. Both would be `find_index_info`, so this
-    // method gets a `_method` suffix.
-    pub fn find_index_info_method(
-        &self,
-        index_infos: &[IndexInfoId],
-        key_type: TypeId,
-    ) -> IndexInfoId {
-        for &info in index_infos {
-            if info.key_type() == key_type {
-                return info;
-            }
-        }
-        IndexInfoId::NIL
-    }
-
     // Go: checker/checker.go:20238 getIndexSymbol
     pub fn get_index_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         let members = self.get_members_of_symbol(symbol);
@@ -475,22 +455,14 @@ impl Checker {
             return resolved;
         }
         // PORT: Go `declaration.Parameters()` dereferences nil for a node
-        // that is not function-like (the API can pass any node). The port's
-        // nil list reads as empty, so it would make and register a
+        // that is not function-like (the API can pass any node). Here a
+        // missing list reads as empty, so it would make and register a
         // signature. Nothing before Go's first read has a side effect.
-        let parameter_list = declaration.parameter_list();
-        if parameter_list.is_nil() {
+        if declaration.parameter_list().is_nil() {
             // Go loads `FunctionLikeData().Parameters` of the nil data (offset 0x18): addr=0x18
             // (ast.go:200).
             crate::core::go_nil_dereference_at(0x18);
         }
-        // PERF: chkport1 item 5. Go reads `declaration.Parameters()`,
-        // `declaration.Kind` and `param.Symbol()` as plain fields. Here each
-        // one is an AST store read, so they are read once: `params` for the
-        // untyped test, the loop and `hasRestParameter`, `kind` for the kind
-        // tests (`ast.IsXxx(declaration)`).
-        let params = parameter_list.nodes();
-        let kind = declaration.kind();
         let mut parameters: Vec<SymbolId> = Vec::new();
         let mut flags = SignatureFlags::NONE;
         let mut this_parameter = SymbolId::NIL;
@@ -499,37 +471,32 @@ impl Checker {
         let iife = get_immediately_invoked_function_expression(declaration);
         let is_untyped_signature_in_js_file = iife.is_nil()
             && is_in_js_file(declaration)
-            && matches!(
-                kind,
-                SyntaxKind::FunctionExpression
-                    | SyntaxKind::ArrowFunction
-                    | SyntaxKind::MethodDeclaration
-                    | SyntaxKind::GetAccessor
-                    | SyntaxKind::SetAccessor
-                    | SyntaxKind::FunctionDeclaration
-                    | SyntaxKind::Constructor
-            )
-            && params.iter().all(|param| param.type_().is_nil())
+            && (is_function_expression(declaration)
+                || is_arrow_function(declaration)
+                || is_method_or_accessor(declaration)
+                || is_function_declaration(declaration)
+                || is_constructor_declaration(declaration))
+            && declaration
+                .parameters()
+                .iter()
+                .all(|param| param.type_().is_nil())
             && self
                 .get_contextual_type(declaration, ContextFlags::SIGNATURE)
                 .is_nil();
         if is_untyped_signature_in_js_file {
             flags |= SignatureFlags::IS_UNTYPED_SIGNATURE_IN_JS_FILE;
         }
-        for (i, param) in params.iter().enumerate() {
-            let param_node_symbol = param.symbol();
-            let mut param_symbol = param_node_symbol;
+        for (i, param) in declaration.parameters().iter().enumerate() {
+            let mut param_symbol = param.symbol();
             let type_node = param.type_();
             // Include parameter symbol instead of property symbol in the signature
             if param_symbol.is_some()
                 && param_symbol.flags().intersects(SymbolFlags::PROPERTY)
                 && !is_binding_pattern(param.name())
             {
-                let resolve_name = self.resolve_name.clone();
-                let resolved_symbol = resolve_name(
-                    self,
+                let resolved_symbol = self.resolve_name(
                     param,
-                    &param_symbol.name(),
+                    param_symbol.name(),
                     SymbolFlags::VALUE,
                     None,  /*nameNotFoundMessage*/
                     false, /*isUse*/
@@ -539,7 +506,7 @@ impl Checker {
             }
             if i == 0 && param_symbol.name() == INTERNAL_SYMBOL_NAME_THIS {
                 has_this_parameter = true;
-                this_parameter = param_node_symbol;
+                this_parameter = param.symbol();
             } else {
                 parameters.push(param_symbol);
             }
@@ -558,11 +525,11 @@ impl Checker {
             }
         }
         // If only one accessor includes a this-type annotation, the other behaves as if it had the same type annotation
-        if (kind == SyntaxKind::GetAccessor || kind == SyntaxKind::SetAccessor)
+        if (is_get_accessor_declaration(declaration) || is_set_accessor_declaration(declaration))
             && self.has_bindable_name(declaration)
             && (!has_this_parameter || this_parameter.is_nil())
         {
-            let other_kind = if kind == SyntaxKind::GetAccessor {
+            let other_kind = if is_get_accessor_declaration(declaration) {
                 SyntaxKind::SetAccessor
             } else {
                 SyntaxKind::GetAccessor
@@ -574,7 +541,7 @@ impl Checker {
             }
         }
         let mut class_type = TypeId::NIL;
-        if kind == SyntaxKind::Constructor {
+        if is_constructor_declaration(declaration) {
             let merged = self.get_merged_symbol(declaration.parent().symbol());
             class_type = self.get_declared_type_of_class_or_interface(merged);
         }
@@ -583,19 +550,18 @@ impl Checker {
         } else {
             self.get_type_parameters_from_declaration(declaration)
         };
-        // Go `hasRestParameter(declaration)` on the list read above.
-        if params.last().is_some_and(is_rest_parameter) {
+        if has_rest_parameter(declaration) {
             flags |= SignatureFlags::HAS_REST_PARAMETER;
         }
-        if kind == SyntaxKind::ConstructorType
-            || kind == SyntaxKind::Constructor
-            || kind == SyntaxKind::ConstructSignature
+        if is_constructor_type_node(declaration)
+            || is_constructor_declaration(declaration)
+            || is_construct_signature_declaration(declaration)
         {
             flags |= SignatureFlags::CONSTRUCT;
         }
-        if kind == SyntaxKind::ConstructorType
+        if is_constructor_type_node(declaration)
             && has_syntactic_modifier(declaration, ModifierFlags::ABSTRACT)
-            || kind == SyntaxKind::Constructor
+            || is_constructor_declaration(declaration)
                 && has_syntactic_modifier(declaration.parent(), ModifierFlags::ABSTRACT)
         {
             flags |= SignatureFlags::ABSTRACT;
@@ -1347,11 +1313,10 @@ impl Checker {
     // Go: checker/checker.go:20843 getWidenedLiteralLikeTypeForContextualReturnTypeIfNeeded
     pub fn get_widened_literal_like_type_for_contextual_return_type_if_needed(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         contextual_signature_return_type: TypeId,
         is_async: bool,
     ) -> TypeId {
-        let mut t = t;
         if t.is_some() && self.is_unit_type(t) {
             let mut contextual_type = TypeId::NIL;
             if contextual_signature_return_type.is_nil() {
@@ -1370,12 +1335,11 @@ impl Checker {
     // Go: checker/checker.go:20859 getWidenedLiteralLikeTypeForContextualIterationTypeIfNeeded
     pub fn get_widened_literal_like_type_for_contextual_iteration_type_if_needed(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         contextual_signature_return_type: TypeId,
         kind: IterationTypeKind,
         is_async_generator: bool,
     ) -> TypeId {
-        let mut t = t;
         if t.is_some() && self.is_unit_type(t) {
             let mut contextual_type = TypeId::NIL;
             if contextual_signature_return_type.is_some() {

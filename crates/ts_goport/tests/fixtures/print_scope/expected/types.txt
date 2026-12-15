@@ -1,0 +1,713 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+"false"
+"false"
+"true"
+"true"
+"boolean"
+
+
+
+
+
+
+
+"string | number"
+"string | number | symbol"
+"number | bigint"
+"`${number}`"
+"string | number | bigint | boolean | null | undefined"
+
+"{}"
+"{}"
+"{}"
+"{}"
+"{}"
+"{} | null | undefined"
+"{}"
+"{}"
+"{}"
+"{}"
+"{}"
+
+
+
+
+
+"\"\""
+"0"
+"0n"
+"\"bigint\""
+"\"boolean\""
+"\"function\""
+"\"number\""
+"\"object\""
+"\"string\""
+"\"symbol\""
+"\"undefined\""
+"\"bigint\" | \"boolean\" | \"function\" | \"number\" | \"object\" | \"string\" | \"symbol\" | \"undefined\""
+
+"typeof globalThis"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+"1"
+"2"
+"1 | 2"
+
+
+"number | undefined"
+
+
+"{ e: [string, (number | undefined)?]; f: readonly string[]; }"
+"() => void"
+"(() => void) | undefined"
+
+
+
+
+
+
+"`x${string}`"
+"Big"
+"\"a\""
+"\"b\""
+"\"c\""
+"\"d\""
+"\"g\""
+"\"h\""
+
+
+
+
+
+
+
+
+
+
+
+
+
+"{ s: T; }"
+
+"{ n: T; }"
+
+
+
+
+
+
+
+"(x: T) => U"
+
+
+
+
+"typeof Klass"
+"1"
+"\"x\""
+"\"x\""
+"Color.Red"
+"Color.Red"
+"Color.Green"
+"Color.Green"
+"Color.Blue"
+"Color.Blue"
+"Color"
+"typeof Color"
+
+
+
+
+
+
+
+
+"\"q\""
+"\"q\""
+
+"\"z\""
+"\"z\""
+
+
+"{ e: [string, number]; f: string[]; }"
+"{ k: number; }"
+"{ a: number; b: string; c: boolean[]; d: { e: [string, number]; f: string[]; }; h: { k: number; }; }"
+"{ e: [string, number]; f: string[]; }"
+"{ k: number; }"
+"{ a: number; b: string; c: boolean[]; d: { e: [string, number]; f: string[]; }; h: { k: number; }; }"
+
+"{ a: number; b: string; c: boolean[]; d: { e: [string, number]; f: string[]; }; h: { k: number; }; } | undefined"
+
+
+
+"keyof Big"
+
+"(T[K] extends Function ? never : T[K]) | undefined"
+
+"string | undefined"
+"{ a: number; z: string; }"
+"<T>(x: T, y: Box<T>) => Box<readonly [T, T]>"
+
+
+"(x: number) => string"
+"(<T>(x: T, y: Box<T>) => Box<readonly [T, T]>) | undefined"
+"<U>(f: (x: T) => U) => Box<U>"
+"<U>(f: (x: T) => U) => Box<U>"
+
+"(x: T) => U"
+"(x: T) => unknown"
+"(v: T) => readonly [T, T]"
+
+
+
+
+
+
+"? | ?"
+
+
+
+"(x: T) => readonly [T, T]"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+"<U>(x: U) => U"
+
+
+
+"<U>(f: (x: ?) => U) => Box<U>"
+"<U>(f: (x: ?) => U) => Box<U>"
+
+
+"(x: ?) => any"
+"(x: ?) => any"
+"(x: ?) => U"
+"(x: ?) => U"
+
+
+
+"{ [s]: number; }"
+"{ other: number; }"
+"LateKeys | undefined"
+"\"a\""
+"\"a\" | 1 | true"
+
+"{ s: \"a\"; }"
+
+"{ n: 1; }"
+"{ s: \"a\"; } | { n: 1; }"
+"{ s: number; }"
+"{ p: number; q: string; }"
+"<T extends object>(x: T) => keyof T"
+"() => \"x\""
+"{ r: Color.Green; method: () => \"x\"; }"
+"\"r\""
+"\"method\""
+
+
+
+
+"(x: unknown) => x is number"
+"(x: unknown) => x is string"
+
+"Box<number> | undefined"
+
+
+
+"{ (x: string): string; (x: number, y?: Box<number> | undefined): number; <T extends Big>(x: T, y: Mapped<T>): T; }"
+"{ a: number; }"
+"{ a: number; }"
+
+
+
+"(T[\"z\"] extends Function ? never : T[\"z\"]) | undefined"
+
+
+"T[\"z\"] & Function"
+"{ z: number; }"
+"{ z: number; }"
+"{ a: number; }"
+"{ z: number; }"
+"{ a: number; }"
+"{ a: number; }"
+"{ z: number; }"
+"{ z: number; }"
+"{ a: number; }"
+"{ z: number; }"
+"{ a: number; }"
+"{ z: number; }"
+"\"a1\""
+"\"a1\""
+"\"a2\""
+"\"a2\""
+"\"a3\""
+"\"a3\""
+"\"a4\""
+"\"a4\""
+"\"a5\""
+"\"a5\""
+"\"a6\""
+"\"a6\""
+"\"a7\""
+"\"a7\""
+"\"a8\""
+"\"a8\""
+"\"a9\""
+"\"a9\""
+"\"a10\""
+"\"a10\""
+"\"a11\""
+"\"a11\""
+"\"a12\""
+"\"a12\""
+"\"a13\""
+"\"a13\""
+"\"a14\""
+"\"a14\""
+"\"a15\""
+"\"a15\""
+"\"a16\""
+"\"a16\""
+"\"a17\""
+"\"a17\""
+"\"a18\""
+"\"a18\""
+"\"a19\""
+"\"a19\""
+"\"a20\""
+"\"a20\""
+"\"a21\""
+"\"a21\""
+"\"a22\""
+"\"a22\""
+"\"a23\""
+"\"a23\""
+"\"a24\""
+"\"a24\""
+"\"a25\""
+"\"a25\""
+"\"a26\""
+"\"a26\""
+"\"a27\""
+"\"a27\""
+"\"a28\""
+"\"a28\""
+"\"a29\""
+"\"a29\""
+"\"a30\""
+"\"a30\""
+"\"a31\""
+"\"a31\""
+"\"a32\""
+"\"a32\""
+"\"a33\""
+"\"a33\""
+"\"a34\""
+"\"a34\""
+"\"a35\""
+"\"a35\""
+"\"a36\""
+"\"a36\""
+"\"a37\""
+"\"a37\""
+"\"a38\""
+"\"a38\""
+"\"a39\""
+"\"a39\""
+"\"a40\""
+"\"a40\""
+"\"a41\""
+"\"a41\""
+"\"a42\""
+"\"a42\""
+"\"a43\""
+"\"a43\""
+"\"a44\""
+"\"a44\""
+"\"a45\""
+"\"a45\""
+"\"a46\""
+"\"a46\""
+"\"a47\""
+"\"a47\""
+"\"a48\""
+"\"a48\""
+"\"a49\""
+"\"a49\""
+"\"a50\""
+"\"a50\""
+"LongUnion"
+"D0"
+"D1"
+"D2"
+"D3"
+"D4"
+"D5"
+"D6"
+"D7"
+"D8"
+"D9"
+"{ b: D9; }"
+"Deep"
+"5"
+"5"
+"{ l: 5; }"
+"{ k: { l: 5; }; }"
+"{ j: { k: { l: 5; }; }; }"
+"{ i: { j: { k: { l: 5; }; }; }; }"
+"{ h: { i: { j: { k: { l: 5; }; }; }; }; }"
+"{ g: { h: { i: { j: { k: { l: 5; }; }; }; }; }; }"
+"{ f: { g: { h: { i: { j: { k: { l: 5; }; }; }; }; }; }; }"
+"{ e: { f: { g: { h: { i: { j: { k: { l: 5; }; }; }; }; }; }; }; }"
+"{ d: { e: { f: { g: { h: { i: { j: { k: { l: 5; }; }; }; }; }; }; }; }; }"
+"{ c: { d: { e: { f: { g: { h: { i: { j: { k: { l: 5; }; }; }; }; }; }; }; }; }; }"
+"{ b: { c: { d: { e: { f: { g: { h: { i: { j: { k: { l: 5; }; }; }; }; }; }; }; }; }; }; }"
+"{ a: { b: { c: { d: { e: { f: { g: { h: { i: { j: { k: { l: 5; }; }; }; }; }; }; }; }; }; }; }; }"
+
+
+"{ a1: number; }"
+"{ x: { a: number; b: string; c: boolean[]; d: { e: [string, number]; f: string[]; }; h: { k: number; }; }; y: <T>(x: T, y: Box<T>) => Box<readonly [T, T]>; z: LateKeys; w: Klass; }"
+"{ x: { a: number; b: string; c: boolean[]; d: { e: [string, number]; f: string[]; }; h: { k: number; }; }; y: <T>(x: T, y: Box<T>) => Box<readonly [T, T]>; z: LateKeys; w: Klass; }"
+"(x: number) => string"
+"{ x: Big; y: (x: number) => string; }"
+"{ x: { a: number; b: string; c: boolean[]; d: { e: [string, number]; f: string[]; }; h: { k: number; }; }; y: <T>(x: T, y: Box<T>) => Box<readonly [T, T]>; z: LateKeys; w: Klass; } | undefined"
+"(x: number) => string"
+"{ x: Big; y: (x: number) => string; }"
+
+"{ a: number; }"
+"{ a: number; }"
+"{ a: number; }"
+"{ z: number; }"
+"\"nope\""
+"{ value: string; map: {}; }"
+
+"<U>(f: (x: 1) => U) => Box<U>"
+"{ value: string; map: {}; }"
+"{ value: string; map: {}; }"
+"{ value: string; map: {}; }"
+
+"<U>(f: (x: 1) => U) => (x: 1) => U"
+"(x: 1) => U"
+"{ value: string; map: <U>(f: (x: 1) => U) => (x: 1) => U; }"
+"\"value\""
+"\"map\""
+
+
+
+
+"{ id: number; }"
+
+
+"(t: T) => string"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+"() => ArrayIterator<T>"
+"() => ArrayIterator<T>"
+
+
+
+
+
+
+
+"Map<number, T> | undefined"
+"(key: K, value: V) => this"
+"(key: number, value: T) => Map<number, T>"
+"T | undefined"
+
+
+
+"() => void"
+"() => void"
+"() => void"
+"(key: K) => boolean"
+"(key: ?) => boolean"
+"(key: ?) => boolean"
+"(callbackfn: (value: V, key: K, map: Map<K, V>) => void, thisArg?: any) => void"
+"(callbackfn: (value: V, key: ?, map: Map<?, V>) => void, thisArg?: any) => void"
+"(callbackfn: (value: V, key: ?, map: Map<?, V>) => void, thisArg?: any) => void"
+"(value: V, key: K, map: Map<K, V>) => void"
+"(value: V, key: ?, map: Map<?, V>) => void"
+"(value: V, key: ?, map: Map<?, V>) => void"
+"(key: K) => V | undefined"
+"(key: ?) => V | undefined"
+"(key: ?) => V | undefined"
+"V | undefined"
+"(key: K) => boolean"
+"(key: ?) => boolean"
+"(key: ?) => boolean"
+"(key: ?, value: V) => Map<?, V>"
+"(key: ?, value: V) => Map<?, V>"
+"() => MapIterator<[K, V]>"
+"() => MapIterator<[?, V]>"
+"() => MapIterator<[?, V]>"
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+"() => MapIterator<T>"
+"() => MapIterator<?>"
+"() => MapIterator<?>"
+"(...[value]: [] | [TNext]) => IteratorResult<T, TReturn>"
+"(...[value]: [] | [unknown]) => IteratorResult<?, undefined>"
+"(...[value]: [] | [unknown]) => IteratorResult<?, undefined>"
+
+
+
+
+
+
+"[] | [TNext]"
+
+"[] | [unknown]"
+
+
+
+
+
+
+
+
+
+
+"IteratorResult<T, TReturn>"
+
+
+"IteratorResult<T, TReturn>"
+
+
+"IteratorResult<?, undefined>"
+
+"IteratorResult<?, undefined>"
+"false | undefined"
+"(value?: TReturn | undefined) => IteratorResult<T, TReturn>"
+"((value?: TReturn | undefined) => IteratorResult<T, TReturn>) | undefined"
+"(value?: undefined) => IteratorResult<?, undefined>"
+"((value?: undefined) => IteratorResult<?, undefined>) | undefined"
+"(value?: undefined) => IteratorResult<?, undefined>"
+"((value?: undefined) => IteratorResult<?, undefined>) | undefined"
+"TReturn | undefined"
+"(e?: any) => IteratorResult<T, TReturn>"
+"((e?: any) => IteratorResult<T, TReturn>) | undefined"
+"(e?: any) => IteratorResult<?, undefined>"
+"((e?: any) => IteratorResult<?, undefined>) | undefined"
+"(e?: any) => IteratorResult<?, undefined>"
+"((e?: any) => IteratorResult<?, undefined>) | undefined"
+"boolean | undefined"
+"? | undefined"
+"? | ?"
+
+"V | ?"
+
+
+"V | ?"
+
+
+"() => MapIterator<[K, V]>"
+"() => MapIterator<[?, V]>"
+"() => MapIterator<[?, V]>"
+"() => MapIterator<K>"
+"() => MapIterator<?>"
+"() => MapIterator<?>"
+
+"() => MapIterator<V>"
+"() => MapIterator<V>"
+"() => MapIterator<V>"
+
+
+
+"() => void"
+"() => void"
+"(key: K) => boolean"
+"(key: K) => boolean"
+"(callbackfn: (value: ?, key: K, map: Map<K, ?>) => void, thisArg?: any) => void"
+"(callbackfn: (value: ?, key: K, map: Map<K, ?>) => void, thisArg?: any) => void"
+"(value: ?, key: K, map: Map<K, ?>) => void"
+"(value: ?, key: K, map: Map<K, ?>) => void"
+"(key: K) => ? | undefined"
+"(key: K) => ? | undefined"
+"? | undefined"
+"(key: K) => boolean"
+"(key: K) => boolean"
+"(key: K, value: ?) => Map<K, ?>"
+"(key: K, value: ?) => Map<K, ?>"
+"() => MapIterator<[K, ?]>"
+"() => MapIterator<[K, ?]>"
+
+
+
+
+
+
+
+
+"K | ?"
+
+
+"K | ?"
+
+
+"() => MapIterator<[K, ?]>"
+"() => MapIterator<[K, ?]>"
+"() => MapIterator<K>"
+"() => MapIterator<K>"
+"() => MapIterator<?>"
+"() => MapIterator<?>"
+"(t: T) => number"
+"Map<string, T> | undefined"
+"((t: T) => number) | undefined"
+"() => void"
+"(key: string) => boolean"
+"(callbackfn: (value: T, key: string, map: Map<string, T>) => void, thisArg?: any) => void"
+"(key: string) => T | undefined"
+"(key: string) => boolean"
+"(key: string, value: T) => Map<string, T>"
+"() => MapIterator<[string, T]>"
+"() => MapIterator<[string, T]>"
+"() => MapIterator<string>"
+"() => MapIterator<T>"
+"Map<string, T> | ((t: T) => number)"
+
+
+
+
+
+
+"typeof Wrapper"
+"2"
+"3"
+"3"
+
+
+"(x: number) => number"
+"{ list: number[]; fn: (x: number) => number; }"
+"{ deep: { list: number[]; fn: (x: number) => number; }; }"
+"{ list: number[]; fn: (x: number) => number; }"
+"{ deep: { list: number[]; fn: (x: number) => number; }; }"
+"\"0\""
+"\"1\""
+"\"2\""
+"{ list: number[]; fn: (x: number) => number; }"
+"{ deep: { list: number[]; fn: (x: number) => number; }; }"
+
+"{ list: string[]; }"
+"{ deep: { list: string[]; }; }"
+
+"Wrapper<{ deep: { list: number[]; fn: (x: number) => number; }; }> | undefined"
+
+
+"() => T"
+"() => ?"
+"() => ?"
+"() => Wrapper<{ deep: { list: number[]; fn: (x: number) => number; }; }>"
+"{ w: Wrapper<{ deep: { list: number[]; fn: (x: number) => number; }; }>; fn1: <T>(x: T, y: Box<T>) => Box<readonly [T, T]>; o1: { a: number; b: string; c: boolean[]; d: { e: [string, number]; f: ...; }; h: ...; }; }"
+"{ w: Wrapper<{ deep: { list: number[]; fn: (x: number) => number; }; }>; fn1: <T>(x: T, y: Box<T>) => Box<readonly [T, T]>; o1: { a: number; b: string; c: boolean[]; d: { e: [string, number]; f: ...; }; h: ...; }; }"
+"{ value: string; map: <U>(f: (x: 1) => U) => (x: 1) => U; }"

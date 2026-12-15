@@ -1,7 +1,7 @@
-//! Shared handles and stores for the Go port. Read `PORTING.md` first.
+//! Shared types and the link stores of the Go port. Read `PORTING.md` first.
 //!
-//! Every Go pointer to a shared object becomes a `Copy` handle. Handle value
-//! zero is Go `nil`, so Go `x == nil` ports to `x.is_nil()`.
+//! A Go pointer to a shared object is a `Copy` handle here. Handle value
+//! zero is Go `nil`, so Go `x == nil` is `x.is_nil()`.
 
 use indexmap::IndexMap;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -15,129 +15,33 @@ pub type FxIndexSet<K> = indexmap::IndexSet<K, FxBuildHasher>;
 
 use crate::flags::{CheckFlags, FlowFlags, NodeFlags, SymbolFlags};
 
-macro_rules! handle {
-    ($(#[$meta:meta])* $name:ident) => {
-        $(#[$meta])*
-        #[derive(Clone, Copy, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Debug)]
-        pub struct $name(pub u32);
-
-        impl $name {
-            /// Go `nil`.
-            pub const NIL: Self = Self(0);
-
-            #[must_use]
-            pub const fn is_nil(self) -> bool {
-                self.0 == 0
-            }
-
-            #[must_use]
-            pub const fn is_some(self) -> bool {
-                self.0 != 0
-            }
-
-            /// Arena index. Arenas keep a dummy entry at index 0.
-            #[must_use]
-            pub const fn index(self) -> usize {
-                self.0 as usize
-            }
-
-            /// Returns `None` for nil.
-            #[must_use]
-            pub const fn get(self) -> Option<Self> {
-                if self.0 == 0 { None } else { Some(self) }
-            }
-        }
-    };
-}
-
-handle!(
-    /// Go `*InferenceContext`: an index into `Checker::inference_contexts`.
-    InferenceContextId
-);
-
-/// Go `*ast.Node` (and every alias: `*ast.Expression`, `*ast.TypeNode`,
-/// `*ast.SourceFile`, ...). High 32 bits: file id in the file registry
-/// (`ast/store.rs`). For a ported-parser file this is also its store id.
-/// Low 32 bits: `crate::astdata::NodeId::index() + 1`. Zero is nil.
-/// Node methods (kind, parent, fields, binder data) live in `crate::ast`.
+/// Go `*InferenceContext`: an index into `Checker::inference_contexts`. The
+/// list has a dummy entry at index 0, which is Go `nil`.
 #[derive(Clone, Copy, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Debug)]
-pub struct Node(pub u64);
+pub struct InferenceContextId(pub u32);
 
-goport_cell::scalar_newtype!(Node: u64;);
-
-impl Node {
+impl InferenceContextId {
     pub const NIL: Self = Self(0);
 
-    #[must_use]
     pub const fn is_nil(self) -> bool {
         self.0 == 0
     }
 
-    #[must_use]
     pub const fn is_some(self) -> bool {
         self.0 != 0
     }
 
-    #[must_use]
-    pub const fn get(self) -> Option<Self> {
-        if self.0 == 0 { None } else { Some(self) }
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn new(file: usize, node: crate::astdata::NodeId) -> Self {
-        // After freeze, a store file resolves every child id with no store
-        // borrow: an alias-free store gives the slot 0 value for id 0 and
-        // the raw handle `(file << 32) | (id + 1)` for any other id, with no
-        // table load; a store with alias slots reads the record of the id.
-        // The synthetic file has no store, so it takes the slow path.
-        if let Some(n) = crate::ast::frozen_resolve_store_id(file, node) {
-            return n;
-        }
-        Self::new_slow(file, node)
-    }
-
-    #[inline(never)]
-    fn new_slow(file: usize, node: crate::astdata::NodeId) -> Self {
-        // Child ids inside factory-made nodes live in the synthetic id space.
-        if file == crate::ast::SYNTHETIC_NODE_FILE {
-            return crate::ast::resolve_synthetic_id(node);
-        }
-        Self::new_store_slow(file, node)
-    }
-
-    /// `new_slow` for a file that is not the synthetic file.
-    // PERF: synthread1. Out of line, so the synthetic read in `new_slow`
-    // has a small frame (2 saved registers in the goport tsgo, 5 on R237)
-    // and reads the slot with no call: the emit transforms resolve a child
-    // id of factory data there for most child reads (uprobes on R237, VS
-    // Code `--singleThreaded`: 16M more `new_slow` calls with emit than
-    // with `--noEmit`).
-    #[inline(never)]
-    fn new_store_slow(file: usize, node: crate::astdata::NodeId) -> Self {
-        // Child ids inside nodes of a ported-parser file are store slots.
-        if let Some(n) = crate::ast::try_resolve_store_id(file, node) {
-            return n;
-        }
-        Self(((file as u64) << 32) | (node.index() as u64 + 1))
-    }
-
-    /// File id in the file registry (`crate::ast::go_file`).
-    #[must_use]
-    pub const fn file_index(self) -> usize {
-        (self.0 >> 32) as usize
-    }
-
-    #[must_use]
-    pub fn node_id(self) -> crate::astdata::NodeId {
-        crate::astdata::NodeId::new(((self.0 & 0xffff_ffff) - 1) as u32)
+    pub const fn index(self) -> usize {
+        self.0 as usize
     }
 }
+
+pub use crate::ast::node::Node;
 
 mod links;
 mod symbols;
 pub use goport_cell::heap::live_bytes;
-pub use links::{LinkStore, NodeIndex};
+pub use links::LinkStore;
 pub use symbols::*;
 
 /// Go `ast.PatternAmbientModule`.
@@ -148,114 +52,19 @@ pub struct PatternAmbientModule {
     pub symbol: SymbolId,
 }
 
-/// Binder output for one node. Go stores these on the node itself.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NodeBindData {
-    pub symbol: SymbolId,
-    pub local_symbol: SymbolId,
-    pub locals: SymbolTable,
-    pub next_container: Node,
-    pub flow_node: FlowNodeId,
-    pub end_flow_node: FlowNodeId,
-    pub return_flow_node: FlowNodeId,
-    /// Go `NodeFlags` bits the binder ORs into `node.Flags`.
-    pub added_flags: NodeFlags,
-}
-
-/// AST node records, step 2: the binder fields of one node that are not in
-/// its `NodeRecord` (`ast/store.rs`, which holds the symbol, the added
-/// flags and, for a node with no entry here, the flow node). Most nodes
-/// have none of them: only locals containers, exported declarations and
-/// function-like nodes do.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NodeBindExtra {
-    pub local_symbol: SymbolId,
-    pub locals: SymbolTable,
-    pub next_container: Node,
-    pub end_flow_node: FlowNodeId,
-    pub return_flow_node: FlowNodeId,
-    /// Go `FlowNodeData().FlowNode` of the node: astmem1 P3, its record
-    /// has the extras index in place of the flow node (`ast::BIND_EXTRA`).
-    /// The bind sets it (`binder::NodeBindRecords`); `of` leaves it nil.
-    pub flow_node: FlowNodeId,
-}
-
-impl NodeBindExtra {
-    /// The fields of `data` that are not in the record, with a nil flow
-    /// node.
-    #[inline]
-    #[must_use]
-    pub fn of(data: &NodeBindData) -> Self {
-        NodeBindExtra {
-            local_symbol: data.local_symbol,
-            locals: data.locals,
-            next_container: data.next_container,
-            end_flow_node: data.end_flow_node,
-            return_flow_node: data.return_flow_node,
-            flow_node: FlowNodeId::NIL,
-        }
-    }
-
-    /// The empty fields: a node with no extras entry.
-    pub const NONE: Self = NodeBindExtra {
-        local_symbol: SymbolId::NIL,
-        locals: SymbolTable::NIL,
-        next_container: Node::NIL,
-        end_flow_node: FlowNodeId::NIL,
-        return_flow_node: FlowNodeId::NIL,
-        flow_node: FlowNodeId::NIL,
-    };
-}
-
-/// AST node records, step 2: the binder fields of the nodes of one bound
-/// file that are not in their records (`NodeBindExtra`). The `bind` word of
-/// a record holds the index + 1 of its entry with `ast::BIND_EXTRA`, or a
-/// flow node (`FileNodeBind::extra`).
-/// The bind makes the entries (`binder::NodeBindRecords`).
-#[derive(Debug, Default)]
-pub struct FileNodeBind {
-    extras: Box<[NodeBindExtra]>,
-}
-
-impl FileNodeBind {
-    /// The extras entries that the install made.
-    #[must_use]
-    pub fn new(extras: Vec<NodeBindExtra>) -> Self {
-        FileNodeBind {
-            extras: extras.into_boxed_slice(),
-        }
-    }
-
-    /// The extras entry whose index + 1 is `extra`: the `bind` word of a
-    /// record that has `ast::BIND_EXTRA`, with that bit cleared (never 0).
-    #[inline]
-    #[must_use]
-    pub fn extra(&self, extra: u32) -> &NodeBindExtra {
-        &self.extras[extra as usize - 1]
-    }
-
-    /// The extras entries.
-    #[must_use]
-    pub fn extras(&self) -> &[NodeBindExtra] {
-        &self.extras
-    }
-}
-
 /// Binder output for one source file. Go stores these on `ast.SourceFile`.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct FileBindData {
     /// The memory of the symbols, tables and flow nodes of the file.
     pub heap: goport_cell::heap::Pages,
-    /// The flow nodes by `FlowNodeId::index`.
-    pub flow_nodes: Vec<FlowNodeId>,
+    /// Rust-only: the number of flow nodes (`checker/flow_skip.rs`).
+    pub flow_count: u32,
     pub bind_diagnostics: Vec<Diagnostic>,
     pub symbol_count: i32,
     // PORT: Go also keeps `ClassifiableNames` here. Nothing reads it, so the
     // binder does not collect it.
     pub pattern_ambient_modules: Vec<PatternAmbientModule>,
     pub global_exports: SymbolTable,
-    /// Go `JSGlobalAugmentations`.
-    pub js_global_augmentations: SymbolTable,
     /// Go `SourceFile.CommonJSModuleIndicator` (set by the binder).
     pub common_js_module_indicator: Node,
     /// Rust-only: the binder gave an expando assignment (Go
@@ -264,7 +73,7 @@ pub struct FileBindData {
     /// its expando walk (`transform_source_file`).
     pub has_expando_assignments: bool,
     /// Rust-only: the class-like nodes in which the binder named a private
-    /// identifier declaration (`get_symbol_name_for_private_identifier`),
+    /// identifier declaration (`Binder::get_private_name`),
     /// in the order of the first such name in each. Go's binder gives the
     /// class symbol its id there (binder.go:375); the port gives these ids
     /// after the bind (`program::bind_all`).
@@ -276,6 +85,9 @@ pub struct FileBindData {
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
     pub file: Node,
+    /// The name of `file`, "" for nil. The compares read it: a checker of the
+    /// API can keep a diagnostic longer than the file version lives.
+    pub file_name: &'static str,
     pub pos: i32,
     pub end: i32,
     pub code: i32,
@@ -327,27 +139,6 @@ pub fn go_panic_text(f: impl FnOnce()) -> String {
     }
 }
 
-/// One version of a loaded source file: one per file id. The file registry
-/// (`ast/store.rs`) owns it from `publish_file_stores` on, or the
-/// `FileVersion` of a freeable file version (lsshells M3b); read it with
-/// `crate::ast::go_file` (a `FileRef` guard) or `crate::ast::with_go_file`.
-/// Program versions that share a file version share this value. Parser
-/// data is ready when the file is published. The binder fills the
-/// `OnceLock` fields once per file version.
-pub struct GoFile {
-    /// The `SourceFile` node. Its nodes live in a node store (`ast::store`).
-    pub root: Node,
-    /// Go `node.Flags` from the parser for each node, indexed by
-    /// `NodeId::index()`. It includes the Go parser context flags.
-    pub parser_flags: Vec<NodeFlags>,
-    /// Go `ast.SourceFile` fields that the parser and program set.
-    pub info: crate::program::SourceFileInfo,
-    /// The binder fields of the nodes that are not in their node records
-    /// (`ast/store.rs`, `NodeRecord`): set by the install with the records.
-    pub node_bind: std::sync::OnceLock<FileNodeBind>,
-    pub file_bind: std::sync::OnceLock<FileBindData>,
-}
-
 /// Go `Program` as the checker sees it: one per program version (Go makes a
 /// new `Program` for each edit). Read the current one with `prog()`. Its
 /// files live in the file registry (`crate::ast::go_file`), and versions
@@ -360,10 +151,8 @@ pub struct GoProgram {
     /// (`program::intern_compiler_options`), so program versions with the
     /// same options share it.
     pub options: &'static crate::options::CompilerOptions,
-    // The file order of the program (`source_file_order`) is in its tables,
-    // so a release frees it (lsshells M2c).
-    /// Program state (`program::state()`). Set once, after the files are
-    /// published.
+    /// Program state (`program::state()`). Set once, when the program is
+    /// loaded. It has the tables of the version, which a release frees.
     // PORT: the shell (this struct with its state) stays leaked, because
     // checker code keeps `&'static GoProgram` borrows. It holds only small
     // values; the per-version data is in the tables.

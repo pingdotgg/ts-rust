@@ -547,7 +547,7 @@ pub fn get_documentation_from_declaration(
             get_mapped_location,
             &mut b,
             c,
-            &jsdoc.comments().to_vec(),
+            &jsdoc.comments(),
             is_markdown,
         );
         if jsdoc.kind() == SyntaxKind::JsDoc && !comment_only {
@@ -586,7 +586,7 @@ pub fn get_documentation_from_declaration(
                         }
                         _ => {}
                     }
-                    let comments = tag.comments().to_vec();
+                    let comments = tag.comments();
                     if tag.kind() == SyntaxKind::JsDocUnknownTag
                         && tag.tag_name().text() == "example"
                     {
@@ -734,6 +734,9 @@ struct QuickInfoWriter<'c> {
 impl QuickInfoWriter<'_> {
     // Go: ls/hover.go:442 getEmitContext (closure, ts#64649)
     // One emit context for the whole quick info.
+    // PORT: Go gives its nodes to the garbage collector after each print
+    // (`ReleaseArenas`). Here they are freed with the program
+    // (`ast/heaps.rs`), because the checker can have links for them.
     fn get_emit_context(&mut self) -> Rc<EmitContext> {
         self.display_emit_context
             .get_or_insert_with(new_emit_context)
@@ -753,11 +756,6 @@ impl QuickInfoWriter<'_> {
             return;
         }
         let emit_context = self.get_emit_context();
-        // PORT: Go N' (ts#64649) calls `emitContext.Factory.ReleaseArenas()` in a defer (hover.go:458).
-        // It only lets the GC take nodes that nothing reaches. Here these nodes
-        // belong to the program version of the request and go with it
-        // (`ast::synthetic` owners); only the checker's to-string builder frees
-        // its nodes per call (`PrintScope` in checker/printer_impl.rs).
         // PORT: Go shares one idToSymbol map between the node builder and the
         // printer. The Rust builder owns the map; it is moved into the printer
         // after the node is built.
@@ -828,8 +826,6 @@ impl QuickInfoWriter<'_> {
             SyntaxKind::CallSignature
         };
         let emit_context = self.get_emit_context();
-        // PORT: Go N' (ts#64649) defers `emitContext.Factory.ReleaseArenas()`
-        // here too (hover.go:497); see write_type_classified.
         // PORT: shared idToSymbol map, see write_type_classified.
         let nb = Rc::new(RefCell::new(new_node_builder_ex(
             self.c,

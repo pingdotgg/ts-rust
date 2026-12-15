@@ -353,10 +353,9 @@ impl Checker {
     pub fn add_types_to_intersection(
         &mut self,
         type_set: &mut TypeSet,
-        includes: TypeFlags,
+        mut includes: TypeFlags,
         types: &[TypeId],
     ) -> TypeFlags {
-        let mut includes = includes;
         for &t in types {
             let regular = self.get_regular_type_of_literal_type(t);
             includes = self.add_type_to_intersection(type_set, includes, regular);
@@ -368,11 +367,9 @@ impl Checker {
     pub fn add_type_to_intersection(
         &mut self,
         type_set: &mut TypeSet,
-        includes: TypeFlags,
-        t: TypeId,
+        mut includes: TypeFlags,
+        mut t: TypeId,
     ) -> TypeFlags {
-        let mut includes = includes;
-        let mut t = t;
         let flags = t.flags();
         if flags.intersects(TypeFlags::INTERSECTION) {
             return self.add_types_to_intersection(type_set, includes, &t.types());
@@ -955,13 +952,13 @@ impl Checker {
             return self.filter_type(t, &mut |_c: &mut Checker, t: TypeId| t != target_type);
         }
         let types = t.types();
-        if let (i, true) = self.search_union_types(&types, target_type) {
+        if let Some(i) = self.find_type(&types, target_type) {
             if types.len() == 2 {
                 return types[1 - i];
             }
             // Remove the target type from the slice.
             // PORT: Go borrows a temporary type set here. A stack `TypeSet`
-            // measured slower than this `Vec` on most perf cells (typeset1).
+            // measured slower than this `Vec` on most perf cells.
             let mut filtered = Vec::with_capacity(types.len() - 1);
             filtered.extend_from_slice(&types[..i]);
             filtered.extend_from_slice(&types[i + 1..]);
@@ -979,7 +976,43 @@ impl Checker {
 
     // Go: checker/checker.go:27221 containsType
     pub fn contains_type(&self, types: &[TypeId], t: TypeId) -> bool {
-        self.search_union_types(types, t).1
+        self.find_type(types, t).is_some()
+    }
+
+    /// The place of `t` in the member list of a union: Go's binary search
+    /// with `CompareTypes`.
+    // PERF: a type that is in the list is found by its handle. Go's search
+    // has no effect then: when the list was sorted, `compareSymbolsWorker`
+    // gave ids to all symbols that the search can meet (see `union_runs`).
+    // For a type that is not in the list, Go's search can give a symbol an
+    // id, so it runs. A literal or intrinsic type has no symbol to compare.
+    // In a long list the search is the faster way.
+    pub(crate) fn find_type(&self, types: &[TypeId], t: TypeId) -> Option<usize> {
+        if types.len() <= 1024 && !self.type_order.not_transitive.get() {
+            let place = place_of_type(types, t);
+            if place.is_some()
+                || t.flags()
+                    .intersects(TypeFlags::INTRINSIC | TypeFlags::LITERAL)
+                    && !t.flags().intersects(TypeFlags::ENUM_LITERAL)
+                    && t.alias().is_nil()
+            {
+                return place;
+            }
+        }
+        let (i, found) = self.search_union_types(types, t);
+        found.then_some(i)
+    }
+
+    /// Go `containsType(targets, t)` for each `t` of `sources` in order, up
+    /// to the first that is not found. Both are member lists of unions.
+    // PERF: the lists have one order, so this walks them together.
+    pub(crate) fn contains_types(&self, targets: &[TypeId], sources: &[TypeId]) -> bool {
+        let mut rest = targets.iter();
+        let in_order = !self.type_order.not_transitive.get()
+            // A search is about 256 steps.
+            && sources.len() * 256 >= targets.len();
+        let mut sources = sources.iter();
+        sources.all(|&t| in_order && rest.any(|&x| x == t) || self.contains_type(targets, t))
     }
 
     // Go: checker/checker.go:27226 insertType
@@ -1014,9 +1047,14 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:27249 compareTypeIds
-pub fn compare_type_ids(t1: TypeId, t2: TypeId) -> i32 {
-    t1.id() as i32 - t2.id() as i32
+/// `types.iter().position(|&x| x == t)`.
+// PERF: blocks without a branch inside, which the compiler makes SIMD code of.
+fn place_of_type(types: &[TypeId], t: TypeId) -> Option<usize> {
+    let has = |block: &[TypeId; 16]| block.iter().fold(false, |has, &x| has | (x == t));
+    let blocks = types.as_chunks().0;
+    let start = 16 * blocks.iter().position(has).unwrap_or(blocks.len());
+    let place = types[start..].iter().position(|&x| x == t)?;
+    Some(start + place)
 }
 
 impl Checker {
@@ -1196,7 +1234,7 @@ impl Checker {
             let late_bound = self.get_late_bound_symbol(prop);
             let mut t = self.value_symbol_links(late_bound).name_type();
             if t.is_nil() {
-                // PERF: intern1 fix 2. An id compare, with no text read.
+                // PERF: An id compare, with no text read.
                 if prop.name().is_default_symbol_name() {
                     t = self.get_string_literal_type("default");
                 } else {
@@ -1205,8 +1243,7 @@ impl Checker {
                         t = self.get_literal_type_from_property_name(name);
                     }
                     if t.is_nil() && !self.is_known_symbol(prop) {
-                        let prop_name = symbol_name(prop);
-                        t = self.get_string_literal_type(&prop_name);
+                        t = self.get_string_literal_type(symbol_name(prop));
                     }
                 }
             }
@@ -1230,7 +1267,7 @@ impl Checker {
             let t = self.check_computed_property_name(name);
             return self.get_regular_type_of_literal_type(t);
         }
-        let property_name = property_name_text(name);
+        let property_name = get_property_name_for_property_name_node(name);
         if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
             return self.get_string_literal_type(property_name);
         }
@@ -1265,8 +1302,6 @@ pub fn is_invalid_computed_property_name(node: Node) -> bool {
 
 impl Checker {
     // Go: checker/checker.go:27407 checkComputedPropertyName
-    // PORT: Go holds a pointer to the links; here each access reads
-    // `self.type_node_links.get(node)` again.
     pub fn check_computed_property_name(&mut self, node: Node) -> TypeId {
         let expression = node.expression();
         if self.linked_type(node).is_nil() {
@@ -1495,13 +1530,11 @@ impl Checker {
     pub fn get_indexed_access_type_or_undefined(
         &mut self,
         object_type: TypeId,
-        index_type: TypeId,
-        access_flags: AccessFlags,
+        mut index_type: TypeId,
+        mut access_flags: AccessFlags,
         access_node: Node,
         alias: TypeAliasId,
     ) -> TypeId {
-        let mut index_type = index_type;
-        let mut access_flags = access_flags;
         if object_type == self.wildcard_type || index_type == self.wildcard_type {
             return self.wildcard_type;
         }

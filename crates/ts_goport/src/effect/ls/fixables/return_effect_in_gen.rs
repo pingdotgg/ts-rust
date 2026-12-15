@@ -9,9 +9,6 @@ use crate::prelude::*;
 /// ReturnEffectInGenFix adds "yield*" before the return expression in an Effect generator
 /// when the return value is an Effect-able type (which would cause nested Effect<Effect<...>>).
 pub static RETURN_EFFECT_IN_GEN_FIX: Fixable = Fixable {
-    name: "returnEffectInGen",
-    description: "Add yield* statement",
-    // Go: tsdiag.This_generator_returns_an_Effect_able_value_directly_which_produces_a_nested_Effect_Effect_If_the_intended_result_is_the_inner_Effect_value_return_yield_Asterisk_represents_that_form_effect_returnEffectInGen
     error_codes: &[377014],
     fix_ids: &["returnEffectInGen_fix"],
     run: run_return_effect_in_gen_fix,

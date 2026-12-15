@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/unnecessary_effect_gen.go:13 UnnecessaryEffectGenFix
 pub static UNNECESSARY_EFFECT_GEN_FIX: Fixable = Fixable {
-    name: "unnecessaryEffectGen",
-    description: "Remove the Effect.gen, and keep the body",
-    // Go: tsdiag.This_Effect_gen_contains_a_single_return_statement_effect_unnecessaryEffectGen
     error_codes: &[377017],
     fix_ids: &["unnecessaryEffectGen_fix"],
     run: run_unnecessary_effect_gen_fix,

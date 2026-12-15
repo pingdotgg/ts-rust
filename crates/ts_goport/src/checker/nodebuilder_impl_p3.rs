@@ -18,7 +18,7 @@ use crate::pseudochecker::{self, PseudoChecker, PseudoTypeKind};
 /// Runs `f` with a shared borrow of `b.ctx` (Go `b.ctx.<field>`).
 ///
 /// `f` runs while `b` and `b.ctx` are borrowed, with no `Rc` clone of the
-/// context (nbctx1). So `f` must only read context fields: it must not use
+/// context. So `f` must only read context fields: it must not use
 /// `b`, the Checker or the tracker.
 pub(super) fn nb_ctx<R>(
     b: &Rc<RefCell<NodeBuilderImpl>>,
@@ -416,7 +416,7 @@ impl Checker {
         let first_identifier = get_first_identifier(access_expression);
         let name = self.resolve_name(
             enclosing_declaration,
-            first_identifier.text(),
+            first_identifier.text_name(),
             SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
             None, /*nameNotFoundMessage*/
             true, /*isUse*/
@@ -532,7 +532,7 @@ impl Checker {
 
         let mut name = symbol.name();
         // Go `const privateNamePrefix = ast.InternalSymbolNamePrefix + "#"`.
-        // PERF: printfast1. Two prefix tests, not a new String per call.
+        // PERF: Two prefix tests, not a new String per call.
         if let Some(rest) = name
             .strip_prefix(INTERNAL_SYMBOL_NAME_PREFIX)
             .and_then(|rest| rest.strip_prefix('#'))
@@ -714,7 +714,7 @@ impl Checker {
         // PORT: the name of every private identifier symbol of a class holds
         // the key of its class, where Go's holds the class's symbol id
         // (`go_private_name`), so its Go length comes from the Go name.
-        let name = symbol_name_str(property_symbol);
+        let name = symbol_name(property_symbol);
         let name_length = if name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX)
             && let Some(go_name) = go_private_name(property_symbol)
         {
@@ -1025,7 +1025,7 @@ impl Checker {
                     let name = if value_declaration.is_some()
                         && is_private_identifier_class_element_declaration(value_declaration)
                     {
-                        symbol_name(property_symbol)
+                        symbol_name(property_symbol).to_string()
                     } else {
                         go_symbol_name(property_symbol)
                     };

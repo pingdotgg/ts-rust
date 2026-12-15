@@ -1,6 +1,7 @@
 //! Port of Go `printer/factory.go`: the printer `NodeFactory`, which wraps
 //! `ast.NodeFactory` with `EmitContext` hooks and adds emit-time helpers.
 
+use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
 
 use super::emit_context::{
@@ -17,8 +18,8 @@ use std::rc::Weak;
 // points to its `EmitContext`. The factory keeps a `Weak`, so the pair is no
 // `Rc` cycle and a context is freed with its last `Rc` (each declaration
 // diagnostic and emit makes one, so a cycle leaked one per file and program
-// version). Only `new_emit_context` makes a factory, and the context owns it,
-// so the context is alive while its factory is used.
+// version). The context owns its factory, so it is alive while the factory is
+// used.
 pub struct NodeFactory {
     pub ast: crate::ast::NodeFactory,
     context: Weak<EmitContext>,
@@ -35,32 +36,39 @@ impl std::ops::Deref for NodeFactory {
 impl NodeFactory {
     // Go: printer/factory.go:19 NewNodeFactory
     // PORT: an associated fn, so the name does not clash with Go
-    // `ast.NewNodeFactory`. `new_emit_context` (U3) calls it. The hooks hold a
-    // `Weak` to the context, so they add no second `Rc` cycle; Go closes over
-    // the pointer.
+    // `ast.NewNodeFactory`.
     #[must_use]
     pub fn new(context: &Rc<EmitContext>) -> Self {
-        let on_create: Weak<EmitContext> = Rc::downgrade(context);
+        Self::with_memory(context, None)
+    }
+
+    /// `new` with the memory of the nodes (`new_emit_context_with_memory`).
+    // PORT: the hooks hold a `Weak` to the context, as this factory does; Go
+    // closes over the pointer.
+    pub(super) fn with_memory(context: &Rc<EmitContext>, memory: Option<NodeMemory>) -> Self {
         let on_update: Weak<EmitContext> = Rc::downgrade(context);
         let on_clone: Weak<EmitContext> = Rc::downgrade(context);
+        let hooks = NodeFactoryHooks {
+            // Go: printer/emitcontext.go:50 onCreate
+            on_create: Some(Rc::new(|node: Node| {
+                add_node_flags(node, NodeFlags::SYNTHESIZED);
+            })),
+            on_update: Some(Rc::new(move |updated: Node, original: Node| {
+                if let Some(c) = on_update.upgrade() {
+                    c.on_update(updated, original);
+                }
+            })),
+            on_clone: Some(Rc::new(move |updated: Node, original: Node| {
+                if let Some(c) = on_clone.upgrade() {
+                    c.on_clone(updated, original);
+                }
+            })),
+        };
         Self {
-            ast: crate::ast::NodeFactory::new_with_hooks(NodeFactoryHooks {
-                on_create: Some(Rc::new(move |node: Node| {
-                    if let Some(c) = on_create.upgrade() {
-                        c.on_create(node);
-                    }
-                })),
-                on_update: Some(Rc::new(move |updated: Node, original: Node| {
-                    if let Some(c) = on_update.upgrade() {
-                        c.on_update(updated, original);
-                    }
-                })),
-                on_clone: Some(Rc::new(move |updated: Node, original: Node| {
-                    if let Some(c) = on_clone.upgrade() {
-                        c.on_clone(updated, original);
-                    }
-                })),
-            }),
+            ast: match memory {
+                Some(memory) => crate::ast::NodeFactory::with_memory(hooks, memory),
+                None => crate::ast::NodeFactory::new_with_hooks(hooks),
+            },
             context: Rc::downgrade(context),
         }
     }
@@ -678,10 +686,7 @@ impl NodeFactory {
             SyntaxKind::PartiallyEmittedExpression => {
                 self.update_partially_emitted_expression(outer_expression, expression)
             }
-            kind => panic!(
-                "Unexpected outer expression kind: {}",
-                crate::gostd::debug::kind_string(kind)
-            ),
+            kind => unexpected_kind("Unexpected outer expression kind", kind),
         }
     }
 

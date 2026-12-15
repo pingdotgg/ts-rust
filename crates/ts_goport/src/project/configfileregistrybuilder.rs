@@ -559,28 +559,6 @@ impl ConfigFileRegistryBuilder {
         }
     }
 
-    // Go: project/configfileregistrybuilder.go:359 configFileRegistryBuilder.retainConfigForProject (ts#63950)
-    // PORT: a Go nil `retainingProjects` map is the empty set here, so the
-    // Go `make` before the write is not needed.
-    // ts#64319: takes the project ID.
-    pub fn retain_config_for_project(&self, config_file_path: &tspath::Path, project_id: &ID) {
-        if let (Some(entry), true) = self.configs.load(config_file_path) {
-            entry.change_if(
-                &mut |config: Option<&Rc<RefCell<ConfigFileEntry>>>| {
-                    let config = config.unwrap_or_else(|| crate::core::go_nil_dereference());
-                    let exists = config.borrow().retaining_projects.contains(project_id);
-                    !exists
-                },
-                &mut |config: &Rc<RefCell<ConfigFileEntry>>| {
-                    config
-                        .borrow_mut()
-                        .retaining_projects
-                        .insert(project_id.clone());
-                },
-            );
-        }
-    }
-
     // Go: project/configfileregistrybuilder.go:378 configFileRegistryBuilder.didCloseFile
     // didCloseFile removes the open file from the config entry. Once no projects
     // or files are associated with the config entry, it will be removed on the next call to `cleanup`.

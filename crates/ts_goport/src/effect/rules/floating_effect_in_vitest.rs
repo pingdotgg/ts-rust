@@ -53,10 +53,7 @@ static EFFECT_AWARE_VITEST_METHODS: &[&str] = &["effect", "live", "scoped", "sco
 // Go: rules/floating_effect_in_vitest.go FloatingEffectInVitest
 pub static FLOATING_EFFECT_IN_VITEST: Rule = Rule {
     name: "floatingEffectInVitest",
-    group: "correctness",
-    description: "Detects Effects returned from non-Effect-aware Vitest callbacks",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377105],
     run: run_floating_effect_in_vitest,
 };
@@ -89,7 +86,7 @@ fn run_floating_effect_in_vitest(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, &mut diags, n);
     }

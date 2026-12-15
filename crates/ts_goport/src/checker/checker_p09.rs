@@ -107,7 +107,7 @@ impl Checker {
                 && self
                     .resolve_name(
                         node,
-                        get_first_identifier(node).text(),
+                        get_first_identifier(node).text_name(),
                         SymbolFlags::ALIAS,
                         None,
                         false,
@@ -122,7 +122,7 @@ impl Checker {
             // Program method, ported as a free function; `Path()` reads the
             // `SourceFileInfo.path` field.
             let redirect = get_project_reference_from_output_dts(
-                &source_file_info(get_source_file_of_node(const_enum_declaration)).path,
+                &source_file_info(get_source_file_of_node(const_enum_declaration)).path(),
             );
             if const_enum_declaration
                 .flags()
@@ -320,20 +320,6 @@ impl Checker {
         self.get_or_create_type_from_signature(instantiated)
     }
 
-    // Go: checker/checker.go:7869 getOuterInferenceTypeParameters
-    pub fn get_outer_inference_type_parameters(&self) -> Vec<TypeId> {
-        let mut result: Vec<TypeId> = Vec::new();
-        for i in 0..self.inference_context_infos.len() {
-            let context = self.inference_context_infos[i].context;
-            if context.is_some() {
-                for info in &self.inference_context(context).inferences {
-                    result.push(info.type_parameter);
-                }
-            }
-        }
-        result
-    }
-
     // Go: checker/checker.go:7882 getUniqueTypeParameters
     pub fn get_unique_type_parameters(
         &mut self,
@@ -381,9 +367,8 @@ impl Checker {
     pub fn get_unique_type_parameter_name(
         &self,
         type_parameters: &[TypeId],
-        base_name: &str,
+        mut base_name: &str,
     ) -> String {
-        let mut base_name = base_name;
         while base_name.len() > 1 && {
             let last = base_name.as_bytes()[base_name.len() - 1];
             last >= b'0' && last <= b'9'
@@ -724,12 +709,12 @@ impl Checker {
 
     // Go: checker/checker.go:8174 checkTemplateExpression
     pub fn check_template_expression(&mut self, node: Node) -> TypeId {
-        let template_spans = node.template_spans().nodes().to_vec();
+        let template_spans = node.template_spans().nodes();
         let length = template_spans.len();
         let mut texts: Vec<String> = vec![String::new(); length + 1];
         let mut types: Vec<TypeId> = vec![TypeId::NIL; length];
         texts[0] = node.head().text().to_string();
-        for (i, &span) in template_spans.iter().enumerate() {
+        for (i, span) in template_spans.iter().enumerate() {
             let t = self.check_expression(span.expression());
             if self.maybe_type_of_kind_considering_base_constraint(t, TypeFlags::ES_SYMBOL_LIKE) {
                 self.error(
@@ -1230,7 +1215,7 @@ impl Checker {
     pub fn check_import_call_expression(&mut self, node: Node) -> TypeId {
         // Check grammar of dynamic import
         self.check_grammar_import_call_expression(node);
-        let args = node.arguments().to_vec();
+        let args = node.arguments();
         if args.is_empty() {
             // No call arguments exist, so there are no child expressions to check.
             return self.create_promise_return_type(node, self.any_type);
@@ -1255,8 +1240,8 @@ impl Checker {
             options_type = self.check_expression_cached(args[1]);
         }
         // Even though multiple arguments is grammatically incorrect, type-check extra arguments for completion
-        for i in 2..args.len() {
-            self.check_expression_cached(args[i]);
+        for arg in args.iter().skip(2) {
+            self.check_expression_cached(arg);
         }
         if specifier_type.flags().intersects(TypeFlags::NULLABLE)
             || !self.is_type_assignable_to(specifier_type, self.string_type)

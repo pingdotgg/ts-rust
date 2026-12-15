@@ -3,6 +3,7 @@
 
 use crate::effect::etscore::KeyPattern;
 use crate::effect::typeparser::*;
+use crate::gostd::strings;
 use crate::prelude::*;
 
 // Go: keybuilder/keybuilder.go Cyrb53
@@ -32,11 +33,6 @@ pub fn cyrb53(str: &str) -> String {
 /// that discards overflow (keeps only the lower 32 bits).
 fn imul(a: u32, b: u32) -> u32 {
     a.wrapping_mul(b)
-}
-
-/// Go `strings.ToLower`: `unicode.ToLower` on each rune.
-fn strings_to_lower(s: &str) -> String {
-    s.chars().map(crate::gostd::unicode::to_lower).collect()
 }
 
 // Go: keybuilder/keybuilder.go CreateString
@@ -70,11 +66,11 @@ pub fn create_string(
         if let Some(last_ext_index) = only_file_name.rfind('.') {
             only_file_name.truncate(last_ext_index);
         }
-        if strings_to_lower(&only_file_name).ends_with("/index") {
+        if strings::to_lower(&only_file_name).ends_with("/index") {
             only_file_name.truncate(only_file_name.len() - 6);
         }
         // The TS reference strips "index" when the filename IS "index" (after removing extension)
-        if strings_to_lower(&only_file_name) == "index" {
+        if strings::to_lower(&only_file_name) == "index" {
             only_file_name = String::new();
         }
         if let Some(rest) = only_file_name.strip_prefix('/') {

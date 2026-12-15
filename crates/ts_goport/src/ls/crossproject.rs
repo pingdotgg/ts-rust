@@ -34,18 +34,23 @@
 //!   values the iterator yields, in the same order. Go restarts the iterator
 //!   when a combiner ranges over it again; here the combiner reads the slice
 //!   again.
+//! - Go's `handleCrossProject` is generic. Here only the typed function and
+//!   the closures that it makes are: all the work is on `AnyValue` responses,
+//!   with the params bound in the closures.
 
 use crate::ls::prelude::*;
 
 use crate::frontend::compiler;
+use crate::frontend::json_ext::AnyValue;
+use crate::frontend::json_shape::{Json, Shaped};
 use crate::frontend::tspath;
+use crate::gostd::chan;
 use crate::gostd::{Context, GoError};
 use crate::ls::search_thread;
 use crate::lsp::lsproto;
 use crate::lsp::lsproto::{HasLocation, HasLocations, HasTextDocumentPosition, HasTextDocumentURI};
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
-use std::sync::mpsc;
 
 // Go: ls/crossproject.go:17 Project
 // PORT: Go `GetProgram()` is nil for a project without a program (a
@@ -73,11 +78,11 @@ pub struct ProjectAndTextDocumentPosition<'l> {
 }
 
 // Go: ls/crossproject.go:32 response
-#[derive(Clone, Debug, Default)]
-pub struct Response<Resp> {
-    pub complete: bool,
-    pub result: Resp,
-    pub for_original_location: bool,
+#[derive(Default)]
+struct Response {
+    /// Go `result`; it is there when Go `complete` is true.
+    result: Option<AnyValue>,
+    for_original_location: bool,
 }
 
 // Go: ls/crossproject.go:38 CrossProjectOrchestrator
@@ -115,14 +120,23 @@ pub type SymbolAndEntriesToResp<Req, Resp> = fn(
     SymbolEntryTransformOptions,
 ) -> Result<Resp, GoError>;
 
+/// `SymbolAndEntriesToResp` with the params bound and the response erased.
+type ToResp<'a, P> = dyn Fn(
+        &LanguageService<P>,
+        &Context,
+        SymbolAndEntriesData,
+        SymbolEntryTransformOptions,
+    ) -> Result<AnyValue, GoError>
+    + 'a;
+
 /// A request whose searches in other projects run on search threads
 /// (references, implementations, rename). `to_resp` is the request's Go
 /// `symbolAndEntriesToResp` for any program view.
-/// `search_thread::start_search::<K>` is the `search` argument of
+/// `search_thread::on_search_thread::<K>` is the `search` argument of
 /// `handle_cross_project` for it.
 pub trait CrossProjectSearch: 'static {
     type Req: HasTextDocumentPosition + Clone + Send + 'static;
-    type Resp: Clone + Default + Send + 'static;
+    type Resp: Shaped<Json> + Send + 'static;
 
     fn to_resp<P: ProgramView>(
         ls: &LanguageService<P>,
@@ -140,9 +154,9 @@ pub trait CrossProjectSearch: 'static {
 // PORT: Go `params Req` is a pointer type: `&Req`. Go `orchestrator` can be
 // nil: `Option<&dyn CrossProjectOrchestrator>`. Go
 // `combineResults func(iter.Seq[Resp]) Resp` takes the yielded values as a
-// slice (see the file header). `search` starts phase 2 of an item on a
-// search thread (`search_thread::start_search::<K>`); with `None`, every item
-// runs on the dispatch thread.
+// slice (see the file header). `search` gives what an item needs to run
+// phase 2 on a search thread (`search_thread::on_search_thread::<K>`); with
+// `None`, every item runs on the dispatch thread.
 #[allow(clippy::too_many_arguments)]
 pub fn handle_cross_project<Req, Resp>(
     default_ls: &LanguageService,
@@ -150,7 +164,7 @@ pub fn handle_cross_project<Req, Resp>(
     params: &Req,
     orchestrator: Option<&dyn CrossProjectOrchestrator>,
     symbol_and_entries_to_resp: SymbolAndEntriesToResp<Req, Resp>,
-    search: Option<search_thread::StartSearch<Req, Resp>>,
+    search: Option<fn(&Req) -> search_thread::OnSearchThread>,
     combine_results: fn(&[Resp]) -> Resp,
     is_rename: bool,
     implementations: bool,
@@ -159,34 +173,69 @@ pub fn handle_cross_project<Req, Resp>(
 ) -> Result<Resp, GoError>
 where
     Req: HasTextDocumentPosition,
-    Resp: Clone + Default,
+    Resp: Shaped<Json> + Default + Send + 'static,
 {
-    let mut resp = Resp::default();
+    let typed = |resp: AnyValue| -> Resp {
+        resp.into_value()
+            .expect("the response has the type of the request")
+    };
+    let search = search.map(|search| move || search(params));
+    let resp = handle_cross_project_dyn(
+        default_ls,
+        ctx,
+        &params.text_document_uri(),
+        params.text_document_position(),
+        orchestrator,
+        &|ls, ctx, data, options| {
+            symbol_and_entries_to_resp(ls, ctx, params, data, options).map(AnyValue::new)
+        },
+        search.as_ref().map(|search| search as _),
+        &|results| {
+            let results: Vec<Resp> = results.into_iter().map(typed).collect();
+            AnyValue::new(combine_results(&results))
+        },
+        is_rename,
+        implementations,
+        options,
+        default_project_data,
+    )?;
+    Ok(resp.map(typed).unwrap_or_default())
+}
 
+/// `handle_cross_project` of a request at `position` of `uri`, whose types
+/// are erased. `None` is Go's zero `Resp`.
+#[allow(clippy::too_many_arguments)]
+fn handle_cross_project_dyn(
+    default_ls: &LanguageService,
+    ctx: &Context,
+    uri: &lsproto::DocumentUri,
+    position: lsproto::Position,
+    orchestrator: Option<&dyn CrossProjectOrchestrator>,
+    symbol_and_entries_to_resp: &ToResp<'_, compiler::NewProgram>,
+    search: Option<&dyn Fn() -> search_thread::OnSearchThread>,
+    combine_results: &dyn Fn(Vec<AnyValue>) -> AnyValue,
+    is_rename: bool,
+    implementations: bool,
+    options: SymbolEntryTransformOptions,
+    default_project_data: Option<SymbolAndEntriesData>,
+) -> Result<Option<AnyValue>, GoError> {
     // Single project
     let Some(orchestrator) = orchestrator else {
         let data = match default_project_data {
             Some(default_project_data) => default_project_data,
             None => {
                 default_ls
-                    .provide_symbols_and_entries(
-                        ctx,
-                        &params.text_document_uri(),
-                        params.text_document_position(),
-                        is_rename,
-                        implementations,
-                    )
+                    .provide_symbols_and_entries(ctx, uri, position, is_rename, implementations)
                     .0
             }
         };
-        return symbol_and_entries_to_resp(default_ls, ctx, params, data, options);
+        return symbol_and_entries_to_resp(default_ls, ctx, data, options).map(Some);
     };
 
     let default_project = orchestrator.get_default_project();
     let all_projects = orchestrator.get_all_projects_for_initial_request();
     let state = CrossProjectState {
         ctx,
-        params,
         orchestrator,
         symbol_and_entries_to_resp,
         search,
@@ -206,8 +255,8 @@ where
     let mut initial_item = ProjectAndTextDocumentPosition {
         project: Rc::clone(&state.default_project),
         ls: Some(default_ls),
-        uri: params.text_document_uri(),
-        position: params.text_document_position(),
+        uri: uri.clone(),
+        position,
         symbol_data: None,
         for_original_location: false,
     };
@@ -219,8 +268,8 @@ where
                 project: Rc::clone(project),
                 ls: None,
                 // TODO!! symlinks need to change the URI
-                uri: params.text_document_uri(),
-                position: params.text_document_position(),
+                uri: uri.clone(),
+                position,
                 symbol_data: None,
                 for_original_location: false,
             });
@@ -252,7 +301,7 @@ where
         if state.default_definition.borrow().is_some() {
             let mut requested_project_trees: FxHashSet<tspath::Path> = FxHashSet::default();
             for (key, response) in state.results.borrow().iter() {
-                if response.borrow().complete {
+                if response.borrow().result.is_some() {
                     requested_project_trees.insert(tspath::Path(key.clone()));
                 }
             }
@@ -331,16 +380,12 @@ where
         }
     }
 
-    let results_size = state.results.borrow().len();
-    if results_size > 1 {
-        resp = combine_results(&state.get_results_iterator());
-    } else {
-        // Single result, return that directly
-        if let Some(value) = state.get_results_iterator().into_iter().next() {
-            resp = value;
-        }
+    let results = state.take_results();
+    if state.results.borrow().len() > 1 {
+        return Ok(Some(combine_results(results)));
     }
-    Ok(resp)
+    // Single result, return that directly
+    Ok(results.into_iter().next())
 }
 
 // Go: ls/crossproject.go:96 steps 3 to 5 of the queued function
@@ -351,29 +396,21 @@ where
 // item 0). Returns None where Go returns early because the request was
 // canceled.
 #[allow(clippy::too_many_arguments)]
-pub fn search_item<P: ProgramView, Req, Resp>(
+pub fn search_item<P: ProgramView>(
     ls: &LanguageService<P>,
     ctx: &Context,
-    params: &Req,
     uri: &lsproto::DocumentUri,
     position: lsproto::Position,
     is_rename: bool,
     implementations: bool,
     options: SymbolEntryTransformOptions,
-    to_resp: impl FnOnce(
-        &LanguageService<P>,
-        &Context,
-        &Req,
-        SymbolAndEntriesData,
-        SymbolEntryTransformOptions,
-    ) -> Result<Resp, GoError>,
+    to_resp: &ToResp<'_, P>,
     on_entry: &mut dyn FnMut(&Rc<RefCell<SymbolAndEntries>>),
     locations: &mut Vec<(lsproto::DocumentUri, lsproto::Position)>,
-) -> Option<Result<Resp, GoError>> {
+) -> Option<Result<AnyValue, GoError>> {
     search_item_with_data(
         ls,
         ctx,
-        params,
         uri,
         position,
         is_rename,
@@ -390,26 +427,19 @@ pub fn search_item<P: ProgramView, Req, Resp>(
 // PORT: `search_item` for an item that can carry Go `item.symbolData`
 // (`symbol_data`; only item 0, on the dispatch thread).
 #[allow(clippy::too_many_arguments)]
-pub fn search_item_with_data<P: ProgramView, Req, Resp>(
+pub fn search_item_with_data<P: ProgramView>(
     ls: &LanguageService<P>,
     ctx: &Context,
-    params: &Req,
     uri: &lsproto::DocumentUri,
     position: lsproto::Position,
     is_rename: bool,
     implementations: bool,
     options: SymbolEntryTransformOptions,
     symbol_data: Option<SymbolAndEntriesData>,
-    to_resp: impl FnOnce(
-        &LanguageService<P>,
-        &Context,
-        &Req,
-        SymbolAndEntriesData,
-        SymbolEntryTransformOptions,
-    ) -> Result<Resp, GoError>,
+    to_resp: &ToResp<'_, P>,
     on_entry: &mut dyn FnMut(&Rc<RefCell<SymbolAndEntries>>),
     locations: &mut Vec<(lsproto::DocumentUri, lsproto::Position)>,
-) -> Option<Result<Resp, GoError>> {
+) -> Option<Result<AnyValue, GoError>> {
     let (data, ok) = match symbol_data {
         Some(symbol_data) => (symbol_data, true),
         None => ls.provide_symbols_and_entries(ctx, uri, position, is_rename, implementations),
@@ -425,7 +455,7 @@ pub fn search_item_with_data<P: ProgramView, Req, Resp>(
             });
         }
     }
-    Some(to_resp(ls, ctx, params, data, options))
+    Some(to_resp(ls, ctx, data, options))
 }
 
 // Go: ls/crossproject.go:94 the deferred recover of the queued function
@@ -455,28 +485,22 @@ pub fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 /// The locals of Go `handleCrossProject` that its closures share.
-struct CrossProjectState<'a, Req, Resp> {
+struct CrossProjectState<'a> {
     ctx: &'a Context,
-    params: &'a Req,
     orchestrator: &'a dyn CrossProjectOrchestrator,
-    symbol_and_entries_to_resp: SymbolAndEntriesToResp<Req, Resp>,
-    search: Option<search_thread::StartSearch<Req, Resp>>,
+    symbol_and_entries_to_resp: &'a ToResp<'a, compiler::NewProgram>,
+    search: Option<&'a dyn Fn() -> search_thread::OnSearchThread>,
     is_rename: bool,
     implementations: bool,
     options: SymbolEntryTransformOptions,
     default_project: Rc<dyn Project>,
     all_projects: Vec<Rc<dyn Project>>,
     /// Go `results collections.SyncMap[string, *response[Resp]]`.
-    results: RefCell<IndexMap<String, Rc<RefCell<Response<Resp>>>>>,
+    results: RefCell<IndexMap<String, Rc<RefCell<Response>>>>,
     /// Go `defaultDefinition *nonLocalDefinition`.
     default_definition: RefCell<Option<NonLocalDefinition<'a>>>,
     /// Go `wg`: the queued items with the response each one fills.
-    wg: RefCell<
-        VecDeque<(
-            ProjectAndTextDocumentPosition<'a>,
-            Rc<RefCell<Response<Resp>>>,
-        )>,
-    >,
+    wg: RefCell<VecDeque<(ProjectAndTextDocumentPosition<'a>, Rc<RefCell<Response>>)>>,
     /// Go `err` (under `errMu`).
     err: RefCell<Option<GoError>>,
     /// Go `panicsOccurred` (under `panicMu`); `None` is Go's nil slice.
@@ -500,15 +524,15 @@ impl ItemLs<'_> {
 }
 
 /// An item that left the queue and has not committed yet.
-struct Slot<'a, Resp> {
+struct Slot<'a> {
     /// Queue order: items commit in this order.
     number: usize,
     item: ProjectAndTextDocumentPosition<'a>,
-    response: Rc<RefCell<Response<Resp>>>,
-    state: SlotState<'a, Resp>,
+    response: Rc<RefCell<Response>>,
+    state: SlotState<'a>,
 }
 
-enum SlotState<'a, Resp> {
+enum SlotState<'a> {
     /// Phases 1 and 2 run on the dispatch thread when the item is first in
     /// the window.
     Inline,
@@ -518,7 +542,7 @@ enum SlotState<'a, Resp> {
     /// Phases 1 and 2 ended; the item commits when it is first.
     Done {
         ls: Option<ItemLs<'a>>,
-        outcome: search_thread::ItemOutcome<Resp>,
+        outcome: search_thread::ItemOutcome,
     },
 }
 
@@ -529,7 +553,7 @@ enum Phase {
     Done,
 }
 
-impl<Resp> SlotState<'_, Resp> {
+impl SlotState<'_> {
     fn phase(&self) -> Phase {
         match self {
             SlotState::Inline => Phase::Inline,
@@ -539,11 +563,7 @@ impl<Resp> SlotState<'_, Resp> {
     }
 }
 
-impl<'a, Req, Resp> CrossProjectState<'a, Req, Resp>
-where
-    Req: HasTextDocumentPosition,
-    Resp: Clone + Default,
-{
+impl<'a> CrossProjectState<'a> {
     // Go: ls/crossproject.go:75 canSearchProject (closure)
     fn can_search_project(&self, project: &Rc<dyn Project>) -> bool {
         let searched = self.results.borrow().contains_key(&project.id());
@@ -552,7 +572,7 @@ where
 
     // Go: ls/crossproject.go:84 enqueueItem (closure)
     fn enqueue_item(&self, item: ProjectAndTextDocumentPosition<'a>) {
-        let response = Rc::new(RefCell::new(Response::<Resp>::default()));
+        let response = Rc::new(RefCell::new(Response::default()));
         {
             // Go: results.LoadOrStore(item.project.Id(), &response)
             let mut results = self.results.borrow_mut();
@@ -573,8 +593,8 @@ where
     // threads at once (Go: GOMAXPROCS).
     fn run_and_wait(&self) {
         let limit = search_thread::max_in_flight();
-        let (sender, receiver) = mpsc::channel::<search_thread::ToDispatch<Resp>>();
-        let mut window: VecDeque<Slot<'a, Resp>> = VecDeque::new();
+        let (sender, receiver) = chan::channel::<search_thread::ToDispatch>();
+        let mut window: VecDeque<Slot<'a>> = VecDeque::new();
         let mut next_number = 0usize;
         let mut in_flight = 0usize;
         loop {
@@ -667,15 +687,15 @@ where
         &self,
         number: usize,
         item: &ProjectAndTextDocumentPosition<'a>,
-        sender: &mpsc::Sender<search_thread::ToDispatch<Resp>>,
-    ) -> SlotState<'a, Resp> {
+        sender: &chan::Sender<search_thread::ToDispatch>,
+    ) -> SlotState<'a> {
         if self.ctx.err().is_some() {
             return SlotState::Done {
                 ls: None,
                 outcome: search_thread::ItemOutcome::skipped(),
             };
         }
-        let start_search = self
+        let on_search_thread = self
             .search
             .expect("an item for a search thread has a search function");
         // Go: defer func() { if r := recover(); r != nil { ... } }()
@@ -692,7 +712,7 @@ where
                 implementations: self.implementations,
                 options: self.options,
             };
-            start_search(self.params, &ls, number, search, sender.clone());
+            search_thread::start_search(&ls, number, search, on_search_thread(), sender.clone());
             Some(ls)
         }));
         match opened {
@@ -710,7 +730,7 @@ where
 
     // Go: ls/crossproject.go:83 the queued function, phases 1 and 2 on the
     // dispatch thread.
-    fn run_inline_item(&self, item: &ProjectAndTextDocumentPosition<'a>) -> SlotState<'a, Resp> {
+    fn run_inline_item(&self, item: &ProjectAndTextDocumentPosition<'a>) -> SlotState<'a> {
         let ctx = self.ctx;
         if ctx.err().is_some() {
             return SlotState::Done {
@@ -723,7 +743,7 @@ where
         let mut locations: Vec<(lsproto::DocumentUri, lsproto::Position)> = Vec::new();
         // Go: defer func() { if r := recover(); r != nil { ... } }()
         let searched =
-            std::panic::catch_unwind(AssertUnwindSafe(|| -> Option<Result<Resp, GoError>> {
+            std::panic::catch_unwind(AssertUnwindSafe(|| -> Option<Result<AnyValue, GoError>> {
                 // Process the item
                 let ls = match item.ls {
                     Some(ls) => item_ls.insert(ItemLs::Caller(ls)),
@@ -746,16 +766,13 @@ where
                 search_item_with_data(
                     ls,
                     ctx,
-                    self.params,
                     &item.uri,
                     item.position,
                     self.is_rename,
                     self.implementations,
                     self.options,
                     item.symbol_data.clone(),
-                    |ls, ctx, params, data, options| {
-                        (self.symbol_and_entries_to_resp)(ls, ctx, params, data, options)
-                    },
+                    self.symbol_and_entries_to_resp,
                     &mut |entry| {
                         // Find the default definition that can be in another project
                         // Later we will use this load ancestor tree that references this location and expand search
@@ -795,7 +812,7 @@ where
 
     // Go: ls/crossproject.go:102 the session calls of the queued function
     // (step 4) and the response (step 5): phase 3 of an item.
-    fn commit_item(&self, slot: Slot<'a, Resp>) {
+    fn commit_item(&self, slot: Slot<'a>) {
         let Slot {
             item,
             response,
@@ -850,8 +867,7 @@ where
             None => {}
             Some(Ok(result)) => {
                 let mut response = response.borrow_mut();
-                response.complete = true;
-                response.result = result;
+                response.result = Some(result);
                 response.for_original_location = item.for_original_location;
             }
             Some(Err(err_search)) => {
@@ -864,46 +880,33 @@ where
     }
 
     // Go: ls/crossproject.go:184 getResultsIterator (closure)
-    // PORT: returns the values the Go iterator yields, in order.
-    fn get_results_iterator(&self) -> Vec<Resp> {
-        let mut yielded: Vec<Resp> = Vec::new();
+    // PORT: moves out the values that the Go iterator yields, in order. Each
+    // project gives its value once.
+    fn take_results(&self) -> Vec<AnyValue> {
+        let mut yielded: Vec<AnyValue> = Vec::new();
         let results = self.results.borrow();
         let mut seen_projects: FxHashSet<String> = FxHashSet::default();
         if let Some(response) = results.get(&self.default_project.id()) {
-            let response = response.borrow();
-            if response.complete {
-                yielded.push(response.result.clone());
-            }
+            yielded.extend(response.borrow_mut().result.take());
         }
         seen_projects.insert(self.default_project.id());
         for project in &self.all_projects {
             if seen_projects.insert(project.id())
                 && let Some(response) = results.get(&project.id())
             {
-                let response = response.borrow();
-                if response.complete {
-                    yielded.push(response.result.clone());
+                yielded.extend(response.borrow_mut().result.take());
+            }
+        }
+        // Prefer the searches from locations for default definition, then the
+        // searches from original locations
+        for for_original_location in [false, true] {
+            for (key, response) in results.iter() {
+                let mut response = response.borrow_mut();
+                if response.for_original_location == for_original_location
+                    && seen_projects.insert(key.clone())
+                {
+                    yielded.extend(response.result.take());
                 }
-            }
-        }
-        // Prefer the searches from locations for default definition
-        for (key, response) in results.iter() {
-            let response = response.borrow();
-            if !response.for_original_location
-                && seen_projects.insert(key.clone())
-                && response.complete
-            {
-                yielded.push(response.result.clone());
-            }
-        }
-        // Then the searches from original locations
-        for (key, response) in results.iter() {
-            let response = response.borrow();
-            if response.for_original_location
-                && seen_projects.insert(key.clone())
-                && response.complete
-            {
-                yielded.push(response.result.clone());
             }
         }
         yielded

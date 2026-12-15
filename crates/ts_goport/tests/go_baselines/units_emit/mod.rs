@@ -21,6 +21,7 @@
 //! their own (`support::child::run_test_in_child`): a program and the OS
 //! override are process-wide in the port.
 
+mod ast_storage;
 mod ast_tests;
 mod buildinfo_contentmapper_tests;
 mod checker_tests;
@@ -91,10 +92,4 @@ pub(crate) fn assert_equal<T: PartialEq + std::fmt::Debug>(
             "assertion failed: {what}\n  actual:   {actual:?}\n  expected: {expected:?}"
         ))
     }
-}
-
-/// A text leaked for the parser, which takes `&'static str` (Go strings
-/// live as long as their references).
-pub(crate) fn leak(text: &str) -> &'static str {
-    Box::leak(text.to_string().into_boxed_str())
 }

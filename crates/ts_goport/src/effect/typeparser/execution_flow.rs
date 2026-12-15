@@ -36,7 +36,7 @@ pub struct ExecutionNode {
     // Transform nodes preserve the original AST in Node and optionally expose a
     // normalized callee/args view once the visitor reaches that node.
     pub callee: Node,
-    pub args: Vec<Node>,
+    pub args: NodeSlice,
 }
 
 /// Go `ExecutionLinkKind`.
@@ -124,17 +124,17 @@ impl ExecutionCollector<'_, '_> {
             node,
             type_,
             callee: Node::NIL,
-            args: Vec::new(),
+            args: NodeSlice::NIL,
         })
     }
 
-    pub fn extract_callee_and_args(&mut self, node: Node) -> (Node, Vec<Node>) {
+    pub fn extract_callee_and_args(&mut self, node: Node) -> (Node, NodeSlice) {
         if is_parenthesized_expression(node) {
             return self.extract_callee_and_args(node.expression());
         } else if is_call_expression(node) {
-            return (node.expression(), node.arguments().to_vec());
+            return (node.expression(), node.arguments());
         }
-        (node, Vec::new())
+        (node, NodeSlice::NIL)
     }
 
     pub fn connect_slices(
@@ -284,7 +284,7 @@ impl ExecutionCollector<'_, '_> {
                 node: piped_transform,
                 type_: p.args_out_type[i],
                 callee,
-                args: args.clone(),
+                args,
             });
             self.parsed.insert(piped_transform, transform_slice.clone());
             self.visit_node_and_connect_slice(
@@ -313,7 +313,7 @@ impl ExecutionCollector<'_, '_> {
             node,
             type_,
             callee: Node::NIL,
-            args: Vec::new(),
+            args: NodeSlice::NIL,
         });
         for_each_return_statement(p.body, |stmt| {
             if stmt.kind() == SyntaxKind::ReturnStatement {
@@ -352,7 +352,7 @@ impl ExecutionCollector<'_, '_> {
             node: p.function_node,
             type_: p.function_return_type,
             callee: Node::NIL,
-            args: Vec::new(),
+            args: NodeSlice::NIL,
         });
         for (i, piped_transform) in p.pipe_arguments.iter().copied().enumerate() {
             let (callee, args) = self.extract_callee_and_args(piped_transform);
@@ -361,7 +361,7 @@ impl ExecutionCollector<'_, '_> {
                 node: piped_transform,
                 type_: p.pipe_args_out_type[i], // TODO: OOB?
                 callee,
-                args: args.clone(),
+                args,
             });
             self.parsed.insert(piped_transform, transform_slice.clone());
             self.visit_node_and_connect_slice(
@@ -411,9 +411,9 @@ impl ExecutionCollector<'_, '_> {
             node,
             type_,
             callee: Node::NIL,
-            args: Vec::new(),
+            args: NodeSlice::NIL,
         });
-        for arg in p.function_node.parameters().to_vec() {
+        for arg in p.function_node.parameters() {
             self.visit_node_and_connect_slice(arg, s.clone(), ExecutionLinkKind::Parameter);
         }
         self.connect_slices(s_exit, s.clone(), ExecutionLinkKind::PotentialReturn);
@@ -433,7 +433,7 @@ impl ExecutionCollector<'_, '_> {
             node: p.transform,
             type_,
             callee,
-            args: args.clone(),
+            args,
         });
         s = self.connect_slices(s, transform_slice.clone(), ExecutionLinkKind::Pipe);
         self.visit_node_and_connect_slice(
@@ -457,7 +457,7 @@ impl ExecutionCollector<'_, '_> {
             node,
             type_,
             callee: Node::NIL,
-            args: Vec::new(),
+            args: NodeSlice::NIL,
         });
         s = self.connect_slices(s, transform_slice, ExecutionLinkKind::Pipe);
         self.visit_node_and_connect_slice(p.callee, s.clone(), ExecutionLinkKind::TransformCallee);
@@ -472,10 +472,10 @@ impl ExecutionCollector<'_, '_> {
             node,
             type_,
             callee: Node::NIL,
-            args: Vec::new(),
+            args: NodeSlice::NIL,
         });
         self.visit_nodes_and_connect_slice(
-            &node.parameters().to_vec(),
+            &node.parameters(),
             s.clone(),
             ExecutionLinkKind::Parameter,
         );

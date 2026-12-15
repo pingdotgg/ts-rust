@@ -23,6 +23,7 @@ use ts_goport::contentmapper;
 use ts_goport::frontend::bundled;
 use ts_goport::frontend::json::UnmarshalerFrom;
 use ts_goport::frontend::json_ext::AnyValue;
+use ts_goport::frontend::json_shape::{Json, Shaped};
 use ts_goport::gostd::{Context, GoError, context, errors};
 use ts_goport::jsonrpc::{self, ID, MessageKind, ResponseError};
 use ts_goport::lsp::{self, lsproto};
@@ -322,9 +323,12 @@ impl LspClient {
     // SendRequest sends a typed request and waits for the response.
     // PORT: returns the response message and the typed result (`None` for
     // Go's `ok == false`).
-    pub fn send_request<P: AnyValue, R: UnmarshalerFrom + Default + 'static>(
+    pub fn send_request<
+        P: Shaped<Json> + Send + 'static,
+        R: UnmarshalerFrom + Default + 'static,
+    >(
         &self,
-        info: &lsproto::RequestInfo<P, R>,
+        info: &'static lsproto::RequestInfo<P, R>,
         params: P,
     ) -> (lsproto::ResponseMessage, Option<R>) {
         self.send_request_async(info, params)()
@@ -332,9 +336,12 @@ impl LspClient {
 
     // Go: lspclient.go:260 SendRequestAsync
     // SendRequestAsync sends a typed request and returns a waiter for its response.
-    pub fn send_request_async<P: AnyValue, R: UnmarshalerFrom + Default + 'static>(
+    pub fn send_request_async<
+        P: Shaped<Json> + Send + 'static,
+        R: UnmarshalerFrom + Default + 'static,
+    >(
         &self,
-        info: &lsproto::RequestInfo<P, R>,
+        info: &'static lsproto::RequestInfo<P, R>,
         params: P,
     ) -> impl FnOnce() -> (lsproto::ResponseMessage, Option<R>) + use<P, R> {
         let id = self.next_id();
@@ -348,7 +355,6 @@ impl LspClient {
             .insert(req_id, tx);
         self.write_msg(req.message());
 
-        let info = info.clone();
         move || {
             let mut resp = rx
                 .recv_timeout(Duration::from_mins(2))
@@ -396,7 +402,11 @@ impl LspClient {
 
     // Go: lspclient.go:312 SendNotification
     // SendNotification sends a typed notification.
-    pub fn send_notification<P: AnyValue>(&self, info: &lsproto::NotificationInfo<P>, params: P) {
+    pub fn send_notification<P: Shaped<Json> + Send + 'static>(
+        &self,
+        info: &lsproto::NotificationInfo<P>,
+        params: P,
+    ) {
         let notification = info.new_notification_message(params);
         self.write_msg(notification.message());
     }
@@ -457,12 +467,12 @@ impl Drop for LspClient {
 /// Go `&lsproto.ResponseMessage{ID: req.ID, JSONRPC: req.JSONRPC, Result: result}`.
 pub fn result_response(
     req: &lsproto::RequestMessage,
-    result: Box<dyn AnyValue>,
+    result: impl Shaped<Json> + Send + 'static,
 ) -> lsproto::ResponseMessage {
     lsproto::ResponseMessage {
         id: req.id.clone(),
         jsonrpc: req.jsonrpc,
-        result: Some(result),
+        result: Some(AnyValue::new(result)),
         error: None,
     }
 }

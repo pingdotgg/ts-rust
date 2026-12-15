@@ -908,7 +908,7 @@ impl CompilerTest {
             || {
                 let _scope = self.result.enter();
                 for f in tsprogram::source_files() {
-                    if tsprogram::is_source_file_default_library(&source_file_info(f).path) {
+                    if tsprogram::is_source_file_default_library(source_file_info(f).path()) {
                         continue;
                     }
                     let mut parent = f;

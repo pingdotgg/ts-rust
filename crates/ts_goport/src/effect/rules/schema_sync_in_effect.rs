@@ -38,10 +38,7 @@ pub static SYNC_TO_EFFECT_METHOD_V4: [(ExportMember, &str); 4] = [
 // Go: rules/schema_sync_in_effect.go SchemaSyncInEffect
 pub static SCHEMA_SYNC_IN_EFFECT: Rule = Rule {
     name: "schemaSyncInEffect",
-    group: "antipattern",
-    description: "Suggests using Effect-based Schema methods instead of sync methods inside Effect generators",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377037],
     run: run_schema_sync_in_effect,
 };
@@ -72,7 +69,7 @@ fn run_schema_sync_in_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 
     let sf = ctx.source_file;
     // PERF: Go walks the tree; the node order has the same nodes in the same
-    // order (effperf4).
+    // order.
     for &n in ctx.tp.node_order(sf).nodes() {
         visit(ctx, sync_to_effect_method, &mut diags, n);
     }
@@ -89,9 +86,8 @@ fn check_schema_sync_in_effect(
     if node.kind() != SyntaxKind::CallExpression {
         return None;
     }
-    let call = node;
 
-    let callee = call.expression();
+    let callee = node.expression();
 
     // Check if the callee is one of the Schema sync methods (try both ParseResult and SchemaParser modules)
     let method_name = match_schema_sync_method(ctx.tp, callee, sync_to_effect_method);
