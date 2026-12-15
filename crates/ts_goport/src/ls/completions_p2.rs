@@ -3162,8 +3162,7 @@ impl LanguageService {
             if pos == position {
                 continue;
             }
-            if !unique_names.contains(*name)
-                && is_identifier_text(name, LanguageVariant::STANDARD)
+            if !unique_names.contains(*name) && is_identifier_text(name, LanguageVariant::STANDARD)
             {
                 unique_names.insert(name.to_string());
                 sorted_entries.push(CompletionItem {
