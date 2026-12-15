@@ -78,12 +78,6 @@ pub fn decode_mappings(mappings: &str) -> MappingsDecoder {
 }
 
 impl MappingsDecoder {
-    // Go: sourcemap/decoder.go:59 MappingsString
-    #[must_use]
-    pub fn mappings_string(&self) -> &str {
-        &self.mappings
-    }
-
     // Go: sourcemap/decoder.go:63 Pos
     #[must_use]
     pub fn pos(&self) -> i32 {

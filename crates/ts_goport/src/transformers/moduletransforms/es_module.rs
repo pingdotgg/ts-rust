@@ -14,17 +14,13 @@ use super::utilities::{
 };
 use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
-use crate::transformers::transformer::{
-    TransformOptions, TransformReferenceResolver, Transformer, TransformerBox,
-};
+use crate::transformers::transformer::{TransformOptions, Transformer, TransformerBox};
 use crate::transformers::utilities::single_or_many;
 
 // Go: transformers/moduletransforms/esmodule.go:14 ESModuleTransformer
 pub struct ESModuleTransformer {
     emit_context: Rc<EmitContext>,
     compiler_options: &'static CompilerOptions,
-    #[allow(dead_code)]
-    resolver: Rc<dyn TransformReferenceResolver>,
     get_emit_module_format_of_file: Rc<dyn Fn(Node) -> ModuleKind>,
     /// ts#64581: the output extension rewrites of the content mappers.
     content_mapper_extension_rewrites: Vec<crate::frontend::tspath::ExtensionRewrite>,
@@ -32,8 +28,6 @@ pub struct ESModuleTransformer {
     use_case_sensitive_file_names: bool,
     current_source_file: Node,
     import_require_statements: Option<ImportRequireStatements>,
-    #[allow(dead_code)]
-    helper_name_substitutions: FxHashMap<String, Node>,
 }
 
 // Go: transformers/moduletransforms/esmodule.go:26 importRequireStatements
@@ -48,13 +42,11 @@ pub fn new_es_module_transformer(opts: &TransformOptions) -> TransformerBox {
     Box::new(ESModuleTransformer {
         emit_context: opts.context.clone(),
         compiler_options,
-        resolver: opts.resolver.clone(),
         get_emit_module_format_of_file: opts.get_emit_module_format_of_file.clone(),
         content_mapper_extension_rewrites: opts.content_mapper_extension_rewrites.clone(),
         use_case_sensitive_file_names: opts.use_case_sensitive_file_names,
         current_source_file: Node::NIL,
         import_require_statements: None,
-        helper_name_substitutions: FxHashMap::default(),
     })
 }
 

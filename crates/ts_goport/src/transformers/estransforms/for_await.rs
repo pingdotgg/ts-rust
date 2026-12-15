@@ -54,9 +54,6 @@ pub struct ForawaitTransformer {
     emit_context: Rc<EmitContext>,
     /// Go embedded `superAccessState`.
     super_access: SuperAccessState,
-    #[allow(dead_code)]
-    compiler_options: &'static CompilerOptions,
-
     enclosing_function_flags: FunctionFlags,
     for_await_hierarchy_facts: ForAwaitHierarchyFacts,
     exported_variable_statement: bool,
@@ -69,7 +66,6 @@ pub fn new_forawait_transformer(opts: &TransformOptions) -> Option<TransformerBo
     let mut tx = ForawaitTransformer {
         emit_context: opts.context.clone(),
         super_access: SuperAccessState::default(),
-        compiler_options: opts.compiler_options,
         enclosing_function_flags: FunctionFlags::NORMAL,
         for_await_hierarchy_facts: FOR_AWAIT_HIERARCHY_FACTS_NONE,
         exported_variable_statement: false,

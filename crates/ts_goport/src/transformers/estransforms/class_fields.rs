@@ -983,12 +983,6 @@ impl ClassFieldsTransformer {
         visitor(self, node)
     }
 
-    // Go: transformers/estransforms/classfields.go:745 classFieldsTransformer.clearClassElementAndVisitEachChild
-    #[allow(dead_code)]
-    pub(super) fn clear_class_element_and_visit_each_child(&mut self, node: Node) -> Node {
-        self.set_current_class_element_and(Node::NIL, Self::visit_each_child_of_node, node)
-    }
-
     // Go: transformers/estransforms/classfields.go:761 classFieldsTransformer.visitFunctionExpressionOrDeclaration
     /// visitFunctionExpressionOrDeclaration handles lexical environment scoping for function
     /// expressions and declarations, mirroring Strada's onEmitNode behavior.

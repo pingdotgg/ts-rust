@@ -110,7 +110,6 @@ pub(super) struct MemberInfo {
 /// classInfo stores all transformation data for a single decorated class.
 #[derive(Default)]
 pub(super) struct ClassInfo {
-    pub(super) class: Node,
     pub(super) class_decorators_name: Node, // used in class definition step 2
     pub(super) class_descriptor_name: Node, // used in class definition step 10
     pub(super) class_extra_initializers_name: Node, // used in class definition step 13
@@ -137,7 +136,6 @@ pub(super) type ClassInfoRef = Rc<RefCell<ClassInfo>>;
 // Go: transformers/estransforms/esdecorator.go:100 esDecoratorTransformer
 pub struct EsDecoratorTransformer {
     pub(super) emit_context: Rc<EmitContext>,
-    pub(super) compiler_options: &'static CompilerOptions,
     pub(super) top: Option<Box<LexicalEntry>>,
     pub(super) class_info_stack: Option<ClassInfoRef>,
     pub(super) class_this: Node,
@@ -162,7 +160,6 @@ pub fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<Transform
     }
     Some(Box::new(EsDecoratorTransformer {
         emit_context: opts.context.clone(),
-        compiler_options: opts.compiler_options,
         top: None,
         class_info_stack: None,
         class_this: Node::NIL,
@@ -670,7 +667,6 @@ impl EsDecoratorTransformer {
         let ec = &self.emit_context;
         let f = ec.factory();
         let mut ci = ClassInfo {
-            class: node,
             metadata_reference: f.new_unique_name_ex("_metadata", optimistic_file_level()),
             ..Default::default()
         };

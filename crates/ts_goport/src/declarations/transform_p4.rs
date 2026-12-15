@@ -835,10 +835,7 @@ impl DeclarationTransformer {
     }
 
     // Go: transformers/declarations/transform.go:2704 DeclarationTransformer.visitCJSExportAssignments
-    // PERF: Go recurses through the one `tx.cjsExportAssignmentVisitor`. This
-    // entry makes one visitor for the whole walk; its callback
-    // `visit_cjs_export_assignments_in` recurses through the visitor it gets,
-    // so no visitor (an `Rc` closure) is made per node.
+    // PORT: Go keeps the visitor of the walk in `tx.cjsExportAssignmentVisitor`.
     pub(crate) fn visit_cjs_export_assignments(&mut self, expression: Node) -> Node {
         let ec = self.emit_context.clone();
         let mut v = ec.new_node_visitor(visit_cjs_export_assignments_in, self);
@@ -846,8 +843,7 @@ impl DeclarationTransformer {
     }
 
     // Go: transformers/declarations/transform.go:2724 DeclarationTransformer.visitNestedExpression
-    // PERF: one visitor per walk, like `visit_cjs_export_assignments`. Go
-    // keeps it in `tx.expressionVisitor`.
+    // PORT: Go keeps the visitor of the walk in `tx.expressionVisitor`.
     pub(crate) fn visit_nested_expression(&mut self, expression: Node) -> Node {
         let ec = self.emit_context.clone();
         let mut v = ec.new_node_visitor(visit_nested_expression_in, self);

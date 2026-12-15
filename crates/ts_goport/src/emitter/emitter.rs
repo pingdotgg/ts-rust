@@ -178,7 +178,6 @@ impl Emitter {
                 emit_resolver,
                 options(),
                 declaration_file_path,
-                self.paths.declaration_map_path(),
             )),
             // PORT: Go passes the source file, and the transformer reads its
             // `SupplementalSourceFiles()`. The Rust transformer takes that list.

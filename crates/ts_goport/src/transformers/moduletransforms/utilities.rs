@@ -155,16 +155,6 @@ pub(crate) fn try_get_module_name_from_declaration(
     )
 }
 
-// Go: transformers/moduletransforms/utilities.go:101 getExternalModuleNameFromPath
-/// Resolves a local path to a path which is absolute to the base of the emit
-pub(crate) fn get_external_module_name_from_path(
-    _file_name: &str,
-    _reference_path: &str,
-) -> String {
-    // !!!
-    String::new()
-}
-
 // Go: transformers/moduletransforms/utilities.go:108 tryRenameExternalModule
 /// Some bundlers (SystemJS builder) sometimes want to rename dependencies.
 /// Here we check if alternative name was provided for a given moduleName and return it if possible.

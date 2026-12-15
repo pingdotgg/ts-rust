@@ -226,28 +226,7 @@ pub fn start_emit_batch(targets: Vec<EmitOptions>) -> PendingEmitBatch {
     start_emit_batch_with(targets, |emit_file| emit_file())
 }
 
-/// `emit_with` for many targets at once, one result per target in input
-/// order. Each result is the same as `emit_with` of that target alone.
-///
-/// Go `emitFilesIncremental` calls `Program.Emit` for each pending file
-/// inside a work group, so the files emit in parallel. `emit_files_incremental`
-/// builds one `EmitOptions` per pending file (one target file each, from
-/// `get_emit_options`) and calls this once instead of `emit` per file.
-/// Each checker thread runs its files in `targets` order, also with
-/// `--singleThreaded`.
-///
-/// Each target must name one source file, and no file can be in the batch
-/// twice. With `noEmitOnError` each target runs through `emit_with`, one at
-/// a time, because the diagnostics check must come first. With `noEmit`
-/// each target also runs through `emit_with` (#4407).
-pub fn emit_batch_with(
-    targets: Vec<EmitOptions>,
-    wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
-) -> Vec<EmitResult> {
-    start_emit_batch_with(targets, wrap).wait()
-}
-
-/// An `emit_batch_with` whose jobs are sent and not waited for yet
+/// An emit of many targets whose jobs are sent and not waited for yet
 /// (`start_emit_batch_with`).
 pub struct PendingEmitBatch(PendingBatch);
 
@@ -270,7 +249,7 @@ enum PendingFiles {
 
 impl PendingEmitBatch {
     /// Waits for every job and returns one result per target, in target
-    /// order: the result of `emit_batch_with`.
+    /// order.
     #[must_use]
     pub fn wait(self) -> Vec<EmitResult> {
         let (has_file, files) = match self.0 {
@@ -297,12 +276,20 @@ impl PendingEmitBatch {
     }
 }
 
-/// The first half of `emit_batch_with`: sends the jobs of every target to
+/// `emit_with` for many targets at once: sends the jobs of every target to
 /// the emit pool and the checker threads, and returns without waiting.
-/// Each checker thread runs them after the jobs sent to it before (the
-/// early emit: `execute::incremental::Program::start_emit`).
-/// With `noEmitOnError` or `noEmit` it emits every target before it
-/// returns.
+/// Each result is the same as `emit_with` of that target alone.
+///
+/// Go `emitFilesIncremental` calls `Program.Emit` for each pending file
+/// inside a work group, so the files emit in parallel. The port builds one
+/// `EmitOptions` per pending file and calls this once. Each checker thread
+/// runs its files in `targets` order, also with `--singleThreaded`, after the
+/// jobs sent to it before (the early emit:
+/// `execute::incremental::Program::start_emit`).
+///
+/// Each target must name one source file, and no file can be in the batch
+/// twice. With `noEmitOnError` or `noEmit` (#4407) each target runs through
+/// `emit_with`, one at a time, before this returns.
 pub fn start_emit_batch_with(
     targets: Vec<EmitOptions>,
     wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
@@ -554,7 +541,7 @@ fn wait_emit_jobs<R>(wait: impl FnOnce() -> R) -> R {
     }
 }
 
-/// The `wrap` of `emit_with` and `emit_batch_with`.
+/// The `wrap` of `emit_with` and `start_emit_batch_with`.
 type Wrap = fn(&dyn Fn() -> EmitResult) -> EmitResult;
 
 /// Where one file's emit runs when the emit pool is on (`file_emit`).
@@ -611,7 +598,7 @@ struct JsPart {
     emit_nodes: Receiver<ParseEmitNodes>,
 }
 
-/// PORT: not in Go. Starts `emit_with` and `emit_batch_with` of `files`
+/// PORT: not in Go. Starts `emit_with` and `start_emit_batch_with` of `files`
 /// (each with its `target`) with the emit pool, and returns without waiting.
 /// None, before any work, when the pool is off (`emit_pool_enabled`) or
 /// brings nothing: the caller then runs every file on its checker thread.
