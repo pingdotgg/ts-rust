@@ -677,22 +677,20 @@ impl Checker {
         m: MapperId,
     ) -> bool {
         // The links read gives the symbol its id first, as Go's `Get`.
-        let (links_resolved_type, links_write_type) = {
-            let links = self.value_symbol_links(symbol);
-            (links.resolved_type(), links.write_type())
-        };
+        let links = self.value_symbol_links(symbol);
         if m.is_some() && m.maps_this_only() && self.is_thisless_lazy(symbol) {
             return true;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
-        if links_resolved_type.is_some() && !self.could_contain_type_variables(links_resolved_type)
-        {
+        let resolved_type = links.resolved_type();
+        if resolved_type.is_some() && !self.could_contain_type_variables(resolved_type) {
             if !symbol.flags().intersects(SymbolFlags::SET_ACCESSOR) {
                 return true;
             }
             // If we're a setter, check writeType.
-            if links_write_type.is_some() && !self.could_contain_type_variables(links_write_type) {
+            let write_type = links.write_type();
+            if write_type.is_some() && !self.could_contain_type_variables(write_type) {
                 return true;
             }
         }
