@@ -2123,7 +2123,7 @@ impl ProjectCollectionBuilder {
     //   hold only the `configFileParsingDiagnostics` that this builder sets.
     // - In the port, only the command line of a reference gets the flag
     //   that records the errors (program/go_frontend.rs
-    //   `ProjectReferenceCopies`).
+    //   `ProjectReferences::of`).
     // PORT: Go filters into a new slice; the port takes the `Vec` by value.
     pub fn update_inferred_project_roots(
         self: &Rc<Self>,
