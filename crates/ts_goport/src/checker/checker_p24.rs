@@ -127,6 +127,18 @@ impl Checker {
         SymbolId::NIL
     }
 
+    /// `get_property_of_object_type` as declared (`Properties::declared`).
+    pub fn get_declared_property_of_object_type(&mut self, t: TypeId, name: Name) -> SymbolId {
+        if t.flags().intersects(TypeFlags::OBJECT) {
+            self.resolve_structured_type_members(t);
+            let symbol = t.layout_members().get(name);
+            if symbol.is_some() && self.symbol_is_value(symbol) {
+                return symbol;
+            }
+        }
+        SymbolId::NIL
+    }
+
     // Go: checker/checker.go:21855 getPropertyOfUnionOrIntersectionType
     // PORT: `name` is a `&str` or a `Name` (`TableKey`).
     pub fn get_property_of_union_or_intersection_type<'a>(
@@ -980,8 +992,8 @@ impl Checker {
     ) -> bool {
         // Collect declaration counts for each property across all constituent types of the intersection.
         for u in t.types() {
-            for prop in self.get_properties_of_type(u) {
-                *counts.entry(prop.name().id()).or_insert(0) += 1;
+            for name in self.lazy_properties_of_type(u).names() {
+                *counts.entry(name.id()).or_insert(0) += 1;
             }
         }
         // Check if any property appears in more than one constituent type and reduces to 'never'.
@@ -1055,7 +1067,7 @@ impl Checker {
         // has the type of the method in its type.
         let mut names: FxIndexMap<u32, (i32, bool, Node)> = FxIndexMap::default();
         for u in t.types() {
-            for prop in self.get_properties_of_type(u) {
+            for prop in self.lazy_properties_of_type(u).declared() {
                 if self.is_public_optional_property(prop) {
                     continue;
                 }
@@ -1077,7 +1089,7 @@ impl Checker {
             return false;
         }
         for u in t.types() {
-            for prop in self.get_properties_of_type(u) {
+            for prop in self.lazy_properties_of_type(u).declared() {
                 if self.is_public_optional_property(prop)
                     && let Some(entry) = names.get_mut(&prop.name().id())
                 {

@@ -1774,7 +1774,7 @@ impl Checker {
                     .flags()
                     .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION)
                 && self.is_weak_type(target)
-                && (!self.get_properties_of_type(source).is_empty()
+                && (!self.lazy_properties_of_type(source).is_empty()
                     || self.type_has_call_or_construct_signatures(source));
             let is_comparing_jsx_attributes = source
                 .object_flags()

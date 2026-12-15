@@ -176,8 +176,8 @@ impl Checker {
             if parent_type.is_some() && !is_binding_pattern(prop_name_name) {
                 let expr_type = self.get_literal_type_from_property_name(prop_name_name);
                 if self.is_type_usable_as_property_name(expr_type) {
-                    let name_text = self.get_property_name_from_type(expr_type);
-                    let property = self.get_property_of_type(parent_type, &name_text);
+                    let name_text = self.get_property_name_from_type_as_name(expr_type);
+                    let property = self.get_property_of_type(parent_type, name_text);
                     if property.is_some() {
                         self.mark_property_as_referenced(
                             property,

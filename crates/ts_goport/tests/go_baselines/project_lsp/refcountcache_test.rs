@@ -41,7 +41,7 @@ fn test_content_mapped_parse_cache_bundle_lifetime() {
     let key = ContentMappedParseCacheKey {
         options: SourceFileParseOptions {
             file_name: "/component.vue".to_string(),
-            path: Path("/component.vue".to_string()),
+            path: Path::from("/component.vue"),
             ..Default::default()
         },
         hash: 0,
@@ -50,7 +50,7 @@ fn test_content_mapped_parse_cache_bundle_lifetime() {
         parser::parse_source_file(
             &SourceFileParseOptions {
                 file_name: name.to_string(),
-                path: Path(name.to_string()),
+                path: Path::from(name),
                 ..Default::default()
             },
             "",
@@ -99,7 +99,7 @@ fn test_content_mapped_parse_cache_bundle_lifetime() {
 fn test_content_mapped_parse_cache_key_reconstruction() {
     let acquire_options = SourceFileParseOptions {
         file_name: "/component.box".to_string(),
-        path: Path("/component.box".to_string()),
+        path: Path::from("/component.box"),
         ..Default::default()
     };
     let mut mapped_options = acquire_options.clone();
@@ -151,7 +151,7 @@ fn test_parse_cache_binds_before_publishing() {
     ));
     let parse_options = SourceFileParseOptions {
         file_name: FILE_NAME.to_string(),
-        path: Path(FILE_NAME.to_string()),
+        path: Path::from(FILE_NAME.to_string()),
         ..Default::default()
     };
     let key = new_parse_cache_key(&parse_options, file_handle.hash(), file_handle.kind());
@@ -175,7 +175,7 @@ fn test_parse_cache_acquire_existing_uses_full_key() {
     let key = new_parse_cache_key(
         &SourceFileParseOptions {
             file_name: FILE_NAME.to_string(),
-            path: Path(FILE_NAME.to_string()),
+            path: Path::from(FILE_NAME.to_string()),
             ..Default::default()
         },
         file_handle.hash(),
@@ -198,7 +198,7 @@ fn test_parse_cache_acquire_existing_uses_full_key() {
             "file name",
             options(|o| o.file_name = "/INDEX.ts".to_string()),
         ),
-        ("path", options(|o| o.path = Path("/INDEX.ts".to_string()))),
+        ("path", options(|o| o.path = Path::from("/INDEX.ts"))),
         (
             "hash",
             ParseCacheKey {

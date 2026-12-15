@@ -60,6 +60,8 @@ pub struct Binder<'a> {
     pub(super) file_bind: FileBindData,
     /// The stack of `bind_binary_expression_flow`.
     pub(super) binary_frames: Vec<super::binder_p3::BinaryFrame>,
+    /// For `get_module_instance_state_in`.
+    searched_blocks: SearchedBlocks,
 }
 
 // Go: binder/binder.go:84 ActiveLabel
@@ -181,6 +183,7 @@ impl<'a> Binder<'a> {
             expando_assignments: Vec::new(),
             file_bind: FileBindData::default(),
             binary_frames: Vec::new(),
+            searched_blocks: SearchedBlocks::default(),
         }
     }
 
@@ -1449,7 +1452,7 @@ impl Binder<'_> {
 
     // Go: binder/binder.go:821 declareModuleSymbol
     pub(super) fn declare_module_symbol(&mut self, node: Node) -> ModuleInstanceState {
-        let state = get_module_instance_state(node);
+        let state = get_module_instance_state_in(node, &mut self.searched_blocks);
         let (flags, excludes) = if state != ModuleInstanceState::NON_INSTANTIATED {
             (
                 SymbolFlags::VALUE_MODULE,

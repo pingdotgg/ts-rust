@@ -1950,10 +1950,9 @@ impl Checker {
     fn is_weak_resolved_object_type(&self, t: TypeId) -> bool {
         t.signatures().is_empty()
             && t.index_infos().is_empty()
-            && t.has_properties()
-            && self
-                .layout_properties(t)
-                .into_iter()
+            && !t.properties().is_empty()
+            && t.properties()
+                .declared()
                 .all(|p| p.flags().intersects(SymbolFlags::OPTIONAL))
     }
 
@@ -1964,8 +1963,8 @@ impl Checker {
         target: TypeId,
         is_comparing_jsx_attributes: bool,
     ) -> bool {
-        for prop in self.get_properties_of_type(source) {
-            if self.is_known_property(target, prop.name(), is_comparing_jsx_attributes) {
+        for name in self.lazy_properties_of_type(source).names() {
+            if self.is_known_property(target, name, is_comparing_jsx_attributes) {
                 return true;
             }
         }

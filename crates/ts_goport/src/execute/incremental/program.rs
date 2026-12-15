@@ -689,7 +689,7 @@ impl Program {
                 .filter(|&file| {
                     !snapshot
                         .semantic_diagnostics_per_file
-                        .contains_key(source_file_info(file).path().as_str())
+                        .contains_key(source_file_info(file).path())
                 })
                 .collect(),
         )
@@ -838,7 +838,7 @@ impl Program {
                 if files.iter().any(|&file| {
                     if snapshot
                         .emit_diagnostics_per_file
-                        .contains_key(source_file_info(file).path().as_str())
+                        .contains_key(source_file_info(file).path())
                     {
                         // emit diagnostics will be encoded in buildInfo;
                         return true;
@@ -897,7 +897,7 @@ impl Program {
         let has_semantic_diagnostics = files.iter().any(|&file| {
             match snapshot
                 .semantic_diagnostics_per_file
-                .get(source_file_info(file).path().as_str())
+                .get(source_file_info(file).path())
             {
                 // Missing semantic diagnostics in cache will be encoded in incremental buildInfo
                 None => is_incremental,
