@@ -23,8 +23,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
 `run` options:
   --out DIR       results (default ~/fuzz/<seed>)
   --kinds K=N,..  the share of each kind of block: batch (30 changed cases in one program), case (one case with its own
-                  options and files), gen (random typed code), project (random packages and imports), big (long
-                  lists of types, members, cases and overloads)
+                  options and files), gen (random typed code), emit (random syntax, js emit only), project (random
+                  packages and imports), big (long lists of types, members, cases and overloads)
   -j N            worker processes (default: the core count)
   --modes M,..    only these modes
 
@@ -668,10 +668,44 @@ def deepen(rng, s, pool):
         "{ a: " * n + x + " }" * n, " ?? ".join([x] * n), f"{x} ? " * n + x + f" : {x}" * n, "(() => " * n + x + ")" * n])))
 
 
+COMMENTS = ["/* c1 */", "// c2\n", "/** doc */", "/*! keep */", "/*\n * c3\n */", "//#region r\n", "/** @internal */", "// @ts-ignore\n",
+            "// @ts-expect-error\n", "/* @__PURE__ */", "/**\n * @deprecated x\n * @param a b\n */", "/// <reference path=\"x.ts\" />\n",
+            "// @ts-nocheck\n", "\n\n", "/** @internal */", "// c4 é\U0001f600\n", "/* a */ /* b */", "/** @type {string} */"]
+
+
+def add_comments(rng, s, pool):
+    """Comments and empty lines between the tokens."""
+    at = sorted({rng.randrange(len(s)) for _ in range(rng.choice([1, 2, 4, 8]))}) if len(s) else []
+    return s.edit(*[(i, i, " " + choose(rng, COMMENTS)) for i in at]) if at else None
+
+
+def change_text(rng, s, pool):
+    """Other line ends and characters outside of ASCII."""
+    text, r = s.edit(), rng.randrange(6)
+    if r == 0:
+        return text.replace("\r\n", "\n").replace("\n", "\r\n")
+    if r == 1:
+        lines = text.split("\n")
+        return "".join(x + choose(rng, ["\n", "\r\n", "\r", " ", "\n\t", "\n\f"]) for x in lines)
+    if r == 2:
+        return "﻿" + text
+    names = s.names()
+    i = choose(rng, names)
+    if i is None:
+        return None
+    if r == 3:  # rename it everywhere
+        new = s.text[i] + choose(rng, ["é", "\\u0061", "\U00020bb7", "$", "_", "\\u{62}", "́"])
+        return s.edit(*[(k, k + 1, new) for k in names if s.text[k] == s.text[i]])
+    new = choose(rng, ["\U0001f600", "é", "\\u{1F600}", " ", "\\\n", "\ud83d", "\0", "\\0"])
+    at = [k for k, t in enumerate(s.text) if s.kind[k] == "text"]
+    k = choose(rng, at)
+    return None if k is None else s.edit((k, k + 1, s.text[k][:1] + new + s.text[k][1:]))
+
+
 CHANGES = [(change_name, 14), (change_literal, 6), (change_word, 8), (change_type_word, 6), (delete, 12), (double, 7), (move, 7),
            (change_modifier, 12), (wrap_value, 12), (wrap_type, 16), (swap_type, 10), (add_type_parameter, 8),
            (make_recursive, 6), (change_heritage, 5), (change_annotation, 8), (wrap_statement, 7), (add_uses, 26), (cross, 5),
-           (garbage, 2), (deepen, 1)]
+           (garbage, 2), (deepen, 1), (add_comments, 5), (change_text, 2)]
 
 
 DOC_TYPE = re.compile(r"@\w+\s*\{((?:[^{}\n]|\{(?:[^{}\n]|\{[^{}\n]*\})*\})*)\}")
@@ -732,7 +766,8 @@ def add_js_uses(rng, s, pool):
 
 
 JS_CHANGES = [(change_name, 14), (change_literal, 5), (change_word, 6), (delete, 12), (double, 6), (move, 7), (change_doc, 22), (add_doc, 18),
-              (add_js_uses, 18), (wrap_statement, 3), (wrap_value, 5), (cross, 1), (garbage, 1)]
+              (add_js_uses, 18), (wrap_statement, 3), (wrap_value, 5), (cross, 1), (garbage, 1),
+              (add_comments, 3), (change_text, 1)]
 
 
 def weighted(rng, table):
@@ -1199,6 +1234,241 @@ class Gen:
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# Random code for the emit: all syntax that a target or an option changes, nested in all ways.
+
+EMIT_VALUES = """
+«v»
+«v».«k»
+«v»?.«k»
+«v»?.[«e»]
+«v»?.(«e»)
+«v».«k»?.(«e»).«k»
+«v»?.«k».«k»(«e», ...«e»)
+(«v»?.«k»)!.«k»
+delete «v»?.«k»
+(«e» ?? «e»)
+(«v» ??= «e»)
+(«v».«k» ??= «e»)
+(«v»[«e»] ||= «e»)
+(«v» &&= «e»)
+(«v».«k» **= «e»)
+(«v» ** 2)
+(«e»)**(«e»)
+«v»`a${«e»}b${«e»}`
+«v».«k»`\\u{41} ${«e»}`
+`x${«e»}y${`${«e»}`}`
+await «e»
+(yield «e»)
+(yield* «e»)
+(await «e»)?.«k»
+async () => { «s» }
+async (x, ...y) => await x
+async x => { await x; return () => this; }
+() => this
+() => ({ «k»: this, ...«e» })
+(({ «k»: x = «e», ...r }) => [x, r])
+(([x = «e», , ...r]) => r)
+function* () { yield «e»; «s» }
+async function* () { yield «e»; for await (const x of «e») { yield* x; } }
+function () { return arguments.length + new.target; }
+async function (x = «e») { return arguments[0]; }
+{ «k»: «e», ...«e», «k»: «e» }
+{ ...«e» }
+{ «k»() { «s» }, get «k»() { return «e»; }, set «k»(x) { «s» }, async *«k»() { yield 1; } }
+{ [«e»]: «e», "a-b": «e», «k»: 1, async «k»() { return super.«k»; } }
+[«e», ...«e», , «e»]
+new «v»(«e», ...«e»)
+new «v»
+«v»(...«e», «e»)
+super.«k»
+super.«k»(«e»)
+(class { «m» «m» })
+(class X extends «v» { «m» «m» «m» })
+(class extends («e») { static x = this; #p = 1; m() { return #p in this; } })
+import("./e«1n»")
+import.meta.url
+(«e» as any)
+<any>«e»
+(«e»)!
+(«e» satisfies any)
+«v»<string>(«e»)
+«v»<number>
+typeof «e» === "x" ? «e» : «e»
+(«e», «e»)
+void «e»
+!«e»
+-(-«e»)
++ +«v»
+«v»++ + ++«v»
+«v».«k»--
+[«v», «v».«k»] = «e»
+({ «k»: «v», ...«v» } = «e»)
+({ «v», «k»: [«v».«k», ...«v»] } = «e»)
+1_000n
+0b101 + 0o17
+"\\u{1F600}\\x41"
+/a(?<n>b)\\k<n>/su
+/[\\p{L}--[a-z]]/v
+E1.a
+E1["b-c"]
+C2.D
+<div «k»={«e»} {...«e»} k-«k»="x&amp;y">text {«e»} <b/>{...«e»}</div>
+<><«v».«k» /> {/* c */} &nbsp; a
+  b {" "}</>
+<a.b.c key="1" {...«e»} key="2" />
+""".strip("\n").split("\n")
+EMIT_VALUES = [x for x in "\n".join(EMIT_VALUES).replace("a\n  b {", "a@@  b {").split("\n")]
+EMIT_MEMBERS = """
+«k» = «e»;
+static «k» = «e»;
+#«k» = «e»;
+static #«k»s = «e»;
+declare «k»: any;
+readonly «k»?: number = 1;
+«k»: string;
+[«e»] = «e»;
+static [«e»] = «e»;
+accessor «k» = «e»;
+static accessor #«k»a = «e»;
+«k»() { «s» «s» }
+async «k»(x = «e») { «s» return super.«k»; }
+async *«k»() { yield* super.«k»(); }
+*[Symbol.iterator]() { yield this.«k»; }
+get «k»() { return this.#q ?? «e»; }
+set «k»(x) { this.#q = x; }
+#q = 1; m() { this.#q++; this.#q ||= 2; [this.#q] = [1]; ({ a: this.#q } = «v»); return this?.#q; }
+#w() { «s» } n() { this.#w(); this.#w?.(); #w in this; }
+get #g() { return 1; } set #g(x) { } o() { this.#g += 1; this.#g = this.#g; }
+static #sm() { return this.#sm; } static p() { C«0».#sm(); }
+static { «s» this.«k» = «e»; }
+static { await; }
+constructor(public a, private readonly b = «e», c?: string) { super(); «s» }
+constructor() { «s» super(«e»); «s» this.«k» = 1; }
+@«v» «k» = 1;
+@«v»(«e») @«v».«k» «k»() {}
+@«v» static «k»(@«v» x, @«v»() y: string): void {}
+@«v» get «k»(): number { return 1; }
+@«v» accessor «k» = «e»;
+@(«e») static #«k»d() {}
+private «k»?(): void;
+protected static override «k» = 1;
+""".strip().split("\n")
+EMIT_STATEMENTS = """
+9 «v» = «e»;
+8 «e2»;
+6 const «n» = «e»;
+4 let «n» = «e», «n»;
+4 var «n» = «e»;
+4 const { «k»: «n», «k»: { «k»: «n» = «e» } = «e», ...«n» } = «e»;
+3 let [«n», [«n» = «e»], ...«n»] = «e»;
+3 const { [«e»]: «n», "x-y": «n» } = «e»;
+4 if («e») { «s» } else if («e») «v»; else { «s» }
+4 for (const «n» of «e») { «s» }
+3 for (let i = 0, «n» = «e»; i < 3; i++) { «v» = () => i; if (i) continue; «s» }
+3 for (const { «k»: «n» = «e», ...«n» } of «e») «v»();
+2 for («v» in «e») { «s» break; }
+2 for (var [«n», «n»] of «e») { «s» }
+3 for await (const «n» of «e») { «s» }
+2 L«0»: for (let x of «e») { for (;;) { if (x) continue L«0»; «s» break L«0»; } }
+2 while («e») { let «n» = «e»; (() => «v»)(); «s» }
+2 do { «s» } while («e»);
+3 switch («e») { case «e»: «s» break; case 1: let «n» = 1; default: «s» }
+4 try { «s» } catch { «s» } finally { «s» }
+3 try { «s» } catch ({ «k»: «n», ...«n» }) { «s» }
+3 { using «n» = «e»; «s» }
+2 { await using «n» = «e», «n» = «v»; «s» }
+2 for (using «n» of «e») { «s» }
+2 for (await using «n» of «e») { «s» }
+5 function «f»(x, { «k»: y = «e», ...z } = «e», ...w) { «s» return y; }
+3 async function «f»(x = await0, [y] = «e») { «s» await x; return arguments; }
+3 function* «f»({ ...x }) { «s» const y = yield x; return y; }
+2 async function* «f»() { «s» yield* «e»; await using x = «e»; return 1; }
+2 function «f»(this: any, a?: string, ...b: any[]): void;
+5 class «C» { «m» «m» «m» }
+5 class «C» extends «v» { «m» «m» «m» «m» }
+2 abstract class «C»<T> extends («e») implements I { abstract x: T; «m» abstract y(): void; «m» }
+3 @«v» class «C» { «m» «m» static self = «C1»; }
+2 @«v»(«e») @(«e») class «C» extends «v» { «m» @«v» «k»; constructor(@«v» x) { super(); } }
+3 enum «E» { a, b = 1 << 2, c = "x", d = a | b, "e-f" = 5, g = "x".length, h = `t${c}` }
+2 const enum «E» { a = 1, b = a + 1, "b-c" = "s" }
+2 declare enum «E» { a }
+3 namespace «N» { export const a = «e»; export let { b, c: [d] } = «e»; «s» export function f() { return a; } a; b = 1; }
+2 namespace «N».B.C { export class D { x = 1 } export namespace F { «s» export import G = «v».B; } «s» }
+2 namespace «N» { export type T = 1; } 
+2 namespace «N» { export enum E { a } export const x = E.a; } namespace «N1» { export var y = x + a; E.a; }
+1 import «N» = «v».B.C; «N1»;
+1 export import «N» = «v».B;
+1 type «T» = string; interface I«0» { a: 1 }
+1 declare const «n»: number; declare function «f»(): void; declare class «C» {}
+1 "use strict";
+1 debugger;
+1 ;
+2 return «e»;
+2 throw «e»;
+1 with («v») { «s» }
+1 export default «e»;
+1 export default class { «m» }
+1 export default function () { «s» }
+2 export { «v» as «n», «v» as "a b" };
+1 export * as «n» from "./e0";
+1 export * from "./e«0»";
+1 import * as «n» from "./e0"; «v»;
+1 import «n», { a as «n», type b } from "./e1"; «v»;
+1 import type { c } from "./e1";
+1 import «n» = require("./e0");
+1 export = «v»;
+1 (function () { «s» this; }).call(«v»);
+1 (() => { «s» })();
+""".strip("\n").split("\n")
+EMIT_STATEMENTS = [(s.split(" ", 1)[1], int(s.split(" ", 1)[0])) for s in EMIT_STATEMENTS]
+class EmitGen(Gen):
+    def __init__(self, rng, tsx):
+        super().__init__(rng)
+        self.tsx = tsx
+        self.values = ["a", "b", "ns", "dec"]
+        self.classes = ["Base"]
+
+    def fill(self, template, d, scope=()):
+        if template.startswith("<") and self.tsx != ("<any>" not in template):
+            return "0"
+        return super().fill(template.replace("«0»", str(self.n)).replace("«1n»", str(self.rng.randrange(6))).replace("«C1»", "C1").replace("@@", "\n"), d, scope)
+
+    def g_e(self, d, scope):
+        if d > 0 and self.rng.random() < 0.7:
+            return self.fill(choose(self.rng, EMIT_VALUES), d, scope)
+        return choose(self.rng, self.values) if self.rng.random() < 0.6 else choose(self.rng, LEAF_VALUES)
+
+    def g_e2(self, d, scope):  # as a statement
+        x = self.g_e(d, scope)
+        return f"({x})" if x.startswith(("{", "function", "class", "async function", "let")) else x
+
+    def g_m(self, d, scope):
+        return self.fill(choose(self.rng, EMIT_MEMBERS), d, scope)
+
+    def g_s(self, d, scope):
+        if d <= -1:
+            return choose(self.rng, ["", "a();", "b = 1;"])
+        return self.fill(weighted(self.rng, EMIT_STATEMENTS), d, scope)
+
+    def g_N(self, d, scope):
+        self.last = self.new("N", self.values)
+        return self.last
+
+    def g_N1(self, d, scope):
+        return self.last
+
+    def module(self, count):
+        head = "declare let a: any, b: any, ns: any, dec: any, await0: any; declare class Base { [k: string]: any }\n"
+        out = []
+        for _ in range(count):
+            s = self.fill(weighted(self.rng, EMIT_STATEMENTS), self.rng.choice([2, 3, 4, 5]))
+            if self.rng.random() < 0.3 and re.match(r"(const|let|var|function|async function|class|abstract|enum|namespace|@)", s):
+                s = "export " + s
+            out.append(s)
+        return head + "\n".join(out) + "\nexport {};\n"
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Random projects: files in some directories, packages with exports and imports, links, and options for them.
 
 CONDITIONS = ["types", "import", "require", "node", "default", "types", "import", "require", "default", "custom",
@@ -1221,9 +1491,9 @@ class Project:
                             "packages/v", "node_modules/@types/u", "node_modules/@types/q", "src/node_modules/p", "types/amb"],
                            rng.choice([0, 1, 2, 2, 3, 4]))
         paths = []
-        for _ in range(rng.randint(2, 8)):
+        for _ in range(rng.randint(2, 8) if rng.random() < 0.95 else rng.randint(60, 300)):
             paths.append(posixpath.join(choose(rng, dirs), choose(rng, ["m", "n", "index", "k", "util", "x.y", "Big"]) +
-                                        (str(rng.randrange(4)) if rng.random() < 0.5 else "") + choose(rng, CODE_EXT)))
+                                        (str(rng.randrange(4 + len(paths) // 2)) if rng.random() < 0.5 else "") + choose(rng, CODE_EXT)))
         for home in homes:
             for _ in range(rng.randint(1, 4)):
                 name = choose(rng, ["index", "index", "main", "sub", "lib/deep", "features/one", "features/two", "dist/index"])
@@ -1739,6 +2009,11 @@ MODES = {"default": ([], []), "single": (["--singleThreaded"], ["--singleThreade
 GO_LIMIT, OUR_LIMIT = 20, 60  # seconds
 
 
+def encode(text):
+    """The bytes of a text. A half of a surrogate pair gives the 3 bytes that are not valid UTF-8."""
+    return text.encode("utf-8", "surrogatepass" if re.search("[\ud800-\udc7f\udd00-\udfff]", text) else "surrogateescape")
+
+
 class Answer:
     """What one tsc did."""
     __slots__ = ("code", "out", "err", "files", "cpu", "wall", "rss", "state")
@@ -1749,6 +2024,8 @@ PRETTY = re.compile(r"^(?:(.+?):(\d+):(\d+) - )?(error|warning|message) TS(\d+):
 STAT = re.compile(r"^([A-Z][A-Za-z/ -]*?):\s+([\d.]+)(K|s)?$", re.M)
 STATS = ("Files", "Lines", "Identifiers", "Symbols", "Types", "Instantiations")
 TYPE_NAME = re.compile(rb'"symbolName":"[^"]*"|"display":"(?:[^"\\\\]|\\\\.)*"')
+PRIVATE = re.compile(rb"#\d+@#")  # the id of the class in the inner name of a private member: another number in ours (known)
+GENERATED = re.compile(rb"_\((?:generated|auto)@\d+\)")
 CRASH = re.compile(r"panicked at|panic:|fatal error:|internal error|stack overflow|SIG[A-Z]+|goroutine \d+")
 
 
@@ -1773,7 +2050,7 @@ class Lab:
             if path.parent not in made:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 made.add(path.parent)
-            path.write_bytes(text.encode("utf-8", "surrogateescape"))
+            path.write_bytes(encode(text))
         for name, target in program.links.items():
             (self.dir / name).parent.mkdir(parents=True, exist_ok=True)
             os.symlink(os.path.relpath(target, posixpath.dirname(name)), self.dir / name)
@@ -1797,13 +2074,13 @@ class Lab:
         a.cpu, a.rss = use.ru_utime + use.ru_stime, use.ru_maxrss // 1024
         self.runs[which] += 1
         self.cpu[which] += a.cpu
-        read = lambda fd: os.pread(fd, min(os.fstat(fd).st_size, 1 << 26), 0).decode("utf-8", "surrogateescape")
+        read = lambda fd: PRIVATE.sub(b"#n@#", os.pread(fd, min(os.fstat(fd).st_size, 1 << 26), 0)).decode("utf-8", "surrogateescape")
         a.out, a.err, a.files = read(self.outs[0]), read(self.outs[1]), {}
         out = self.dir / "out"
         if out.is_dir():
             for d, _, names in os.walk(out):
                 for n in names:
-                    a.files[os.path.relpath(f"{d}/{n}", self.dir)] = Path(d, n).read_bytes()
+                    a.files[os.path.relpath(f"{d}/{n}", self.dir)] = PRIVATE.sub(b"#n@#", Path(d, n).read_bytes())
             shutil.rmtree(out)
         a.state = "ok"
         if late:
@@ -1893,6 +2170,12 @@ def compare(go, our):
         out.append(("stderr", "", f"go: {go.err[:300]!r}\n  ours: {our.err[:300]!r}"))
     for name in sorted({*go.files, *our.files}):
         x, y = go.files.get(name), our.files.get(name)
+        # Go writes the number of a generated name in the private names of a class without a name. It comes from a counter of
+        # all threads, and ours has other numbers (a known difference). The map of such a file has other columns.
+        if GENERATED.search(x or b""):
+            x, y = (z and GENERATED.sub(b"_(n)", z) for z in (x, y))
+        elif name.endswith(".map") and GENERATED.search(go.files.get(name[:-4], b"")):
+            continue
         kind = name.rsplit(".", 1)[-1]
         if "/trace/" in name:
             if "/types_" not in name:  # the events depend on the threads
@@ -2107,7 +2390,7 @@ class Fuzz:
     def block_batch(self, rng):
         """150 changed cases: one run without a type check finds the ones without syntax errors, and these go in
         programs of 20 to 50."""
-        tsx, js = rng.random() < 0.25, rng.random() < 0.08
+        tsx, js = rng.random() < 0.25, rng.random() < 0.18
         pool = self.pool.js if js else self.pool.batch
         start = rng.randrange(len(pool))
         near = rng.random() < 0.5  # neighbors have the same subject
@@ -2268,6 +2551,23 @@ class Fuzz:
                 bad = {at[0] for at, _ in diagnostics(go.out)[0]}
                 self.semantic(rng, {n: t for n, t in files.items() if n not in bad}, o, "gen")
 
+    def block_emit(self, rng):
+        """Modules with all kinds of syntax, and only the emit of js files, without lib files. Most have type errors."""
+        tsx = rng.random() < 0.3
+        files = {f"e{k}.ts{'x' * tsx}": EmitGen(rng, tsx).module(rng.choice([1, 2, 3, 5, 8])) for k in range(rng.randint(30, 90))}
+        for name in list(files):
+            if rng.random() < 0.3:
+                files[name] = change(rng, files[name], self.pool, 1)
+        for _ in range(3):
+            o = {k: v for k, v in random_options(rng).items() if k not in ("lib", "strict", "skipLibCheck", *STRICT)}
+            o.update(noLib=True, outDir="out", target=choose(rng, TARGETS), noCheck=rng.random() < 0.7)
+            if rng.random() < 0.5:
+                o["sourceMap"] = True
+            go = self.compare(rng, Program(files, o), self.a_mode(rng), "emit")
+            # One time with the syntax errors, then without these files.
+            bad = parser_errors(go) and {at[0] for at, _ in diagnostics(go.out)[0]} if go else ()
+            files = {n: t for n, t in files.items() if n not in bad}
+
     def block_big(self, rng):
         for _ in range(4):
             files = {f"b{k}.ts": big_module(rng) for k in range(rng.randint(2, 10))}
@@ -2388,16 +2688,17 @@ class Fuzz:
         rec = {"id": id_, "state": state, "sig": sig, "key": key, "keys": sorted({k for k, _, _ in found})[:12], "mode": mode,
                "kind": self.kind, "seed": seed, "detail": found[0][2][:1500], "n": count}
         if count <= 40:
-            (self.out / "raw" / f"{id_}.ts").write_text(program.text(mode, f"split={seed}"), "utf-8", "surrogateescape")
+            (self.out / "raw" / f"{id_}.ts").write_bytes(encode(program.text(mode, f"split={seed}")))
         limit = 8 if state == "new" else 3
-        if state in ("new", "old") and (count <= limit or count in (12, 20, 40, 80, 160, 320, 640)):
+        other_line = key != short(key) and not parser_errors(go) and count <= 200 and self.count(f"{state} {key}") == 1
+        if state in ("new", "old") and (count <= limit or count in (12, 20, 40, 80, 160, 320, 640) or other_line):
             r = Reducer(self.lab, program, mode, seed, [key], state == "new" and "main" in self.lab.bins, go)
             small = r.run({f for k, f, _ in found if k == key})
             self.lab.write(small)
             go, our = self.lab.ask("go", small, r.mode), self.lab.ask("ours", small, r.mode, seed)
             left = compare(go, our)
             text = small.text(r.mode, f"split={seed}" if r.mode == "split" else "")
-            (self.out / "small" / f"{id_}.ts").write_text(text, "utf-8", "surrogateescape")
+            (self.out / "small" / f"{id_}.ts").write_bytes(encode(text))
             rec.update(small=len(text), tests=r.tests, small_mode=r.mode, small_keys=[k for k, _, _ in left][:8],
                        small_detail="\n".join(d for _, _, d in left[:3])[:2000])
             self.stats["reduced"] += 1
@@ -2589,7 +2890,8 @@ def cmd_report(args):
 def programs_of(paths):
     for p in map(Path, paths):
         for f in sorted(p.rglob("*.ts")) if p.is_dir() else [p]:
-            text = f.read_text("utf-8", "surrogateescape")
+            data = f.read_bytes()  # not read_text: it changes the line ends
+            text = data.decode("utf-8", "surrogatepass" if b"\xed\xa0" in data or b"\xed\xb0" in data else "surrogateescape")
             program, mode = read_program(text)
             m = re.search(r"split=(\d+)", text.partition("\n")[0])
             yield f, program, mode, int(m[1]) if m else 1
@@ -2601,6 +2903,7 @@ def cmd_check(args):
     try:
         lab = Lab(base / "w", make_bins(args, base))
         for f, program, mode, seed in programs_of(args.files):
+            shown = set()
             for m in args.mode.split(",") if args.mode else dict.fromkeys([mode, *MODES]):
                 lab.write(program)
                 go = lab.ask("go", program, m)
@@ -2608,10 +2911,10 @@ def cmd_check(args):
                 bad += bool(rows["ours"])
                 if rows["ours"] or args.verbose:
                     print(f"{f} {m}: " + ", ".join(f"{w} {'differs' if d else 'equal'}" for w, d in rows.items()))
-                    for _, _, detail in rows["ours"][:4]:
+                for detail in [d for _, _, d in rows["ours"][:4]] + (["go: " + go.out[:1500].replace("\n", "\n  ")] if args.verbose else []):
+                    if detail not in shown:
                         print("  " + detail[:700])
-                    if args.verbose:
-                        print("  go: " + go.out[:2000].replace("\n", "\n  "))
+                        shown.add(detail)
     finally:
         shutil.rmtree(base, ignore_errors=True)
     print(f"{bad} differences")
@@ -2645,7 +2948,7 @@ def cmd_unpack(args):
     for name, text in {**program.files, "tsconfig.json": program.config()}.items():
         path = Path(args.dir, name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(text.encode("utf-8", "surrogateescape"))
+        path.write_bytes(encode(text))
     for which, flags in zip(("go: ", "ours:"), MODES[mode]):
         print(which, "tsc -p", args.dir, *program.args, *flags)
     return 0
@@ -2660,7 +2963,7 @@ def main():
     r.add_argument("--seed", default="1")
     r.add_argument("--hours", type=float, default=2)
     r.add_argument("--out")
-    r.add_argument("--kinds", default="batch=10,case=4,gen=8,project=3,big=2")
+    r.add_argument("--kinds", default="batch=10,case=4,gen=8,project=3,big=1,emit=4")
     r.add_argument("--modes")
     r.add_argument("--block", type=int)
     r.add_argument("-j", type=int, default=os.cpu_count())
