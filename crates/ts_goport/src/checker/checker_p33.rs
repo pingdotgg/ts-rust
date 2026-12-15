@@ -805,7 +805,7 @@ impl Checker {
         let is_static = has_static_modifier(node);
         let is_private = is_private_identifier(node.name());
         let name_type = if is_private {
-            self.get_string_literal_type(node.name().text())
+            self.get_string_literal_type(node.name().text_name())
         } else {
             self.get_literal_type_from_property_name(node.name())
         };
@@ -958,7 +958,7 @@ impl Checker {
         let name = element.name();
         match name.kind() {
             SyntaxKind::Identifier | SyntaxKind::NumericLiteral | SyntaxKind::StringLiteral => {
-                return self.get_string_literal_type(name.text());
+                return self.get_string_literal_type(name.text_name());
             }
             SyntaxKind::ComputedPropertyName => {
                 let name_type = self.check_computed_property_name(name);
@@ -1010,7 +1010,7 @@ impl Checker {
                             let substituted_type = c
                                 .get_indexed_mapped_type_substituted_type_of_contextual_type(
                                     constituent_type,
-                                    key.text(),
+                                    key,
                                     name_type,
                                 );
                             types = c.append_contextual_property_type_constituent(
@@ -1035,9 +1035,7 @@ impl Checker {
                     }
                     for candidate in index_info_candidates {
                         let index_info_type = c.get_type_from_index_infos_of_contextual_type(
-                            candidate,
-                            key.text(),
-                            name_type,
+                            candidate, key, name_type,
                         );
                         types =
                             c.append_contextual_property_type_constituent(types, index_info_type);
@@ -1057,16 +1055,14 @@ impl Checker {
                     && c.get_mapped_type_name_type_kind(t) != MappedTypeNameTypeKind::REMAPPING
                 {
                     return c.get_indexed_mapped_type_substituted_type_of_contextual_type(
-                        t,
-                        key.text(),
-                        name_type,
+                        t, key, name_type,
                     );
                 }
                 let result = c.get_type_of_concrete_property_of_contextual_type(t, key);
                 if result.is_some() {
                     return result;
                 }
-                c.get_type_from_index_infos_of_contextual_type(t, key.text(), name_type)
+                c.get_type_from_index_infos_of_contextual_type(t, key, name_type)
             },
             true, /*noReductions*/
         )
@@ -1076,7 +1072,7 @@ impl Checker {
     pub fn get_indexed_mapped_type_substituted_type_of_contextual_type(
         &mut self,
         t: TypeId,
-        name: &str,
+        name: TableKey<'_>,
         name_type: TypeId,
     ) -> TypeId {
         let mut property_name_type = name_type;
@@ -1150,12 +1146,12 @@ impl Checker {
     pub fn get_type_from_index_infos_of_contextual_type(
         &mut self,
         t: TypeId,
-        name: &str,
+        name: TableKey<'_>,
         mut name_type: TypeId,
     ) -> TypeId {
         if self.is_tuple_type(t)
-            && is_numeric_literal_name(name)
-            && crate::jsnum::from_string(name) >= Number::new(0.0)
+            && is_numeric_literal_name(name.text())
+            && crate::jsnum::from_string(name.text()) >= Number::new(0.0)
         {
             let rest_type = self.get_element_type_of_slice_of_tuple_type(
                 t,

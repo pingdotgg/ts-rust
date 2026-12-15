@@ -976,6 +976,8 @@ pub struct Checker {
     /// PERF (not in Go): the symbol of the file, before merges, that a location and its module
     /// specifier name. `resolve_external_module` adds only files that report nothing.
     pub(crate) file_modules: FxHashMap<(Node, Node), SymbolId>,
+    /// The last question of `is_json_module` and its answer.
+    pub last_json_test: (SymbolId, bool),
     // Go N' checker.go:673 mergedExportsChecked (ts#64566)
     pub merged_exports_checked: FxHashSet<SymbolId>,
     pub factory: NodeFactory,
@@ -1420,6 +1422,7 @@ impl Checker {
             suggestion_diagnostics: DiagnosticsCollection::default(),
             merged_symbols: FxHashMap::default(),
             file_modules: FxHashMap::default(),
+            last_json_test: (SymbolId::NIL, false),
             merged_exports_checked: FxHashSet::default(),
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),

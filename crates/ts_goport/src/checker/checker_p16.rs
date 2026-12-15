@@ -1441,18 +1441,8 @@ impl Checker {
         if !(ModuleKind::NODE16 <= self.module_kind && self.module_kind <= ModuleKind::NODE_NEXT) {
             return false;
         }
-        let is_json_module = |module: SymbolId| {
-            let target_file = get_source_file_of_module(module);
-            target_file.is_some()
-                && with_source_file_info(target_file, |info| {
-                    let file_name = info.file_name();
-                    info.script_kind == ScriptKind::JSON
-                        || file_name.ends_with(".d.json.ts")
-                            && tspath_get_declaration_file_extension(file_name) == ".d.json.ts"
-                })
-        };
         // PERF: Go reads the mode of `usage` first. It is a lookup in the program, and few modules are JSON.
-        if resolved_module.is_some() && !is_json_module(resolved_module)
+        if resolved_module.is_some() && !self.is_json_module(resolved_module)
             || self.get_emit_syntax_for_module_specifier_expression(usage) != ModuleKind::ES_NEXT
         {
             return false;
@@ -1465,7 +1455,23 @@ impl Checker {
                 import_attributes_type,
             );
         }
-        resolved_module.is_some() && is_json_module(resolved_module)
+        resolved_module.is_some() && self.is_json_module(resolved_module)
+    }
+
+    fn is_json_module(&mut self, module: SymbolId) -> bool {
+        // PERF: the names of one import ask for the same module.
+        if self.last_json_test.0 != module {
+            let target_file = get_source_file_of_module(module);
+            let is_json = target_file.is_some()
+                && with_source_file_info(target_file, |info| {
+                    let file_name = info.file_name();
+                    info.script_kind == ScriptKind::JSON
+                        || file_name.ends_with(".d.json.ts")
+                            && tspath_get_declaration_file_extension(file_name) == ".d.json.ts"
+                });
+            self.last_json_test = (module, is_json);
+        }
+        self.last_json_test.1
     }
 
     // Go: checker/checker.go:15117 canHaveSyntheticDefault

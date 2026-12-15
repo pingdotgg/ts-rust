@@ -463,7 +463,7 @@ impl<'a> Parser<'a> {
             _ => panic!("Unhandled case in parseLiteralExpression"),
         };
         self.next_token();
-        self.finish_node(result, pos)
+        self.finish_node_with_id(result, pos)
     }
 
     // Go: parser/parser.go:5862 parseIdentifierNameErrorOnUnicodeEscapeSequence

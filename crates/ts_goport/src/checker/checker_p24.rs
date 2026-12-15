@@ -201,7 +201,7 @@ impl Checker {
             skip_object_function_property_augment,
         );
         if prop.is_some() {
-            let name = table_key_name(name);
+            let name = Name::from(name);
             cache.set(&self.heap, name, prop);
             // Propagate an entry from the non-augmented cache to the augmented cache unless the property is partial.
             if skip_object_function_property_augment
@@ -387,7 +387,7 @@ impl Checker {
                     let mut index_info = IndexInfoId::NIL;
                     if !late_bound_name {
                         if name_literal_type.is_nil() {
-                            name_literal_type = self.get_string_literal_type(table_key_name(name));
+                            name_literal_type = self.get_string_literal_type(name);
                         }
                         index_info = self.get_applicable_index_info(t, name_literal_type);
                     }
@@ -548,7 +548,7 @@ impl Checker {
         prop_types.extend(index_types.iter().copied());
         let result = self.new_symbol_ex(
             prop_flags | optional_flag,
-            table_key_name(name),
+            Name::from(name),
             check_flags | synthetic_flag,
         );
         result.set_declarations(self.list(&declarations));
@@ -2096,14 +2096,6 @@ impl Checker {
             return self.get_intersection_type(&[new_constraint, new_base_type]);
         }
         t
-    }
-}
-
-/// The `Name` of a table key. A text key is interned.
-fn table_key_name(key: TableKey<'_>) -> Name {
-    match key {
-        TableKey::Text(text) => Name::from(text),
-        TableKey::Name(name) => name,
     }
 }
 

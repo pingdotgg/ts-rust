@@ -246,7 +246,8 @@ pub struct Links {
     node_symbols: IndexTable,
     /// Go `typeNodeLinks`: `TypeNodeLinks.resolvedType`.
     node_types: IndexTable,
-    /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`.
+    /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`. For a literal,
+    /// its type (`Checker::linked_literal_type`).
     node_signatures: IndexTable,
     /// The `LinkChain` of each node.
     node_records: IndexTable,
@@ -605,6 +606,20 @@ impl Checker {
         self.links
             .node_signatures
             .set(&self.heap, node.id(), signature.bits());
+    }
+
+    /// The type of a string or numeric literal expression, or nil.
+    // PERF: a literal is checked about 4 times, and Go looks up its text each
+    // time. A literal has no signature, so it uses the table of these.
+    #[inline]
+    pub fn linked_literal_type(&self, node: Node) -> TypeId {
+        TypeId::of(self.links.node_signatures.get(node.known_id()))
+    }
+
+    pub fn link_literal_type(&mut self, node: Node, t: TypeId) {
+        self.links
+            .node_signatures
+            .set(&self.heap, node.id(), t.bits());
     }
 
     #[inline]

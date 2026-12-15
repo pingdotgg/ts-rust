@@ -1248,7 +1248,7 @@ impl Checker {
                         t = self.get_literal_type_from_property_name(name);
                     }
                     if t.is_nil() && !self.is_known_symbol(prop) {
-                        t = self.get_string_literal_type(symbol_name(prop));
+                        t = self.get_string_literal_type(symbol_text_name(prop));
                     }
                 }
             }
@@ -1271,6 +1271,10 @@ impl Checker {
         if is_computed_property_name(name) {
             let t = self.check_computed_property_name(name);
             return self.get_regular_type_of_literal_type(t);
+        }
+        // PERF: an identifier has its name.
+        if is_identifier(name) {
+            return self.get_string_literal_type(name.text_name());
         }
         let property_name = get_property_name_for_property_name_node(name);
         if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {

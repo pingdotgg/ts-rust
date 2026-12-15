@@ -400,13 +400,25 @@ impl Checker {
                 if self.is_skip_direct_inference_node(node) {
                     return self.blocked_string_type;
                 }
-                let t = self.get_string_literal_type(node.text());
-                return self.get_fresh_type_of_literal_type(t);
+                let mut t = self.linked_literal_type(node);
+                if t.is_nil() {
+                    t = self.get_string_literal_type(node.text());
+                    t = self.get_fresh_type_of_literal_type(t);
+                    self.link_literal_type(node, t);
+                }
+                return t;
             }
             SyntaxKind::NumericLiteral => {
-                self.check_grammar_numeric_literal(node);
-                let t = self.get_number_literal_type(crate::jsnum::from_string(node.text()));
-                return self.get_fresh_type_of_literal_type(t);
+                let mut t = self.linked_literal_type(node);
+                if t.is_nil() {
+                    let has_error = self.check_grammar_numeric_literal(node);
+                    t = self.get_number_literal_type(crate::jsnum::from_string(node.text()));
+                    t = self.get_fresh_type_of_literal_type(t);
+                    if !has_error {
+                        self.link_literal_type(node, t);
+                    }
+                }
+                return t;
             }
             SyntaxKind::BigIntLiteral => {
                 self.check_grammar_big_int_literal(node);

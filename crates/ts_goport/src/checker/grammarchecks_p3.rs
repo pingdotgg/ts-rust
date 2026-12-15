@@ -361,7 +361,8 @@ impl Checker {
     }
 
     // Go: checker/grammarchecks.go:2059 checkGrammarNumericLiteral
-    pub fn check_grammar_numeric_literal(&mut self, node: Node) {
+    /// True when it reports an error.
+    pub fn check_grammar_numeric_literal(&mut self, node: Node) -> bool {
         let node_text = get_text_of_node(node);
 
         // Realism (size) checking
@@ -373,7 +374,7 @@ impl Checker {
         // Scientific notation (e.g. 2e54 and 1e00000000010) can't be converted to bigint
         // Fractional numbers (e.g. 9000000000000000.001) are inherently imprecise anyway
         if is_fractional || is_scientific {
-            return;
+            return false;
         }
 
         // Here `node` is guaranteed to be a numeric literal representing an integer.
@@ -383,7 +384,7 @@ impl Checker {
         //    thus the result of the predicate won't be affected.
         let value = crate::jsnum::from_string(&node.text());
         if value <= crate::jsnum::MAX_SAFE_INTEGER {
-            return;
+            return false;
         }
 
         self.add_error_or_suggestion(
@@ -394,6 +395,7 @@ impl Checker {
                 args![],
             ),
         );
+        true
     }
 
     // Go: checker/grammarchecks.go:2087 checkGrammarBigIntLiteral

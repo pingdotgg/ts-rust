@@ -796,8 +796,12 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19451 getApplicableIndexInfoForName
-    pub fn get_applicable_index_info_for_name(&mut self, t: TypeId, name: &str) -> IndexInfoId {
-        if is_late_bound_name(name) {
+    pub fn get_applicable_index_info_for_name(
+        &mut self,
+        t: TypeId,
+        name: TableKey<'_>,
+    ) -> IndexInfoId {
+        if is_late_bound_name(name.text()) {
             let es_symbol_type = self.es_symbol_type;
             return self.get_applicable_index_info(t, es_symbol_type);
         }

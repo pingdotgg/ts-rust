@@ -130,7 +130,7 @@ impl Checker {
         if prop.is_some() {
             return self.get_type_of_symbol(prop);
         }
-        let index_info = self.get_applicable_index_info_for_name(t, &name);
+        let index_info = self.get_applicable_index_info_for_name(t, name.into());
         if index_info.is_some() {
             return index_info.value_type();
         }

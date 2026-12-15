@@ -278,6 +278,16 @@ impl<'a> TableKey<'a> {
     }
 }
 
+/// Interns the text of a key that has no name yet.
+impl From<TableKey<'_>> for Name {
+    fn from(key: TableKey<'_>) -> Self {
+        match key {
+            TableKey::Name(name) => name,
+            TableKey::Text(text) => Self::from(text),
+        }
+    }
+}
+
 impl From<Name> for TableKey<'_> {
     #[inline(always)]
     fn from(name: Name) -> Self {

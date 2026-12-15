@@ -1891,7 +1891,7 @@ impl Checker {
                 .get_property_of_object_type_key(target_type, TableKey::Name(name))
                 .is_some()
                 || self
-                    .get_applicable_index_info_for_name(target_type, &name)
+                    .get_applicable_index_info_for_name(target_type, name.into())
                     .is_some()
                 || is_late_bound_name(&name)
                     && self
