@@ -851,19 +851,78 @@ impl Checker {
         if !flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             return true;
         }
-        let source_texts = source.as_template_literal_type().texts();
-        if *source_texts == *target.as_template_literal_type().texts() {
-            return false;
-        }
+        // Go first compares the text lists. Equal lists pass this test too.
         let (source_start, source_end) = template_literal_end_texts(source);
         let (target_start, target_end) = template_literal_end_texts(target);
         !literal_part_ends_match(
             &source_start,
             &source_end,
-            source_texts.len() == 1,
+            false,
             &target_start,
             &target_end,
         )
+    }
+
+    /// True when Go `isTypeRelatedTo(source, target)` is false for the
+    /// template literal type `target` because the start or the end text of
+    /// the string or template literal `source` differs.
+    // PERF: a mapped type over template keys asks this for each pair of a key
+    // and an index signature (Sentry: 7.8 M pairs, 99.9% rejected). Go makes
+    // no type for such a pair, so no relater is needed. Upstream does the
+    // same test (#65734), but it also drops the counts below.
+    #[inline(never)]
+    pub fn template_literal_rejects(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        kind: RelationKind,
+    ) -> bool {
+        let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
+        if !is_template && !source.flags().intersects(TypeFlags::STRING_LITERAL)
+            || self.tracer.is_some()
+            || !self.template_literal_match_fails_early(source, target)
+        {
+            return false;
+        }
+        // A generic placeholder has a constraint and marks the variance.
+        if is_template
+            && (kind == RelationKind::Comparable
+                || !source.types().into_iter().all(|t| {
+                    t.flags().intersects(TypeFlags::PRIMITIVE)
+                        && !t.flags().intersects(TypeFlags::INSTANTIABLE)
+                }))
+        {
+            return false;
+        }
+        if crate::fast_mode::enabled() {
+            return true;
+        }
+        // What Go counts for a new pair: one relation result, and one
+        // instantiation (which gives `source` back) for a template literal.
+        // A pair that would reach a limit takes Go's path.
+        let key = RelationKey::Plain(PlainRelationKey {
+            source: source.id(),
+            target: target.id(),
+            intersection_state: 0,
+        });
+        let mut relation = self.relation_of(kind).borrow_mut();
+        if relation.get(key) == RelationComparisonResult::NONE {
+            if relation.size() >= 15_000_000
+                || is_template
+                    && (self.instantiation_stack.len() == 100
+                        || self.instantiation_count >= 5_000_000
+                        || self.find_active_mapper(self.report_unreliable_mapper) != -1)
+            {
+                return false;
+            }
+            relation.set(key, RelationComparisonResult::FAILED);
+            drop(relation);
+            if is_template {
+                self.total_instantiation_count += 1;
+                self.instantiation_count += 1;
+            }
+        }
+        true
     }
 
     /// The Go bytes of the value of the string literal type `t`.
