@@ -13,8 +13,9 @@
 //!   (`TypeOrder::needs_id`), and Go's sort runs.
 //! - The steps are transitive but in two places: two files with one index in
 //!   `compareNodes`, and an instantiation expression type against another
-//!   object type. When a compare of this checker meets one of them, the
-//!   checker stops to merge (`TypeOrder::not_transitive`).
+//!   object type whose symbol has the same name. When a compare of this
+//!   checker meets one of them, the checker stops to merge
+//!   (`TypeOrder::not_transitive`).
 //! - Two types that are equal in the steps before such a place have only
 //!   such types between them in the sorted list. All neighbors in the list
 //!   were compared: by this merge, or by the sort that made their run (a
