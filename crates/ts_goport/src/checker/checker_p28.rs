@@ -185,7 +185,7 @@ impl Checker {
         );
         t.set_target(target);
         t.resolved_type_arguments().init(self.list(type_arguments));
-        let winner = self.set(slot, t);
+        let winner = self.set_final(slot, t);
         self.note_creator(winner, object_flags);
         winner
     }

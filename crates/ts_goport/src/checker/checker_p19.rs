@@ -888,7 +888,7 @@ impl Checker {
                 let _ = self.set_final(Instantiation(key, 0), t);
                 t.set_target(t);
             }
-            t = self.finish(frame, declared_type, t);
+            t = self.finish_final(frame, declared_type, t);
         }
         t
     }

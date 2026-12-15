@@ -1598,7 +1598,7 @@ impl Checker {
         let mut instantiation = self.get(slot);
         if instantiation.is_nil() {
             instantiation = self.create_signature_instantiation(sig, type_arguments);
-            instantiation = self.set(slot, instantiation);
+            instantiation = self.set_final(slot, instantiation);
         }
         instantiation
     }
@@ -1714,7 +1714,7 @@ impl Checker {
                 self.set_structured_type_members(t, SymbolTable::NIL, &[sig], &[], &[]);
             }
             t.set_has_given_members(true);
-            t = self.set(sig.isolated_signature_type(), t);
+            t = self.set_final(sig.isolated_signature_type(), t);
         }
         t
     }
@@ -1735,7 +1735,7 @@ impl Checker {
             let mapper = self.new_array_to_single_type_mapper(&type_parameters, any_type);
             erased =
                 self.instantiate_signature_ex(signature, mapper, true /*eraseTypeParameters*/);
-            erased = self.set(slot, erased);
+            erased = self.set_final(slot, erased);
         }
         erased
     }
