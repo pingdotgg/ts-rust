@@ -9,6 +9,7 @@
 //! (`ast.go:300`). The nodes here keep the joined text.
 
 use crate::frontend::prelude::*;
+use goport_cell::window;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 
@@ -651,10 +652,22 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// `look_ahead` of `is_next_nonwhitespace_token_end_of_file`.
+    // PERF: the text tells it when it is ASCII.
+    fn only_whitespace_left(&mut self) -> bool {
+        let text = self.scanner.text.as_bytes();
+        let next = window::skip_blanks(text, self.scanner.token_end() as usize);
+        match text.get(next) {
+            None => true,
+            Some(byte) if byte.is_ascii() => false,
+            Some(_) => self.look_ahead(Self::is_next_nonwhitespace_token_end_of_file),
+        }
+    }
+
     // Go: jsdoc.go:419 skipWhitespace
     pub(crate) fn skip_whitespace(&mut self) {
         if (self.token == SyntaxKind::WhitespaceTrivia || self.token == SyntaxKind::NewLineTrivia)
-            && self.look_ahead(Self::is_next_nonwhitespace_token_end_of_file)
+            && self.only_whitespace_left()
         {
             // Don't skip whitespace prior to EoF (or end of comment) - that shouldn't be included in any node's range
             return;
@@ -671,7 +684,7 @@ impl<'a> Parser<'a> {
     // slice of the scanner text.
     pub(crate) fn skip_whitespace_or_asterisk(&mut self) -> &'a str {
         if (self.token == SyntaxKind::WhitespaceTrivia || self.token == SyntaxKind::NewLineTrivia)
-            && self.look_ahead(Self::is_next_nonwhitespace_token_end_of_file)
+            && self.only_whitespace_left()
         {
             // Don't skip whitespace prior to EoF (or end of comment) - that shouldn't be included in any node's range
             return "";
