@@ -396,7 +396,7 @@ impl Checker {
         if discriminated.is_some() {
             return discriminated;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let jsx_namespace = self.get_jsx_namespace_at(node);
         // PERF: the children name is interned once, so each member
         // compares name ids, and the lookups below take each symbol's `Name`.
@@ -940,7 +940,7 @@ impl Checker {
         let slot = self.jsx_element_links(file).jsx_fragment_type();
         let mut t = self.get(slot);
         if t.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             t = self.compute_jsx_fragment_type(node);
             t = self.finish(frame, slot, t);
         }

@@ -986,7 +986,7 @@ impl Checker {
             }
             no_cache = true;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let result = self.get_iteration_types_of_iterable_worker(t, use_, error_node, no_cache);
         if no_cache {
             self.end(frame);
@@ -1117,7 +1117,7 @@ impl Checker {
         if self.serialization_level >= MAX_SERIALIZATION_LEVEL {
             return;
         }
-        if let Some(stored) = self.job.diagnostics.lookup(reported) {
+        if let Some(stored) = self.find_error(reported) {
             for d in related {
                 stored.add_related_info(Some(d));
             }

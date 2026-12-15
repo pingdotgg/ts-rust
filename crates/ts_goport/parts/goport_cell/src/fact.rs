@@ -19,7 +19,12 @@
 use crate::heap::{EMPTY, NIL, raw, units};
 use crate::list::Word;
 use crate::shared::pause;
+use crate::stress::{Place, pause_at};
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// How often a thread had to wait for a fact that another one committed.
+pub static WAITS: AtomicU64 = AtomicU64::new(0);
 
 /// The value of a fact while a thread commits a group that has it. No object
 /// has this handle. As a signed number it is -1, so a read has one test for it
@@ -91,8 +96,8 @@ impl<'a, T: Word> FactIn<'a, T> {
     }
 
     /// The value that all threads see, without a wait: `None` when it is nil
-    /// or when a thread commits it now. A fast path reads it, and `published`
-    /// after it.
+    /// or when a thread commits it now (`is_held`). A fast path reads it, and
+    /// `published` after it.
     // PERF: `published` has a call for the wait, so a small function gets a
     // stack frame. This has none.
     #[inline(always)]
@@ -101,6 +106,14 @@ impl<'a, T: Word> FactIn<'a, T> {
         let value = self.load();
         // One test for both: `NIL` is 0 and `BUSY` is the largest number.
         (value.wrapping_add(1) > 1).then(|| T::from_bits(value))
+    }
+
+    /// True while a thread commits a group with this fact. Then `ready` gives
+    /// nothing, and other facts of the group can have their values already.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_held(self) -> bool {
+        self.load() == BUSY
     }
 
     /// The value of a field that is in no `commit`: a read without a test.
@@ -186,9 +199,9 @@ impl<'a, T: Word> FactIn<'a, T> {
 
     /// As `with`, for a fact that says which thread writes other words. The
     /// group is lost when the fact has a value, also an equal one, because the
-    /// other words can differ. The winner writes them after the commit, and
-    /// then a flag with `or32`. Readers test only the flag. A loser that needs
-    /// the words calls `wait_for`.
+    /// other words can differ. The winner writes them in `fill`, and after the
+    /// commit a flag with `or32`. Readers test only the flag. Who finds this
+    /// fact with a value and no flag calls `wait_for`.
     #[inline]
     #[must_use]
     pub fn with_first(self, value: T) -> Write<'a> {
@@ -196,6 +209,12 @@ impl<'a, T: Word> FactIn<'a, T> {
             first: true,
             ..self.with(value)
         }
+    }
+
+    /// The offset of the field in its object.
+    #[must_use]
+    pub fn offset(self) -> usize {
+        usize::from(self.offset)
     }
 
     /// The place alone.
@@ -227,6 +246,7 @@ impl FactIn<'_> {
     #[cold]
     #[inline(never)]
     fn wait(self) -> u32 {
+        WAITS.fetch_add(1, Relaxed);
         wait_for(|| Some(self.load()).filter(|&value| value != BUSY))
     }
 
@@ -263,11 +283,16 @@ impl FactIn<'_> {
 /// The order of `group` is not kept.
 ///
 /// It takes each fact with `BUSY`, in the order of their places, so commits
-/// cannot wait for each other in a circle. A reader waits while a fact is
-/// `BUSY`. That is a few stores long, as no other code runs in it. The first
-/// value comes after the last `BUSY`, so who sees a value finds no fact of
-/// the group in its old state.
-pub fn commit(group: &mut [Write<'_>]) -> bool {
+/// cannot wait for each other in a circle. Then `fill` writes what belongs to
+/// the group and is no fact: the other words of a place whose guard is in the
+/// group (`with_first`), and single bits. It runs only when the group is not
+/// lost. Then the facts get their values. A reader waits while a fact is
+/// `BUSY`. So who sees a value, a word or a bit of the group finds no fact of
+/// it in its old state.
+///
+/// Others wait for `fill`. So it only stores: it takes no lock, waits for
+/// nobody, reads no fact and makes no object.
+pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
     for write in &*group {
         write.fact.check(write.value);
     }
@@ -291,6 +316,8 @@ pub fn commit(group: &mut [Write<'_>]) -> bool {
             return false;
         }
     }
+    pause_at(Place::Taken);
+    fill();
     for write in &group[..taken] {
         write.fact.store(write.value);
     }

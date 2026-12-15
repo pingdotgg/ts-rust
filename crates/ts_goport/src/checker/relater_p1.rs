@@ -1060,7 +1060,7 @@ impl Checker {
         {
             return entry.intersects(RelationComparisonResult::SUCCEEDED);
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(EnumRelation(key));
         let result = if self.enum_members_are_related(source_symbol, target_symbol, error_reporter)
         {
             RelationComparisonResult::SUCCEEDED

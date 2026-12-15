@@ -544,7 +544,7 @@ impl Checker {
         let links = self.module_symbol_links(module_symbol);
         let mut exports = self.get(links.resolved_exports());
         if exports.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.resolved_exports());
             let type_only_export_star_map;
             (exports, type_only_export_star_map) = self.get_exports_of_module_worker(module_symbol);
             let _ = self.set(links.type_only_export_star_map(), type_only_export_star_map);
@@ -1010,7 +1010,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(links.resolved_type());
         let deferred = self.find_deferred_symbol_links(symbol);
         let parent = deferred.parent();
         if parent.is_nil() {
@@ -1033,7 +1033,8 @@ impl Checker {
         let links = self.value_symbol_links(symbol);
         let mut write_type = self.get(links.write_type());
         if write_type.is_nil() {
-            let frame = self.begin();
+            let slot = links.new_write_type(&self.heap);
+            let frame = self.begin_fact(slot);
             let deferred = self.find_deferred_symbol_links(symbol);
             let parent = deferred.parent();
             let write_constituents = deferred.write_constituents();
@@ -1046,7 +1047,7 @@ impl Checker {
             } else {
                 self.get_type_of_symbol_with_deferred_type(symbol)
             };
-            write_type = self.finish(frame, links.new_write_type(&self.heap), write_type);
+            write_type = self.finish(frame, slot, write_type);
         }
         write_type
     }
@@ -1223,7 +1224,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(links.resolved_type());
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
         let resolved_type = self.instantiate_type(t, mapper);
@@ -1237,11 +1238,12 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let slot = links.new_write_type(&self.heap);
+        let frame = self.begin_fact(slot);
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_write_type_of_symbol(target);
         let write_type = self.instantiate_type(t, mapper);
-        self.finish(frame, links.new_write_type(&self.heap), write_type)
+        self.finish(frame, slot, write_type)
     }
 
     // Go: checker/checker.go:16952 getTypeOfVariableOrParameterOrProperty
@@ -1251,7 +1253,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(links.resolved_type());
         let t = self.get_type_of_variable_or_parameter_or_property_worker(symbol);
         if t.is_nil() {
             panic!("Unexpected nil type");

@@ -864,7 +864,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let result = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
             c.get_base_type_of_literal_type(t)
         });
@@ -1130,7 +1130,7 @@ impl Checker {
                     UnionOfUnion(key),
                     Call::Union(types.to_vec(), union_reduction, alias),
                 );
-                let frame = self.begin();
+                let frame = self.begin_fact(UnionOfUnion(key));
                 t = self.get_union_type_worker(
                     types,
                     union_reduction,
@@ -1606,7 +1606,7 @@ impl Checker {
         }
         #[cfg(debug_assertions)]
         self.note_call(slot, Call::Subtypes(types.to_vec(), has_object_types));
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let done = self.remove_subtypes_worker(types, has_object_types);
         if !done {
             self.end(frame);
