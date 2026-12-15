@@ -50,6 +50,7 @@ use crate::checker::checker_p01::{
     PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::checker_p21::SHOWS_PART;
+use crate::checker::file_job::Visible;
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::checker::store_stats::Stats;
 use crate::checker::tables::{Instantiations, Table};
@@ -1065,7 +1066,7 @@ pub(crate) struct EmitStatement {
     /// `FileJob::changes` at the start.
     changes: u32,
     /// `FileJob::visible` at the start.
-    visible: FxHashMap<Node, bool>,
+    visible: Visible,
 }
 
 // PERF: in exact mode each call here is one test and at most one store. What
@@ -1573,6 +1574,7 @@ impl Checker {
             self.job.keep_changes();
         }
         self.job.emits = true;
+        self.job.marked_aliases.clear();
         EmitStatement {
             changes: self.job.changes(),
             visible: self.job.visible.clone(),

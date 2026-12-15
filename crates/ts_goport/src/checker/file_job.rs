@@ -49,13 +49,21 @@ pub struct FileJob {
     /// The outputs of the file are made now (`Checker::begin_emit`). Go does
     /// that after the check of all files, so nobody sees an error of it.
     pub emits: bool,
-    /// In a store: Go `DeclarationLinks.isVisible`. A name that another file
-    /// exports makes a declaration visible, and it must not depend on time if
-    /// this file sees that (`Checker::visibility`).
-    pub(super) visible: FxHashMap<Node, bool>,
+    pub(super) visible: Visible,
     /// In a store: the aliases that this emit has marked
     /// (`Checker::mark_alias_symbol_as_referenced`).
     pub(super) marked_aliases: FxHashSet<SymbolId>,
+}
+
+/// In a store: what an emit knows about the declarations. An export of another
+/// file can make one visible, and it must not depend on time if this file sees
+/// that (`Checker::make_visible`).
+#[derive(Clone, Default)]
+pub(super) struct Visible {
+    /// Go `DeclarationLinks.isVisible`.
+    pub nodes: FxHashMap<Node, bool>,
+    /// Go `DeclarationFileLinks.aliasesMarked` of the file of the job.
+    pub aliases_marked: bool,
 }
 
 /// The step that takes back one change of a job.
