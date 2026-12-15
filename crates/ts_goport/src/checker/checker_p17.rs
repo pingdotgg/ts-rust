@@ -1511,10 +1511,9 @@ impl Checker {
                 kind: CachedTypeKind::SYNTHETIC_TYPE,
                 type_id: t,
             };
-            if let Some(&cached) = self.cached_types.get(&key) {
-                if cached.is_some() {
-                    return cached;
-                }
+            let cached = self.cached_types.get(&key).copied().unwrap_or_default();
+            if cached.is_some() && !self.shared_rules.creators {
+                return cached;
             }
             let file = original_symbol
                 .declarations()
@@ -1528,6 +1527,14 @@ impl Checker {
                 false, /*dontResolveAlias*/
                 module_specifier,
             );
+            if cached.is_some() {
+                // It follows the module kind of the first file that asked
+                // (checker.go:16057), and is `t` without a default.
+                if has_synthetic_default == (cached == t) {
+                    self.first_decides();
+                }
+                return cached;
+            }
             let synthetic_type;
             if has_synthetic_default {
                 let anonymous_symbol =

@@ -71,6 +71,13 @@ impl Checker {
             ),
         );
         if let Some(&known) = self.instantiations.get(&key) {
+            // Its mapper holds the `m` of its first creator (checker.go:22899).
+            if target
+                .object_flags()
+                .intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE)
+            {
+                self.first_decides();
+            }
             return self.known_instantiation(known);
         }
         // Go adds the target as the instantiation with its own type

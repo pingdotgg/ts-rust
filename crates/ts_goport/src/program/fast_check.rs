@@ -148,14 +148,14 @@ pub struct OrderSigns {
     /// (`Checker::recursive_type_related_to`). The depth depends on the place
     /// where a type reference was made first.
     pub nested_error: bool,
-    /// A limit decided a result, or would in a checker that knew less
-    /// (`Checker::reach_limit`).
-    pub limit: bool,
+    /// A limit or a first creator decided a result, or would in a checker
+    /// that knew less (`Checker::reach_limit`, `Checker::first_decides`).
+    pub decided: bool,
 }
 
 /// True when the `diagnostics` of a file could be others after other files.
 fn order_can_show(signs: OrderSigns, diagnostics: &[Diagnostic]) -> bool {
-    signs.limit
+    signs.decided
         || diagnostics.iter().any(|diagnostic| {
             ORDER_CODES.contains(&diagnostic.code)
                 || signs.cut_constraint

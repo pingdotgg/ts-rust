@@ -790,7 +790,7 @@ impl Checker {
                             {
                                 self.inference_context_mut(ctx).inferences[inference]
                                     .push_candidate(candidate, true /*contra*/);
-                                self.clear_cached_inferences(ctx);
+                                self.inference_changed(n, ctx);
                             }
                         } else if !self.inference_context(ctx).inferences[inference]
                             .candidates()
@@ -798,7 +798,7 @@ impl Checker {
                         {
                             self.inference_context_mut(ctx).inferences[inference]
                                 .push_candidate(candidate, false /*contra*/);
-                            self.clear_cached_inferences(ctx);
+                            self.inference_changed(n, ctx);
                         }
                     }
                     if !priority.intersects(InferencePriority::RETURN_TYPE)
@@ -808,7 +808,7 @@ impl Checker {
                         let original_target = n.original_target;
                         if !self.is_type_parameter_at_top_level(original_target, target, 0) {
                             self.inference_context_mut(ctx).inferences[inference].top_level = false;
-                            self.clear_cached_inferences(ctx);
+                            self.inference_changed(n, ctx);
                         }
                     }
                 }
@@ -1139,13 +1139,20 @@ impl Checker {
         }
         if self.is_deeply_nested_inference_top(&n.source_stack, 2) {
             n.expanding_flags |= ExpandingFlags::SOURCE;
+        } else if self.creators_decide(source, &n.source_stack.types, 2) {
+            n.expanding_flags |= ExpandingFlags::UNSURE_SOURCE;
         }
         if self.is_deeply_nested_inference_top(&n.target_stack, 2) {
             n.expanding_flags |= ExpandingFlags::TARGET;
+        } else if self.creators_decide(target, &n.target_stack.types, 2) {
+            n.expanding_flags |= ExpandingFlags::UNSURE_TARGET;
         }
         let expanding_flags = n.expanding_flags;
-        if expanding_flags != ExpandingFlags::BOTH {
+        if !expanding_flags.contains(ExpandingFlags::BOTH) {
             self.infer_action(n, (key, action));
+            if expanding_flags.is_unsure() {
+                n.inference_priority = InferencePriority::UNSURE;
+            }
         } else {
             n.inference_priority = InferencePriority::CIRCULARITY;
         }
@@ -1160,6 +1167,15 @@ impl Checker {
             s.visited.insert(key, inference_priority);
             s.inference_priority = std::cmp::min(s.inference_priority, save_inference_priority);
         }
+    }
+
+    /// After a change of an inference of `ctx`. With other first creators, Go
+    /// would not infer here (`ExpandingFlags::is_unsure`).
+    fn inference_changed(&mut self, n: &InferenceState, ctx: InferenceContextId) {
+        if n.expanding_flags.is_unsure() {
+            self.first_decides();
+        }
+        self.clear_cached_inferences(ctx);
     }
 
     // PORT: perf. Go `isDeeplyNestedType(t, stack, maxDepth)` where `t` is
@@ -1214,7 +1230,7 @@ impl Checker {
                 .iter()
                 .any(|&t| self.is_deeply_nested_inference_type(t, stack, max_depth));
         }
-        let identity = self.get_recursion_identity_from_target(target);
+        let identity = self.get_recursion_identity_from_target::<false>(target);
         let key = RecursionKey::new(Some(identity));
         self.inference_stack_scan_id(stack, identity, key, max_depth)
     }
@@ -1247,7 +1263,7 @@ impl Checker {
         for (i, &t) in stack.types.iter().enumerate() {
             let matching = match stack.entry_matches(i, key) {
                 Some(matching) => matching,
-                None => self.has_matching_recursion_identity(t, identity),
+                None => self.has_matching_recursion_identity::<false>(t, identity),
             };
             if matching {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
@@ -1288,7 +1304,7 @@ impl Checker {
                 .intersects(TypeFlags::INTERSECTION | TypeFlags::INDEXED_ACCESS)
         {
             // `t` is its own recursion identity target.
-            let key = RecursionKey::new(Some(self.get_recursion_identity_from_target(t)));
+            let key = RecursionKey::new(Some(self.get_recursion_identity_from_target::<false>(t)));
             return if key == RecursionKey::NONE {
                 StackIds::Unknown
             } else {
@@ -1340,7 +1356,9 @@ impl Checker {
             }
             break;
         }
-        let key = RecursionKey::new(Some(self.get_recursion_identity_from_target(target)));
+        let key = RecursionKey::new(Some(
+            self.get_recursion_identity_from_target::<false>(target),
+        ));
         if key == RecursionKey::NONE {
             return false;
         }
@@ -1532,6 +1550,7 @@ impl Checker {
             // so they live on the stack up to 16 and 8 entries.
             let mut matched: SmallVec<[bool; 16]> = smallvec::smallvec![false; sources.len()];
             let mut inference_circularity = false;
+            let mut unsure = false;
             // First infer to types that are not naked type variables. For each source type we
             // track whether inferences were made from that particular type to some target with
             // equal priority (i.e. of equal quality) to what we would infer for a naked type
@@ -1551,6 +1570,7 @@ impl Checker {
                         }
                         inference_circularity = inference_circularity
                             || s.inference_priority == InferencePriority::CIRCULARITY;
+                        unsure |= s.inference_priority == InferencePriority::UNSURE;
                         s.inference_priority =
                             std::cmp::min(s.inference_priority, save_inference_priority);
                     }
@@ -1576,6 +1596,9 @@ impl Checker {
             // encountered above (meaning we explored the types fully), create a union of the source
             // types from which no inferences have been made so far and infer from that union to the
             // naked type variable.
+            if type_variable_count == 1 && unsure {
+                self.first_decides();
+            }
             if type_variable_count == 1 && !inference_circularity {
                 let mut unmatched: SmallVec<[TypeId; 8]> = SmallVec::new();
                 for (i, &s) in sources.iter().enumerate() {

@@ -723,6 +723,8 @@ impl Checker {
                 {
                     rb.expanding_flags |= ExpandingFlags::SOURCE;
                     self.order_signs.nested_error |= report_errors;
+                } else if self.creators_decide(source, &rb.source_stack, 3) {
+                    rb.expanding_flags |= ExpandingFlags::UNSURE_SOURCE;
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
@@ -737,6 +739,8 @@ impl Checker {
                 {
                     rb.expanding_flags |= ExpandingFlags::TARGET;
                     self.order_signs.nested_error |= report_errors;
+                } else if self.creators_decide(target, &rb.target_stack, 3) {
+                    rb.expanding_flags |= ExpandingFlags::UNSURE_TARGET;
                 }
             }
             (maybe_start, save_expanding_flags, rb.expanding_flags)
@@ -746,7 +750,7 @@ impl Checker {
         // Go `defer tr.Push(...)()` in the else branch: the event ends when
         // the function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
-        let result = if expanding_flags == ExpandingFlags::BOTH {
+        let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
             if let Some(tr) = self.tracer {
                 let (depth, target_depth) = {
                     let rb = r.borrow();
@@ -805,6 +809,10 @@ impl Checker {
             // we leave them on the stack such that when we hit depth zero
             // above, we can report all of them as successful.
         } else {
+            // With other first creators Go says `Maybe` here and does not compare.
+            if expanding_flags.is_unsure() && !save_expanding_flags.is_unsure() {
+                self.first_decides();
+            }
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
             let mut rb = r.borrow_mut();

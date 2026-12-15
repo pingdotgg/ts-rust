@@ -11,8 +11,12 @@ use crate::prelude::*;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SharedRules {
     /// A limit counts what a known value needed, and a result that a limit
-    /// can change is a sign for `fast_check` (`OrderSigns::limit`).
+    /// can change is a sign for `fast_check` (`OrderSigns::decided`).
     pub limits: bool,
+    /// An object that is found by its content has no attribute that only its
+    /// first creator decides. Where such an attribute changes a result, that
+    /// is a sign too.
+    pub creators: bool,
 }
 
 impl SharedRules {
@@ -22,8 +26,35 @@ impl SharedRules {
         let on = |name| names.split(',').any(|n| n == name || n == "all");
         SharedRules {
             limits: on("limits"),
+            creators: on("creators"),
         }
     }
+}
+
+impl ObjectFlags {
+    /// Not in Go. Something else than a type node asked for this type
+    /// reference (`SharedRules::creators`). `FROM_TYPE_NODE` can be set too.
+    pub const NOT_FROM_TYPE_NODE: ObjectFlags = ObjectFlags(1 << 30);
+}
+
+impl ExpandingFlags {
+    /// Not in Go. `SOURCE` or `TARGET` is not set, but would be if the type
+    /// references had other first creators (`SharedRules::creators`).
+    pub const UNSURE_SOURCE: ExpandingFlags = ExpandingFlags(4);
+    pub const UNSURE_TARGET: ExpandingFlags = ExpandingFlags(8);
+
+    /// True when only the first creators decide if this is `BOTH`.
+    #[inline]
+    #[must_use]
+    pub fn is_unsure(self) -> bool {
+        self.0 > 3 && self.0 & 3 != 3 && (self.0 | self.0 >> 2) & 3 == 3
+    }
+}
+
+impl InferencePriority {
+    /// Not in Go. `CIRCULARITY` or a greater priority: only the first
+    /// creators decide (`ExpandingFlags::is_unsure`).
+    pub const UNSURE: InferencePriority = InferencePriority(-2);
 }
 
 /// An entry of `Checker::instantiations`.
@@ -88,7 +119,25 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn reach_limit(&mut self) {
-        self.order_signs.limit |= self.shared_rules.limits;
+        self.order_signs.decided |= self.shared_rules.limits;
+    }
+
+    /// The first file that asked for a value, or made an object, decides a
+    /// result here. In Go that is a file of the same checker.
+    #[cold]
+    #[inline(never)]
+    pub fn first_decides(&mut self) {
+        self.order_signs.decided |= self.shared_rules.creators;
+    }
+
+    /// True when `is_deeply_nested_type` says no, but would say yes if no
+    /// type node had made the references in `stack` first. Go keeps only
+    /// what the first creator was (`FROM_TYPE_NODE`, relater.go:849 and 856).
+    #[inline(always)]
+    pub fn creators_decide(&mut self, t: TypeId, stack: &[TypeId], max_depth: i32) -> bool {
+        self.shared_rules.creators
+            && stack.len() as i32 >= max_depth
+            && self.is_deeply_nested_type::<true>(t, stack, max_depth)
     }
 
     /// An error at Go's `c.currentNode`: what is checked now, not what is
