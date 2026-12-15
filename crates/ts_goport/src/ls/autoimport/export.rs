@@ -52,7 +52,7 @@ impl ModuleID {
     // Go: ls/autoimport/export.go:36 AsString (ts#64159)
     pub fn as_string(&self) -> &str {
         match self.kind {
-            ModuleIDKind::File => &self.path.0,
+            ModuleIDKind::File => &self.path,
             ModuleIDKind::Ambient => &self.specifier,
             ModuleIDKind::Invalid => "",
         }
@@ -339,10 +339,10 @@ mod export_tests {
         assert_eq!(zero.as_string(), "");
         assert!(!zero.is_ambient());
 
-        let path = tspath::Path("/project/src/a.ts".to_string());
+        let path = tspath::Path::from("/project/src/a.ts");
         let file = file_module_id(path.clone());
         assert_eq!(file.as_path_key(), Some(&path));
-        assert_eq!(file.as_string(), path.0);
+        assert_eq!(file.as_string(), path.as_str());
         assert!(!file.is_ambient());
 
         let ambient = ambient_module_id("node:fs");

@@ -177,6 +177,9 @@ pub struct Parser<'a> {
     pub jsdoc_tag_comments_space: Vec<std::borrow::Cow<'a, str>>,
     pub jsdoc_tag_comments_parts_space: Vec<Node>,
     pub reparse_list: Vec<Node>,
+    /// The start of the last token that began a declaration
+    /// (`is_start_of_declaration`), and the context flags of that answer.
+    pub declaration_start: (i32, NodeFlags),
 
     pub current_parent: Node,
     pub reparsed_clones: Vec<Node>,
@@ -232,6 +235,7 @@ pub fn new_parser<'a>() -> Parser<'a> {
         jsdoc_tag_comments_space: Vec::new(),
         jsdoc_tag_comments_parts_space: Vec::new(),
         reparse_list: Vec::new(),
+        declaration_start: (-1, NodeFlags::NONE),
         current_parent: Node::NIL,
         reparsed_clones: Vec::new(),
         has_decorated_parameter: false,
@@ -928,6 +932,17 @@ impl<'a> Parser<'a> {
         result
     }
 
+    /// `is_list_element(kind, false)`.
+    #[inline(always)]
+    fn starts_element(&mut self, kind: ParsingContext) -> bool {
+        // PERF: a name starts an element of each of these lists.
+        const NAME: u32 = !(1 << ParsingContext::SwitchClauses as u32
+            | 1 << ParsingContext::TypeMembers as u32
+            | 1 << ParsingContext::HeritageClauses as u32);
+        self.token == SyntaxKind::Identifier && NAME >> kind as u32 & 1 != 0
+            || self.is_list_element(kind, false /*inErrorRecovery*/)
+    }
+
     // Go: parser.go:613 parseListIndex
     // PORT: Go's `make([]*ast.Node, 0, 16)` stays on the stack, as the
     // `SmallVec` does.
@@ -941,7 +956,7 @@ impl<'a> Parser<'a> {
         let mut outer_reparse_list = std::mem::take(&mut self.reparse_list);
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         while !self.is_list_terminator(kind) {
-            if self.is_list_element(kind, false /*inErrorRecovery*/) {
+            if self.starts_element(kind) {
                 let elt = parse_element(self, list.len() as i32);
                 if !self.reparse_list.is_empty() {
                     for e in std::mem::take(&mut self.reparse_list) {
@@ -992,7 +1007,7 @@ impl<'a> Parser<'a> {
         self.parsing_contexts |= 1 << (kind as i32);
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         loop {
-            if self.is_list_element(kind, false /*inErrorRecovery*/) {
+            if self.starts_element(kind) {
                 let start_pos = self.node_pos();
                 let element = parse_element(self);
                 if element.is_nil() {
@@ -1250,13 +1265,16 @@ impl<'a> Parser<'a> {
             PC::SwitchClauses => {
                 self.token == SyntaxKind::CaseKeyword || self.token == SyntaxKind::DefaultKeyword
             }
-            PC::TypeMembers => self.look_ahead(Parser::scan_type_member_start),
+            PC::TypeMembers => {
+                self.is_plain_type_member() || self.look_ahead(Parser::scan_type_member_start)
+            }
             PC::ClassMembers => {
                 // We allow semicolons as class elements (as specified by ES6) as long as we're
                 // not in error recovery.  If we're in error recovery, we don't want an errant
                 // semicolon to be treated as a class member (since they're almost always used
                 // for statements.
-                self.look_ahead(Parser::scan_class_member_start)
+                self.is_plain_class_member()
+                    || self.look_ahead(Parser::scan_class_member_start)
                     || self.token == SyntaxKind::SemicolonToken && !in_error_recovery
             }
             PC::EnumMembers => {

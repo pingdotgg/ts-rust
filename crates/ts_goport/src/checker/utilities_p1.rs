@@ -760,18 +760,15 @@ impl Checker {
                     return c;
                 }
             } else {
-                if (t1.object_flags().0 ^ t2.object_flags().0)
+                let one_is_instantiation = (t1.object_flags().0 ^ t2.object_flags().0)
                     & ObjectFlags::INSTANTIATION_EXPRESSION_TYPE.0
-                    != 0
+                    != 0;
+                if one_is_instantiation
+                    && t1.symbol().is_some()
+                    && t2.symbol().is_some()
+                    && t1.symbol().name() == t2.symbol().name()
                 {
-                    // One order by declaration, but another order after it.
-                    let first = |t: TypeId| t.symbol().declarations().first().copied();
-                    let by_declaration = first(t1)
-                        .zip(first(t2))
-                        .is_some_and(|(n1, n2)| self.compare_nodes(n1, n2) != 0);
-                    if !by_declaration {
-                        self.type_order.not_transitive.set(true);
-                    }
+                    self.type_order.not_transitive.set(true);
                 }
                 let c = self.compare_symbols_worker(t1.symbol(), t2.symbol());
                 if c != 0 {
@@ -1054,7 +1051,7 @@ impl Checker {
     /// `t` is or would be, and whether it is there. This is Go's search, not
     /// Rust's `binary_search_by`, which looks at other elements: it made 4%
     /// more comparisons on realworld repos, and a comparison can
-    /// assign lazy symbol ids. No keys: one search reads too few elements.
+    /// assign lazy symbol ids.
     // Go: slices/sort.go:152 BinarySearchFunc
     pub(crate) fn search_union_types(&self, types: &[TypeId], t: TypeId) -> (usize, bool) {
         crate::gostd::slices::binary_search_func(types, t, |&probe, &t| {
@@ -1278,6 +1275,20 @@ impl Checker {
     // Go: checker/utilities.go:771 getDeclarationModifierFlagsFromSymbol
     pub fn get_declaration_modifier_flags_from_symbol(&self, s: SymbolId) -> ModifierFlags {
         self.get_declaration_modifier_flags_from_symbol_ex(s, false /*isWrite*/)
+    }
+
+    /// The accessibility modifiers of `get_declaration_modifier_flags_from_symbol`.
+    // PERF: Go drops them for a symbol that is not a class member, so the
+    // declaration of such a symbol is not read here (a cache miss).
+    pub fn get_accessibility_from_symbol(&self, s: SymbolId) -> ModifierFlags {
+        let parent = s.parent();
+        if s.value_declaration().is_some()
+            && !s.check_flags().intersects(CheckFlags::SYNTHETIC)
+            && !(parent.is_some() && parent.flags().intersects(SymbolFlags::CLASS))
+        {
+            return ModifierFlags::NONE;
+        }
+        self.get_declaration_modifier_flags_from_symbol(s) & ModifierFlags::ACCESSIBILITY_MODIFIER
     }
 
     // Go: checker/utilities.go:775 getDeclarationModifierFlagsFromSymbolEx
@@ -1904,8 +1915,8 @@ type T71 = "abcdefghijklmnop1" | "abcdefghijklmnop2" | `x${string}` | `x${number
 type T72 = { x: 1 } | { y: 2 } | ReturnType<typeof f<string>> | ReturnType<typeof f<number>>;
 "#;
 
-    /// `compare_types` is a strict total order on the types of `SOURCE`, and
-    /// `order_of_types` has its signs. A run merge needs both.
+    /// `compare_types` is a strict total order on the types of `SOURCE`. A
+    /// run merge needs that.
     #[test]
     fn union_sort_key_agrees_with_compare_types() {
         with_alias_types(SOURCE, |c, types| {

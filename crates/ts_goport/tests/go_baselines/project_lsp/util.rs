@@ -135,7 +135,7 @@ pub fn edit(
 
 /// Go `tspath.Path(s)`.
 pub fn path(s: &str) -> ts_goport::frontend::tspath::Path {
-    ts_goport::frontend::tspath::Path(s.to_string())
+    ts_goport::frontend::tspath::Path::from(s.to_string())
 }
 
 /// Go `len(session.Snapshot().ProjectCollection.Projects())`.

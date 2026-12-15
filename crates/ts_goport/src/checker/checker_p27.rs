@@ -1304,8 +1304,8 @@ impl Checker {
 
     // Go: checker/checker.go:25524 getConditionalFlowTypeOfType
     pub fn get_conditional_flow_type_of_type(&mut self, t: TypeId, mut node: Node) -> TypeId {
-        // PERF: the loop finds something only in these two places. From a source
-        // file or its last token it reads the nil parent of the file, as Go.
+        // PERF: the loop finds something only in these two places. From the
+        // file and its last token it comes to the nil parent of the file.
         if !may_be_in(node, NodeFlags::IN_TRUE_OR_MAPPED_TYPE)
             && !matches!(node.kind(), SyntaxKind::SourceFile | SyntaxKind::EndOfFile)
         {

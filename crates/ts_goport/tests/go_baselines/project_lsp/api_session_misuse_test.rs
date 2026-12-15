@@ -302,7 +302,7 @@ fn a_handle_of(kind: SyntaxKind) -> NodeHandle {
     let file = parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: "/index-table/a.ts".to_string(),
-            path: Path("/index-table/a.ts".to_string()),
+            path: Path::from("/index-table/a.ts"),
             ..Default::default()
         },
         A_TEXT,

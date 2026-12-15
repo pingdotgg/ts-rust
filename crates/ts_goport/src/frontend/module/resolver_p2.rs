@@ -1593,6 +1593,42 @@ pub fn match_pattern_or_exact(patterns: &ParsedPatterns, candidate: &str) -> Pat
 // (https://nodejs.org/api/modules.html#all-together), but it seems that module paths ending
 // in `.` are actually normalized to `./` before proceeding with the resolution algorithm.
 pub fn normalize_path_for_cjs_resolution(containing_directory: &str, module_name: &str) -> String {
+    if let Some(path) = append_relative_name(containing_directory, module_name) {
+        debug_assert_eq!(
+            path,
+            normalize_any_path_for_cjs_resolution(containing_directory, module_name)
+        );
+        return path;
+    }
+    normalize_any_path_for_cjs_resolution(containing_directory, module_name)
+}
+
+/// `normalize_path_for_cjs_resolution` of a name with "./" and "../" only at
+/// its start, from a normal directory. `None` for other names.
+// PERF: this is nearly every relative import. It makes one string.
+fn append_relative_name(containing_directory: &str, module_name: &str) -> Option<String> {
+    let mut directory = containing_directory;
+    if !directory.starts_with('/')
+        || directory.len() > 1 && directory.ends_with('/')
+        || !is_normalized_path(directory)
+    {
+        return None;
+    }
+    let mut name = module_name;
+    loop {
+        if let Some(rest) = name.strip_prefix("./") {
+            name = rest;
+        } else if let Some(rest) = name.strip_prefix("../") {
+            name = rest;
+            // The parent of the root is the root.
+            directory = &directory[..directory.rfind('/').unwrap_or(0).max(1)];
+        } else {
+            return append_relative_to_normal_directory(directory, name);
+        }
+    }
+}
+
+fn normalize_any_path_for_cjs_resolution(containing_directory: &str, module_name: &str) -> String {
     // ts#64159: a name with a trailing separator is encoded as a directory
     // (Go resolutionCandidateFromDirectoryPath).
     let combined = combine_paths(

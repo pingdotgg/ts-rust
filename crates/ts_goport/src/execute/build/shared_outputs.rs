@@ -84,7 +84,7 @@ impl<'a> PathKeys<'a> {
         let read_link: fn(&str) -> Option<String> = if self.os { os_read_link } else { |_| None };
         let path = get_normalized_absolute_path(name, &self.compare.current_directory);
         let real = real_path(self.fs, read_link, &path)?;
-        Some(to_path(&real, "", self.compare.use_case_sensitive_file_names).0)
+        Some(to_path(&real, "", self.compare.use_case_sensitive_file_names).into_string())
     }
 
     /// `key` of the build info file `name`. None also when the file exists
