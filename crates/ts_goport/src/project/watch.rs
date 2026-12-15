@@ -194,17 +194,22 @@ fn watcher_id_add(delta: u64) -> u64 {
 // `mu` is dropped; `computeWatchersOnce` is a `Cell<bool>` guard, and the
 // fields that `Watchers` writes are `Cell` / `RefCell`.
 pub struct WatchedFiles<T> {
-    pub name: String,
-    pub watch_kind: lsproto::WatchKind,
-    pub has_relative_pattern_capability: bool,
     pub compute_glob_patterns: Rc<dyn Fn(&T) -> PatternsAndIgnored>,
-
     pub input: T,
-    pub compute_watchers_once: Cell<bool>,
-    pub workspace_watchers: RefCell<Vec<lsproto::FileSystemWatcher>>,
-    pub outside_workspace_watchers: RefCell<Vec<lsproto::FileSystemWatcher>>,
-    pub ignored: RefCell<FxHashSet<String>>,
-    pub id: Cell<u64>,
+    state: WatchState,
+}
+
+/// The fields of Go `WatchedFiles[T]` that do not depend on `T`. So the code
+/// that uses them has one copy.
+struct WatchState {
+    name: String,
+    watch_kind: lsproto::WatchKind,
+    has_relative_pattern_capability: bool,
+    compute_watchers_once: Cell<bool>,
+    workspace_watchers: RefCell<Vec<lsproto::FileSystemWatcher>>,
+    outside_workspace_watchers: RefCell<Vec<lsproto::FileSystemWatcher>>,
+    ignored: RefCell<FxHashSet<String>>,
+    id: Cell<u64>,
 }
 
 // Go: project/watch.go:175 NewWatchedFiles
@@ -216,16 +221,18 @@ pub fn new_watched_files<T: Default>(
     compute_glob_patterns: Rc<dyn Fn(&T) -> PatternsAndIgnored>,
 ) -> Rc<WatchedFiles<T>> {
     Rc::new(WatchedFiles {
-        id: Cell::new(watcher_id_add(1)),
-        name: name.to_string(),
-        watch_kind,
-        has_relative_pattern_capability,
         compute_glob_patterns,
         input: T::default(),
-        compute_watchers_once: Cell::new(false),
-        workspace_watchers: RefCell::new(Vec::new()),
-        outside_workspace_watchers: RefCell::new(Vec::new()),
-        ignored: RefCell::new(FxHashSet::default()),
+        state: WatchState {
+            id: Cell::new(watcher_id_add(1)),
+            name: name.to_string(),
+            watch_kind,
+            has_relative_pattern_capability,
+            compute_watchers_once: Cell::new(false),
+            workspace_watchers: RefCell::new(Vec::new()),
+            outside_workspace_watchers: RefCell::new(Vec::new()),
+            ignored: RefCell::new(FxHashSet::default()),
+        },
     })
 }
 
@@ -281,14 +288,14 @@ pub struct Watchers {
     pub ignored_paths: FxHashSet<String>,
 }
 
-impl<T> WatchedFiles<T> {
-    // Go: project/watch.go:214 WatchedFiles.Watchers (ts#64832)
-    // PORT: Go returns the shared slices and map; the port returns copies.
-    pub fn watchers(&self) -> Watchers {
+impl WatchState {
+    /// Go `WatchedFiles.Watchers`. `compute_glob_patterns` is that Go field
+    /// with its input.
+    fn watchers(&self, compute_glob_patterns: &dyn Fn() -> PatternsAndIgnored) -> Watchers {
         // Go: w.computeWatchersOnce.Do(...)
         if !self.compute_watchers_once.get() {
             self.compute_watchers_once.set(true);
-            let mut result = (self.compute_glob_patterns)(&self.input);
+            let mut result = compute_glob_patterns();
             // Never ask the client to watch network locations; see nativepath.IsNetworkPath.
             result
                 .patterns_inside_workspace
@@ -370,6 +377,15 @@ impl<T> WatchedFiles<T> {
             ignored_paths: self.ignored.borrow().clone(),
         }
     }
+}
+
+impl<T> WatchedFiles<T> {
+    // Go: project/watch.go:214 WatchedFiles.Watchers (ts#64832)
+    // PORT: Go returns the shared slices and map; the port returns copies.
+    pub fn watchers(&self) -> Watchers {
+        self.state
+            .watchers(&|| (self.compute_glob_patterns)(&self.input))
+    }
 
     // Go: project/watch.go:271 WatchedFiles.ID
     // PORT: Go allows a nil receiver; call as `WatchedFiles::id(w.as_deref())`.
@@ -382,12 +398,12 @@ impl<T> WatchedFiles<T> {
 
     // Go: project/watch.go:278 WatchedFiles.Name
     pub fn name(&self) -> String {
-        self.name.clone()
+        self.state.name.clone()
     }
 
     // Go: project/watch.go:282 WatchedFiles.WatchKind
     pub fn watch_kind(&self) -> lsproto::WatchKind {
-        self.watch_kind
+        self.state.watch_kind
     }
 
     // Go: project/watch.go:286 WatchedFiles.Clone
@@ -398,16 +414,18 @@ impl<T> WatchedFiles<T> {
     pub fn clone_(w: Option<&WatchedFiles<T>>, input: T) -> Option<Rc<WatchedFiles<T>>> {
         let w = w?;
         Some(Rc::new(WatchedFiles {
-            name: w.name.clone(),
-            watch_kind: w.watch_kind,
-            has_relative_pattern_capability: w.has_relative_pattern_capability,
             compute_glob_patterns: w.compute_glob_patterns.clone(),
-            workspace_watchers: RefCell::new(w.workspace_watchers.borrow().clone()),
-            outside_workspace_watchers: RefCell::new(w.outside_workspace_watchers.borrow().clone()),
             input,
-            compute_watchers_once: Cell::new(false),
-            ignored: RefCell::new(FxHashSet::default()),
-            id: Cell::new(0),
+            state: WatchState {
+                name: w.state.name.clone(),
+                watch_kind: w.state.watch_kind,
+                has_relative_pattern_capability: w.state.has_relative_pattern_capability,
+                workspace_watchers: w.state.workspace_watchers.clone(),
+                outside_workspace_watchers: w.state.outside_workspace_watchers.clone(),
+                compute_watchers_once: Cell::new(false),
+                ignored: RefCell::new(FxHashSet::default()),
+                id: Cell::new(0),
+            },
         }))
     }
 }

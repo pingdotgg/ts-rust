@@ -4724,6 +4724,13 @@ impl<V: Clone> StatMap<V> {
 
     /// The cached value of `path`, or `load()` stored as it.
     fn get_or_load(&self, path: &str, load: impl FnOnce() -> V) -> V {
+        let mut load = Some(load);
+        self.get_or_load_dyn(path, &mut || (load.take().expect("one load"))())
+    }
+
+    /// `get_or_load` with one copy for each type of value.
+    #[inline(never)]
+    fn get_or_load_dyn(&self, path: &str, load: &mut dyn FnMut() -> V) -> V {
         let loading = {
             let mut shard = lock(self.shard(path));
             match shard.get(path) {

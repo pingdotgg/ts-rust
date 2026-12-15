@@ -2627,9 +2627,30 @@ pub fn update_watch<T>(
     old_watcher: Option<&WatchedFiles<T>>,
     new_watcher: Option<&WatchedFiles<T>>,
 ) -> Vec<GoError> {
+    let old_watchers = old_watcher.map(|w| move || w.watchers());
+    let new_watchers = new_watcher.map(|w| move || w.watchers());
+    update_watchers(
+        ctx,
+        session,
+        logger,
+        old_watchers.as_ref().map(|watchers| watchers as _),
+        new_watchers.as_ref().map(|watchers| watchers as _),
+    )
+}
+
+/// `update_watch` with one copy for all watched files. The watchers are
+/// `WatchedFiles::watchers`.
+#[inline(never)]
+fn update_watchers(
+    ctx: &Context,
+    session: &Session,
+    logger: &Option<Rc<dyn logging::Logger>>,
+    old_watcher: Option<&dyn Fn() -> Watchers>,
+    new_watcher: Option<&dyn Fn() -> Watchers>,
+) -> Vec<GoError> {
     let mut errors: Vec<GoError> = Vec::new();
     if let Some(new_watcher) = new_watcher {
-        let w = new_watcher.watchers();
+        let w = new_watcher();
         let mut watchers = w.workspace_watchers.clone();
         watchers.extend(w.outside_workspace_watchers.iter().cloned());
         if !watchers.is_empty() {
@@ -2694,7 +2715,7 @@ pub fn update_watch<T>(
         }
     }
     if let Some(old_watcher) = old_watcher {
-        let w = old_watcher.watchers();
+        let w = old_watcher();
         let mut watchers = w.workspace_watchers.clone();
         watchers.extend(w.outside_workspace_watchers.iter().cloned());
         if !watchers.is_empty() {

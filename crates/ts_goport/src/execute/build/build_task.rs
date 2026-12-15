@@ -427,6 +427,11 @@ impl<T: Send + 'static> Drop for DropInBackground<T> {
 /// here when that thread cannot start. A value still queued at exit is not
 /// freed.
 pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
+    drop_box_in_background(Box::new(value));
+}
+
+/// `drop_in_background` with one copy for all types.
+fn drop_box_in_background(value: Box<dyn Send>) {
     // wasm32-wasip1 has no threads, so the thread cannot start. Saying so
     // leaves the thread out of the wasm module.
     if cfg!(target_family = "wasm") {
@@ -448,7 +453,6 @@ pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
             .ok()
             .map(|_| Mutex::new(send))
     });
-    let value: Garbage = Box::new(value);
     let unsent = match queue {
         Some(send) => send
             .lock()
