@@ -1707,19 +1707,6 @@ impl Checker {
         })
     }
 
-    // Go: checker/checker.go:22573 isDeclarationContainedBy
-    pub fn is_declaration_contained_by(&self, symbol: SymbolId, container: SymbolId) -> bool {
-        let declaration = symbol.value_declaration();
-        if declaration.is_some() {
-            for d in container.declarations() {
-                if declaration.loc().contained_by(d.loc()) {
-                    return true;
-                }
-            }
-        }
-        false
-    }
-
     /// `is_declaration_contained_by` with the container's declaration ranges
     /// already read (`get_named_members`).
     fn is_declaration_contained_in(

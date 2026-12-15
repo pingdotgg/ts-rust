@@ -320,20 +320,6 @@ impl Checker {
         self.get_or_create_type_from_signature(instantiated)
     }
 
-    // Go: checker/checker.go:7869 getOuterInferenceTypeParameters
-    pub fn get_outer_inference_type_parameters(&self) -> Vec<TypeId> {
-        let mut result: Vec<TypeId> = Vec::new();
-        for i in 0..self.inference_context_infos.len() {
-            let context = self.inference_context_infos[i].context;
-            if context.is_some() {
-                for info in &self.inference_context(context).inferences {
-                    result.push(info.type_parameter);
-                }
-            }
-        }
-        result
-    }
-
     // Go: checker/checker.go:7882 getUniqueTypeParameters
     pub fn get_unique_type_parameters(
         &mut self,

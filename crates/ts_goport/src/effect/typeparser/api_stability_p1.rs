@@ -1254,26 +1254,6 @@ impl ApiStabilityAnalysis {
     }
 }
 
-// Go: typeparser/api_stability.go apiStabilityUsedOf
-/// apiStabilityUsedOf converts a stored symbol surface into the public result
-/// for a symbol-rooted query, excluding the root symbol's own finding. It is the
-/// settlement-test entry point; the session accessors build the richer own-tag
-/// identity, which also excludes a root's tagged signature declaration.
-pub fn api_stability_used_of(
-    c: &Checker,
-    surface: &ApiStabilitySurface,
-    owner: SymbolId,
-) -> ApiStabilityUsed {
-    api_stability_used_of_own(
-        c,
-        surface,
-        ApiStabilityOwnTag {
-            symbol: owner,
-            ..Default::default()
-        },
-    )
-}
-
 // Go: typeparser/api_stability.go apiStabilityUsedOfOwn
 /// apiStabilityUsedOfOwn converts a stored surface into the public result,
 /// skipping every finding that is the root's own declared tag. The stored

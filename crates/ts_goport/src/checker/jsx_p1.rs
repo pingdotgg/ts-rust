@@ -19,71 +19,24 @@ pub struct JsxElementLinks {
 }
 
 // Go: checker/jsx.go:42 JsxNames
-// PORT: Go `var JsxNames = struct{...}{...}`. Two spellings are provided so
-// both `JsxNames.intrinsic_elements` (the value, like Go) and
-// `JsxNames::INTRINSIC_ELEMENTS` (associated consts) work. The braced struct
-// `JsxNames {}` lives in the type namespace and the const `JsxNames` lives in
-// the value namespace, so they do not clash.
-#[derive(Clone, Copy, Debug)]
-pub struct JsxNamesValues {
-    pub jsx: &'static str,
-    pub intrinsic_elements: &'static str,
-    pub element_class: &'static str,
-    pub element_attributes_property_name_container: &'static str,
-    pub element_children_attribute_name_container: &'static str,
-    pub element: &'static str,
-    pub element_type: &'static str,
-    pub intrinsic_attributes: &'static str,
-    pub intrinsic_class_attributes: &'static str,
-    pub library_managed_attributes: &'static str,
-}
+pub mod jsx_names {
+    use goport_cell::atom::Known;
 
-#[allow(non_upper_case_globals)]
-pub const JsxNames: JsxNamesValues = JsxNamesValues {
-    jsx: "JSX",
-    intrinsic_elements: "IntrinsicElements",
-    element_class: "ElementClass",
-    element_attributes_property_name_container: "ElementAttributesProperty",
-    element_children_attribute_name_container: "ElementChildrenAttribute",
-    element: "Element",
-    element_type: "ElementType",
-    intrinsic_attributes: "IntrinsicAttributes",
-    intrinsic_class_attributes: "IntrinsicClassAttributes",
-    library_managed_attributes: "LibraryManagedAttributes",
-};
-
-pub struct JsxNames {}
-
-impl JsxNames {
-    pub const JSX: &'static str = "JSX";
-    pub const INTRINSIC_ELEMENTS: &'static str = "IntrinsicElements";
-    pub const ELEMENT_CLASS: &'static str = "ElementClass";
-    pub const ELEMENT_ATTRIBUTES_PROPERTY_NAME_CONTAINER: &'static str =
-        "ElementAttributesProperty";
-    pub const ELEMENT_CHILDREN_ATTRIBUTE_NAME_CONTAINER: &'static str = "ElementChildrenAttribute";
-    pub const ELEMENT: &'static str = "Element";
-    pub const ELEMENT_TYPE: &'static str = "ElementType";
-    pub const INTRINSIC_ATTRIBUTES: &'static str = "IntrinsicAttributes";
-    pub const INTRINSIC_CLASS_ATTRIBUTES: &'static str = "IntrinsicClassAttributes";
-    pub const LIBRARY_MANAGED_ATTRIBUTES: &'static str = "LibraryManagedAttributes";
-}
-
-// Go: checker/jsx.go:66 ReactNames
-// PORT: same two spellings as `JsxNames`.
-#[derive(Clone, Copy, Debug)]
-pub struct ReactNamesValues {
-    pub fragment: &'static str,
-}
-
-#[allow(non_upper_case_globals)]
-pub const ReactNames: ReactNamesValues = ReactNamesValues {
-    fragment: "Fragment",
-};
-
-pub struct ReactNames {}
-
-impl ReactNames {
-    pub const FRAGMENT: &'static str = "Fragment";
+    pub const JSX: Known = Known::new("JSX");
+    pub const INTRINSIC_ELEMENTS: Known = Known::new("IntrinsicElements");
+    pub const ELEMENT_CLASS: Known = Known::new("ElementClass");
+    pub const ELEMENT_ATTRIBUTES_PROPERTY_NAME_CONTAINER: Known =
+        Known::new("ElementAttributesProperty");
+    pub const ELEMENT_CHILDREN_ATTRIBUTE_NAME_CONTAINER: Known =
+        Known::new("ElementChildrenAttribute");
+    pub const ELEMENT: Known = Known::new("Element");
+    pub const ELEMENT_TYPE: Known = Known::new("ElementType");
+    pub const INTRINSIC_ATTRIBUTES: Known = Known::new("IntrinsicAttributes");
+    pub const INTRINSIC_CLASS_ATTRIBUTES: Known = Known::new("IntrinsicClassAttributes");
+    pub const LIBRARY_MANAGED_ATTRIBUTES: Known = Known::new("LibraryManagedAttributes");
+    pub const CHILDREN: Known = Known::new("children");
+    // Go: checker/jsx.go:66 ReactNames
+    pub const FRAGMENT: Known = Known::new("Fragment");
 }
 
 impl Checker {
@@ -394,7 +347,7 @@ impl Checker {
         let jsx_children_property_name = self.get_jsx_element_children_property_name(jsx_namespace);
         if !(attributes_type.is_some()
             && !self.is_type_any(attributes_type)
-            && jsx_children_property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str()
+            && jsx_children_property_name != INTERNAL_SYMBOL_NAME_MISSING
             && !jsx_children_property_name.is_empty())
         {
             return TypeId::NIL;
@@ -405,7 +358,7 @@ impl Checker {
             .position(|&c| c == child)
             .map_or(-1, |i| i as i32);
         let child_field_type = self
-            .get_type_of_property_of_contextual_type(attributes_type, &jsx_children_property_name);
+            .get_type_of_property_of_contextual_type(attributes_type, jsx_children_property_name);
         if child_field_type.is_nil() {
             return TypeId::NIL;
         }
@@ -443,8 +396,7 @@ impl Checker {
         let jsx_namespace = self.get_jsx_namespace_at(node);
         // PERF (jsxname1): the children name is interned once, so each member
         // compares name ids, and the lookups below take each symbol's `Name`.
-        let jsx_children_property_name =
-            Name::from(self.get_jsx_element_children_property_name(jsx_namespace));
+        let jsx_children_property_name = self.get_jsx_element_children_property_name(jsx_namespace);
         let mut discriminant_properties: Vec<Node> = Vec::new();
         for p in node.properties() {
             let symbol = p.symbol();
@@ -526,8 +478,8 @@ impl Checker {
             let containing_element = node.parent().parent(); // Containing JSXElement
             let jsx_namespace = self.get_jsx_namespace_at(node);
             let mut children_prop_name = self.get_jsx_element_children_property_name(jsx_namespace);
-            if children_prop_name == INTERNAL_SYMBOL_NAME_MISSING.as_str() {
-                children_prop_name = "children".to_string();
+            if children_prop_name == INTERNAL_SYMBOL_NAME_MISSING {
+                children_prop_name = jsx_names::CHILDREN.into();
             }
             let children_name_type = self.get_string_literal_type(&children_prop_name);
             let children_target_type = self.get_indexed_access_type(target, children_name_type);
@@ -569,7 +521,6 @@ impl Checker {
             let get_invalid_textual_child_diagnostic: JsxInvalidTextDiagnosticFn = {
                 let invalid_text_diagnostic = invalid_text_diagnostic.clone();
                 let tag_name = node.parent().tag_name();
-                let children_prop_name = children_prop_name.clone();
                 Rc::new(move |c: &mut Checker| {
                     if invalid_text_diagnostic.borrow().is_none() {
                         let tag_name_text = get_text_of_node(tag_name);
@@ -1033,7 +984,7 @@ impl Checker {
             self.source_file_links.get(file).jsx_fragment_type = error_type;
             return error_type;
         }
-        if jsx_factory_symbol.name() == ReactNames.fragment {
+        if jsx_factory_symbol.name() == jsx_names::FRAGMENT {
             let t = self.get_type_of_symbol(jsx_factory_symbol);
             self.source_file_links.get(file).jsx_fragment_type = t;
             return t;
@@ -1046,7 +997,7 @@ impl Checker {
         let react_exports = self.get_exports_of_symbol(resolved_alias);
         let type_symbol = self.get_symbol(
             react_exports,
-            ReactNames.fragment,
+            jsx_names::FRAGMENT,
             SymbolFlags::BLOCK_SCOPED_VARIABLE,
         );
         let t = if type_symbol.is_some() {
@@ -1404,7 +1355,7 @@ impl Checker {
                             attribute_symbol,
                         );
                     }
-                    if attribute_decl.name().text() == jsx_children_property_name {
+                    if attribute_decl.name().text_is(&jsx_children_property_name) {
                         explicitly_specify_children_attribute = true;
                     }
                     if contextual_type.is_some()
@@ -1520,7 +1471,7 @@ impl Checker {
             let child_types: Vec<TypeId> =
                 self.check_jsx_children(opening_like_element.parent(), check_mode);
             if !has_spread_any_type
-                && jsx_children_property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str()
+                && jsx_children_property_name != INTERNAL_SYMBOL_NAME_MISSING
                 && !jsx_children_property_name.is_empty()
             {
                 // Error if there is a attribute named "children" explicitly specified and children element.
@@ -1542,13 +1493,13 @@ impl Checker {
                     if contextual_type.is_some() {
                         children_contextual_type = self.get_type_of_property_of_contextual_type(
                             contextual_type,
-                            &jsx_children_property_name,
+                            jsx_children_property_name,
                         );
                     }
                 }
                 // If there are children in the body of JSX element, create dummy attribute "children" with the union of children types so that it will pass the attribute checking process
                 let children_prop_symbol =
-                    self.new_symbol(SymbolFlags::PROPERTY, &jsx_children_property_name);
+                    self.new_symbol(SymbolFlags::PROPERTY, jsx_children_property_name);
                 // Go `links := c.valueSymbolLinks.Get(childrenPropSymbol)` gives the id here.
                 self.value_symbol_links.get_by_id(children_prop_symbol);
                 let resolved_type;
@@ -1569,9 +1520,7 @@ impl Checker {
                     .get_by_id(children_prop_symbol)
                     .resolved_type = resolved_type;
                 // Fake up a property declaration for the children
-                let children_name = self
-                    .factory
-                    .new_identifier(jsx_children_property_name.clone());
+                let children_name = self.factory.new_identifier(jsx_children_property_name);
                 let value_declaration = self.factory.new_property_signature_declaration(
                     ModifierList::NIL,
                     children_name,
@@ -1583,11 +1532,7 @@ impl Checker {
                 set_node_parent(value_declaration, attribute_parent);
                 value_declaration.set_symbol(children_prop_symbol);
                 let child_prop_map = SymbolTable::new(&self.heap);
-                child_prop_map.set(
-                    &self.heap,
-                    &jsx_children_property_name,
-                    children_prop_symbol,
-                );
+                child_prop_map.set(&self.heap, jsx_children_property_name, children_prop_symbol);
                 let children_type =
                     self.new_anonymous_type(attributes_symbol, child_prop_map, &[], &[], &[]);
                 let propagating =
@@ -1668,7 +1613,10 @@ impl Checker {
                 self.error(
                     caller,
                     diag::Property_0_does_not_exist_on_type_1,
-                    args![value, "JSX.".to_string() + JsxNames.intrinsic_elements],
+                    args![
+                        value,
+                        format!("JSX.{}", jsx_names::INTRINSIC_ELEMENTS.as_str())
+                    ],
                 );
                 return Vec::new();
             }

@@ -1025,18 +1025,6 @@ impl Checker {
             .any(|e| e.name().is_some() && self.is_some_symbol_assigned_worker(e.name()))
     }
 
-    // Go: checker/checker.go:32128 getTargetType
-    // PORT: Go has both a package func `getTargetType` (checker.go:20002, ported in
-    // checker_p22 as `Checker::get_target_type`) and this method with identical logic.
-    // Both would be `get_target_type` on `Checker`, so this one gets a `_method` suffix.
-    // Callers of either Go form can use `get_target_type`.
-    pub fn get_target_type_method(&self, t: TypeId) -> TypeId {
-        if t.object_flags().intersects(ObjectFlags::REFERENCE) {
-            return t.as_type_reference().target();
-        }
-        t
-    }
-
     // Go: checker/checker.go:32135 getNarrowableTypeForReference
     pub fn get_narrowable_type_for_reference(
         &mut self,

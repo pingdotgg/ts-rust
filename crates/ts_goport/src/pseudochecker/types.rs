@@ -95,11 +95,6 @@ pub fn pseudo_type_null() -> Rc<PseudoType> {
     PSEUDO_TYPE_NULL.with(Rc::clone)
 }
 
-// Go: pseudochecker/type.go:73 PseudoTypeAny
-pub fn pseudo_type_any() -> Rc<PseudoType> {
-    PSEUDO_TYPE_ANY.with(Rc::clone)
-}
-
 // Go: pseudochecker/type.go:74 PseudoTypeString
 pub fn pseudo_type_string() -> Rc<PseudoType> {
     PSEUDO_TYPE_STRING.with(Rc::clone)

@@ -418,13 +418,6 @@ pub fn is_in_name_of_expression_with_type_arguments_or_heritage_type_reference(
         || is_name_of_heritage_clause_type_reference(node)
 }
 
-impl Checker {
-    // Go: checker/utilities.go:1276 getIndexSymbolFromSymbolTable
-    pub fn get_index_symbol_from_symbol_table(&self, symbol_table: SymbolTable) -> SymbolId {
-        symbol_table.get(INTERNAL_SYMBOL_NAME_INDEX)
-    }
-}
-
 // Go: checker/utilities.go:1282 expressionResultIsUnused
 // Indicates whether the result of an `Expression` will be unused.
 // NOTE: This requires a node with a valid `parent` pointer.
@@ -594,23 +587,6 @@ impl Checker {
                 0
             }
     }
-}
-
-// Go: checker/utilities.go:1395 minAndMax
-pub fn min_and_max<T: Copy>(slice: &[T], mut get_value: impl FnMut(T) -> i32) -> (i32, i32) {
-    let mut min_value = 0;
-    let mut max_value = 0;
-    for (i, &element) in slice.iter().enumerate() {
-        let value = get_value(element);
-        if i == 0 {
-            min_value = value;
-            max_value = value;
-        } else {
-            min_value = min_value.min(value);
-            max_value = max_value.max(value);
-        }
-    }
-    (min_value, max_value)
 }
 
 // Go: checker/utilities.go:1410 FeatureMapEntry
@@ -1302,18 +1278,6 @@ impl Checker {
             self.packages_map = FxHashMap::clone(&crate::program::get_packages_map());
         }
         &self.packages_map
-    }
-
-    // Go: checker/utilities.go:1816 typesPackageExists
-    pub fn types_package_exists(&mut self, package_name: &str) -> bool {
-        let packages_map = self.get_packages_map();
-        packages_map.contains_key(&tspath_up2::get_types_package_name(package_name))
-    }
-
-    // Go: checker/utilities.go:1822 packageBundlesTypes
-    pub fn package_bundles_types(&mut self, package_name: &str) -> bool {
-        let packages_map = self.get_packages_map();
-        packages_map.get(package_name).copied().unwrap_or(false)
     }
 }
 

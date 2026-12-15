@@ -1011,11 +1011,6 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:27249 compareTypeIds
-pub fn compare_type_ids(t1: TypeId, t2: TypeId) -> i32 {
-    t1.id() as i32 - t2.id() as i32
-}
-
 impl Checker {
     // Go: checker/checker.go:27253 checkCrossProductUnion
     pub fn check_cross_product_union(&mut self, types: &[TypeId]) -> bool {

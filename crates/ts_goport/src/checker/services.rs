@@ -180,44 +180,6 @@ impl Checker {
         self.symbols_to_array(exports)
     }
 
-    // Go: checker/services.go:135 ForEachExportAndPropertyOfModule
-    // PORT: Go ranges over Go maps; the tables keep insertion order.
-    pub fn for_each_export_and_property_of_module(
-        &mut self,
-        module_symbol: SymbolId,
-        cb: &mut dyn FnMut(&mut Checker, SymbolId, &str),
-    ) {
-        let exports = self.get_exports_of_module(module_symbol);
-        for (key, exported_symbol) in exports.iter() {
-            if !is_reserved_member_name(&key) {
-                cb(self, exported_symbol, &key);
-            }
-        }
-
-        let export_equals =
-            self.resolve_external_module_symbol(module_symbol, false /*dontResolveAlias*/);
-        if export_equals == module_symbol {
-            return;
-        }
-
-        let type_of_symbol = self.get_type_of_symbol(export_equals);
-        if !self.should_treat_properties_of_external_module_as_exports(type_of_symbol) {
-            return;
-        }
-
-        // forEachPropertyOfType
-        let reduced_type = self.get_reduced_apparent_type(type_of_symbol);
-        if !reduced_type.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
-            return;
-        }
-        let members = self.resolve_structured_type_members(reduced_type).members();
-        for (name, symbol) in members.iter() {
-            if self.is_named_member(symbol, &name) {
-                cb(self, symbol, &name);
-            }
-        }
-    }
-
     // Go: checker/services.go:164 IsValidPropertyAccess
     pub fn is_valid_property_access_exported(&mut self, node: Node, property_name: &str) -> bool {
         self.is_valid_property_access(node, property_name)
@@ -1297,10 +1259,8 @@ impl Checker {
 
     // Go: checker/services.go:857 GetJsxIntrinsicTagNamesAt
     // Returns all the properties of the Jsx.IntrinsicElements interface.
-    // PORT: Go `JsxNames.IntrinsicElements` is the string "IntrinsicElements"
-    // (as in jsx_p2.rs).
     pub fn get_jsx_intrinsic_tag_names_at(&mut self, location: Node) -> Vec<SymbolId> {
-        let intrinsics = self.get_jsx_type("IntrinsicElements", location);
+        let intrinsics = self.get_jsx_type(jsx_names::INTRINSIC_ELEMENTS, location);
         if intrinsics.is_nil() {
             return Vec::new();
         }

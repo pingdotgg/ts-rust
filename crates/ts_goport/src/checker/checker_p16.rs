@@ -510,23 +510,6 @@ pub fn get_adjusted_node_for_error(node: Node) -> Node {
     node
 }
 
-impl Checker {
-    // Go: checker/checker.go:14546 lookupOrIssueError
-    // PORT: Go (#4825) returns `c.addDiagnostic(NewDiagnosticForNode(...))`:
-    // `Add` finds an equal stored diagnostic, so there is no `Lookup`. That is
-    // the body of `error`, which returns a clone of the stored diagnostic. A
-    // caller that changes the stored entry inlines this call (see
-    // `add_duplicate_declaration_error`).
-    pub fn lookup_or_issue_error(
-        &mut self,
-        location: Node,
-        message: &'static Message,
-        args: Vec<String>,
-    ) -> Diagnostic {
-        self.error(location, message, args)
-    }
-}
-
 // Go: checker/checker.go:14550 getFirstDeclaration
 fn get_first_declaration(symbol: SymbolId) -> Node {
     let declarations = symbol.declarations();

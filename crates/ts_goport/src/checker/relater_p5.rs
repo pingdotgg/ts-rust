@@ -1673,11 +1673,10 @@ impl Checker {
         {
             let target_types = target.types();
             let error_node = r.borrow().error_node;
-            // PORT: Go `JsxNames.IntrinsicAttributes` and
-            // `JsxNames.IntrinsicClassAttributes` are these string constants.
-            let intrinsic_attributes = self.get_jsx_type("IntrinsicAttributes", error_node);
+            let intrinsic_attributes =
+                self.get_jsx_type(jsx_names::INTRINSIC_ATTRIBUTES, error_node);
             let intrinsic_class_attributes =
-                self.get_jsx_type("IntrinsicClassAttributes", error_node);
+                self.get_jsx_type(jsx_names::INTRINSIC_CLASS_ATTRIBUTES, error_node);
             if !self.is_error_type(intrinsic_attributes)
                 && !self.is_error_type(intrinsic_class_attributes)
                 && (target_types.contains(&intrinsic_attributes)

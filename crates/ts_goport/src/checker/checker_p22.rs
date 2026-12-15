@@ -407,24 +407,6 @@ impl Checker {
         false
     }
 
-    // Go: checker/checker.go:20229 findIndexInfo
-    // PORT: Go has both a package-level `findIndexInfo` (checker.go:19594,
-    // ported elsewhere as `Checker::find_index_info`) and this `*Checker`
-    // method with the same body. Both would be `find_index_info`, so this
-    // method gets a `_method` suffix.
-    pub fn find_index_info_method(
-        &self,
-        index_infos: &[IndexInfoId],
-        key_type: TypeId,
-    ) -> IndexInfoId {
-        for &info in index_infos {
-            if info.key_type() == key_type {
-                return info;
-            }
-        }
-        IndexInfoId::NIL
-    }
-
     // Go: checker/checker.go:20238 getIndexSymbol
     pub fn get_index_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         let members = self.get_members_of_symbol(symbol);
