@@ -2,8 +2,8 @@
 //! values that regular expression `\p{...}` escapes accept.
 
 use crate::frontend::prelude::*;
+use goport_cell::once::LazyLock;
 use goport_util::packed::{self, Reader};
-use std::sync::LazyLock;
 
 // PORT: Go builds these as `map[string]string` and `collections.Set[string]`
 // package vars. Rust keeps them as lists in Go source order and looks them up

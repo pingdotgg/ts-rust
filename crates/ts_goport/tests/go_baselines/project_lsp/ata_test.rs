@@ -624,7 +624,7 @@ child_test! {
 
 /// Go `lsutil.ParseUserPreferences(config)`.
 fn parse_prefs(config: Vec<(&str, LspAny)>) -> lsutil::UserPreferences {
-    let items: indexmap::IndexMap<String, LspAny> = config
+    let items: goport_cell::index_map::IndexMap<String, LspAny> = config
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();

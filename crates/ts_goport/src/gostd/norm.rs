@@ -17,7 +17,7 @@
 //! `parts/goport_util/build.rs` packs them, the NFC and the NFKC tables apart.
 
 use crate::packed::unpack_bytes;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: unicode/norm/normalize.go:35 Form
 /// A Form denotes a canonical representation of Unicode code points.

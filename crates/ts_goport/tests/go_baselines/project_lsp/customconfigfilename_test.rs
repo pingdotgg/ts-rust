@@ -142,7 +142,7 @@ child_test! {
 
 /// Go `lsutil.ParseUserPreferences(map[string]any{"js/ts": {"customConfigFileName": name}})`.
 fn parse_custom_config_file_name(name: &str) -> lsutil::UserPreferences {
-    let mut items = indexmap::IndexMap::new();
+    let mut items = goport_cell::index_map::IndexMap::new();
     items.insert(
         "js/ts".to_string(),
         lsp_object(vec![(

@@ -6,10 +6,11 @@ mod catalog;
 mod effect_catalog;
 
 use crate::packed::unpack;
+use goport_cell::once::OnceLock;
 use std::{
     error::Error,
     fmt,
-    sync::{Mutex, OnceLock, PoisonError},
+    sync::{Mutex, PoisonError},
 };
 
 pub use catalog::CATALOG;

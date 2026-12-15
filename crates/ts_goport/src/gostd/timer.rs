@@ -13,7 +13,7 @@
 
 use crate::prelude::*;
 
-use crate::gostd::chan::{Receiver, SyncSender, TrySendError, sync_channel};
+use goport_cell::channel::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 

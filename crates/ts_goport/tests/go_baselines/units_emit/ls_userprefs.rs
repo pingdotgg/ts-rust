@@ -4,7 +4,7 @@
 //! that Go file are in `ls_tests.rs`.
 
 use super::{Subtests, assert_equal};
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use ts_goport::frontend::json_ext::LspAny;
 use ts_goport::ls::lsutil::parse_user_preferences;
 use ts_goport::options::Tristate;

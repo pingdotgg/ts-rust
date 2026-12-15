@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use ts_goport::frontend::bundled;
 use ts_goport::frontend::json_ext::LspAny;
 use ts_goport::frontend::tspath;

@@ -19,6 +19,7 @@ use crate::frontend::tsoptions::{
 };
 use crate::frontend::tspath::{self, Path};
 use crate::frontend::vfs::{Fs, osvfs_fs};
+use goport_cell::once::OnceLock;
 
 /// The parts of the frontend program that checker code reads, for every
 /// thread. Made once on the loading thread, before any checker exists.

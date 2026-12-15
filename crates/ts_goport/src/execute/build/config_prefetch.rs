@@ -529,12 +529,12 @@ fn spawn_threads(shared: &Arc<Shared>, count: usize) {
     let spawned = std::thread::Builder::new()
         .name("goport-prefetch".to_string())
         .stack_size(crate::gostd::stack::max_stack_size())
-        .spawn(move || {
+        .spawn(crate::core::thread_main(move || {
             let others = count - 1;
             spawn_threads(&thread_shared, others - others / 2);
             spawn_threads(&thread_shared, others / 2);
             run_thread(&thread_shared);
-        });
+        }));
     if spawned.is_err() {
         lock(&shared.queue).threads -= count;
     }
@@ -988,7 +988,7 @@ mod tests {
             extensions_with_json: Vec::new(),
         };
         // A take that waits forever fails the test after the timeout.
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         std::thread::spawn(move || {
             let taken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 pool.take(&path, &inputs).is_some()

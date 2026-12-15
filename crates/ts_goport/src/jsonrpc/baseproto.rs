@@ -12,8 +12,8 @@
 use crate::jsonrpc::prelude::*;
 
 use crate::gostd::{GoError, errors, strconv};
+use goport_cell::once::LazyLock;
 use std::io::{BufRead, BufWriter, Read, Write};
-use std::sync::LazyLock;
 
 // Go: baseproto.go:16
 pub static ERR_INVALID_HEADER: LazyLock<GoError> =

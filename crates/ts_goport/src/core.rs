@@ -3,15 +3,10 @@
 //! A Go pointer to a shared object is a `Copy` handle here. Handle value
 //! zero is Go `nil`, so Go `x == nil` is `x.is_nil()`.
 
-use indexmap::IndexMap;
+/// The hasher of an `IndexMap` is always Fx, so these are other names for it.
+pub use goport_cell::index_map::{IndexMap as FxIndexMap, IndexSet as FxIndexSet};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::sync::Arc;
-
-/// `IndexMap` with the Fx hasher. Keys are small ids or short names, so Fx
-/// is faster than SipHash. Iteration order is still insertion order.
-pub type FxIndexMap<K, V> = IndexMap<K, V, FxBuildHasher>;
-/// `IndexSet` with the Fx hasher.
-pub type FxIndexSet<K> = indexmap::IndexSet<K, FxBuildHasher>;
 
 use crate::flags::{CheckFlags, FlowFlags, NodeFlags, SymbolFlags};
 
@@ -159,7 +154,7 @@ pub struct GoProgram {
     // PORT: the shell (this struct with its state) stays leaked, because
     // checker code keeps `&'static GoProgram` borrows. It holds only small
     // values; the per-version data is in the tables.
-    pub(crate) state: std::sync::OnceLock<crate::program::ProgramState>,
+    pub(crate) state: goport_cell::once::OnceLock<crate::program::ProgramState>,
 }
 
 static NEXT_PROGRAM_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
@@ -180,7 +175,8 @@ thread_local! {
 /// The program of a one-program process (`set_prog`). A thread with no
 /// current program reads it. A multi-program process never sets it, so a
 /// missed `enter_program` panics and does not read the wrong program.
-static DEFAULT: std::sync::OnceLock<&'static GoProgram> = std::sync::OnceLock::new();
+static DEFAULT: goport_cell::once::OnceLock<&'static GoProgram> =
+    goport_cell::once::OnceLock::new();
 
 /// Set by `register_program_version`. Then `set_prog` panics.
 static MULTI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

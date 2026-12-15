@@ -15,11 +15,12 @@ use crate::prelude::*;
 
 use crate::gostd::errors::{self, GoError};
 use crate::gostd::timer;
+use goport_cell::once::{LazyLock, OnceLock};
 use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Once, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once};
 use std::time::{Duration, Instant};
 
 // PORT: Go mutexes do not poison. A panic while a lock is held leaves the

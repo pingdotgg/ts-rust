@@ -3568,7 +3568,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
         ));
         let a = format!("{}/src/a.ts", dir.to_string_lossy().replace('\\', "/"));
         *PANIC_IN_JOB.lock().unwrap() = Some(a.clone());
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         std::thread::spawn(move || {
             set_load_prep(Some(true));
             let tsconfig = r#"{ "compilerOptions": { "module": "nodenext", "types": [],
@@ -3615,7 +3615,7 @@ declare module "user" { import { x } from "amb"; export const y: typeof x; }
             dir.to_string_lossy().replace('\\', "/")
         );
         *PANIC_IN_JOB.lock().unwrap() = Some(output.clone());
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         std::thread::spawn(move || {
             set_load_prep(Some(true));
             let (processed, dir, _) =

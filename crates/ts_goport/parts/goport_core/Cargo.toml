@@ -16,12 +16,9 @@ goport_util = { path = "../goport_util" }
 # The object heap: nodes, symbols, types, names, lists and tables.
 goport_cell = { path = "../goport_cell" }
 rustc-hash = "=2.1.2"
-indexmap = "=2.14.0"
-# The map of std, with lookups by a hash made before (raw-entry): the loader
-# finds the task data of a path with the hash that a parse worker made
-# (frontend/compiler/files_parser.rs `task_data_by_path`). indexmap uses the
-# same version.
-hashbrown = { version = "=0.17.1", default-features = false, features = ["raw-entry"] }
+# The crate behind `rustc_hash::FxHashMap` (crates/vendor/README.md), for its
+# `Entry` and its marker `Shared`.
+hashbrown = { version = "=0.17.1", default-features = false }
 memchr = "=2.8.2"
 smallvec = "=1.15.1"
 xxhash-rust = { version = "=0.8.15", features = ["xxh3"] }

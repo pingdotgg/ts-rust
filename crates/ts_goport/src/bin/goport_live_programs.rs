@@ -35,10 +35,11 @@
 //! A failed check or an unported hit panics. Exit codes: 0 when every check
 //! passes, 1 when one fails, 2 for a usage error.
 
+use goport_cell::channel as mpsc;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex};
 
 use ts_goport::emitter::program_emit::{WriteFile, WriteFileData};
 use ts_goport::execute::tsc::{

@@ -7,7 +7,7 @@ pub use crate::diag;
 pub use crate::go_assert;
 pub use crate::scanner_util::*;
 pub use crate::unported;
-pub use indexmap::{IndexMap, IndexSet};
+pub use goport_cell::index_map::{IndexMap, IndexSet};
 pub use rustc_hash::{FxHashMap, FxHashSet};
 pub use std::cell::RefCell;
 pub use std::rc::Rc;

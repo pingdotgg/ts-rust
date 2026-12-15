@@ -414,7 +414,7 @@ mod tests {
         Box::leak(Box::new(GoProgram {
             id: next_program_id(),
             options: Box::leak(Box::default()),
-            state: std::sync::OnceLock::new(),
+            state: goport_cell::once::OnceLock::new(),
         }))
     }
 

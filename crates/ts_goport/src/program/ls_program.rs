@@ -1114,12 +1114,12 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
     // With no thread, the pool makes the split.
     let Ok(split) = std::thread::Builder::new()
         .name("goport-split".to_string())
-        .spawn(move || {
+        .spawn(crate::core::thread_main(move || {
             if shares_files {
                 return inputs.fast_split(checker_count, skip_lib_check, |_| None);
             }
             (inputs.associations(checker_count, |_| None), None)
-        })
+        }))
     else {
         return;
     };

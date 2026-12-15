@@ -44,11 +44,11 @@ use crate::frontend::compiler;
 use crate::frontend::json_ext::AnyValue;
 use crate::frontend::json_shape::{Json, Shaped};
 use crate::frontend::tspath;
-use crate::gostd::chan;
 use crate::gostd::{Context, GoError};
 use crate::ls::search_thread;
 use crate::lsp::lsproto;
 use crate::lsp::lsproto::{HasLocation, HasLocations, HasTextDocumentPosition, HasTextDocumentURI};
+use goport_cell::channel as chan;
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
 

@@ -6,10 +6,11 @@
 
 use super::heaps::{NodeMemory, with_node_memory};
 use crate::prelude::*;
+use goport_cell::once::OnceLock;
 use std::any::Any;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The caches of one file. They go with the file.
 #[derive(Debug, Default)]

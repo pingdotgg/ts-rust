@@ -9,12 +9,13 @@ use crate::cmd::tsgo::api::run_api;
 use crate::cmd::tsgo::lsp::run_lsp;
 use crate::gostd::context::{self, CancelFunc};
 use crate::gostd::errors;
+use goport_cell::once::LazyLock;
 #[cfg(not(target_family = "wasm"))]
 use signal_hook::consts::{SIGINT, SIGTERM};
 #[cfg(unix)]
 use signal_hook::iterator::Signals;
 use std::cell::Cell;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 // Go: cmd/tsc/main.go:14 main
 // PORT: `bin/goport.rs` `main` calls `run_main` before its own compile

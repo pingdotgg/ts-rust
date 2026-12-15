@@ -23,7 +23,7 @@ use crate::gostd::norm::{self, U16s, U32s};
 use crate::gostd::unicode;
 use crate::locale::language::{self, ComposePart, Confidence, Tag};
 use crate::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // ---------------------------------------------------------------------------
 // internal/colltab/collelem.go

@@ -25,6 +25,7 @@ use crate::gostd::context::{self, AfterFuncStop, CancelFunc};
 use crate::gostd::slices::sort_func;
 use crate::ipc::{Conn as _, Handler as _, Protocol as _, ReadWriteCloser as _};
 use crate::locale::Locale;
+use goport_cell::once::OnceLock;
 use goport_cell::shape::Ref;
 use goport_util::json_struct;
 use std::borrow::Cow;
@@ -32,7 +33,7 @@ use std::cell::Cell;
 use std::io::Write;
 use std::rc::Weak;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// wasm cannot start a process (execute/tsc/compile.rs `spawn_process`), so
@@ -2619,11 +2620,12 @@ mod tests {
     use super::*;
     use crate::gostd::context::background;
     use crate::ipc::{Protocol as _, ReadWriteCloser as _};
+    use goport_cell::channel as mpsc;
     use std::io::Read;
     use std::net::Shutdown;
     use std::os::unix::net::UnixStream;
+    use std::sync::Once;
     use std::sync::atomic::AtomicI32;
-    use std::sync::{Once, mpsc};
 
     /// One end of Go `net.Pipe`.
     struct PipeEnd {

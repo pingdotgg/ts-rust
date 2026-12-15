@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use ts_goport::frontend::bundled;
 use ts_goport::frontend::tspath;
 use ts_goport::frontend::vfs::{Fs, osvfs_fs};

@@ -218,12 +218,12 @@ fn launch(huge_pages: bool) -> Option<i32> {
     let pid = rustix::process::Pid::from_child(&worker);
     let _ = std::thread::Builder::new()
         .name("worker-exit".to_string())
-        .spawn(move || {
+        .spawn(ts_goport::core::thread_main(move || {
             use rustix::process::{WaitId, WaitIdOptions, waitid};
             let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
             while let Err(rustix::io::Errno::INTR) = waitid(WaitId::Pid(pid), options) {}
             drop(write);
-        });
+        }));
     let mut code = [0; 4];
     if std::fs::File::from(read).read_exact(&mut code).is_ok() {
         return Some(i32::from_le_bytes(code));
@@ -277,7 +277,7 @@ fn long_running() -> bool {
 #[cfg(target_os = "linux")]
 fn worker() -> Option<Worker> {
     use rustix::process::{Signal, getpid, getppid, kill_process, set_parent_process_death_signal};
-    static WORKER: std::sync::OnceLock<Option<Worker>> = std::sync::OnceLock::new();
+    static WORKER: goport_cell::once::OnceLock<Option<Worker>> = goport_cell::once::OnceLock::new();
     *WORKER.get_or_init(|| {
         let arg0 = std::env::args_os().next()?;
         let rest = arg0
@@ -362,7 +362,7 @@ fn hup_ignored() -> bool {
 /// later calls use its result. All false without the file.
 #[cfg(target_os = "linux")]
 fn own_status() -> OwnStatus {
-    static STATUS: std::sync::OnceLock<OwnStatus> = std::sync::OnceLock::new();
+    static STATUS: goport_cell::once::OnceLock<OwnStatus> = goport_cell::once::OnceLock::new();
     *STATUS.get_or_init(|| {
         let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
             return OwnStatus::default();
@@ -419,12 +419,12 @@ struct OwnStatus {
 /// launcher that went on without this thread would drop them (dropping
 /// `signals` removes their actions, not their handlers).
 #[cfg(target_os = "linux")]
-fn forward_signals() -> Option<ts_goport::gostd::chan::Sender<rustix::process::Pid>> {
+fn forward_signals() -> Option<goport_cell::channel::Sender<rustix::process::Pid>> {
     use signal_hook::consts::{SIGINT, SIGTERM};
     let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
     let mut signals =
         signal_hook::iterator::Signals::new([SIGINT, SIGTERM].into_iter().chain(thrown)).ok()?;
-    let (send, receive) = ts_goport::gostd::chan::channel();
+    let (send, receive) = goport_cell::channel::channel();
     ts_goport::core::GoThread::new()
         .name("forward-signals".to_string())
         .spawn(move || {
@@ -556,16 +556,18 @@ fn restore_default_actions() {
 /// (`NOTIFY_DEFAULT`) and of the signals that Go throws (`THROWN_DEFAULT`),
 /// set only by `restore_default_actions`.
 #[cfg(target_os = "linux")]
-static NOTIFY_DEFAULT: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
-    std::sync::OnceLock::new();
+static NOTIFY_DEFAULT: goport_cell::once::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
+    goport_cell::once::OnceLock::new();
 #[cfg(target_os = "linux")]
-static THROWN_DEFAULT: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
-    std::sync::OnceLock::new();
+static THROWN_DEFAULT: goport_cell::once::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
+    goport_cell::once::OnceLock::new();
 
 /// Ends the default actions of `restore_default_actions` that `flag` sets,
 /// once the run has set its own handlers for those signals.
 #[cfg(target_os = "linux")]
-fn end_default_actions(flag: &std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>>) {
+fn end_default_actions(
+    flag: &goport_cell::once::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) {
     if let Some(flag) = flag.get() {
         flag.store(false, std::sync::atomic::Ordering::SeqCst);
     }

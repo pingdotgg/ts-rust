@@ -1,7 +1,7 @@
 use crate::frontend::prelude::*;
 use crate::frontend::tsoptions::option_fields::{OPTION_FIELD_NAMES, option_fields};
 use crate::gostd::strings;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // This file ports the option declarations and tsoptions/namemap.go. Since
 // ts#64457 Go generates the declarations (tsoptions/declarations_generated.go)

@@ -439,17 +439,16 @@ fn drop_box_in_background(value: Box<dyn Send>) {
         return;
     }
     type Garbage = Box<dyn Send>;
-    static QUEUE: std::sync::OnceLock<Option<Mutex<crate::gostd::chan::Sender<Garbage>>>> =
-        std::sync::OnceLock::new();
+    static QUEUE: goport_cell::once::OnceLock<
+        Option<Mutex<goport_cell::channel::Sender<Garbage>>>,
+    > = goport_cell::once::OnceLock::new();
     let queue = QUEUE.get_or_init(|| {
-        let (send, receive) = crate::gostd::chan::channel::<Garbage>();
+        let (send, receive) = goport_cell::channel::channel::<Garbage>();
         std::thread::Builder::new()
             .name("goport-free".to_string())
-            .spawn(move || {
-                for garbage in receive {
-                    drop(garbage);
-                }
-            })
+            .spawn(crate::core::thread_main(move || {
+                receive.into_iter().for_each(drop)
+            }))
             .ok()
             .map(|_| Mutex::new(send))
     });

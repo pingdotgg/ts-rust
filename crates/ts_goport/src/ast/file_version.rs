@@ -18,10 +18,11 @@
 
 use crate::prelude::*;
 use goport_cell::heap::Pages;
+use goport_cell::once::OnceLock;
 use std::cell::Cell;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 
 /// Files of one chunk of `STATIC_FILES`.
 const CHUNK: usize = 1024;

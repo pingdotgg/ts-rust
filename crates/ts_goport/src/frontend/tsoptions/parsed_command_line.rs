@@ -1215,9 +1215,9 @@ impl ModuleResolvedProjectReference for ParsedCommandLine {
 /// an exact key first, then, when the case is ignored, a key that is equal
 /// without case.
 // PORT: Go ranges over the map in random order for the case-insensitive
-// match; the `BTreeMap` gives the first key in sorted order.
+// match; the `SortedMap` gives the first key in sorted order.
 pub(crate) fn get_content_mapper_output_extension<'a>(
-    output_extensions: Option<&'a std::collections::BTreeMap<String, String>>,
+    output_extensions: Option<&'a goport_cell::sorted_map::SortedMap<String, String>>,
     source_extension: &str,
     ignore_case: bool,
 ) -> Option<&'a str> {

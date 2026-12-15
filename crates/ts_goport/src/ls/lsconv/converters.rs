@@ -10,9 +10,9 @@ use crate::locale;
 use crate::lsp::lsproto;
 use crate::scanner_util::{go_byte_offset, port_byte_offset};
 use crate::spanmap::{self, Feature, Fidelity, SpanMap};
+use goport_cell::once::LazyLock;
 use std::borrow::Cow;
 use std::ops::Deref;
-use std::sync::LazyLock;
 
 // Go: ls/lsconv/converters.go:25 Converters
 // PORT: Go `getLineMap func(fileName string) *LSPLineMap`; a nil map is `None`.

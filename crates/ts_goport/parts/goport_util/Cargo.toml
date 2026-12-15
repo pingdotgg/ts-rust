@@ -14,7 +14,8 @@ path = "../../src/goport_util_root.rs"
 [dependencies]
 goport_cell = { path = "../goport_cell" }
 rustc-hash = "=2.1.2"
-indexmap = "=2.14.0"
+# The `Entry` of `rustc_hash::FxHashMap` (fswatch/unix_bsd.rs).
+hashbrown = { version = "=0.17.1", default-features = false }
 memchr = "=2.8.2"
 # jsnum.rs (was the ts_jsnum crate). `small` has smaller tables: it gives
 # the same digits, a little slower.

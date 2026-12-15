@@ -62,7 +62,10 @@ goport_util::json_struct!(struct Exports {
     imports: "imports" plain, exports: "exports" plain,
 });
 
-fn get_or_zero<V: Clone + Default>(map: &indexmap::IndexMap<String, V>, key: &str) -> V {
+fn get_or_zero<V: Clone + Default>(
+    map: &goport_cell::index_map::IndexMap<String, V>,
+    key: &str,
+) -> V {
     map.get(key).cloned().unwrap_or_default()
 }
 

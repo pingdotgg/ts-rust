@@ -3,7 +3,7 @@
 //! `getNarrowedTypeWorker`.
 
 use crate::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: checker/flow.go:19 FlowType
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

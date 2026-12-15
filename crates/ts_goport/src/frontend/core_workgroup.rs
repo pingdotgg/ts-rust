@@ -7,8 +7,8 @@
 //! can borrow the caller's locals, as Go closures do.
 
 use crate::frontend::prelude::*;
-use crate::gostd::chan::{Receiver, SyncSender, TrySendError};
 use crate::gostd::{Context, GoError};
+use goport_cell::channel::{Receiver, SyncSender, TrySendError};
 use std::cell::Cell;
 use std::collections::VecDeque;
 

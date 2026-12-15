@@ -39,9 +39,9 @@ pub mod prelude {
     pub use crate::frontend::tspath;
     pub use crate::gostd::{self, Context, GoError};
     pub use crate::unported;
+    pub use goport_cell::index_map::IndexMap;
     pub use goport_cell::shape::{Mut, Ref, View, ViewMut};
     pub use goport_util::json_struct;
-    pub use indexmap::IndexMap;
     pub use rustc_hash::FxHashMap;
     pub use std::borrow::Cow;
     pub use std::sync::Arc;

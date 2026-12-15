@@ -6,11 +6,12 @@
 
 use crate::prelude::*;
 
-use crate::gostd::chan::{Receiver, sync_channel};
+use goport_cell::channel::{Receiver, sync_channel};
+use goport_cell::once::OnceLock;
 use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::emitter::{EmitOnly, Emitter, js_emit_needs_checker};
 use crate::frontend::outputpaths::ForceEmitPaths;

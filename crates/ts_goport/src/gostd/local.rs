@@ -46,9 +46,10 @@
 
 use crate::prelude::*;
 
+use goport_cell::sorted_map::SortedMap;
 use std::any::Any;
 use std::cell::Cell;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -91,7 +92,7 @@ struct Timers {
     /// Go `t.when` of each armed timer, by id.
     when: FxHashMap<u64, Instant>,
     /// The armed timers by `when`, then id.
-    due: BTreeSet<(Instant, u64)>,
+    due: SortedMap<(Instant, u64), ()>,
     /// Due entries of each timer in the queue that have not run yet.
     queued: FxHashMap<u64, u32>,
     /// Whether the timer thread runs.
@@ -107,7 +108,7 @@ impl Timers {
         if let Some(old) = old {
             self.due.remove(&(old, id));
         }
-        self.due.insert((when, id));
+        self.due.insert((when, id), ());
         old.is_some()
     }
 
@@ -616,7 +617,7 @@ impl LocalTimerInner {
                 .name("local-timer".to_string())
                 .spawn(move || run_local_timers(shared));
             lock(&self.shared.timers).thread_running = true;
-        } else if timers.due.first() == Some(&(when, self.id)) {
+        } else if timers.due.first() == Some(&((when, self.id), ())) {
             self.shared.timers_changed.notify_all();
         }
         pending
@@ -644,7 +645,7 @@ fn run_local_timers(shared: Arc<LocalShared>) {
             timers.thread_running = false;
             return;
         }
-        let Some(&(w, id)) = timers.due.first() else {
+        let Some(&((w, id), ())) = timers.due.first() else {
             timers = shared
                 .timers_changed
                 .wait(timers)

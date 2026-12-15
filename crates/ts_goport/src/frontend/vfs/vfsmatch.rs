@@ -1219,7 +1219,7 @@ impl SharedWalk {
             }
         };
         let builder = std::thread::Builder::new().name("goport-glob".to_string());
-        builder.spawn(run).is_ok()
+        builder.spawn(crate::core::thread_main(run)).is_ok()
     }
 
     /// The files in the order of Go, or `None` when one thread has to do the walk.

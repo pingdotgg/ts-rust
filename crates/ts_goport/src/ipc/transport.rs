@@ -11,9 +11,10 @@
 use crate::ipc::prelude::*;
 
 use crate::gostd::{GoError, errors};
+use goport_cell::once::LazyLock;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 /// Go `io.ReadWriteCloser` for an API connection.
 pub trait ReadWriteCloser: Send + Sync {
@@ -626,7 +627,7 @@ mod tests {
     // descriptor closes when the read ends (the writer then gets EPIPE).
     #[test]
     fn stdio_close_does_not_wait_for_a_read() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         use std::time::Duration;
 
         // A child that another test spawns would keep the read end open.

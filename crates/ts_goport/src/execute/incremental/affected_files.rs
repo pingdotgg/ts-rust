@@ -38,8 +38,9 @@ use crate::emitter::emitter::EmitOnly;
 use crate::emitter::program_emit::{EmitOptions, WriteFile, WriteFileData, emit};
 use crate::frontend::prelude::*;
 use crate::program::source_file_may_be_emitted;
+use goport_cell::once::OnceLock;
 use std::cell::OnceCell;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 /// PORT: not in Go (t3inc1). The most source files that are not declaration
 /// or JSON files that a `noEmit` program can have and still run Go's d.ts

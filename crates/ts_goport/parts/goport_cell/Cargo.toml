@@ -8,6 +8,12 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[dependencies]
+rustc-hash = "=2.1.2"
+
+[dev-dependencies]
+hashbrown = { version = "=0.17.1", default-features = false }
+
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.186"
 

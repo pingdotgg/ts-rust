@@ -1250,10 +1250,10 @@ impl Conn for AsyncConn {
 pub(crate) mod tests {
     use super::*;
     use crate::gostd::context;
+    use goport_cell::channel::{self as mpsc, Receiver, RecvTimeoutError, Sender, SyncSender};
     use std::io::{Read as _, Write as _};
     use std::os::unix::net::UnixStream;
     use std::sync::Mutex;
-    use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
     use std::time::Duration;
 
     // Go: ipc/conn_async_test.go:19 noOpHandler

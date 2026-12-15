@@ -1,5 +1,5 @@
 //! The JSON forms of maps: `IndexMap<String, V>` is Go
-//! `collections.OrderedMap`. `FxHashMap<String, V>`, `BTreeMap<String, V>`
+//! `collections.OrderedMap`. `FxHashMap<String, V>`, `SortedMap<String, V>`
 //! and `IndexMap<K, V>` with a named key type (`JsonMapKey`) are Go
 //! `map[K]V`.
 //!
@@ -9,11 +9,10 @@
 use crate::frontend::json::{JsonDecoder, JsonError, JsonToken, append_json_quote};
 use crate::frontend::json_ext::{unmarshal_kind_error, unmarshal_string_as};
 use crate::frontend::json_shape::{self, Custom, Json, Shape, Shaped, go_type};
+use goport_cell::index_map::{Entry, IndexMap};
 use goport_cell::shape::{Mut, Ref, ShapeRef, View, clone_shaped};
-use indexmap::IndexMap;
-use indexmap::map::Entry;
+use goport_cell::sorted_map::SortedMap;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::BTreeMap;
 use std::hash::Hash;
 
 /// A type that can be the value of a map.
@@ -200,7 +199,7 @@ impl<V: JsonValueType> StringMap for FxHashMap<String, V> {
         self.clear();
     }
     fn value(&mut self, key: String) -> (bool, Mut<'_, Json>) {
-        use std::collections::hash_map::Entry;
+        use hashbrown::hash_map::Entry;
         let (new, value) = match self.entry(key) {
             Entry::Occupied(e) => (false, e.into_mut()),
             Entry::Vacant(e) => (true, e.insert(V::default())),
@@ -242,7 +241,7 @@ impl<V: JsonValueType> Custom<Json> for FxHashMap<String, V> {
 }
 goport_cell::shape_custom!(Json, {V: JsonValueType} FxHashMap<String, V>);
 
-impl<V: JsonValueType> StringMap for BTreeMap<String, V> {
+impl<V: JsonValueType> StringMap for SortedMap<String, V> {
     fn is_empty(&self) -> bool {
         self.is_empty()
     }
@@ -251,11 +250,11 @@ impl<V: JsonValueType> StringMap for BTreeMap<String, V> {
     }
     fn value(&mut self, key: String) -> (bool, Mut<'_, Json>) {
         let new = !self.contains_key(&key);
-        (new, Mut::new(self.entry(key).or_default()))
+        (new, Mut::new(self.or_default(key)))
     }
 }
 
-impl<V: JsonValueType> Custom<Json> for BTreeMap<String, V> {
+impl<V: JsonValueType> Custom<Json> for SortedMap<String, V> {
     const NAME: &'static str = "map[string]";
     const INNER: Option<ShapeRef<Json>> = Some(V::SHAPE);
 
@@ -276,7 +275,7 @@ impl<V: JsonValueType> Custom<Json> for BTreeMap<String, V> {
         self.is_empty()
     }
 }
-goport_cell::shape_custom!(Json, {V: JsonValueType} BTreeMap<String, V>);
+goport_cell::shape_custom!(Json, {V: JsonValueType} SortedMap<String, V>);
 
 /// A Go named string type that is the key of a Go `map[K]V` (lsproto
 /// `DocumentUri`).

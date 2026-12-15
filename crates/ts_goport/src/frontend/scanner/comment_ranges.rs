@@ -1,6 +1,6 @@
 //! Go scanner.go:2813-2931 comment range iteration.
 
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 use memchr::memmem;
 

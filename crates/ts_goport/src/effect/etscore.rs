@@ -4,7 +4,7 @@
 
 use crate::frontend::tsoptions::command_line_option::CompilerOptionsValue;
 use crate::gostd::strings;
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 // Go: etscore/consts.go

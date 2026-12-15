@@ -117,9 +117,11 @@ impl std::hash::Hasher for CacheKeyHasher {
     }
 }
 
+type CacheKeyBuildHasher = std::hash::BuildHasherDefault<CacheKeyHasher>;
+
 /// A map keyed by `CacheHashKey` that hashes with `CacheKeyHasher`.
 pub type CacheKeyMap<V> =
-    std::collections::HashMap<CacheHashKey, V, std::hash::BuildHasherDefault<CacheKeyHasher>>;
+    hashbrown::HashMap<CacheHashKey, V, CacheKeyBuildHasher, hashbrown::Shared>;
 
 // PORT: perf. `CacheHashKey` is already an xxh3 hash, so `FlatMap` uses its
 // low half as is (the same bits `CacheKeyHasher` uses).
@@ -203,8 +205,7 @@ impl std::hash::Hash for RelationKey {
 }
 
 /// A set of `RelationKey` (the relater's maybe keys).
-pub type RelationKeySet =
-    std::collections::HashSet<RelationKey, std::hash::BuildHasherDefault<CacheKeyHasher>>;
+pub type RelationKeySet = hashbrown::HashSet<RelationKey, CacheKeyBuildHasher, hashbrown::Shared>;
 
 /// Bits of the result in a `PlainResultTable` entry.
 const RESULT_BITS: u32 = 6;

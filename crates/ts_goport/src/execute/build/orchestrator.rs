@@ -963,7 +963,7 @@ impl Orchestrator {
         // holds the compiling tasks whose signals have all arrived, in the
         // order their last signal arrived: the order in which their checks
         // and emits ended.
-        let (ready, ready_calls) = crate::gostd::chan::channel::<usize>();
+        let (ready, ready_calls) = goport_cell::channel::channel::<usize>();
         let mut signals = vec![0usize; paths.len()];
         let mut compiled = VecDeque::new();
         fn signal_arrived(signals: &mut [usize], compiled: &mut VecDeque<usize>, index: usize) {
@@ -1469,7 +1469,7 @@ const MAX_KEPT_RELEASED: usize = 4;
 /// drops (see `build_all_tasks`).
 struct ReadySignal {
     index: usize,
-    ready: crate::gostd::chan::Sender<usize>,
+    ready: goport_cell::channel::Sender<usize>,
 }
 
 impl Drop for ReadySignal {

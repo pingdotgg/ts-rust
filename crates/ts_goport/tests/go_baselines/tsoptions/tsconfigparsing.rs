@@ -782,7 +782,7 @@ fn content_mapper_output_extensions_reset() {
                 }
                 assert_eq!(parsed.content_mappers().len(), 1);
                 let mapper = &parsed.content_mappers()[0];
-                let want: Option<BTreeMap<String, String>> = test.output_extensions.map(|entries| {
+                let want: Option<goport_cell::sorted_map::SortedMap<String, String>> = test.output_extensions.map(|entries| {
                     entries
                         .iter()
                         .map(|(source, target)| ((*source).to_string(), (*target).to_string()))

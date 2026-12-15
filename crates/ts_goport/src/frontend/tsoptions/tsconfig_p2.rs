@@ -1024,7 +1024,7 @@ pub fn parse_json_config_file_content_worker(
             }
         }
         mapper.definition.extensions = valid_extensions;
-        // PORT: the `BTreeMap` iterates in Go's `slices.Sorted(maps.Keys(...))` order.
+        // PORT: the `SortedMap` iterates in Go's `slices.Sorted(maps.Keys(...))` order.
         for (source_extension, output_extension) in
             mapper.definition.output_extensions.iter().flatten()
         {

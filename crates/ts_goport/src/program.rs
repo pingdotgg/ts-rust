@@ -20,10 +20,11 @@ use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
 use crate::prelude::*;
+use goport_cell::once::OnceLock;
 use std::borrow::Cow;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(not(target_family = "wasm"))]
 use std::{
     collections::VecDeque,
@@ -170,7 +171,7 @@ struct CheckerPool {
     #[cfg(not(target_family = "wasm"))]
     threads: Vec<std::thread::JoinHandle<()>>,
     #[cfg(not(target_family = "wasm"))]
-    workers: Vec<crate::gostd::chan::Sender<Job>>,
+    workers: Vec<goport_cell::channel::Sender<Job>>,
     /// wasm has one thread: the checkers stay on the loading thread, and
     /// each job runs when it is sent (`send_thread_job`).
     #[cfg(target_family = "wasm")]
@@ -211,13 +212,13 @@ impl CheckerPool {
         // A thread joins the workers, so each worker stack is freed when the
         // worker ends (as with a detached thread), and
         // `wait_for_background_releases` can wait for the joins.
-        let reaper = std::thread::spawn(move || {
+        let reaper = std::thread::spawn(crate::core::thread_main(move || {
             for thread in threads {
                 // A job panic stays in its job result, so a worker ends
                 // normally.
                 let _ = thread.join();
             }
-        });
+        }));
         let mut reapers = BACKGROUND_STOPS
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -369,7 +370,7 @@ impl EmitPoolSender {
         f: impl FnOnce() -> R + Send + 'static,
         push: fn(&mut VecDeque<Job>, Job),
     ) -> EmitPoolJob<R> {
-        let (sender, receiver) = crate::gostd::chan::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         let token = Arc::clone(&self.token);
         let job: Job = Box::new(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
@@ -520,7 +521,7 @@ type JobResult<R> = std::thread::Result<R>;
 
 /// Where the result of a job arrives (`send_thread_job`, `job_result`).
 #[cfg(not(target_family = "wasm"))]
-type JobReceiver<R> = crate::gostd::chan::Receiver<JobResult<R>>;
+type JobReceiver<R> = goport_cell::channel::Receiver<JobResult<R>>;
 
 /// wasm: the result of a job, which ran when it was sent
 /// (`send_thread_job`). With no channel, the module has no channel code
@@ -1269,7 +1270,7 @@ where
     let f: Box<dyn FnOnce() -> T + Send + 'scope> = Box::new(f);
     std::thread::Builder::new()
         .name(name.to_string())
-        .spawn_scoped(scope, f)
+        .spawn_scoped(scope, crate::core::thread_main(f))
         .ok()
 }
 
@@ -2733,7 +2734,7 @@ fn restart_checkers() {
 fn start_checkers(count: usize) -> CheckerPool {
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
-            let (sender, receiver) = crate::gostd::chan::channel::<Job>();
+            let (sender, receiver) = goport_cell::channel::channel::<Job>();
             let seed = WorkerSeed::take();
             let thread = crate::core::GoThread::new()
                 .name(format!("checker-{index}"))
@@ -2917,7 +2918,7 @@ fn send_thread_job<R: Send + 'static>(
     index: usize,
     f: impl FnOnce() -> R + Send + 'static,
 ) -> JobReceiver<R> {
-    let (sender, receiver) = crate::gostd::chan::channel();
+    let (sender, receiver) = goport_cell::channel::channel();
     with_pool(|pool| {
         let job: Job = Box::new(move || {
             let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
@@ -4020,15 +4021,15 @@ fn apply_content_mapper_diagnostic_directives(
 
 // Go: compiler/program.go:1616 getDiagnosticsWithPrecedingDirectives
 // PORT: Go returns a map by line; its iteration order is random and the
-// caller sorts the result later. A BTreeMap gives a fixed order.
+// caller sorts the result later. A `SortedMap` gives a fixed order.
 fn get_diagnostics_with_preceding_directives(
     source_file: Node,
     diags: Vec<Diagnostic>,
 ) -> (
     Vec<Diagnostic>,
-    std::collections::BTreeMap<i32, CommentDirective>,
+    goport_cell::sorted_map::SortedMap<i32, CommentDirective>,
 ) {
-    let mut directives_by_line = std::collections::BTreeMap::new();
+    let mut directives_by_line = goport_cell::sorted_map::SortedMap::new();
     let info = source_file_info(source_file);
     if info.comment_directives.is_empty() {
         return (diags, directives_by_line);

@@ -266,7 +266,7 @@ impl project::FileHandleSource for CountingLayeredFileSystem {
 }
 
 impl project::LayeredFileSystem for CountingLayeredFileSystem {
-    fn overlays(&self) -> Rc<indexmap::IndexMap<tspath::Path, Rc<project::Overlay>>> {
+    fn overlays(&self) -> Rc<goport_cell::index_map::IndexMap<tspath::Path, Rc<project::Overlay>>> {
         self.layered().overlays()
     }
 }

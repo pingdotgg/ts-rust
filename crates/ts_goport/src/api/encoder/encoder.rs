@@ -13,8 +13,9 @@ use crate::api::encoder::prelude::*;
 use crate::ast::source_file_ls::{SourceFileDataKey, new_source_file_data_key};
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::scanner_util::contains_go_string_marker;
+use goport_cell::once::{LazyLock, OnceLock};
 use std::cell::LazyCell;
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::Arc;
 use xxhash_rust::xxh3::xxh3_128;
 
 // Go: api/encoder/encoder.go:16 init

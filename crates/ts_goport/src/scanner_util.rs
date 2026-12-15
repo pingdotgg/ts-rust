@@ -12,9 +12,9 @@
 //! that hold WTF-8 lone-surrogate sentinels cannot exist in a Rust `&str`, so
 //! the surrogate helpers take `u32` code points.
 
+use goport_cell::once::LazyLock;
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::sync::LazyLock;
 
 use crate::frontend::scanner::scanner_ls::get_scanner_for_source_file;
 use crate::frontend::scanner::scanner_p1::{TEXT_TO_KEYWORD, TEXT_TO_PUNCTUATION, text_to_keyword};
@@ -867,7 +867,8 @@ pub fn is_identifier_part_ex(ch: char, language_variant: LanguageVariant) -> boo
 // PORT: returns `&'static str` (Go string from the `tokenToText` table);
 // empty for kinds without fixed text.
 pub fn token_to_string(token: SyntaxKind) -> &'static str {
-    static TOKEN_TO_TEXT: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    static TOKEN_TO_TEXT: goport_cell::once::OnceLock<Vec<&'static str>> =
+        goport_cell::once::OnceLock::new();
     let table = TOKEN_TO_TEXT.get_or_init(|| {
         let mut result = vec![""; SyntaxKind::COUNT];
         for &(text, kind) in TEXT_TO_PUNCTUATION.iter().chain(TEXT_TO_KEYWORD.iter()) {

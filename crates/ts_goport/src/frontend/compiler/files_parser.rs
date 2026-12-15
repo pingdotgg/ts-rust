@@ -5,12 +5,13 @@ use super::file_loader::{ImportUsage, SyntheticImports, import_adds_file, import
 use crate::frontend::prelude::*;
 use crate::gostd::slices::stable_sort_by;
 use crate::program::ThreadBudget;
+use goport_cell::once::OnceLock;
 use rustc_hash::FxBuildHasher;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use crate::contentmapper::{ConcurrentTransform, PrefetchedTransform};
 
@@ -1172,11 +1173,11 @@ impl FilesParser {
                     if let Some(tasks_seen) = &mut self.tasks_seen_by_name_ignore_case {
                         let path_lower_case = self.parser.tasks[id].path.case_insensitive_key();
                         match tasks_seen.entry(path_lower_case) {
-                            std::collections::hash_map::Entry::Occupied(entry) => {
+                            hashbrown::hash_map::Entry::Occupied(entry) => {
                                 let seen = *entry.get();
                                 self.add_casing_diagnostic(seen, id, sub_task);
                             }
-                            std::collections::hash_map::Entry::Vacant(entry) => {
+                            hashbrown::hash_map::Entry::Vacant(entry) => {
                                 entry.insert(id);
                             }
                         }
@@ -1500,7 +1501,7 @@ impl FileMaps {
             walk(&mut sink);
             return sink.maps;
         }
-        let (send, receive) = crate::gostd::chan::channel::<Vec<FileMapEntry>>();
+        let (send, receive) = goport_cell::channel::channel::<Vec<FileMapEntry>>();
         std::thread::scope(|scope| {
             let Some(maps) = crate::program::helper_thread(scope, "goport-collect", move || {
                 let mut maps = FileMaps::default();
@@ -1530,7 +1531,7 @@ impl FileMaps {
 struct FileMapSink {
     maps: FileMaps,
     batch: Vec<FileMapEntry>,
-    send: Option<crate::gostd::chan::Sender<Vec<FileMapEntry>>>,
+    send: Option<goport_cell::channel::Sender<Vec<FileMapEntry>>>,
 }
 
 impl FileMapSink {
@@ -2940,7 +2941,9 @@ impl PrefetchPool {
             let spawned = std::thread::Builder::new()
                 .name("goport-parse".to_string())
                 .stack_size(crate::gostd::stack::max_stack_size())
-                .spawn(move || run_prefetch_worker(&shared, mapped_only));
+                .spawn(crate::core::thread_main(move || {
+                    run_prefetch_worker(&shared, mapped_only)
+                }));
             if spawned.is_err() {
                 // The parse is only less parallel.
                 *lock(&self.shared.running) -= 1;
@@ -4978,7 +4981,7 @@ mod stat_cache_tests {
     /// value of the path stays the loader's.
     #[test]
     fn stat_map_waiter_loads_itself() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         let map = &StatMap::<u32>::default();
         std::thread::scope(|scope| {
             let (started, on_start) = mpsc::channel();
@@ -5019,7 +5022,7 @@ mod stat_cache_tests {
         assert_eq!(map.get("p"), None);
         // On another thread, so that a lookup that waits for the slot
         // fails the test and does not stop it.
-        let (looked, on_look) = std::sync::mpsc::channel();
+        let (looked, on_look) = goport_cell::channel::channel();
         std::thread::spawn({
             let map = map.clone();
             move || looked.send((map.get_or_load("p", || 1), map.get_or_load("p", || 2)))
@@ -5035,7 +5038,7 @@ mod stat_cache_tests {
     /// stored, as Go's `Store` after `ClearCache`.
     #[test]
     fn stat_map_insert_after_clear() {
-        use std::sync::mpsc;
+        use goport_cell::channel as mpsc;
         let map = &StatMap::<u32>::default();
         assert_eq!(map.get_or_load("p", || 1), 1);
         map.clear();

@@ -339,8 +339,8 @@ impl FileHandle {
 // with EBADF, as the kernel does for a closed fd. `poll`, `read` and `write`
 // hold their own reference, so a concurrent `close` takes effect when they
 // return.
-static FDS: std::sync::LazyLock<std::sync::Mutex<FxHashMap<i32, std::sync::Arc<ShimFd>>>> =
-    std::sync::LazyLock::new(Default::default);
+static FDS: goport_cell::once::LazyLock<std::sync::Mutex<FxHashMap<i32, std::sync::Arc<ShimFd>>>> =
+    goport_cell::once::LazyLock::new(Default::default);
 
 // PORT: an fd in `FDS`. A fanotify group keeps its `nix` `Fanotify`, because
 // `fanotify_mark` needs the `Fanotify::mark` method and safe code cannot make

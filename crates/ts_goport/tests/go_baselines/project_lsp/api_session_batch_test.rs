@@ -12,7 +12,7 @@
 //! reads one). Go `json.Unmarshal(encoded, &wireResponse)` reads the page into
 //! a generic JSON value (`LspAny`) here; its `result` is the Go `any`.
 
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use ts_goport::api::{
     self, BatchRequest, BatchRequestsParams, BatchRequestsResponse, BatchResponse, Method,
 };

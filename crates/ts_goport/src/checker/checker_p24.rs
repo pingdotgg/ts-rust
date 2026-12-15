@@ -4,8 +4,8 @@
 
 use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
+use goport_cell::once::OnceLock;
 use smallvec::SmallVec;
-use std::sync::OnceLock;
 
 /// `GOPORT_FAST_NEVER_ORDER`, read once per process. `1` turns on the
 /// faster form of `some_property_reduces_to_never`
@@ -1083,14 +1083,14 @@ impl Checker {
                     continue;
                 }
                 match names.entry(prop.name().id()) {
-                    indexmap::map::Entry::Occupied(entry) => {
+                    goport_cell::index_map::Entry::Occupied(entry) => {
                         let entry = entry.into_mut();
                         entry.0 += 1;
                         if entry.1 && prop.value_declaration() != entry.2 {
                             entry.1 = self.is_public_method(prop);
                         }
                     }
-                    indexmap::map::Entry::Vacant(entry) => {
+                    goport_cell::index_map::Entry::Vacant(entry) => {
                         entry.insert((1, self.is_public_method(prop), prop.value_declaration()));
                     }
                 }
@@ -1922,9 +1922,9 @@ impl Checker {
     pub fn pop_active_mapper(&mut self) {
         // PORT: clearing costs time in the map capacity, so a mostly empty
         // large map is dropped instead. Both maps of the cache get this rule.
-        fn drop_or_clear<K, V, S: Default>(map: &mut std::collections::HashMap<K, V, S>) {
+        fn drop_or_clear<V>(map: &mut CacheKeyMap<V>) {
             if map.capacity() > 256 && map.len() < map.capacity() / 8 {
-                *map = std::collections::HashMap::default();
+                *map = CacheKeyMap::default();
             } else if !map.is_empty() {
                 map.clear();
             }

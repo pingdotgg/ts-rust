@@ -2,7 +2,7 @@
 //! (tsgo#4712, package `incremental_test`).
 
 use crate::support::vfstest::{self, MapFile};
-use std::collections::BTreeMap;
+use goport_cell::sorted_map::SortedMap;
 use std::rc::Rc;
 use ts_goport::contentmapper::{self, Definition, Manifest, Mapper};
 use ts_goport::core::version;
@@ -108,7 +108,7 @@ fn test_content_mapper_output_extensions_affect_identity() {
             entries
                 .iter()
                 .map(|&(source, target)| (source.to_string(), target.to_string()))
-                .collect::<BTreeMap<String, String>>(),
+                .collect::<SortedMap<String, String>>(),
         )
     };
     let identity_of =

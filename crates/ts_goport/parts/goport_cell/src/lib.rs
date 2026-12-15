@@ -16,17 +16,21 @@
 
 pub mod alloc;
 pub mod atom;
+pub mod channel;
 #[cfg(target_os = "linux")]
 mod exit;
 pub mod fact;
 pub mod heap;
 pub mod ids;
 pub mod index;
+pub mod index_map;
 pub mod list;
 pub mod map;
+pub mod once;
 pub mod record;
 pub mod shape;
 pub mod shared;
+pub mod sorted_map;
 #[cfg(all(target_pointer_width = "64", not(miri)))]
 mod sys;
 pub mod table;
@@ -41,6 +45,9 @@ mod thp {
     }
     pub(crate) fn grow(_: *mut u8, _: usize) {}
 }
+
+#[cfg(test)]
+mod shared_map_test;
 
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;

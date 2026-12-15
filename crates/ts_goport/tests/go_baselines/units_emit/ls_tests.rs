@@ -7,7 +7,7 @@
 //! (`UserPreferences::with_config` is `pub(crate)`).
 
 use super::{Subtests, assert_equal};
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::rc::Rc;

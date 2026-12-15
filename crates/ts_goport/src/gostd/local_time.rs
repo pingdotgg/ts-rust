@@ -55,7 +55,8 @@ fn local_offset(_sec: i64) -> i64 {
 #[cfg(unix)]
 fn local_offset(sec: i64) -> i64 {
     // Go: time/zoneinfo.go:88 localLoc, :89 localOnce, :91 (*Location).get
-    static LOCAL: std::sync::OnceLock<zoneinfo::Location> = std::sync::OnceLock::new();
+    static LOCAL: goport_cell::once::OnceLock<zoneinfo::Location> =
+        goport_cell::once::OnceLock::new();
     LOCAL.get_or_init(zoneinfo::init_local).offset(sec)
 }
 
@@ -74,7 +75,7 @@ fn local_offset(sec: i64) -> i64 {
 #[cfg(windows)]
 fn local_offset(sec: i64) -> i64 {
     use jiff::{Timestamp, tz::TimeZone};
-    static LOCAL: std::sync::OnceLock<TimeZone> = std::sync::OnceLock::new();
+    static LOCAL: goport_cell::once::OnceLock<TimeZone> = goport_cell::once::OnceLock::new();
     let Ok(timestamp) = Timestamp::from_second(sec) else {
         crate::unported!("Time.Format of a time outside years -9999 to 9999");
     };
