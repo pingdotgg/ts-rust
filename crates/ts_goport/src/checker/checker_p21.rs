@@ -216,11 +216,28 @@ impl Checker {
             self.find_resolution_cycle_start_index(target, property_name);
         if resolution_cycle_start_index >= 0 {
             // A cycle was found
-            for i in resolution_cycle_start_index as usize..self.type_resolutions.len() {
+            let start = resolution_cycle_start_index as usize;
+            // Fast mode, not in Go (`OrderSigns::silent`): another value is
+            // in the cycle, or the type of a symbol is asked for in its own
+            // call again. All base constraints of a cycle get the same answer.
+            self.order_signs.silent |= start + 1 < self.type_resolutions.len()
+                && property_name != TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT
+                || property_name == TypeSystemPropertyName::TYPE
+                    && self.type_resolutions[..start]
+                        .iter()
+                        .any(|r| r.target == target && r.property_name == property_name);
+            for i in start..self.type_resolutions.len() {
                 self.type_resolutions[i].result = false;
             }
             return false;
         }
+        // A call hides the resolutions around it from the search above, so a
+        // value can be asked for again in itself.
+        self.order_signs.silent |= !self.open_tables.is_empty()
+            && self
+                .type_resolutions
+                .iter()
+                .any(|r| r.target == target && r.property_name == property_name);
         self.type_resolutions.push(TypeResolution {
             target,
             property_name,

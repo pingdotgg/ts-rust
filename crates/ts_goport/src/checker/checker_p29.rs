@@ -1341,6 +1341,8 @@ impl Checker {
                     args![],
                 );
             }
+        } else if self.linked_type(node) == self.circular_constraint_type {
+            self.order_signs.silent = true;
         }
         self.linked_type(node)
     }
