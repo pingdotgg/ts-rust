@@ -4,8 +4,8 @@
 //! and the iteration order must be the same, because the order of a map can
 //! reach the output of the compiler. Each value must be dropped once.
 //!
-//! Run it under Miri after a change of the shared code:
-//! `cargo +nightly miri test -p goport_cell --lib`.
+//! After a change of the shared code run it under Miri too: the command is in
+//! the README.
 
 use crate::index_map::IndexMap;
 use hashbrown::hash_map::Entry;
