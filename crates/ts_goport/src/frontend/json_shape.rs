@@ -46,13 +46,13 @@ pub trait Rules: Sync {
     fn read(
         &self,
         v: &mut StructMut<'_, Json>,
-        shape: &Shape,
+        shape: &'static Shape,
         dec: &mut JsonDecoder<'_>,
     ) -> Result<(), JsonError>;
     fn write(
         &self,
         v: &StructRef<'_, Json>,
-        _shape: &Shape,
+        _shape: &'static Shape,
         enc: &mut String,
     ) -> Result<(), JsonError> {
         write_members(v, enc)
@@ -71,7 +71,7 @@ impl Rules for Plain {
     fn read(
         &self,
         v: &mut StructMut<'_, Json>,
-        shape: &Shape,
+        shape: &'static Shape,
         dec: &mut JsonDecoder<'_>,
     ) -> Result<(), JsonError> {
         read_plain(v, shape, true, dec)
@@ -90,7 +90,7 @@ impl Rules for NotNull {
     fn read(
         &self,
         v: &mut StructMut<'_, Json>,
-        shape: &Shape,
+        shape: &'static Shape,
         dec: &mut JsonDecoder<'_>,
     ) -> Result<(), JsonError> {
         read_plain(v, shape, false, dec)
@@ -136,7 +136,11 @@ pub fn write(v: Ref<'_, Json>, enc: &mut String) -> Result<(), JsonError> {
     write_view(&v.view(), v.shape(), enc)
 }
 
-fn write_view(v: &View<'_, Json>, shape: &Shape, enc: &mut String) -> Result<(), JsonError> {
+fn write_view(
+    v: &View<'_, Json>,
+    shape: &'static Shape,
+    enc: &mut String,
+) -> Result<(), JsonError> {
     match v {
         View::Bool(v) => enc.push_str(if *v { "true" } else { "false" }),
         View::Int(v) => json_ext::append_int(enc, *v),
@@ -299,7 +303,7 @@ pub(super) fn read_method(v: Mut<'_, Json>, dec: &mut JsonDecoder<'_>) -> Result
                 }
                 // Go `newUnmarshalErrorAfterWithSkipping` skips the rest of
                 // the value only with legacy semantics.
-                _ => return Err(unmarshal_kind_error(tok.kind(), &go_type(shape))),
+                _ => return Err(unmarshal_kind_error(tok.kind(), shape)),
             }
             Ok(())
         }
@@ -321,7 +325,7 @@ pub(super) fn reset(v: &mut StructMut<'_, Json>) {
 /// has no case folding by default).
 fn read_plain(
     v: &mut StructMut<'_, Json>,
-    shape: &Shape,
+    shape: &'static Shape,
     nullable: bool,
     dec: &mut JsonDecoder<'_>,
 ) -> Result<(), JsonError> {
@@ -341,7 +345,7 @@ fn read_plain(
             }
             dec.read_token()?;
         }
-        _ => return Err(unmarshal_kind_error(tok.kind(), &go_type(shape))),
+        _ => return Err(unmarshal_kind_error(tok.kind(), shape)),
     }
     Ok(())
 }

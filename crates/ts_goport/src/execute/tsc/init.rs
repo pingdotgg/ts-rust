@@ -7,7 +7,7 @@ use super::diagnostics::DiagnosticReporter;
 use super::help::{format_value_v, get_header};
 use crate::diagnostics::Message;
 use crate::diagnostics_loc::message_localize;
-use crate::frontend::json::MarshalerTo;
+use crate::frontend::json::{JsonError, MarshalerTo};
 use crate::frontend::tsoptions::{
     CommandLineOption, CommandLineOptionEnumMap, CompilerOptionsValue, OPTIONS_DECLARATIONS,
 };
@@ -343,9 +343,9 @@ fn format_single_value(
 
     // PORT: Go `json.MarshalIndent(value, "", "")` with an empty prefix and
     // indent is plain `json.Marshal` (internal/json/json.go). The value
-    // has the Go `any` marshaler.
+    // has the Go `any` marshaler, whose error is a text.
     let mut b = String::new();
-    if let Err(err) = value.marshal_json_to(&mut b) {
+    if let Err(JsonError::Text(err)) = value.marshal_json_to(&mut b) {
         crate::core::go_panic(format!("should not happen: {err}"));
     }
     b

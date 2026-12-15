@@ -377,15 +377,15 @@ impl Custom<Json> for Registration {
             return Err(err_missing(&missing));
         }
         if raw_options.is_empty() {
-            return Err(JsonError {
-                message: format!("missing registerOptions for method: {method}"),
-            });
+            return Err(JsonError::new(format!(
+                "missing registerOptions for method: {method}"
+            )));
         }
         let register_options = self.register_options.insert(RegisterOptions::default());
         let Some(i) = REGISTRATION_METHODS.iter().position(|m| *m == method) else {
-            return Err(JsonError {
-                message: format!("unknown registration method: {method}"),
-            });
+            return Err(JsonError::new(format!(
+                "unknown registration method: {method}"
+            )));
         };
         let ViewMut::Struct(mut options) = Mut::new(register_options).view() else {
             unreachable!("RegisterOptions is a struct");

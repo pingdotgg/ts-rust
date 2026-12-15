@@ -44,7 +44,7 @@ impl Rules for Message {
     fn read(
         &self,
         v: &mut StructMut<'_, Json>,
-        _shape: &Shape,
+        _shape: &'static Shape,
         dec: &mut JsonDecoder<'_>,
     ) -> Result<(), JsonError> {
         let fields = v.fields();
@@ -101,7 +101,7 @@ impl Rules for Literal {
     fn read(
         &self,
         _v: &mut StructMut<'_, Json>,
-        shape: &Shape,
+        shape: &'static Shape,
         dec: &mut JsonDecoder<'_>,
     ) -> Result<(), JsonError> {
         let value = dec.read_value()?;
@@ -114,7 +114,7 @@ impl Rules for Literal {
     fn write(
         &self,
         _v: &StructRef<'_, Json>,
-        _shape: &Shape,
+        _shape: &'static Shape,
         enc: &mut String,
     ) -> Result<(), JsonError> {
         enc.push_str(self.0);
@@ -190,7 +190,7 @@ impl Rules for Union {
     fn read(
         &self,
         v: &mut StructMut<'_, Json>,
-        shape: &Shape,
+        shape: &'static Shape,
         dec: &mut JsonDecoder<'_>,
     ) -> Result<(), JsonError> {
         let name = shape.name();
@@ -244,7 +244,7 @@ impl Rules for Union {
     fn write(
         &self,
         v: &StructRef<'_, Json>,
-        shape: &Shape,
+        shape: &'static Shape,
         enc: &mut String,
     ) -> Result<(), JsonError> {
         let mut fields = v.fields().filter_map(|(_, v)| match v.view() {
@@ -460,14 +460,10 @@ impl DiscriminatedStructDecoder {
     /// stands just after the discriminator value.
     fn error_after_discriminator(&self, err: String) -> JsonError {
         SemanticError {
-            wrapped: false,
-            json_kind: 0,
-            json_value: String::new(),
-            go_type: String::new(),
-            pointer: None,
             byte_offset: self.last_start,
             pos: ErrorPos::Ambiguous,
-            err,
+            err: err.into(),
+            ..SemanticError::default()
         }
         .into_json_error()
     }
@@ -528,7 +524,7 @@ impl DiscriminatedStructDecoder {
             s.pos = ErrorPos::Ambiguous;
             return s.into_json_error();
         }
-        if s.pointer.is_some() {
+        if s.known_pointer().is_some() {
             return err;
         }
         match m.outer {
