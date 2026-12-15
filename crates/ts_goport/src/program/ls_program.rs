@@ -1179,7 +1179,7 @@ pub(super) fn start_checker_associations(program: &NewProgram) {
         checker_count,
         split: match std::thread::Builder::new()
             .name("goport-split".to_string())
-            .spawn(move || inputs.associations())
+            .spawn(crate::core::thread_main(move || inputs.associations()))
         {
             Ok(split) => split,
             Err(_) => return,

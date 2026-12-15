@@ -110,7 +110,7 @@ impl MuxConn {
         let reader = conn.clone();
         std::thread::Builder::new()
             .name("content mapper reader".to_string())
-            .spawn(move || {
+            .spawn(crate::core::thread_main(move || {
                 // Go does not recover a panic in `Run`, so it ends the
                 // process. Here the calls end with `terminal`, and the
                 // loading thread's call panics with the payload
@@ -119,7 +119,7 @@ impl MuxConn {
                     *lock(&reader.read_panic) = Some(payload);
                     reader.close_pending_calls(None);
                 }
-            })
+            }))
             .expect("start the content mapper reader thread");
         conn
     }

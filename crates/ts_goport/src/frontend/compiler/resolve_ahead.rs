@@ -646,7 +646,7 @@ impl Workers {
                 let started = std::thread::Builder::new()
                     .name("goport-resolve".to_string())
                     .stack_size(crate::gostd::stack::max_stack_size())
-                    .spawn(move || run_worker(workers));
+                    .spawn(crate::core::thread_main(move || run_worker(workers)));
                 if started.is_ok() {
                     workers.count.fetch_add(1, Ordering::Relaxed);
                 }

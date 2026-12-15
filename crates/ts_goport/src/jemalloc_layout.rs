@@ -113,13 +113,13 @@ pub fn jemalloc_layout() {
     let _ = std::thread::Builder::new()
         .name(HOLDER_NAME.into())
         .stack_size(256 << 10)
-        .spawn(move || {
+        .spawn(crate::core::thread_main(move || {
             if b"thread.arena\0".name().write(last).is_ok() {
                 loop {
                     std::thread::park();
                 }
             }
-        });
+        }));
 }
 
 /// False with `GOPORT_JEMALLOC_LAYOUT=0` and under an address space or data

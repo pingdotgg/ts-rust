@@ -4979,7 +4979,7 @@ fn publish_stores(stores: &mut [FileStore], base: usize) {
                 end += 1;
             }
             let (run, tail) = std::mem::take(&mut rest).split_at_mut(end);
-            scope.spawn(move || publish_run(run, first));
+            scope.spawn(crate::core::thread_main(move || publish_run(run, first)));
             first += end;
             rest = tail;
         }

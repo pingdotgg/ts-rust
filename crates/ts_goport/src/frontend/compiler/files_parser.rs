@@ -3636,7 +3636,7 @@ impl PrefetchPool {
             let spawned = std::thread::Builder::new()
                 .name("goport-parse".to_string())
                 .stack_size(crate::gostd::stack::max_stack_size())
-                .spawn(move || run_prefetch_worker(&shared, mapped_only));
+                .spawn(crate::core::thread_main(move || run_prefetch_worker(&shared, mapped_only)));
             self.threads.extend(spawned.ok());
         }
     }

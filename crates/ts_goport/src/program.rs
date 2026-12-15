@@ -367,13 +367,13 @@ impl CheckerPool {
         // A thread joins the workers, so each worker stack is freed when the
         // worker ends (as with a detached thread), and
         // `wait_for_background_releases` can wait for the joins.
-        let reaper = std::thread::spawn(move || {
+        let reaper = std::thread::spawn(crate::core::thread_main(move || {
             for thread in threads {
                 // A job panic stays in its job result, so a worker ends
                 // normally.
                 let _ = thread.join();
             }
-        });
+        }));
         let mut reapers = BACKGROUND_STOPS
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -1647,7 +1647,7 @@ where
     }
     std::thread::Builder::new()
         .name(name.to_string())
-        .spawn_scoped(scope, f)
+        .spawn_scoped(scope, crate::core::thread_main(f))
         .ok()
 }
 

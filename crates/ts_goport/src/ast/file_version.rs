@@ -807,7 +807,7 @@ fn free_in_background(garbage: Box<dyn Send>) {
         let (send, receive) = goport_cell::channel::channel::<Box<dyn Send>>();
         std::thread::Builder::new()
             .name("goport-free-versions".to_string())
-            .spawn(move || receive.into_iter().for_each(drop))
+            .spawn(crate::core::thread_main(move || receive.into_iter().for_each(drop)))
             .ok()
             .map(|_| send)
     });

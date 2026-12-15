@@ -308,7 +308,11 @@ impl GoThread {
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
-        self.start(f, std::thread::Builder::spawn, std::thread::sleep)
+        self.start(
+            thread_main(f),
+            std::thread::Builder::spawn,
+            std::thread::sleep,
+        )
     }
 
     /// `std::thread::Builder::spawn_scoped`, with Go's retry and fatal
@@ -324,7 +328,7 @@ impl GoThread {
         T: Send + 'scope,
     {
         self.start(
-            f,
+            thread_main(f),
             |builder, run| builder.spawn_scoped(scope, run),
             std::thread::sleep,
         )
@@ -335,16 +339,12 @@ impl GoThread {
     /// a `clone` that fails and a `sleep` that records.
     #[cfg(not(target_family = "wasm"))]
     #[track_caller]
-    fn start<'a, F, T, H>(
+    fn start<'a, T: 'a, H>(
         &self,
-        f: F,
+        f: ThreadMain<'a, T>,
         mut clone: impl FnMut(std::thread::Builder, ThreadMain<'a, T>) -> std::io::Result<H>,
         sleep: impl FnMut(std::time::Duration),
-    ) -> H
-    where
-        F: FnOnce() -> T + Send + 'a,
-        T: 'a,
-    {
+    ) -> H {
         let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(f)));
         match retry_on_eagain(|| clone(self.builder(), Box::new(take_once(&slot))), sleep) {
             Ok(handle) => handle,
@@ -359,16 +359,12 @@ impl GoThread {
     // PORT: not in Go.
     #[cfg(target_family = "wasm")]
     #[track_caller]
-    fn start<'a, F, T, H>(
+    fn start<'a, T: 'a, H>(
         &self,
-        _f: F,
+        _f: ThreadMain<'a, T>,
         _clone: impl FnMut(std::thread::Builder, ThreadMain<'a, T>) -> std::io::Result<H>,
         _sleep: impl FnMut(std::time::Duration),
-    ) -> H
-    where
-        F: FnOnce() -> T + Send + 'a,
-        T: 'a,
-    {
+    ) -> H {
         go_fatal_newosproc(&std::io::ErrorKind::Unsupported.into())
     }
 
@@ -384,15 +380,21 @@ impl GoThread {
     }
 }
 
-/// The function of one try to start a thread (`GoThread::start`).
-type ThreadMain<'a, T> = Box<dyn FnOnce() -> T + Send + 'a>;
+/// The function of a thread in a box.
+pub type ThreadMain<'a, T> = Box<dyn FnOnce() -> T + Send + 'a>;
+
+/// Puts the function of a thread in a box. `Builder::spawn` then has one
+/// machine code copy for each result type, not one for each function.
+pub fn thread_main<'a, T>(f: impl FnOnce() -> T + Send + 'a) -> ThreadMain<'a, T> {
+    Box::new(f)
+}
 
 /// The function of one try to start a thread. `Builder::spawn` drops the
 /// function of a thread that it could not start, so each try takes `f`
 /// from a shared slot, and only the started thread takes it.
-fn take_once<F: FnOnce() -> T, T>(
-    slot: &std::sync::Arc<std::sync::Mutex<Option<F>>>,
-) -> impl FnOnce() -> T + use<F, T> {
+fn take_once<'a, T>(
+    slot: &std::sync::Arc<std::sync::Mutex<Option<ThreadMain<'a, T>>>>,
+) -> impl FnOnce() -> T + use<'a, T> {
     let slot = std::sync::Arc::clone(slot);
     move || {
         let f = slot
@@ -738,10 +740,10 @@ mod tests {
         let mut tries = 0;
         let mut sleeps = Vec::new();
         let handle = GoThread::new().name("retry-test".to_string()).start(
-            move || {
+            thread_main(move || {
                 counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 std::thread::current().name().map(str::to_string)
-            },
+            }),
             |builder, run| {
                 tries += 1;
                 if tries <= 5 {
@@ -765,10 +767,10 @@ mod tests {
         let mut sleeps = Vec::new();
         std::thread::scope(|scope| {
             let handle = GoThread::new().start(
-                || {
+                thread_main(|| {
                     value += 1;
                     value
-                },
+                }),
                 |builder, run| {
                     tries += 1;
                     if tries <= 19 {

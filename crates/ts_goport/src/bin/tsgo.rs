@@ -300,12 +300,12 @@ fn launch(huge_pages: bool) -> Option<i32> {
     let pid = rustix::process::Pid::from_child(&worker);
     let _ = std::thread::Builder::new()
         .name("worker-exit".to_string())
-        .spawn(move || {
+        .spawn(ts_goport::core::thread_main(move || {
             use rustix::process::{WaitId, WaitIdOptions, waitid};
             let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
             while let Err(rustix::io::Errno::INTR) = waitid(WaitId::Pid(pid), options) {}
             drop(write);
-        });
+        }));
     let mut code = [0; 4];
     if std::fs::File::from(read).read_exact(&mut code).is_ok() {
         return Some(i32::from_le_bytes(code));

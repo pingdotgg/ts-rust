@@ -440,11 +440,7 @@ pub(crate) fn drop_in_background<T: Send + 'static>(value: T) {
         let (send, receive) = goport_cell::channel::channel::<Garbage>();
         std::thread::Builder::new()
             .name("goport-free".to_string())
-            .spawn(move || {
-                for garbage in receive {
-                    drop(garbage);
-                }
-            })
+            .spawn(crate::core::thread_main(move || receive.into_iter().for_each(drop)))
             .ok()
             .map(|_| Mutex::new(send))
     });
