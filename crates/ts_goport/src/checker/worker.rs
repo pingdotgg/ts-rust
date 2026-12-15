@@ -1,0 +1,135 @@
+//! The workers of a store. Not in Go.
+//!
+//! One checker makes the start: the globals, the intrinsic types, the global
+//! types. Each thread that checks files has a copy of it (`Checker::worker`).
+//! The handles of the copies are equal and their tables are the same tables,
+//! so what one worker makes is there for all. Stacks, memos, errors and the
+//! heap are of each worker.
+//!
+//! An object of one heap can refer to objects of all others. So a heap must
+//! live as long as any worker runs.
+
+use crate::checker::checker_p21::AugmentFilters;
+use crate::checker::tables::Table;
+use crate::prelude::*;
+use goport_cell::map::HMap;
+
+/// All that a worker has from the start.
+pub(crate) struct Start {
+    pub fixed: Fixed,
+    pub tables: Tables,
+    pub frames: Frames,
+    pub links: Links,
+    pub relations: [Rc<RefCell<Relation>>; 5],
+    pub augment_filters: AugmentFilters,
+    pub weak_bits_off: bool,
+    pub errors: Arc<Vec<Diagnostic>>,
+    pub foreign_nodes: Option<Arc<ForeignNodes>>,
+}
+
+impl Start {
+    /// For a checker that has made nothing yet. `store`: its tables are for
+    /// other workers, too.
+    pub fn new(fixed: Fixed, store: bool) -> Self {
+        Self {
+            fixed,
+            tables: Tables::new(store),
+            frames: Frames::new(store),
+            links: Links::default(),
+            relations: Default::default(),
+            augment_filters: AugmentFilters::default(),
+            weak_bits_off: false,
+            errors: Arc::default(),
+            foreign_nodes: None,
+        }
+    }
+}
+
+macro_rules! tables {
+    ($($(#[$doc:meta])* $name:ident: $map:ty,)*) => {
+        /// The tables of objects that all workers have together.
+        pub struct Tables {
+            $($(#[$doc])* pub $name: Table<$map>,)*
+        }
+
+        impl Tables {
+            fn new(store: bool) -> Self {
+                Self {
+                    $($name: Table::new(store),)*
+                }
+            }
+
+            fn share(&self) -> Self {
+                Self {
+                    $($name: self.$name.share(),)*
+                }
+            }
+        }
+    };
+}
+
+tables! {
+    /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
+    /// every call (`class_local_type_parameters`).
+    class_local_type_parameters: HMap<TypeId, List<TypeId>>,
+    /// Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`, by
+    /// type. Only the node builder fills it.
+    object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
+    string_literal_types: FlatMap<Name, TypeId>,
+    number_literal_types: FxHashMap<NumberKey, TypeId>,
+    bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
+    enum_literal_types: FxHashMap<EnumLiteralKey, TypeId>,
+    indexed_access_types: CacheKeyMap<TypeId>,
+    template_literal_types: CacheKeyMap<TypeId>,
+    string_mapping_types: FxHashMap<StringMappingKey, TypeId>,
+    unique_es_symbol_types: FxHashMap<SymbolId, TypeId>,
+    undefined_properties: FxHashMap<SymbolId, SymbolId>,
+    substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
+    unresolved_symbols: FxHashMap<Name, SymbolId>,
+    error_types: CacheKeyMap<TypeId>,
+    tuple_types: CacheKeyMap<TypeId>,
+    union_types: CacheKeyMap<TypeId>,
+    merged_symbols: FxHashMap<SymbolId, SymbolId>,
+    pattern_for_type: FxHashMap<TypeId, Node>,
+}
+
+impl Checker {
+    /// Another checker with the same start and the same tables.
+    pub(crate) fn worker(&mut self) -> Checker {
+        Checker::with_start(self.id as usize - 1, self.start())
+    }
+
+    fn start(&mut self) -> Start {
+        Start {
+            fixed: self.fixed.clone(),
+            tables: self.tables.share(),
+            frames: self.frames.share(),
+            // Until the links are for all workers, the new one takes them.
+            links: std::mem::take(&mut self.links),
+            relations: [
+                &self.subtype_relation,
+                &self.strict_subtype_relation,
+                &self.assignable_relation,
+                &self.comparable_relation,
+                &self.identity_relation,
+            ]
+            .map(Rc::clone),
+            augment_filters: self.augment_filters,
+            weak_bits_off: self.weak_bits_off,
+            errors: Arc::clone(&self.start_errors),
+            foreign_nodes: self.foreign_nodes.clone(),
+        }
+    }
+
+    /// The start is over, and this checker is a worker from now on.
+    pub(crate) fn end_start(&mut self) {
+        // The filters are for all workers, so they must be there now.
+        for t in self.augment_globals() {
+            self.resolve_structured_type_members(t);
+        }
+        self.start_errors = Arc::new(self.job.diagnostics.all().to_vec());
+        self.foreign_nodes = Some(Arc::new(ForeignNodes::new(self.program, &self.job)));
+        self.end_file();
+        self.job = FileJob::with_errors(self.start_errors.iter());
+    }
+}

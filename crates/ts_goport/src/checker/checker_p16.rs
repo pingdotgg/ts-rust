@@ -612,7 +612,7 @@ impl Checker {
 
     #[inline(never)]
     fn merged_symbol_of_marked(&self, symbol: SymbolId) -> SymbolId {
-        self.merged_symbols.get(symbol).unwrap_or(symbol)
+        self.tables.merged_symbols.get(symbol).unwrap_or(symbol)
     }
 
     // Go: checker/checker.go:14635 getParentOfSymbol
@@ -628,7 +628,7 @@ impl Checker {
     // Go: checker/checker.go:14642 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
-        let _ = self.merged_symbols.insert(&self.heap, source, target);
+        let _ = self.tables.merged_symbols.insert(&self.heap, source, target);
         source.mark_merged();
     }
 

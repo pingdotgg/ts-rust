@@ -170,6 +170,13 @@ macro_rules! fact_maps {
                 maps.flow_loop_types = Table::default();
                 maps
             }
+
+            /// For another checker of the store.
+            fn share(&self) -> Self {
+                Self {
+                    $($map: self.$map.share(),)*
+                }
+            }
         }
 
         $(
@@ -700,6 +707,15 @@ impl Frames {
             heads: vec![0; CHAINS].try_into().expect("the length is right"),
             contexts: Vec::new(),
             maps: Maps::new(on),
+        }
+    }
+
+    /// For another checker of the store: with its values, and with nothing
+    /// that is not final.
+    pub(super) fn share(&self) -> Self {
+        Self {
+            maps: self.maps.share(),
+            ..Self::new(self.on)
         }
     }
 

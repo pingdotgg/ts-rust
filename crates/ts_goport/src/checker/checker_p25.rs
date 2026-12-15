@@ -1250,7 +1250,7 @@ impl Checker {
         if is_valid_es_symbol_declaration(node) {
             let symbol = self.get_symbol_of_node(node);
             if symbol.is_some() {
-                if let Some(unique_type) = self.unique_es_symbol_types.get(symbol) {
+                if let Some(unique_type) = self.tables.unique_es_symbol_types.get(symbol) {
                     return unique_type;
                 }
                 let mut b = String::new();
@@ -1261,6 +1261,7 @@ impl Checker {
                 b.push_str(&get_symbol_id(symbol).to_string());
                 let unique_type = self.new_unique_es_symbol_type(symbol, &b);
                 return self
+                    .tables
                     .unique_es_symbol_types
                     .insert(&self.heap, symbol, unique_type);
             }
@@ -1486,14 +1487,14 @@ impl Checker {
                 text.to_string()
             };
             let path = Name::from(path.as_str());
-            if let Some(result) = self.unresolved_symbols.get(path) {
+            if let Some(result) = self.tables.unresolved_symbols.get(path) {
                 return result;
             }
             let result = self.new_symbol_ex(SymbolFlags::TYPE_ALIAS, text, CheckFlags::UNRESOLVED);
             result.set_parent(parent_symbol);
             let links = self.type_alias_links(result);
             links.declared_type().init(self.unresolved_type);
-            return self.unresolved_symbols.insert(&self.heap, path, result);
+            return self.tables.unresolved_symbols.insert(&self.heap, path, result);
         }
         self.unknown_symbol
     }

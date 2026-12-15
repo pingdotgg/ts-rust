@@ -186,6 +186,8 @@ struct CheckerPool {
     /// Fast mode: a checker had a job before the first check pass (the
     /// signatures of an incremental build), so the checkers are not equal.
     worked: bool,
+    /// The checkers are workers of a store (`checker/worker.rs`).
+    store: bool,
 }
 
 impl CheckerPool {
@@ -2712,9 +2714,23 @@ fn create_checkers() -> CheckerPool {
     pool
 }
 
+/// True when the checkers of the current program are workers of a store
+/// (`checker/worker.rs`). Only when the check is all that the process does.
+fn uses_store() -> bool {
+    let options = options();
+    crate::fast_mode::shares_files()
+        && crate::fast_mode::store_workers() > 0
+        && options.no_emit.is_true()
+        && !options.get_emit_declarations()
+        && !options.is_incremental()
+}
+
 /// PORT: not in Go. Ends the checkers of the current program and makes new
 /// ones, which check with Go's default split (`fast_mode::check_as_go`).
 fn restart_checkers() {
+    // The workers of a store use the objects of each other, so none can go
+    // while one still checks a file.
+    for_each_checker_parallel(|_, _| ());
     crate::fast_mode::check_as_go();
     let id = prog().id;
     let pool = POOLS.with(|pools| pools.borrow_mut().remove(&id));
@@ -2727,6 +2743,7 @@ fn restart_checkers() {
 /// checker, and returns the pool.
 #[cfg(not(target_family = "wasm"))]
 fn start_checkers(count: usize) -> CheckerPool {
+    let store = uses_store();
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
             let (sender, receiver) = crate::gostd::chan::channel::<Job>();
@@ -2736,7 +2753,13 @@ fn start_checkers(count: usize) -> CheckerPool {
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    let checker = Box::new(Checker::new(index));
+                    let mut checker = Box::new(Checker::new(index));
+                    if store {
+                        checker.end_start();
+                        let worker = Box::new(checker.worker());
+                        // Its heap holds the objects of the start.
+                        std::mem::forget(std::mem::replace(&mut checker, worker));
+                    }
                     WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
                     WORKER_INDEX.with(|slot| slot.set(Some(index)));
                     for job in receiver {
@@ -2765,6 +2788,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         worked: false,
+        store: uses_store(),
     }
 }
 
@@ -2777,6 +2801,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         worked: false,
+        store: uses_store(),
     }
 }
 
@@ -3155,7 +3180,8 @@ fn start_checker_group_do(
     if !cfg!(target_family = "wasm")
         && let Some(split) = with_pool(|pool| pool.split.take())
     {
-        let pass = Arc::new(fast_check::Pass::new(Arc::clone(&files), &split));
+        let store = with_pool(|pool| pool.store);
+        let pass = Arc::new(fast_check::Pass::new(Arc::clone(&files), &split, store));
         with_pool(|pool| pool.pass = Some(Arc::clone(&pass)));
         for index in 0..count {
             let pass = Arc::clone(&pass);

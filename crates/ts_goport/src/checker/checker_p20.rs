@@ -1267,18 +1267,18 @@ impl Checker {
 
     // Go: checker/checker.go:18929 getUndefinedProperty
     pub fn get_undefined_property(&mut self, prop: SymbolId) -> SymbolId {
-        if let Some(cached) = self.undefined_properties.get(prop) {
+        if let Some(cached) = self.tables.undefined_properties.get(prop) {
             return cached;
         }
         let undefined_or_missing_type = self.undefined_or_missing_type;
         let result = self.create_symbol_with_type(prop, undefined_or_missing_type);
         result.set_flags(result.flags() | SymbolFlags::OPTIONAL);
-        self.undefined_properties.insert(&self.heap, prop, result)
+        self.tables.undefined_properties.insert(&self.heap, prop, result)
     }
 
     /// Go `c.patternForType[t] = pattern`, for a new type.
     pub fn set_pattern_for_type(&mut self, t: TypeId, pattern: Node) {
-        let _ = self.pattern_for_type.insert(&self.heap, t, pattern);
+        let _ = self.tables.pattern_for_type.insert(&self.heap, t, pattern);
     }
 
     // Go: checker/checker.go:18939 getTypeOfEnumMember

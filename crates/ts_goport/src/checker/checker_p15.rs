@@ -177,6 +177,7 @@ impl Checker {
         let mut contextual_type_has_pattern = false;
         if contextual_type.is_some() {
             let pattern = self
+                .tables
                 .pattern_for_type
                 .get(contextual_type)
                 .unwrap_or_default();

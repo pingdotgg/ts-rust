@@ -180,15 +180,13 @@ pub fn store() -> bool {
     enabled() && std::env::var("GOPORT_STORE").as_deref() == Ok("1")
 }
 
-/// Tests of the store: how many copies of its checker each thread has
-/// (`Checker::worker`). They take the files of the thread in turn, so a value
-/// that depends on the worker shows without threads.
+/// Tests of the store: how many workers each thread has in place of its
+/// checker (`checker/worker.rs`). They take the files in turn, so a value that
+/// depends on the worker shows without threads.
 pub fn store_workers() -> usize {
-    if !store() {
-        return 0;
-    }
     let workers = std::env::var("GOPORT_STORE_WORKERS");
-    workers.map_or(0, |workers| workers.parse().expect("a number"))
+    let workers = workers.map_or(0, |workers| workers.parse().expect("a number"));
+    if store() { workers } else { 0 }
 }
 
 /// Tests of the store: how a pass takes its files. `rev`, or a seed.

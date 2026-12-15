@@ -837,11 +837,11 @@ impl Checker {
             base_id: base_type,
             constraint_id: constraint,
         };
-        if let Some(cached) = self.substitution_types.get(key) {
+        if let Some(cached) = self.tables.substitution_types.get(key) {
             return cached;
         }
         let result = self.new_substitution_type(base_type, constraint);
-        self.substitution_types.insert(&self.heap, key, result)
+        self.tables.substitution_types.insert(&self.heap, key, result)
     }
 
     // Go: checker/checker.go:28033 getBaseConstraintOrType
