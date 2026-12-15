@@ -37,15 +37,14 @@ struct BaseDef {
 struct Nodes {
     definitions: BTreeMap<String, NodeDef>,
     aliases: BTreeMap<String, NodeAlias>,
-    #[serde(default)]
-    list_aliases: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum NodeAlias {
-    Base { base: String },
     Members(Vec<String>),
+    /// All nodes with a base.
+    Base {},
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,6 +93,9 @@ struct MemberDef {
     no_go: bool,
     #[serde(default)]
     no_factory: bool,
+    /// The visitor hook of a child field.
+    #[serde(default)]
+    visit: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -111,6 +113,9 @@ struct FieldDef {
     no_go: bool,
     #[serde(default)]
     no_factory: bool,
+    /// The visitor hook of a child field.
+    #[serde(default)]
+    visit: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -184,7 +189,7 @@ pub fn generate_syntax_kind_file(path: &Path) -> Result<String, String> {
 
 mod ast;
 
-pub use ast::{generate_ast, generate_ast_file};
+pub use ast::{Field, HOOKS, Layout, Storage, generate_ast, generate_ast_file};
 
 struct Generator<'a> {
     schema: &'a Schema,
@@ -324,6 +329,12 @@ impl<'a> Generator<'a> {
         Ok(result)
     }
 
+    /// The names of the kinds of an alias.
+    fn alias_kinds(&self, name: &str) -> Result<Vec<String>, String> {
+        let kinds = self.expand_alias(name, &mut Vec::new())?;
+        Ok(kinds.into_iter().map(str::to_owned).collect())
+    }
+
     #[allow(clippy::too_many_lines)]
     fn generate(&self) -> Result<String, String> {
         let mut output = String::new();
@@ -333,10 +344,20 @@ impl<'a> Generator<'a> {
         )
         .unwrap();
         writeln!(output).unwrap();
-        writeln!(output, "/// Lexical token and AST node kinds.").unwrap();
-        writeln!(output, "#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]").unwrap();
-        writeln!(output, "#[repr(u16)]").unwrap();
-        writeln!(output, "pub enum SyntaxKind {{").unwrap();
+        output.push_str(
+            r#"/// Go `ast.Kind`: the kinds of tokens and nodes. A number with names, not an
+/// enum, so a node read gives a kind without a check. `match` works on it.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[repr(transparent)]
+pub struct SyntaxKind(pub u16);
+
+goport_cell::scalar_newtype!(SyntaxKind: u16;);
+
+// The names are the names of Go.
+#[allow(non_upper_case_globals)]
+impl SyntaxKind {
+"#,
+        );
         for element in &self.schema.kinds.elements {
             match element {
                 KindElement::Name(name) => {
@@ -351,9 +372,7 @@ impl<'a> Generator<'a> {
                 }
             }
         }
-        writeln!(output, "}}").unwrap();
         writeln!(output).unwrap();
-        writeln!(output, "impl SyntaxKind {{").unwrap();
         writeln!(output, "    pub const COUNT: usize = {};", self.kinds.len()).unwrap();
         for marker in &self.schema.kinds.markers {
             writeln!(
@@ -366,20 +385,14 @@ impl<'a> Generator<'a> {
         }
 
         writeln!(output).unwrap();
-        writeln!(output, "    #[allow(clippy::too_many_lines)]").unwrap();
-        writeln!(output, "    #[must_use]").unwrap();
-        writeln!(output, "    pub const fn as_str(self) -> &'static str {{").unwrap();
-        writeln!(output, "        match self {{").unwrap();
-        for kind in &self.kinds {
-            writeln!(
-                output,
-                "            Self::{} => {:?},",
-                kind.rust_name, kind.schema_name
-            )
-            .unwrap();
-        }
-        writeln!(output, "        }}").unwrap();
-        writeln!(output, "    }}").unwrap();
+        output.push_str(
+            r#"    /// The name of the kind in Go, without `Kind`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        NAMES.get(self.0 as usize).copied().unwrap_or("")
+    }
+"#,
+        );
 
         let mut aliases: Vec<_> = self.schema.kinds.aliases.iter().collect();
         aliases.sort_by_key(|(name, _)| *name);
@@ -396,7 +409,7 @@ impl<'a> Generator<'a> {
                 KindAlias::Range { range } => {
                     writeln!(
                         output,
-                        "        (self as u16) >= (Self::{} as u16) && (self as u16) <= (Self::{} as u16)",
+                        "        self.0 >= Self::{}.0 && self.0 <= Self::{}.0",
                         self.resolved_rust_name(&range[0])?,
                         self.resolved_rust_name(&range[1])?
                     )
@@ -418,29 +431,33 @@ impl<'a> Generator<'a> {
         }
         writeln!(output, "}}").unwrap();
 
-        writeln!(output).unwrap();
-        writeln!(output, "impl TryFrom<u16> for SyntaxKind {{").unwrap();
-        writeln!(output, "    type Error = (); ").unwrap();
-        writeln!(output).unwrap();
-        writeln!(output, "    #[allow(clippy::too_many_lines)]").unwrap();
-        writeln!(
-            output,
-            "    fn try_from(value: u16) -> Result<Self, Self::Error> {{"
-        )
-        .unwrap();
-        writeln!(output, "        match value {{").unwrap();
-        for kind in &self.kinds {
-            writeln!(
-                output,
-                "            {} => Ok(Self::{}),",
-                kind.discriminant, kind.rust_name
-            )
-            .unwrap();
+        output.push_str(
+            r#"
+impl std::fmt::Debug for SyntaxKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl TryFrom<u16> for SyntaxKind {
+    type Error = ();
+
+    fn try_from(value: u16) -> Result<Self, Self::Error> {
+        if (value as usize) < Self::COUNT {
+            Ok(Self(value))
+        } else {
+            Err(())
         }
-        writeln!(output, "            _ => Err(()),").unwrap();
-        writeln!(output, "        }}").unwrap();
-        writeln!(output, "    }}").unwrap();
-        writeln!(output, "}}").unwrap();
+    }
+}
+
+"#,
+        );
+        writeln!(output, "static NAMES: [&str; SyntaxKind::COUNT] = [").unwrap();
+        for kind in &self.kinds {
+            writeln!(output, "    {:?},", kind.schema_name).unwrap();
+        }
+        writeln!(output, "];").unwrap();
         Ok(output)
     }
 
@@ -459,14 +476,19 @@ impl<'a> Generator<'a> {
         if let Some(comment) = comment {
             writeln!(
                 output,
-                "    {} = {}, // {}",
+                "    pub const {}: Self = Self({}); // {}",
                 kind.rust_name,
                 kind.discriminant,
                 one_line(comment)
             )
             .unwrap();
         } else {
-            writeln!(output, "    {} = {},", kind.rust_name, kind.discriminant).unwrap();
+            writeln!(
+                output,
+                "    pub const {}: Self = Self({});",
+                kind.rust_name, kind.discriminant
+            )
+            .unwrap();
         }
         Ok(())
     }
@@ -536,20 +558,20 @@ mod tests {
             }
         }"#;
         let output = generate_syntax_kind(input).unwrap();
-        assert!(output.contains("    Unknown = 0,"));
-        assert!(output.contains("    // Group\n    EndOfFile = 1,"));
+        assert!(output.contains("pub const Unknown: Self = Self(0);"));
+        assert!(output.contains("    // Group\n    pub const EndOfFile: Self = Self(1);"));
         assert!(output.contains("pub const COUNT: usize = 2;"));
     }
 
     #[test]
     fn current_upstream_boundaries_are_explicit() {
         let output = generate_syntax_kind(UPSTREAM_AST).unwrap();
-        assert!(output.contains("    Unknown = 0,"));
-        assert!(output.contains("    DeferKeyword = 166,"));
-        assert!(output.contains("    SourceKeyword = 167,"));
-        assert!(output.contains("    QualifiedName = 168,"));
-        assert!(output.contains("    SourceFile = 308,"));
-        assert!(output.contains("    NotEmittedTypeElement = 351,"));
+        assert!(output.contains("pub const Unknown: Self = Self(0);"));
+        assert!(output.contains("pub const DeferKeyword: Self = Self(166);"));
+        assert!(output.contains("pub const SourceKeyword: Self = Self(167);"));
+        assert!(output.contains("pub const QualifiedName: Self = Self(168);"));
+        assert!(output.contains("pub const SourceFile: Self = Self(308);"));
+        assert!(output.contains("pub const NotEmittedTypeElement: Self = Self(351);"));
         assert!(output.contains("pub const COUNT: usize = 352;"));
     }
 

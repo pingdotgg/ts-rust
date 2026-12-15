@@ -1,1478 +1,1139 @@
-#![allow(dead_code)]
+//! Generation of the node layouts, the accessors and the factory functions
+//! (`crates/ts_goport/src/ast/ast_generated.rs`).
+//!
+//! A node is a header and one 4-byte slot for each field. The layout of a
+//! definition is its visited children in Go's visit order, its other factory
+//! parameters, and then the fields that a factory does not set. Definitions
+//! with the same layout share a *class*. For each field there is a row that
+//! gives its byte offset in each class.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::{
-    FieldDef, ListKind, MemberDef, NodeAlias, NodeDef, Schema, StringOrList, rust_type_name,
-    snake_case,
+use super::{
+    BaseDef, FieldDef, ListKind, MemberDef, NodeAlias, NodeDef, Schema, StringOrList,
+    rust_type_name, snake_case,
 };
 
-#[derive(Clone, Debug)]
-#[allow(clippy::struct_excessive_bools)] // Retains the independent upstream field attributes.
-struct ResolvedField {
-    schema_name: String,
+/// Bytes of the node header (`ast/node.rs`).
+const HEADER: usize = 24;
+
+/// Fields that are in the header. `IsNameFirst` is a class
+/// (`Layouts::type_first`).
+const IN_HEADER: [&str; 3] = ["Kind", "Flags", "IsNameFirst"];
+
+/// What a slot holds.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Storage {
+    Node,
+    NodeList,
+    ModifierList,
+    /// Go `[]*Node`, kept as a `NodeList` without a position.
+    Nodes,
+    /// The text of a name.
+    Name,
+    /// The text of a literal.
+    Text,
+    Kind,
+    TokenFlags,
+    Type,
+    Symbol,
+    SymbolTable,
+    FlowNode,
+    Facts,
+    /// A bit of the header (`BITS`).
+    Bool,
+}
+
+/// One field of a node definition.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Field {
+    /// The Go name.
+    pub name: String,
+    pub storage: Storage,
+    /// The code of a visited child in `WALK` (`HOOKS`), else 0.
+    pub hook: u32,
+}
+
+/// The layout of one definition.
+#[derive(Debug)]
+pub struct Layout {
+    /// The slots, in order.
+    pub slots: Vec<Field>,
+    /// The number of slots that a factory function sets.
+    pub params: usize,
+    /// The parameters of the factory function, in order. `Kind` and `Flags`
+    /// are not in it.
+    pub members: Vec<Field>,
+}
+
+/// `(name, code)`: how `VisitEachChild` visits a child. Codes from 8 on are
+/// lists. `ast/visitor.rs` has the same numbers.
+pub const HOOKS: [(&str, u32); 9] = [
+    ("node", 1),
+    ("embeddedStatement", 2),
+    ("iterationBody", 3),
+    ("functionBody", 4),
+    ("nodes", 8),
+    ("modifiers", 9),
+    ("parameters", 10),
+    ("topLevelStatements", 11),
+    ("slice", 12),
+];
+
+/// The `bool` fields: bit `i` of byte 3 of the header.
+const BITS: [&str; 8] = [
+    "MultiLine",
+    "IsExportEquals",
+    "IsTypeOnly",
+    "IsTypeOf",
+    "IsSpread",
+    "ContainsOnlyTriviaWhiteSpaces",
+    "IsArrayType",
+    "IsBracketed",
+];
+
+/// The order of the slots that are not visited. One order for all
+/// definitions gives more definitions the same layout.
+const TAIL: [&str; 25] = [
+    "Text",
+    "text",
+    "RawText",
+    "TokenFlags",
+    "TemplateFlags",
+    "Operator",
+    "Token",
+    "KeywordToken",
+    "Keyword",
+    "PhaseModifier",
+    "Type",
+    "Symbol",
+    "LocalSymbol",
+    "Locals",
+    "NextContainer",
+    "FlowNode",
+    "EndFlowNode",
+    "ReturnFlowNode",
+    "FallthroughFlowNode",
+    "facts",
+    "TypeParameters",
+    "FullSignature",
+    "PostfixToken",
+    "AsteriskToken",
+    "modifiers",
+];
+
+/// Fields that the port writes after a node is made: those of the binder, and
+/// those that the reparser of JSDoc and the transformers of Go write.
+const SETTERS: [&str; 18] = [
+    "modifiers",
+    "Symbol",
+    "LocalSymbol",
+    "Locals",
+    "NextContainer",
+    "FlowNode",
+    "EndFlowNode",
+    "ReturnFlowNode",
+    "FallthroughFlowNode",
+    "facts",
+    "Expression",
+    "Type",
+    "Initializer",
+    "TypeParameters",
+    "TypeArguments",
+    "Parameters",
+    "FullSignature",
+    "TokenFlags",
+];
+
+/// Fields that Go inherits from a base but never sets: no slot.
+const UNUSED: [(&str, &str); 16] = [
+    ("ArrowFunction", "AsteriskToken"),
+    ("ConstructorDeclaration", "AsteriskToken"),
+    ("EnumMember", "PostfixToken"),
+    ("EnumMember", "modifiers"),
+    ("FunctionTypeNode", "modifiers"),
+    ("GetAccessorDeclaration", "AsteriskToken"),
+    ("GetAccessorDeclaration", "PostfixToken"),
+    ("JsxText", "TokenFlags"),
+    ("ModuleDeclaration", "AsteriskToken"),
+    ("NoSubstitutionTemplateLiteral", "RawText"),
+    ("NoSubstitutionTemplateLiteral", "TokenFlags"),
+    ("SetAccessorDeclaration", "AsteriskToken"),
+    ("SetAccessorDeclaration", "PostfixToken"),
+    ("TemplateHead", "TokenFlags"),
+    ("TemplateMiddle", "TokenFlags"),
+    ("TemplateTail", "TokenFlags"),
+];
+
+struct RawField {
     ty: StringOrList,
-    optional: bool,
     list: Option<ListKind>,
     go_only: bool,
-    no_go: bool,
     no_factory: bool,
+    visit: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ChildStorage {
-    Node,
-    OptionalNode,
-    NodeList,
-    OptionalNodeList,
-    ModifierList,
-    OptionalModifierList,
-    RawNodes,
-    OptionalRawNodes,
-}
+/// Definitions that have the layout of another one, with a slot that stays
+/// empty in the padding of the node. This one keeps the number of classes at
+/// 128.
+const SAME_LAYOUT: [(&str, &str); 1] = [("PrivateIdentifier", "Identifier")];
 
-struct AstGenerator<'a> {
+/// The layouts of all definitions of an `ast.json`.
+pub struct Layouts<'a> {
     schema: &'a Schema,
-    node_names: HashSet<&'a str>,
-    base_names: HashSet<&'a str>,
-    node_alias_names: HashSet<&'a str>,
-    list_alias_names: HashSet<&'a str>,
-    instantiation_alias_names: HashSet<&'a str>,
-    syntax_node_names: HashSet<&'a str>,
-    syntax_kind_names: HashSet<&'a str>,
-    kind_alias_names: HashSet<&'a str>,
+    pub nodes: BTreeMap<&'a str, Layout>,
+    /// The different layouts. Class 0 has no slot: it is the class of nil.
+    pub classes: Vec<Vec<Field>>,
+    params: Vec<usize>,
+    /// The class of a `JSDocParameterOrPropertyTag` with its type first.
+    type_first: usize,
 }
 
-/// Generate arena-oriented Rust AST foundations for every schema node.
+/// Generates `ast/ast_generated.rs`.
 ///
 /// # Errors
 ///
-/// Returns an error when the input is invalid or contains unresolved base,
-/// member, alias, or type references.
+/// When the schema is not valid or has something that this generator does
+/// not know.
 pub fn generate_ast(json: &str) -> Result<String, String> {
     let schema: Schema = serde_json::from_str(json).map_err(|error| error.to_string())?;
-    AstGenerator::new(&schema)?.generate()
+    Layouts::new(&schema)?.generate()
 }
 
-/// Read an `ast.json` file and generate arena-oriented Rust AST foundations.
+/// `generate_ast` for a file.
 ///
 /// # Errors
 ///
-/// Returns an error when the file cannot be read or generated.
+/// As `generate_ast`, and when the file cannot be read.
 pub fn generate_ast_file(path: &Path) -> Result<String, String> {
     let json = std::fs::read_to_string(path)
         .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
     generate_ast(&json)
 }
 
-impl<'a> AstGenerator<'a> {
-    fn new(schema: &'a Schema) -> Result<Self, String> {
-        let generator = Self {
+impl<'a> Layouts<'a> {
+    /// # Errors
+    ///
+    /// See `generate_ast`.
+    pub(crate) fn new(schema: &'a Schema) -> Result<Self, String> {
+        let mut result = Self {
             schema,
-            node_names: schema
-                .nodes
-                .definitions
-                .keys()
-                .map(String::as_str)
-                .collect(),
-            base_names: schema.bases.keys().map(String::as_str).collect(),
-            node_alias_names: schema.nodes.aliases.keys().map(String::as_str).collect(),
-            list_alias_names: schema
-                .nodes
-                .list_aliases
-                .keys()
-                .map(String::as_str)
-                .collect(),
-            instantiation_alias_names: schema
-                .nodes
-                .definitions
-                .values()
-                .flat_map(|node| node.instantiation_aliases.keys())
-                .map(String::as_str)
-                .collect(),
-            syntax_node_names: schema
-                .nodes
-                .definitions
-                .iter()
-                .flat_map(|(name, node)| syntax_node_names(name, node))
-                .collect(),
-            syntax_kind_names: schema
-                .kinds
-                .elements
-                .iter()
-                .filter_map(|element| match element {
-                    crate::KindElement::Name(name) => Some(name.as_str()),
-                    crate::KindElement::Detailed { name, .. } => name.as_deref(),
-                })
-                .collect(),
-            kind_alias_names: schema.kinds.aliases.keys().map(String::as_str).collect(),
+            nodes: BTreeMap::new(),
+            classes: vec![Vec::new()],
+            params: vec![0],
+            type_first: 0,
         };
-        generator.validate()?;
-        Ok(generator)
+        for (name, node) in &schema.nodes.definitions {
+            let layout = result.layout(name, node)?;
+            result.nodes.insert(name, layout);
+        }
+        for (name, other) in SAME_LAYOUT {
+            if let Some(slots) = result.nodes.get(other).map(|layout| layout.slots.clone())
+                && let Some(layout) = result.nodes.get_mut(name)
+            {
+                layout.slots = slots;
+            }
+        }
+        for layout in result.nodes.values() {
+            add_class(&mut result.classes, &mut result.params, layout);
+        }
+        // `JSDocParameterOrPropertyTag` has two visit orders. The class says
+        // which one a node has (Go: the field `IsNameFirst`).
+        // The second one is a class of its own: `type_` reads the type
+        // expression of these tags, and not of the tags with its layout.
+        if let Some(slots) = result.type_first() {
+            result.type_first = result.classes.len();
+            result.params.push(slots.len());
+            result.classes.push(slots);
+        }
+        Ok(result)
     }
 
-    fn validate(&self) -> Result<(), String> {
-        for (name, base) in &self.schema.bases {
-            self.validate_extends(name, &base.extends)?;
-            self.collect_base_fields(name, &mut Vec::new())?;
-            for (field_name, field) in &base.fields {
-                self.rust_type(&field.r#type, field.list, field.optional)
-                    .map_err(|error| format!("{name}.{field_name}: {error}"))?;
-            }
-        }
-        for (name, node) in &self.schema.nodes.definitions {
-            self.validate_extends(name, &node.extends)?;
-            self.validate_node_kinds(name, node)?;
-            let fields = self.node_fields(name, node)?;
-            let mut rust_fields = HashSet::new();
-            for field in &fields {
-                let rust_name = rust_field_name(&field.schema_name);
-                if !rust_fields.insert(rust_name.clone()) {
-                    return Err(format!("{name} has duplicate Rust field {rust_name}"));
-                }
-                self.rust_type(&field.ty, field.list, field.optional)
-                    .map_err(|error| format!("{name}.{}: {error}", field.schema_name))?;
-            }
-            if node.hand_written && name != "SourceFile" {
-                return Err(format!("unsupported handwritten node {name}"));
-            }
-            if node.hand_written_visitor && name != "JSDocParameterOrPropertyTag" {
-                return Err(format!("unsupported handwritten visitor for {name}"));
-            }
-            self.child_fields(name, node)?;
-        }
-        for (name, alias) in &self.schema.nodes.aliases {
-            match alias {
-                NodeAlias::Base { base } if !self.base_names.contains(base.as_str()) => {
-                    return Err(format!("node alias {name} has unknown base {base}"));
-                }
-                NodeAlias::Members(members) => {
-                    for member in members {
-                        if !self.is_node_type(member)
-                            && !self.kind_alias_names.contains(member.as_str())
-                        {
-                            return Err(format!("node alias {name} has unknown member {member}"));
-                        }
-                    }
-                }
-                NodeAlias::Base { .. } => {}
-            }
-        }
-        for (name, element) in &self.schema.nodes.list_aliases {
-            if !self.is_node_type(element) {
-                return Err(format!("list alias {name} has unknown element {element}"));
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_node_kinds(&self, name: &str, node: &NodeDef) -> Result<(), String> {
-        let kind_member = node
-            .members
+    fn class(&self, slots: &[Field]) -> usize {
+        self.classes
             .iter()
-            .find(|member| matches!(member.name.as_str(), "Kind" | "kind"));
-        if let Some(kind) = &node.kind {
-            for kind_name in type_names(kind) {
-                self.validate_kind_reference(name, kind_name)?;
-            }
-        } else if node.type_parameters.is_empty()
-            && kind_member.is_none()
-            && !self.syntax_kind_names.contains(name)
-        {
-            return Err(format!("node {name} has no matching SyntaxKind"));
-        }
-        for parameter in &node.type_parameters {
-            self.validate_kind_reference(name, &parameter.constraint)?;
-        }
-        for kind in node.instantiation_aliases.values() {
-            self.validate_kind_reference(name, kind)?;
-        }
-        if let Some(member) = kind_member
-            && let Some(kind) = &member.r#type
-        {
-            for kind_name in type_names(kind) {
-                if !node
-                    .type_parameters
-                    .iter()
-                    .any(|parameter| parameter.name == kind_name)
-                {
-                    self.validate_kind_reference(name, kind_name)?;
-                }
-            }
-        }
-        Ok(())
+            .position(|class| class == slots)
+            .expect("each layout has a class")
     }
 
-    fn validate_kind_reference(&self, owner: &str, name: &str) -> Result<(), String> {
-        let name = strip_syntax_kind(name);
-        if self.syntax_kind_names.contains(name) || self.kind_alias_names.contains(name) {
-            Ok(())
-        } else {
-            Err(format!("{owner} references unknown SyntaxKind {name}"))
-        }
+    /// The slots of a `JSDocParameterOrPropertyTag` whose type comes before
+    /// its name.
+    fn type_first(&self) -> Option<Vec<Field>> {
+        let mut slots = self.nodes.get("JSDocParameterOrPropertyTag")?.slots.clone();
+        slots.swap(1, 2);
+        Some(slots)
     }
 
-    fn validate_extends(&self, name: &str, extends: &[String]) -> Result<(), String> {
-        for base in extends {
-            if !self.base_names.contains(base.as_str()) {
-                return Err(format!("{name} extends unknown base {base}"));
-            }
-        }
-        Ok(())
-    }
-
-    fn collect_base_fields(
+    fn base_fields(
         &self,
         name: &str,
-        stack: &mut Vec<String>,
-    ) -> Result<BTreeMap<String, ResolvedField>, String> {
-        if stack.iter().any(|item| item == name) {
-            return Err(format!("cyclic base inheritance involving {name}"));
+        fields: &mut BTreeMap<String, RawField>,
+        seen: &mut BTreeSet<String>,
+    ) -> Result<(), String> {
+        if !seen.insert(name.to_owned()) {
+            return Ok(());
         }
-        let base = self
+        let base: &BaseDef = self
             .schema
             .bases
             .get(name)
             .ok_or_else(|| format!("unknown base {name}"))?;
-        stack.push(name.to_owned());
-        let mut fields = BTreeMap::new();
         for parent in &base.extends {
-            for (field_name, field) in self.collect_base_fields(parent, stack)? {
-                Self::merge_field(name, &mut fields, field_name, field)?;
-            }
+            self.base_fields(parent, fields, seen)?;
         }
-        stack.pop();
         for (field_name, field) in &base.fields {
-            // `noGo` fields describe TypeScript-only overrides. They do not
-            // replace an inherited runtime field with the same name.
-            if field.no_go {
-                continue;
-            }
-            let resolved = resolved_base_field(field_name, field);
-            fields.insert(field_name.clone(), resolved);
-        }
-        Ok(fields)
-    }
-
-    fn merge_field(
-        owner: &str,
-        fields: &mut BTreeMap<String, ResolvedField>,
-        name: String,
-        field: ResolvedField,
-    ) -> Result<(), String> {
-        if let Some(previous) = fields.get(&name) {
-            if format!("{:?}", previous.ty) != format!("{:?}", field.ty)
-                || previous.list.map(|kind| kind as u8) != field.list.map(|kind| kind as u8)
-            {
-                return Err(format!("conflicting inherited field {owner}.{name}"));
-            }
-            return Ok(());
-        }
-        fields.insert(name, field);
-        Ok(())
-    }
-
-    fn node_fields(&self, name: &str, node: &NodeDef) -> Result<Vec<ResolvedField>, String> {
-        let mut fields = BTreeMap::new();
-        for base in &node.extends {
-            for (field_name, field) in self.collect_base_fields(base, &mut Vec::new())? {
-                Self::merge_field(name, &mut fields, field_name, field)?;
-            }
-        }
-        for member in &node.members {
-            if is_header_field(&member.name) {
-                continue;
-            }
-            if member.inherited {
-                Self::apply_inherited_member(name, &mut fields, member)?;
-            } else {
-                let ty = member
-                    .r#type
-                    .clone()
-                    .ok_or_else(|| format!("{name}.{} has no type", member.name))?;
+            let FieldDef {
+                r#type,
+                list,
+                go_only,
+                no_go,
+                no_factory,
+                visit,
+                ..
+            } = field;
+            // `noGo` is a TypeScript-only override of an inherited field.
+            if !no_go {
                 fields.insert(
-                    member.name.clone(),
-                    ResolvedField {
-                        schema_name: member.name.clone(),
-                        ty,
-                        optional: member.optional.unwrap_or(false)
-                            || rust_nullable_schema_field(name, &member.name),
-                        list: member.list,
-                        go_only: member.go_only,
-                        no_go: member.no_go,
-                        no_factory: member.no_factory,
+                    field_name.clone(),
+                    RawField {
+                        ty: r#type.clone(),
+                        list: *list,
+                        go_only: *go_only,
+                        no_factory: *no_factory,
+                        visit: visit.clone(),
                     },
                 );
             }
         }
-        fields.remove("Flags");
-        // astshrink1: the `goOnly` fields are the binder fields (`Symbol`,
-        // `LocalSymbol`, `Locals`, `NextContainer`, the flow nodes and
-        // `facts`). The port keeps that data in the store records, the bind
-        // extras and `subtree_facts`, so the node data has no room for it.
-        Ok(fields
-            .into_values()
-            .filter(|field| !field.no_go && !field.go_only)
-            .collect())
-    }
-
-    fn apply_inherited_member(
-        node_name: &str,
-        fields: &mut BTreeMap<String, ResolvedField>,
-        member: &MemberDef,
-    ) -> Result<(), String> {
-        let Some(field) = fields.get_mut(&member.name) else {
-            return Err(format!(
-                "{node_name}.{} does not resolve to an inherited base field",
-                member.name
-            ));
-        };
-        if let Some(ty) = &member.r#type {
-            field.ty.clone_from(ty);
-        }
-        if let Some(optional) = member.optional {
-            field.optional = optional;
-        }
-        if let Some(list) = member.list {
-            field.list = Some(list);
-        }
-        field.go_only |= member.go_only;
-        field.no_go |= member.no_go;
-        field.no_factory |= member.no_factory;
         Ok(())
     }
 
-    fn child_fields(&self, name: &str, node: &NodeDef) -> Result<Vec<ResolvedField>, String> {
-        let fields = self.node_fields(name, node)?;
-        let mut children = Vec::new();
+    fn layout(&self, name: &str, node: &NodeDef) -> Result<Layout, String> {
+        let mut fields = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        for base in &node.extends {
+            self.base_fields(base, &mut fields, &mut seen)?;
+        }
+        let mut order = Vec::new();
+        fields.retain(|name, _| !IN_HEADER.contains(&name.as_str()));
         for member in &node.members {
-            if is_header_field(&member.name) {
+            if member.no_go || IN_HEADER.contains(&member.name.as_str()) {
                 continue;
             }
-            let Some(field) = fields.iter().find(|field| field.schema_name == member.name) else {
-                if member.no_go || member.go_only {
-                    continue;
-                }
-                return Err(format!(
-                    "{name}.{} is missing from the generated Rust fields",
-                    member.name
-                ));
-            };
-            if field.go_only || field.no_factory {
+            Self::apply_member(name, &mut fields, member)?;
+            order.push(member.name.as_str());
+        }
+        let mut visited = Vec::new();
+        let mut params = Vec::new();
+        let mut members = Vec::new();
+        for &member in &order {
+            let raw = &fields[member];
+            if raw.go_only || raw.no_factory {
                 continue;
             }
-            if self.child_storage(field)?.is_some() {
-                children.push(field.clone());
+            let field = self.field(name, member, raw)?;
+            members.push(field.clone());
+            if field.hook != 0 {
+                visited.push(field);
+            } else if field.storage != Storage::Bool {
+                params.push(field);
             }
         }
-        Ok(children)
-    }
-
-    fn child_storage(&self, field: &ResolvedField) -> Result<Option<ChildStorage>, String> {
-        let scalar = self.scalar_rust_type(&field.ty)?;
-        let is_node = matches!(scalar.as_str(), "NodeId" | "Option<NodeId>");
-        if !is_node {
-            return Ok(None);
-        }
-        let optional = field.optional || scalar == "Option<NodeId>";
-        let storage = match (field.list, optional) {
-            (None, false) => ChildStorage::Node,
-            (None, true) => ChildStorage::OptionalNode,
-            (Some(ListKind::NodeList), false) => ChildStorage::NodeList,
-            (Some(ListKind::NodeList), true) => ChildStorage::OptionalNodeList,
-            (Some(ListKind::ModifierList), false) => ChildStorage::ModifierList,
-            (Some(ListKind::ModifierList), true) => ChildStorage::OptionalModifierList,
-            (Some(ListKind::Raw), false) => ChildStorage::RawNodes,
-            (Some(ListKind::Raw), true) => ChildStorage::OptionalRawNodes,
-        };
-        Ok(Some(storage))
-    }
-
-    fn rust_type(
-        &self,
-        ty: &StringOrList,
-        list: Option<ListKind>,
-        optional: bool,
-    ) -> Result<String, String> {
-        let base = if let Some(list) = list {
-            match list {
-                ListKind::NodeList => "NodeList".to_owned(),
-                ListKind::ModifierList => "ModifierList".to_owned(),
-                ListKind::Raw => format!("Vec<{}>", self.scalar_rust_type(ty)?),
+        let mut rest = Vec::new();
+        for (field_name, raw) in &fields {
+            if members.iter().any(|member| member.name == *field_name)
+                || UNUSED.contains(&(name, field_name))
+            {
+                continue;
             }
-        } else {
-            self.scalar_rust_type(ty)?
-        };
-        if optional && !base.starts_with("Option<") {
-            Ok(format!("Option<{base}>"))
-        } else {
-            Ok(base)
+            // Go does not visit it: it is not a member of the definition.
+            rest.push(Field {
+                hook: 0,
+                ..self.field(name, field_name, raw)?
+            });
         }
+        let tail = |field: &Field| {
+            TAIL.iter()
+                .position(|&known| known == field.name)
+                .ok_or_else(|| format!("{name}.{} is not in TAIL", field.name))
+        };
+        for list in [&mut params, &mut rest] {
+            for field in list.iter() {
+                tail(field)?;
+            }
+            list.sort_by_key(|field| tail(field).unwrap_or(0));
+        }
+        let mut slots = visited;
+        slots.append(&mut params);
+        let params = slots.len();
+        slots.append(&mut rest);
+        Ok(Layout {
+            slots,
+            params,
+            members,
+        })
     }
 
-    fn scalar_rust_type(&self, ty: &StringOrList) -> Result<String, String> {
-        match ty {
-            StringOrList::One(name) => self.named_rust_type(name),
-            StringOrList::Many(names) => {
-                let mapped: BTreeSet<_> = names
+    fn apply_member(
+        node: &str,
+        fields: &mut BTreeMap<String, RawField>,
+        member: &MemberDef,
+    ) -> Result<(), String> {
+        if member.inherited {
+            let field = fields
+                .get_mut(&member.name)
+                .ok_or_else(|| format!("{node}.{} is not in a base", member.name))?;
+            if let Some(ty) = &member.r#type {
+                field.ty.clone_from(ty);
+            }
+            field.list = member.list.or(field.list);
+            field.go_only |= member.go_only;
+            field.no_factory |= member.no_factory;
+            if member.visit.is_some() {
+                field.visit.clone_from(&member.visit);
+            }
+            return Ok(());
+        }
+        let ty = member
+            .r#type
+            .clone()
+            .ok_or_else(|| format!("{node}.{} has no type", member.name))?;
+        fields.insert(
+            member.name.clone(),
+            RawField {
+                ty,
+                list: member.list,
+                go_only: member.go_only,
+                no_factory: member.no_factory,
+                visit: member.visit.clone(),
+            },
+        );
+        Ok(())
+    }
+
+    fn field(&self, node: &str, name: &str, raw: &RawField) -> Result<Field, String> {
+        let ty = match &raw.ty {
+            StringOrList::One(ty) => ty.as_str(),
+            StringOrList::Many(types) => types
+                .first()
+                .ok_or_else(|| format!("{node}.{name} has no type"))?,
+        };
+        let storage = match (raw.list, ty) {
+            // The parts of a JSDoc comment text. Go joins them on each read.
+            (Some(ListKind::Raw), "string") => Storage::Text,
+            (Some(ListKind::Raw), _) => Storage::Nodes,
+            (Some(ListKind::NodeList), _) => Storage::NodeList,
+            (Some(ListKind::ModifierList), _) => Storage::ModifierList,
+            (None, "bool") => Storage::Bool,
+            (None, "string") if matches!(node, "Identifier" | "PrivateIdentifier") => Storage::Name,
+            (None, "string") => Storage::Text,
+            (None, "TokenFlags") => Storage::TokenFlags,
+            (None, "*Symbol") => Storage::Symbol,
+            (None, "SymbolTable") => Storage::SymbolTable,
+            (None, "*FlowNode") => Storage::FlowNode,
+            (None, "*Node") => Storage::Node,
+            (None, "atomic.Uint32") => Storage::Facts,
+            (None, "any") => Storage::Type,
+            (None, "ImportPhaseModifierSyntaxKind") => Storage::Kind,
+            (None, ty) if ty.starts_with("SyntaxKind.") => Storage::Kind,
+            (None, ty) if self.is_node_type(ty) => Storage::Node,
+            (None, ty) => return Err(format!("{node}.{name} has the unknown type {ty}")),
+        };
+        if storage == Storage::Bool && !BITS.contains(&name) {
+            return Err(format!("{node}.{name} is not in BITS"));
+        }
+        let hook = match (storage, raw.visit.as_deref()) {
+            _ if raw.go_only => 0,
+            (_, Some(visit)) => {
+                HOOKS
                     .iter()
-                    .map(|name| self.named_rust_type(name))
-                    .collect::<Result<_, _>>()?;
-                if mapped.len() == 1 {
-                    Ok(mapped.into_iter().next().unwrap())
-                } else {
-                    Err(format!("union has incompatible Rust types: {mapped:?}"))
-                }
+                    .find(|(name, _)| *name == visit)
+                    .ok_or_else(|| format!("{node}.{name} has the unknown hook {visit}"))?
+                    .1
             }
-        }
-    }
-
-    fn named_rust_type(&self, name: &str) -> Result<String, String> {
-        let ty = match name {
-            "bool" | "boolean" => "bool",
-            "int" => "i32",
-            "string" => "String",
-            "NodeFlags" => "NodeFlags",
-            "TokenFlags" => "TokenFlags",
-            "ModifierFlags" => "ModifierFlags",
-            "SymbolTable" => "SymbolTable",
-            "atomic.Uint32" => "u32",
-            "any" => "OpaqueValue",
-            "*Node" => "Option<NodeId>",
-            "*Symbol" => "Option<SymbolId>",
-            "*FlowNode" => "Option<FlowNodeId>",
-            "Kind" => "SyntaxKind",
-            _ if name.starts_with("SyntaxKind.") => "SyntaxKind",
-            _ if self.kind_alias_names.contains(name) => "SyntaxKind",
-            _ if self.list_alias_names.contains(name) => "NodeList",
-            _ if self.is_node_type(name) => "NodeId",
-            _ => return Err(format!("unresolved schema type {name}")),
+            (Storage::Node, None) => 1,
+            (Storage::NodeList, None) => 8,
+            (Storage::ModifierList, None) => 9,
+            (Storage::Nodes, None) => 12,
+            _ => 0,
         };
-        Ok(ty.to_owned())
+        Ok(Field {
+            name: name.to_owned(),
+            storage,
+            hook,
+        })
     }
 
     fn is_node_type(&self, name: &str) -> bool {
         name == "Node"
-            || self.node_names.contains(name)
-            || self.base_names.contains(name)
-            || self.node_alias_names.contains(name)
-            || self.instantiation_alias_names.contains(name)
-            || self.syntax_node_names.contains(name)
+            || self.schema.nodes.definitions.contains_key(name)
+            || self.schema.nodes.aliases.contains_key(name)
+            || self
+                .schema
+                .nodes
+                .definitions
+                .values()
+                .any(|node| node.instantiation_aliases.contains_key(name))
+            || self.schema.nodes.aliases.values().any(|alias| match alias {
+                NodeAlias::Members(members) => members.iter().any(|member| member == name),
+                NodeAlias::Base {} => false,
+            })
     }
 
-    fn generate_child_traversal(&self, output: &mut String) -> Result<(), String> {
-        writeln!(output).unwrap();
-        writeln!(
-            output,
-            "    /// Visits direct AST children in TypeScript-Go `ForEachChild` order."
-        )
-        .unwrap();
-        writeln!(output, "    ///").unwrap();
-        writeln!(
-            output,
-            "    /// Returning [`std::ops::ControlFlow::Break`] stops traversal immediately."
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "    #[allow(clippy::match_same_arms, clippy::too_many_lines)]"
-        )
-        .unwrap();
-        writeln!(output, "    pub fn try_for_each_child<B, F>(").unwrap();
-        writeln!(output, "        self,").unwrap();
-        writeln!(output, "        visitor: &mut F,").unwrap();
-        writeln!(output, "    ) -> std::ops::ControlFlow<B>").unwrap();
-        writeln!(output, "    where").unwrap();
-        writeln!(
-            output,
-            "        F: FnMut(Child) -> std::ops::ControlFlow<B> + ?Sized,"
-        )
-        .unwrap();
-        writeln!(output, "    {{").unwrap();
-        writeln!(
-            output,
-            "        // BEGIN schema-exhaustive direct child visitor"
-        )
-        .unwrap();
-        writeln!(output, "        match self {{").unwrap();
-        for (name, node) in &self.schema.nodes.definitions {
-            let rust_name = rust_type_name(name);
-            if node.hand_written_visitor {
-                Self::generate_hand_written_child_arm(output, name, &rust_name)?;
-                continue;
-            }
-            let fields = self.child_fields(name, node)?;
-            if fields.is_empty() {
-                writeln!(
-                    output,
-                    "            Self::{rust_name}(..) => std::ops::ControlFlow::Continue(()),"
-                )
-                .unwrap();
-                continue;
-            }
-            writeln!(output, "            Self::{rust_name}(node) => {{").unwrap();
-            for (index, field) in fields.iter().enumerate() {
-                let call = self.child_visit_call(field)?;
-                if index + 1 == fields.len() {
-                    writeln!(output, "                {call}").unwrap();
-                } else {
-                    writeln!(output, "                {call}?;").unwrap();
-                }
-            }
-            writeln!(output, "            }}").unwrap();
+    /// The kinds that have the layout of definition `name`.
+    fn kinds(&self, name: &str, node: &NodeDef) -> Result<Vec<String>, String> {
+        let alias = |alias: &str| super::Generator::new(self.schema)?.alias_kinds(alias);
+        match name {
+            "Token" => return alias("TokenSyntaxKind"),
+            "KeywordExpression" => return alias("KeywordExpressionSyntaxKind"),
+            "KeywordTypeNode" => return alias("KeywordTypeSyntaxKind"),
+            "JsxText" => return Ok(vec!["JsxText".into(), "JsxTextAllWhiteSpaces".into()]),
+            _ => {}
         }
-        writeln!(output, "        }}").unwrap();
-        writeln!(
-            output,
-            "        // END schema-exhaustive direct child visitor"
-        )
-        .unwrap();
-        writeln!(output, "    }}").unwrap();
-        Ok(())
-    }
-
-    /// `NodeData::for_each_list`: every list field of the data, also the
-    /// ones that `try_for_each_child` does not visit. A print pack copies
-    /// them all (astshrink1).
-    fn generate_list_walk(&self, output: &mut String) -> Result<(), String> {
-        output.push_str(
-            "
-    /// Visits every list field of the data, also the ones that
-    /// `try_for_each_child` skips, as Go `ForEachChild` does.
-    #[allow(clippy::too_many_lines)]
-    pub fn for_each_list(self, mut visitor: impl FnMut(NodeList)) {
-        let mut visit = |list: Option<NodeList>| {
-            if let Some(list) = list {
-                visitor(list);
-            }
-        };
-        match self {
-",
-        );
-        for (name, node) in &self.schema.nodes.definitions {
-            let mut visits = Vec::new();
-            for field in self.node_fields(name, node)? {
-                let f = rust_field_name(&field.schema_name);
-                let ty = self.rust_type(&field.ty, field.list, field.optional)?;
-                visits.push(match ty.as_str() {
-                    "NodeList" => format!("visit(Some(node.{f}))"),
-                    "Option<NodeList>" => format!("visit(node.{f})"),
-                    "ModifierList" => format!("visit(Some(node.{f}.list))"),
-                    "Option<ModifierList>" => format!("visit(node.{f}.map(|m| m.list))"),
-                    _ => continue,
-                });
-            }
-            let rust_name = rust_type_name(name);
-            match visits.as_slice() {
-                [] => {}
-                [visit] => {
-                    writeln!(output, "            Self::{rust_name}(node) => {visit},").unwrap();
-                }
-                _ => {
-                    let visits = visits.join("; ");
-                    writeln!(
-                        output,
-                        "            Self::{rust_name}(node) => {{ {visits}; }}"
-                    )
-                    .unwrap();
-                }
-            }
+        if let Some(member) = node.members.iter().find(|member| member.name == "Kind") {
+            let types = match member.r#type.as_ref() {
+                Some(StringOrList::Many(types)) => types.clone(),
+                Some(StringOrList::One(ty)) => vec![ty.clone()],
+                None => Vec::new(),
+            };
+            return Ok(types
+                .iter()
+                .map(|ty| ty.trim_start_matches("SyntaxKind.").to_owned())
+                .collect());
         }
-        output.push_str("            _ => {}\n        }\n    }\n");
-        Ok(())
-    }
-
-    /// `BoxedData`, the owning data (a box per payload), and `NodeData<'a>`,
-    /// the borrowed view that readers match (Go's `nodeData` interface word:
-    /// a tag and a pointer, 16 B). Both are `#[repr(u8)]` with one variant
-    /// order, so `BoxedData::view` is a copy (astchunks2 probe).
-    fn generate_data_enums(&self, output: &mut String) {
-        output.push_str(
-            "/// The owning node data: one box per payload. Owned file versions (LSP)
-/// and synthetic nodes keep their data in it. Readers match its `view`.
-#[derive(Clone, Debug)]
-#[repr(u8)]
-pub enum BoxedData {
-",
-        );
-        for name in self.schema.nodes.definitions.keys() {
-            let rust_name = rust_type_name(name);
-            writeln!(output, "    {rust_name}(Box<{rust_name}Data>),").unwrap();
-        }
-        output.push_str(
-            "}
-
-/// The node data that readers match: a tag and a reference (16 B), as Go's
-/// `nodeData` interface word. Same tags and order as `BoxedData`.
-#[derive(Clone, Copy, Debug)]
-#[repr(u8)]
-pub enum NodeData<'a> {
-",
-        );
-        for name in self.schema.nodes.definitions.keys() {
-            let rust_name = rust_type_name(name);
-            writeln!(output, "    {rust_name}(&'a {rust_name}Data),").unwrap();
-        }
-        output.push_str(
-            "}
-
-impl BoxedData {
-    /// The view of the data. A 16 B copy: the two enums have one layout.
-    #[inline]
-    #[must_use]
-    #[allow(clippy::too_many_lines)]
-    pub fn view(&self) -> NodeData<'_> {
-        match self {
-",
-        );
-        for name in self.schema.nodes.definitions.keys() {
-            let rust_name = rust_type_name(name);
-            writeln!(
-                output,
-                "            Self::{rust_name}(d) => NodeData::{rust_name}(d),"
-            )
-            .unwrap();
-        }
-        output.push_str("        }\n    }\n}\n\n");
-    }
-
-    /// `NodeData::to_boxed`, `NodeData::addr` and `NodeData::same`.
-    fn generate_view_methods(&self, output: &mut String) {
-        output.push_str(
-            "
-    /// An owning copy of the data in a new box.
-    #[must_use]
-    #[allow(clippy::too_many_lines)]
-    pub fn to_boxed(self) -> BoxedData {
-        match self {
-",
-        );
-        for name in self.schema.nodes.definitions.keys() {
-            let rust_name = rust_type_name(name);
-            writeln!(
-                output,
-                "            Self::{rust_name}(d) => BoxedData::{rust_name}(Box::new(d.clone())),"
-            )
-            .unwrap();
-        }
-        output.push_str(
-            "        }
-    }
-
-    /// The address of the data. Data of a zero-size type can share an
-    /// address with other data: `same` also compares the tag.
-    #[must_use]
-    #[allow(clippy::too_many_lines)]
-    pub fn addr(self) -> *const () {
-        match self {
-",
-        );
-        for name in self.schema.nodes.definitions.keys() {
-            let rust_name = rust_type_name(name);
-            writeln!(
-                output,
-                "            Self::{rust_name}(d) => std::ptr::from_ref(d).cast(),"
-            )
-            .unwrap();
-        }
-        output.push_str(
-            "        }
-    }
-
-    /// Whether `self` and `other` view the same data: same tag and address.
-    #[must_use]
-    pub fn same(self, other: Self) -> bool {
-        std::mem::discriminant(&self) == std::mem::discriminant(&other)
-            && std::ptr::eq(self.addr(), other.addr())
-    }
-",
-        );
-    }
-
-    /// `AstData`: the view and the box of one data struct (the factory's
-    /// `new_node<T: AstData>`).
-    fn generate_ast_data_impls(&self, output: &mut String) {
-        output.push_str(
-            "/// One node data struct: its view and its box.
-pub trait AstData: Sized + 'static {
-    /// The view of this data.
-    fn view(&self) -> NodeData<'_>;
-    /// This data in a new box.
-    fn into_boxed(self) -> BoxedData;
-}
-
-macro_rules! ast_data {
-    ($($v:ident($t:ident)),+ $(,)?) => {$(
-        impl AstData for $t {
-            #[inline]
-            fn view(&self) -> NodeData<'_> {
-                NodeData::$v(self)
-            }
-
-            #[inline]
-            fn into_boxed(self) -> BoxedData {
-                BoxedData::$v(Box::new(self))
-            }
-        }
-    )+};
-}
-
-ast_data! {
-",
-        );
-        for name in self.schema.nodes.definitions.keys() {
-            let rust_name = rust_type_name(name);
-            writeln!(output, "    {rust_name}({rust_name}Data),").unwrap();
-        }
-        output.push_str("}\n\n");
-    }
-
-    fn generate_hand_written_child_arm(
-        output: &mut String,
-        schema_name: &str,
-        rust_name: &str,
-    ) -> Result<(), String> {
-        if schema_name != "JSDocParameterOrPropertyTag" {
-            return Err(format!("unsupported handwritten visitor for {schema_name}"));
-        }
-        writeln!(output, "            Self::{rust_name}(node) => {{").unwrap();
-        writeln!(
-            output,
-            "                visitor(Child::Node(node.tag_name))?;"
-        )
-        .unwrap();
-        writeln!(output, "                if node.is_name_first {{").unwrap();
-        writeln!(
-            output,
-            "                    visitor(Child::Node(node.name))?;"
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "                    visit_optional_child(visitor, node.type_expression)?;"
-        )
-        .unwrap();
-        writeln!(output, "                }} else {{").unwrap();
-        writeln!(
-            output,
-            "                    visit_optional_child(visitor, node.type_expression)?;"
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "                    visitor(Child::Node(node.name))?;"
-        )
-        .unwrap();
-        writeln!(output, "                }}").unwrap();
-        writeln!(
-            output,
-            "                visit_optional_node_list(visitor, node.comment)"
-        )
-        .unwrap();
-        writeln!(output, "            }}").unwrap();
-        Ok(())
-    }
-
-    fn child_visit_call(&self, field: &ResolvedField) -> Result<String, String> {
-        let field_name = rust_field_name(&field.schema_name);
-        let call = match self
-            .child_storage(field)?
-            .ok_or_else(|| format!("{} is not an AST child", field.schema_name))?
-        {
-            ChildStorage::Node => format!("visitor(Child::Node(node.{field_name}))"),
-            ChildStorage::OptionalNode => {
-                format!("visit_optional_child(visitor, node.{field_name})")
-            }
-            ChildStorage::NodeList => format!("visitor(Child::List(node.{field_name}))"),
-            ChildStorage::OptionalNodeList => {
-                format!("visit_optional_node_list(visitor, node.{field_name})")
-            }
-            ChildStorage::ModifierList => {
-                format!("visitor(Child::List(node.{field_name}.list))")
-            }
-            ChildStorage::OptionalModifierList => {
-                format!("visit_optional_modifier_list(visitor, node.{field_name})")
-            }
-            ChildStorage::RawNodes => format!("visit_children(visitor, &node.{field_name})"),
-            ChildStorage::OptionalRawNodes => {
-                format!("visit_optional_children(visitor, node.{field_name}.as_deref())")
-            }
-        };
-        Ok(call)
-    }
-
-    #[allow(clippy::too_many_lines)]
-    fn generate(&self) -> Result<String, String> {
-        let mut output = String::new();
-        writeln!(
-            output,
-            "// Code generated by tools/ts_ast_codegen. DO NOT EDIT."
-        )
-        .unwrap();
-        writeln!(output).unwrap();
-        writeln!(output, "use super::SyntaxKind;").unwrap();
-        writeln!(output, "use super::text::TextRange;").unwrap();
-        writeln!(output).unwrap();
-        write_foundations(&mut output);
-
-        for (name, node) in &self.schema.nodes.definitions {
-            let rust_name = rust_type_name(name);
-            let fields = self.node_fields(name, node)?;
-            writeln!(output, "#[derive(Clone, Debug)]").unwrap();
-            if fields.is_empty() {
-                writeln!(output, "pub struct {rust_name}Data;").unwrap();
-            } else {
-                writeln!(output, "pub struct {rust_name}Data {{").unwrap();
-                for field in fields {
-                    writeln!(
-                        output,
-                        "    pub {}: {},",
-                        rust_field_name(&field.schema_name),
-                        self.rust_type(&field.ty, field.list, field.optional)?
-                    )
-                    .unwrap();
-                }
-                writeln!(output, "}}").unwrap();
-            }
-            writeln!(output).unwrap();
-        }
-
-        self.generate_data_enums(&mut output);
-        writeln!(output, "impl<'a> NodeData<'a> {{").unwrap();
-        writeln!(
-            output,
-            "    pub const SCHEMA_NODE_COUNT: usize = {};",
-            self.schema.nodes.definitions.len()
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "    pub const SCHEMA_BASE_COUNT: usize = {};",
-            self.schema.bases.len()
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "    pub const SCHEMA_NODE_ALIAS_COUNT: usize = {};",
-            self.schema.nodes.aliases.len()
-        )
-        .unwrap();
-        writeln!(
-            output,
-            "    pub const SCHEMA_LIST_ALIAS_COUNT: usize = {};",
-            self.schema.nodes.list_aliases.len()
-        )
-        .unwrap();
-        writeln!(output).unwrap();
-        writeln!(output, "    #[must_use]").unwrap();
-        writeln!(output, "    #[allow(clippy::too_many_lines)]").unwrap();
-        writeln!(
-            output,
-            "    pub const fn schema_name(self) -> &'static str {{"
-        )
-        .unwrap();
-        writeln!(output, "        match self {{").unwrap();
-        for name in self.schema.nodes.definitions.keys() {
-            let rust_name = rust_type_name(name);
-            writeln!(output, "            Self::{rust_name}(..) => \"{name}\",").unwrap();
-        }
-        writeln!(output, "        }}").unwrap();
-        writeln!(output, "    }}").unwrap();
-        self.generate_child_traversal(&mut output)?;
-        self.generate_list_walk(&mut output)?;
-        self.generate_view_methods(&mut output);
-        writeln!(output, "}}").unwrap();
-        writeln!(output).unwrap();
-        self.generate_ast_data_impls(&mut output);
-        writeln!(output).unwrap();
-        write_child_traversal_helpers(&mut output);
-
-        for name in self.schema.nodes.definitions.keys() {
-            writeln!(output, "pub type {}Node = NodeId;", rust_type_name(name)).unwrap();
-        }
-        for name in self.schema.nodes.aliases.keys() {
-            writeln!(output, "pub type {} = NodeId;", rust_type_name(name)).unwrap();
-        }
-        for name in self.schema.nodes.list_aliases.keys() {
-            writeln!(output, "pub type {} = NodeList;", rust_type_name(name)).unwrap();
-        }
-        Ok(output)
-    }
-}
-
-fn syntax_node_names<'a>(node_name: &'a str, node: &'a NodeDef) -> Vec<&'a str> {
-    let mut names = Vec::new();
-    if let Some(kind) = &node.kind {
-        names.extend(type_names(kind).map(strip_syntax_kind));
-    } else {
-        names.push(node_name);
-    }
-    if let Some(kind_member) = node
-        .members
-        .iter()
-        .find(|member| matches!(member.name.as_str(), "Kind" | "kind"))
-        && let Some(kind) = &kind_member.r#type
-    {
-        names.extend(type_names(kind).map(strip_syntax_kind));
-    }
-    names
-}
-
-fn write_child_traversal_helpers(output: &mut String) {
-    output.push_str(
-        r"fn visit_optional_child<B, F>(
-    visitor: &mut F,
-    child: Option<NodeId>,
-) -> std::ops::ControlFlow<B>
-where
-    F: FnMut(Child) -> std::ops::ControlFlow<B> + ?Sized,
-{
-    match child {
-        Some(child) => visitor(Child::Node(child)),
-        None => std::ops::ControlFlow::Continue(()),
-    }
-}
-
-fn visit_children<B, F>(visitor: &mut F, children: &[NodeId]) -> std::ops::ControlFlow<B>
-where
-    F: FnMut(Child) -> std::ops::ControlFlow<B> + ?Sized,
-{
-    for &child in children {
-        visitor(Child::Node(child))?;
-    }
-    std::ops::ControlFlow::Continue(())
-}
-
-fn visit_optional_children<B, F>(
-    visitor: &mut F,
-    children: Option<&[NodeId]>,
-) -> std::ops::ControlFlow<B>
-where
-    F: FnMut(Child) -> std::ops::ControlFlow<B> + ?Sized,
-{
-    match children {
-        Some(children) => visit_children(visitor, children),
-        None => std::ops::ControlFlow::Continue(()),
-    }
-}
-
-fn visit_optional_node_list<B, F>(
-    visitor: &mut F,
-    list: Option<NodeList>,
-) -> std::ops::ControlFlow<B>
-where
-    F: FnMut(Child) -> std::ops::ControlFlow<B> + ?Sized,
-{
-    match list {
-        Some(list) => visitor(Child::List(list)),
-        None => std::ops::ControlFlow::Continue(()),
-    }
-}
-
-fn visit_optional_modifier_list<B, F>(
-    visitor: &mut F,
-    list: Option<ModifierList>,
-) -> std::ops::ControlFlow<B>
-where
-    F: FnMut(Child) -> std::ops::ControlFlow<B> + ?Sized,
-{
-    match list {
-        Some(list) => visitor(Child::List(list.list)),
-        None => std::ops::ControlFlow::Continue(()),
-    }
-}
-
-impl Node {
-    /// Visits every direct AST child in TypeScript-Go `ForEachChild` order.
-    pub fn for_each_child(&self, mut visitor: impl FnMut(Child)) {
-        let _ = self.data.view().try_for_each_child(&mut |child| {
-            visitor(child);
-            std::ops::ControlFlow::<()>::Continue(())
-        });
-    }
-
-    /// Tries to visit direct AST children in TypeScript-Go `ForEachChild` order.
-    ///
-    /// Returning [`std::ops::ControlFlow::Break`] stops traversal immediately.
-    pub fn try_for_each_child<B>(
-        &self,
-        mut visitor: impl FnMut(Child) -> std::ops::ControlFlow<B>,
-    ) -> std::ops::ControlFlow<B> {
-        self.data.view().try_for_each_child(&mut visitor)
-    }
-}
-
-",
-    );
-}
-
-fn type_names(ty: &StringOrList) -> impl Iterator<Item = &str> {
-    match ty {
-        StringOrList::One(name) => std::slice::from_ref(name).iter(),
-        StringOrList::Many(names) => names.iter(),
-    }
-    .map(String::as_str)
-}
-
-fn strip_syntax_kind(name: &str) -> &str {
-    name.strip_prefix("SyntaxKind.").unwrap_or(name)
-}
-
-fn resolved_base_field(name: &str, field: &FieldDef) -> ResolvedField {
-    ResolvedField {
-        schema_name: name.to_owned(),
-        ty: field.r#type.clone(),
-        optional: field.optional,
-        list: field.list,
-        go_only: field.go_only,
-        no_go: field.no_go,
-        no_factory: field.no_factory,
-    }
-}
-
-/// Upstream's pointer-backed Go model permits a small number of parser-owned
-/// nil slots that are not marked optional in `ast.json`. Preserve the exact
-/// runtime contract when choosing a Rust storage type without modifying the
-/// vendored schema snapshot.
-fn rust_nullable_schema_field(node: &str, field: &str) -> bool {
-    matches!((node, field), ("ExportAssignment", "Type"))
-}
-
-fn is_header_field(name: &str) -> bool {
-    matches!(name, "Kind" | "kind" | "Flags")
-}
-
-fn rust_field_name(name: &str) -> String {
-    let name = snake_case(name);
-    if matches!(
-        name.as_str(),
-        "as" | "async"
-            | "await"
-            | "break"
-            | "const"
-            | "continue"
-            | "crate"
-            | "dyn"
-            | "else"
-            | "enum"
-            | "extern"
-            | "false"
-            | "fn"
-            | "for"
-            | "if"
-            | "impl"
-            | "in"
-            | "let"
-            | "loop"
-            | "match"
-            | "mod"
-            | "move"
-            | "mut"
-            | "pub"
-            | "ref"
-            | "return"
-            | "self"
-            | "static"
-            | "struct"
-            | "super"
-            | "trait"
-            | "true"
-            | "type"
-            | "union"
-            | "unsafe"
-            | "use"
-            | "where"
-            | "while"
-            | "yield"
-    ) {
-        format!("{name}_")
-    } else {
-        name
-    }
-}
-
-#[allow(clippy::too_many_lines)] // One generated foundation block.
-fn write_foundations(output: &mut String) {
-    output.push_str(
-        r#"#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct NodeId(u32);
-
-impl NodeId {
-    #[must_use]
-    pub const fn new(index: u32) -> Self { Self(index) }
-
-    #[must_use]
-    pub const fn index(self) -> usize { self.0 as usize }
-}
-
-/// Opaque identity for one node arena allocation.
-///
-/// Moving an arena preserves its identity. Cloning creates an independent
-/// arena with a fresh identity so binding provenance cannot cross clones.
-#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct NodeArenaId(std::num::NonZeroU64);
-
-impl std::fmt::Debug for NodeArenaId {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("NodeArenaId")
-    }
-}
-
-static LAST_NODE_ARENA_ID: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-
-pub(crate) fn allocate_node_arena_id_from(
-    counter: &std::sync::atomic::AtomicU64,
-) -> NodeArenaId {
-    let previous = counter
-        .fetch_update(
-            std::sync::atomic::Ordering::Relaxed,
-            std::sync::atomic::Ordering::Relaxed,
-            |current| current.checked_add(1),
-        )
-        .unwrap_or_else(|_| panic!("AST node arena identity space exhausted"));
-    NodeArenaId(
-        std::num::NonZeroU64::new(previous + 1)
-            .expect("allocated AST node arena identities are nonzero"),
-    )
-}
-
-fn allocate_node_arena_id() -> NodeArenaId {
-    allocate_node_arena_id_from(&LAST_NODE_ARENA_ID)
-}
-
-/// Opaque mutation revision for one node arena identity.
-///
-/// Revisions are comparable only for snapshots of the same [`NodeArenaId`].
-/// A new or cloned arena starts at revision zero.
-#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct NodeArenaRevision(u64);
-
-impl std::fmt::Debug for NodeArenaRevision {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("NodeArenaRevision")
-    }
-}
-
-impl NodeArenaRevision {
-    const INITIAL: Self = Self(0);
-
-    fn checked_next(self) -> Option<Self> {
-        self.0.checked_add(1).map(Self)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct SymbolId(pub u32);
-
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct FlowNodeId(pub u32);
-
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct NodeFlags(pub u32);
-
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct TokenFlags(pub u32);
-
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct ModifierFlags(pub u32);
-
-#[derive(Clone, Debug, Default)]
-pub struct SymbolTable;
-
-#[derive(Clone, Debug, Default)]
-pub struct OpaqueValue;
-
-/// A list field of node data: entry `index()` of the list table of the owner
-/// of the data (a file store, or the synthetic arena of a thread). The entry
-/// holds the Go `Loc`, the node ids, the missing-list bit and, for a modifier
-/// list, Go `ModifiersToFlags`. Go stores a `*NodeList`.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct NodeList(std::num::NonZeroU32);
-
-impl NodeList {
-    /// The list field of table entry `index`.
-    #[must_use]
-    pub const fn new(index: u32) -> Self {
-        match std::num::NonZeroU32::new(index.wrapping_add(1)) {
-            Some(n) => Self(n),
-            None => panic!("list table index out of range"),
-        }
-    }
-
-    /// The table entry.
-    #[must_use]
-    pub const fn index(self) -> usize {
-        (self.0.get() - 1) as usize
-    }
-}
-
-/// A modifier list field: the list of its table entry (Go `ModifierList`
-/// embeds its `NodeList`).
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct ModifierList {
-    pub list: NodeList,
-}
-
-/// A direct child that `NodeData::try_for_each_child` visits: a child node
-/// id, or a list field (whose ids are in the list table of the data's owner).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Child {
-    Node(NodeId),
-    List(NodeList),
-}
-
-#[derive(Clone, Debug)]
-pub struct Node {
-    pub kind: SyntaxKind,
-    pub flags: NodeFlags,
-    pub range: TextRange,
-    pub parent: Option<NodeId>,
-    pub data: BoxedData,
-}
-
-#[derive(Debug)]
-pub struct NodeArena {
-    id: NodeArenaId,
-    revision: NodeArenaRevision,
-    nodes: Vec<Node>,
-    source_text: Option<String>,
-}
-
-impl Clone for NodeArena {
-    fn clone(&self) -> Self {
-        Self {
-            id: allocate_node_arena_id(),
-            revision: NodeArenaRevision::INITIAL,
-            nodes: self.nodes.clone(),
-            source_text: self.source_text.clone(),
-        }
-    }
-
-    fn clone_from(&mut self, source: &Self) {
-        self.id = allocate_node_arena_id();
-        self.revision = NodeArenaRevision::INITIAL;
-        self.nodes.clone_from(&source.nodes);
-        self.source_text.clone_from(&source.source_text);
-    }
-}
-
-impl Default for NodeArena {
-    fn default() -> Self { Self::new() }
-}
-
-impl NodeArena {
-    /// Creates an empty arena with a fresh, process-local identity.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the process has exhausted the arena identity space.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            id: allocate_node_arena_id(),
-            revision: NodeArenaRevision::INITIAL,
-            nodes: Vec::new(),
-            source_text: None,
-        }
-    }
-
-    #[must_use]
-    pub const fn id(&self) -> NodeArenaId { self.id }
-
-    #[must_use]
-    pub const fn revision(&self) -> NodeArenaRevision { self.revision }
-
-    /// Replaces the retained source text and advances this arena's revision.
-    ///
-    /// # Panics
-    ///
-    /// Panics before changing the source text if the revision is exhausted.
-    pub fn set_source_text(&mut self, source_text: impl Into<String>) {
-        let source_text = source_text.into();
-        self.bump_revision();
-        self.source_text = Some(source_text);
-    }
-
-    #[must_use]
-    pub fn source_text(&self) -> Option<&str> { self.source_text.as_deref() }
-
-    /// Allocate a node and return its stable arena identifier.
-    ///
-    /// # Panics
-    ///
-    /// Panics before adding the node if the arena contains more than
-    /// `u32::MAX` nodes or if the revision is exhausted.
-    pub fn alloc(&mut self, node: Node) -> NodeId {
-        let index = u32::try_from(self.nodes.len()).expect("AST node arena exceeds u32::MAX nodes");
-        self.bump_revision();
-        self.nodes.push(node);
-        NodeId::new(index)
-    }
-
-    #[must_use]
-    pub fn get(&self, id: NodeId) -> Option<&Node> { self.nodes.get(id.index()) }
-
-    /// Returns mutable access to an existing node and advances the revision.
-    ///
-    /// # Panics
-    ///
-    /// Panics before returning mutable access if the revision is exhausted.
-    #[must_use]
-    pub fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
-        if id.index() >= self.nodes.len() {
-            return None;
-        }
-        self.bump_revision();
-        self.nodes.get_mut(id.index())
-    }
-
-    #[must_use]
-    pub fn len(&self) -> usize { self.nodes.len() }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool { self.nodes.is_empty() }
-
-    /// Iterate over nodes in allocation order with their identifiers.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the arena invariant limiting it to `u32::MAX` nodes is broken.
-    #[must_use]
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = (NodeId, &Node)> {
-        self.nodes.iter().enumerate().map(|(index, node)| {
-            let index = u32::try_from(index).expect("AST node arena exceeds u32::MAX nodes");
-            (NodeId::new(index), node)
+        Ok(match &node.kind {
+            None => vec![name.to_owned()],
+            Some(StringOrList::One(kind)) => vec![kind.clone()],
+            Some(StringOrList::Many(kinds)) => kinds.clone(),
         })
     }
 
-    fn bump_revision(&mut self) {
-        self.revision = self
-            .revision
-            .checked_next()
-            .unwrap_or_else(|| panic!("AST node arena revision space exhausted"));
+    /// The class of each kind, by number.
+    fn kind_classes(&self) -> Result<Vec<usize>, String> {
+        let generator = super::Generator::new(self.schema)?;
+        let mut classes = vec![0; generator.kinds.len()];
+        // The tokens first: a literal or a keyword expression is a token too.
+        let mut names: Vec<_> = self.schema.nodes.definitions.iter().collect();
+        names.sort_by_key(|(name, _)| name.as_str() != "Token");
+        for (name, node) in names {
+            for kind in self.kinds(name, node)? {
+                let i = generator
+                    .kinds
+                    .iter()
+                    .position(|known| known.schema_name == kind)
+                    .ok_or_else(|| format!("{name} has the unknown kind {kind}"))?;
+                classes[i] = self.class(&self.nodes[name.as_str()].slots);
+            }
+        }
+        Ok(classes)
     }
 
-    #[cfg(test)]
-    pub(crate) fn exhaust_revision_for_test(&mut self) {
-        self.revision = NodeArenaRevision(u64::MAX);
+    fn generate(&self) -> Result<String, String> {
+        let mut out = String::from(
+            "// Code generated by tools/ts_ast_codegen from spec/ast.json. DO NOT EDIT.\n
+//! The layout of the nodes, one accessor for each field, and the `new_*` and
+//! `update_*` functions of `NodeFactory`. `node.rs` says how a node is stored.
+
+use super::factory::*;
+use super::node::*;
+use crate::prelude::*;
+use SyntaxKind as K;
+
+",
+        );
+        self.write_tables(&mut out)?;
+        self.write_accessors(&mut out)?;
+        self.write_factory(&mut out)?;
+        Ok(out)
+    }
+
+    fn write_tables(&self, out: &mut String) -> Result<(), String> {
+        let rows = self.classes.len().next_power_of_two();
+        if rows > 256 {
+            return Err("more than 256 node classes".to_owned());
+        }
+        let bytes = |values: &[usize]| {
+            values
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let pad = |mut values: Vec<usize>| {
+            values.resize(rows, 0);
+            bytes(&values)
+        };
+        writeln!(
+            out,
+            "/// The number of layout classes, up to a power of two, so that a masked\n\
+             /// class needs no bounds check.\n\
+             pub(super) const CLASSES: usize = {rows};\n"
+        )
+        .unwrap();
+        let mut classes = self.kind_classes()?;
+        classes.resize(classes.len().next_power_of_two(), 0);
+        writeln!(
+            out,
+            "/// The class of each kind.\n\
+             pub(super) static CLASS: [u8; {}] = [{}];\n",
+            classes.len(),
+            bytes(&classes)
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "/// The number of slots of each class.\n\
+             pub(super) static SLOTS: [u8; CLASSES] = [{}];\n",
+            pad(self.classes.iter().map(Vec::len).collect())
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "/// The number of slots that a factory function sets. They are the first.\n\
+             pub(super) static PARAMS: [u8; CLASSES] = [{}];\n",
+            pad(self.params.clone())
+        )
+        .unwrap();
+        let mut walks: Vec<String> = self
+            .classes
+            .iter()
+            .map(|class| {
+                let walk = class.iter().enumerate().fold(0u64, |walk, (i, field)| {
+                    walk | u64::from(field.hook) << (4 * i)
+                });
+                format!("{walk:#x}")
+            })
+            .collect();
+        walks.resize(rows, "0".to_owned());
+        writeln!(
+            out,
+            "/// The visited children of each class: 4 bits for each slot, from the low end\n\
+             /// (`visitor::hook`). 0 is the end.\n\
+             pub(super) static WALK: [u64; CLASSES] = [{}];\n",
+            walks.join(", ")
+        )
+        .unwrap();
+        if let Some(layout) = self.nodes.get("JSDocParameterOrPropertyTag") {
+            writeln!(
+                out,
+                "/// The classes of a JSDoc parameter or property tag: `IsNameFirst`, or not.\n\
+                 pub(super) const NAME_FIRST: u8 = {};\n\
+                 pub(super) const TYPE_FIRST: u8 = {};\n",
+                self.class(&layout.slots),
+                self.type_first
+            )
+            .unwrap();
+        }
+        writeln!(out, "impl NodeBits {{").unwrap();
+        for (i, name) in BITS.iter().enumerate() {
+            writeln!(
+                out,
+                "    pub(super) const {}: Self = Self({});",
+                super::upper_snake_case(name),
+                1 << i
+            )
+            .unwrap();
+        }
+        writeln!(out, "}}\n").unwrap();
+        Ok(())
+    }
+
+    fn write_accessors(&self, out: &mut String) -> Result<(), String> {
+        // Accessor -> Go name, type, and the offset in each class.
+        let mut fields: BTreeMap<String, (&str, Storage, BTreeMap<usize, usize>)> = BTreeMap::new();
+        for (class, slots) in self.classes.iter().enumerate() {
+            let is_tag = slots
+                .get(1..3)
+                .is_some_and(|pair| pair.iter().any(|field| field.name == "TypeExpression"))
+                && (class == self.type_first
+                    || self
+                        .nodes
+                        .get("JSDocParameterOrPropertyTag")
+                        .is_some_and(|tag| tag.slots == *slots));
+            for (i, field) in slots.iter().enumerate() {
+                let mut names = vec![field.name.as_str()];
+                // Go: `Node.Type` of a parameter tag is its type expression.
+                if is_tag && field.name == "TypeExpression" {
+                    names.push("Type");
+                }
+                for name in names {
+                    fields
+                        .entry(accessor_name(name, field.storage))
+                        .or_insert((name, field.storage, BTreeMap::new()))
+                        .2
+                        .insert(class, HEADER + 4 * i);
+                }
+            }
+        }
+        let mut rows = String::new();
+        let mut methods = String::new();
+        let mut setters = String::new();
+        for (getter, (name, storage, offsets)) in &fields {
+            let ty = accessor_type(*storage);
+            let (from, place) = if offsets.len() == 1 {
+                let (class, offset) = offsets.iter().next().expect("one class");
+                ("one", format!("{class}, {offset}"))
+            } else {
+                let row = getter.trim_end_matches('_').to_uppercase();
+                let rows_len = self.classes.len().next_power_of_two();
+                let mut values = vec![0; rows_len];
+                for (&class, &offset) in offsets {
+                    values[class] = offset;
+                }
+                let values: Vec<_> = values.iter().map(usize::to_string).collect();
+                writeln!(
+                    rows,
+                    "static {row}: [u8; CLASSES] = [{}];",
+                    values.join(", ")
+                )
+                .unwrap();
+                ("row", format!("&{row}"))
+            };
+            writeln!(
+                methods,
+                "    #[inline]\n    pub fn {getter}(self) -> {ty} {{\n        self.{from}({place})\n    }}"
+            )
+            .unwrap();
+            if SETTERS.contains(name) && *storage != Storage::Type {
+                let getter = getter.trim_end_matches('_');
+                writeln!(
+                    setters,
+                    "    pub fn set_{getter}(self, value: {ty}) {{\n        self.set_{from}({place}, value);\n    }}"
+                )
+                .unwrap();
+            }
+        }
+        for name in BITS {
+            writeln!(
+                methods,
+                "    #[inline]\n    pub fn {}(self) -> bool {{\n        self.has_bit(NodeBits::{})\n    }}",
+                bit_getter(name),
+                super::upper_snake_case(name)
+            )
+            .unwrap();
+        }
+        writeln!(
+            out,
+            "// The byte offset of a field in each class. 0: the class does not have it.\n{rows}"
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "/// The fields of Go. A node without the field gives nil, or zero. A setter\n\
+             /// of a field that the node does not have panics.\n\
+             impl Node {{\n{methods}\n{setters}}}\n"
+        )
+        .unwrap();
+        Ok(())
+    }
+
+    fn write_factory(&self, out: &mut String) -> Result<(), String> {
+        writeln!(
+            out,
+            "/// Go `New*` and `Update*`. Each function takes the fields in Go's order.\n\
+             #[allow(clippy::too_many_arguments)]\nimpl NodeFactory {{"
+        )
+        .unwrap();
+        for (name, node) in &self.schema.nodes.definitions {
+            if node.hand_written || node.hand_written_visitor {
+                continue;
+            }
+            self.write_new(out, name, node)?;
+            self.write_update(out, name, node);
+        }
+        writeln!(out, "}}").unwrap();
+        Ok(())
+    }
+
+    /// Whether `new_*` and `update_*` have the parameter `flags`.
+    fn has_flags(node: &NodeDef) -> bool {
+        node.members.iter().any(|member| member.name == "Flags")
+    }
+
+    fn write_new(&self, out: &mut String, name: &str, node: &NodeDef) -> Result<(), String> {
+        let layout = &self.nodes[name];
+        let function = snake_case(&rust_type_name(name));
+        let has_kind = node.members.iter().any(|member| member.name == "Kind");
+        let mut params = Vec::new();
+        if has_kind {
+            params.push("kind: SyntaxKind".to_owned());
+        }
+        for field in &layout.members {
+            params.push(format!(
+                "{}: {}",
+                param_name(&field.name),
+                param_type(field)
+            ));
+        }
+        if Self::has_flags(node) {
+            params.push("flags: NodeFlags".to_owned());
+        }
+        let kind = if has_kind {
+            "kind".to_owned()
+        } else {
+            format!("K::{}", rust_type_name(&self.kinds(name, node)?[0]))
+        };
+        let slots: Vec<_> = layout.slots[..layout.params]
+            .iter()
+            .map(|field| slot_value(name, field))
+            .collect();
+        let is_text = layout
+            .slots
+            .iter()
+            .any(|field| matches!(field.storage, Storage::Name | Storage::Text));
+        let mut make = format!("self.make({kind}, {}", bits_value(layout));
+        write!(
+            make,
+            ", {}, &[{}])",
+            match (Self::has_flags(node), name) {
+                (false, _) => "NodeFlags::NONE",
+                // Go: `node.Flags = flags`.
+                (true, "VariableDeclarationList") => "flags",
+                // Go: `node.Flags |= flags & NodeFlagsOptionalChain`.
+                (true, _) => "flags & NodeFlags::OPTIONAL_CHAIN",
+            },
+            slots.join(", ")
+        )
+        .unwrap();
+        writeln!(
+            out,
+            "    pub fn new_{function}(&self{}{}) -> Node {{\n        {}{make}\n    }}",
+            if params.is_empty() { "" } else { ", " },
+            params.join(", "),
+            if is_text {
+                "self.count_text();\n        "
+            } else {
+                ""
+            },
+        )
+        .unwrap();
+        Ok(())
+    }
+
+    fn write_update(&self, out: &mut String, name: &str, node: &NodeDef) {
+        let layout = &self.nodes[name];
+        // Go has no `Update*` for a node without children.
+        if !layout.slots.iter().any(|field| field.hook != 0) {
+            return;
+        }
+        let function = snake_case(&rust_type_name(name));
+        let mut params = vec!["node: Node".to_owned()];
+        for field in &layout.members {
+            params.push(format!(
+                "{}: {}",
+                param_name(&field.name),
+                update_type(field)
+            ));
+        }
+        let flags = if Self::has_flags(node) {
+            params.push("flags: NodeFlags".to_owned());
+            "flags"
+        } else {
+            "node.flags()"
+        };
+        let text = layout
+            .slots
+            .iter()
+            .find(|field| field.storage == Storage::Text);
+        let slots: Vec<_> = layout.slots[..layout.params]
+            .iter()
+            .map(|field| match field.storage {
+                // Go compares the text, so the old text object stays when it
+                // is equal.
+                Storage::Text => "self.same_text(node, text)".to_owned(),
+                _ => slot_value(name, field),
+            })
+            .collect();
+        writeln!(
+            out,
+            "    pub fn update_{function}(&self, {}) -> Node {{\n        self.update{}(node, {}, {flags}, &[{}])\n    }}",
+            params.join(", "),
+            if text.is_some() { "_text" } else { "" },
+            bits_value(layout),
+            slots.join(", ")
+        )
+        .unwrap();
     }
 }
 
-"#,
-    );
+fn add_class(classes: &mut Vec<Vec<Field>>, params: &mut Vec<usize>, layout: &Layout) {
+    if let Some(i) = classes.iter().position(|class| *class == layout.slots) {
+        params[i] = params[i].max(layout.params);
+    } else {
+        classes.push(layout.slots.clone());
+        params.push(layout.params);
+    }
+}
+
+fn accessor_type(storage: Storage) -> &'static str {
+    match storage {
+        Storage::Node => "Node",
+        Storage::NodeList | Storage::Nodes => "NodeList",
+        Storage::ModifierList => "ModifierList",
+        Storage::Name => "Name",
+        Storage::Text => "Str",
+        Storage::Kind => "SyntaxKind",
+        Storage::TokenFlags => "TokenFlags",
+        Storage::Type => "TypeId",
+        Storage::Symbol => "SymbolId",
+        Storage::SymbolTable => "SymbolTable",
+        Storage::FlowNode => "FlowNodeId",
+        Storage::Facts => "SubtreeFacts",
+        Storage::Bool => "bool",
+    }
+}
+
+/// The name of the accessor of a field. Some of them only serve a function of
+/// `ast/node.rs` that has the name of the field.
+fn accessor_name(name: &str, storage: Storage) -> String {
+    match (name, storage) {
+        ("Parameters", _) => "parameter_list".to_owned(),
+        ("Arguments", _) => "argument_list".to_owned(),
+        ("TypeArguments", _) => "type_argument_list".to_owned(),
+        ("TypeParameters", _) => "type_parameter_list".to_owned(),
+        ("Members", _) => "member_list".to_owned(),
+        ("Statements", _) => "statement_list".to_owned(),
+        ("Properties", _) => "property_list".to_owned(),
+        ("Elements", _) => "element_list".to_owned(),
+        ("Attributes", Storage::NodeList) => "attribute_list".to_owned(),
+        ("Children", Storage::Nodes) => "syntax_children".to_owned(),
+        ("Type", Storage::Type) => "synthetic_type".to_owned(),
+        ("Text" | "text", Storage::Name) => "name_text".to_owned(),
+        ("Text" | "text", Storage::Text) => "literal_text".to_owned(),
+        ("RawText", _) => "raw_text_str".to_owned(),
+        ("facts", _) => "known_facts".to_owned(),
+        // Kinds without a field of this name have a rule too.
+        ("QuestionToken", _) => "own_question_token".to_owned(),
+        ("Type", _) => "type_".to_owned(),
+        _ => snake_case(&rust_type_name(name)),
+    }
+}
+
+fn bit_getter(name: &str) -> String {
+    match name {
+        // An import clause has it as a phase modifier.
+        "IsTypeOnly" => "has_type_only_bit".to_owned(),
+        _ => snake_case(name),
+    }
+}
+
+fn param_name(name: &str) -> String {
+    match name {
+        "Type" => "type_node".to_owned(),
+        "JSDocPropertyTags" => "jsdoc_property_tags".to_owned(),
+        _ => snake_case(&rust_type_name(name)),
+    }
+}
+
+fn param_type(field: &Field) -> &'static str {
+    match field.storage {
+        Storage::Node => "Node",
+        Storage::NodeList => "NodeList",
+        Storage::ModifierList => "ModifierList",
+        Storage::Nodes => "&[Node]",
+        Storage::Text if field.name == "text" => "Vec<String>",
+        Storage::Name | Storage::Text => "impl AsRef<str>",
+        Storage::Kind => "SyntaxKind",
+        Storage::TokenFlags => "TokenFlags",
+        Storage::Type => "TypeId",
+        Storage::Bool => "bool",
+        Storage::Symbol | Storage::SymbolTable | Storage::FlowNode | Storage::Facts => {
+            unreachable!("not a parameter")
+        }
+    }
+}
+
+fn update_type(field: &Field) -> &'static str {
+    match field.storage {
+        Storage::Text => "&str",
+        _ => param_type(field),
+    }
+}
+
+/// The word that a factory function stores for a parameter.
+fn slot_value(node: &str, field: &Field) -> String {
+    let name = param_name(&field.name);
+    match field.storage {
+        Storage::Nodes => format!("self.raw_list({name})"),
+        Storage::Name => format!("Name::from({name}.as_ref()).id()"),
+        Storage::Text if field.name == "text" => format!("self.text(&{name}.concat())"),
+        Storage::Text => format!("self.text({name}.as_ref())"),
+        Storage::Kind => format!("u32::from({name}.0)"),
+        Storage::TokenFlags => {
+            let mask = match node {
+                "StringLiteral" => "STRING_LITERAL_FLAGS",
+                "NumericLiteral" | "BigIntLiteral" => "NUMERIC_LITERAL_FLAGS",
+                "RegularExpressionLiteral" => "REGULAR_EXPRESSION_LITERAL_FLAGS",
+                _ => "TEMPLATE_LITERAL_LIKE_FLAGS",
+            };
+            format!("token_flags_word({name} & TokenFlags::{mask})")
+        }
+        _ => format!("{name}.bits()"),
+    }
+}
+
+fn bits_value(layout: &Layout) -> String {
+    layout
+        .members
+        .iter()
+        .find(|field| field.storage == Storage::Bool)
+        .map_or_else(
+            || "NodeBits::NONE".to_owned(),
+            |field| {
+                format!(
+                    "NodeBits::{}.when({})",
+                    super::upper_snake_case(&field.name),
+                    param_name(&field.name)
+                )
+            },
+        )
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{Schema, rust_type_name};
+    use super::*;
 
-    use super::generate_ast;
+    const SPEC: &str = include_str!("../spec/ast.json");
 
-    const UPSTREAM_AST: &str = include_str!("../spec/ast.json");
-
-    #[test]
-    fn current_schema_emits_every_node_definition() {
-        let output = generate_ast(UPSTREAM_AST).unwrap();
-        assert!(output.contains("pub struct NodeArenaId(std::num::NonZeroU64);"));
-        assert!(output.contains("static LAST_NODE_ARENA_ID:"));
-        assert!(output.contains("pub(crate) fn allocate_node_arena_id_from("));
-        assert!(output.contains("pub struct NodeArenaRevision(u64);"));
-        assert!(output.contains("revision: NodeArenaRevision,"));
-        assert!(output.contains("impl Clone for NodeArena"));
-        assert!(output.contains("fn clone_from(&mut self, source: &Self)"));
-        assert!(output.contains("id: allocate_node_arena_id(),"));
-        assert!(output.contains("revision: NodeArenaRevision::INITIAL,"));
-        assert!(output.contains("pub const SCHEMA_NODE_COUNT: usize = 192;"));
-        assert!(output.contains("pub const SCHEMA_BASE_COUNT: usize = 35;"));
-        assert!(output.contains("pub const SCHEMA_NODE_ALIAS_COUNT: usize = 72;"));
-        assert!(output.contains("pub const SCHEMA_LIST_ALIAS_COUNT: usize = 23;"));
-        assert_eq!(output.matches("(Box<").count(), 192);
-        assert!(output.contains("#[repr(u8)]\npub enum BoxedData {"));
-        assert!(output.contains("#[repr(u8)]\npub enum NodeData<'a> {"));
-        assert_eq!(output.matches("(&'a ").count(), 192);
-        assert!(output.contains("pub fn view(&self) -> NodeData<'_>"));
-        assert!(output.contains("pub fn to_boxed(self) -> BoxedData"));
-        assert!(output.contains("pub trait AstData: Sized"));
-        assert!(output.contains("pub struct SourceFileData"));
-        assert!(output.contains("pub struct JsDocParameterOrPropertyTagData"));
+    fn schema() -> Schema {
+        serde_json::from_str(SPEC).expect("the spec of the repo")
     }
 
-    #[test]
-    fn hard_schema_cases_have_resolved_rust_fields() {
-        let output = generate_ast(UPSTREAM_AST).unwrap();
-        let for_in_or_of = output
-            .split("pub struct ForInOrOfStatementData")
-            .nth(1)
-            .unwrap()
-            .split('}')
-            .next()
-            .unwrap();
-        assert!(!for_in_or_of.contains("pub kind:"));
-        assert!(output.contains("pub else_statement: Option<NodeId>"));
-        assert!(output.contains("pub statements: NodeList"));
-        assert!(output.contains("pub modifiers: Option<ModifierList>"));
-        assert!(!output.contains("pub flow_node:"));
-        let export_assignment = output
-            .split("pub struct ExportAssignmentData")
-            .nth(1)
-            .unwrap()
-            .split('}')
-            .next()
-            .unwrap();
-        assert!(export_assignment.contains("pub type_: Option<NodeId>"));
-        assert!(output.contains("pub type Expression = NodeId;"));
-        assert!(output.contains("pub type StatementList = NodeList;"));
-    }
-
-    #[test]
-    fn current_schema_emits_one_direct_child_arm_per_payload() {
-        let output = generate_ast(UPSTREAM_AST).unwrap();
-        let visitor = output
-            .split("// BEGIN schema-exhaustive direct child visitor")
-            .nth(1)
-            .unwrap()
-            .split("// END schema-exhaustive direct child visitor")
-            .next()
-            .unwrap();
-        let schema: Schema = serde_json::from_str(UPSTREAM_AST).unwrap();
-
-        assert_eq!(
-            visitor.matches("            Self::").count(),
-            schema.nodes.definitions.len()
-        );
-        for name in schema.nodes.definitions.keys() {
-            let variant = rust_type_name(name);
-            assert!(
-                visitor.contains(&format!("            Self::{variant}(")),
-                "missing direct-child arm for {name}"
-            );
+    /// The bodies of the Go functions, by `Receiver.Name`.
+    fn go_functions(source: &str) -> BTreeMap<String, String> {
+        let mut functions = BTreeMap::new();
+        for part in source.split("\nfunc ").skip(1) {
+            let body = part.split("\n}\n").next().unwrap_or(part);
+            let Some((receiver, rest)) = body.strip_prefix('(').and_then(|b| b.split_once(") "))
+            else {
+                continue;
+            };
+            let ty = receiver.rsplit(['*', ' ']).next().unwrap_or(receiver);
+            let name = rest.split('(').next().unwrap_or(rest);
+            functions.insert(format!("{ty}.{name}"), rest.to_owned());
         }
+        functions
     }
 
-    #[test]
-    fn generated_child_order_covers_upstream_special_cases() {
-        let output = generate_ast(UPSTREAM_AST).unwrap();
+    /// Each `before node.Field` of `text`: the word before and the field.
+    fn reads(text: &str) -> Vec<(String, String)> {
+        let text = text.replace("node.Modifiers()", "node.modifiers");
+        let parts: Vec<_> = text.split("node.").collect();
+        parts
+            .windows(2)
+            .map(|pair| {
+                let word = pair[0]
+                    .trim_end_matches(['(', ' '])
+                    .trim_end_matches("(v,")
+                    .rsplit(|c: char| !c.is_alphanumeric() && c != '.')
+                    .next()
+                    .unwrap_or("");
+                let field: String = pair[1]
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric())
+                    .collect();
+                (word.to_owned(), field)
+            })
+            .filter(|(_, field)| field != "AsNode" && field != "Kind" && field != "Flags")
+            .collect()
+    }
 
-        assert!(output.contains(
-            "Self::DoStatement(node) => {\n                visitor(Child::Node(node.statement))?;\n                visitor(Child::Node(node.expression))"
-        ));
-        assert!(output.contains(
-            "Self::FunctionDeclaration(node) => {\n                visit_optional_modifier_list(visitor, node.modifiers)?;\n                visit_optional_child(visitor, node.asterisk_token)?;\n                visit_optional_child(visitor, node.name)?;\n                visit_optional_node_list(visitor, node.type_parameters)?;\n                visitor(Child::List(node.parameters))?;\n                visit_optional_child(visitor, node.type_)?;\n                visit_optional_child(visitor, node.full_signature)?;\n                visit_optional_child(visitor, node.body)"
-        ));
-        assert!(output.contains(
-            "Self::ImportDeclaration(node) => {\n                visit_optional_modifier_list(visitor, node.modifiers)?;\n                visit_optional_child(visitor, node.import_clause)?;\n                visitor(Child::Node(node.module_specifier))?;\n                visit_optional_child(visitor, node.attributes)"
-        ));
-        assert!(output.contains(
-            "Self::ExportAssignment(node) => {\n                visit_optional_modifier_list(visitor, node.modifiers)?;\n                visit_optional_child(visitor, node.type_)?;\n                visitor(Child::Node(node.expression))"
-        ));
-        assert!(output.contains(
-            "Self::SourceFile(node) => {\n                visitor(Child::List(node.statements))?;\n                visitor(Child::Node(node.end_of_file_token))"
-        ));
-        assert!(output.contains(
-            "Self::JsDocParameterOrPropertyTag(node) => {\n                visitor(Child::Node(node.tag_name))?;\n                if node.is_name_first"
-        ));
+    /// Compares the layouts with the generated Go code: the order of
+    /// `ForEachChild`, the hooks of `VisitEachChild`, and the fields that
+    /// `New*`, `Update*` and `Clone` use. It needs Go's `ast_generated.go`:
+    /// `GO_AST_GENERATED=<file>`.
+    #[test]
+    fn layouts_follow_go() {
+        let Ok(path) = std::env::var("GO_AST_GENERATED") else {
+            return;
+        };
+        let functions = go_functions(&std::fs::read_to_string(path).expect("the Go file"));
+        let schema = schema();
+        let layouts = Layouts::new(&schema).expect("layouts");
+        let mut compared = 0;
+        for (name, node) in &schema.nodes.definitions {
+            if node.hand_written || node.hand_written_visitor {
+                continue;
+            }
+            let layout = &layouts.nodes[name.as_str()];
+            let names = |fields: &[Field]| -> Vec<String> {
+                fields.iter().map(|field| field.name.clone()).collect()
+            };
+            let words = |list: Vec<(String, String)>| -> Vec<String> {
+                list.into_iter().map(|(_, field)| field).collect()
+            };
+            let members = names(&layout.members);
+
+            let new = &functions[&format!("NodeFactory.New{name}")];
+            let set: Vec<String> = new
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix("data."))
+                .map(|line| line.split(' ').next().unwrap_or(line).to_owned())
+                .collect();
+            assert_eq!(set, members, "New{name}");
+            let clone = &functions[&format!("{name}.Clone")];
+            let clone = clone.split("node.AsNode()").next().unwrap_or(clone);
+            assert_eq!(words(reads(clone)), members, "Clone of {name}");
+
+            let visited: Vec<&Field> = layout.slots.iter().filter(|f| f.hook != 0).collect();
+            let Some(for_each) = functions.get(&format!("{name}.ForEachChild")) else {
+                assert!(visited.is_empty(), "{name} has children");
+                continue;
+            };
+            let expected: Vec<_> = visited
+                .iter()
+                .map(|field| {
+                    let function = match field.storage {
+                        Storage::NodeList => "visitNodeList",
+                        Storage::ModifierList => "visitModifiers",
+                        Storage::Nodes => "visitNodes",
+                        _ => "visit",
+                    };
+                    (function.to_owned(), field.name.clone())
+                })
+                .collect();
+            assert_eq!(reads(for_each), expected, "ForEachChild of {name}");
+
+            let visit_each = &functions[&format!("{name}.VisitEachChild")];
+            let expected: Vec<_> = layout
+                .members
+                .iter()
+                .map(|field| {
+                    let hook = match HOOKS.iter().find(|(_, code)| *code == field.hook) {
+                        Some(("slice", _)) => "core.SameMap".to_owned(),
+                        Some((hook, _)) => {
+                            format!("v.visit{}{}", hook[..1].to_uppercase(), &hook[1..])
+                        }
+                        None => String::new(),
+                    };
+                    (hook, field.name.clone())
+                })
+                .collect();
+            assert_eq!(reads(visit_each), expected, "VisitEachChild of {name}");
+
+            let update = &functions[&format!("NodeFactory.Update{name}")];
+            let compare = update.lines().nth(1).unwrap_or("");
+            assert_eq!(words(reads(compare)), members, "Update{name}");
+            compared += 1;
+        }
+        assert!(compared > 150, "compared {compared} definitions");
+    }
+
+    /// Masked class numbers, and a walk code that fits, need these limits.
+    #[test]
+    fn tables_have_small_sizes() {
+        let schema = schema();
+        let layouts = Layouts::new(&schema).expect("layouts");
+        assert!(layouts.classes.len() <= 128, "{}", layouts.classes.len());
+        assert!(layouts.classes[0].is_empty());
+        for (name, layout) in &layouts.nodes {
+            let hooks: Vec<_> = layout.slots.iter().map(|field| field.hook).collect();
+            let visited = hooks.iter().take_while(|&&hook| hook != 0).count();
+            assert!(visited <= 16, "{name} has {visited} children");
+            assert!(hooks[visited..].iter().all(|&hook| hook == 0), "{name}");
+            assert!(visited <= layout.params, "{name}");
+        }
     }
 }
