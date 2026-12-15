@@ -6,7 +6,7 @@
 //! process has no address space that it does not use: it runs under
 //! `ulimit -v` and with `vm.overcommit_memory = 2`, and a core file is as
 //! large as the memory in use. When something else is in a range (a debugger,
-//! a library), the range goes on after it. AddressSanitizer cannot run: its
+//! a library), the range goes on after it. `AddressSanitizer` cannot run: its
 //! shadow memory has all addresses of the allocator.
 //!
 //! Linux puts other mappings near the stack, far from both ranges. macOS and
@@ -67,13 +67,14 @@ mod os {
     /// Maps new pages at `at`. Returns false when something else is there,
     /// and `None` when the system gives no memory.
     fn map_at(at: usize, len: usize, access: libc::c_int) -> Option<bool> {
-        let mut p = mmap(at, len, access, FLAGS);
+        let p = mmap(at, len, access, FLAGS);
+        // A sandbox or an emulator can refuse a flag that it does not know.
         #[cfg(any(target_os = "linux", target_os = "android"))]
-        if p == libc::MAP_FAILED && !matches!(error(), Some(libc::EEXIST | libc::ENOMEM)) {
-            // A sandbox or an emulator can refuse a flag that it does not
-            // know.
-            p = mmap(at, len, access, FLAGS & !libc::MAP_FIXED_NOREPLACE);
-        }
+        let p = if p == libc::MAP_FAILED && !matches!(error(), Some(libc::EEXIST | libc::ENOMEM)) {
+            mmap(at, len, access, FLAGS & !libc::MAP_FIXED_NOREPLACE)
+        } else {
+            p
+        };
         if p == libc::MAP_FAILED {
             return (error() == Some(libc::EEXIST)).then_some(false);
         }
