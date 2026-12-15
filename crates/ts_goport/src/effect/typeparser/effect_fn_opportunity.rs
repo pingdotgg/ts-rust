@@ -66,28 +66,9 @@ impl TypeParser<'_> {
         &mut self,
         node: Node,
     ) -> Option<Rc<EffectFnOpportunityResult>> {
-        if node.is_nil() {
-            return None;
-        }
-
-        // Go `Cached(&tp.links.ParseEffectFnOpportunity, node, ..)`.
-        if let Some(cached) = self.links().parse_effect_fn_opportunity.get(node) {
-            return cached;
-        }
-        let result = self.parse_effect_fn_opportunity_inner(node);
-        self.links()
-            .parse_effect_fn_opportunity
-            .insert(node, result.clone());
-        result
-    }
-
-    /// parseEffectFnOpportunityInner contains the actual parsing logic for ParseEffectFnOpportunity.
-    // Go: typeparser/effect_fn_opportunity.go parseEffectFnOpportunityInner
-    fn parse_effect_fn_opportunity_inner(
-        &mut self,
-        node: Node,
-    ) -> Option<Rc<EffectFnOpportunityResult>> {
         // Step 1: Filter by node kind
+        // PERF: Go does this after the cache, so its cache has an entry for
+        // each node of a file.
         match node.kind() {
             SyntaxKind::FunctionExpression
             | SyntaxKind::ArrowFunction
@@ -97,6 +78,20 @@ impl TypeParser<'_> {
             _ => return None,
         }
 
+        cached!(
+            self,
+            parse_effect_fn_opportunity,
+            node,
+            self.parse_effect_fn_opportunity_inner(node)
+        )
+    }
+
+    /// parseEffectFnOpportunityInner contains the actual parsing logic for ParseEffectFnOpportunity.
+    // Go: typeparser/effect_fn_opportunity.go parseEffectFnOpportunityInner
+    fn parse_effect_fn_opportunity_inner(
+        &mut self,
+        node: Node,
+    ) -> Option<Rc<EffectFnOpportunityResult>> {
         // Step 2: Reject generators
         if node.kind() == SyntaxKind::FunctionExpression {
             if node.asterisk_token().is_some() {

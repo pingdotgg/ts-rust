@@ -2,6 +2,7 @@
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
+use goport_cell::list::Word;
 
 // Go: `1 << iota` starts at iota 1 here, so CanYieldEffect is 2.
 crate::flags_macros::go_flags!(EffectContextFlags, u8 {
@@ -13,57 +14,56 @@ crate::flags_macros::go_flags!(EffectContextFlags, u8 {
     IN_EFFECT = (1 << 1) | (1 << 2); // EffectContextFlagInEffect
 });
 
+impl Word for EffectContextFlags {
+    fn to_bits(self) -> u32 {
+        self.0.into()
+    }
+
+    fn from_bits(bits: u32) -> Self {
+        Self(bits as u8)
+    }
+}
+
 impl TypeParser<'_> {
     pub fn get_effect_context_flags(&mut self, node: Node) -> EffectContextFlags {
         let Some(links) = self.ensure_effect_context_analyzed(node) else {
             return EffectContextFlags::NONE;
         };
 
-        let (closest, ok) = get_closest_node_with_links(&links.effect_context_flags, node);
-        if ok {
-            return links
-                .effect_context_flags
-                .try_get(closest)
-                .copied()
-                .unwrap_or_default()
-                & EffectContextFlags::IN_EFFECT;
-        }
-        EffectContextFlags::NONE
+        get_closest_flags(links, node).1 & EffectContextFlags::IN_EFFECT
     }
 
+    // PERF: Go keeps the generator of each node. It is the one of the closest
+    // generator body that can yield, so the port keeps it for the bodies.
     pub fn get_effect_yield_generator_function(&mut self, node: Node) -> Node {
         let Some(links) = self.ensure_effect_context_analyzed(node) else {
             return Node::NIL;
         };
 
-        let (closest, ok) =
-            get_closest_node_with_links(&links.effect_yield_generator_function, node);
-        if ok {
-            return links
-                .effect_yield_generator_function
-                .try_get(closest)
-                .copied()
-                .unwrap_or_default();
+        let mut current = node;
+        loop {
+            let (closest, flags) = get_closest_flags(links, current);
+            if !flags.intersects(EffectContextFlags::CAN_YIELD_EFFECT) {
+                return Node::NIL;
+            }
+            if let Some(&generator) = links.effect_yield_generator_function.get(&closest) {
+                return generator;
+            }
+            current = closest.parent();
         }
-        Node::NIL
     }
 }
 
-/// Go `getClosestNodeWithLinks[T]` over a `core.LinkStore[*ast.Node, T]`.
-pub fn get_closest_node_with_links<T: Default>(store: &LinkStore<T>, node: Node) -> (Node, bool) {
-    if node.is_nil() {
-        return (Node::NIL, false);
-    }
-
-    let mut current = node;
-    while current.is_some() {
-        if store.has(current) {
-            return (current, true);
+/// Go `getClosestNodeWithLinks` for the flags: the closest node with flags,
+/// and its flags.
+fn get_closest_flags(links: &EffectLinks, mut node: Node) -> (Node, EffectContextFlags) {
+    while node.is_some() {
+        if let Some(flags) = links.effect_context_flags.try_get(node) {
+            return (node, flags);
         }
-        current = current.parent();
+        node = node.parent();
     }
-
-    (Node::NIL, false)
+    (Node::NIL, EffectContextFlags::NONE)
 }
 
 impl TypeParser<'_> {
@@ -170,38 +170,26 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
         return false;
     }
 
-    {
-        let links = tp.links();
-        if node.parent().is_some() {
-            // inherit from parent, if any
-            let parent_flags = *links.effect_context_flags.get(node.parent());
-            *links.effect_context_flags.get(node) = parent_flags;
-            if !links.effect_yield_generator_function.has(node) {
-                let parent_generator = *links.effect_yield_generator_function.get(node.parent());
-                *links.effect_yield_generator_function.get(node) = parent_generator;
-            }
-        } else {
-            // default, no flags.
-            *links.effect_context_flags.get(node) = EffectContextFlags::NONE;
-        }
+    let store = &mut tp.links().effect_context_flags;
+    // inherit from parent, if any
+    let mut flags = if node.parent().is_some() {
+        store.get(node.parent())
+    } else {
+        EffectContextFlags::NONE
+    };
 
-        // disable pending disable flags
-        if let Some(&disable) = w.pending_disable_flags.get(&node) {
-            let flags = links.effect_context_flags.get(node);
-            *flags = flags.without(disable);
-        }
-
-        // merge pending state for this node
-        if let Some(&enable) = w.pending_enable_flags.get(&node) {
-            *links.effect_context_flags.get(node) |= enable;
-        }
+    // disable pending disable flags
+    if let Some(&disable) = w.pending_disable_flags.get(&node) {
+        flags = flags.without(disable);
     }
 
-    if tp
-        .links()
-        .effect_context_flags
-        .get(node)
-        .intersects(EffectContextFlags::PENDING_NEXT_FUNCTION_IS_EFFECT_THUNK)
+    // merge pending state for this node
+    if let Some(&enable) = w.pending_enable_flags.get(&node) {
+        flags |= enable;
+    }
+    store.set(node, flags);
+
+    if flags.intersects(EffectContextFlags::PENDING_NEXT_FUNCTION_IS_EFFECT_THUNK)
         && (node.kind() == SyntaxKind::ArrowFunction
             || node.kind() == SyntaxKind::FunctionExpression)
     {
@@ -211,11 +199,7 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
             let mask = w.pending_flags_mask;
             w.set_pending_disable_flags(body, mask);
         }
-    } else if tp
-        .links()
-        .effect_context_flags
-        .get(node)
-        .intersects(EffectContextFlags::PENDING_NEXT_OBJECT_TRY_PROPERTY_IS_EFFECT_THUNK)
+    } else if flags.intersects(EffectContextFlags::PENDING_NEXT_OBJECT_TRY_PROPERTY_IS_EFFECT_THUNK)
         && node.kind() == SyntaxKind::ObjectLiteralExpression
     {
         node.for_each_child(|child| w.reset_pending_flags(child));
@@ -237,14 +221,8 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
         }
     } else if transparent_pending_expression(node).is_some() {
         let expr = transparent_pending_expression(node);
-        let flags = *tp.links().effect_context_flags.get(node) & w.pending_flags_mask;
-        w.set_pending_enable_flags(expr, flags);
-    } else if tp
-        .links()
-        .effect_context_flags
-        .get(node)
-        .intersects(w.pending_flags_mask)
-    {
+        w.set_pending_enable_flags(expr, flags & w.pending_flags_mask);
+    } else if flags.intersects(w.pending_flags_mask) {
         node.for_each_child(|child| w.reset_pending_flags(child));
     }
 
@@ -252,7 +230,9 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
     if let Some(effect_gen) = tp.effect_gen_call(node) {
         let body_node = effect_gen.body;
         w.set_pending_enable_flags(body_node, EffectContextFlags::CAN_YIELD_EFFECT);
-        *tp.links().effect_yield_generator_function.get(body_node) = effect_gen.generator_function;
+        tp.links()
+            .effect_yield_generator_function
+            .insert(body_node, effect_gen.generator_function);
     } else if let Some(effect_fn) = tp.effect_fn_call(node)
         && effect_fn.is_generator()
     {
@@ -260,7 +240,9 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
         let gen_fn = effect_fn.generator_function();
         if body.is_some() && gen_fn.is_some() {
             w.set_pending_enable_flags(body, EffectContextFlags::CAN_YIELD_EFFECT);
-            *tp.links().effect_yield_generator_function.get(body) = gen_fn;
+            tp.links()
+                .effect_yield_generator_function
+                .insert(body, gen_fn);
         }
     }
 
@@ -295,16 +277,6 @@ pub fn effect_context_walk(tp: &mut TypeParser<'_>, w: &mut EffectContextWalk, n
     // flag on the specific body node below.
     if is_function_like(node) {
         node.for_each_child(|child| w.reset_child_function_scope_flags(child));
-    }
-
-    // reset stores correlated to a flag set here.
-    if !tp
-        .links()
-        .effect_context_flags
-        .get(node)
-        .intersects(EffectContextFlags::CAN_YIELD_EFFECT)
-    {
-        *tp.links().effect_yield_generator_function.get(node) = Node::NIL;
     }
 
     node.for_each_child(|child| effect_context_walk(tp, w, child));

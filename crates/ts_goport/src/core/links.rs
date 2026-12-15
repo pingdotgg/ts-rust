@@ -4,49 +4,49 @@
 use super::Node;
 use goport_cell::heap::Bump;
 use goport_cell::index::IndexTable;
+use goport_cell::list::Word;
+use std::marker::PhantomData;
 
 // Go: core/linkstore.go:3 LinkStore
-/// Go `core.LinkStore[*ast.Node, V]`. Each node has the place of its value in
-/// a list. Nil has no value.
+/// Go `core.LinkStore[*ast.Node, V]` for a `V` of 4 bytes. Nil has no value.
 #[derive(Default)]
 pub struct LinkStore<V> {
-    /// The place in `values` by `Node::id`, from 1.
-    places: IndexTable,
-    values: Vec<V>,
-    /// The memory of `places`.
+    /// The bits of each value plus 1, by `Node::id`. 0: no value.
+    // PERF: the value is in the table, not in a list that the table points to.
+    values: IndexTable,
+    /// The memory of `values`.
     heap: Bump,
+    kind: PhantomData<fn() -> V>,
 }
 
-impl<V: Default> LinkStore<V> {
+impl<V: Word + Default> LinkStore<V> {
     // Go: core/linkstore.go:8 (*LinkStore).Get
     /// The value of `node`, made when it has none.
-    pub fn get(&mut self, node: Node) -> &mut V {
-        let mut place = self.place(node);
-        if place == 0 {
-            self.values.push(V::default());
-            place = self.values.len();
-            self.places.set(&self.heap, node.id(), place as u32);
-        }
-        &mut self.values[place - 1]
+    pub fn get(&mut self, node: Node) -> V {
+        self.try_get(node).unwrap_or_else(|| {
+            self.set(node, V::default());
+            V::default()
+        })
+    }
+
+    /// Go `*store.Get(node) = value`.
+    pub fn set(&mut self, node: Node, value: V) {
+        self.values.set(&self.heap, node.id(), value.to_bits() + 1);
     }
 
     // Go: core/linkstore.go:18 (*LinkStore).Has
     #[inline]
     #[must_use]
     pub fn has(&self, node: Node) -> bool {
-        self.place(node) != 0
+        self.values.get(node.known_id()) != 0
     }
 
     // Go: core/linkstore.go:23 (*LinkStore).TryGet
     #[inline]
     #[must_use]
-    pub fn try_get(&self, node: Node) -> Option<&V> {
-        self.values.get(self.place(node).wrapping_sub(1))
-    }
-
-    #[inline]
-    fn place(&self, node: Node) -> usize {
-        self.places.get(node.known_id()) as usize
+    pub fn try_get(&self, node: Node) -> Option<V> {
+        let bits = self.values.get(node.known_id()).checked_sub(1)?;
+        Some(V::from_bits(bits))
     }
 }
 
@@ -68,15 +68,16 @@ mod tests {
         for (i, &node) in nodes.iter().enumerate() {
             assert!(!store.has(node) && store.try_get(node).is_none(), "{i}");
             assert_eq!(node.known_id(), 0, "a read gives no id");
-            assert_eq!(*store.get(node), 0);
-            *store.get(node) = i as u32 + 7;
+            assert_eq!(store.get(node), 0);
+            assert_eq!(store.try_get(node), Some(0), "a default value is a value");
+            store.set(node, i as u32 + 7);
         }
         for (i, &node) in nodes.iter().enumerate() {
-            assert_eq!(store.try_get(node), Some(&(i as u32 + 7)));
+            assert_eq!(store.try_get(node), Some(i as u32 + 7));
         }
         assert!(!LinkStore::<u32>::default().has(nodes[0]), "another store");
         // Nil does not take the place of the nodes without an id.
-        *store.get(Node::NIL) = 1;
+        store.set(Node::NIL, 1);
         assert!(!store.has(Node::NIL));
         assert!(!store.has(factory.new_token(SyntaxKind::DotToken)));
     }
