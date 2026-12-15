@@ -13,8 +13,9 @@ They are not members of the workspace.
 The compiler has hundreds of types of hash maps. Rust makes a copy of the table code for each of
 them. Here all maps of the type `FxHashMap` or `FxHashSet` run one copy. This made `tsc` about
 0.5 MB smaller (opt-level z). An operation of a shared map can cost more. So the hot caches of the
-checker are `FlatMap` or `ClearMap` (`crates/ts_goport/src/checker/flat_map.rs`), and a check needs
-fewer instructions than before.
+checker are not shared maps: `FlatMap` is a table with its own copy of the code, and `ClearMap` is a
+table of our own (`crates/ts_goport/src/checker/flat_map.rs`). A check needs fewer instructions than
+before.
 
 A build with opt-level z must build `hashbrown` with opt-level 3, and `goport_cell` too, which has
 the other shared containers: see the root `Cargo.toml`. Else such a build needs about 1% more
@@ -36,7 +37,8 @@ In `hashbrown`:
 
 - `src/raw/shared.rs` (new): the shared code. Its head tells how it works.
 - `src/alloc.rs`: the marker `Shared`. A map with it runs the shared code. A map with `Global` (the
-  default) has its own copy, as upstream. Only tests have such a map. `src/lib.rs` exports `Shared`.
+  default) has its own copy, as upstream: `FlatMap` and the maps of tests. `src/lib.rs` exports
+  `Shared`.
 - `Cargo.toml`: the features `nightly` and `allocator-api2` do not work: their `Allocator` trait has
   no place for the marker. So `allocator-api2` is no default feature.
 - `src/raw.rs`, `src/map.rs`, `src/set.rs`: each operation has an early branch to the shared code.

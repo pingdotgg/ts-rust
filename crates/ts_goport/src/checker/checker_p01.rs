@@ -759,8 +759,6 @@ impl ActiveMapperCache {
     }
 }
 
-// PORT: perf. The nil id is the empty-slot marker; `FlatMap` keeps that key
-// in its side slot.
 impl FlatKey for TypeId {
     #[inline]
     fn flat_hash(&self) -> u64 {
@@ -768,7 +766,7 @@ impl FlatKey for TypeId {
     }
 }
 
-/// `Checker::string_literal_types`. The empty name is the empty-slot marker.
+/// For `Checker::string_literal_types`.
 impl FlatKey for Name {
     #[inline]
     fn flat_hash(&self) -> u64 {
