@@ -15,8 +15,8 @@ struct ObjectLiteralBuildState {
     properties_array: Vec<SymbolId>,
     /// The order of `properties_table` can be another one than that of
     /// `get_named_members`: a name in it is reserved (the name of a member is
-    /// missing, or an accessor has a computed one), or two members have the
-    /// same declarations.
+    /// missing, or an accessor has a computed one), or a member has a
+    /// declaration before this one.
     not_in_order: bool,
     object_flags: ObjectFlags,
     pattern_with_computed_properties: bool,
@@ -254,8 +254,6 @@ impl Checker {
                     name_type = computed_name_type;
                 }
                 let prop = if name_type.is_some() {
-                    // `[+1]` and `"+1"` are one symbol of the binder, and two members here.
-                    st.not_in_order |= member.declarations().len() > 1;
                     self.new_symbol_ex(
                         SymbolFlags::PROPERTY | member.flags(),
                         self.get_property_name_from_type_as_name(name_type),
@@ -411,8 +409,11 @@ impl Checker {
                 }
             } else {
                 let name = member.name();
-                st.not_in_order |=
-                    name == INTERNAL_SYMBOL_NAME_MISSING || name == INTERNAL_SYMBOL_NAME_COMPUTED;
+                // The two `b` of `{ b, ...x, a, b }` are one symbol of the
+                // binder, as `[+1]` and `"+1"`. Its place is the first one.
+                st.not_in_order |= member.declarations().len() > 1
+                    || name == INTERNAL_SYMBOL_NAME_MISSING
+                    || name == INTERNAL_SYMBOL_NAME_COMPUTED;
                 st.properties_table.set(&self.heap, name, member);
             }
             st.properties_array.push(member);
