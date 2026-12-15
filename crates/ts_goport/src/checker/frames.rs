@@ -33,12 +33,11 @@ use crate::checker::checker_p01::{
     AssignmentReducedKey, CachedSignatureKey, CachedTypeKey, FlowLoopKey, IterationTypesKey,
     NarrowedTypeKey, ReverseMappedTypeKey,
 };
-use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind};
+use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::prelude::*;
 use goport_cell::fact::Fact;
 use goport_cell::list::{List, Word};
 use std::cell::Cell;
-use std::hash::{Hash, Hasher};
 
 /// How many computations began before something was made. 0 is older than all.
 pub type Time = u64;
@@ -53,8 +52,30 @@ pub trait Slot: Copy {
     /// The value in the slot. A nil value is the same as none.
     fn load(self, c: &Checker) -> Option<Self::Value>;
     fn store(self, c: &mut Checker, value: Self::Value);
-    /// The name of the slot in the private list.
+    /// The slot, as a value for the private list.
     fn place(self) -> Place;
+    /// A number that no other slot has. It is exact for a slot in an object,
+    /// and 64 bits of a hash for the key of a map.
+    fn code(self) -> u64;
+}
+
+/// The code of the slot of this kind in `object`.
+#[inline(always)]
+fn object_code(kind: Kind, object: u32) -> u64 {
+    // A field has its address, which is less than 2^56.
+    (kind as u64 + 1) << 56 | u64::from(object)
+}
+
+/// The code of a key of two objects and up to 32 bits more.
+#[inline(always)]
+fn pair_code(kind: Kind, a: u32, b: u32, more: u32) -> u64 {
+    fold_mul(u64::from(a) | u64::from(b) << 32, object_code(kind, more))
+}
+
+/// The code of a key that is a hash.
+#[inline(always)]
+fn hash_code(kind: Kind, key: CacheHashKey) -> u64 {
+    key.lo.wrapping_add(object_code(kind, 0))
 }
 
 impl<T: Word> Slot for Fact<T> {
@@ -71,11 +92,16 @@ impl<T: Word> Slot for Fact<T> {
     fn place(self) -> Place {
         Place::Field(self.untyped())
     }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        self.key()
+    }
 }
 
-/// `Kind(key) -> value` for each map.
+/// `Kind(key) -> value` for each map, and `Slot::code` of a key.
 macro_rules! fact_maps {
-    ($($(#[$doc:meta])* $kind:ident($key:ty) -> $value:ty, $map:ident: $type:ty;)*) => {
+    ($($(#[$doc:meta])* $kind:ident($key:ty) -> $value:ty, $map:ident: $type:ty,
+        |$k:ident| $code:expr;)*) => {
         /// The maps whose values are facts. Only their slots reach them.
         #[derive(Default)]
         struct Maps {
@@ -101,11 +127,33 @@ macro_rules! fact_maps {
                 fn place(self) -> Place {
                     Place::$kind(self.0)
                 }
+                #[inline(always)]
+                fn code(self) -> u64 {
+                    let $k = self.0;
+                    $code
+                }
             }
         )*
 
+        /// The kinds of `Place`, for `Slot::code`.
+        #[derive(Clone, Copy)]
+        #[repr(u8)]
+        enum Kind {
+            $($kind,)*
+            NodeType,
+            NodeSignature,
+            Related,
+            Members,
+            DeclaredMembers,
+            BaseTypes,
+            ReducedIntersection,
+            ContextChecked,
+            UnionProperty,
+            KeyProperty,
+        }
+
         /// Any slot.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Place {
             Field(Fact),
             $($kind($key),)*
@@ -122,37 +170,6 @@ macro_rules! fact_maps {
         }
 
         impl Place {
-            /// A number that stands for the place in the private list. It is
-            /// exact for a place in an object, and 64 bits of a hash for the
-            /// key of a map.
-            #[inline(always)]
-            fn code(self) -> u64 {
-                let of = |kind: u64, object: u32| kind << 56 | u64::from(object);
-                match self {
-                    Self::Field(fact) => fact.key(),
-                    Self::NodeType(node) => of(1, node.bits()),
-                    Self::NodeSignature(node) => of(2, node.bits()),
-                    Self::Members(t) => of(3, t.bits()),
-                    Self::DeclaredMembers(t) => of(4, t.bits()),
-                    Self::BaseTypes(t) => of(5, t.bits()),
-                    Self::ReducedIntersection(t) => of(6, t.bits()),
-                    Self::KeyProperty(t) => of(7, t.bits()),
-                    Self::ContextChecked(node) => of(8, node.bits()),
-                    Self::Instantiation(key) => key.lo,
-                    Self::Related(kind, RelationKey::Plain(key)) => {
-                        key.flat_hash().wrapping_add(kind as u64)
-                    }
-                    Self::Related(kind, RelationKey::Generic(key)) => {
-                        key.lo.wrapping_add(kind as u64)
-                    }
-                    _ => {
-                        let mut hasher = rustc_hash::FxHasher::default();
-                        self.hash(&mut hasher);
-                        hasher.finish()
-                    }
-                }
-            }
-
             fn store(self, c: &mut Checker, value: u32) {
                 match self {
                     Self::Field(fact) => fact.store(c, value),
@@ -183,35 +200,67 @@ fact_maps! {
     /// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
     /// `ConditionalRoot.instantiations` of each target, by
     /// `instantiation_key`.
-    Instantiation(CacheHashKey) -> TypeId, instantiations: CacheKeyMap<TypeId>;
+    Instantiation(CacheHashKey) -> TypeId, instantiations: CacheKeyMap<TypeId>,
+        |key| hash_code(Kind::Instantiation, key);
     /// Go `cachedTypes`.
-    CachedType(CachedTypeKey) -> TypeId, cached_types: FxHashMap<CachedTypeKey, TypeId>;
+    CachedType(CachedTypeKey) -> TypeId, cached_types: FxHashMap<CachedTypeKey, TypeId>,
+        |key| object_code(Kind::CachedType, key.type_id.bits()) | (key.kind.0 as u64) << 32;
     /// Go `cachedSignatures`.
     CachedSignature(CachedSignatureKey) -> SignatureId,
-        cached_signatures: FxHashMap<CachedSignatureKey, SignatureId>;
+        cached_signatures: FxHashMap<CachedSignatureKey, SignatureId>,
+        |key| fold_mul(key.key.lo, object_code(Kind::CachedSignature, key.sig.bits()));
     /// Go `intersectionTypes`.
-    Intersection(CacheHashKey) -> TypeId, intersection_types: CacheKeyMap<TypeId>;
+    Intersection(CacheHashKey) -> TypeId, intersection_types: CacheKeyMap<TypeId>,
+        |key| hash_code(Kind::Intersection, key);
     /// Go `subtypeReductionCache`.
     SubtypeReduction(CacheHashKey) -> List<TypeId>,
-        subtype_reductions: CacheKeyMap<List<TypeId>>;
+        subtype_reductions: CacheKeyMap<List<TypeId>>,
+        |key| hash_code(Kind::SubtypeReduction, key);
     /// Go `narrowedTypes`.
-    NarrowedType(NarrowedTypeKey) -> TypeId, narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>;
+    NarrowedType(NarrowedTypeKey) -> TypeId, narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
+        |key| pair_code(
+            Kind::NarrowedType,
+            key.t.bits(),
+            key.candidate.bits(),
+            u32::from(key.assume_true) | u32::from(key.check_derived) << 1,
+        );
     /// Go `assignmentReducedTypes`.
     AssignmentReduced(AssignmentReducedKey) -> TypeId,
-        assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>;
+        assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>,
+        |key| pair_code(Kind::AssignmentReduced, key.id1.bits(), key.id2.bits(), 0);
     /// Go `reverseMappedCache`.
     ReverseMapped(ReverseMappedTypeKey) -> TypeId,
-        reverse_mapped_types: FxHashMap<ReverseMappedTypeKey, TypeId>;
+        reverse_mapped_types: FxHashMap<ReverseMappedTypeKey, TypeId>,
+        |key| reverse_mapped_code(Kind::ReverseMapped, key);
     /// Go `reverseHomomorphicMappedCache`.
     ReverseHomomorphicMapped(ReverseMappedTypeKey) -> TypeId,
-        reverse_homomorphic_mapped_types: FxHashMap<ReverseMappedTypeKey, TypeId>;
+        reverse_homomorphic_mapped_types: FxHashMap<ReverseMappedTypeKey, TypeId>,
+        |key| reverse_mapped_code(Kind::ReverseHomomorphicMapped, key);
     /// Go `iterationTypesCache`: the yield, return and next type.
     IterationTypesOf(IterationTypesKey) -> List<TypeId>,
-        iteration_types: FxHashMap<IterationTypesKey, List<TypeId>>;
+        iteration_types: FxHashMap<IterationTypesKey, List<TypeId>>,
+        |key| object_code(Kind::IterationTypesOf, key.type_id.bits()) | (key.use_.0 as u64) << 32;
     /// Go `flowLoopCache`.
-    FlowLoopType(FlowLoopKey) -> TypeId, flow_loop_types: FxHashMap<FlowLoopKey, TypeId>;
+    FlowLoopType(FlowLoopKey) -> TypeId, flow_loop_types: FxHashMap<FlowLoopKey, TypeId>,
+        |key| fold_mul(key.ref_key.lo, object_code(Kind::FlowLoopType, key.flow_node.bits()));
     /// Go `contextFreeTypes`.
-    ContextFreeType(Node) -> TypeId, context_free_types: FxHashMap<Node, TypeId>;
+    ContextFreeType(Node) -> TypeId, context_free_types: FxHashMap<Node, TypeId>,
+        |node| object_code(Kind::ContextFreeType, node.bits());
+}
+
+#[inline]
+fn reverse_mapped_code(kind: Kind, key: ReverseMappedTypeKey) -> u64 {
+    let ReverseMappedTypeKey {
+        source_id,
+        target_id,
+        constraint_id,
+    } = key;
+    pair_code(
+        kind,
+        source_id.bits(),
+        target_id.bits(),
+        constraint_id.bits(),
+    )
 }
 
 /// Facts of several words. The words are fields of the type, and the slot is
@@ -237,6 +286,10 @@ macro_rules! flag_slots {
             #[inline(always)]
             fn place(self) -> Place {
                 Place::$kind(self.0)
+            }
+            #[inline(always)]
+            fn code(self) -> u64 {
+                object_code(Kind::$kind, self.0.bits())
             }
         }
     )*};
@@ -289,11 +342,15 @@ impl Slot for ReducedIntersection {
     fn place(self) -> Place {
         Place::ReducedIntersection(self.0)
     }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        object_code(Kind::ReducedIntersection, self.0.bits())
+    }
 }
 
 /// Go `propertyCache` and `propertyCacheWithoutFunctionPropertyAugment` of a
 /// union or intersection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnionProperty {
     pub t: TypeId,
     pub name: Name,
@@ -313,6 +370,15 @@ impl Slot for UnionProperty {
     #[inline(always)]
     fn place(self) -> Place {
         Place::UnionProperty(self)
+    }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        pair_code(
+            Kind::UnionProperty,
+            self.t.bits(),
+            self.name.to_bits(),
+            u32::from(self.without_augment),
+        )
     }
 }
 
@@ -337,6 +403,10 @@ impl Slot for ContextChecked {
     fn place(self) -> Place {
         Place::ContextChecked(self.0)
     }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        object_code(Kind::ContextChecked, self.0.bits())
+    }
 }
 
 /// Go `typeNodeLinks.Get(node).resolvedType`.
@@ -356,6 +426,10 @@ impl Slot for NodeType {
     #[inline(always)]
     fn place(self) -> Place {
         Place::NodeType(self.0)
+    }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        object_code(Kind::NodeType, self.0.bits())
     }
 }
 
@@ -378,6 +452,10 @@ impl Slot for NodeSignature {
     #[inline(always)]
     fn place(self) -> Place {
         Place::NodeSignature(self.0)
+    }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        object_code(Kind::NodeSignature, self.0.bits())
     }
 }
 
@@ -410,20 +488,29 @@ impl Slot for Related {
     fn place(self) -> Place {
         Place::Related(self.0, self.1)
     }
+    #[inline(always)]
+    fn code(self) -> u64 {
+        let hash = match self.1 {
+            RelationKey::Plain(key) => key.flat_hash(),
+            RelationKey::Generic(key) => key.lo,
+        };
+        hash.wrapping_add(object_code(Kind::Related, self.0 as u32))
+    }
 }
 
 /// The number of chains of private values.
 const CHAINS: usize = 1 << 11;
 
-/// The chain of the place with this code.
+/// The chain of the slot with this code.
 #[inline(always)]
 fn chain(code: u64) -> usize {
     (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - CHAINS.ilog2())) as usize
 }
 
 /// A value that is not final. A slot has at most one.
+#[derive(Clone, Copy)]
 struct Private {
-    /// The code of `place`.
+    /// `Slot::code` of `place`.
     code: u64,
     place: Place,
     value: u32,
@@ -433,6 +520,14 @@ struct Private {
     low: Time,
     /// It says "this is being computed".
     unfinished: bool,
+}
+
+impl Private {
+    /// True when the slot can have the value.
+    #[inline]
+    fn is_finished(&self) -> bool {
+        self.value != 0 && !self.unfinished
+    }
 }
 
 /// The state of the frames of one checker, and the maps of facts.
@@ -492,7 +587,7 @@ impl Frames {
         self.maps.flow_loop_types.len() + self.privates.len()
     }
 
-    /// The private value of the place with this code.
+    /// The private value of the slot with this code.
     #[inline(always)]
     fn find(&self, code: u64) -> Option<usize> {
         let mut number = self.heads[chain(code)];
@@ -510,10 +605,10 @@ impl Frames {
     /// Sets the private value of a slot. A nil value hides an older one.
     #[inline(always)]
     fn put<S: Slot>(&mut self, slot: S, value: S::Value, low: Time, unfinished: bool) {
-        let (code, value) = (slot.place().code(), value.to_bits());
+        let (code, value) = (slot.code(), value.to_bits());
         if let Some(at) = self.find(code) {
             let private = &mut self.privates[at];
-            debug_assert_eq!(private.place, slot.place(), "two places have one code");
+            debug_assert_eq!(private.place, slot.place(), "two slots have one code");
             private.value = value;
             private.low = low;
             private.unfinished = unfinished;
@@ -529,6 +624,7 @@ impl Frames {
         }
     }
 
+    #[inline(always)]
     fn add(&mut self, mut private: Private) {
         let number = self.privates.len() as u32 + 1;
         private.next = std::mem::replace(&mut self.heads[chain(private.code)], number);
@@ -536,6 +632,7 @@ impl Frames {
     }
 
     /// Takes the newest private value out.
+    #[inline(always)]
     fn pop(&mut self) -> Private {
         let private = self.privates.pop().expect("there is one");
         self.heads[chain(private.code)] = private.next;
@@ -552,14 +649,6 @@ impl Checker {
             start: self.frames.time,
             outer: self.frames.low.replace(FINAL),
         }
-    }
-
-    /// The computation ends with the value of the fact.
-    #[inline(always)]
-    #[cfg_attr(debug_assertions, track_caller)]
-    pub(crate) fn finish<S: Slot>(&mut self, frame: Frame, slot: S, value: S::Value) {
-        self.set(slot, value);
-        self.end(frame);
     }
 
     /// The computation ends, after the fact was written.
@@ -596,7 +685,7 @@ impl Checker {
             && private.low >= start
         {
             let private = self.frames.pop();
-            if private.value != 0 && !private.unfinished {
+            if private.is_finished() {
                 private.place.store(self, private.value);
             }
         }
@@ -631,8 +720,7 @@ impl Checker {
         let made: Vec<Private> = (older..self.frames.privates.len())
             .map(|_| self.frames.pop())
             .collect();
-        let finished = |made: &Private| made.value != 0 && !made.unfinished;
-        for mut private in made.into_iter().rev().filter(finished) {
+        for mut private in made.into_iter().rev().filter(Private::is_finished) {
             // A computation that stopped at a limit is never final, and so
             // is each value that was made in it.
             private.low = private.low.min(low);
@@ -713,24 +801,31 @@ impl Checker {
     }
 
     /// As `get`, when the slot was nil a moment ago.
+    // PERF: almost all chains are empty, so the test for it is here.
     #[inline(always)]
     pub(crate) fn get_private<S: Slot>(&self, slot: S) -> S::Value {
-        if self.frames.on {
-            self.find_private(slot)
-        } else {
-            S::Value::from_bits(0)
-        }
+        S::Value::from_bits(
+            if self.frames.on && self.frames.heads[chain(slot.code())] != 0 {
+                debug_assert!(
+                    (self.frames.find(slot.code()))
+                        .is_none_or(|at| self.frames.privates[at].place == slot.place()),
+                    "two slots have one code"
+                );
+                self.find_private(slot.code())
+            } else {
+                0
+            },
+        )
     }
 
     #[inline(never)]
-    fn find_private<S: Slot>(&self, slot: S) -> S::Value {
-        let Some(at) = self.frames.find(slot.place().code()) else {
-            return S::Value::from_bits(0);
+    fn find_private(&self, code: u64) -> u32 {
+        let Some(at) = self.frames.find(code) else {
+            return 0;
         };
         let private = &self.frames.privates[at];
-        debug_assert_eq!(private.place, slot.place(), "two places have one code");
         self.depends_on(private.low);
-        S::Value::from_bits(private.value)
+        private.value
     }
 
     /// Gives a fact its value.

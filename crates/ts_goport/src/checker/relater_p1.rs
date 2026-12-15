@@ -186,7 +186,7 @@ impl FlatKey for PlainRelationKey {
 /// A 64x64 to 128-bit multiply of `x` and a constant changed by `y`, folded
 /// to 64 bits, so every bit of `x` reaches the low bits.
 #[inline]
-fn fold_mul(x: u64, y: u64) -> u64 {
+pub(crate) fn fold_mul(x: u64, y: u64) -> u64 {
     let p = u128::from(x ^ 0x243f_6a88_85a3_08d3) * u128::from(0x9e37_79b9_7f4a_7c15 ^ y);
     (p >> 64) as u64 ^ p as u64
 }
