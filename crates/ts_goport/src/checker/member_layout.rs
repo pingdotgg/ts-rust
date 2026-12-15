@@ -16,7 +16,7 @@
 //! All reads and writes of the two fields go through this file.
 
 use crate::prelude::*;
-use goport_cell::list::{Scalar, Slots, Word};
+use goport_cell::list::{Column, Scalar, Slots, Word};
 use goport_cell::map::{HashIndex, PairMap, hash_words};
 use smallvec::SmallVec;
 
@@ -71,55 +71,59 @@ const INHERITED: u32 = 1 << 31;
 /// The symbol in the layout is the member: the base has no layout.
 const SELF: u32 = u32::MAX;
 
-/// The properties of a type in the order of Go `getPropertiesOfType`. Lazy
-/// ones are made one by one (`Checker::property_at`).
+/// The properties of a type in the order of Go `getPropertiesOfType`. The
+/// members of a type with lazy members are made one by one, by
+/// `Checker::property_at`.
 // Go: checker/checker.go getLayoutPropertiesOfType (ts#64915)
 #[derive(Clone, Copy)]
-pub enum Properties {
-    Made(List<SymbolId>),
-    Lazy(LazyMembers),
+pub struct Properties {
+    declared: Column<SymbolId>,
+    /// Nil when `declared` has the properties themselves.
+    lazy: LazyMembers,
 }
 
 impl Properties {
     #[inline]
     #[must_use]
     pub fn len(self) -> usize {
-        match self {
-            Self::Made(list) => list.len(),
-            Self::Lazy(lazy) => lazy.layout().members().slots(),
-        }
+        self.declared.len()
     }
 
     #[inline]
     #[must_use]
     pub fn is_empty(self) -> bool {
-        self.len() == 0
+        self.declared.is_empty()
     }
 
-    /// Property `i` as declared: for its name, flags and declarations only.
+    /// The properties as declared: for the names, flags and declarations
+    /// only.
     #[inline]
-    #[must_use]
-    pub fn declared(self, i: usize) -> SymbolId {
-        match self {
-            Self::Made(list) => list[i],
-            Self::Lazy(lazy) => lazy.layout().members().symbol_at(i),
-        }
+    pub fn declared(self) -> impl Iterator<Item = SymbolId> + Clone {
+        self.declared.iter()
     }
 
-    /// `declared` for all properties.
-    #[inline]
-    pub fn all_declared(self) -> impl Iterator<Item = SymbolId> {
-        (0..self.len()).map(move |i| self.declared(i))
-    }
-
-    /// The names of the properties.
-    // PERF: the table of a layout has them, so this reads no symbol there.
+    // PERF: the table of a layout has the names, so this reads no symbol
+    // there.
     #[inline]
     pub fn names(self) -> impl Iterator<Item = Name> {
-        (0..self.len()).map(move |i| match self {
-            Self::Made(list) => list[i].name(),
-            Self::Lazy(lazy) => lazy.layout().members().name_at(i),
+        let layout = self.lazy.layout();
+        self.declared().enumerate().map(move |(i, symbol)| {
+            if layout.is_some() {
+                layout.members().name_at(i)
+            } else {
+                symbol.name()
+            }
         })
+    }
+}
+
+impl From<List<SymbolId>> for Properties {
+    #[inline]
+    fn from(properties: List<SymbolId>) -> Self {
+        Self {
+            declared: properties.column(),
+            lazy: LazyMembers::NIL,
+        }
     }
 }
 
@@ -181,9 +185,13 @@ impl TypeId {
     pub fn properties(self) -> Properties {
         let list = self.property_list();
         if list.is_nil() && self.has_lazy_members() {
-            Properties::Lazy(LazyMembers::load(self.bits(), MEMBERS))
+            let lazy = self.lazy_members();
+            Properties {
+                declared: lazy.layout().members().column(),
+                lazy,
+            }
         } else {
-            Properties::Made(list)
+            list.into()
         }
     }
 
@@ -208,6 +216,14 @@ impl TypeId {
         SymbolTable::store(self.bits(), MEMBERS, members);
     }
 
+    /// Go `t.members = other.members` and the same for the properties, for a
+    /// new type `t`.
+    pub(super) fn share_members(self, other: Self) {
+        self.set_has_lazy_members(other.has_lazy_members());
+        SymbolTable::store(self.bits(), MEMBERS, SymbolTable::load(other.bits(), MEMBERS));
+        self.set_properties(other.property_list());
+    }
+
     /// Go `t.properties = properties`.
     #[inline]
     pub(super) fn set_properties(self, properties: List<SymbolId>) {
@@ -229,6 +245,16 @@ impl Checker {
             }
         } else {
             SymbolTable::load(t.bits(), MEMBERS).get(name)
+        }
+    }
+
+    /// The member that `layout_members` has as `declared` at place `i`.
+    #[inline(always)]
+    pub(super) fn member_at(&mut self, t: TypeId, i: u32, declared: SymbolId) -> SymbolId {
+        if t.has_lazy_members() {
+            self.lazy_member_at(t.lazy_members(), i as usize)
+        } else {
+            declared
         }
     }
 
@@ -286,7 +312,7 @@ impl Checker {
     pub fn lazy_properties_of_type(&mut self, t: TypeId) -> Properties {
         let t = self.get_reduced_apparent_type(t);
         if t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
-            return Properties::Made(self.get_properties_of_union_or_intersection_type(t));
+            return self.get_properties_of_union_or_intersection_type(t).into();
         }
         self.lazy_properties_of_object_type(t)
     }
@@ -294,17 +320,23 @@ impl Checker {
     /// Go `getPropertiesOfObjectType(t)`, as `lazy_properties_of_type`.
     pub fn lazy_properties_of_object_type(&mut self, t: TypeId) -> Properties {
         if !t.flags().intersects(TypeFlags::OBJECT) {
-            return Properties::Made(List::NIL);
+            return List::NIL.into();
         }
         self.resolve_structured_type_members(t).properties()
     }
 
-    /// Property `i` of `properties`.
+    /// The property that `properties.declared()` has as number `i`.
     #[inline]
-    pub fn property_at(&mut self, properties: Properties, i: usize) -> SymbolId {
-        match properties {
-            Properties::Made(list) => list[i],
-            Properties::Lazy(lazy) => self.lazy_member_at(lazy, i),
+    pub fn property_at(
+        &mut self,
+        properties: Properties,
+        i: usize,
+        declared: SymbolId,
+    ) -> SymbolId {
+        if properties.lazy.is_nil() {
+            declared
+        } else {
+            self.lazy_member_at(properties.lazy, i)
         }
     }
 

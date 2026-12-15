@@ -659,8 +659,8 @@ impl Checker {
         // We only call this for union target types when we're attempting to do excess property checking - in those cases, we want to get _all possible props_
         // from the target union, across all members
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
-        for (i, mut source_prop) in pairs {
-            let declared = target_props.declared(i as usize);
+        let mut next = 0;
+        for (i, declared, mut source_prop) in pairs {
             let name = declared.name();
             let target_prop_flags = declared.flags();
             if !excluded_properties.contains(&name)
@@ -669,12 +669,12 @@ impl Checker {
                 && (!optionals_only || target_prop_flags.intersects(SymbolFlags::OPTIONAL))
             {
                 if source_prop.is_nil() {
-                    source_prop = self.get_property_of_type(source, name);
+                    source_prop = self.get_property_of_type_in_order(source, name, &mut next);
                 }
                 if source_prop.is_nil() {
                     continue;
                 }
-                let target_prop = self.property_at(target_props, i as usize);
+                let target_prop = self.property_at(target_props, i as usize, declared);
                 if source_prop != target_prop {
                     let skip_optional = relation == RelationKind::Comparable;
                     let related = self.property_related_to(
@@ -1076,8 +1076,8 @@ impl Checker {
             return Ternary::FALSE;
         }
         let mut result = Ternary::TRUE;
-        for i in 0..source_props.len() {
-            let name = source_props.declared(i).name();
+        for (i, declared) in source_props.declared().enumerate() {
+            let name = declared.name();
             if is_excluded(name) {
                 continue;
             }
@@ -1085,7 +1085,7 @@ impl Checker {
             if target_prop.is_nil() {
                 return Ternary::FALSE;
             }
-            let source_prop = self.property_at(source_props, i);
+            let source_prop = self.property_at(source_props, i, declared);
             let related = self.compare_properties(
                 source_prop,
                 target_prop,

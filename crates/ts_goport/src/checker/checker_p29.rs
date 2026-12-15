@@ -1204,7 +1204,7 @@ impl Checker {
         let props = self.lazy_properties_of_type(t);
         let index_infos = self.get_index_infos_of_type(t);
         let mut types: Vec<TypeId> = Vec::with_capacity(props.len() + index_infos.len());
-        for prop in props.all_declared() {
+        for prop in props.declared() {
             let prop_type = self.get_literal_type_from_property(prop, include, false);
             types.push(prop_type);
         }

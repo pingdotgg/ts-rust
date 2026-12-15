@@ -1546,8 +1546,8 @@ impl Checker {
                         | TypeFlags::INSTANTIABLE_NON_PRIMITIVE,
                 ) {
                     let properties = self.lazy_properties_of_type(source);
-                    for i in 0..properties.len() {
-                        let p = self.property_at(properties, i);
+                    for (i, declared) in properties.declared().enumerate() {
+                        let p = self.property_at(properties, i, declared);
                         let prop_type = self.get_type_of_symbol(p);
                         if self.is_unit_type(prop_type) {
                             key_property = p;
