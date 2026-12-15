@@ -60,21 +60,27 @@ pub fn unmap_after_exit() {
 }
 
 /// Whether process 1 reaps a process that outlives its parent. In a container
-/// it is often a `tail` or a `sleep`, which does not, and then each such
-/// process is a zombie until the container ends. An init needs SIGCHLD, so it
-/// catches it, or blocks it to wait for it. True when that is not known.
+/// it is often an application that does not, and then each such process is a
+/// zombie until the container ends. An init catches SIGCHLD, or blocks it to
+/// wait for it, and has one thread. A `tail` does not catch it. A server on
+/// Node, Go or .NET does, but it waits only for its own children, and it has
+/// more threads. True when that is not known.
 #[must_use]
 pub fn orphans_are_reaped() -> bool {
-    let status = std::fs::read_to_string("/proc/1/status").unwrap_or_default();
-    // The signals that it blocks, ignores and catches.
-    let masks: Vec<u64> = status
-        .lines()
-        .filter_map(|line| {
-            let (name, mask) = line.split_once(':')?;
-            let wanted = matches!(name, "SigBlk" | "SigIgn" | "SigCgt");
-            wanted.then(|| u64::from_str_radix(mask.trim(), 16).ok())?
-        })
-        .collect();
-    let sigchld = 1 << (libc::SIGCHLD - 1);
-    masks.is_empty() || masks.iter().any(|mask| mask & sigchld != 0)
+    let Ok(status) = std::fs::read_to_string("/proc/1/status") else {
+        return true;
+    };
+    let (mut one_thread, mut has_sigchld) = (false, false);
+    for (name, value) in status.lines().filter_map(|line| line.split_once(':')) {
+        match name {
+            "Threads" => one_thread = value.trim() == "1",
+            // The signals that it blocks, ignores and catches.
+            "SigBlk" | "SigIgn" | "SigCgt" => {
+                let signals = u64::from_str_radix(value.trim(), 16).unwrap_or(0);
+                has_sigchld |= signals >> (libc::SIGCHLD - 1) & 1 != 0;
+            }
+            _ => {}
+        }
+    }
+    one_thread && has_sigchld
 }
