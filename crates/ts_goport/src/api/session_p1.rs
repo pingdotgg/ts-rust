@@ -1251,13 +1251,15 @@ fn types_of_type(t: TypeId) -> List<TypeId> {
 /// PORT: Go `parsed.(*T)`. `unmarshallerFor[T]` always returns a `*T`, so the
 /// assertion holds; a failed one panics as in Go.
 fn assert_params<T: 'static>(parsed: &Option<AnyValue>) -> &T {
-    match parsed.as_ref().and_then(|p| p.downcast_ref::<T>()) {
-        Some(p) => p,
-        None => panic!(
-            "interface conversion: interface {{}} is not *{}",
-            std::any::type_name::<T>()
-        ),
+    #[cold]
+    #[inline(never)]
+    fn wrong_type(name: &str) -> ! {
+        panic!("interface conversion: interface {{}} is not *{name}")
     }
+    parsed
+        .as_ref()
+        .and_then(|p| p.downcast_ref::<T>())
+        .unwrap_or_else(|| wrong_type(std::any::type_name::<T>()))
 }
 
 impl Session {

@@ -73,6 +73,14 @@ pub trait Custom<F: Format> {
     fn is_zero(&self) -> bool {
         unreachable!("{} is always written", Self::NAME)
     }
+    /// The clone that the shape makes. A container can use the shape of its
+    /// items here, so that it needs less code.
+    fn copy(&self) -> Self
+    where
+        Self: Clone,
+    {
+        self.clone()
+    }
 }
 
 /// The description of a type.
@@ -343,7 +351,7 @@ impl<F: Format> Shape<F> {
     /// The shape of a type with its own code.
     #[must_use]
     pub const fn of_custom<T: Custom<F> + Default + Clone>() -> Shape<F> {
-        Shape::with_code::<T>(&const { CustomFns::new::<T>(write_default::<T>, clone_as::<T>) })
+        Shape::with_code::<T>(&const { CustomFns::new::<T>(write_default::<T>, copy_as::<F, T>) })
     }
 
     /// The shape of a type with its own code that has no zero value or no copy.
@@ -560,6 +568,12 @@ unsafe fn drop_as<T>(p: Raw) {
 unsafe fn clone_as<T: Clone>(from: Raw, to: Raw) {
     // SAFETY: `from` is a `T`, and `to` is the memory of a `T`.
     unsafe { to.cast::<T>().write(from.cast::<T>().as_ref().clone()) }
+}
+
+#[allow(unsafe_code)]
+unsafe fn copy_as<F: Format, T: Custom<F> + Clone>(from: Raw, to: Raw) {
+    // SAFETY: as `clone_as`.
+    unsafe { to.cast::<T>().write(from.cast::<T>().as_ref().copy()) }
 }
 
 // ---- make, copy and free ---------------------------------------------------

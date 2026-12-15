@@ -704,6 +704,16 @@ impl Server {
     }
 }
 
+/// A registration whose options `set` makes.
+fn registration(id: &str, set: &dyn Fn(&mut lsproto::RegisterOptions)) -> lsproto::Registration {
+    let mut options = lsproto::RegisterOptions::default();
+    set(&mut options);
+    lsproto::Registration {
+        id: id.to_string(),
+        register_options: Some(options),
+    }
+}
+
 /// A capability that the server registers for the file extensions of the
 /// content mappers.
 struct ContentMapperRegistration {
@@ -1105,17 +1115,12 @@ impl project::Client for Server {
             &self.shared,
             &lsproto::CLIENT_REGISTER_CAPABILITY_INFO,
             lsproto::RegistrationParams {
-                registrations: vec![lsproto::Registration {
-                    id: id.0.clone(),
-                    register_options: Some(lsproto::RegisterOptions {
-                        workspace_did_change_watched_files: Some(
-                            lsproto::DidChangeWatchedFilesRegistrationOptions {
-                                watchers: watchers.to_vec(),
-                            },
-                        ),
-                        ..Default::default()
-                    }),
-                }],
+                registrations: vec![registration(&id.0, &|options| {
+                    options.workspace_did_change_watched_files =
+                        Some(lsproto::DidChangeWatchedFilesRegistrationOptions {
+                            watchers: watchers.to_vec(),
+                        });
+                })],
             },
         );
         if let Err(err) = result {
@@ -1264,14 +1269,7 @@ impl project::Client for Server {
         };
         let registrations: Vec<lsproto::Registration> = self
             .content_mapper_registrations()
-            .map(|registration| {
-                let mut register_options = lsproto::RegisterOptions::default();
-                (registration.set)(&mut register_options, &files);
-                lsproto::Registration {
-                    id: registration.id.to_string(),
-                    register_options: Some(register_options),
-                }
-            })
+            .map(|r| registration(r.id, &|options| (r.set)(options, &files)))
             .collect();
         if let Err(err) = send_client_request(
             ctx,
@@ -3157,6 +3155,8 @@ impl Server {
     // port logs `core::go_recovered_stack` in its place.
     // `sanitize_stack_trace` finds no Go frames in it and gives "" (log and
     // telemetry text only).
+    #[cold]
+    #[inline(never)]
     pub fn recover(&self, req: &lsproto::RequestMessage, r: Box<dyn Any + Send>) {
         let stack = crate::core::go_recovered_stack(r.as_ref());
         let r = panic_value_string(r.as_ref());
@@ -3662,25 +3662,16 @@ impl Server {
             &self.shared,
             &lsproto::CLIENT_REGISTER_CAPABILITY_INFO,
             lsproto::RegistrationParams {
-                registrations: vec![lsproto::Registration {
-                    id: "typescript-config-watch-id".to_string(),
-                    register_options: Some(lsproto::RegisterOptions {
-                        workspace_did_change_configuration: Some(
-                            lsproto::DidChangeConfigurationRegistrationOptions {
-                                section: Some(lsproto::StringOrStrings {
-                                    strings: Some(vec![
-                                        "js/ts".to_string(),
-                                        "typescript".to_string(),
-                                        "javascript".to_string(),
-                                        "editor".to_string(),
-                                    ]),
-                                    ..Default::default()
-                                }),
-                            },
-                        ),
-                        ..Default::default()
-                    }),
-                }],
+                registrations: vec![registration("typescript-config-watch-id", &|options| {
+                    let sections = ["js/ts", "typescript", "javascript", "editor"];
+                    options.workspace_did_change_configuration =
+                        Some(lsproto::DidChangeConfigurationRegistrationOptions {
+                            section: Some(lsproto::StringOrStrings {
+                                strings: Some(sections.map(String::from).to_vec()),
+                                ..Default::default()
+                            }),
+                        });
+                })],
             },
         );
         if let Err(err) = result {
