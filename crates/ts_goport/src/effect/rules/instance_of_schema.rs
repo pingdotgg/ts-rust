@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// This rule is disabled by default.
 pub static INSTANCE_OF_SCHEMA: Rule = Rule {
     name: "instanceOfSchema",
-    group: "effectNative",
-    description: "Suggests using Schema.is instead of instanceof for Effect Schema types",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377042],
     run: run_instance_of_schema,
 };

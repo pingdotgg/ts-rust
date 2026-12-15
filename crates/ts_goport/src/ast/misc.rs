@@ -474,15 +474,7 @@ impl Diagnostic {
 // PORT: `core::Diagnostic.message` is `&'static Message`, so the nil message
 // is this empty one. Its key is "" and its code 0; the diagnostic keeps its
 // own code and category.
-pub static NIL_MESSAGE: &crate::diagnostics::Message = &crate::diagnostics::Message::new(
-    0,
-    crate::diagnostics::Category::Error,
-    "",
-    "",
-    false,
-    false,
-    false,
-);
+pub static NIL_MESSAGE: &crate::diagnostics::Message = &crate::diagnostics::Message::NIL;
 
 /// True for the Go nil message: `NIL_MESSAGE`, or the message of an
 /// unknown key (`unknown_key_message`).

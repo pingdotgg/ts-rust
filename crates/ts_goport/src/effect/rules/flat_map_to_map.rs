@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// wraps its result with Effect.succeed.
 pub static FLAT_MAP_TO_MAP: Rule = Rule {
     name: "flatMapToMap",
-    group: "style",
-    description: "Suggests using Effect.map instead of Effect.flatMap when the callback only wraps its result with Effect.succeed",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377100],
     run: run_flat_map_to_map,
 };

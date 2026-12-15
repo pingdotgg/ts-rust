@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static UNNECESSARY_TYPEOF_TYPE: Rule = Rule {
     name: "unnecessaryTypeofType",
-    group: "style",
-    description: "Suggests replacing typeof Schema.Type style annotations with the matching named type when available",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377090],
     run: run_unnecessary_typeof_type,
 };

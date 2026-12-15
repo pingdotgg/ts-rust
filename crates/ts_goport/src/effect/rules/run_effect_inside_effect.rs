@@ -18,10 +18,7 @@ static RUN_EFFECT_APIS: [ExportMember; 4] = [
 /// Effect.runCallback call expressions inside Effect generator contexts and suggests alternatives.
 pub static RUN_EFFECT_INSIDE_EFFECT: Rule = Rule {
     name: "runEffectInsideEffect",
-    group: "antipattern",
-    description: "Suggests using Runtime or Effect.run*With methods instead of Effect.run* inside Effect contexts",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377024, 377025, 377074],
     run: run_run_effect_inside_effect,
 };

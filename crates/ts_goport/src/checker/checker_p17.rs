@@ -17,6 +17,7 @@
 //! `Option<&ResolvedModule>`.
 
 use crate::diagnostics::Message;
+use crate::frontend::core_nodemodules::is_node_core_module;
 use crate::frontend::tspath;
 use crate::prelude::*;
 
@@ -364,7 +365,7 @@ impl Checker {
         module_name: Node,
     ) -> Option<&'static Message> {
         if is_string_literal(module_name) {
-            if core_p17::is_node_core_module(module_name.text()) {
+            if is_node_core_module(module_name.text()) {
                 if self.compiler_options.uses_wildcard_types() {
                     return Some(diag::Cannot_find_name_0_Do_you_need_to_install_type_definitions_for_node_Try_npm_i_save_dev_types_Slashnode);
                 }
@@ -2018,82 +2019,6 @@ pub(crate) mod tspath_p17 {
 /// Private copies of Go `core` helpers used by this unit.
 mod core_p17 {
     use crate::prelude::*;
-
-    // Go: core/nodemodules.go UnprefixedNodeCoreModules
-    const UNPREFIXED_NODE_CORE_MODULES: [&str; 54] = [
-        "assert",
-        "assert/strict",
-        "async_hooks",
-        "buffer",
-        "child_process",
-        "cluster",
-        "console",
-        "constants",
-        "crypto",
-        "dgram",
-        "diagnostics_channel",
-        "dns",
-        "dns/promises",
-        "domain",
-        "events",
-        "fs",
-        "fs/promises",
-        "http",
-        "http2",
-        "https",
-        "inspector",
-        "inspector/promises",
-        "module",
-        "net",
-        "os",
-        "path",
-        "path/posix",
-        "path/win32",
-        "perf_hooks",
-        "process",
-        "punycode",
-        "querystring",
-        "readline",
-        "readline/promises",
-        "repl",
-        "stream",
-        "stream/consumers",
-        "stream/promises",
-        "stream/web",
-        "string_decoder",
-        "sys",
-        "timers",
-        "timers/promises",
-        "tls",
-        "trace_events",
-        "tty",
-        "url",
-        "util",
-        "util/types",
-        "v8",
-        "vm",
-        "wasi",
-        "worker_threads",
-        "zlib",
-    ];
-
-    // Go: core/nodemodules.go ExclusivelyPrefixedNodeCoreModules
-    const EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES: [&str; 5] = [
-        "node:quic",
-        "node:sea",
-        "node:sqlite",
-        "node:test",
-        "node:test/reporters",
-    ];
-
-    // Go: core/nodemodules.go NodeCoreModules
-    // PORT: Go builds a map once (each unprefixed name plus its "node:" form,
-    // plus the exclusively prefixed names). This checks membership directly.
-    pub fn is_node_core_module(name: &str) -> bool {
-        let unprefixed = name.strip_prefix("node:").unwrap_or(name);
-        UNPREFIXED_NODE_CORE_MODULES.contains(&unprefixed)
-            || EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES.contains(&name)
-    }
 
     // Go: core/pattern.go FindBestPatternMatch
     // PORT: `ast.PatternAmbientModule.Pattern` is stored as a prefix and a

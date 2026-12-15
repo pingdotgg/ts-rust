@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/prefer_unsafe_constructor.go:14 PreferUnsafeConstructorFix
 pub static PREFER_UNSAFE_CONSTRUCTOR_FIX: Fixable = Fixable {
-    name: "preferUnsafeConstructor",
-    description: "Replace Effect.runSync of a pure constructor with the synchronous *Unsafe variant",
-    // Go: tsdiag.X_0_starts_a_fiber_to_run_a_pure_constructor_Use_the_synchronous_variant_1_instead_effect_preferUnsafeConstructor
     error_codes: &[377109],
     fix_ids: &["preferUnsafeConstructor_fix"],
     run: run_prefer_unsafe_constructor_fix,

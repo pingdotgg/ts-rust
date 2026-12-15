@@ -2320,7 +2320,7 @@ mod top_level_array_tests {
 }
 
 /// Option names and the `${configDir}` template with U+0130 (İ). Go
-/// `strings.ToLower` maps it to 'i' (`decls::strings_to_lower`), and Rust
+/// `strings.ToLower` maps it to 'i' (`gostd::strings::to_lower`), and Rust
 /// `to_lowercase` maps it to two chars. The expected values come from
 /// tsgo-oracle-fed0bf24149f.
 #[cfg(test)]
@@ -2346,9 +2346,9 @@ mod go_lower_tests {
 
     // Go: `tsgo --noImplİcitReturns` reports TS7030 (the option is on), and
     // `tsgo -p tsconfig.json --buİld` reports TS6369. Option names used
-    // `strings_to_lower` before the `${configDir}` fix too, so this passed
+    // `strings::to_lower` before the `${configDir}` fix too, so this passed
     // there: it guards the name lookup (`NameMap::get`), and it fails when
-    // `strings_to_lower` is Rust `to_lowercase` (followups53).
+    // `strings::to_lower` is Rust `to_lowercase` (followups53).
     #[test]
     fn option_names_lower_like_go() {
         let parsed = command_line(&["--noImplİcitReturns"]);

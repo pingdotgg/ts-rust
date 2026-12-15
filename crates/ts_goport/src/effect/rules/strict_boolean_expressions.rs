@@ -12,10 +12,7 @@ use std::collections::VecDeque;
 // Go: rules/strict_boolean_expressions.go StrictBooleanExpressions
 pub static STRICT_BOOLEAN_EXPRESSIONS: Rule = Rule {
     name: "strictBooleanExpressions",
-    group: "style",
-    description: "Enforces boolean types in conditional expressions for type safety",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377029],
     run: run_strict_boolean_expressions,
 };

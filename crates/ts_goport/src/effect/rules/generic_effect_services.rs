@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// This is a V3-only rule.
 pub static GENERIC_EFFECT_SERVICES: Rule = Rule {
     name: "genericEffectServices",
-    group: "correctness",
-    description: "Prevents services with type parameters that cannot be discriminated at runtime",
     default_severity: Severity::Warning,
-    supported_effect: &["v3"],
     codes: &[377043],
     run: run_generic_effect_services,
 };

@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Go: rules/missing_star_in_yield_effect_gen.go MissingStarInYieldEffectGen
 pub static MISSING_STAR_IN_YIELD_EFFECT_GEN: Rule = Rule {
     name: "missingStarInYieldEffectGen",
-    group: "correctness",
-    description: "Detects bare yield (without *) inside Effect generator scopes",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377007, 377008],
     run: run_missing_star_in_yield_effect_gen,
 };

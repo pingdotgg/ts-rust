@@ -13,22 +13,35 @@
 //! PORT: the tables are the Go values, dumped as little-endian binary files
 //! in `data/` by `scripts/goport/gen/unicode/gen.sh` (its
 //! `norm/zz_dump_test.go` in a copy of the x/text v0.42.0 norm package,
-//! go1.27.1). Do not edit them by hand.
+//! go1.27.1). Do not edit them by hand. No normal run reads them, so
+//! `parts/goport_util/build.rs` packs them, the NFC and the NFKC tables apart.
+
+use crate::packed::unpack_bytes;
+use std::sync::LazyLock;
 
 // Go: unicode/norm/normalize.go:35 Form
 /// A Form denotes a canonical representation of Unicode code points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Form {
-    Nfc,
-    Nfd,
-    Nfkc,
-    Nfkd,
-}
+// PORT: Go indexes `formTable` with a number. A form points to its entry here,
+// so the binary has no table of a form that nothing uses.
+#[derive(Clone, Copy)]
+pub struct Form(&'static FormInfo);
 
-pub const NFC: Form = Form::Nfc;
-pub const NFD: Form = Form::Nfd;
-pub const NFKC: Form = Form::Nfkc;
-pub const NFKD: Form = Form::Nfkd;
+pub const NFC: Form = Form(&FormInfo {
+    composing: true,
+    trie: &NFC_DATA,
+});
+pub const NFD: Form = Form(&FormInfo {
+    composing: false,
+    trie: &NFC_DATA,
+});
+pub const NFKC: Form = Form(&FormInfo {
+    composing: true,
+    trie: &NFKC_DATA,
+});
+pub const NFKD: Form = Form(&FormInfo {
+    composing: false,
+    trie: &NFKC_DATA,
+});
 
 // Go: unicode/norm/composition.go:9
 const MAX_NON_STARTERS: u8 = 30;
@@ -66,8 +79,13 @@ const FIRST_LEADING_CCC: u16 = 0x4B3F;
 const FIRST_CCC_ZERO_EXCEPT: u16 = 0x4C99;
 const FIRST_STARTER_WITH_N_LEAD: u16 = 0x4CC0;
 
+/// The NFC tables and `decomps`, which the NFKC tables use too.
+static NFC_TABLES: LazyLock<&[u8]> = LazyLock::new(|| {
+    unpack_bytes(include_bytes!(concat!(env!("OUT_DIR"), "/norm_nfc.bin"))).leak()
+});
+
 // Go: unicode/norm/tables17.0.0.go:42 decomps (19650 bytes)
-static DECOMPS: &[u8] = include_bytes!("data/norm_decomps.bin");
+static DECOMPS: LazyLock<&[u8]> = LazyLock::new(|| &NFC_TABLES[NFC_SIZES.iter().sum()..]);
 
 /// Go `[]uint16` table stored as little-endian bytes.
 #[derive(Clone, Copy)]
@@ -169,31 +187,47 @@ struct NormTrie {
     cutoff: u32,
 }
 
+/// The sizes of the four tables of a trie in its pack: the values, the index,
+/// the sparse values and the sparse offsets.
+const NFC_SIZES: [usize; 4] = [6144, 1408, 3148, 342];
+const NFKC_SIZES: [usize; 4] = [12416, 2944, 3920, 370];
+
 // Go: unicode/norm/tables17.0.0.go:3000 nfcValues, :3519 nfcIndex,
 // :3630 nfcSparseOffset, :3633 nfcSparseValues; trie.go:17 nfcSparse
-static NFC_DATA: NormTrie = NormTrie {
-    values: U16s(include_bytes!("data/norm_nfc_values.bin")),
-    index: TrieIndex::U8(include_bytes!("data/norm_nfc_index.bin")),
-    sparse: SparseBlocks {
-        values: include_bytes!("data/norm_nfc_sparse_values.bin"),
-        offset: U16s(include_bytes!("data/norm_nfc_sparse_offset.bin")),
-    },
-    cutoff: 46,
-};
+static NFC_DATA: LazyLock<NormTrie> =
+    LazyLock::new(|| NormTrie::new(&NFC_TABLES, NFC_SIZES, TrieIndex::U8, 46));
 
 // Go: unicode/norm/tables17.0.0.go:4784 nfkcValues, :5845 nfkcIndex,
 // :5966 nfkcSparseOffset, :5969 nfkcSparseValues; trie.go:22 nfkcSparse
-static NFKC_DATA: NormTrie = NormTrie {
-    values: U16s(include_bytes!("data/norm_nfkc_values.bin")),
-    index: TrieIndex::U16(U16s(include_bytes!("data/norm_nfkc_index.bin"))),
-    sparse: SparseBlocks {
-        values: include_bytes!("data/norm_nfkc_sparse_values.bin"),
-        offset: U16s(include_bytes!("data/norm_nfkc_sparse_offset.bin")),
-    },
-    cutoff: 95,
-};
+static NFKC_DATA: LazyLock<NormTrie> = LazyLock::new(|| {
+    let tables = unpack_bytes(include_bytes!(concat!(env!("OUT_DIR"), "/norm_nfkc.bin"))).leak();
+    NormTrie::new(tables, NFKC_SIZES, |index| TrieIndex::U16(U16s(index)), 95)
+});
 
 impl NormTrie {
+    /// The trie in the first bytes of `tables`.
+    fn new(
+        mut tables: &'static [u8],
+        sizes: [usize; 4],
+        index_of: fn(&'static [u8]) -> TrieIndex,
+        cutoff: u32,
+    ) -> Self {
+        let [values, index, sparse_values, sparse_offset] = sizes.map(|size| {
+            let (table, rest) = tables.split_at(size);
+            tables = rest;
+            table
+        });
+        Self {
+            values: U16s(values),
+            index: index_of(index),
+            sparse: SparseBlocks {
+                values: sparse_values,
+                offset: U16s(sparse_offset),
+            },
+            cutoff,
+        }
+    }
+
     // Go: unicode/norm/tables17.0.0.go:2813 (*nfcTrie).lookup
     // Go: unicode/norm/tables17.0.0.go:4597 (*nfkcTrie).lookup
     /// lookup returns the trie value for the first UTF-8 encoding in s and
@@ -305,51 +339,22 @@ pub struct Properties {
     index: u16,
 }
 
-/// Go `lookupFunc`: functions dispatchable per form.
-type LookupFunc = fn(&[u8], usize) -> Properties;
-
-// Go: unicode/norm/forminfo.go:57 formInfo
+// Go: unicode/norm/forminfo.go:57 formInfo, :64 formTable
 /// formInfo holds Form-specific functions and tables.
-/// PORT: Go `nextMain` (the iterator) is not used by colltab; not ported.
+/// PORT: Go `form` and `compatibility` have no reader here, and Go `info`
+/// (`lookupInfoNFC` or `lookupInfoNFKC`) is `trie`. Go `nextMain` (the
+/// iterator) is not used by colltab; not ported.
 struct FormInfo {
-    #[allow(dead_code)]
-    form: Form,
     composing: bool,
-    #[allow(dead_code)]
-    compatibility: bool,
-    info: LookupFunc,
+    trie: &'static LazyLock<NormTrie>,
 }
 
-// Go: unicode/norm/forminfo.go:64 formTable
-static FORM_TABLE: [FormInfo; 4] = [
-    FormInfo {
-        form: NFC,
-        composing: true,
-        compatibility: false,
-        info: lookup_info_nfc,
-    },
-    FormInfo {
-        form: NFD,
-        composing: false,
-        compatibility: false,
-        info: lookup_info_nfc,
-    },
-    FormInfo {
-        form: NFKC,
-        composing: true,
-        compatibility: true,
-        info: lookup_info_nfkc,
-    },
-    FormInfo {
-        form: NFKD,
-        composing: false,
-        compatibility: true,
-        info: lookup_info_nfkc,
-    },
-];
-
-fn form_table(f: Form) -> &'static FormInfo {
-    &FORM_TABLE[f as usize]
+impl FormInfo {
+    // Go: unicode/norm/forminfo.go:224 lookupInfoNFC, :229 lookupInfoNFKC
+    fn info(&self, b: &[u8], i: usize) -> Properties {
+        let (v, sz) = self.trie.lookup(&b[i..]);
+        comp_info(v, sz)
+    }
 }
 
 impl Properties {
@@ -471,28 +476,11 @@ impl Properties {
     }
 }
 
-// Go: unicode/norm/forminfo.go:224 lookupInfoNFC
-fn lookup_info_nfc(b: &[u8], i: usize) -> Properties {
-    let (v, sz) = NFC_DATA.lookup(&b[i..]);
-    comp_info(v, sz)
-}
-
-// Go: unicode/norm/forminfo.go:229 lookupInfoNFKC
-fn lookup_info_nfkc(b: &[u8], i: usize) -> Properties {
-    let (v, sz) = NFKC_DATA.lookup(&b[i..]);
-    comp_info(v, sz)
-}
-
 impl Form {
     // Go: unicode/norm/forminfo.go:235 (Form).Properties
     /// Properties returns properties for the first rune in s.
     pub fn properties(self, s: &[u8]) -> Properties {
-        if self == NFC || self == NFD {
-            let (v, sz) = NFC_DATA.lookup(s);
-            return comp_info(v, sz);
-        }
-        let (v, sz) = NFKC_DATA.lookup(s);
-        comp_info(v, sz)
+        self.0.info(s, 0)
     }
 }
 
@@ -789,7 +777,7 @@ impl ReorderBuffer<'_> {
         // intact when flushing the buffer.
         let mut i = 0;
         while i < dcomp.len() {
-            let info = (self.f.info)(dcomp, i);
+            let info = self.f.info(dcomp, i);
             if info.boundary_before() && self.nrune > 0 && !self.do_flush() {
                 return -1; // iShortDst
             }
@@ -932,7 +920,7 @@ impl Form {
         if n == 0 {
             return Vec::new();
         }
-        let ft = form_table(self);
+        let ft = self.0;
         // Attempt to do a quickSpan first so we can avoid initializing the reorderBuffer.
         let (p, _) = quick_span(ft, src, 0, n, true);
         let out = src[..p].to_vec();
@@ -966,13 +954,13 @@ impl Form {
         if i >= nsrc {
             return -1;
         }
-        let fd = form_table(self);
+        let fd = self.0;
         let mut ss = StreamSafe(0);
         // We should call ss.first here, but we can't as the first rune is
         // skipped already. This means FirstBoundary can't really determine
         // CGJ insertion points correctly. Luckily it doesn't have to.
         loop {
-            let info = (fd.info)(src, i);
+            let info = fd.info(src, i);
             if info.is_invalid() {
                 return -1;
             }
@@ -1021,7 +1009,7 @@ fn quick_span(f: &FormInfo, src: &[u8], mut i: usize, end: usize, at_eof: bool) 
             ss = StreamSafe(0);
             continue;
         }
-        let info = (f.info)(src, i);
+        let info = f.info(src, i);
         if info.is_invalid() {
             if at_eof {
                 // include incomplete runes
@@ -1065,7 +1053,7 @@ fn quick_span(f: &FormInfo, src: &[u8], mut i: usize, end: usize, at_eof: bool) 
 /// and returns the number of bytes consumed from src or iShortDst or iShortSrc.
 fn decompose_segment(rb: &mut ReorderBuffer<'_>, mut sp: usize, at_eof: bool) -> i32 {
     // Force one character to be consumed.
-    let mut info = (rb.f.info)(rb.src, sp);
+    let mut info = rb.f.info(rb.src, sp);
     if info.is_invalid() {
         // Consume the invalid character.
         // Perhaps this should return iShortSrc instead?
@@ -1096,7 +1084,7 @@ fn decompose_segment(rb: &mut ReorderBuffer<'_>, mut sp: usize, at_eof: bool) ->
                 }
                 break;
             }
-            info = (rb.f.info)(rb.src, sp);
+            info = rb.f.info(rb.src, sp);
             if info.is_invalid() {
                 if !at_eof {
                     return -2; // iShortSrc

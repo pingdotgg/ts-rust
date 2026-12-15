@@ -5,7 +5,12 @@
 mod catalog;
 mod effect_catalog;
 
-use std::{error::Error, fmt};
+use crate::packed::unpack;
+use std::{
+    error::Error,
+    fmt,
+    sync::{Mutex, OnceLock, PoisonError},
+};
 
 pub use catalog::CATALOG;
 pub use effect_catalog::EFFECT_CATALOG;
@@ -66,31 +71,47 @@ impl fmt::Display for Category {
     }
 }
 
-/// A catalog entry from TypeScript's diagnosticMessages.json.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Message {
-    code: u32,
-    /// The `Category` as a byte (`category_byte`): a catalog entry is 40
-    /// bytes, not 48.
-    category: u8,
-    /// The key of a message made with `Message::new`. `None` in a catalog
-    /// entry: `key` makes its key from the text.
-    key: Option<&'static str>,
-    /// "" in a catalog entry of the wasm build (`Message::catalog`).
+/// A diagnostic message: an entry of `CATALOG` (TypeScript's
+/// diagnosticMessages.json) or of `EFFECT_CATALOG`, or a message made at
+/// run time (`Message::new`).
+///
+/// An entry is 4 bytes: the code (19 bits), the category (2 bits) and the
+/// three flags. Its text is packed (`Catalog`), and its key is made from
+/// the text. A message made at run time is its index in `OWN_MESSAGES` with
+/// the bit `OWN`.
+// PORT: Go has a struct with the text and the key for each message. That was
+// 40 bytes for each entry and 171 KB of texts in the binary.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct Message(u32);
+
+/// A message made at run time: its code, category and flags as an entry has
+/// them, its key and its text.
+struct OwnMessage {
+    data: Message,
+    key: &'static str,
     text: &'static str,
-    reports_unnecessary: bool,
-    elided_in_compatibility_pyramid: bool,
-    reports_deprecated: bool,
 }
 
+static OWN_MESSAGES: Mutex<Vec<OwnMessage>> = Mutex::new(Vec::new());
+
 impl Message {
-    /// A message made outside the catalog: `ast::NIL_MESSAGE` and the ad
-    /// hoc messages (code 0, key ""), the messages that Go removed
-    /// (`diag.rs`) and the Effect messages. It keeps its key and text on
-    /// every target.
-    #[doc(hidden)]
+    const CODE: u32 = (1 << Self::CATEGORY_SHIFT) - 1;
+    const CATEGORY_SHIFT: u32 = 19;
+    const REPORTS_UNNECESSARY: u32 = 1 << 21;
+    const ELIDED_IN_COMPATIBILITY_PYRAMID: u32 = 1 << 22;
+    const REPORTS_DEPRECATED: u32 = 1 << 23;
+    const OWN: u32 = 1 << 31;
+
+    /// The message with code 0, the key "" and the text ""
+    /// (`ast::NIL_MESSAGE`).
+    pub const NIL: Self = Self::catalog(0, Category::Error, "", "", false, false, false);
+
+    /// A message outside the catalogs, made at run time: the ad hoc messages
+    /// and the unknown keys (code 0), and the messages that Go removed
+    /// (`diag.rs`). It keeps its key and text to the end of the process, so
+    /// make one message for each distinct text.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         code: u32,
         category: Category,
         key: &'static str,
@@ -99,26 +120,24 @@ impl Message {
         elided_in_compatibility_pyramid: bool,
         reports_deprecated: bool,
     ) -> Self {
-        // `message_by_key` finds a message by the code that ends its key.
-        assert!(
-            code == 0 || !key.is_empty(),
-            "a message with a code has a key"
-        );
-        Self {
+        let data = Self::catalog(
             code,
-            category: category_byte(category),
-            key: Some(key),
+            category,
+            key,
             text,
             reports_unnecessary,
             elided_in_compatibility_pyramid,
             reports_deprecated,
-        }
+        );
+        let mut messages = OWN_MESSAGES.lock().unwrap_or_else(PoisonError::into_inner);
+        let index = u32::try_from(messages.len()).expect("a message index");
+        messages.push(OwnMessage { data, key, text });
+        Self(index | Self::OWN)
     }
 
-    /// An entry of the generated `CATALOG`. It drops `key` (159 KB for
-    /// all), which the generated source keeps as Go has it: `key` makes the
-    /// key from the text. The wasm build also leaves out the text (151 KB):
-    /// `text` reads the texts that `parts/goport_util/build.rs` packed.
+    /// An entry of a generated catalog. It drops `key` and `text`, which the
+    /// generated source has as Go has them: `parts/goport_util/build.rs`
+    /// packs the texts of that source, and `key` makes the key from the text.
     #[doc(hidden)]
     #[must_use]
     pub const fn catalog(
@@ -130,97 +149,94 @@ impl Message {
         elided_in_compatibility_pyramid: bool,
         reports_deprecated: bool,
     ) -> Self {
-        let _ = key;
-        Self {
-            code,
-            category: category_byte(category),
-            key: None,
-            text: if cfg!(target_family = "wasm") {
-                ""
-            } else {
-                text
-            },
-            reports_unnecessary,
-            elided_in_compatibility_pyramid,
-            reports_deprecated,
+        assert!(code <= Self::CODE, "a message code has 19 bits");
+        // `message_by_key` finds a message by the code that ends its key.
+        assert!(
+            code == 0 || !key.is_empty(),
+            "a message with a code has a key"
+        );
+        let _ = text;
+        let mut data = code | (category_bits(category) << Self::CATEGORY_SHIFT);
+        if reports_unnecessary {
+            data |= Self::REPORTS_UNNECESSARY;
         }
+        if elided_in_compatibility_pyramid {
+            data |= Self::ELIDED_IN_COMPATIBILITY_PYRAMID;
+        }
+        if reports_deprecated {
+            data |= Self::REPORTS_DEPRECATED;
+        }
+        Self(data)
     }
 
-    /// wasm: true for a catalog entry, which has no stored key.
-    #[cfg(target_family = "wasm")]
-    const fn packed(self) -> bool {
-        self.key.is_none()
+    /// `read` of the message in `OWN_MESSAGES`, or `None` for an entry of a
+    /// catalog and for `NIL`.
+    fn own<T>(self, read: impl FnOnce(&OwnMessage) -> T) -> Option<T> {
+        if self.0 & Self::OWN == 0 {
+            return None;
+        }
+        let messages = OWN_MESSAGES.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(read(&messages[(self.0 & !Self::OWN) as usize]))
+    }
+
+    /// The code, the category and the flags.
+    fn data(self) -> u32 {
+        self.own(|own| own.data.0).unwrap_or(self.0)
     }
 
     #[must_use]
-    pub const fn code(self) -> u32 {
-        self.code
+    pub fn code(self) -> u32 {
+        self.data() & Self::CODE
     }
 
     #[must_use]
-    pub const fn category(self) -> Category {
-        Category(self.category as i32)
+    pub fn category(self) -> Category {
+        Category((self.data() >> Self::CATEGORY_SHIFT & 3) as i32)
     }
 
-    /// The localization key. A catalog entry makes it from its text as
-    /// Go's generator does (`message_key`), on its first read.
+    /// The localization key. An entry makes it from its text as Go's
+    /// generator does (`message_key`), on its first read.
     // PORT: Go stores the key in each message. Most runs read no catalog
     // key: `--locale`, build info, key lookups and the compare of two
     // diagnostics at one place with one code read them.
     #[must_use]
     pub fn key(self) -> &'static str {
-        match self.key {
-            Some(key) => key,
-            None => catalog_key(self.code),
+        if let Some(key) = self.own(|own| own.key) {
+            return key;
         }
+        let catalog = Catalog::of(self.code());
+        // `NIL` is in no catalog.
+        catalog
+            .index(self.code())
+            .map_or("", |index| catalog.key(index))
     }
 
-    #[cfg(not(target_family = "wasm"))]
-    #[must_use]
-    pub const fn text(self) -> &'static str {
-        self.text
-    }
-
-    /// wasm: the text. A catalog entry reads it from the packed texts of
-    /// the catalog, which the first read unpacks.
-    #[cfg(target_family = "wasm")]
+    /// The English text. The first read of an entry's text unpacks the pack
+    /// that has it.
     #[must_use]
     pub fn text(self) -> &'static str {
-        if !self.packed() {
-            return self.text;
+        if let Some(text) = self.own(|own| own.text) {
+            return text;
         }
-        static TEXTS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-        let texts = TEXTS.get_or_init(|| {
-            let packed = include_bytes!(concat!(env!("OUT_DIR"), "/diagnostic_texts.lzma"));
-            let texts: &'static str =
-                Box::leak(crate::frontend::bundled::unpack(packed).into_boxed_str());
-            let texts: Vec<&'static str> = texts.split_terminator('\0').collect();
-            assert_eq!(
-                texts.len(),
-                CATALOG.len(),
-                "a packed text for each catalog entry"
-            );
-            texts
-        });
-        let index = CATALOG
-            .binary_search_by_key(&self.code, |message| message.code)
-            .expect("a catalog message");
-        texts[index]
+        let catalog = Catalog::of(self.code());
+        catalog
+            .index(self.code())
+            .map_or("", |index| catalog.text(index))
     }
 
     #[must_use]
-    pub const fn reports_unnecessary(self) -> bool {
-        self.reports_unnecessary
+    pub fn reports_unnecessary(self) -> bool {
+        self.data() & Self::REPORTS_UNNECESSARY != 0
     }
 
     #[must_use]
-    pub const fn elided_in_compatibility_pyramid(self) -> bool {
-        self.elided_in_compatibility_pyramid
+    pub fn elided_in_compatibility_pyramid(self) -> bool {
+        self.data() & Self::ELIDED_IN_COMPATIBILITY_PYRAMID != 0
     }
 
     #[must_use]
-    pub const fn reports_deprecated(self) -> bool {
-        self.reports_deprecated
+    pub fn reports_deprecated(self) -> bool {
+        self.data() & Self::REPORTS_DEPRECATED != 0
     }
 
     /// Formats numbered placeholders such as {0} and {1}.
@@ -252,7 +268,7 @@ impl Message {
             };
             let Some(argument) = arguments.get(index) else {
                 return Err(FormatError {
-                    code: self.code,
+                    code: self.code(),
                     argument_index: index,
                 });
             };
@@ -261,6 +277,12 @@ impl Message {
         }
         output.push_str(remaining);
         Ok(output)
+    }
+}
+
+impl fmt::Debug for Message {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Message({} {:?})", self.code(), self.text())
     }
 }
 
@@ -301,12 +323,12 @@ impl Diagnostic {
     }
 
     #[must_use]
-    pub const fn code(&self) -> u32 {
+    pub fn code(&self) -> u32 {
         self.message.code()
     }
 
     #[must_use]
-    pub const fn category(&self) -> Category {
+    pub fn category(&self) -> Category {
         self.message.category()
     }
 
@@ -344,18 +366,88 @@ impl fmt::Display for FormatError {
 
 impl Error for FormatError {}
 
+/// A generated catalog and its texts.
+struct Catalog {
+    /// Sorted by code.
+    messages: &'static [Message],
+    /// The texts in the order of `messages`: each pack has the same number of
+    /// texts, but the last one can have less.
+    packs: &'static [TextPack],
+    /// The keys, each made on its first read.
+    keys: OnceLock<Vec<OnceLock<String>>>,
+}
+
+/// The texts of some messages, each ended by NUL, as
+/// `parts/goport_util/build.rs` packed them.
+struct TextPack {
+    packed: &'static [u8],
+    texts: OnceLock<Vec<&'static str>>,
+}
+
+// `TYPESCRIPT_TEXTS` and `EFFECT_TEXTS`, the packs of the two catalogs.
+include!(concat!(env!("OUT_DIR"), "/diagnostic_texts.rs"));
+
+static TYPESCRIPT: Catalog = Catalog::new(&CATALOG, &TYPESCRIPT_TEXTS);
+static EFFECT: Catalog = Catalog::new(&EFFECT_CATALOG, &EFFECT_TEXTS);
+
+impl TextPack {
+    const fn new(packed: &'static [u8]) -> Self {
+        Self {
+            packed,
+            texts: OnceLock::new(),
+        }
+    }
+
+    fn text(&self, index: usize) -> &'static str {
+        self.texts.get_or_init(|| {
+            let texts: &'static str = unpack(self.packed).leak();
+            texts.split_terminator('\0').collect()
+        })[index]
+    }
+}
+
+impl Catalog {
+    const fn new(messages: &'static [Message], packs: &'static [TextPack]) -> Self {
+        Self {
+            messages,
+            packs,
+            keys: OnceLock::new(),
+        }
+    }
+
+    /// The catalog that a message with `code` is in.
+    fn of(code: u32) -> &'static Self {
+        if code >= EFFECT_CODE_START {
+            &EFFECT
+        } else {
+            &TYPESCRIPT
+        }
+    }
+
+    fn index(&self, code: u32) -> Option<usize> {
+        self.messages
+            .binary_search_by_key(&code, |message| message.code())
+            .ok()
+    }
+
+    fn text(&self, index: usize) -> &'static str {
+        let texts_per_pack = self.messages.len().div_ceil(self.packs.len());
+        self.packs[index / texts_per_pack].text(index % texts_per_pack)
+    }
+
+    fn key(&'static self, index: usize) -> &'static str {
+        let keys = self
+            .keys
+            .get_or_init(|| self.messages.iter().map(|_| OnceLock::new()).collect());
+        keys[index].get_or_init(|| message_key(self.text(index), self.messages[index].code()))
+    }
+}
+
 /// Looks up a diagnostic message by its stable TypeScript code.
 #[must_use]
 pub fn message_by_code(code: u32) -> Option<&'static Message> {
-    let table = if code >= EFFECT_CODE_START {
-        EFFECT_CATALOG
-    } else {
-        CATALOG
-    };
-    table
-        .binary_search_by_key(&code, |message| message.code())
-        .ok()
-        .map(|index| &table[index])
+    let catalog = Catalog::of(code);
+    catalog.index(code).map(|index| &catalog.messages[index])
 }
 
 /// The first Effect diagnostic code. Effect messages (377000 to 377999) are
@@ -375,9 +467,9 @@ pub fn message_by_key(key: &str) -> Option<&'static Message> {
     message_by_code(code.parse().ok()?).filter(|message| message.key() == key)
 }
 
-/// `category` as the byte that a `Message` keeps. Every message has one of
-/// the four named categories.
-const fn category_byte(category: Category) -> u8 {
+/// `category` as the two bits that a `Message` keeps. Every message has one
+/// of the four named categories.
+const fn category_bits(category: Category) -> u32 {
     match category {
         Category::Warning => 0,
         Category::Error => 1,
@@ -385,17 +477,6 @@ const fn category_byte(category: Category) -> u8 {
         Category::Message => 3,
         _ => panic!("a message has a named category"),
     }
-}
-
-/// The key of the `CATALOG` message with `code`, made on its first read.
-fn catalog_key(code: u32) -> &'static str {
-    static KEYS: std::sync::OnceLock<Box<[std::sync::OnceLock<Box<str>>]>> =
-        std::sync::OnceLock::new();
-    let index = CATALOG
-        .binary_search_by_key(&code, |message| message.code)
-        .expect("a catalog message");
-    let keys = KEYS.get_or_init(|| CATALOG.iter().map(|_| std::sync::OnceLock::new()).collect());
-    keys[index].get_or_init(|| message_key(CATALOG[index].text(), code).into_boxed_str())
 }
 
 /// The key of a message with `text` and `code`: Go's
@@ -441,50 +522,68 @@ fn message_key(text: &str, code: u32) -> String {
     key
 }
 
-/// The catalog text reader of the wasm build (`parts/goport_util/build.rs`),
-/// for its test.
+/// The generated catalogs with the keys and the texts as rustc reads them,
+/// for the tests: `Message` drops both.
 #[cfg(test)]
-#[path = "../../parts/goport_util/catalog_texts.rs"]
-mod catalog_texts;
+#[path = "."]
+mod generated {
+    use super::Category;
+
+    pub struct Message {
+        pub key: &'static str,
+        pub text: &'static str,
+    }
+
+    impl Message {
+        const fn catalog(
+            _code: u32,
+            _category: Category,
+            key: &'static str,
+            text: &'static str,
+            _reports_unnecessary: bool,
+            _elided_in_compatibility_pyramid: bool,
+            _reports_deprecated: bool,
+        ) -> Self {
+            Self { key, text }
+        }
+    }
+
+    mod catalog;
+    mod effect_catalog;
+    pub use catalog::CATALOG;
+    pub use effect_catalog::EFFECT_CATALOG;
+}
 
 #[cfg(test)]
 mod tests {
     use super::{
-        CATALOG, Category, Diagnostic, EFFECT_CATALOG, message_by_code, message_by_key, message_key,
+        CATALOG, Category, Diagnostic, EFFECT_CATALOG, Message, generated, message_by_code,
+        message_by_key,
     };
 
-    /// The wasm build packs the texts that `catalog_texts` reads from the
-    /// catalog source; they must be the texts of the catalog.
-    #[test]
-    fn catalog_texts_reads_every_text() {
-        let texts = super::catalog_texts::catalog_texts(include_str!("catalog.rs"));
-        let texts: Vec<&str> = texts.split_terminator('\0').collect();
-        let want: Vec<&str> = CATALOG.iter().map(|message| message.text()).collect();
-        assert_eq!(texts, want);
+    /// Each message with its form in the generated source.
+    fn entries() -> impl Iterator<Item = (&'static Message, &'static generated::Message)> {
+        assert_eq!(CATALOG.len(), generated::CATALOG.len());
+        assert_eq!(EFFECT_CATALOG.len(), generated::EFFECT_CATALOG.len());
+        let source = generated::CATALOG.iter().chain(&generated::EFFECT_CATALOG);
+        CATALOG.iter().chain(&EFFECT_CATALOG).zip(source)
     }
 
-    /// A catalog entry makes its key from its text (`message_key`); it must
-    /// give the generated key of every message: the key argument of its
-    /// `Message::catalog(` call, which is Go's key.
+    /// build.rs packs the texts that `catalog_texts` reads from the catalog
+    /// sources; they must be the texts that rustc reads there.
+    #[test]
+    fn catalog_texts_reads_every_text() {
+        for (message, source) in entries() {
+            assert_eq!(message.text(), source.text, "{}", message.code());
+        }
+    }
+
+    /// An entry makes its key from its text (`message_key`); it must be the
+    /// key that Go's generator made.
     #[test]
     fn message_key_makes_every_generated_key() {
-        let mut keys = Vec::new();
-        let mut lines = include_str!("catalog.rs").lines();
-        while let Some(line) = lines.next() {
-            if line.trim() == "Message::catalog(" {
-                let key = lines
-                    .nth(2)
-                    .and_then(|line| line.trim().strip_prefix('"')?.strip_suffix("\","))
-                    .expect("a catalog key is a string literal");
-                assert!(!key.contains('\\'), "{key}");
-                keys.push(key);
-            }
-        }
-        assert_eq!(keys.len(), CATALOG.len());
-        for (message, key) in CATALOG.iter().zip(keys) {
-            assert!(message.key.is_none(), "{}", message.code());
-            assert_eq!(message.key(), key, "{}", message.code());
-            assert_eq!(message_key(message.text(), message.code()), key);
+        for (message, source) in entries() {
+            assert_eq!(message.key(), source.key, "{}", message.code());
         }
     }
 
@@ -685,7 +784,7 @@ mod tests {
     #[test]
     fn catalog_keys_are_unique() {
         let mut seen = rustc_hash::FxHashSet::default();
-        for message in CATALOG.iter().chain(EFFECT_CATALOG) {
+        for message in CATALOG.iter().chain(&EFFECT_CATALOG) {
             assert!(
                 seen.insert(message.key()),
                 "duplicate key {}",
@@ -696,7 +795,7 @@ mod tests {
 
     #[test]
     fn lookup_by_key_finds_every_message() {
-        for message in CATALOG.iter().chain(EFFECT_CATALOG) {
+        for message in CATALOG.iter().chain(&EFFECT_CATALOG) {
             assert!(std::ptr::eq(
                 message_by_key(message.key()).unwrap(),
                 message

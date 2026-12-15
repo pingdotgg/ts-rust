@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Go: rules/global_random.go GlobalRandom
 pub static GLOBAL_RANDOM: Rule = Rule {
     name: "globalRandom",
-    group: "effectNative",
-    description: "Warns when using Math.random() outside Effect generators instead of the Random service",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377070],
     run: run_global_random_rule,
 };
@@ -25,10 +22,7 @@ fn run_global_random_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 // Go: rules/global_random.go GlobalRandomInEffect
 pub static GLOBAL_RANDOM_IN_EFFECT: Rule = Rule {
     name: "globalRandomInEffect",
-    group: "effectNative",
-    description: "Warns when using Math.random() inside Effect generators instead of the Random service",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377071],
     run: run_global_random_in_effect,
 };

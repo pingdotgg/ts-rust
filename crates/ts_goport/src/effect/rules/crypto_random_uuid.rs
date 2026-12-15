@@ -10,10 +10,7 @@ use crate::prelude::*;
 // Go: rules/crypto_random_uuid.go CryptoRandomUUID
 pub static CRYPTO_RANDOM_UUID: Rule = Rule {
     name: "cryptoRandomUUID",
-    group: "effectNative",
-    description: "Warns when using crypto.randomUUID() outside Effect generators instead of the Effect Crypto module",
     default_severity: Severity::Off,
-    supported_effect: &["v4"],
     codes: &[377078],
     run: |ctx| run_crypto_random_uuid(ctx, false),
 };
@@ -21,10 +18,7 @@ pub static CRYPTO_RANDOM_UUID: Rule = Rule {
 // Go: rules/crypto_random_uuid.go CryptoRandomUUIDInEffect
 pub static CRYPTO_RANDOM_UUID_IN_EFFECT: Rule = Rule {
     name: "cryptoRandomUUIDInEffect",
-    group: "effectNative",
-    description: "Warns when using crypto.randomUUID() inside Effect generators instead of the Effect Crypto module",
     default_severity: Severity::Off,
-    supported_effect: &["v4"],
     codes: &[377079],
     run: |ctx| run_crypto_random_uuid(ctx, true),
 };

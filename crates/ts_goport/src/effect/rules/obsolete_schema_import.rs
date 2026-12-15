@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules.ObsoleteSchemaImport
 pub static OBSOLETE_SCHEMA_IMPORT: Rule = Rule {
     name: "obsoleteSchemaImport",
-    group: "correctness",
-    description: "Warns when importing @effect/schema in projects targeting Effect v4, where Schema is included directly in the effect package",
     default_severity: Severity::Warning,
-    supported_effect: &["v4"],
     codes: &[377128],
     run: run_obsolete_schema_import,
 };

@@ -8,9 +8,6 @@ use crate::prelude::*;
 
 // Go: fixables/schema_struct_with_tag.go:13 SchemaStructWithTagFix
 pub static SCHEMA_STRUCT_WITH_TAG_FIX: Fixable = Fixable {
-    name: "schemaStructWithTag",
-    description: "Rewrite as Schema.TaggedStruct",
-    // Go: tsdiag.This_Schema_Struct_includes_a_tag_field_Schema_TaggedStruct_is_the_tagged_struct_form_for_this_pattern_and_makes_the_tag_optional_in_the_constructor_effect_schemaStructWithTag
     error_codes: &[377036],
     fix_ids: &["schemaStructWithTag_fix"],
     run: run_schema_struct_with_tag_fix,

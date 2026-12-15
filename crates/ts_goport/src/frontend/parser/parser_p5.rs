@@ -6,6 +6,7 @@
 //! struct and its fields are in `parser_p1.rs` (U4).
 
 use crate::frontend::prelude::*;
+use crate::gostd::strings;
 
 impl<'a> Parser<'a> {
     // Go: parser/parser.go:5583 parseTemplateExpression
@@ -1474,7 +1475,7 @@ pub fn extract_pragmas(comment_range: CommentRange, text: &str) -> Vec<Pragma> {
                 continue;
             }
             let line_end = line_end_pos(text, pos);
-            let pragma_name = go_to_lower(&text[name_pos as usize..name_end as usize]);
+            let pragma_name = strings::to_lower(&text[name_pos as usize..name_end as usize]);
             if pragma_name == "jsx"
                 || pragma_name == "jsxfrag"
                 || pragma_name == "jsximportsource"
@@ -1503,23 +1504,6 @@ pub fn extract_pragmas(comment_range: CommentRange, text: &str) -> Vec<Pragma> {
         return pragmas;
     }
     Vec::new()
-}
-
-/// Go `strings.ToLower`.
-// PORT: Go maps each rune with `unicode.ToLower`, a one-rune mapping. Rust
-// `str::to_lowercase` uses multi-rune and context rules (U+0130, final
-// sigma). Map each char to its first lowercase char, and U+0130 to 'i' as Go
-// does.
-fn go_to_lower(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c == '\u{130}' {
-                'i'
-            } else {
-                c.to_lowercase().next().unwrap_or(c)
-            }
-        })
-        .collect()
 }
 
 // Go: parser/parser.go:6573 match

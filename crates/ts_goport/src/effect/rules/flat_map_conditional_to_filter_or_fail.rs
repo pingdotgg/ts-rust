@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/flat_map_conditional_to_filter_or_fail.go FlatMapConditionalToFilterOrFail
 pub static FLAT_MAP_CONDITIONAL_TO_FILTER_OR_FAIL: Rule = Rule {
     name: "flatMapConditionalToFilterOrFail",
-    group: "style",
-    description: "Suggests Effect.filterOrFail or Effect.filterOrElse when Effect.flatMap conditionally passes its input through with Effect.succeed",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377120],
     run: run_flat_map_conditional_to_filter_or_fail,
 };

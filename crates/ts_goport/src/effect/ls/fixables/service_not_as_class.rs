@@ -7,9 +7,6 @@ use crate::prelude::*;
 
 // Go: fixables/service_not_as_class.go:12 ServiceNotAsClassFix
 pub static SERVICE_NOT_AS_CLASS_FIX: Fixable = Fixable {
-    name: "serviceNotAsClass",
-    description: "Convert to class declaration",
-    // Go: tsdiag.Context_Service_is_assigned_to_a_variable_here_but_this_API_is_intended_for_a_class_declaration_shape_such_as_0_effect_serviceNotAsClass
     error_codes: &[377056],
     fix_ids: &["serviceNotAsClass_fix"],
     run: run_service_not_as_class_fix,

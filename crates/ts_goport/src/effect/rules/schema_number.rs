@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static SCHEMA_NUMBER: Rule = Rule {
     name: "schemaNumber",
-    group: "style",
-    description: "Suggests Schema.Finite and Schema.FiniteFromString instead of Schema.Number APIs when describing domain numbers",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377098],
     run: run_schema_number,
 };

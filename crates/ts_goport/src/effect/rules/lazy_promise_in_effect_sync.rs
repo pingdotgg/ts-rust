@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static LAZY_PROMISE_IN_EFFECT_SYNC: Rule = Rule {
     name: "lazyPromiseInEffectSync",
-    group: "antipattern",
-    description: "Warns when Effect.sync lazily returns a Promise instead of using an async Effect constructor",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377082],
     run: run_lazy_promise_in_effect_sync,
 };

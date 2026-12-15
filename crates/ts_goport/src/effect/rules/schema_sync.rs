@@ -9,10 +9,7 @@ use crate::prelude::*;
 // SchemaSync discourages synchronous Schema decoding and encoding in any context.
 pub static SCHEMA_SYNC: Rule = Rule {
     name: "schemaSync",
-    group: "effectNative",
-    description: "Suggests Effect-based Schema decoding and encoding instead of synchronous methods",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377130],
     run: run_schema_sync,
 };

@@ -14,10 +14,7 @@ use super::all_of_map_to_for_each::{contains_spread_element, has_call_type_argum
 /// disposal protocol.
 pub static ACQUIRE_RELEASE_DISPOSABLE: Rule = Rule {
     name: "acquireReleaseDisposable",
-    group: "style",
-    description: "Suggests Effect.acquireDisposable when Effect.acquireRelease only invokes the acquired resource's disposal protocol",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377119],
     run: run_acquire_release_disposable,
 };

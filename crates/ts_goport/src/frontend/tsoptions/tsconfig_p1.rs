@@ -1,4 +1,5 @@
 use crate::frontend::prelude::*;
+use crate::gostd::strings;
 use std::sync::LazyLock;
 
 // This file ports tsoptions/tsconfigparsing.go lines 1 to 900.
@@ -730,13 +731,12 @@ pub const CONFIG_DIR_TEMPLATE: &str = "${configDir}";
 const CONFIG_DIR_TEMPLATE_LOWER: &str = "${configdir}";
 
 // Go: tsoptions/tsconfigparsing.go:358 startsWithConfigDirTemplate
-// PORT: Go `strings.ToLower` (`strings_to_lower`), not `to_lowercase`:
-// `${confİgDir}` (U+0130) starts with the template in Go.
+// `${confİgDir}` (U+0130) starts with the template.
 pub fn starts_with_config_dir_template(value: &CompilerOptionsValue) -> bool {
     let CompilerOptionsValue::String(str) = value else {
         return false;
     };
-    super::decls::strings_to_lower(str).starts_with(CONFIG_DIR_TEMPLATE_LOWER)
+    strings::to_lower(str).starts_with(CONFIG_DIR_TEMPLATE_LOWER)
 }
 
 // Go: tsoptions/tsconfigparsing.go:362 normalizeNonListOptionValue
@@ -1081,7 +1081,7 @@ impl CommandLineOptionNameMap {
     pub fn get(&self, name: &str) -> Option<&'static CommandLineOption> {
         match self.0.get(name) {
             Some(opt) => Some(*opt),
-            None => self.0.get(&super::decls::strings_to_lower(name)).copied(),
+            None => self.0.get(&strings::to_lower(name)).copied(),
         }
     }
 
@@ -1121,7 +1121,7 @@ pub fn command_line_options_to_map(
         FxHashMap::with_capacity_and_hasher(compiler_options.len() * 2, Default::default());
     for option in compiler_options {
         result.insert(option.name.to_string(), option);
-        result.insert(option.name.to_lowercase(), option);
+        result.insert(option.name.to_ascii_lowercase(), option);
     }
     CommandLineOptionNameMap(result)
 }

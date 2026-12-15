@@ -1,4 +1,5 @@
 use crate::frontend::prelude::*;
+use crate::gostd::strings;
 use std::sync::LazyLock;
 
 // This file ports the option declarations and tsoptions/namemap.go. Since
@@ -1766,7 +1767,7 @@ pub fn get_name_map_from_list(opt_decls: &[&'static CommandLineOption]) -> NameM
         IndexMap::with_capacity(opt_decls.len());
     let mut short_option_names: FxHashMap<String, String> = FxHashMap::default();
     for &option in opt_decls {
-        options_names.insert(option.name.to_lowercase(), option);
+        options_names.insert(option.name.to_ascii_lowercase(), option);
         if !option.short_name.is_empty() {
             short_option_names.insert(option.short_name.to_string(), option.name.to_string());
         }
@@ -1786,18 +1787,11 @@ pub struct NameMap {
     pub short_option_names: FxHashMap<String, String>,
 }
 
-/// Go `strings.ToLower`: `unicode.ToLower` on each rune.
-// PORT: not `str::to_lowercase`, which maps U+0130 to two runes (Go: 'i',
-// so `-buİld` names the build option) and a final sigma to U+03C2.
-pub(crate) fn strings_to_lower(s: &str) -> String {
-    s.chars().map(crate::gostd::unicode::to_lower).collect()
-}
-
 impl NameMap {
     // Go: tsoptions/namemap.go:34 Get
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&'static CommandLineOption> {
-        self.options_names.get(&strings_to_lower(name)).copied()
+        self.options_names.get(&strings::to_lower(name)).copied()
     }
 
     // Go: tsoptions/namemap.go:38 GetFromShort
@@ -1817,7 +1811,7 @@ impl NameMap {
         option_name: &str,
         allow_short: bool,
     ) -> Option<&'static CommandLineOption> {
-        let mut option_name = strings_to_lower(option_name);
+        let mut option_name = strings::to_lower(option_name);
         // Try to translate short option names to their full equivalents.
         if allow_short {
             if let Some(short) = self.short_option_names.get(&option_name) {

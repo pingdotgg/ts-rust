@@ -9,10 +9,7 @@ use crate::prelude::*;
 // EffectFnIife detects Effect.fn or Effect.fnUntraced calls that are immediately invoked (IIFE pattern).
 pub static EFFECT_FN_IIFE: Rule = Rule {
     name: "effectFnIife",
-    group: "antipattern",
-    description: "Effect.fn or Effect.fnUntraced is called as an IIFE; use Effect.gen instead",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377011],
     run: run_effect_fn_iife,
 };

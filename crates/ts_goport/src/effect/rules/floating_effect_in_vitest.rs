@@ -53,10 +53,7 @@ static EFFECT_AWARE_VITEST_METHODS: &[&str] = &["effect", "live", "scoped", "sco
 // Go: rules/floating_effect_in_vitest.go FloatingEffectInVitest
 pub static FLOATING_EFFECT_IN_VITEST: Rule = Rule {
     name: "floatingEffectInVitest",
-    group: "correctness",
-    description: "Detects Effects returned from non-Effect-aware Vitest callbacks",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377105],
     run: run_floating_effect_in_vitest,
 };

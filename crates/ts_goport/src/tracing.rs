@@ -24,6 +24,7 @@
 //! `osvfs_fs()` (see `write_file`).
 
 use crate::execute::incremental::emit_files::fs_error_text;
+use crate::frontend::json_ext::append_float;
 use crate::prelude::*;
 
 use std::borrow::Cow;
@@ -378,7 +379,7 @@ fn write_event(buf: &mut String, event: &TraceEvent<'_>) {
     buf.push_str(",\"cat\":");
     write_json_string(buf, event.cat);
     buf.push_str(",\"ts\":");
-    write_json_float(buf, event.ts);
+    append_float(buf, event.ts);
     if !event.name.is_empty() {
         buf.push_str(",\"name\":");
         write_json_string(buf, event.name);
@@ -389,7 +390,7 @@ fn write_event(buf: &mut String, event: &TraceEvent<'_>) {
     }
     if let Some(dur) = event.dur {
         buf.push_str(",\"dur\":");
-        write_json_float(buf, dur);
+        append_float(buf, dur);
     }
     if !event.args.is_empty() {
         buf.push_str(",\"args\":");
@@ -1518,26 +1519,6 @@ pub fn stop_tracing() -> Option<String> {
 // `json::append_json_quote` does that replacement.
 fn write_json_string(out: &mut String, s: &str) {
     crate::frontend::json::append_json_quote(out, s);
-}
-
-// Go: go-json-experiment jsonwire.AppendFloat(dst, src, 64)
-// PORT: Rust `{}` prints the shortest round-trip digits without an
-// exponent, which is Go `strconv.AppendFloat(f, 'f', -1, 64)`.
-fn write_json_float(out: &mut String, value: f64) {
-    let abs = value.abs();
-    if abs != 0.0 && (abs < 1e-6 || abs >= 1e21) {
-        // Go 'e' format with the "e-09" to "e-9" clean up.
-        let text = format!("{value:e}");
-        let (mantissa, exponent) = text.split_once('e').unwrap_or((text.as_str(), "0"));
-        let exponent: i32 = exponent.parse().unwrap_or(0);
-        if exponent < 0 {
-            let _ = write!(out, "{mantissa}e-{}", -exponent);
-        } else {
-            let _ = write!(out, "{mantissa}e+{exponent:02}");
-        }
-        return;
-    }
-    let _ = write!(out, "{value}");
 }
 
 // Go: `tr.fs.WriteFile`, where `tr.fs` is `sys.FS()`: vfs/osvfs/os.go:206

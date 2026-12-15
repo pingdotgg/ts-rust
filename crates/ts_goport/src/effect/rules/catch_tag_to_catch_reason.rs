@@ -11,10 +11,7 @@ use super::result_dispatch::{is_result_dispatch_tag_reference, result_dispatch_t
 
 pub static CATCH_TAG_TO_CATCH_REASON: Rule = Rule {
     name: "catchTagToCatchReason",
-    group: "style",
-    description: "Suggests Effect.catchReason or Effect.catchReasons for handlers that re-fail unmatched reason._tag branches",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377110],
     run: run_catch_tag_to_catch_reason,
 };

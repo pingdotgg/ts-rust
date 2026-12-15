@@ -19,10 +19,7 @@ static GLOBAL_ERROR_CATCH_APIS: [ExportMember; 4] = [
 /// type instead of providing typed errors.
 pub static GLOBAL_ERROR_IN_EFFECT_CATCH: Rule = Rule {
     name: "globalErrorInEffectCatch",
-    group: "antipattern",
-    description: "Warns when catch callbacks return global Error type instead of typed errors",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377022],
     run: run_global_error_in_effect_catch,
 };

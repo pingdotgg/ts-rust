@@ -8,9 +8,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/map_some_to_as_some.go:11 MapSomeToAsSomeFix
 pub static MAP_SOME_TO_AS_SOME_FIX: Fixable = Fixable {
-    name: "mapSomeToAsSome",
-    description: "Replace Effect.map(Option.some) with Effect.asSome",
-    // Go: tsdiag.Effect_asSome_expresses_wrapping_the_success_value_in_Option_some_directly_effect_mapSomeToAsSome
     error_codes: &[377114],
     fix_ids: &["mapSomeToAsSome_fix"],
     run: run_map_some_to_as_some_fix,

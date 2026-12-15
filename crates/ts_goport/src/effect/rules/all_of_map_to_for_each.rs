@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// intermediate array of effects with Array#map and passing it to Effect.all.
 pub static ALL_OF_MAP_TO_FOR_EACH: Rule = Rule {
     name: "allOfMapToForEach",
-    group: "style",
-    description: "Suggests using Effect.forEach instead of Effect.all over an effectful Array#map",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377113],
     run: run_all_of_map_to_for_each,
 };

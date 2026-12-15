@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: refactors/toggle_return_type_annotation.go:14 ToggleReturnTypeAnnotation
 pub static TOGGLE_RETURN_TYPE_ANNOTATION: Refactor = Refactor {
-    name: "toggleReturnTypeAnnotation",
-    description: "Toggle return type annotation",
-    kind: "rewrite.effect.toggleReturnTypeAnnotation",
     run: run_toggle_return_type_annotation,
 };
 

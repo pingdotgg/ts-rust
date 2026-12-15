@@ -14,8 +14,6 @@ use crate::ls::prelude::*;
 /// when the cursor is in the extends clause of a class declaration.
 /// For example, typing `class Foo extends Schema.|` will suggest `Class<Foo>`, `TaggedClass<Foo>`, etc.
 pub static EFFECT_SCHEMA_SELF_IN_CLASSES: Completion = Completion {
-    name: "effectSchemaSelfInClasses",
-    description: "Provides Schema/Model class constructor completions in extends clauses",
     run: run_effect_schema_self_in_classes,
 };
 

@@ -306,7 +306,9 @@ pub fn io_error_text(err: &std::io::Error) -> String {
         .unwrap_or(&text);
     let mut chars = text.chars();
     match chars.next() {
-        Some(first) if cfg!(unix) => first.to_lowercase().chain(chars).collect(),
+        Some(first) if cfg!(unix) => std::iter::once(first.to_ascii_lowercase())
+            .chain(chars)
+            .collect(),
         _ => text.to_string(),
     }
 }

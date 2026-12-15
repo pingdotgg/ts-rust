@@ -19,10 +19,7 @@ pub struct FloatingEffectResult {
 /// expression statements and are neither yielded nor assigned.
 pub static FLOATING_EFFECT: Rule = Rule {
     name: "floatingEffect",
-    group: "correctness",
-    description: "Detects Effect values that are neither yielded nor assigned",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377001, 377058],
     run: run_floating_effect,
 };

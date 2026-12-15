@@ -14,9 +14,6 @@ use crate::prelude::*;
 
 // Go: refactors/async_await_to_gen.go:12 AsyncAwaitToGen
 pub static ASYNC_AWAIT_TO_GEN: Refactor = Refactor {
-    name: "asyncAwaitToGen",
-    description: "Convert async/await to Effect.gen",
-    kind: "rewrite.effect.asyncAwaitToGen",
     run: run_async_await_to_gen,
 };
 

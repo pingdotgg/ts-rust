@@ -304,9 +304,6 @@ fn package_name_is(
     pkg.is_some_and(|pkg| {
         let name = &pkg.fields.name;
         name.valid
-            && crate::frontend::vfs::vfsmatch::equal_fold(
-                name.value.as_bytes(),
-                package_name.as_bytes(),
-            )
+            && crate::gostd::strings::equal_fold(name.value.as_bytes(), package_name.as_bytes())
     })
 }

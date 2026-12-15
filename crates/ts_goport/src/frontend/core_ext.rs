@@ -62,7 +62,7 @@ impl HasFileName for SourceFile {
 // Go: core/core.go:525 GetScriptKindFromFileName
 pub fn get_script_kind_from_file_name(file_name: &str) -> ScriptKind {
     if let Some(dot_pos) = file_name.rfind('.') {
-        let ext = file_name[dot_pos..].to_lowercase();
+        let ext = crate::gostd::strings::to_lower(&file_name[dot_pos..]);
         match ext.as_str() {
             EXTENSION_JS | EXTENSION_CJS | EXTENSION_MJS => return ScriptKind::JS,
             EXTENSION_JSX => return ScriptKind::JSX,

@@ -1,7 +1,7 @@
 use crate::ls::lsutil::prelude::*;
 
 use crate::frontend::core_nodemodules::{
-    EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES, node_core_modules,
+    EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES, is_node_core_module,
 };
 use crate::gostd::unicode;
 
@@ -100,12 +100,7 @@ pub fn should_use_uri_style_node_core_modules(
 ) -> Tristate {
     for node in source_file_imports(file).iter() {
         let text = node.text();
-        if node_core_modules().get(text).copied().unwrap_or(false)
-            && !EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES
-                .get(text)
-                .copied()
-                .unwrap_or(false)
-        {
+        if is_node_core_module(text) && !EXCLUSIVELY_PREFIXED_NODE_CORE_MODULES.contains(&text) {
             if text.starts_with("node:") {
                 return Tristate::True;
             } else {

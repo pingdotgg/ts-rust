@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static PREFER_SCHEMA_TYPE_PROPERTY: Rule = Rule {
     name: "preferSchemaTypeProperty",
-    group: "style",
-    description: "Disallows Schema.Schema.Type<typeof X> in favor of typeof X.Type",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377104],
     run: run_prefer_schema_type_property,
 };

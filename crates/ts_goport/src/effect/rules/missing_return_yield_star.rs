@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// MissingReturnYieldStar suggests "return yield*" for Effects that never succeed.
 pub static MISSING_RETURN_YIELD_STAR: Rule = Rule {
     name: "missingReturnYieldStar",
-    group: "correctness",
-    description: "Suggests using return yield* for Effects that never succeed",
     default_severity: Severity::Error,
-    supported_effect: &["v3", "v4"],
     codes: &[377006],
     run: run_missing_return_yield_star,
 };

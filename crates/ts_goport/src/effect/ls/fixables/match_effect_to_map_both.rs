@@ -7,9 +7,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/match_effect_to_map_both.go:11 MatchEffectToMapBothFix
 pub static MATCH_EFFECT_TO_MAP_BOTH_FIX: Fixable = Fixable {
-    name: "matchEffectToMapBoth",
-    description: "Replace Effect.matchEffect with Effect.mapBoth and unwrap Effect.fail and Effect.succeed handlers",
-    // Go: tsdiag.Effect_mapBoth_expresses_these_failure_and_success_transformations_more_directly_than_Effect_matchEffect_effect_matchEffectToMapBoth
     error_codes: &[377126],
     fix_ids: &["matchEffectToMapBoth_fix"],
     run: run_match_effect_to_map_both_fix,

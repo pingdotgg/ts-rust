@@ -12,10 +12,7 @@ use crate::prelude::*;
 // Go: rules/schema_struct_with_tag.go SchemaStructWithTag
 pub static SCHEMA_STRUCT_WITH_TAG: Rule = Rule {
     name: "schemaStructWithTag",
-    group: "style",
-    description: "Suggests using Schema.TaggedStruct instead of Schema.Struct with _tag field",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377036],
     run: run_schema_struct_with_tag,
 };

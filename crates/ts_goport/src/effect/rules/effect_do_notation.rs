@@ -9,10 +9,7 @@ use crate::prelude::*;
 /// EffectDoNotation suggests using Effect.gen or Effect.fn instead of Effect.Do.
 pub static EFFECT_DO_NOTATION: Rule = Rule {
     name: "effectDoNotation",
-    group: "style",
-    description: "Suggests using Effect.gen or Effect.fn instead of the Effect.Do notation helpers",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377085],
     run: run_effect_do_notation,
 };

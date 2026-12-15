@@ -24,10 +24,7 @@ static TYPED_SCHEMA_DECODERS: [(ExportMember, &str); 6] = [
 // Go: rules/prefer_typed_schema_decoder.go PreferTypedSchemaDecoder
 pub static PREFER_TYPED_SCHEMA_DECODER: Rule = Rule {
     name: "preferTypedSchemaDecoder",
-    group: "style",
-    description: "Suggests typed Schema decoders when the input is assignable to the schema's Encoded type",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v4"],
     codes: &[377112],
     run: run_prefer_typed_schema_decoder,
 };

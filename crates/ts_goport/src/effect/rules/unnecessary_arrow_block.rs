@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/unnecessary_arrow_block.go UnnecessaryArrowBlock
 pub static UNNECESSARY_ARROW_BLOCK: Rule = Rule {
     name: "unnecessaryArrowBlock",
-    group: "style",
-    description: "Suggests using a concise arrow body when the block only returns an expression",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377084],
     run: run_unnecessary_arrow_block,
 };

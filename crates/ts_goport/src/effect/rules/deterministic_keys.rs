@@ -11,10 +11,7 @@ use crate::prelude::*;
 /// follow a deterministic, location-based naming convention.
 pub static DETERMINISTIC_KEYS: Rule = Rule {
     name: "deterministicKeys",
-    group: "style",
-    description: "Enforces deterministic naming for service/tag/error identifiers based on class names",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377049],
     run: run_deterministic_keys,
 };
@@ -281,15 +278,11 @@ fn match_custom_pattern(
                         let pos = decl.pos();
                         let end = decl.end();
                         if pos >= 0 && end >= pos && (end as usize) <= param_text.len() {
-                            // PORT: Go slices the bytes; the text is lowered as Go
-                            // `strings.ToLower` does (one rune at a time).
+                            // PORT: Go slices the bytes.
                             let decl_text = String::from_utf8_lossy(
                                 &param_text.as_bytes()[pos as usize..end as usize],
                             );
-                            let lowered: String = decl_text
-                                .chars()
-                                .map(crate::gostd::unicode::to_lower)
-                                .collect();
+                            let lowered = crate::gostd::strings::to_lower(&decl_text);
                             if lowered.contains("@effect-identifier") {
                                 return Some(DeterministicKeyMatchInner {
                                     class_name: class_node.name(),

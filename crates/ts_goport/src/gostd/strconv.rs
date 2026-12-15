@@ -1,21 +1,18 @@
-//! Go `strconv.Quote` and its helpers (go1.27.1 `src/strconv/quote.go` and
-//! `src/strconv/isprint.go`, Unicode 17.0.0, the toolchain of the pin N
-//! oracle). Go `%q` of a string is `quote(s)`.
+//! Go `strconv.Quote` and its helpers (go1.27.1 `src/strconv/quote.go`,
+//! Unicode 17.0.0, the toolchain of the pin N oracle). Go `%q` of a string is
+//! `quote(s)`.
 //!
-//! The `IsPrint` tables are generated from Go's `isprint.go`
-//! (`strconv_isprint.rs`, `scripts/goport/gen/unicode/gen.sh`), so the
-//! result equals Go's for every rune.
+//! PORT: Go has tables for `IsPrint` and `IsGraphic` (`isprint.go`), made
+//! from the general categories. The port asks `unicode::general_category`,
+//! which gives the same answer for every rune.
 //!
 //! PORT: Go strings may hold invalid UTF-8, which `Quote` writes as `\x..`.
 //! A port string holds such bytes (and lone surrogates) in the port form
 //! (`scanner_util::GO_STRING_MARKER`). The quote functions quote a string
 //! with marker units from its Go bytes, as Go does (`quote_bytes`).
 
+use super::unicode::general_category;
 use crate::prelude::*;
-
-#[path = "strconv_isprint.rs"]
-mod isprint;
-use isprint::{IS_GRAPHIC, IS_NOT_PRINT16, IS_NOT_PRINT32, IS_PRINT16, IS_PRINT32};
 
 const LOWERHEX: &[u8; 16] = b"0123456789abcdef";
 
@@ -229,69 +226,19 @@ pub fn quote_rune_to_graphic(r: char) -> String {
     quote_rune_with(r, b'\'', false, true)
 }
 
-// Go: strconv/quote.go:495 bsearch
-/// bsearch is semantically the same as [slices.BinarySearch] (without NaN checks)
-/// We copied this function because we can not import "slices" here.
-fn bsearch<E: Ord + Copy>(s: &[E], v: E) -> (usize, bool) {
-    let n = s.len();
-    let (mut i, mut j) = (0usize, n);
-    while i < j {
-        let h = i + (j - i) / 2;
-        if s[h] < v {
-            i = h + 1;
-        } else {
-            j = h;
-        }
-    }
-    (i, i < n && s[i] == v)
-}
-
 // Go: strconv/quote.go:518 IsPrint
 /// IsPrint reports whether the rune is defined as printable by Go, with
 /// the same definition as [unicode.IsPrint]: letters, numbers, punctuation,
 /// symbols and ASCII space.
 pub fn is_print(r: char) -> bool {
-    let r = r as u32;
     // Fast check for Latin-1
-    if r <= 0xFF {
-        if 0x20 <= r && r <= 0x7E {
-            // All the ASCII is printable from space through DEL-1.
-            return true;
-        }
-        if 0xA1 <= r && r <= 0xFF {
-            // Similarly for ¡ through ÿ...
-            return r != 0xAD; // ...except for the bizarre soft hyphen.
-        }
-        return false;
+    if r <= '\u{FF}' {
+        // All the ASCII is printable from space through DEL-1.
+        // Similarly for ¡ through ÿ...
+        // ...except for the bizarre soft hyphen.
+        return matches!(r, ' '..='~' | '\u{A1}'..='\u{FF}') && r != '\u{AD}';
     }
-
-    // Same algorithm, either on uint16 or uint32 value.
-    // First, find first i such that isPrint[i] >= x.
-    // This is the index of either the start or end of a pair that might span x.
-    // The start is even (isPrint[i&^1]) and the end is odd (isPrint[i|1]).
-    // If we find x in a range, make sure x is not in isNotPrint list.
-
-    if r < 1 << 16 {
-        let (rr, is_print, is_not_print) = (r as u16, &IS_PRINT16[..], &IS_NOT_PRINT16[..]);
-        let (i, _) = bsearch(is_print, rr);
-        if i >= is_print.len() || rr < is_print[i & !1] || is_print[i | 1] < rr {
-            return false;
-        }
-        let (_, found) = bsearch(is_not_print, rr);
-        return !found;
-    }
-
-    let (rr, is_print, is_not_print) = (r, &IS_PRINT32[..], &IS_NOT_PRINT32[..]);
-    let (i, _) = bsearch(is_print, rr);
-    if i >= is_print.len() || rr < is_print[i & !1] || is_print[i | 1] < rr {
-        return false;
-    }
-    if r >= 0x20000 {
-        return true;
-    }
-    let r = r - 0x10000;
-    let (_, found) = bsearch(is_not_print, r as u16);
-    !found
+    general_category(r).starts_with(['L', 'M', 'N', 'P', 'S'])
 }
 
 // Go: strconv/quote.go:564 IsGraphic
@@ -310,13 +257,7 @@ pub fn is_graphic(r: char) -> bool {
 /// from IsGraphic allows quoteWith to avoid two calls to IsPrint.
 /// Should be called only if IsPrint fails.
 fn is_in_graphic_list(r: char) -> bool {
-    // We know r must fit in 16 bits - see makeisprint.go.
-    let r = r as u32;
-    if r > 0xFFFF {
-        return false;
-    }
-    let (_, found) = bsearch(&IS_GRAPHIC[..], r as u16);
-    found
+    general_category(r) == "Zs"
 }
 
 #[cfg(test)]

@@ -10,10 +10,7 @@ use crate::prelude::*;
 /// requirements (R) channels of Effect and Layer types.
 pub static ANY_UNKNOWN_IN_ERROR_CONTEXT: Rule = Rule {
     name: "anyUnknownInErrorContext",
-    group: "correctness",
-    description: "Detects 'any' or 'unknown' types in Effect error or requirements channels",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377030],
     run: run_any_unknown_in_error_context,
 };

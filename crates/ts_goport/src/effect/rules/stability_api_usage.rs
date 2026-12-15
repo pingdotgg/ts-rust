@@ -12,10 +12,7 @@ use crate::prelude::*;
 
 pub static EXPERIMENTAL_API_USAGE: Rule = Rule {
     name: "experimentalApiUsage",
-    group: "correctness",
-    description: "Warns when using an API marked @stability experimental",
     default_severity: Severity::Warning,
-    supported_effect: &["v4"],
     codes: &[377135],
     run: run_experimental_api_usage,
 };
@@ -26,10 +23,7 @@ fn run_experimental_api_usage(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> 
 
 pub static UNSTABLE_API_USAGE: Rule = Rule {
     name: "unstableApiUsage",
-    group: "correctness",
-    description: "Warns when using an API marked @stability unstable",
     default_severity: Severity::Warning,
-    supported_effect: &["v4"],
     codes: &[377136],
     run: run_unstable_api_usage,
 };

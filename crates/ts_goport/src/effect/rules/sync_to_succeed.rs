@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/sync_to_succeed.go SyncToSucceed
 pub static SYNC_TO_SUCCEED: Rule = Rule {
     name: "syncToSucceed",
-    group: "style",
-    description: "Suggests using Effect.succeed instead of Effect.sync when the thunk returns a constant value",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377103],
     run: run_sync_to_succeed,
 };

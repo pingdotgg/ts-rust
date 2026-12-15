@@ -10,9 +10,6 @@ use crate::prelude::*;
 
 // Go: refactors/toggle_pipe_style.go:16 TogglePipeStyle
 pub static TOGGLE_PIPE_STYLE: Refactor = Refactor {
-    name: "togglePipeStyle",
-    description: "Toggle pipe style",
-    kind: "rewrite.effect.togglePipeStyle",
     run: run_toggle_pipe_style,
 };
 

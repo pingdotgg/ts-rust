@@ -1,29 +1,39 @@
 use crate::diagnostics::Message;
+use crate::flags_macros::go_enum;
 use crate::frontend::prelude::*;
 use std::sync::LazyLock;
 
 // Go: tsoptions/commandlineoption.go:10 CommandLineOptionKind
-// PORT: Go `CommandLineOptionKind` is a string type. It stays a string
-// newtype. Go `CommandLineOptionTypeX` constants are the associated
-// constants `CommandLineOptionKind::X`.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct CommandLineOptionKind(pub &'static str);
+// PORT: Go has a string type. Here each kind is a number, and `as_str` has
+// its text: each declaration is 32 bytes smaller with numbers for the kind
+// and the extra validation. Go `CommandLineOptionTypeX` constants are the
+// associated constants `CommandLineOptionKind::X`.
+go_enum!(CommandLineOptionKind, u8 {
+    NONE = 0; // the zero value ""
+    STRING = 1; // Go: tsoptions/commandlineoption.go:13 CommandLineOptionTypeString
+    NUMBER = 2; // Go: tsoptions/commandlineoption.go:14 CommandLineOptionTypeNumber
+    BOOLEAN = 3; // Go: tsoptions/commandlineoption.go:15 CommandLineOptionTypeBoolean
+    OBJECT = 4; // Go: tsoptions/commandlineoption.go:16 CommandLineOptionTypeObject
+    LIST = 5; // Go: tsoptions/commandlineoption.go:17 CommandLineOptionTypeList
+    LIST_OR_ELEMENT = 6; // Go: tsoptions/commandlineoption.go:18 CommandLineOptionTypeListOrElement
+    ENUM = 7; // Go: tsoptions/commandlineoption.go:19 CommandLineOptionTypeEnum (map)
+});
 
 impl CommandLineOptionKind {
-    // Go: tsoptions/commandlineoption.go:13 CommandLineOptionTypeString
-    pub const STRING: Self = Self("string");
-    // Go: tsoptions/commandlineoption.go:14 CommandLineOptionTypeNumber
-    pub const NUMBER: Self = Self("number");
-    // Go: tsoptions/commandlineoption.go:15 CommandLineOptionTypeBoolean
-    pub const BOOLEAN: Self = Self("boolean");
-    // Go: tsoptions/commandlineoption.go:16 CommandLineOptionTypeObject
-    pub const OBJECT: Self = Self("object");
-    // Go: tsoptions/commandlineoption.go:17 CommandLineOptionTypeList
-    pub const LIST: Self = Self("list");
-    // Go: tsoptions/commandlineoption.go:18 CommandLineOptionTypeListOrElement
-    pub const LIST_OR_ELEMENT: Self = Self("listOrElement");
-    // Go: tsoptions/commandlineoption.go:19 CommandLineOptionTypeEnum
-    pub const ENUM: Self = Self("enum"); // map
+    /// The Go string.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::STRING => "string",
+            Self::NUMBER => "number",
+            Self::BOOLEAN => "boolean",
+            Self::OBJECT => "object",
+            Self::LIST => "list",
+            Self::LIST_OR_ELEMENT => "listOrElement",
+            Self::ENUM => "enum",
+            _ => "",
+        }
+    }
 }
 
 /// Go `any` in option code (`CompilerOptionsValue`, enum map values,
@@ -154,17 +164,13 @@ pub struct CommandLineOption {
 }
 
 // Go: tsoptions/commandlineoption.go:115 extraValidation
-// PORT: Go string type kept as a string newtype. ts#64457 removed
+// PORT: Go has a string type; here each value is a number. ts#64457 removed
 // extraValidationNone and extraValidationSpec (only the removed watch options
 // used "spec"); `NONE` stays as the Rust name of the zero value.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct ExtraValidation(pub &'static str);
-
-impl ExtraValidation {
-    pub const NONE: Self = Self("");
-    // Go: tsoptions/commandlineoption.go:117 extraValidationLocale
-    pub const LOCALE: Self = Self("locale");
-}
+go_enum!(ExtraValidation, u8 {
+    NONE = 0;
+    LOCALE = 1; // Go: tsoptions/commandlineoption.go:117 extraValidationLocale
+});
 
 impl CommandLineOption {
     // Go: tsoptions/commandlineoption.go:119 DeprecatedKeys
@@ -276,7 +282,7 @@ impl OptionDecl {
     pub const DEFAULT: OptionDecl = OptionDecl {
         name: "",
         short_name: "",
-        kind: CommandLineOptionKind(""),
+        kind: CommandLineOptionKind::NONE,
         is_file_path: false,
         is_ts_config_only: false,
         is_command_line_only: false,

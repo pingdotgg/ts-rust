@@ -8,9 +8,6 @@ use crate::ls::CodeAction;
 
 // Go: fixables/catch_die_to_or_die.go:11 CatchDieToOrDieFix
 pub static CATCH_DIE_TO_OR_DIE_FIX: Fixable = Fixable {
-    name: "catchDieToOrDie",
-    description: "Replace the catch-all Effect.die handler with Effect.orDie",
-    // Go: tsdiag.Effect_orDie_expresses_escalating_every_typed_failure_into_a_defect_more_directly_than_Effect_0_with_an_identity_forwarding_Effect_die_handler_effect_catchDieToOrDie
     error_codes: &[377115],
     fix_ids: &["catchDieToOrDie_fix"],
     run: run_catch_die_to_or_die_fix,

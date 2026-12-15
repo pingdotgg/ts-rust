@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: fixables/timeout_catch_tag_to_timeout_or_else.go:13 TimeoutCatchTagToTimeoutOrElseFix
 pub static TIMEOUT_CATCH_TAG_TO_TIMEOUT_OR_ELSE_FIX: Fixable = Fixable {
-    name: "timeoutCatchTagToTimeoutOrElse",
-    description: "Replace with a dedicated timeout combinator",
-    // Go: tsdiag.Use_Effect_0_to_handle_this_timeout_directly_effect_timeoutCatchTagToTimeoutOrElse
     error_codes: &[377127],
     fix_ids: &["timeoutCatchTagToTimeoutOrElse_fix"],
     run: run_timeout_catch_tag_to_timeout_or_else_fix,

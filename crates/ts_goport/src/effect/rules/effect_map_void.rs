@@ -11,10 +11,7 @@ use crate::prelude::*;
 // Go: rules/effect_map_void.go EffectMapVoid
 pub static EFFECT_MAP_VOID: Rule = Rule {
     name: "effectMapVoid",
-    group: "style",
-    description: "Suggests using Effect.asVoid instead of Effect.map(() => void 0), Effect.map(() => undefined), or Effect.map(() => {})",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377018],
     run: run_effect_map_void,
 };

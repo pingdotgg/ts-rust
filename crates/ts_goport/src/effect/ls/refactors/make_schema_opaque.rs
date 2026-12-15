@@ -9,9 +9,6 @@ use crate::prelude::*;
 
 // Go: refactors/make_schema_opaque.go:13 MakeSchemaOpaque
 pub static MAKE_SCHEMA_OPAQUE: Refactor = Refactor {
-    name: "makeSchemaOpaque",
-    description: "Make Schema opaque",
-    kind: "rewrite.effect.makeSchemaOpaque",
     run: run_make_schema_opaque,
 };
 

@@ -110,7 +110,7 @@ fn window_identifier_token(window: &[u8; IDENT_WINDOW], len: usize) -> SyntaxKin
     let (lo_mask, hi_mask) = KEYWORD_WORD_MASKS[len];
     let word = u128::from_le_bytes(*window);
     let lo = word as u64 & lo_mask;
-    let hi = (word >> 64) as u64 & hi_mask;
+    let hi = (word >> 64) as u32 & hi_mask;
     let slot = &KEYWORD_SLOTS[keyword_slot(lo)];
     // A name has no zero byte, so equal padded words mean an equal text.
     if slot.lo == lo && slot.hi == hi {
@@ -121,12 +121,12 @@ fn window_identifier_token(window: &[u8; IDENT_WINDOW], len: usize) -> SyntaxKin
 }
 
 /// A `KEYWORD_SLOTS` entry: the keyword's bytes as two zero-padded
-/// little-endian words (bytes 0 to 7, bytes 8 to 15) and its kind. An empty
+/// little-endian words (bytes 0 to 7, bytes 8 to 11) and its kind. An empty
 /// slot has `lo` 0, which no name of 2 or more bytes has.
 #[derive(Clone, Copy)]
 struct KeywordSlot {
     lo: u64,
-    hi: u64,
+    hi: u32,
     kind: SyntaxKind,
 }
 
@@ -144,15 +144,15 @@ const fn keyword_slot(lo: u64) -> usize {
     (lo.wrapping_mul(KEYWORD_SLOT_MUL) >> (64 - KEYWORD_SLOT_BITS)) as usize
 }
 
-/// The two padded words of `text` (`KeywordSlot`), at most 16 bytes.
-const fn keyword_words(text: &[u8]) -> (u64, u64) {
-    let (mut lo, mut hi) = (0u64, 0u64);
+/// The two padded words of `text` (`KeywordSlot`), at most 12 bytes.
+const fn keyword_words(text: &[u8]) -> (u64, u32) {
+    let (mut lo, mut hi) = (0u64, 0u32);
     let mut i = 0;
     while i < text.len() {
         if i < 8 {
             lo |= (text[i] as u64) << (8 * i);
         } else {
-            hi |= (text[i] as u64) << (8 * (i - 8));
+            hi |= (text[i] as u32) << (8 * (i - 8));
         }
         i += 1;
     }
@@ -188,20 +188,12 @@ static KEYWORD_SLOTS: [KeywordSlot; 1 << KEYWORD_SLOT_BITS] = {
 };
 
 /// The masks that keep the first `len` bytes of the two window words, by
-/// `len` (0 to 16).
-static KEYWORD_WORD_MASKS: [(u64, u64); IDENT_WINDOW + 1] = {
-    let mut masks = [(0u64, 0u64); IDENT_WINDOW + 1];
+/// `len` (0 to 12).
+static KEYWORD_WORD_MASKS: [(u64, u32); 13] = {
+    let mut masks = [(0, 0); 13];
     let mut len = 1;
-    while len <= IDENT_WINDOW {
-        masks[len] = if len < 8 {
-            ((1u64 << (8 * len)) - 1, 0)
-        } else if len == 8 {
-            (u64::MAX, 0)
-        } else if len < 16 {
-            (u64::MAX, (1u64 << (8 * (len - 8))) - 1)
-        } else {
-            (u64::MAX, u64::MAX)
-        };
+    while len < masks.len() {
+        masks[len] = keyword_words([0xFF; 12].split_at(len).0);
         len += 1;
     }
     masks
@@ -1698,7 +1690,7 @@ mod tests {
             names.push(keyword.to_string());
             names.push(format!("{keyword}s"));
             names.push(keyword[..last].to_string());
-            names.push(keyword.to_uppercase());
+            names.push(keyword.to_ascii_uppercase());
             names.push(format!("{}z", &keyword[..last]));
             names.push(format!("{keyword:a<12}"));
         }

@@ -9,10 +9,7 @@ use crate::prelude::*;
 // Go: rules/schema_opaque_instance_member.go SchemaOpaqueInstanceMember
 pub static SCHEMA_OPAQUE_INSTANCE_MEMBER: Rule = Rule {
     name: "schemaOpaqueInstanceMember",
-    group: "correctness",
-    description: "Disallows instance members in classes extending Schema.Opaque",
     default_severity: Severity::Error,
-    supported_effect: &["v4"],
     codes: &[377102],
     run: run_schema_opaque_instance_member,
 };

@@ -8,10 +8,7 @@ use crate::prelude::*;
 
 pub static GLOBAL_FETCH: Rule = Rule {
     name: "globalFetch",
-    group: "effectNative",
-    description: "Warns when using the global fetch function outside Effect generators instead of the Effect HTTP client",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377061],
     run: run_global_fetch_rule,
 };
@@ -22,10 +19,7 @@ fn run_global_fetch_rule(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> {
 
 pub static GLOBAL_FETCH_IN_EFFECT: Rule = Rule {
     name: "globalFetchInEffect",
-    group: "effectNative",
-    description: "Warns when using the global fetch function inside Effect generators instead of the Effect HTTP client",
     default_severity: Severity::Off,
-    supported_effect: &["v3", "v4"],
     codes: &[377063],
     run: run_global_fetch_in_effect,
 };

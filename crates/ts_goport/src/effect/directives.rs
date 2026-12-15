@@ -3,6 +3,7 @@
 
 use crate::diagnostics::Category;
 use crate::effect::etscore::Severity;
+use crate::gostd::strings;
 use rustc_hash::FxHashMap;
 
 // Go: directives/parser.go ToCategory
@@ -208,7 +209,7 @@ pub struct DirectiveSet {
 }
 
 fn rule_matches(rule: &str, rule_lower: &str) -> bool {
-    let name = rule.to_lowercase();
+    let name = strings::to_lower(rule);
     name == rule_lower || name == "*"
 }
 
@@ -264,7 +265,7 @@ impl DirectiveSet {
     // Go: IsSkipFile
     #[must_use]
     pub fn is_skip_file(&self, rule_name: &str) -> bool {
-        let rule_lower = rule_name.to_lowercase();
+        let rule_lower = strings::to_lower(rule_name);
         self.file_level
             .iter()
             .any(|rs| rule_matches(&rs.rule, &rule_lower))
@@ -290,7 +291,7 @@ impl DirectiveSet {
         line: i32,
         default_severity: Severity,
     ) -> (Severity, Option<i32>) {
-        let rule_lower = rule_name.to_lowercase();
+        let rule_lower = strings::to_lower(rule_name);
         if self
             .file_level
             .iter()
@@ -323,7 +324,7 @@ impl DirectiveSet {
     // Go: HasEnablingDirective
     #[must_use]
     pub fn has_enabling_directive(&self, rule_name: &str) -> bool {
-        let rule_lower = rule_name.to_lowercase();
+        let rule_lower = strings::to_lower(rule_name);
         let enables =
             |rs: &RuleSeverity| rule_matches(&rs.rule, &rule_lower) && !rs.severity.is_off();
         self.section_directives
@@ -339,7 +340,7 @@ impl DirectiveSet {
     // Go: HasAnyDirectiveForRule
     #[must_use]
     pub fn has_any_directive_for_rule(&self, rule_name: &str) -> bool {
-        let rule_lower = rule_name.to_lowercase();
+        let rule_lower = strings::to_lower(rule_name);
         let matches =
             |rules: &[RuleSeverity]| rules.iter().any(|rs| rule_matches(&rs.rule, &rule_lower));
         matches(&self.file_level)

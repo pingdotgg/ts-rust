@@ -60,8 +60,11 @@ impl Table {
 }
 
 // Go: execute/tsc/statistics.go:44 formatDuration
+// PORT: Go writes the seconds as a float with `%.3f`. Whole milliseconds
+// keep core's float formatting out of the binary (12 KB).
 fn format_duration(d: Duration) -> String {
-    format!("{:.3}s", d.as_secs_f64())
+    let millis = (d.as_nanos() + 500_000) / 1_000_000;
+    format!("{}.{:03}s", millis / 1000, millis % 1000)
 }
 
 // PORT: Go execute/tsc/statistics.go:48 `identifierCount` has no caller

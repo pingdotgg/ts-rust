@@ -18,10 +18,7 @@ static UNKNOWN_CATCH_APIS: [ExportMember; 4] = [
 /// instead of providing typed errors.
 pub static UNKNOWN_IN_EFFECT_CATCH: Rule = Rule {
     name: "unknownInEffectCatch",
-    group: "antipattern",
-    description: "Warns when catch callbacks return unknown instead of typed errors",
     default_severity: Severity::Warning,
-    supported_effect: &["v3", "v4"],
     codes: &[377021],
     run: run_unknown_in_effect_catch,
 };

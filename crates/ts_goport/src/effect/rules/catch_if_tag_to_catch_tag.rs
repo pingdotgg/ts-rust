@@ -12,10 +12,7 @@ use super::catch_all_tag_dispatch_to_catch_tag::{
 
 pub static CATCH_IF_TAG_TO_CATCH_TAG: Rule = Rule {
     name: "catchIfTagToCatchTag",
-    group: "style",
-    description: "Suggests Effect.catchTag instead of Effect.catchIf with a direct _tag equality predicate",
     default_severity: Severity::Suggestion,
-    supported_effect: &["v3", "v4"],
     codes: &[377131],
     run: run_catch_if_tag_to_catch_tag,
 };

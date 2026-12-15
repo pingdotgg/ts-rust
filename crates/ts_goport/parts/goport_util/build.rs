@@ -1,35 +1,74 @@
-//! The wasm build packs the bundled libs and the diagnostic message texts.
-//! For a wasm target, this writes:
-//! - the `crates/ts_goport/libs/lib.*.d.ts` files (not with `noembed`) as one
-//!   LZMA stream to `OUT_DIR/libs.lzma`, and their paths and sizes in stream
-//!   order to `OUT_DIR/libs.rs`. `src/frontend/bundled/embed.rs` unpacks the
-//!   whole stream once, at the first lib that a run reads. One stream is
-//!   0.31 MB, where one stream per lib was 0.48 MB: lib.webworker.d.ts
-//!   repeats much of lib.dom.d.ts.
-//! - the texts of `src/diagnostics/catalog.rs`, in catalog order and ended
-//!   by NUL, as one LZMA stream to `OUT_DIR/diagnostic_texts.lzma`.
-//!   `src/diagnostics/mod.rs` unpacks it on the first text read: 44 KB, not
-//!   151 KB.
+//! Packs data that most runs do not read. `src/packed.rs` unpacks each pack
+//! in `OUT_DIR` on its first use:
+//! - `TYPESCRIPT_TEXTS_<n>.bin` and `EFFECT_TEXTS_<n>.bin`: the texts of
+//!   `src/diagnostics/catalog.rs` and `effect_catalog.rs`, in catalog order,
+//!   each ended by NUL. `diagnostic_texts.rs` has the arrays of the packs, for
+//!   `src/diagnostics/mod.rs`.
+//! - `unicode.bin`: the categories, the scripts and the folding tables of
+//!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
+//! - `js_case.bin`: the case tables of `src/scanner_util/identifier_tables.rs`
+//!   and `js_case_tables.rs`, for `src/scanner_util.rs`.
+//! - `property_names.bin`: the lists of
+//!   `src/frontend/scanner/unicode_property_names.rs`, for
+//!   `src/frontend/scanner/unicode_properties.rs`.
+//! - `locale_parse.bin` and `locale_match.bin`: the tables of
+//!   `src/locale/tables.rs`, for `src/locale.rs`.
+//! - `outdated_apis.bin`: `src/effect/rules/outdated_api_db.txt`, for
+//!   `src/effect/rules/outdated_api_db.rs`.
+//! - `norm_nfc.bin` and `norm_nfkc.bin`: the tables of
+//!   `src/gostd/norm.rs`.
 //!
-//! Native builds embed the texts as they are, so this does nothing for them.
+//! Two tables have the same number form, but are not packed, because more runs
+//! read them: `identifiers.bin` (3 KB) has the identifier tables of
+//! `src/scanner_util/identifier_tables.rs`, and `case_tables.bin` (2 KB) the
+//! case mapping of `src/gostd/unicode_tables.rs`.
+//!
+//! For a wasm target without `noembed`, `libs.lzma` has the
+//! `crates/ts_goport/libs/lib.*.d.ts` files as one LZMA stream, and `libs.rs`
+//! their paths and sizes in stream order. `src/frontend/bundled/embed.rs`
+//! unpacks the whole stream at the first lib that a run reads. One stream is
+//! 0.31 MB, where one stream per lib was 0.48 MB: lib.webworker.d.ts repeats
+//! much of lib.dom.d.ts. Native builds embed the libs as they are.
 
 mod catalog_texts;
+
+// Generated tables of Go as Rust statics. Only this script and tests compile
+// the tables; the crates read the packs.
+#[path = "../../src/scanner_util/identifier_tables.rs"]
+mod identifier_tables;
+#[allow(dead_code)]
+#[path = "../../src/scanner_util/js_case_tables.rs"]
+mod js_case_tables;
+#[path = "../../src/locale/tables.rs"]
+mod locale_tables;
+#[path = "../../src/frontend/scanner/unicode_property_names.rs"]
+mod unicode_property_names;
+#[allow(dead_code)]
+#[path = "../../src/gostd/unicode_tables.rs"]
+mod unicode_tables;
 
 use lzma_rust2::{EncodeMode, LzmaOptions, LzmaWriter, MfType};
 use std::fmt::Write as _;
 use std::io::Write;
 use std::path::PathBuf;
+use unicode_tables::RangeTable;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() != Ok("wasm") {
-        return;
-    }
     pack_diagnostic_texts();
-    if std::env::var_os("CARGO_FEATURE_NOEMBED").is_some() {
-        return;
+    pack_unicode_tables();
+    pack_scanner_tables();
+    pack_property_names();
+    pack_locale_tables();
+    pack_outdated_apis();
+    pack_norm_tables();
+    if is_wasm() && std::env::var_os("CARGO_FEATURE_NOEMBED").is_none() {
+        pack_libs();
     }
-    pack_libs();
+}
+
+fn is_wasm() -> bool {
+    std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("wasm")
 }
 
 /// Packs the libs into one stream, the webworker libs last. embed.rs
@@ -58,30 +97,334 @@ fn pack_libs() {
         texts.extend_from_slice(&text);
     }
     index.push_str("];\n");
-    let out = PathBuf::from(env("OUT_DIR"));
-    std::fs::write(out.join("libs.lzma"), pack(&texts)).expect("write the libs");
-    std::fs::write(out.join("libs.rs"), index).expect("write the lib index");
+    write_out("libs.lzma", &lzma(&texts));
+    write_out("libs.rs", index.as_bytes());
 }
 
-/// Packs the message texts of the generated catalog (`catalog_texts`).
+/// Packs the message texts of the generated catalogs (`catalog_texts`), at most
+/// 256 in each pack: a run that prints one message, such as `--version`, then
+/// unpacks 17 KB and not 154 KB (0.5 ms). The parts add 7 KB to the packs. LZMA
+/// loses more, and a wasm build is about size, so it has one pack.
 fn pack_diagnostic_texts() {
-    let catalog = PathBuf::from(env("CARGO_MANIFEST_DIR")).join("../../src/diagnostics/catalog.rs");
-    println!("cargo:rerun-if-changed={}", catalog.display());
-    let source = std::fs::read_to_string(&catalog).expect("read the diagnostic catalog");
-    let out = PathBuf::from(env("OUT_DIR")).join("diagnostic_texts.lzma");
-    std::fs::write(out, pack(catalog_texts::catalog_texts(&source).as_bytes()))
-        .expect("write the diagnostic texts");
+    let mut arrays = String::new();
+    for (name, catalog) in [
+        ("TYPESCRIPT_TEXTS", "catalog.rs"),
+        ("EFFECT_TEXTS", "effect_catalog.rs"),
+    ] {
+        let source = read_source(&format!("diagnostics/{catalog}"));
+        let source = String::from_utf8(source).expect("a diagnostic catalog is UTF-8");
+        let texts = catalog_texts::catalog_texts(&source);
+        let texts: Vec<&str> = texts.split_inclusive('\0').collect();
+        let packs = if is_wasm() {
+            1
+        } else {
+            texts.len().div_ceil(256)
+        };
+        // `Catalog::text` divides the texts in the same way.
+        let packs = texts.chunks(texts.len().div_ceil(packs));
+        arrays += &format!("static {name}: [TextPack; {}] = [\n", packs.len());
+        for (i, texts) in packs.enumerate() {
+            write_out(&format!("{name}_{i}.bin"), &pack(texts.concat().as_bytes()));
+            arrays += &format!(
+                "    TextPack::new(include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}_{i}.bin\"))),\n"
+            );
+        }
+        arrays += "];\n";
+    }
+    write_out("diagnostic_texts.rs", arrays.as_bytes());
+}
+
+fn pack_unicode_tables() {
+    use unicode_tables::{
+        CASE_ORBIT, CASE_RANGES, CATEGORIES, CATEGORY_ALIASES, FOLD_CATEGORY, FOLD_SCRIPT, SCRIPTS,
+    };
+    rerun_if_changed("gostd/unicode_tables.rs");
+    let mut out = Vec::new();
+    // Every other category is a union of categories with two-letter names.
+    let categories = CATEGORIES.iter().copied();
+    write_partition(
+        &mut out,
+        categories.filter(|&(name, _)| name.len() == 2 && name != "LC"),
+    );
+    write_partition(&mut out, SCRIPTS.iter().copied());
+    write_int(&mut out, FOLD_CATEGORY.len() + FOLD_SCRIPT.len());
+    for (name, table) in FOLD_CATEGORY.iter().chain(FOLD_SCRIPT) {
+        write_text(&mut out, name);
+        write_ranges(&mut out, &ranges(range_table(table)));
+    }
+    write_int(&mut out, CATEGORY_ALIASES.len());
+    for (alias, category) in CATEGORY_ALIASES {
+        write_text(&mut out, alias);
+        write_text(&mut out, category);
+    }
+    write_out("unicode.bin", &pack(&out));
+
+    let mut out = Vec::new();
+    let ranges: Vec<_> = CASE_RANGES.iter().map(|&(lo, hi, _)| (lo, hi)).collect();
+    write_ranges(&mut out, &ranges);
+    for (_, _, [upper, lower, _title]) in CASE_RANGES {
+        for delta in [upper, lower] {
+            write_signed(&mut out, *delta);
+        }
+    }
+    write_int(&mut out, CASE_ORBIT.len());
+    for &(from, to) in CASE_ORBIT {
+        write_int(&mut out, from);
+        write_int(&mut out, to);
+    }
+    write_out("case_tables.bin", &out);
+}
+
+/// Writes which of `sets` has each code point: the names, "" first for a code
+/// point that is in none, and the runs of code points in one set.
+fn write_partition<'a>(out: &mut Vec<u8>, sets: impl Iterator<Item = (&'a str, &'a RangeTable)>) {
+    let mut names = vec![""];
+    let mut set_of = vec![0; 0x11_0000];
+    for (name, table) in sets {
+        for r in code_points(range_table(table)) {
+            assert_eq!(set_of[r as usize], 0, "{r:#x} is in {name} and another set");
+            set_of[r as usize] = names.len();
+        }
+        names.push(name);
+    }
+    write_int(out, names.len());
+    for name in names {
+        write_text(out, name);
+    }
+    let runs: Vec<&[usize]> = set_of.chunk_by(|a, b| a == b).collect();
+    write_int(out, runs.len());
+    for run in runs {
+        write_int(out, run[0]);
+        write_int(out, run.len());
+    }
+}
+
+fn pack_scanner_tables() {
+    use identifier_tables::{
+        UNICODE_CASE_IGNORABLE_RANGES, UNICODE_CASED_RANGES, UNICODE_ES_NEXT_IDENTIFIER_PART,
+        UNICODE_ES_NEXT_IDENTIFIER_START,
+    };
+    use js_case_tables::{CASE_RANGES, SPECIAL_CASE_MAPPINGS};
+    rerun_if_changed("scanner_util/identifier_tables.rs");
+    rerun_if_changed("scanner_util/js_case_tables.rs");
+    let mut out = Vec::new();
+    for table in [
+        UNICODE_ES_NEXT_IDENTIFIER_START,
+        UNICODE_ES_NEXT_IDENTIFIER_PART,
+    ] {
+        write_ranges(&mut out, &ranges(table.iter().copied()));
+    }
+    write_out("identifiers.bin", &out);
+
+    let mut out = Vec::new();
+    for table in [UNICODE_CASED_RANGES, UNICODE_CASE_IGNORABLE_RANGES] {
+        write_ranges(&mut out, &ranges(table.iter().copied()));
+    }
+    let ranges: Vec<_> = CASE_RANGES.iter().map(|&(lo, hi, ..)| (lo, hi)).collect();
+    write_ranges(&mut out, &ranges);
+    for &(_, _, lower, upper) in CASE_RANGES {
+        write_signed(&mut out, lower);
+        write_signed(&mut out, upper);
+    }
+    write_int(&mut out, SPECIAL_CASE_MAPPINGS.len());
+    for &(code, lower, upper) in SPECIAL_CASE_MAPPINGS {
+        write_int(&mut out, code);
+        write_text(&mut out, lower);
+        write_text(&mut out, upper);
+    }
+    write_out("js_case.bin", &pack(&out));
+}
+
+fn pack_property_names() {
+    use unicode_property_names::{
+        BINARY_UNICODE_PROPERTIES, GENERAL_CATEGORY_VALUES, SCRIPT_VALUES,
+    };
+    rerun_if_changed("frontend/scanner/unicode_property_names.rs");
+    let mut out = Vec::new();
+    for names in [
+        BINARY_UNICODE_PROPERTIES,
+        SCRIPT_VALUES,
+        GENERAL_CATEGORY_VALUES,
+    ] {
+        write_int(&mut out, names.len());
+        for name in names {
+            write_text(&mut out, name);
+        }
+    }
+    write_out("property_names.bin", &pack(&out));
+}
+
+fn pack_locale_tables() {
+    use locale_tables::*;
+    rerun_if_changed("locale/tables.rs");
+    let mut out = Vec::new();
+    for table in [LANG, SCRIPT, REGION_ISO, LANG_NO_INDEX, SUPPRESS_SCRIPT] {
+        write_bytes(&mut out, table);
+    }
+    write_rows(&mut out, ALIAS_MAP, |&(from, to)| [from, to]);
+    write_rows(&mut out, ALIAS_TYPES, |&kind| [kind as u16]);
+    write_rows(&mut out, M49, |&code| [code as u16]);
+    write_rows(&mut out, FROM_M49, |&code| [code]);
+    write_int(&mut out, VARIANT_INDEX.len());
+    for &(variant, index) in VARIANT_INDEX {
+        write_text(&mut out, variant);
+        write_int(&mut out, index);
+    }
+    write_out("locale_parse.bin", &pack(&out));
+
+    let mut out = Vec::new();
+    write_bytes(&mut out, REGION_INCLUSION);
+    write_bytes(&mut out, REGION_TO_GROUPS);
+    write_rows(&mut out, LIKELY_SCRIPT, |&(a, b)| [a, b]);
+    for table in [
+        LIKELY_LANG,
+        LIKELY_LANG_LIST,
+        LIKELY_REGION,
+        LIKELY_REGION_LIST,
+    ] {
+        write_rows(&mut out, table, |&(a, b, flags)| [a, b, flags.into()]);
+    }
+    write_rows(&mut out, LIKELY_REGION_GROUP, |&(a, b, c)| [a, b, c]);
+    write_rows(&mut out, MATCH_LANG, |&(a, b, distance, oneway)| {
+        [a, b, distance.into(), oneway.into()]
+    });
+    write_rows(&mut out, MATCH_SCRIPT, |&(a, b, c, d, distance)| {
+        [a, b, c.into(), d.into(), distance.into()]
+    });
+    write_out("locale_match.bin", &pack(&out));
+}
+
+/// The entries `(lo, hi, stride)` of a Go `RangeTable`.
+fn range_table(table: &RangeTable) -> impl Iterator<Item = (u32, u32, u32)> {
+    let r16 = table.r16.iter();
+    r16.map(|&(lo, hi, stride)| (lo.into(), hi.into(), stride.into()))
+        .chain(table.r32.iter().copied())
+}
+
+fn code_points(table: impl Iterator<Item = (u32, u32, u32)>) -> impl Iterator<Item = u32> {
+    table.flat_map(|(lo, hi, stride)| (lo..=hi).step_by(stride as usize))
+}
+
+/// The code points of a sorted table as ranges (first, last).
+fn ranges(table: impl Iterator<Item = (u32, u32, u32)>) -> Vec<(u32, u32)> {
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for r in code_points(table) {
+        match ranges.last_mut() {
+            Some(last) if last.1 + 1 == r => last.1 = r,
+            _ => ranges.push((r, r)),
+        }
+    }
+    ranges
+}
+
+fn pack_outdated_apis() {
+    let table = String::from_utf8(read_source("effect/rules/outdated_api_db.txt"));
+    let table = table.expect("UTF-8");
+    let lines: Vec<&str> = table.lines().filter(|line| line.contains('\t')).collect();
+    write_out("outdated_apis.bin", &pack(lines.join("\n").as_bytes()));
+}
+
+fn pack_norm_tables() {
+    let tables = |form: &str| {
+        let names = ["values", "index", "sparse_values", "sparse_offset"];
+        let tables = names.map(|name| read_source(&format!("gostd/data/norm_{form}_{name}.bin")));
+        tables.concat()
+    };
+    let mut nfc = tables("nfc");
+    nfc.extend(read_source("gostd/data/norm_decomps.bin"));
+    write_out("norm_nfc.bin", &pack(&nfc));
+    write_out("norm_nfkc.bin", &pack(&tables("nfkc")));
+}
+
+/// The path of file `path` of `crates/ts_goport/src`. A change of the file
+/// runs this script again.
+fn rerun_if_changed(path: &str) -> PathBuf {
+    let path = PathBuf::from(env("CARGO_MANIFEST_DIR"))
+        .join("../../src")
+        .join(path);
+    println!("cargo:rerun-if-changed={}", path.display());
+    path
+}
+
+/// The file `path` of `crates/ts_goport/src`.
+fn read_source(path: &str) -> Vec<u8> {
+    let path = rerun_if_changed(path);
+    std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
+}
+
+fn write_out(name: &str, data: &[u8]) {
+    std::fs::write(PathBuf::from(env("OUT_DIR")).join(name), data).expect("write to OUT_DIR");
+}
+
+/// Writes a number as `packed::Reader::int` reads it: LEB128.
+fn write_int(out: &mut Vec<u8>, n: impl TryInto<u32>) {
+    let mut n = n
+        .try_into()
+        .unwrap_or_else(|_| panic!("a number under 2^32"));
+    while n > 0x7F {
+        out.push(n as u8 | 0x80);
+        n >>= 7;
+    }
+    out.push(n as u8);
+}
+
+/// Writes a number as `packed::Reader::signed` reads it.
+fn write_signed(out: &mut Vec<u8>, n: i32) {
+    write_int(out, n.unsigned_abs() << 1 | u32::from(n < 0));
+}
+
+/// Writes a table as `packed::Reader::rows` reads it.
+fn write_rows<T, const N: usize>(out: &mut Vec<u8>, table: &[T], row: impl Fn(&T) -> [u16; N]) {
+    write_int(out, table.len());
+    for column in 0..N {
+        for entry in table {
+            write_int(out, row(entry)[column]);
+        }
+    }
+}
+
+/// Writes a text as `packed::Reader::text` reads it.
+fn write_text(out: &mut Vec<u8>, text: &str) {
+    write_bytes(out, text.as_bytes());
+}
+
+/// Writes bytes as `packed::Reader::bytes` reads them.
+fn write_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    write_int(out, bytes.len());
+    out.extend(bytes);
+}
+
+/// Writes sorted ranges (first, last) as `packed::Reader::ranges` reads them.
+fn write_ranges(out: &mut Vec<u8>, ranges: &[(u32, u32)]) {
+    write_int(out, ranges.len());
+    let mut end = 0;
+    for &(first, last) in ranges {
+        write_int(out, first - end);
+        write_int(out, last - first);
+        end = last;
+    }
 }
 
 fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("cargo sets {name}"))
 }
 
+/// `data` in the form that `src/packed.rs` unpacks on the target.
+fn pack(data: &[u8]) -> Vec<u8> {
+    if is_wasm() {
+        return lzma(data);
+    }
+    let len = u32::try_from(data.len()).expect("data under 4 GB");
+    let mut packed = len.to_le_bytes().to_vec();
+    packed.extend(miniz_oxide::deflate::compress_to_vec(data, 10));
+    packed
+}
+
 /// `text` as an `.lzma` stream with its size in the header, which
 /// `LzmaReader::new_mem_limit` reads. The dictionary holds the whole text.
 /// lc 0, pb 0 and the longest match length gave the smallest libs (one
 /// stream per lib: 478 KB; xz -9e gave 484 KB).
-fn pack(text: &[u8]) -> Vec<u8> {
+fn lzma(text: &[u8]) -> Vec<u8> {
     let len = u32::try_from(text.len()).expect("a text under 4 GB");
     let options = LzmaOptions::new(
         len.next_power_of_two().max(4096),

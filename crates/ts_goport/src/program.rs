@@ -2439,8 +2439,10 @@ fn packages_map(tables: &VersionTables) -> FxHashMap<String, bool> {
 thread_local! {
     /// The checker pools of the loading thread, by `GoProgram::id`.
     static POOLS: RefCell<FxHashMap<u32, CheckerPool>> = RefCell::new(FxHashMap::default());
-    /// The checker of a worker thread.
-    static WORKER_CHECKER: RefCell<Option<Checker>> = const { RefCell::new(None) };
+    /// The checker of a worker thread. It is in a box, because the binary
+    /// holds the first value of each thread local and every thread copies it
+    /// (9 KB for a `Checker`).
+    static WORKER_CHECKER: RefCell<Option<Box<Checker>>> = const { RefCell::new(None) };
     /// The pool index of the checker of a worker thread.
     static WORKER_INDEX: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
@@ -2623,7 +2625,7 @@ fn start_checkers(count: usize) -> CheckerPool {
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    let checker = Checker::new(index);
+                    let checker = Box::new(Checker::new(index));
                     WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
                     WORKER_INDEX.with(|slot| slot.set(Some(index)));
                     for job in receiver {
@@ -2668,7 +2670,7 @@ fn start_checkers(count: usize) -> CheckerPool {
 enum InlineChecker {
     /// No job has run yet.
     Unmade,
-    Made(Checker),
+    Made(Box<Checker>),
     /// A job runs with the checker.
     Busy,
     /// `release_checker` dropped it.
@@ -2679,9 +2681,9 @@ enum InlineChecker {
 impl InlineChecker {
     /// The checker for a job: checker `index`, made first when no job has
     /// run yet. Its slot is `Busy` until the caller puts it back.
-    fn into_checker(self, index: usize) -> Checker {
+    fn into_checker(self, index: usize) -> Box<Checker> {
         match self {
-            InlineChecker::Unmade => Checker::new(index),
+            InlineChecker::Unmade => Box::new(Checker::new(index)),
             InlineChecker::Made(checker) => checker,
             InlineChecker::Busy => panic!("checker {index} in use"),
             InlineChecker::Released => panic!("checker {index} used after its release"),
@@ -2945,7 +2947,7 @@ pub fn with_checker_at<R>(index: usize, f: impl FnOnce(&mut Checker) -> R) -> R 
         worker == index,
         "checker {index} used on the thread of checker {worker}"
     );
-    WORKER_CHECKER.with(|slot| f(slot.borrow_mut().as_mut().expect("worker checker")))
+    WORKER_CHECKER.with(|slot| f(slot.borrow_mut().as_deref_mut().expect("worker checker")))
 }
 
 // Go: compiler/checkerpool.go:451 forEachCheckerParallel
