@@ -55,84 +55,7 @@ handle!(
     InferenceContextId
 );
 
-/// Go `*ast.Node` (and every alias: `*ast.Expression`, `*ast.TypeNode`,
-/// `*ast.SourceFile`, ...). High 32 bits: file id in the file registry
-/// (`ast/store.rs`). For a ported-parser file this is also its store id.
-/// Low 32 bits: `crate::astdata::NodeId::index() + 1`. Zero is nil.
-/// Node methods (kind, parent, fields, binder data) live in `crate::ast`.
-#[derive(Clone, Copy, Default, Eq, Hash, Ord, PartialEq, PartialOrd, Debug)]
-pub struct Node(pub u64);
-
-goport_cell::scalar_newtype!(Node: u64;);
-
-impl Node {
-    pub const NIL: Self = Self(0);
-
-    #[must_use]
-    pub const fn is_nil(self) -> bool {
-        self.0 == 0
-    }
-
-    #[must_use]
-    pub const fn is_some(self) -> bool {
-        self.0 != 0
-    }
-
-    #[must_use]
-    pub const fn get(self) -> Option<Self> {
-        if self.0 == 0 { None } else { Some(self) }
-    }
-
-    #[inline]
-    #[must_use]
-    pub fn new(file: usize, node: crate::astdata::NodeId) -> Self {
-        // After freeze, a store file resolves every child id with no store
-        // borrow: an alias-free store gives the slot 0 value for id 0 and
-        // the raw handle `(file << 32) | (id + 1)` for any other id, with no
-        // table load; a store with alias slots reads the record of the id.
-        // The synthetic file has no store, so it takes the slow path.
-        if let Some(n) = crate::ast::frozen_resolve_store_id(file, node) {
-            return n;
-        }
-        Self::new_slow(file, node)
-    }
-
-    #[inline(never)]
-    fn new_slow(file: usize, node: crate::astdata::NodeId) -> Self {
-        // Child ids inside factory-made nodes live in the synthetic id space.
-        if file == crate::ast::SYNTHETIC_NODE_FILE {
-            return crate::ast::resolve_synthetic_id(node);
-        }
-        Self::new_store_slow(file, node)
-    }
-
-    /// `new_slow` for a file that is not the synthetic file.
-    // PERF: synthread1. Out of line, so the synthetic read in `new_slow`
-    // has a small frame (2 saved registers in the goport tsgo, 5 on R237)
-    // and reads the slot with no call: the emit transforms resolve a child
-    // id of factory data there for most child reads (uprobes on R237, VS
-    // Code `--singleThreaded`: 16M more `new_slow` calls with emit than
-    // with `--noEmit`).
-    #[inline(never)]
-    fn new_store_slow(file: usize, node: crate::astdata::NodeId) -> Self {
-        // Child ids inside nodes of a ported-parser file are store slots.
-        if let Some(n) = crate::ast::try_resolve_store_id(file, node) {
-            return n;
-        }
-        Self(((file as u64) << 32) | (node.index() as u64 + 1))
-    }
-
-    /// File id in the file registry (`crate::ast::go_file`).
-    #[must_use]
-    pub const fn file_index(self) -> usize {
-        (self.0 >> 32) as usize
-    }
-
-    #[must_use]
-    pub fn node_id(self) -> crate::astdata::NodeId {
-        crate::astdata::NodeId::new(((self.0 & 0xffff_ffff) - 1) as u32)
-    }
-}
+pub use crate::ast::node::Node;
 
 mod symbols;
 pub use symbols::*;
@@ -145,101 +68,8 @@ pub struct PatternAmbientModule {
     pub symbol: SymbolId,
 }
 
-/// Binder output for one node. Go stores these on the node itself.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NodeBindData {
-    pub symbol: SymbolId,
-    pub local_symbol: SymbolId,
-    pub locals: SymbolTable,
-    pub next_container: Node,
-    pub flow_node: FlowNodeId,
-    pub end_flow_node: FlowNodeId,
-    pub return_flow_node: FlowNodeId,
-    /// Go `NodeFlags` bits the binder ORs into `node.Flags`.
-    pub added_flags: NodeFlags,
-}
-
-/// AST node records, step 2: the binder fields of one node that are not in
-/// its `NodeRecord` (`ast/store.rs`, which holds the symbol, the added
-/// flags and, for a node with no entry here, the flow node). Most nodes
-/// have none of them: only locals containers, exported declarations and
-/// function-like nodes do.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NodeBindExtra {
-    pub local_symbol: SymbolId,
-    pub locals: SymbolTable,
-    pub next_container: Node,
-    pub end_flow_node: FlowNodeId,
-    pub return_flow_node: FlowNodeId,
-    /// Go `FlowNodeData().FlowNode` of the node: astmem1 P3, its record
-    /// has the extras index in place of the flow node (`ast::BIND_EXTRA`).
-    /// The bind sets it (`binder::NodeBindRecords`); `of` leaves it nil.
-    pub flow_node: FlowNodeId,
-}
-
-impl NodeBindExtra {
-    /// The fields of `data` that are not in the record, with a nil flow
-    /// node.
-    #[inline]
-    #[must_use]
-    pub fn of(data: &NodeBindData) -> Self {
-        NodeBindExtra {
-            local_symbol: data.local_symbol,
-            locals: data.locals,
-            next_container: data.next_container,
-            end_flow_node: data.end_flow_node,
-            return_flow_node: data.return_flow_node,
-            flow_node: FlowNodeId::NIL,
-        }
-    }
-
-    /// The empty fields: a node with no extras entry.
-    pub const NONE: Self = NodeBindExtra {
-        local_symbol: SymbolId::NIL,
-        locals: SymbolTable::NIL,
-        next_container: Node::NIL,
-        end_flow_node: FlowNodeId::NIL,
-        return_flow_node: FlowNodeId::NIL,
-        flow_node: FlowNodeId::NIL,
-    };
-}
-
-/// AST node records, step 2: the binder fields of the nodes of one bound
-/// file that are not in their records (`NodeBindExtra`). The `bind` word of
-/// a record holds the index + 1 of its entry with `ast::BIND_EXTRA`, or a
-/// flow node (`FileNodeBind::extra`).
-/// The bind makes the entries (`binder::NodeBindRecords`).
-#[derive(Debug, Default)]
-pub struct FileNodeBind {
-    extras: Box<[NodeBindExtra]>,
-}
-
-impl FileNodeBind {
-    /// The extras entries that the install made.
-    #[must_use]
-    pub fn new(extras: Vec<NodeBindExtra>) -> Self {
-        FileNodeBind {
-            extras: extras.into_boxed_slice(),
-        }
-    }
-
-    /// The extras entry whose index + 1 is `extra`: the `bind` word of a
-    /// record that has `ast::BIND_EXTRA`, with that bit cleared (never 0).
-    #[inline]
-    #[must_use]
-    pub fn extra(&self, extra: u32) -> &NodeBindExtra {
-        &self.extras[extra as usize - 1]
-    }
-
-    /// The extras entries.
-    #[must_use]
-    pub fn extras(&self) -> &[NodeBindExtra] {
-        &self.extras
-    }
-}
-
 /// Binder output for one source file. Go stores these on `ast.SourceFile`.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct FileBindData {
     /// The memory of the symbols, tables and flow nodes of the file.
     pub heap: goport_cell::heap::Pages,
@@ -308,46 +138,14 @@ macro_rules! args {
     ($($arg:expr),* $(,)?) => { vec![$(::std::string::ToString::to_string(&$arg)),*] };
 }
 
-/// Where a `LinkStore` keeps the record of a key.
-#[derive(Clone, Copy, Debug)]
-pub enum LinkSlot {
-    /// The link index of a symbol. Indexes below the store's flat bound
-    /// (`link_flat_ids`) use one page table. In a long watch or editor
-    /// session most indexes belong to dead file versions, so the others use
-    /// one page table per block of indexes that the store reads
-    /// (`LinkStore::far_page`), and a store pays only for the blocks it uses.
-    Lineage(usize),
-    /// A node handle: (file, local index + 1). Each file has
-    /// its own page table.
-    File(usize, usize),
-    /// Any other key (a synthetic node): the hash map.
-    Map,
-}
-
-impl LinkSlot {
-    /// The index of a key with slots in its table. Its place in its page is
-    /// `index % LINK_PAGE_SIZE`, also for a lineage key in a block table, as
-    /// the flat bounds and the block size are multiples of the page size.
-    #[inline(always)]
-    fn index(self) -> usize {
-        match self {
-            LinkSlot::Lineage(index) | LinkSlot::File(_, index) => index,
-            LinkSlot::Map => unreachable!("map keys have no slot"),
-        }
-    }
-}
-
-/// A `LinkStore` key. A symbol takes a dense link index at its first record,
-/// and a node handle is a dense small index within its file, so their links
-/// live in pages instead of a hash map.
-pub trait LinkKey: Copy + Eq + std::hash::Hash {
-    /// Where the record of this key lives, for a read.
-    fn link_slot(self) -> LinkSlot;
-    /// `link_slot` for a key that gets a record.
-    #[inline(always)]
-    fn new_link_slot(self) -> LinkSlot {
-        self.link_slot()
-    }
+/// A `LinkStore` key: a symbol or a node. It takes a dense index at its first
+/// record, so the records are in pages, not in a hash map. An index is for
+/// all the stores of the process and is never used again.
+pub trait LinkKey: Copy {
+    /// The index of the key, for a read. 0: no store has a record of it.
+    fn link_slot(self) -> usize;
+    /// `link_slot` for a key that gets a record. It gives the key its index.
+    fn new_link_slot(self) -> usize;
 }
 
 /// The next link index of a symbol (`SymbolId::link_index`). An index is for
@@ -385,28 +183,36 @@ fn give_link_index(symbol: SymbolId) -> u32 {
 
 impl LinkKey for SymbolId {
     #[inline(always)]
-    fn link_slot(self) -> LinkSlot {
-        LinkSlot::Lineage(self.link_index() as usize)
+    fn link_slot(self) -> usize {
+        self.link_index() as usize
     }
 
     #[inline(always)]
-    fn new_link_slot(self) -> LinkSlot {
-        let index = self.link_index();
-        LinkSlot::Lineage(if index == 0 {
-            give_link_index(self)
-        } else {
-            index
-        } as usize)
+    fn new_link_slot(self) -> usize {
+        match self.link_index() {
+            0 => give_link_index(self) as usize,
+            index => index as usize,
+        }
     }
 }
 
-/// Lineage indexes below this use the flat arena table of a dense store in
+impl LinkKey for Node {
+    #[inline(always)]
+    fn link_slot(self) -> usize {
+        self.known_id() as usize
+    }
+
+    #[inline(always)]
+    fn new_link_slot(self) -> usize {
+        self.id() as usize
+    }
+}
+
+/// Indexes below this use the flat arena table of a dense store in
 /// a CLI build (`LinkPage::CLI_FLAT_IDS`): at most 2 MiB of page pointers
 /// per store. Go `core.PagedLinkStore` keeps keys below 2^24 in its page
 /// list too (`maxPageCount` pages of 256 keys: a quarter of the page
-/// pointers). A Go key is a dense symbol id; a lineage index is about two
-/// per symbol (the lineage takes the even chunks, a checker's own symbols
-/// the odd ones). So the dense stores of Sentry (5.4 M symbols, index
+/// pointers). A Go key is a dense symbol id. A key here is a dense index too. So the dense stores of Sentry (5.4 M symbols, index
 /// 10.8 M) are all flat, and VS Code (9.5 M symbols, index 19.0 M) keeps its
 /// keys from here on in blocks (linkflat1: VS Code st made 27.1 M far page
 /// calls with a bound of 2^22, and 4.1 M with this one).
@@ -420,8 +226,8 @@ const LINK_FLAT_IDS: usize = 1 << 24;
 const LINK_SESSION_FLAT_IDS: usize = 1 << 22;
 
 /// The flat bound of a new store with pages `P`: `LINK_SESSION_FLAT_IDS`
-/// in a language server, API or `tsc --watch` process, where the lineage
-/// grows with each edit (`ast::frees_file_versions_by_default`), else
+/// in a language server, API or `tsc --watch` process, where the indexes
+/// grow with each edit (`ast::frees_file_versions_by_default`), else
 /// `P::CLI_FLAT_IDS`.
 // PORT: Go has one bound. A store keeps the bound it was made with, so a
 // store that lives across `ast::set_editor_process` (in a test process)
@@ -434,7 +240,7 @@ fn link_flat_ids<V: Default, P: LinkPage<V>>() -> usize {
     }
 }
 
-/// Lineage indexes from the flat bound on are in blocks of this many, with
+/// Indexes from the flat bound on are in blocks of this many, with
 /// one page table per block.
 const LINK_BLOCK_SHIFT: usize = 16;
 
@@ -442,39 +248,17 @@ const _: () = assert!(
     LINK_FLAT_IDS % LINK_PAGE_SIZE == 0
         && LINK_SESSION_FLAT_IDS % LINK_PAGE_SIZE == 0
         && (1 << LINK_BLOCK_SHIFT) % LINK_PAGE_SIZE == 0,
-    "a block page holds the keys of one flat page (`LinkSlot::index`)"
+    "a block page holds the keys of one flat page (`far_slot`)"
 );
 
 /// The block (an index into `LinkStore::files`) and the index in its block
-/// of lineage index `index`, in a store with flat bound `flat_ids`. An index
+/// of index `index`, in a store with flat bound `flat_ids`. An index
 /// below the bound wraps to a block past every block table, so a lookup of
 /// it finds no page.
 #[inline]
 fn far_slot(flat_ids: usize, index: usize) -> (usize, usize) {
     let far = index.wrapping_sub(flat_ids);
     (far >> LINK_BLOCK_SHIFT, far & ((1 << LINK_BLOCK_SHIFT) - 1))
-}
-
-/// Files with an index below this get paged node slots. Synthetic nodes
-/// (a file index near `u32::MAX`) use the hash map.
-const LINK_MAX_FILES: u64 = 1 << 20;
-
-/// The slot of a (file << 32 | local + 1) handle.
-#[inline]
-fn file_link_slot(handle: u64) -> LinkSlot {
-    let file = handle >> 32;
-    if file < LINK_MAX_FILES {
-        LinkSlot::File(file as usize, (handle & 0xffff_ffff) as usize)
-    } else {
-        LinkSlot::Map
-    }
-}
-
-impl LinkKey for Node {
-    #[inline]
-    fn link_slot(self) -> LinkSlot {
-        file_link_slot(self.0)
-    }
 }
 
 /// Keys per page. Pages are made on first use, so a store that few keys use
@@ -484,9 +268,9 @@ const LINK_PAGE_SIZE: usize = 1 << 6;
 /// The records of the `LINK_PAGE_SIZE` keys of one page of a `LinkStore`.
 /// `DenseLinkPage` holds a place for every key, `SparseLinkPage` only the
 /// records that its keys have. `index` is the index of a key of the page in
-/// its table (`LinkSlot`); the page uses `index % LINK_PAGE_SIZE`.
+/// its table; the page uses `index % LINK_PAGE_SIZE`.
 pub trait LinkPage<V: Default> {
-    /// The flat bound of lineage keys in a CLI build (`link_flat_ids`).
+    /// The flat bound in a CLI build (`link_flat_ids`).
     const CLI_FLAT_IDS: usize;
     /// A page with no record.
     fn new_page() -> Box<Self>;
@@ -674,14 +458,12 @@ fn new_link_record<V: Default>(cell: &mut Option<V>) -> &mut V {
     cell.insert(V::default())
 }
 
-/// Go `core.LinkStore[K, V]`: lazily created per-key link records.
-/// Dense keys keep their records in pages (Go `core.PagedLinkStore`,
-/// tsgo#4329). Other keys use a hash map. `get` reads an existing record
+/// Go `core.LinkStore[K, V]`: lazily created per-key link records, in pages
+/// (Go `core.PagedLinkStore`, tsgo#4329). `get` reads an existing record
 /// inline and adds a new page out of line.
 ///
-/// A key finds its page in 3 dependent loads (the list of file tables, the
-/// table of the file, the page) for a node key, 2 for a symbol. The page
-/// kind `P` is set by the store:
+/// A key finds its page in 2 dependent loads. The page kind `P` is set by
+/// the store:
 /// - `DenseLinkPage` (the default) holds the values in place, so a read is
 ///   one more load. Each page costs 64 values, used or not, so it suits
 ///   stores where most keys of a page have a record, of 32 bytes or less.
@@ -693,15 +475,13 @@ fn new_link_record<V: Default>(cell: &mut Option<V>) -> &mut V {
 ///   keys have, of any size: a read is two more loads.
 #[derive(Clone, Debug)]
 pub struct LinkStore<K: LinkKey, V: Default, P: LinkPage<V> = DenseLinkPage<V>> {
-    /// Page table of the symbols with a link index below `flat_ids`.
+    /// Page table of the keys with an index below `flat_ids`.
     arena: PageTable<P>,
-    /// Page tables of file keys, by file. A store of lineage keys has no
-    /// file keys: it keeps the page tables of its blocks here (`far_slot`).
-    files: Vec<PageTable<P>>,
-    map: FxHashMap<K, V>,
-    /// The flat bound of lineage keys (`link_flat_ids` when the store was
-    /// made).
+    /// Page tables of the blocks of the other keys (`far_slot`).
+    far: Vec<PageTable<P>>,
+    /// The flat bound (`link_flat_ids` when the store was made).
     flat_ids: usize,
+    key: std::marker::PhantomData<fn(K) -> V>,
 }
 
 /// A `LinkStore` of `SparseLinkPage`s, for records that few keys of a page
@@ -714,31 +494,25 @@ impl<K: LinkKey, V: Default, P: LinkPage<V>> Default for LinkStore<K, V, P> {
     fn default() -> Self {
         Self {
             arena: Vec::new(),
-            files: Vec::new(),
-            map: FxHashMap::default(),
+            far: Vec::new(),
             flat_ids: link_flat_ids::<V, P>(),
+            key: std::marker::PhantomData,
         }
     }
 }
 
 impl<K: LinkKey, V: Default, P: LinkPage<V>> LinkStore<K, V, P> {
-    /// The page of a key with slots, or `None` when it is absent.
-    // PERF: a lineage key inside the flat table reads like an arena key.
+    /// The page of a key, or `None` when it is absent.
     #[inline(always)]
-    fn page(&self, slot: LinkSlot) -> Option<&P> {
-        let (table, index) = match slot {
-            LinkSlot::Lineage(index) if index / LINK_PAGE_SIZE < self.arena.len() => {
-                (&self.arena, index)
-            }
-            LinkSlot::Lineage(index) => return self.far_page(index),
-            LinkSlot::File(file, index) => (self.files.get(file)?, index),
-            LinkSlot::Map => return None,
-        };
-        table.get(index / LINK_PAGE_SIZE)?.as_deref()
+    fn page(&self, index: usize) -> Option<&P> {
+        match self.arena.get(index / LINK_PAGE_SIZE) {
+            Some(page) => page.as_deref(),
+            None => self.far_page(index),
+        }
     }
 
-    /// `page` of a lineage key past the flat table: its block page, or
-    /// `None` when the page is absent or the key belongs in the flat table.
+    /// `page` of a key past the flat table: its block page, or `None` when
+    /// the page is absent or the key belongs in the flat table.
     #[inline(never)]
     fn far_page(&self, index: usize) -> Option<&P> {
         self.far_lookup(index)
@@ -747,13 +521,13 @@ impl<K: LinkKey, V: Default, P: LinkPage<V>> LinkStore<K, V, P> {
     #[inline(always)]
     fn far_lookup(&self, index: usize) -> Option<&P> {
         let (block, index) = far_slot(self.flat_ids, index);
-        self.files
+        self.far
             .get(block)?
             .get(index / LINK_PAGE_SIZE)?
             .as_deref()
     }
 
-    /// `page_mut` of a lineage key past the flat table.
+    /// `page_mut` of a key past the flat table.
     // PERF: the page lookup runs twice, as in `page_mut`, and LLVM merges
     // them. `#[cold]` keeps the callers laid out for flat keys, which most
     // reads of a CLI build are; a larger build or a long session that passes
@@ -765,62 +539,50 @@ impl<K: LinkKey, V: Default, P: LinkPage<V>> LinkStore<K, V, P> {
             return self.add_page(key);
         }
         let (block, index) = far_slot(self.flat_ids, index);
-        self.files[block][index / LINK_PAGE_SIZE]
+        self.far[block][index / LINK_PAGE_SIZE]
             .as_deref_mut()
             .expect("link page")
     }
 
-    /// The page of a key with slots. Adds the page if it is absent.
+    /// The page of a key. Adds the page if it is absent.
     // PERF: the page lookup runs twice in the source (a shared lookup, then
     // the mutable one, which the borrow checker needs), but the second one
     // reads the same memory with no store between, so LLVM merges them.
-    // A lineage key past the flat table goes to `far_page_mut` first, so
-    // `page` takes only its flat arm here and the merge above still holds.
+    // A key past the flat table goes to `far_page_mut` first.
     #[inline(always)]
-    fn page_mut(&mut self, key: K, slot: LinkSlot) -> &mut P {
-        if let LinkSlot::Lineage(index) = slot
-            && index / LINK_PAGE_SIZE >= self.arena.len()
-        {
+    fn page_mut(&mut self, key: K, index: usize) -> &mut P {
+        if index / LINK_PAGE_SIZE >= self.arena.len() {
             return self.far_page_mut(key, index);
         }
-        if self.page(slot).is_none() {
+        if self.page(index).is_none() {
             return self.add_page(key);
         }
-        let (table, index) = match slot {
-            LinkSlot::Lineage(index) => (&mut self.arena, index),
-            LinkSlot::File(file, index) => (&mut self.files[file], index),
-            LinkSlot::Map => unreachable!("map keys have no slot"),
-        };
-        table[index / LINK_PAGE_SIZE]
+        self.arena[index / LINK_PAGE_SIZE]
             .as_deref_mut()
             .expect("link page")
     }
 
     /// `page_mut` when the page of the key is absent: adds the page (and the
-    /// file or block table) first. The key, not its 24-byte `LinkSlot`, is
-    /// passed, so it goes in a register.
+    /// block table) first.
     #[cold]
     #[inline(never)]
     fn add_page(&mut self, key: K) -> &mut P {
-        let (file, index) = match key.new_link_slot() {
-            LinkSlot::Lineage(index) if index < self.flat_ids => {
-                // The flat table stops at `flat_ids`; so does its capacity.
-                let pages = index / LINK_PAGE_SIZE + 1;
-                if pages > self.arena.capacity() {
-                    let capacity =
-                        (2 * self.arena.capacity()).clamp(pages, self.flat_ids / LINK_PAGE_SIZE);
-                    self.arena.reserve_exact(capacity - self.arena.len());
-                }
-                return Self::table_page(&mut self.arena, index);
+        let index = key.new_link_slot();
+        if index < self.flat_ids {
+            // The flat table stops at `flat_ids`; so does its capacity.
+            let pages = index / LINK_PAGE_SIZE + 1;
+            if pages > self.arena.capacity() {
+                let capacity =
+                    (2 * self.arena.capacity()).clamp(pages, self.flat_ids / LINK_PAGE_SIZE);
+                self.arena.reserve_exact(capacity - self.arena.len());
             }
-            LinkSlot::Lineage(index) => far_slot(self.flat_ids, index),
-            LinkSlot::File(file, index) => (file, index),
-            LinkSlot::Map => unreachable!("map keys have no slot"),
-        };
-        if file >= self.files.len() {
-            self.files.resize_with(file + 1, Vec::new);
+            return Self::table_page(&mut self.arena, index);
         }
-        Self::table_page(&mut self.files[file], index)
+        let (block, index) = far_slot(self.flat_ids, index);
+        if block >= self.far.len() {
+            self.far.resize_with(block + 1, Vec::new);
+        }
+        Self::table_page(&mut self.far[block], index)
     }
 
     /// The page of `index` in `table`, added if it is absent.
@@ -835,17 +597,8 @@ impl<K: LinkKey, V: Default, P: LinkPage<V>> LinkStore<K, V, P> {
     /// Go `store.Get(key)`: creates the record on first use.
     #[inline]
     pub fn get(&mut self, key: K) -> &mut V {
-        let slot = key.new_link_slot();
-        if matches!(slot, LinkSlot::Map) {
-            return self.map_get(key);
-        }
-        self.page_mut(key, slot).record_or_default(slot.index())
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn map_get(&mut self, key: K) -> &mut V {
-        self.map.entry(key).or_default()
+        let index = key.new_link_slot();
+        self.page_mut(key, index).record_or_default(index)
     }
 
     /// Go `store.Get(key)` followed by writes to the new record, for a key
@@ -856,61 +609,34 @@ impl<K: LinkKey, V: Default, P: LinkPage<V>> LinkStore<K, V, P> {
     #[inline(always)]
     pub fn insert_new(&mut self, key: K, value: V) -> &mut V {
         debug_assert!(!self.has(key), "insert_new on a key with a record");
-        let slot = key.new_link_slot();
-        if matches!(slot, LinkSlot::Map) {
-            return self.map_insert_new(key, value);
-        }
-        self.page_mut(key, slot).insert_record(slot.index(), value)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn map_insert_new(&mut self, key: K, value: V) -> &mut V {
-        self.map.entry(key).insert_entry(value).into_mut()
+        let index = key.new_link_slot();
+        self.page_mut(key, index).insert_record(index, value)
     }
 
     /// Go `store.Has(key)`.
     #[inline]
     #[must_use]
     pub fn has(&self, key: K) -> bool {
-        match key.link_slot() {
-            LinkSlot::Map => self.map.contains_key(&key),
-            slot => self
-                .page(slot)
-                .is_some_and(|page| page.record(slot.index()).is_some()),
-        }
+        self.try_get(key).is_some()
     }
 
     /// Go `store.TryGet(key)`.
     #[inline]
     #[must_use]
     pub fn try_get(&self, key: K) -> Option<&V> {
-        match key.link_slot() {
-            LinkSlot::Map => self.map.get(&key),
-            slot => self.page(slot)?.record(slot.index()),
-        }
+        let index = key.link_slot();
+        self.page(index)?.record(index)
     }
 
     /// Removes the record of `key` and returns it.
     // PORT: not in Go, whose `core.LinkStore` never deletes. The print
     // scopes of the checker drop the records of freed synthetic nodes.
     pub fn remove(&mut self, key: K) -> Option<V> {
-        match key.link_slot() {
-            LinkSlot::Map => self.map.remove(&key),
-            slot => {
-                if !self.has(key) {
-                    return None;
-                }
-                self.page_mut(key, slot).remove_record(slot.index())
-            }
+        if !self.has(key) {
+            return None;
         }
-    }
-
-    /// True when no key without a slot (a synthetic node, for a `Node` key)
-    /// has a record.
-    #[must_use]
-    pub fn map_is_empty(&self) -> bool {
-        self.map.is_empty()
+        let index = key.link_slot();
+        self.page_mut(key, index).remove_record(index)
     }
 }
 
@@ -923,34 +649,31 @@ mod link_store_tests {
     struct Key(u32);
 
     impl LinkKey for Key {
-        fn link_slot(self) -> LinkSlot {
-            LinkSlot::Lineage(self.0 as usize)
+        fn link_slot(self) -> usize {
+            self.0 as usize
+        }
+        fn new_link_slot(self) -> usize {
+            self.0 as usize
         }
     }
 
     // `get` makes a default record, `insert_new` a record with a value, and
     // `has` and `try_get` see only keys with a record: not the other keys of
-    // a page, a file or the map. File keys, synthetic (map) keys and arena
-    // keys with a boxed value.
+    // a page. Nodes take their index at the first record.
     #[test]
     fn link_store_pages_keep_records_by_key() {
-        let node = |file: u64, local: u64| Node(file << 32 | local);
+        let factory = crate::ast::NodeFactory::new();
+        let [a, b, c] = [(); 3].map(|()| factory.new_token(crate::astdata::SyntaxKind::DotToken));
         let mut nodes = LinkStore::<Node, u32>::default();
-        let a = node(3, 5);
         assert!(!nodes.has(a) && nodes.try_get(a).is_none());
         *nodes.get(a) = 7;
         assert_eq!(nodes.try_get(a), Some(&7));
-        assert!(!nodes.has(node(3, 6)), "a key in the same page");
-        assert_eq!(*nodes.get(node(3, 6)), 0, "get makes a default record");
-        assert!(nodes.has(node(3, 6)));
-        assert!(!nodes.has(node(1, 5)), "a key of another file");
-        let far = node(0, 64 * 1000 + 1);
-        *nodes.insert_new(far, 9) += 1;
-        assert_eq!(nodes.try_get(far), Some(&10));
-        let synthetic = node(u64::from(u32::MAX) - 1, 5);
-        *nodes.get(synthetic) = 4;
-        assert_eq!(nodes.try_get(synthetic), Some(&4));
-        assert!(!nodes.has(node(u64::from(u32::MAX) - 1, 6)));
+        assert!(!nodes.has(b), "a node with no record");
+        assert_eq!(*nodes.get(b), 0, "get makes a default record");
+        assert!(nodes.has(b));
+        *nodes.insert_new(c, 9) += 1;
+        assert_eq!(nodes.try_get(c), Some(&10));
+        assert!(!LinkStore::<Node, u32>::default().has(a), "another store");
 
         let mut symbols = LinkStore::<Key, Box<[u64; 8]>>::default();
         symbols.get(Key(70))[1] = 2;
@@ -1020,7 +743,7 @@ mod link_store_tests {
             assert!(!symbols.has(Key(absent)), "{absent}");
         }
         assert_eq!(symbols.arena.len(), flat_ids / LINK_PAGE_SIZE);
-        let far_entries: usize = symbols.files.iter().map(Vec::len).sum();
+        let far_entries: usize = symbols.far.iter().map(Vec::len).sum();
         assert!(far_entries < 3 * (1 << LINK_BLOCK_SHIFT) / LINK_PAGE_SIZE);
     }
 
@@ -1029,24 +752,24 @@ mod link_store_tests {
     // keys of the page and of the next pages have none.
     #[test]
     fn sparse_link_pages_keep_records_by_key() {
-        let node = |local: u64| Node(2 << 32 | local);
-        let mut nodes = SparseLinkStore::<Node, [u32; 5]>::default();
-        let order: Vec<u64> = (0..64).map(|n| 64 + n * 37 % 64).collect();
+        let node = Key;
+        let mut nodes = SparseLinkStore::<Key, [u32; 5]>::default();
+        let order: Vec<u32> = (0..64).map(|n| 64 + n * 37 % 64).collect();
         for (n, &local) in order.iter().enumerate() {
             assert!(order[n..].iter().all(|&later| !nodes.has(node(later))));
             if n % 2 == 0 {
-                nodes.get(node(local))[0] = local as u32;
+                nodes.get(node(local))[0] = local;
             } else {
-                nodes.insert_new(node(local), [local as u32; 5]);
+                nodes.insert_new(node(local), [local; 5]);
             }
         }
         for &local in &order {
             nodes.get(node(local))[4] += 1;
             let record = nodes.try_get(node(local)).expect("record");
-            assert_eq!(record[0], local as u32);
+            assert_eq!(record[0], local);
             assert_eq!(
                 record[4],
-                if local % 2 == 0 { 1 } else { local as u32 + 1 },
+                if local % 2 == 0 { 1 } else { local + 1 },
                 "{local}"
             );
         }
@@ -1059,20 +782,20 @@ mod link_store_tests {
     // into the freed place.
     #[test]
     fn link_store_remove_keeps_the_other_records() {
-        let node = |local: u64| Node(2 << 32 | local);
-        let mut dense = LinkStore::<Node, u32>::default();
-        let mut sparse = SparseLinkStore::<Node, u32>::default();
+        let node = Key;
+        let mut dense = LinkStore::<Key, u32>::default();
+        let mut sparse = SparseLinkStore::<Key, u32>::default();
         for local in 64..72 {
-            *dense.get(node(local)) = local as u32;
-            *sparse.get(node(local)) = local as u32;
+            *dense.get(node(local)) = local;
+            *sparse.get(node(local)) = local;
         }
         for local in [66, 71, 64, 66, 200] {
-            let want = dense.has(node(local)).then_some(local as u32);
+            let want = dense.has(node(local)).then_some(local);
             assert_eq!(dense.remove(node(local)), want, "dense {local}");
             assert_eq!(sparse.remove(node(local)), want, "sparse {local}");
         }
         for local in 64..72 {
-            let want = (![64, 66, 71].contains(&local)).then_some(local as u32);
+            let want = (![64, 66, 71].contains(&local)).then_some(local);
             assert_eq!(dense.try_get(node(local)).copied(), want, "dense {local}");
             assert_eq!(sparse.try_get(node(local)).copied(), want, "sparse {local}");
         }
@@ -1096,27 +819,6 @@ pub fn go_panic_text(f: impl FnOnce()) -> String {
         Ok(p) => p.message,
         Err(_) => panic!("not a GoPanic"),
     }
-}
-
-/// One version of a loaded source file: one per file id. The file registry
-/// (`ast/store.rs`) owns it from `publish_file_stores` on, or the
-/// `FileVersion` of a freeable file version (lsshells M3b); read it with
-/// `crate::ast::go_file` (a `FileRef` guard) or `crate::ast::with_go_file`.
-/// Program versions that share a file version share this value. Parser
-/// data is ready when the file is published. The binder fills the
-/// `OnceLock` fields once per file version.
-pub struct GoFile {
-    /// The `SourceFile` node. Its nodes live in a node store (`ast::store`).
-    pub root: Node,
-    /// Go `node.Flags` from the parser for each node, indexed by
-    /// `NodeId::index()`. It includes the Go parser context flags.
-    pub parser_flags: Vec<NodeFlags>,
-    /// Go `ast.SourceFile` fields that the parser and program set.
-    pub info: crate::program::SourceFileInfo,
-    /// The binder fields of the nodes that are not in their node records
-    /// (`ast/store.rs`, `NodeRecord`): set by the install with the records.
-    pub node_bind: std::sync::OnceLock<FileNodeBind>,
-    pub file_bind: std::sync::OnceLock<FileBindData>,
 }
 
 /// Go `Program` as the checker sees it: one per program version (Go makes a

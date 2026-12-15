@@ -201,357 +201,357 @@ impl NodeBits {
 }
 
 // The byte offset of a field in each class. 0: the class does not have it.
-static ARGUMENT_LIST: [u8; CLASSES] = [
+pub(super) static ARGUMENT_LIST: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static ASTERISK_TOKEN: [u8; CLASSES] = [
+pub(super) static ASTERISK_TOKEN: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 28, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     24, 0,
 ];
-static ATTRIBUTES: [u8; CLASSES] = [
+pub(super) static ATTRIBUTES: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0,
 ];
-static BODY: [u8; CLASSES] = [
+pub(super) static BODY: [u8; CLASSES] = [
     0, 0, 0, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 52, 52, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 56, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0,
 ];
-static CHILDREN: [u8; CLASSES] = [
+pub(super) static CHILDREN: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 28, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0,
 ];
-static COMMENT: [u8; CLASSES] = [
+pub(super) static COMMENT: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 32, 36, 28, 40, 0, 0, 0, 32,
     36, 32, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 36,
 ];
-static CONDITION: [u8; CLASSES] = [
+pub(super) static CONDITION: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static CONSTRAINT: [u8; CLASSES] = [
+pub(super) static CONSTRAINT: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static DOT_DOT_DOT_TOKEN: [u8; CLASSES] = [
+pub(super) static DOT_DOT_DOT_TOKEN: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 28, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static ELEMENT_LIST: [u8; CLASSES] = [
+pub(super) static ELEMENT_LIST: [u8; CLASSES] = [
     0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static END_FLOW_NODE: [u8; CLASSES] = [
+pub(super) static END_FLOW_NODE: [u8; CLASSES] = [
     0, 0, 0, 68, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 76, 72, 68, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 76, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0,
 ];
-static EXPRESSION: [u8; CLASSES] = [
+pub(super) static EXPRESSION: [u8; CLASSES] = [
     0, 0, 0, 0, 24, 24, 0, 0, 0, 0, 0, 24, 0, 0, 24, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 28, 24, 0, 0,
     32, 0, 0, 24, 24, 32, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0,
     0, 0, 24, 0, 0, 0, 24, 0, 0, 0, 24, 24, 0, 0, 24, 0, 0, 0, 0, 0, 24, 0, 0, 0, 28, 0, 0, 36, 0,
     0, 0, 0, 0, 0, 24, 24, 28, 0,
 ];
-static FLOW_NODE: [u8; CLASSES] = [
+pub(super) static FLOW_NODE: [u8; CLASSES] = [
     0, 0, 0, 64, 0, 0, 0, 0, 48, 36, 28, 0, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 24, 32, 36, 44, 0,
     40, 44, 0, 28, 0, 48, 48, 72, 68, 64, 0, 28, 36, 0, 0, 0, 44, 44, 0, 0, 0, 0, 52, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 32, 72, 0, 32, 28, 60, 0, 0,
     36, 0, 0, 0, 0, 0, 36, 0, 0, 32, 28, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 56, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 32, 32, 32, 0, 0,
 ];
-static FULL_SIGNATURE: [u8; CLASSES] = [
+pub(super) static FULL_SIGNATURE: [u8; CLASSES] = [
     0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 52, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 48, 48, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0, 52, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 52, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0,
 ];
-static HEAD: [u8; CLASSES] = [
+pub(super) static HEAD: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0,
 ];
-static HERITAGE_CLAUSES: [u8; CLASSES] = [
+pub(super) static HERITAGE_CLAUSES: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static IMPORT_CLAUSE: [u8; CLASSES] = [
+pub(super) static IMPORT_CLAUSE: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0,
 ];
-static INITIALIZER: [u8; CLASSES] = [
+pub(super) static INITIALIZER: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0,
     0, 0, 0, 28, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 44, 0, 0,
     40, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 0,
     0, 0, 0, 0,
 ];
-static KNOWN_FACTS: [u8; CLASSES] = [
+pub(super) static KNOWN_FACTS: [u8; CLASSES] = [
     0, 28, 0, 72, 0, 0, 0, 48, 52, 40, 0, 44, 0, 36, 36, 40, 64, 60, 48, 28, 44, 0, 68, 0, 0, 36,
     40, 48, 36, 44, 48, 40, 0, 32, 52, 52, 84, 80, 72, 32, 0, 40, 32, 32, 44, 48, 48, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 36, 0, 36, 32, 36, 0, 0, 0, 0, 36, 80,
     0, 0, 32, 68, 0, 0, 0, 0, 36, 0, 52, 0, 40, 48, 0, 36, 32, 0, 52, 44, 0, 36, 0, 0, 0, 40, 32,
     0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48, 28, 36, 36, 36, 0, 0,
 ];
-static LABEL: [u8; CLASSES] = [
+pub(super) static LABEL: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static LEFT: [u8; CLASSES] = [
+pub(super) static LEFT: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static LITERAL: [u8; CLASSES] = [
+pub(super) static LITERAL: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static LITERAL_TEXT: [u8; CLASSES] = [
+pub(super) static LITERAL_TEXT: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0,
     0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0,
 ];
-static LOCAL_SYMBOL: [u8; CLASSES] = [
+pub(super) static LOCAL_SYMBOL: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0, 48, 48, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0,
     0, 36, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 40, 0, 40, 0, 0, 0, 0, 48, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48, 0, 0, 0, 32, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0, 44,
     0, 0, 0, 0, 0, 0,
 ];
-static LOCALS: [u8; CLASSES] = [
+pub(super) static LOCALS: [u8; CLASSES] = [
     0, 0, 0, 56, 0, 0, 0, 0, 0, 28, 0, 0, 40, 28, 0, 32, 52, 52, 36, 0, 0, 40, 52, 44, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 40, 40, 64, 60, 56, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 52, 0, 64, 52, 0, 0, 52, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
-static MEMBER_LIST: [u8; CLASSES] = [
+pub(super) static MEMBER_LIST: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0,
 ];
-static MODIFIERS: [u8; CLASSES] = [
+pub(super) static MODIFIERS: [u8; CLASSES] = [
     0, 0, 0, 24, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 24, 24, 24, 0, 0, 0, 24, 24, 0, 0, 0, 24, 0,
     24, 24, 0, 0, 0, 0, 0, 24, 24, 24, 0, 0, 0, 0, 0, 0, 24, 24, 0, 24, 0, 0, 24, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 24, 24, 0, 24, 0, 0, 24, 0,
     0, 0, 24, 0, 0, 24, 24, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 24,
     0, 0, 0, 0, 0, 24, 0, 0, 0, 0,
 ];
-static MODULE_SPECIFIER: [u8; CLASSES] = [
+pub(super) static MODULE_SPECIFIER: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static NAME: [u8; CLASSES] = [
+pub(super) static NAME: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 28, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 24, 0,
     0, 28, 0, 0, 0, 0, 32, 32, 28, 0, 0, 0, 24, 0, 24, 0, 28, 0, 0, 0, 0, 28, 0, 0, 0, 32, 0, 0,
     24, 24, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 24, 32, 28, 0, 0, 28, 28, 24,
     28, 24, 0, 0, 32, 0, 32, 28, 28, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0,
     0, 0, 28, 0, 0, 0, 24, 0, 0, 0, 0, 0, 32,
 ];
-static NEXT_CONTAINER: [u8; CLASSES] = [
+pub(super) static NEXT_CONTAINER: [u8; CLASSES] = [
     0, 0, 0, 60, 0, 0, 0, 0, 0, 32, 0, 0, 44, 32, 0, 36, 56, 56, 40, 0, 0, 44, 56, 48, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 44, 44, 68, 64, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 56, 0, 68, 56, 0, 0, 56, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 52, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0,
 ];
-static OPERATOR: [u8; CLASSES] = [
+pub(super) static OPERATOR: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static OWN_QUESTION_TOKEN: [u8; CLASSES] = [
+pub(super) static OWN_QUESTION_TOKEN: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 36, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static PARAMETER_LIST: [u8; CLASSES] = [
+pub(super) static PARAMETER_LIST: [u8; CLASSES] = [
     0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 32, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 40, 40, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 44, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0,
 ];
-static POSTFIX_TOKEN: [u8; CLASSES] = [
+pub(super) static POSTFIX_TOKEN: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32,
     32, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0,
 ];
-static PROPERTY_NAME: [u8; CLASSES] = [
+pub(super) static PROPERTY_NAME: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static QUESTION_DOT_TOKEN: [u8; CLASSES] = [
+pub(super) static QUESTION_DOT_TOKEN: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0,
 ];
-static RETURN_FLOW_NODE: [u8; CLASSES] = [
+pub(super) static RETURN_FLOW_NODE: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 44, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 80, 76, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static RIGHT: [u8; CLASSES] = [
+pub(super) static RIGHT: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static STATEMENT: [u8; CLASSES] = [
+pub(super) static STATEMENT: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0,
     0, 0, 0, 36, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     28, 28, 0, 0,
 ];
-static STATEMENT_LIST: [u8; CLASSES] = [
+pub(super) static STATEMENT_LIST: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0,
 ];
-static SYMBOL: [u8; CLASSES] = [
+pub(super) static SYMBOL: [u8; CLASSES] = [
     0, 0, 0, 52, 0, 0, 0, 44, 40, 0, 0, 40, 36, 0, 0, 0, 44, 44, 32, 0, 0, 0, 48, 40, 0, 0, 0, 36,
     32, 36, 40, 32, 0, 0, 0, 0, 56, 56, 52, 0, 0, 0, 0, 0, 36, 40, 36, 0, 36, 0, 0, 44, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48, 0, 60, 48, 28, 0, 44, 40,
     28, 32, 28, 0, 32, 48, 0, 0, 44, 44, 0, 0, 24, 48, 32, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     40, 0, 28, 0, 44, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0,
 ];
-static TAG_NAME: [u8; CLASSES] = [
+pub(super) static TAG_NAME: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 24, 24, 24, 0, 0, 0, 24,
     24, 24, 24, 0, 0, 0, 24, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 24,
 ];
-static TEMPLATE_FLAGS: [u8; CLASSES] = [
+pub(super) static TEMPLATE_FLAGS: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static TEMPLATE_SPANS: [u8; CLASSES] = [
+pub(super) static TEMPLATE_SPANS: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0,
 ];
-static TOKEN: [u8; CLASSES] = [
+pub(super) static TOKEN: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0,
 ];
-static TYPE: [u8; CLASSES] = [
+pub(super) static TYPE: [u8; CLASSES] = [
     0, 0, 0, 36, 28, 0, 0, 32, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 36, 0, 0, 0, 0, 0,
     28, 0, 0, 0, 0, 0, 0, 44, 44, 40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 24, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 48, 44, 0, 0, 0, 36, 0, 0, 0, 0,
     0, 40, 0, 0, 36, 36, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 36, 24, 0, 24, 0,
     32, 0, 0, 32, 0, 0, 0, 0, 0, 28,
 ];
-static TYPE_ARGUMENT_LIST: [u8; CLASSES] = [
+pub(super) static TYPE_ARGUMENT_LIST: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 28, 0, 0, 0,
     0, 0, 0, 0,
 ];
-static TYPE_EXPRESSION: [u8; CLASSES] = [
+pub(super) static TYPE_EXPRESSION: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 28, 32,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     28,
 ];
-static TYPE_PARAMETER: [u8; CLASSES] = [
+pub(super) static TYPE_PARAMETER: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0,
 ];
-static TYPE_PARAMETER_LIST: [u8; CLASSES] = [
+pub(super) static TYPE_PARAMETER_LIST: [u8; CLASSES] = [
     0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 32, 32, 0, 0, 0, 0, 28, 28, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 36, 36, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 48, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 36, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0,
 ];
-static TYPES: [u8; CLASSES] = [
+pub(super) static TYPES: [u8; CLASSES] = [
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -759,8 +759,8 @@ impl Node {
         self.row(&INITIALIZER)
     }
     #[inline]
-    pub fn js_doc_property_tags(self) -> NodeList {
-        self.one(66, 24)
+    pub fn js_doc_property_tags(self) -> NodeSlice {
+        self.one::<NodeList>(66, 24).nodes()
     }
     #[inline]
     pub fn keyword(self) -> SyntaxKind {
@@ -935,8 +935,8 @@ impl Node {
         self.row(&SYMBOL)
     }
     #[inline]
-    pub fn syntax_children(self) -> NodeList {
-        self.one(102, 24)
+    pub fn syntax_children(self) -> NodeSlice {
+        self.one::<NodeList>(102, 24).nodes()
     }
     #[inline]
     pub fn synthetic_type(self) -> TypeId {
@@ -1131,7 +1131,7 @@ impl Node {
 #[allow(clippy::too_many_arguments)]
 impl NodeFactory {
     pub fn new_array_literal_expression(&self, elements: NodeList, multi_line: bool) -> Node {
-        self.make(
+        self.make_with(
             K::ArrayLiteralExpression,
             NodeBits::MULTI_LINE.when(multi_line),
             NodeFlags::NONE,
@@ -1144,7 +1144,7 @@ impl NodeFactory {
         elements: NodeList,
         multi_line: bool,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::MULTI_LINE.when(multi_line),
             node.flags(),
@@ -1152,15 +1152,10 @@ impl NodeFactory {
         )
     }
     pub fn new_array_type_node(&self, element_type: Node) -> Node {
-        self.make(
-            K::ArrayType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[element_type.bits()],
-        )
+        self.make(K::ArrayType, &[element_type.bits()])
     }
     pub fn update_array_type_node(&self, node: Node, element_type: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[element_type.bits()])
+        self.update(node, &[element_type.bits()])
     }
     pub fn new_arrow_function(
         &self,
@@ -1174,8 +1169,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ArrowFunction,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 type_parameters.bits(),
@@ -1200,8 +1193,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 type_parameters.bits(),
@@ -1214,38 +1205,21 @@ impl NodeFactory {
         )
     }
     pub fn new_as_expression(&self, expression: Node, type_node: Node) -> Node {
-        self.make(
-            K::AsExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits(), type_node.bits()],
-        )
+        self.make(K::AsExpression, &[expression.bits(), type_node.bits()])
     }
     pub fn update_as_expression(&self, node: Node, expression: Node, type_node: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[expression.bits(), type_node.bits()],
-        )
+        self.update(node, &[expression.bits(), type_node.bits()])
     }
     pub fn new_await_expression(&self, expression: Node) -> Node {
-        self.make(
-            K::AwaitExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::AwaitExpression, &[expression.bits()])
     }
     pub fn update_await_expression(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_big_int_literal(&self, text: impl AsRef<str>, token_flags: TokenFlags) -> Node {
         self.count_text();
         self.make(
             K::BigIntLiteral,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 self.text(text.as_ref()),
                 token_flags_word(token_flags & TokenFlags::NUMERIC_LITERAL_FLAGS),
@@ -1262,8 +1236,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::BinaryExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 left.bits(),
@@ -1284,8 +1256,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 left.bits(),
@@ -1304,8 +1274,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::BindingElement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 dot_dot_dot_token.bits(),
                 property_name.bits(),
@@ -1324,8 +1292,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 dot_dot_dot_token.bits(),
                 property_name.bits(),
@@ -1335,13 +1301,13 @@ impl NodeFactory {
         )
     }
     pub fn new_binding_pattern(&self, kind: SyntaxKind, elements: NodeList) -> Node {
-        self.make(kind, NodeBits::NONE, NodeFlags::NONE, &[elements.bits()])
+        self.make(kind, &[elements.bits()])
     }
     pub fn update_binding_pattern(&self, node: Node, elements: NodeList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[elements.bits()])
+        self.update(node, &[elements.bits()])
     }
     pub fn new_block(&self, statements: NodeList, multi_line: bool) -> Node {
-        self.make(
+        self.make_with(
             K::Block,
             NodeBits::MULTI_LINE.when(multi_line),
             NodeFlags::NONE,
@@ -1349,7 +1315,7 @@ impl NodeFactory {
         )
     }
     pub fn update_block(&self, node: Node, statements: NodeList, multi_line: bool) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::MULTI_LINE.when(multi_line),
             node.flags(),
@@ -1357,15 +1323,10 @@ impl NodeFactory {
         )
     }
     pub fn new_break_statement(&self, label: Node) -> Node {
-        self.make(
-            K::BreakStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[label.bits()],
-        )
+        self.make(K::BreakStatement, &[label.bits()])
     }
     pub fn update_break_statement(&self, node: Node, label: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[label.bits()])
+        self.update(node, &[label.bits()])
     }
     pub fn new_call_expression(
         &self,
@@ -1375,7 +1336,7 @@ impl NodeFactory {
         arguments: NodeList,
         flags: NodeFlags,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::CallExpression,
             NodeBits::NONE,
             flags & NodeFlags::OPTIONAL_CHAIN,
@@ -1396,7 +1357,7 @@ impl NodeFactory {
         arguments: NodeList,
         flags: NodeFlags,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::NONE,
             flags,
@@ -1416,8 +1377,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::CallSignature,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[type_parameters.bits(), parameters.bits(), type_node.bits()],
         )
     }
@@ -1430,21 +1389,14 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[type_parameters.bits(), parameters.bits(), type_node.bits()],
         )
     }
     pub fn new_case_block(&self, clauses: NodeList) -> Node {
-        self.make(
-            K::CaseBlock,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[clauses.bits()],
-        )
+        self.make(K::CaseBlock, &[clauses.bits()])
     }
     pub fn update_case_block(&self, node: Node, clauses: NodeList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[clauses.bits()])
+        self.update(node, &[clauses.bits()])
     }
     pub fn new_case_or_default_clause(
         &self,
@@ -1452,12 +1404,7 @@ impl NodeFactory {
         expression: Node,
         statements: NodeList,
     ) -> Node {
-        self.make(
-            kind,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits(), statements.bits()],
-        )
+        self.make(kind, &[expression.bits(), statements.bits()])
     }
     pub fn update_case_or_default_clause(
         &self,
@@ -1465,28 +1412,13 @@ impl NodeFactory {
         expression: Node,
         statements: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[expression.bits(), statements.bits()],
-        )
+        self.update(node, &[expression.bits(), statements.bits()])
     }
     pub fn new_catch_clause(&self, variable_declaration: Node, block: Node) -> Node {
-        self.make(
-            K::CatchClause,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[variable_declaration.bits(), block.bits()],
-        )
+        self.make(K::CatchClause, &[variable_declaration.bits(), block.bits()])
     }
     pub fn update_catch_clause(&self, node: Node, variable_declaration: Node, block: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[variable_declaration.bits(), block.bits()],
-        )
+        self.update(node, &[variable_declaration.bits(), block.bits()])
     }
     pub fn new_class_declaration(
         &self,
@@ -1498,8 +1430,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ClassDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -1520,8 +1450,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -1541,8 +1469,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ClassExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -1563,8 +1489,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -1577,8 +1501,6 @@ impl NodeFactory {
     pub fn new_class_static_block_declaration(&self, modifiers: ModifierList, body: Node) -> Node {
         self.make(
             K::ClassStaticBlockDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[modifiers.bits(), body.bits()],
         )
     }
@@ -1588,23 +1510,13 @@ impl NodeFactory {
         modifiers: ModifierList,
         body: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[modifiers.bits(), body.bits()],
-        )
+        self.update(node, &[modifiers.bits(), body.bits()])
     }
     pub fn new_computed_property_name(&self, expression: Node) -> Node {
-        self.make(
-            K::ComputedPropertyName,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::ComputedPropertyName, &[expression.bits()])
     }
     pub fn update_computed_property_name(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_conditional_expression(
         &self,
@@ -1616,8 +1528,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ConditionalExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 condition.bits(),
                 question_token.bits(),
@@ -1638,8 +1548,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 condition.bits(),
                 question_token.bits(),
@@ -1658,8 +1566,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ConditionalType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 check_type.bits(),
                 extends_type.bits(),
@@ -1678,8 +1584,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 check_type.bits(),
                 extends_type.bits(),
@@ -1696,8 +1600,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ConstructSignature,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[type_parameters.bits(), parameters.bits(), type_node.bits()],
         )
     }
@@ -1710,8 +1612,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[type_parameters.bits(), parameters.bits(), type_node.bits()],
         )
     }
@@ -1726,8 +1626,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::Constructor,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 type_parameters.bits(),
@@ -1750,8 +1648,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 type_parameters.bits(),
@@ -1771,8 +1667,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ConstructorType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 type_parameters.bits(),
@@ -1791,8 +1685,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 type_parameters.bits(),
@@ -1802,56 +1694,31 @@ impl NodeFactory {
         )
     }
     pub fn new_continue_statement(&self, label: Node) -> Node {
-        self.make(
-            K::ContinueStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[label.bits()],
-        )
+        self.make(K::ContinueStatement, &[label.bits()])
     }
     pub fn update_continue_statement(&self, node: Node, label: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[label.bits()])
+        self.update(node, &[label.bits()])
     }
     pub fn new_debugger_statement(&self) -> Node {
-        self.make(K::DebuggerStatement, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(K::DebuggerStatement, &[])
     }
     pub fn new_decorator(&self, expression: Node) -> Node {
-        self.make(
-            K::Decorator,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::Decorator, &[expression.bits()])
     }
     pub fn update_decorator(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_delete_expression(&self, expression: Node) -> Node {
-        self.make(
-            K::DeleteExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::DeleteExpression, &[expression.bits()])
     }
     pub fn update_delete_expression(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_do_statement(&self, statement: Node, expression: Node) -> Node {
-        self.make(
-            K::DoStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[statement.bits(), expression.bits()],
-        )
+        self.make(K::DoStatement, &[statement.bits(), expression.bits()])
     }
     pub fn update_do_statement(&self, node: Node, statement: Node, expression: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[statement.bits(), expression.bits()],
-        )
+        self.update(node, &[statement.bits(), expression.bits()])
     }
     pub fn new_element_access_expression(
         &self,
@@ -1860,7 +1727,7 @@ impl NodeFactory {
         argument_expression: Node,
         flags: NodeFlags,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::ElementAccessExpression,
             NodeBits::NONE,
             flags & NodeFlags::OPTIONAL_CHAIN,
@@ -1879,7 +1746,7 @@ impl NodeFactory {
         argument_expression: Node,
         flags: NodeFlags,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::NONE,
             flags,
@@ -1891,7 +1758,7 @@ impl NodeFactory {
         )
     }
     pub fn new_empty_statement(&self) -> Node {
-        self.make(K::EmptyStatement, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(K::EmptyStatement, &[])
     }
     pub fn new_enum_declaration(
         &self,
@@ -1901,8 +1768,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::EnumDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[modifiers.bits(), name.bits(), members.bits()],
         )
     }
@@ -1913,28 +1778,13 @@ impl NodeFactory {
         name: Node,
         members: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[modifiers.bits(), name.bits(), members.bits()],
-        )
+        self.update(node, &[modifiers.bits(), name.bits(), members.bits()])
     }
     pub fn new_enum_member(&self, name: Node, initializer: Node) -> Node {
-        self.make(
-            K::EnumMember,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[name.bits(), initializer.bits()],
-        )
+        self.make(K::EnumMember, &[name.bits(), initializer.bits()])
     }
     pub fn update_enum_member(&self, node: Node, name: Node, initializer: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[name.bits(), initializer.bits()],
-        )
+        self.update(node, &[name.bits(), initializer.bits()])
     }
     pub fn new_export_assignment(
         &self,
@@ -1943,7 +1793,7 @@ impl NodeFactory {
         type_node: Node,
         expression: Node,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::ExportAssignment,
             NodeBits::IS_EXPORT_EQUALS.when(is_export_equals),
             NodeFlags::NONE,
@@ -1958,7 +1808,7 @@ impl NodeFactory {
         type_node: Node,
         expression: Node,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::IS_EXPORT_EQUALS.when(is_export_equals),
             node.flags(),
@@ -1973,7 +1823,7 @@ impl NodeFactory {
         module_specifier: Node,
         attributes: Node,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::ExportDeclaration,
             NodeBits::IS_TYPE_ONLY.when(is_type_only),
             NodeFlags::NONE,
@@ -1994,7 +1844,7 @@ impl NodeFactory {
         module_specifier: Node,
         attributes: Node,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::IS_TYPE_ONLY.when(is_type_only),
             node.flags(),
@@ -2012,7 +1862,7 @@ impl NodeFactory {
         property_name: Node,
         name: Node,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::ExportSpecifier,
             NodeBits::IS_TYPE_ONLY.when(is_type_only),
             NodeFlags::NONE,
@@ -2026,7 +1876,7 @@ impl NodeFactory {
         property_name: Node,
         name: Node,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::IS_TYPE_ONLY.when(is_type_only),
             node.flags(),
@@ -2034,15 +1884,10 @@ impl NodeFactory {
         )
     }
     pub fn new_expression_statement(&self, expression: Node) -> Node {
-        self.make(
-            K::ExpressionStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::ExpressionStatement, &[expression.bits()])
     }
     pub fn update_expression_statement(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_expression_with_type_arguments(
         &self,
@@ -2051,8 +1896,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ExpressionWithTypeArguments,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[expression.bits(), type_arguments.bits()],
         )
     }
@@ -2062,23 +1905,13 @@ impl NodeFactory {
         expression: Node,
         type_arguments: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[expression.bits(), type_arguments.bits()],
-        )
+        self.update(node, &[expression.bits(), type_arguments.bits()])
     }
     pub fn new_external_module_reference(&self, expression: Node) -> Node {
-        self.make(
-            K::ExternalModuleReference,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::ExternalModuleReference, &[expression.bits()])
     }
     pub fn update_external_module_reference(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_for_in_or_of_statement(
         &self,
@@ -2090,8 +1923,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             kind,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 await_modifier.bits(),
                 initializer.bits(),
@@ -2110,8 +1941,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 await_modifier.bits(),
                 initializer.bits(),
@@ -2129,8 +1958,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ForStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 initializer.bits(),
                 condition.bits(),
@@ -2149,8 +1976,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 initializer.bits(),
                 condition.bits(),
@@ -2172,8 +1997,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::FunctionDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 asterisk_token.bits(),
@@ -2200,8 +2023,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 asterisk_token.bits(),
@@ -2227,8 +2048,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::FunctionExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 asterisk_token.bits(),
@@ -2255,8 +2074,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 asterisk_token.bits(),
@@ -2277,8 +2094,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::FunctionType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[type_parameters.bits(), parameters.bits(), type_node.bits()],
         )
     }
@@ -2291,8 +2106,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[type_parameters.bits(), parameters.bits(), type_node.bits()],
         )
     }
@@ -2308,8 +2121,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::GetAccessor,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -2334,8 +2145,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -2348,29 +2157,14 @@ impl NodeFactory {
         )
     }
     pub fn new_heritage_clause(&self, token: SyntaxKind, types: NodeList) -> Node {
-        self.make(
-            K::HeritageClause,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[types.bits(), u32::from(token.0)],
-        )
+        self.make(K::HeritageClause, &[types.bits(), u32::from(token.0)])
     }
     pub fn update_heritage_clause(&self, node: Node, token: SyntaxKind, types: NodeList) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[types.bits(), u32::from(token.0)],
-        )
+        self.update(node, &[types.bits(), u32::from(token.0)])
     }
     pub fn new_identifier(&self, text: impl AsRef<str>) -> Node {
         self.count_text();
-        self.make(
-            K::Identifier,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[Name::from(text.as_ref()).id()],
-        )
+        self.make(K::Identifier, &[Name::from(text.as_ref()).id()])
     }
     pub fn new_if_statement(
         &self,
@@ -2380,8 +2174,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::IfStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 expression.bits(),
                 then_statement.bits(),
@@ -2398,8 +2190,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 expression.bits(),
                 then_statement.bits(),
@@ -2408,20 +2198,10 @@ impl NodeFactory {
         )
     }
     pub fn new_import_attribute(&self, name: Node, value: Node) -> Node {
-        self.make(
-            K::ImportAttribute,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[name.bits(), value.bits()],
-        )
+        self.make(K::ImportAttribute, &[name.bits(), value.bits()])
     }
     pub fn update_import_attribute(&self, node: Node, name: Node, value: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[name.bits(), value.bits()],
-        )
+        self.update(node, &[name.bits(), value.bits()])
     }
     pub fn new_import_attributes(
         &self,
@@ -2429,7 +2209,7 @@ impl NodeFactory {
         attributes: NodeList,
         multi_line: bool,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::ImportAttributes,
             NodeBits::MULTI_LINE.when(multi_line),
             NodeFlags::NONE,
@@ -2443,7 +2223,7 @@ impl NodeFactory {
         attributes: NodeList,
         multi_line: bool,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::MULTI_LINE.when(multi_line),
             node.flags(),
@@ -2458,8 +2238,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ImportClause,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 name.bits(),
                 named_bindings.bits(),
@@ -2476,8 +2254,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 name.bits(),
                 named_bindings.bits(),
@@ -2494,8 +2270,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ImportDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 import_clause.bits(),
@@ -2514,8 +2288,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 import_clause.bits(),
@@ -2531,7 +2303,7 @@ impl NodeFactory {
         name: Node,
         module_reference: Node,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::ImportEqualsDeclaration,
             NodeBits::IS_TYPE_ONLY.when(is_type_only),
             NodeFlags::NONE,
@@ -2546,7 +2318,7 @@ impl NodeFactory {
         name: Node,
         module_reference: Node,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::IS_TYPE_ONLY.when(is_type_only),
             node.flags(),
@@ -2559,7 +2331,7 @@ impl NodeFactory {
         property_name: Node,
         name: Node,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::ImportSpecifier,
             NodeBits::IS_TYPE_ONLY.when(is_type_only),
             NodeFlags::NONE,
@@ -2573,7 +2345,7 @@ impl NodeFactory {
         property_name: Node,
         name: Node,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::IS_TYPE_ONLY.when(is_type_only),
             node.flags(),
@@ -2588,7 +2360,7 @@ impl NodeFactory {
         qualifier: Node,
         type_arguments: NodeList,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::ImportType,
             NodeBits::IS_TYPE_OF.when(is_type_of),
             NodeFlags::NONE,
@@ -2609,7 +2381,7 @@ impl NodeFactory {
         qualifier: Node,
         type_arguments: NodeList,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::IS_TYPE_OF.when(is_type_of),
             node.flags(),
@@ -2629,8 +2401,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::IndexSignature,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[modifiers.bits(), parameters.bits(), type_node.bits()],
         )
     }
@@ -2643,16 +2413,12 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[modifiers.bits(), parameters.bits(), type_node.bits()],
         )
     }
     pub fn new_indexed_access_type_node(&self, object_type: Node, index_type: Node) -> Node {
         self.make(
             K::IndexedAccessType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[object_type.bits(), index_type.bits()],
         )
     }
@@ -2662,23 +2428,13 @@ impl NodeFactory {
         object_type: Node,
         index_type: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[object_type.bits(), index_type.bits()],
-        )
+        self.update(node, &[object_type.bits(), index_type.bits()])
     }
     pub fn new_infer_type_node(&self, type_parameter: Node) -> Node {
-        self.make(
-            K::InferType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_parameter.bits()],
-        )
+        self.make(K::InferType, &[type_parameter.bits()])
     }
     pub fn update_infer_type_node(&self, node: Node, type_parameter: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[type_parameter.bits()])
+        self.update(node, &[type_parameter.bits()])
     }
     pub fn new_interface_declaration(
         &self,
@@ -2690,8 +2446,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::InterfaceDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -2712,8 +2466,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -2724,34 +2476,19 @@ impl NodeFactory {
         )
     }
     pub fn new_intersection_type_node(&self, types: NodeList) -> Node {
-        self.make(
-            K::IntersectionType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[types.bits()],
-        )
+        self.make(K::IntersectionType, &[types.bits()])
     }
     pub fn update_intersection_type_node(&self, node: Node, types: NodeList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[types.bits()])
+        self.update(node, &[types.bits()])
     }
     pub fn new_js_doc(&self, comment: NodeList, tags: NodeList) -> Node {
-        self.make(
-            K::JsDoc,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[comment.bits(), tags.bits()],
-        )
+        self.make(K::JsDoc, &[comment.bits(), tags.bits()])
     }
     pub fn update_js_doc(&self, node: Node, comment: NodeList, tags: NodeList) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[comment.bits(), tags.bits()],
-        )
+        self.update(node, &[comment.bits(), tags.bits()])
     }
     pub fn new_js_doc_all_type(&self) -> Node {
-        self.make(K::JsDocAllType, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(K::JsDocAllType, &[])
     }
     pub fn new_js_doc_augments_tag(
         &self,
@@ -2761,8 +2498,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocAugmentsTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), class_name.bits(), comment.bits()],
         )
     }
@@ -2773,12 +2508,7 @@ impl NodeFactory {
         class_name: Node,
         comment: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[tag_name.bits(), class_name.bits(), comment.bits()],
-        )
+        self.update(node, &[tag_name.bits(), class_name.bits(), comment.bits()])
     }
     pub fn new_js_doc_callback_tag(
         &self,
@@ -2789,8 +2519,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocCallbackTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 tag_name.bits(),
                 type_expression.bits(),
@@ -2809,8 +2537,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 tag_name.bits(),
                 type_expression.bits(),
@@ -2820,12 +2546,7 @@ impl NodeFactory {
         )
     }
     pub fn new_js_doc_deprecated_tag(&self, tag_name: Node, comment: NodeList) -> Node {
-        self.make(
-            K::JsDocDeprecatedTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.make(K::JsDocDeprecatedTag, &[tag_name.bits(), comment.bits()])
     }
     pub fn update_js_doc_deprecated_tag(
         &self,
@@ -2833,12 +2554,7 @@ impl NodeFactory {
         tag_name: Node,
         comment: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.update(node, &[tag_name.bits(), comment.bits()])
     }
     pub fn new_js_doc_implements_tag(
         &self,
@@ -2848,8 +2564,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocImplementsTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), class_name.bits(), comment.bits()],
         )
     }
@@ -2860,12 +2574,7 @@ impl NodeFactory {
         class_name: Node,
         comment: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[tag_name.bits(), class_name.bits(), comment.bits()],
-        )
+        self.update(node, &[tag_name.bits(), class_name.bits(), comment.bits()])
     }
     pub fn new_js_doc_import_tag(
         &self,
@@ -2877,8 +2586,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocImportTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 tag_name.bits(),
                 import_clause.bits(),
@@ -2899,8 +2606,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 tag_name.bits(),
                 import_clause.bits(),
@@ -2912,98 +2617,48 @@ impl NodeFactory {
     }
     pub fn new_js_doc_link(&self, name: Node, text: Vec<String>) -> Node {
         self.count_text();
-        self.make(
-            K::JsDocLink,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[name.bits(), self.text(&text.concat())],
-        )
+        self.make(K::JsDocLink, &[name.bits(), self.text(&text.concat())])
     }
     pub fn update_js_doc_link(&self, node: Node, name: Node, text: &str) -> Node {
-        self.update_text(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[name.bits(), self.same_text(node, text)],
-        )
+        self.update_text(node, &[name.bits(), self.same_text(node, text)])
     }
     pub fn new_js_doc_link_code(&self, name: Node, text: Vec<String>) -> Node {
         self.count_text();
-        self.make(
-            K::JsDocLinkCode,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[name.bits(), self.text(&text.concat())],
-        )
+        self.make(K::JsDocLinkCode, &[name.bits(), self.text(&text.concat())])
     }
     pub fn update_js_doc_link_code(&self, node: Node, name: Node, text: &str) -> Node {
-        self.update_text(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[name.bits(), self.same_text(node, text)],
-        )
+        self.update_text(node, &[name.bits(), self.same_text(node, text)])
     }
     pub fn new_js_doc_link_plain(&self, name: Node, text: Vec<String>) -> Node {
         self.count_text();
-        self.make(
-            K::JsDocLinkPlain,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[name.bits(), self.text(&text.concat())],
-        )
+        self.make(K::JsDocLinkPlain, &[name.bits(), self.text(&text.concat())])
     }
     pub fn update_js_doc_link_plain(&self, node: Node, name: Node, text: &str) -> Node {
-        self.update_text(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[name.bits(), self.same_text(node, text)],
-        )
+        self.update_text(node, &[name.bits(), self.same_text(node, text)])
     }
     pub fn new_js_doc_name_reference(&self, name: Node) -> Node {
-        self.make(
-            K::JsDocNameReference,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[name.bits()],
-        )
+        self.make(K::JsDocNameReference, &[name.bits()])
     }
     pub fn update_js_doc_name_reference(&self, node: Node, name: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[name.bits()])
+        self.update(node, &[name.bits()])
     }
     pub fn new_js_doc_non_nullable_type(&self, type_node: Node) -> Node {
-        self.make(
-            K::JsDocNonNullableType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_node.bits()],
-        )
+        self.make(K::JsDocNonNullableType, &[type_node.bits()])
     }
     pub fn update_js_doc_non_nullable_type(&self, node: Node, type_node: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[type_node.bits()])
+        self.update(node, &[type_node.bits()])
     }
     pub fn new_js_doc_nullable_type(&self, type_node: Node) -> Node {
-        self.make(
-            K::JsDocNullableType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_node.bits()],
-        )
+        self.make(K::JsDocNullableType, &[type_node.bits()])
     }
     pub fn update_js_doc_nullable_type(&self, node: Node, type_node: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[type_node.bits()])
+        self.update(node, &[type_node.bits()])
     }
     pub fn new_js_doc_optional_type(&self, type_node: Node) -> Node {
-        self.make(
-            K::JsDocOptionalType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_node.bits()],
-        )
+        self.make(K::JsDocOptionalType, &[type_node.bits()])
     }
     pub fn update_js_doc_optional_type(&self, node: Node, type_node: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[type_node.bits()])
+        self.update(node, &[type_node.bits()])
     }
     pub fn new_js_doc_overload_tag(
         &self,
@@ -3013,8 +2668,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocOverloadTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
@@ -3027,18 +2680,11 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
     pub fn new_js_doc_override_tag(&self, tag_name: Node, comment: NodeList) -> Node {
-        self.make(
-            K::JsDocOverrideTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.make(K::JsDocOverrideTag, &[tag_name.bits(), comment.bits()])
     }
     pub fn update_js_doc_override_tag(
         &self,
@@ -3046,36 +2692,16 @@ impl NodeFactory {
         tag_name: Node,
         comment: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.update(node, &[tag_name.bits(), comment.bits()])
     }
     pub fn new_js_doc_private_tag(&self, tag_name: Node, comment: NodeList) -> Node {
-        self.make(
-            K::JsDocPrivateTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.make(K::JsDocPrivateTag, &[tag_name.bits(), comment.bits()])
     }
     pub fn update_js_doc_private_tag(&self, node: Node, tag_name: Node, comment: NodeList) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.update(node, &[tag_name.bits(), comment.bits()])
     }
     pub fn new_js_doc_protected_tag(&self, tag_name: Node, comment: NodeList) -> Node {
-        self.make(
-            K::JsDocProtectedTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.make(K::JsDocProtectedTag, &[tag_name.bits(), comment.bits()])
     }
     pub fn update_js_doc_protected_tag(
         &self,
@@ -3083,36 +2709,16 @@ impl NodeFactory {
         tag_name: Node,
         comment: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.update(node, &[tag_name.bits(), comment.bits()])
     }
     pub fn new_js_doc_public_tag(&self, tag_name: Node, comment: NodeList) -> Node {
-        self.make(
-            K::JsDocPublicTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.make(K::JsDocPublicTag, &[tag_name.bits(), comment.bits()])
     }
     pub fn update_js_doc_public_tag(&self, node: Node, tag_name: Node, comment: NodeList) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.update(node, &[tag_name.bits(), comment.bits()])
     }
     pub fn new_js_doc_readonly_tag(&self, tag_name: Node, comment: NodeList) -> Node {
-        self.make(
-            K::JsDocReadonlyTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.make(K::JsDocReadonlyTag, &[tag_name.bits(), comment.bits()])
     }
     pub fn update_js_doc_readonly_tag(
         &self,
@@ -3120,12 +2726,7 @@ impl NodeFactory {
         tag_name: Node,
         comment: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.update(node, &[tag_name.bits(), comment.bits()])
     }
     pub fn new_js_doc_return_tag(
         &self,
@@ -3135,8 +2736,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocReturnTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
@@ -3149,8 +2748,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
@@ -3162,8 +2759,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocSatisfiesTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
@@ -3176,8 +2771,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
@@ -3189,8 +2782,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocSeeTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), name_expression.bits(), comment.bits()],
         )
     }
@@ -3203,8 +2794,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[tag_name.bits(), name_expression.bits(), comment.bits()],
         )
     }
@@ -3216,8 +2805,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocSignature,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[type_parameters.bits(), parameters.bits(), type_node.bits()],
         )
     }
@@ -3230,8 +2817,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[type_parameters.bits(), parameters.bits(), type_node.bits()],
         )
     }
@@ -3244,8 +2829,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocTemplateTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 tag_name.bits(),
                 constraint.bits(),
@@ -3264,8 +2847,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 tag_name.bits(),
                 constraint.bits(),
@@ -3276,12 +2857,7 @@ impl NodeFactory {
     }
     pub fn new_js_doc_text(&self, text: Vec<String>) -> Node {
         self.count_text();
-        self.make(
-            K::JsDocText,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[self.text(&text.concat())],
-        )
+        self.make(K::JsDocText, &[self.text(&text.concat())])
     }
     pub fn new_js_doc_this_tag(
         &self,
@@ -3291,8 +2867,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocThisTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
@@ -3305,8 +2879,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
@@ -3318,8 +2890,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocThrowsTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
@@ -3332,28 +2902,21 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
     pub fn new_js_doc_type_expression(&self, type_node: Node) -> Node {
-        self.make(
-            K::JsDocTypeExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_node.bits()],
-        )
+        self.make(K::JsDocTypeExpression, &[type_node.bits()])
     }
     pub fn update_js_doc_type_expression(&self, node: Node, type_node: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[type_node.bits()])
+        self.update(node, &[type_node.bits()])
     }
     pub fn new_js_doc_type_literal(
         &self,
         jsdoc_property_tags: &[Node],
         is_array_type: bool,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::JsDocTypeLiteral,
             NodeBits::IS_ARRAY_TYPE.when(is_array_type),
             NodeFlags::NONE,
@@ -3366,11 +2929,11 @@ impl NodeFactory {
         jsdoc_property_tags: &[Node],
         is_array_type: bool,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::IS_ARRAY_TYPE.when(is_array_type),
             node.flags(),
-            &[self.raw_list(jsdoc_property_tags)],
+            &[self.same_raw_list(node, jsdoc_property_tags)],
         )
     }
     pub fn new_js_doc_type_tag(
@@ -3381,8 +2944,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocTypeTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
@@ -3395,8 +2956,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[tag_name.bits(), type_expression.bits(), comment.bits()],
         )
     }
@@ -3409,8 +2968,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsDocTypedefTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 tag_name.bits(),
                 type_expression.bits(),
@@ -3429,8 +2986,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 tag_name.bits(),
                 type_expression.bits(),
@@ -3440,72 +2995,37 @@ impl NodeFactory {
         )
     }
     pub fn new_js_doc_unknown_tag(&self, tag_name: Node, comment: NodeList) -> Node {
-        self.make(
-            K::JsDocUnknownTag,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.make(K::JsDocUnknownTag, &[tag_name.bits(), comment.bits()])
     }
     pub fn update_js_doc_unknown_tag(&self, node: Node, tag_name: Node, comment: NodeList) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[tag_name.bits(), comment.bits()],
-        )
+        self.update(node, &[tag_name.bits(), comment.bits()])
     }
     pub fn new_js_doc_variadic_type(&self, type_node: Node) -> Node {
-        self.make(
-            K::JsDocVariadicType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_node.bits()],
-        )
+        self.make(K::JsDocVariadicType, &[type_node.bits()])
     }
     pub fn update_js_doc_variadic_type(&self, node: Node, type_node: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[type_node.bits()])
+        self.update(node, &[type_node.bits()])
     }
     pub fn new_jsx_attribute(&self, name: Node, initializer: Node) -> Node {
-        self.make(
-            K::JsxAttribute,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[name.bits(), initializer.bits()],
-        )
+        self.make(K::JsxAttribute, &[name.bits(), initializer.bits()])
     }
     pub fn update_jsx_attribute(&self, node: Node, name: Node, initializer: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[name.bits(), initializer.bits()],
-        )
+        self.update(node, &[name.bits(), initializer.bits()])
     }
     pub fn new_jsx_attributes(&self, properties: NodeList) -> Node {
-        self.make(
-            K::JsxAttributes,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[properties.bits()],
-        )
+        self.make(K::JsxAttributes, &[properties.bits()])
     }
     pub fn update_jsx_attributes(&self, node: Node, properties: NodeList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[properties.bits()])
+        self.update(node, &[properties.bits()])
     }
     pub fn new_jsx_closing_element(&self, tag_name: Node) -> Node {
-        self.make(
-            K::JsxClosingElement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[tag_name.bits()],
-        )
+        self.make(K::JsxClosingElement, &[tag_name.bits()])
     }
     pub fn update_jsx_closing_element(&self, node: Node, tag_name: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[tag_name.bits()])
+        self.update(node, &[tag_name.bits()])
     }
     pub fn new_jsx_closing_fragment(&self) -> Node {
-        self.make(K::JsxClosingFragment, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(K::JsxClosingFragment, &[])
     }
     pub fn new_jsx_element(
         &self,
@@ -3515,8 +3035,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsxElement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 opening_element.bits(),
                 children.bits(),
@@ -3533,8 +3051,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 opening_element.bits(),
                 children.bits(),
@@ -3545,8 +3061,6 @@ impl NodeFactory {
     pub fn new_jsx_expression(&self, dot_dot_dot_token: Node, expression: Node) -> Node {
         self.make(
             K::JsxExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[dot_dot_dot_token.bits(), expression.bits()],
         )
     }
@@ -3556,12 +3070,7 @@ impl NodeFactory {
         dot_dot_dot_token: Node,
         expression: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[dot_dot_dot_token.bits(), expression.bits()],
-        )
+        self.update(node, &[dot_dot_dot_token.bits(), expression.bits()])
     }
     pub fn new_jsx_fragment(
         &self,
@@ -3571,8 +3080,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsxFragment,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 opening_fragment.bits(),
                 children.bits(),
@@ -3589,8 +3096,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 opening_fragment.bits(),
                 children.bits(),
@@ -3599,20 +3104,10 @@ impl NodeFactory {
         )
     }
     pub fn new_jsx_namespaced_name(&self, namespace: Node, name: Node) -> Node {
-        self.make(
-            K::JsxNamespacedName,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[namespace.bits(), name.bits()],
-        )
+        self.make(K::JsxNamespacedName, &[namespace.bits(), name.bits()])
     }
     pub fn update_jsx_namespaced_name(&self, node: Node, namespace: Node, name: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[namespace.bits(), name.bits()],
-        )
+        self.update(node, &[namespace.bits(), name.bits()])
     }
     pub fn new_jsx_opening_element(
         &self,
@@ -3622,8 +3117,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsxOpeningElement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), type_arguments.bits(), attributes.bits()],
         )
     }
@@ -3636,13 +3129,11 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[tag_name.bits(), type_arguments.bits(), attributes.bits()],
         )
     }
     pub fn new_jsx_opening_fragment(&self) -> Node {
-        self.make(K::JsxOpeningFragment, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(K::JsxOpeningFragment, &[])
     }
     pub fn new_jsx_self_closing_element(
         &self,
@@ -3652,8 +3143,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::JsxSelfClosingElement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[tag_name.bits(), type_arguments.bits(), attributes.bits()],
         )
     }
@@ -3666,21 +3155,14 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[tag_name.bits(), type_arguments.bits(), attributes.bits()],
         )
     }
     pub fn new_jsx_spread_attribute(&self, expression: Node) -> Node {
-        self.make(
-            K::JsxSpreadAttribute,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::JsxSpreadAttribute, &[expression.bits()])
     }
     pub fn update_jsx_spread_attribute(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_jsx_text(
         &self,
@@ -3688,7 +3170,7 @@ impl NodeFactory {
         contains_only_trivia_white_spaces: bool,
     ) -> Node {
         self.count_text();
-        self.make(
+        self.make_with(
             K::JsxText,
             NodeBits::CONTAINS_ONLY_TRIVIA_WHITE_SPACES.when(contains_only_trivia_white_spaces),
             NodeFlags::NONE,
@@ -3696,37 +3178,22 @@ impl NodeFactory {
         )
     }
     pub fn new_keyword_expression(&self, kind: SyntaxKind) -> Node {
-        self.make(kind, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(kind, &[])
     }
     pub fn new_keyword_type_node(&self, kind: SyntaxKind) -> Node {
-        self.make(kind, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(kind, &[])
     }
     pub fn new_labeled_statement(&self, label: Node, statement: Node) -> Node {
-        self.make(
-            K::LabeledStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[label.bits(), statement.bits()],
-        )
+        self.make(K::LabeledStatement, &[label.bits(), statement.bits()])
     }
     pub fn update_labeled_statement(&self, node: Node, label: Node, statement: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[label.bits(), statement.bits()],
-        )
+        self.update(node, &[label.bits(), statement.bits()])
     }
     pub fn new_literal_type_node(&self, literal: Node) -> Node {
-        self.make(
-            K::LiteralType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[literal.bits()],
-        )
+        self.make(K::LiteralType, &[literal.bits()])
     }
     pub fn update_literal_type_node(&self, node: Node, literal: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[literal.bits()])
+        self.update(node, &[literal.bits()])
     }
     pub fn new_mapped_type_node(
         &self,
@@ -3739,8 +3206,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::MappedType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 readonly_token.bits(),
                 type_parameter.bits(),
@@ -3763,8 +3228,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 readonly_token.bits(),
                 type_parameter.bits(),
@@ -3776,20 +3239,10 @@ impl NodeFactory {
         )
     }
     pub fn new_meta_property(&self, keyword_token: SyntaxKind, name: Node) -> Node {
-        self.make(
-            K::MetaProperty,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[name.bits(), u32::from(keyword_token.0)],
-        )
+        self.make(K::MetaProperty, &[name.bits(), u32::from(keyword_token.0)])
     }
     pub fn update_meta_property(&self, node: Node, keyword_token: SyntaxKind, name: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[name.bits(), u32::from(keyword_token.0)],
-        )
+        self.update(node, &[name.bits(), u32::from(keyword_token.0)])
     }
     pub fn new_method_declaration(
         &self,
@@ -3805,8 +3258,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::MethodDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 asterisk_token.bits(),
@@ -3835,8 +3286,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 asterisk_token.bits(),
@@ -3861,8 +3310,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::MethodSignature,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -3885,8 +3332,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -3898,26 +3343,16 @@ impl NodeFactory {
         )
     }
     pub fn new_missing_declaration(&self, modifiers: ModifierList) -> Node {
-        self.make(
-            K::MissingDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[modifiers.bits()],
-        )
+        self.make(K::MissingDeclaration, &[modifiers.bits()])
     }
     pub fn update_missing_declaration(&self, node: Node, modifiers: ModifierList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[modifiers.bits()])
+        self.update(node, &[modifiers.bits()])
     }
     pub fn new_module_block(&self, statements: NodeList) -> Node {
-        self.make(
-            K::ModuleBlock,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[statements.bits()],
-        )
+        self.make(K::ModuleBlock, &[statements.bits()])
     }
     pub fn update_module_block(&self, node: Node, statements: NodeList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[statements.bits()])
+        self.update(node, &[statements.bits()])
     }
     pub fn new_module_declaration(
         &self,
@@ -3929,8 +3364,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ModuleDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -3951,8 +3384,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -3963,26 +3394,16 @@ impl NodeFactory {
         )
     }
     pub fn new_named_exports(&self, elements: NodeList) -> Node {
-        self.make(
-            K::NamedExports,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[elements.bits()],
-        )
+        self.make(K::NamedExports, &[elements.bits()])
     }
     pub fn update_named_exports(&self, node: Node, elements: NodeList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[elements.bits()])
+        self.update(node, &[elements.bits()])
     }
     pub fn new_named_imports(&self, elements: NodeList) -> Node {
-        self.make(
-            K::NamedImports,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[elements.bits()],
-        )
+        self.make(K::NamedImports, &[elements.bits()])
     }
     pub fn update_named_imports(&self, node: Node, elements: NodeList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[elements.bits()])
+        self.update(node, &[elements.bits()])
     }
     pub fn new_named_tuple_member(
         &self,
@@ -3993,8 +3414,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::NamedTupleMember,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 dot_dot_dot_token.bits(),
                 name.bits(),
@@ -4013,8 +3432,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 dot_dot_dot_token.bits(),
                 name.bits(),
@@ -4024,21 +3441,14 @@ impl NodeFactory {
         )
     }
     pub fn new_namespace_export(&self, name: Node) -> Node {
-        self.make(
-            K::NamespaceExport,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[name.bits()],
-        )
+        self.make(K::NamespaceExport, &[name.bits()])
     }
     pub fn update_namespace_export(&self, node: Node, name: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[name.bits()])
+        self.update(node, &[name.bits()])
     }
     pub fn new_namespace_export_declaration(&self, modifiers: ModifierList, name: Node) -> Node {
         self.make(
             K::NamespaceExportDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[modifiers.bits(), name.bits()],
         )
     }
@@ -4048,23 +3458,13 @@ impl NodeFactory {
         modifiers: ModifierList,
         name: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[modifiers.bits(), name.bits()],
-        )
+        self.update(node, &[modifiers.bits(), name.bits()])
     }
     pub fn new_namespace_import(&self, name: Node) -> Node {
-        self.make(
-            K::NamespaceImport,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[name.bits()],
-        )
+        self.make(K::NamespaceImport, &[name.bits()])
     }
     pub fn update_namespace_import(&self, node: Node, name: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[name.bits()])
+        self.update(node, &[name.bits()])
     }
     pub fn new_new_expression(
         &self,
@@ -4074,8 +3474,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::NewExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[expression.bits(), type_arguments.bits(), arguments.bits()],
         )
     }
@@ -4088,8 +3486,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[expression.bits(), type_arguments.bits(), arguments.bits()],
         )
     }
@@ -4101,8 +3497,6 @@ impl NodeFactory {
         self.count_text();
         self.make(
             K::NoSubstitutionTemplateLiteral,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 self.text(text.as_ref()),
                 token_flags_word(template_flags & TokenFlags::TEMPLATE_LITERAL_LIKE_FLAGS),
@@ -4110,7 +3504,7 @@ impl NodeFactory {
         )
     }
     pub fn new_non_null_expression(&self, expression: Node, flags: NodeFlags) -> Node {
-        self.make(
+        self.make_with(
             K::NonNullExpression,
             NodeBits::NONE,
             flags & NodeFlags::OPTIONAL_CHAIN,
@@ -4123,25 +3517,18 @@ impl NodeFactory {
         expression: Node,
         flags: NodeFlags,
     ) -> Node {
-        self.update(node, NodeBits::NONE, flags, &[expression.bits()])
+        self.update_with(node, NodeBits::NONE, flags, &[expression.bits()])
     }
     pub fn new_not_emitted_statement(&self) -> Node {
-        self.make(K::NotEmittedStatement, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(K::NotEmittedStatement, &[])
     }
     pub fn new_not_emitted_type_element(&self) -> Node {
-        self.make(
-            K::NotEmittedTypeElement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[],
-        )
+        self.make(K::NotEmittedTypeElement, &[])
     }
     pub fn new_numeric_literal(&self, text: impl AsRef<str>, token_flags: TokenFlags) -> Node {
         self.count_text();
         self.make(
             K::NumericLiteral,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 self.text(text.as_ref()),
                 token_flags_word(token_flags & TokenFlags::NUMERIC_LITERAL_FLAGS),
@@ -4149,7 +3536,7 @@ impl NodeFactory {
         )
     }
     pub fn new_object_literal_expression(&self, properties: NodeList, multi_line: bool) -> Node {
-        self.make(
+        self.make_with(
             K::ObjectLiteralExpression,
             NodeBits::MULTI_LINE.when(multi_line),
             NodeFlags::NONE,
@@ -4162,7 +3549,7 @@ impl NodeFactory {
         properties: NodeList,
         multi_line: bool,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::MULTI_LINE.when(multi_line),
             node.flags(),
@@ -4170,18 +3557,13 @@ impl NodeFactory {
         )
     }
     pub fn new_omitted_expression(&self) -> Node {
-        self.make(K::OmittedExpression, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(K::OmittedExpression, &[])
     }
     pub fn new_optional_type_node(&self, type_node: Node) -> Node {
-        self.make(
-            K::OptionalType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_node.bits()],
-        )
+        self.make(K::OptionalType, &[type_node.bits()])
     }
     pub fn update_optional_type_node(&self, node: Node, type_node: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[type_node.bits()])
+        self.update(node, &[type_node.bits()])
     }
     pub fn new_parameter_declaration(
         &self,
@@ -4194,8 +3576,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::Parameter,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 dot_dot_dot_token.bits(),
@@ -4218,8 +3598,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 dot_dot_dot_token.bits(),
@@ -4231,43 +3609,26 @@ impl NodeFactory {
         )
     }
     pub fn new_parenthesized_expression(&self, expression: Node) -> Node {
-        self.make(
-            K::ParenthesizedExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::ParenthesizedExpression, &[expression.bits()])
     }
     pub fn update_parenthesized_expression(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_parenthesized_type_node(&self, type_node: Node) -> Node {
-        self.make(
-            K::ParenthesizedType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_node.bits()],
-        )
+        self.make(K::ParenthesizedType, &[type_node.bits()])
     }
     pub fn update_parenthesized_type_node(&self, node: Node, type_node: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[type_node.bits()])
+        self.update(node, &[type_node.bits()])
     }
     pub fn new_partially_emitted_expression(&self, expression: Node) -> Node {
-        self.make(
-            K::PartiallyEmittedExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::PartiallyEmittedExpression, &[expression.bits()])
     }
     pub fn update_partially_emitted_expression(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_postfix_unary_expression(&self, operand: Node, operator: SyntaxKind) -> Node {
         self.make(
             K::PostfixUnaryExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[operand.bits(), u32::from(operator.0)],
         )
     }
@@ -4277,18 +3638,11 @@ impl NodeFactory {
         operand: Node,
         operator: SyntaxKind,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[operand.bits(), u32::from(operator.0)],
-        )
+        self.update(node, &[operand.bits(), u32::from(operator.0)])
     }
     pub fn new_prefix_unary_expression(&self, operator: SyntaxKind, operand: Node) -> Node {
         self.make(
             K::PrefixUnaryExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[operand.bits(), u32::from(operator.0)],
         )
     }
@@ -4298,21 +3652,11 @@ impl NodeFactory {
         operator: SyntaxKind,
         operand: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[operand.bits(), u32::from(operator.0)],
-        )
+        self.update(node, &[operand.bits(), u32::from(operator.0)])
     }
     pub fn new_private_identifier(&self, text: impl AsRef<str>) -> Node {
         self.count_text();
-        self.make(
-            K::PrivateIdentifier,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[Name::from(text.as_ref()).id()],
-        )
+        self.make(K::PrivateIdentifier, &[Name::from(text.as_ref()).id()])
     }
     pub fn new_property_access_expression(
         &self,
@@ -4321,7 +3665,7 @@ impl NodeFactory {
         name: Node,
         flags: NodeFlags,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::PropertyAccessExpression,
             NodeBits::NONE,
             flags & NodeFlags::OPTIONAL_CHAIN,
@@ -4336,7 +3680,7 @@ impl NodeFactory {
         name: Node,
         flags: NodeFlags,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::NONE,
             flags,
@@ -4353,8 +3697,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::PropertyAssignment,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -4375,8 +3717,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -4396,8 +3736,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::PropertyDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -4418,8 +3756,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -4439,8 +3775,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::PropertySignature,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -4461,8 +3795,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -4473,20 +3805,10 @@ impl NodeFactory {
         )
     }
     pub fn new_qualified_name(&self, left: Node, right: Node) -> Node {
-        self.make(
-            K::QualifiedName,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[left.bits(), right.bits()],
-        )
+        self.make(K::QualifiedName, &[left.bits(), right.bits()])
     }
     pub fn update_qualified_name(&self, node: Node, left: Node, right: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[left.bits(), right.bits()],
-        )
+        self.update(node, &[left.bits(), right.bits()])
     }
     pub fn new_regular_expression_literal(
         &self,
@@ -4496,8 +3818,6 @@ impl NodeFactory {
         self.count_text();
         self.make(
             K::RegularExpressionLiteral,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 self.text(text.as_ref()),
                 token_flags_word(token_flags & TokenFlags::REGULAR_EXPRESSION_LITERAL_FLAGS),
@@ -4505,32 +3825,20 @@ impl NodeFactory {
         )
     }
     pub fn new_rest_type_node(&self, type_node: Node) -> Node {
-        self.make(
-            K::RestType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_node.bits()],
-        )
+        self.make(K::RestType, &[type_node.bits()])
     }
     pub fn update_rest_type_node(&self, node: Node, type_node: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[type_node.bits()])
+        self.update(node, &[type_node.bits()])
     }
     pub fn new_return_statement(&self, expression: Node) -> Node {
-        self.make(
-            K::ReturnStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::ReturnStatement, &[expression.bits()])
     }
     pub fn update_return_statement(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_satisfies_expression(&self, expression: Node, type_node: Node) -> Node {
         self.make(
             K::SatisfiesExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[expression.bits(), type_node.bits()],
         )
     }
@@ -4540,20 +3848,10 @@ impl NodeFactory {
         expression: Node,
         type_node: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[expression.bits(), type_node.bits()],
-        )
+        self.update(node, &[expression.bits(), type_node.bits()])
     }
     pub fn new_semicolon_class_element(&self) -> Node {
-        self.make(
-            K::SemicolonClassElement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[],
-        )
+        self.make(K::SemicolonClassElement, &[])
     }
     pub fn new_set_accessor_declaration(
         &self,
@@ -4567,8 +3865,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::SetAccessor,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -4593,8 +3889,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -4617,8 +3911,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::ShorthandPropertyAssignment,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -4641,8 +3933,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -4654,33 +3944,21 @@ impl NodeFactory {
         )
     }
     pub fn new_spread_assignment(&self, expression: Node) -> Node {
-        self.make(
-            K::SpreadAssignment,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::SpreadAssignment, &[expression.bits()])
     }
     pub fn update_spread_assignment(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_spread_element(&self, expression: Node) -> Node {
-        self.make(
-            K::SpreadElement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::SpreadElement, &[expression.bits()])
     }
     pub fn update_spread_element(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_string_literal(&self, text: impl AsRef<str>, token_flags: TokenFlags) -> Node {
         self.count_text();
         self.make(
             K::StringLiteral,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 self.text(text.as_ref()),
                 token_flags_word(token_flags & TokenFlags::STRING_LITERAL_FLAGS),
@@ -4688,36 +3966,16 @@ impl NodeFactory {
         )
     }
     pub fn new_switch_statement(&self, expression: Node, case_block: Node) -> Node {
-        self.make(
-            K::SwitchStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits(), case_block.bits()],
-        )
+        self.make(K::SwitchStatement, &[expression.bits(), case_block.bits()])
     }
     pub fn update_switch_statement(&self, node: Node, expression: Node, case_block: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[expression.bits(), case_block.bits()],
-        )
+        self.update(node, &[expression.bits(), case_block.bits()])
     }
     pub fn new_syntax_list(&self, children: &[Node]) -> Node {
-        self.make(
-            K::SyntaxList,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[self.raw_list(children)],
-        )
+        self.make(K::SyntaxList, &[self.raw_list(children)])
     }
     pub fn update_syntax_list(&self, node: Node, children: &[Node]) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[self.raw_list(children)],
-        )
+        self.update(node, &[self.same_raw_list(node, children)])
     }
     pub fn new_synthetic_expression(
         &self,
@@ -4725,7 +3983,7 @@ impl NodeFactory {
         is_spread: bool,
         tuple_name_source: Node,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::SyntheticExpression,
             NodeBits::IS_SPREAD.when(is_spread),
             NodeFlags::NONE,
@@ -4739,7 +3997,7 @@ impl NodeFactory {
         is_spread: bool,
         tuple_name_source: Node,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::IS_SPREAD.when(is_spread),
             node.flags(),
@@ -4749,8 +4007,6 @@ impl NodeFactory {
     pub fn new_synthetic_reference_expression(&self, expression: Node, this_arg: Node) -> Node {
         self.make(
             K::SyntheticReferenceExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[expression.bits(), this_arg.bits()],
         )
     }
@@ -4760,12 +4016,7 @@ impl NodeFactory {
         expression: Node,
         this_arg: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[expression.bits(), this_arg.bits()],
-        )
+        self.update(node, &[expression.bits(), this_arg.bits()])
     }
     pub fn new_tagged_template_expression(
         &self,
@@ -4775,7 +4026,7 @@ impl NodeFactory {
         template: Node,
         flags: NodeFlags,
     ) -> Node {
-        self.make(
+        self.make_with(
             K::TaggedTemplateExpression,
             NodeBits::NONE,
             flags & NodeFlags::OPTIONAL_CHAIN,
@@ -4796,7 +4047,7 @@ impl NodeFactory {
         template: Node,
         flags: NodeFlags,
     ) -> Node {
-        self.update(
+        self.update_with(
             node,
             NodeBits::NONE,
             flags,
@@ -4809,12 +4060,7 @@ impl NodeFactory {
         )
     }
     pub fn new_template_expression(&self, head: Node, template_spans: NodeList) -> Node {
-        self.make(
-            K::TemplateExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[head.bits(), template_spans.bits()],
-        )
+        self.make(K::TemplateExpression, &[head.bits(), template_spans.bits()])
     }
     pub fn update_template_expression(
         &self,
@@ -4822,12 +4068,7 @@ impl NodeFactory {
         head: Node,
         template_spans: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[head.bits(), template_spans.bits()],
-        )
+        self.update(node, &[head.bits(), template_spans.bits()])
     }
     pub fn new_template_head(
         &self,
@@ -4838,8 +4079,6 @@ impl NodeFactory {
         self.count_text();
         self.make(
             K::TemplateHead,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 self.text(text.as_ref()),
                 self.text(raw_text.as_ref()),
@@ -4850,8 +4089,6 @@ impl NodeFactory {
     pub fn new_template_literal_type_node(&self, head: Node, template_spans: NodeList) -> Node {
         self.make(
             K::TemplateLiteralType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[head.bits(), template_spans.bits()],
         )
     }
@@ -4861,18 +4098,11 @@ impl NodeFactory {
         head: Node,
         template_spans: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[head.bits(), template_spans.bits()],
-        )
+        self.update(node, &[head.bits(), template_spans.bits()])
     }
     pub fn new_template_literal_type_span(&self, type_node: Node, literal: Node) -> Node {
         self.make(
             K::TemplateLiteralTypeSpan,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[type_node.bits(), literal.bits()],
         )
     }
@@ -4882,12 +4112,7 @@ impl NodeFactory {
         type_node: Node,
         literal: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[type_node.bits(), literal.bits()],
-        )
+        self.update(node, &[type_node.bits(), literal.bits()])
     }
     pub fn new_template_middle(
         &self,
@@ -4898,8 +4123,6 @@ impl NodeFactory {
         self.count_text();
         self.make(
             K::TemplateMiddle,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 self.text(text.as_ref()),
                 self.text(raw_text.as_ref()),
@@ -4908,20 +4131,10 @@ impl NodeFactory {
         )
     }
     pub fn new_template_span(&self, expression: Node, literal: Node) -> Node {
-        self.make(
-            K::TemplateSpan,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits(), literal.bits()],
-        )
+        self.make(K::TemplateSpan, &[expression.bits(), literal.bits()])
     }
     pub fn update_template_span(&self, node: Node, expression: Node, literal: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[expression.bits(), literal.bits()],
-        )
+        self.update(node, &[expression.bits(), literal.bits()])
     }
     pub fn new_template_tail(
         &self,
@@ -4932,8 +4145,6 @@ impl NodeFactory {
         self.count_text();
         self.make(
             K::TemplateTail,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 self.text(text.as_ref()),
                 self.text(raw_text.as_ref()),
@@ -4942,21 +4153,16 @@ impl NodeFactory {
         )
     }
     pub fn new_this_type_node(&self) -> Node {
-        self.make(K::ThisType, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(K::ThisType, &[])
     }
     pub fn new_throw_statement(&self, expression: Node) -> Node {
-        self.make(
-            K::ThrowStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::ThrowStatement, &[expression.bits()])
     }
     pub fn update_throw_statement(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_token(&self, kind: SyntaxKind) -> Node {
-        self.make(kind, NodeBits::NONE, NodeFlags::NONE, &[])
+        self.make(kind, &[])
     }
     pub fn new_try_statement(
         &self,
@@ -4966,8 +4172,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::TryStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[try_block.bits(), catch_clause.bits(), finally_block.bits()],
         )
     }
@@ -4980,21 +4184,14 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[try_block.bits(), catch_clause.bits(), finally_block.bits()],
         )
     }
     pub fn new_tuple_type_node(&self, elements: NodeList) -> Node {
-        self.make(
-            K::TupleType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[elements.bits()],
-        )
+        self.make(K::TupleType, &[elements.bits()])
     }
     pub fn update_tuple_type_node(&self, node: Node, elements: NodeList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[elements.bits()])
+        self.update(node, &[elements.bits()])
     }
     pub fn new_type_alias_declaration(
         &self,
@@ -5005,8 +4202,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::TypeAliasDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -5025,8 +4220,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -5038,48 +4231,26 @@ impl NodeFactory {
     pub fn new_type_assertion(&self, type_node: Node, expression: Node) -> Node {
         self.make(
             K::TypeAssertionExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[type_node.bits(), expression.bits()],
         )
     }
     pub fn update_type_assertion(&self, node: Node, type_node: Node, expression: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[type_node.bits(), expression.bits()],
-        )
+        self.update(node, &[type_node.bits(), expression.bits()])
     }
     pub fn new_type_literal_node(&self, members: NodeList) -> Node {
-        self.make(
-            K::TypeLiteral,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[members.bits()],
-        )
+        self.make(K::TypeLiteral, &[members.bits()])
     }
     pub fn update_type_literal_node(&self, node: Node, members: NodeList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[members.bits()])
+        self.update(node, &[members.bits()])
     }
     pub fn new_type_of_expression(&self, expression: Node) -> Node {
-        self.make(
-            K::TypeOfExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::TypeOfExpression, &[expression.bits()])
     }
     pub fn update_type_of_expression(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_type_operator_node(&self, operator: SyntaxKind, type_node: Node) -> Node {
-        self.make(
-            K::TypeOperator,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_node.bits(), u32::from(operator.0)],
-        )
+        self.make(K::TypeOperator, &[type_node.bits(), u32::from(operator.0)])
     }
     pub fn update_type_operator_node(
         &self,
@@ -5087,12 +4258,7 @@ impl NodeFactory {
         operator: SyntaxKind,
         type_node: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[type_node.bits(), u32::from(operator.0)],
-        )
+        self.update(node, &[type_node.bits(), u32::from(operator.0)])
     }
     pub fn new_type_parameter_declaration(
         &self,
@@ -5104,8 +4270,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::TypeParameter,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -5126,8 +4290,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 modifiers.bits(),
                 name.bits(),
@@ -5145,8 +4307,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::TypePredicate,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 asserts_modifier.bits(),
                 parameter_name.bits(),
@@ -5163,8 +4323,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 asserts_modifier.bits(),
                 parameter_name.bits(),
@@ -5173,12 +4331,7 @@ impl NodeFactory {
         )
     }
     pub fn new_type_query_node(&self, expr_name: Node, type_arguments: NodeList) -> Node {
-        self.make(
-            K::TypeQuery,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expr_name.bits(), type_arguments.bits()],
-        )
+        self.make(K::TypeQuery, &[expr_name.bits(), type_arguments.bits()])
     }
     pub fn update_type_query_node(
         &self,
@@ -5186,20 +4339,10 @@ impl NodeFactory {
         expr_name: Node,
         type_arguments: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[expr_name.bits(), type_arguments.bits()],
-        )
+        self.update(node, &[expr_name.bits(), type_arguments.bits()])
     }
     pub fn new_type_reference_node(&self, type_name: Node, type_arguments: NodeList) -> Node {
-        self.make(
-            K::TypeReference,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[type_name.bits(), type_arguments.bits()],
-        )
+        self.make(K::TypeReference, &[type_name.bits(), type_arguments.bits()])
     }
     pub fn update_type_reference_node(
         &self,
@@ -5207,23 +4350,13 @@ impl NodeFactory {
         type_name: Node,
         type_arguments: NodeList,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[type_name.bits(), type_arguments.bits()],
-        )
+        self.update(node, &[type_name.bits(), type_arguments.bits()])
     }
     pub fn new_union_type_node(&self, types: NodeList) -> Node {
-        self.make(
-            K::UnionType,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[types.bits()],
-        )
+        self.make(K::UnionType, &[types.bits()])
     }
     pub fn update_union_type_node(&self, node: Node, types: NodeList) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[types.bits()])
+        self.update(node, &[types.bits()])
     }
     pub fn new_variable_declaration(
         &self,
@@ -5234,8 +4367,6 @@ impl NodeFactory {
     ) -> Node {
         self.make(
             K::VariableDeclaration,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[
                 name.bits(),
                 exclamation_token.bits(),
@@ -5254,8 +4385,6 @@ impl NodeFactory {
     ) -> Node {
         self.update(
             node,
-            NodeBits::NONE,
-            node.flags(),
             &[
                 name.bits(),
                 exclamation_token.bits(),
@@ -5265,12 +4394,9 @@ impl NodeFactory {
         )
     }
     pub fn new_variable_declaration_list(&self, declarations: NodeList, flags: NodeFlags) -> Node {
-        self.make(
-            K::VariableDeclarationList,
-            NodeBits::NONE,
-            flags,
-            &[declarations.bits()],
-        )
+        let node = self.make(K::VariableDeclarationList, &[declarations.bits()]);
+        node.set_flags(flags);
+        node
     }
     pub fn update_variable_declaration_list(
         &self,
@@ -5278,13 +4404,11 @@ impl NodeFactory {
         declarations: NodeList,
         flags: NodeFlags,
     ) -> Node {
-        self.update(node, NodeBits::NONE, flags, &[declarations.bits()])
+        self.update_with(node, NodeBits::NONE, flags, &[declarations.bits()])
     }
     pub fn new_variable_statement(&self, modifiers: ModifierList, declaration_list: Node) -> Node {
         self.make(
             K::VariableStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[modifiers.bits(), declaration_list.bits()],
         )
     }
@@ -5294,61 +4418,29 @@ impl NodeFactory {
         modifiers: ModifierList,
         declaration_list: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[modifiers.bits(), declaration_list.bits()],
-        )
+        self.update(node, &[modifiers.bits(), declaration_list.bits()])
     }
     pub fn new_void_expression(&self, expression: Node) -> Node {
-        self.make(
-            K::VoidExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits()],
-        )
+        self.make(K::VoidExpression, &[expression.bits()])
     }
     pub fn update_void_expression(&self, node: Node, expression: Node) -> Node {
-        self.update(node, NodeBits::NONE, node.flags(), &[expression.bits()])
+        self.update(node, &[expression.bits()])
     }
     pub fn new_while_statement(&self, expression: Node, statement: Node) -> Node {
-        self.make(
-            K::WhileStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits(), statement.bits()],
-        )
+        self.make(K::WhileStatement, &[expression.bits(), statement.bits()])
     }
     pub fn update_while_statement(&self, node: Node, expression: Node, statement: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[expression.bits(), statement.bits()],
-        )
+        self.update(node, &[expression.bits(), statement.bits()])
     }
     pub fn new_with_statement(&self, expression: Node, statement: Node) -> Node {
-        self.make(
-            K::WithStatement,
-            NodeBits::NONE,
-            NodeFlags::NONE,
-            &[expression.bits(), statement.bits()],
-        )
+        self.make(K::WithStatement, &[expression.bits(), statement.bits()])
     }
     pub fn update_with_statement(&self, node: Node, expression: Node, statement: Node) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[expression.bits(), statement.bits()],
-        )
+        self.update(node, &[expression.bits(), statement.bits()])
     }
     pub fn new_yield_expression(&self, asterisk_token: Node, expression: Node) -> Node {
         self.make(
             K::YieldExpression,
-            NodeBits::NONE,
-            NodeFlags::NONE,
             &[asterisk_token.bits(), expression.bits()],
         )
     }
@@ -5358,11 +4450,6 @@ impl NodeFactory {
         asterisk_token: Node,
         expression: Node,
     ) -> Node {
-        self.update(
-            node,
-            NodeBits::NONE,
-            node.flags(),
-            &[asterisk_token.bits(), expression.bits()],
-        )
+        self.update(node, &[asterisk_token.bits(), expression.bits()])
     }
 }

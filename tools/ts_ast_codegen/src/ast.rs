@@ -672,6 +672,11 @@ use SyntaxKind as K;
         let mut setters = String::new();
         for (getter, (name, storage, offsets)) in &fields {
             let ty = accessor_type(*storage);
+            // A Go slice is in the memory as a list without a position.
+            let (load, nodes) = match storage {
+                Storage::Nodes => ("::<NodeList>", ".nodes()"),
+                _ => ("", ""),
+            };
             let (from, place) = if offsets.len() == 1 {
                 let (class, offset) = offsets.iter().next().expect("one class");
                 ("one", format!("{class}, {offset}"))
@@ -685,7 +690,7 @@ use SyntaxKind as K;
                 let values: Vec<_> = values.iter().map(usize::to_string).collect();
                 writeln!(
                     rows,
-                    "static {row}: [u8; CLASSES] = [{}];",
+                    "pub(super) static {row}: [u8; CLASSES] = [{}];",
                     values.join(", ")
                 )
                 .unwrap();
@@ -693,7 +698,7 @@ use SyntaxKind as K;
             };
             writeln!(
                 methods,
-                "    #[inline]\n    pub fn {getter}(self) -> {ty} {{\n        self.{from}({place})\n    }}"
+                "    #[inline]\n    pub fn {getter}(self) -> {ty} {{\n        self.{from}{load}({place}){nodes}\n    }}"
             )
             .unwrap();
             if SETTERS.contains(name) && *storage != Storage::Type {
@@ -783,20 +788,21 @@ use SyntaxKind as K;
             .slots
             .iter()
             .any(|field| matches!(field.storage, Storage::Name | Storage::Text));
-        let mut make = format!("self.make({kind}, {}", bits_value(layout));
-        write!(
-            make,
-            ", {}, &[{}])",
-            match (Self::has_flags(node), name) {
-                (false, _) => "NodeFlags::NONE",
-                // Go: `node.Flags = flags`.
-                (true, "VariableDeclarationList") => "flags",
-                // Go: `node.Flags |= flags & NodeFlagsOptionalChain`.
-                (true, _) => "flags & NodeFlags::OPTIONAL_CHAIN",
-            },
-            slots.join(", ")
-        )
-        .unwrap();
+        let slots = slots.join(", ");
+        let make = match (Self::has_flags(node), bits_value(layout)) {
+            // Go: `node.Flags = flags`, after the `OnCreate` hook.
+            (true, _) if name == "VariableDeclarationList" => format!(
+                "let node = self.make({kind}, &[{slots}]);\n        node.set_flags(flags);\n        node"
+            ),
+            // Go: `node.Flags |= flags & NodeFlagsOptionalChain`.
+            (true, _) => format!(
+                "self.make_with({kind}, NodeBits::NONE, flags & NodeFlags::OPTIONAL_CHAIN, &[{slots}])"
+            ),
+            (false, Some(bits)) => {
+                format!("self.make_with({kind}, {bits}, NodeFlags::NONE, &[{slots}])")
+            }
+            (false, None) => format!("self.make({kind}, &[{slots}])"),
+        };
         writeln!(
             out,
             "    pub fn new_{function}(&self{}{}) -> Node {{\n        {}{make}\n    }}",
@@ -827,12 +833,9 @@ use SyntaxKind as K;
                 update_type(field)
             ));
         }
-        let flags = if Self::has_flags(node) {
+        if Self::has_flags(node) {
             params.push("flags: NodeFlags".to_owned());
-            "flags"
-        } else {
-            "node.flags()"
-        };
+        }
         let text = layout
             .slots
             .iter()
@@ -840,19 +843,28 @@ use SyntaxKind as K;
         let slots: Vec<_> = layout.slots[..layout.params]
             .iter()
             .map(|field| match field.storage {
-                // Go compares the text, so the old text object stays when it
-                // is equal.
+                // Go compares the text and the slice, so the old object stays
+                // when it is equal.
                 Storage::Text => "self.same_text(node, text)".to_owned(),
+                Storage::Nodes => {
+                    format!("self.same_raw_list(node, {})", param_name(&field.name))
+                }
                 _ => slot_value(name, field),
             })
             .collect();
+        let slots = slots.join(", ");
+        let update = match (Self::has_flags(node), bits_value(layout)) {
+            _ if text.is_some() => format!("self.update_text(node, &[{slots}])"),
+            (true, _) => format!("self.update_with(node, NodeBits::NONE, flags, &[{slots}])"),
+            (false, Some(bits)) => {
+                format!("self.update_with(node, {bits}, node.flags(), &[{slots}])")
+            }
+            (false, None) => format!("self.update(node, &[{slots}])"),
+        };
         writeln!(
             out,
-            "    pub fn update_{function}(&self, {}) -> Node {{\n        self.update{}(node, {}, {flags}, &[{}])\n    }}",
+            "    pub fn update_{function}(&self, {}) -> Node {{\n        {update}\n    }}",
             params.join(", "),
-            if text.is_some() { "_text" } else { "" },
-            bits_value(layout),
-            slots.join(", ")
         )
         .unwrap();
     }
@@ -870,7 +882,8 @@ fn add_class(classes: &mut Vec<Vec<Field>>, params: &mut Vec<usize>, layout: &La
 fn accessor_type(storage: Storage) -> &'static str {
     match storage {
         Storage::Node => "Node",
-        Storage::NodeList | Storage::Nodes => "NodeList",
+        Storage::NodeList => "NodeList",
+        Storage::Nodes => "NodeSlice",
         Storage::ModifierList => "ModifierList",
         Storage::Name => "Name",
         Storage::Text => "Str",
@@ -974,21 +987,17 @@ fn slot_value(node: &str, field: &Field) -> String {
     }
 }
 
-fn bits_value(layout: &Layout) -> String {
-    layout
+/// The bits of the header that a factory function sets.
+fn bits_value(layout: &Layout) -> Option<String> {
+    let field = layout
         .members
         .iter()
-        .find(|field| field.storage == Storage::Bool)
-        .map_or_else(
-            || "NodeBits::NONE".to_owned(),
-            |field| {
-                format!(
-                    "NodeBits::{}.when({})",
-                    super::upper_snake_case(&field.name),
-                    param_name(&field.name)
-                )
-            },
-        )
+        .find(|field| field.storage == Storage::Bool)?;
+    Some(format!(
+        "NodeBits::{}.when({})",
+        super::upper_snake_case(&field.name),
+        param_name(&field.name)
+    ))
 }
 
 #[cfg(test)]
