@@ -1,0 +1,368 @@
+//! `NameMap`: a map from names to handles that lives in the object heap.
+//! This is Go `ast.SymbolTable`: a symbol holds the 4-byte handle of its
+//! members, and a lookup of a name in a small table reads one cache line.
+
+// As in `heap.rs`.
+#![allow(clippy::inline_always, clippy::cast_possible_truncation)]
+
+use crate::atom::Atom;
+use crate::heap::{Bump, NIL, raw};
+use crate::list::{Scalar, Word, debug_handle};
+use std::marker::PhantomData;
+
+/// Go `map[string]V` for a `V` of 4 bytes, in insert order. 4 bytes, `Copy`:
+/// a copy is the same map. `NIL` is Go's nil map: it reads as empty, and an
+/// insert panics. A nil value is the same as no value.
+#[repr(transparent)]
+pub struct NameMap<V>(u32, PhantomData<fn() -> V>);
+
+// The object: the entries in use, the room for entries, the entries (pairs
+// of name and value) and the index. A removed entry has the value nil.
+const LEN: usize = 0;
+const CAP: usize = 4;
+const ENTRIES: usize = 8;
+/// Nil while the map has at most `SCAN` entries. Then a table of twice the
+/// room, a power of two, of entry numbers from 1 on, or 0.
+const INDEX: usize = 12;
+const BYTES: usize = 16;
+
+/// A map with this many entries or fewer has no index: a lookup compares
+/// each name.
+const SCAN: u32 = 8;
+
+impl<V> Clone for NameMap<V> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<V> Copy for NameMap<V> {}
+impl<V> Default for NameMap<V> {
+    #[inline(always)]
+    fn default() -> Self {
+        Self::NIL
+    }
+}
+impl<V> PartialEq for NameMap<V> {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+impl<V> Eq for NameMap<V> {}
+impl<V> std::fmt::Debug for NameMap<V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        debug_handle("NameMap", self.0, f)
+    }
+}
+impl<V: 'static> Word for NameMap<V> {
+    #[inline(always)]
+    fn to_bits(self) -> u32 {
+        self.0
+    }
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        Self(bits, PhantomData)
+    }
+}
+impl<V: 'static> Scalar for NameMap<V> {
+    const SIZE: usize = 4;
+    #[inline(always)]
+    fn load(h: u32, offset: usize) -> Self {
+        Self::from_bits(raw::load32(h, offset))
+    }
+    #[inline(always)]
+    fn store(h: u32, offset: usize, value: Self) {
+        raw::store32(h, offset, value.0);
+    }
+}
+
+impl<V> NameMap<V> {
+    pub const NIL: Self = Self(NIL, PhantomData);
+
+    /// An empty map that is not nil, with room for `room` entries.
+    #[must_use]
+    pub fn new(heap: &Bump, room: usize) -> Self {
+        let map = heap.alloc_bytes(BYTES);
+        if room > 0 {
+            grow(map, heap, room as u32);
+        }
+        Self(map, PhantomData)
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub const fn is_nil(self) -> bool {
+        self.0 == NIL
+    }
+    #[inline(always)]
+    #[must_use]
+    pub const fn is_some(self) -> bool {
+        self.0 != NIL
+    }
+    /// The identity of the map.
+    #[inline(always)]
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// The number of entries, with removed ones: 0 only when nothing was
+    /// ever added. `is_empty` is exact.
+    #[inline(always)]
+    #[must_use]
+    pub fn slots(self) -> usize {
+        raw::load32(self.0, LEN) as usize
+    }
+}
+
+impl<V: Word> NameMap<V> {
+    /// Go `m[name]`: the value, or nil.
+    #[inline]
+    #[must_use]
+    pub fn get(self, name: Atom) -> V {
+        V::from_bits(match find(self.0, name) {
+            Some(i) => value(self.0, i),
+            None => NIL,
+        })
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn contains(self, name: Atom) -> bool {
+        find(self.0, name).is_some_and(|i| value(self.0, i) != NIL)
+    }
+
+    /// The value of the name with this text.
+    #[must_use]
+    pub fn get_str(self, name: &str) -> V {
+        match Atom::get(name) {
+            Some(name) => self.get(name),
+            None => V::from_bits(NIL),
+        }
+    }
+
+    /// Go `m[name] = value`.
+    #[inline]
+    pub fn set(self, heap: &Bump, name: Atom, value: V) {
+        set(self.0, heap, name, value.to_bits());
+    }
+
+    /// Go `delete(m, name)`.
+    pub fn remove(self, name: Atom) {
+        if let Some(i) = find(self.0, name) {
+            raw::store32(raw::load32(self.0, ENTRIES), i as usize * 8 + 4, NIL);
+        }
+    }
+
+    /// The entries in insert order.
+    #[inline]
+    #[must_use]
+    pub fn iter(self) -> NameMapIter<V> {
+        NameMapIter {
+            entries: raw::load32(self.0, ENTRIES),
+            next: 0,
+            end: self.slots(),
+            value: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub fn values(self) -> impl Iterator<Item = V> + Clone {
+        self.iter().map(|(_, value)| value)
+    }
+
+    /// Go `len(m)`.
+    #[must_use]
+    pub fn len(self) -> usize {
+        self.iter().count()
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    /// Go `maps.Clone(m)`.
+    #[must_use]
+    pub fn copy(self, heap: &Bump) -> Self {
+        if self.is_nil() {
+            return self;
+        }
+        let map = Self::new(heap, self.slots());
+        for (name, value) in self {
+            map.set(heap, name, value);
+        }
+        map
+    }
+}
+
+/// The entries of a `NameMap`, in insert order. Entries that are added while
+/// it runs are not seen.
+pub struct NameMapIter<V> {
+    entries: u32,
+    next: usize,
+    end: usize,
+    value: PhantomData<fn() -> V>,
+}
+
+impl<V> Clone for NameMapIter<V> {
+    fn clone(&self) -> Self {
+        Self { ..*self }
+    }
+}
+
+impl<V: Word> Iterator for NameMapIter<V> {
+    type Item = (Atom, V);
+    #[inline]
+    fn next(&mut self) -> Option<(Atom, V)> {
+        while self.next != self.end {
+            let at = self.next * 8;
+            self.next += 1;
+            let value = raw::load32(self.entries, at + 4);
+            if value != NIL {
+                let name = Atom::of(raw::load32(self.entries, at));
+                return Some((name, V::from_bits(value)));
+            }
+        }
+        None
+    }
+}
+
+impl<V: Word> IntoIterator for NameMap<V> {
+    type Item = (Atom, V);
+    type IntoIter = NameMapIter<V>;
+    #[inline]
+    fn into_iter(self) -> NameMapIter<V> {
+        self.iter()
+    }
+}
+
+// One copy for all value types.
+
+#[inline(always)]
+fn value(map: u32, i: u32) -> u32 {
+    raw::load32(raw::load32(map, ENTRIES), i as usize * 8 + 4)
+}
+
+#[inline(always)]
+fn first_slot(name: Atom) -> u32 {
+    // The handles of names are 2 or more units apart, and close handles are
+    // common in one map: the multiply spreads them over the high bits.
+    (name.bits().wrapping_mul(0x9E37_79B1)) >> 7
+}
+
+/// The number of the entry with this name.
+#[inline(never)]
+fn find(map: u32, name: Atom) -> Option<u32> {
+    let len = raw::load32(map, LEN);
+    let entries = raw::load32(map, ENTRIES);
+    if len <= SCAN {
+        return (0..len).find(|&i| raw::load32(entries, i as usize * 8) == name.bits());
+    }
+    let index = raw::load32(map, INDEX);
+    let mask = raw::load32(map, CAP) * 2 - 1;
+    let mut slot = first_slot(name);
+    loop {
+        let i = raw::load32(index, (slot & mask) as usize * 4);
+        if i == 0 {
+            return None;
+        }
+        if raw::load32(entries, (i as usize - 1) * 8) == name.bits() {
+            return Some(i - 1);
+        }
+        slot += 1;
+    }
+}
+
+#[inline(never)]
+fn set(map: u32, heap: &Bump, name: Atom, value: u32) {
+    assert!(map != NIL, "assignment to entry in nil map");
+    if let Some(i) = find(map, name) {
+        raw::store32(raw::load32(map, ENTRIES), i as usize * 8 + 4, value);
+        return;
+    }
+    let len = raw::load32(map, LEN);
+    if len == raw::load32(map, CAP) {
+        grow(map, heap, len + 1);
+    }
+    let entries = raw::load32(map, ENTRIES);
+    raw::store32(entries, len as usize * 8, name.bits());
+    raw::store32(entries, len as usize * 8 + 4, value);
+    let index = raw::load32(map, INDEX);
+    if index != NIL {
+        put(index, raw::load32(map, CAP) * 2 - 1, name, len + 1);
+    }
+    raw::store32(map, LEN, len + 1);
+}
+
+fn put(index: u32, mask: u32, name: Atom, i: u32) {
+    let mut slot = first_slot(name);
+    while raw::load32(index, (slot & mask) as usize * 4) != 0 {
+        slot += 1;
+    }
+    raw::store32(index, (slot & mask) as usize * 4, i);
+}
+
+/// Makes room for at least `room` entries.
+#[cold]
+#[inline(never)]
+fn grow(map: u32, heap: &Bump, room: u32) {
+    let cap = room.next_power_of_two();
+    let (len, old) = (raw::load32(map, LEN), raw::load32(map, ENTRIES));
+    let entries = heap.alloc_bytes(cap as usize * 8);
+    for i in 0..len as usize {
+        raw::store64(entries, i * 8, raw::load64(old, i * 8));
+    }
+    raw::store32(map, ENTRIES, entries);
+    raw::store32(map, CAP, cap);
+    if cap > SCAN {
+        let index = heap.alloc_bytes(cap as usize * 8);
+        for i in 0..len {
+            let name = Atom::of(raw::load32(entries, i as usize * 8));
+            put(index, cap * 2 - 1, name, i + 1);
+        }
+        raw::store32(map, INDEX, index);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_map_is_a_map_in_insert_order() {
+        let nil = NameMap::<u32>::NIL;
+        assert!(nil.is_nil() && nil.is_empty() && nil.get(Atom::new("a")) == 0);
+        let heap = Bump::new();
+        for n in [0u32, 1, 2, 7, 8, 9, 16, 17, 1000] {
+            for room in [0, n as usize] {
+                let map = NameMap::<u32>::new(&heap, room);
+                let name = |i: u32| Atom::new(&format!("n{i}"));
+                for i in 0..n {
+                    assert_eq!(map.get(name(i)), 0);
+                    map.set(&heap, name(i), i + 1);
+                }
+                assert_eq!(map.len(), n as usize);
+                for i in 0..n {
+                    assert_eq!(map.get(name(i)), i + 1);
+                    assert_eq!(map.get_str(&format!("n{i}")), i + 1);
+                }
+                assert_eq!(map.get(name(n)), 0);
+                assert!(map.values().eq(1..=n));
+                let copy = map.copy(&heap);
+                for i in 0..n / 2 {
+                    map.remove(name(i));
+                    assert!(!map.contains(name(i)));
+                }
+                assert!(map.values().eq(n / 2 + 1..=n));
+                assert_eq!(copy.len(), n as usize);
+                if n > 0 {
+                    map.set(&heap, name(0), 77);
+                    assert_eq!((map.get(name(0)), copy.get(name(0))), (77, 1));
+                }
+            }
+        }
+    }
+}
