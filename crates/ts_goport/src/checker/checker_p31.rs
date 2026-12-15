@@ -967,13 +967,13 @@ impl Checker {
         // The first place that needs a missing helper has the error. So a fact
         // with a later place is for this job only, too (`Checker::add_error`).
         if helpers_module == self.unknown_symbol {
-            self.never_final();
+            self.only_for_job();
             return;
         }
         let links = self.source_file_links(source_file);
         let requested = links.requested_external_emit_helpers;
         if links.missing_external_emit_helpers.intersects(helpers) {
-            self.never_final();
+            self.only_for_job();
         }
         let errors = self.job.diagnostics.count;
         if !requested.contains(helpers) {
