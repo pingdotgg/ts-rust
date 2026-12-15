@@ -95,9 +95,9 @@ impl Checker {
     /// the contextual types and the inference contexts on the stacks are the
     /// same. So it does not have to run.
     ///
-    /// In a store it does not move when the evaluation reads unfinished state
-    /// (`frames`): the kept answer needs its `low`. An answer that lives
-    /// longer than the running computation needs `lasting_effects`.
+    /// In a store it does not move when the evaluation reads a value that is
+    /// not final (`frames`): the kept answer needs its `low`. An answer that
+    /// lives longer than the running computation needs `lasting_effects`.
     #[inline]
     pub(crate) fn effects(&self) -> u64 {
         u64::from(self.type_count)

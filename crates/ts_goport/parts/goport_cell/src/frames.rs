@@ -71,7 +71,7 @@
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
 use crate::shared::PairMap;
-use crate::stress;
+use crate::{lazy, stress};
 use std::cell::Cell;
 
 /// How many computations began before something was made. 0 is older than all.
@@ -310,10 +310,14 @@ impl<P: Copy + PartialEq> Frames<P> {
         } else {
             self.running.iter().find(|outer| outer.code == code)
         };
-        let start = outer.map_or(FINAL, |outer| outer.start);
+        let outer = outer.map(|outer| outer.start);
         self.marks[count] += 1;
         self.begin_with(code, mark);
-        self.depends_on(start);
+        if let Some(outer) = outer {
+            // The memos must know it: later the slot has a value.
+            lazy::touch();
+            self.depends_on(outer);
+        }
     }
 
     /// Takes the running computation from the stack.

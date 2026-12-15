@@ -1383,7 +1383,7 @@ impl Checker {
                 .find(|(pattern, _)| *pattern == declaration.parent())
             && find_ancestor(node, |parent| parent == declaration.parent()).is_some()
         {
-            self.depends_on(time);
+            self.sees_unfinished(time);
             return self.non_inferrable_any_type;
         }
         let mut t = self.get_narrowed_type_of_symbol(local_or_export_symbol, node);

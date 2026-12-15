@@ -1479,7 +1479,7 @@ impl Checker {
         if candidates_out_array.is_none() {
             let open = self.open_iifes.iter().find(|&&(iife, _)| iife == node);
             if let Some(&(_, time)) = open {
-                self.depends_on(time);
+                self.sees_unfinished(time);
                 return self.any_signature;
             }
             let cached = self.linked_signature(node);

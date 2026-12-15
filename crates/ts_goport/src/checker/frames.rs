@@ -1591,15 +1591,13 @@ impl Checker {
         self.frames.values.depends_on(time);
     }
 
-    /// As `depends_on`, for a read that the memos of exact mode must know too
-    /// (`touches`).
+    /// As `depends_on`, for the read of something that is open: a mark, a
+    /// stack or a context. When it is closed, the same question has another
+    /// answer. So the memos must know it too (`touches`).
     #[inline]
     pub(crate) fn sees_unfinished(&self, time: Time) {
-        if self.has_frames() {
-            self.depends_on(time);
-        } else {
-            lazy::touch();
-        }
+        lazy::touch();
+        self.depends_on(time);
     }
 
     /// True when other threads see the slots, so `depends_on` has an effect.
