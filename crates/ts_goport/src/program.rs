@@ -1461,7 +1461,9 @@ struct BindQueue {
 impl BindQueue {
     fn new(files: &[Node]) -> Self {
         let mut files = files.to_vec();
-        files.sort_by_cached_key(|&file| std::cmp::Reverse(source_file(file).node_count));
+        crate::gostd::slices::stable_sort_by_u32(&mut files, |&file| {
+            !(source_file(file).node_count as u32)
+        });
         BindQueue {
             files,
             next: AtomicUsize::new(0),

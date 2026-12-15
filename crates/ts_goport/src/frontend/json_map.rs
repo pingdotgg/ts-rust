@@ -213,7 +213,7 @@ fn write_sorted(
     enc: &mut String,
     mut members: Vec<(&str, Ref<'_, Json>)>,
 ) -> Result<(), JsonError> {
-    members.sort_unstable_by_key(|(k, _)| *k);
+    crate::gostd::slices::stable_sort_by(&mut members, |a, b| a.0.cmp(b.0));
     let mut iter = members.into_iter();
     write_map(enc, &mut || iter.next())
 }

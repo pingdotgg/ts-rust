@@ -398,7 +398,7 @@ impl NodeIndexTable {
             let mut idx: Vec<u32> = (0..self.nodes.len() as u32)
                 .filter(|i| self.nodes[*i as usize].is_some())
                 .collect();
-            idx.sort_unstable_by_key(bits);
+            crate::gostd::slices::stable_sort_by_u32(&mut idx, bits);
             idx
         });
         match sorted_idx.binary_search_by_key(&node.bits(), bits) {

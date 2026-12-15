@@ -9,10 +9,9 @@
 //! PORT: Go `int` indexes are `isize` here (some Go loops count down past
 //! zero); they are cast to `usize` only to index the slice.
 //!
-//! `sort_func`, `sort_stable_func`, `sort_slice` and `stable_sort_by` have
-//! one copy of each algorithm for all element types (`by_index`). A hot site
-//! calls `stable_sort_by_hot`, which has one copy per element and comparator
-//! type.
+//! `sort_func`, `sort_stable_func`, `sort_slice`, `stable_sort_by` and
+//! `stable_sort_by_u32` have one copy of each algorithm for all element types
+//! (`by_index`).
 //!
 //! Also the capacity that Go `append` gives a full slice
 //! (`go_byte_slice_grow`, `go_ptr_slice_grow`) for ports whose result depends
@@ -20,16 +19,7 @@
 
 use crate::prelude::*;
 
-#[cfg(target_family = "wasm")]
-pub use by_index::stable_sort_by as stable_sort_by_hot;
-pub use by_index::{sort_func, sort_slice, sort_stable_func, stable_sort_by};
-
-/// `stable_sort_by` for hot sites: Rust's stable `x.sort_by(cmp)`, with a
-/// copy per element and comparator type. On wasm it is `stable_sort_by`.
-#[cfg(not(target_family = "wasm"))]
-pub fn stable_sort_by_hot<T, F: FnMut(&T, &T) -> std::cmp::Ordering>(x: &mut [T], cmp: F) {
-    x.sort_by(cmp);
-}
+pub use by_index::{sort_func, sort_slice, sort_stable_func, stable_sort_by, stable_sort_by_u32};
 
 /// `sort_func`, `sort_stable_func`, `sort_slice` and `stable_sort_by` with
 /// one copy of each algorithm for all element types. Each sorts the indexes
@@ -75,12 +65,30 @@ mod by_index {
 
     /// Rust's stable `x.sort_by(cmp)`, for a `cmp` that is a strict weak
     /// order (for example a compare of plain keys). Use it in place of
-    /// `sort`, `sort_by` and `sort_by_key` at cold sites. std's sort makes
+    /// `sort`, `sort_by` and `sort_by_key`. std's sort makes
     /// other comparisons on the indexes than on `x`. But with a strict weak
     /// order, a stable sort has one correct result, so it is the same.
     pub fn stable_sort_by<T, F: FnMut(&T, &T) -> Ordering>(x: &mut [T], mut cmp: F) {
         let cmp = |a: &T, b: &T| cmp(a, b) as i32;
         sort(x.len(), &mut SliceBy(x, cmp), std_sort_indexes);
+    }
+
+    /// Rust's stable `x.sort_by_key(key)` for a key of 32 bits. It calls no
+    /// comparator: it sorts numbers with the key in the high half and the
+    /// index in the low half. So it is the sort for long lists.
+    pub fn stable_sort_by_u32<T: Copy>(x: &mut [T], key: impl Fn(&T) -> u32) {
+        if x.len() < 2 {
+            return;
+        }
+        let old = x.to_vec();
+        let keys = old.iter().map(key).zip(0u32..);
+        let mut order: Vec<u64> = keys
+            .map(|(k, i)| u64::from(k) << 32 | u64::from(i))
+            .collect();
+        order.sort_unstable();
+        for (item, i) in x.iter_mut().zip(order) {
+            *item = old[i as u32 as usize];
+        }
     }
 
     // The sorts of the indexes. They are not generic, so there is one copy.
@@ -1690,6 +1698,10 @@ mod tests {
             let (mut want, mut got) = (input.clone(), input);
             want.sort_by(|a, b| b.file.cmp(&a.file));
             by_index::stable_sort_by(&mut got, |a, b| b.file.cmp(&a.file));
+            assert_eq!(ids(&got), ids(&want));
+            let (mut want, mut got) = (got.clone(), got);
+            want.sort_by_key(|a| a.pos as u32);
+            by_index::stable_sort_by_u32(&mut got, |a| a.pos as u32);
             assert_eq!(ids(&got), ids(&want));
         }
     }

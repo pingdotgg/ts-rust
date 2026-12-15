@@ -15,6 +15,7 @@ use std::collections::VecDeque;
 use std::sync::Condvar;
 
 use super::*;
+use crate::gostd::slices::stable_sort_by;
 
 /// Checks one file with a checker.
 pub(super) type Check = fn(&mut Checker, Node) -> Vec<Diagnostic>;
@@ -44,9 +45,10 @@ impl Split {
         let mut kept = vec![0; count];
         if let Some(seed) = crate::fast_mode::random_split() {
             let mut random = seed;
-            let mut files: Vec<usize> = (0..weights.len()).collect();
-            files.sort_by_cached_key(|_| next_random(&mut random));
-            for file in files {
+            let files = 0..weights.len();
+            let mut files: Vec<_> = files.map(|file| (next_random(&mut random), file)).collect();
+            stable_sort_by(&mut files, Ord::cmp);
+            for (_, file) in files {
                 queues[next_random(&mut random) as usize % count].push(file);
             }
             return Split {
@@ -86,12 +88,14 @@ impl Split {
                 }
             }
             // Then the heavy files, so that none of them starts late.
-            let rank = |&file: &usize| match weights[file] {
+            let rank = |file| match weights[file] {
                 weight if deep.contains(&file) => (0, Reverse(weight)),
                 weight if weight > share / 200 => (1, Reverse(weight)),
                 _ => (2, Reverse(0)),
             };
-            queue.sort_by_cached_key(rank);
+            let mut ranks: Vec<_> = queue.iter().map(|&file| (rank(file), file)).collect();
+            stable_sort_by(&mut ranks, |a, b| a.0.cmp(&b.0));
+            *queue = ranks.into_iter().map(|(_, file)| file).collect();
             let mut weight = 0;
             *kept = queue
                 .iter()

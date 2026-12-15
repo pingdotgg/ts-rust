@@ -413,7 +413,7 @@ pub(crate) fn diagnostic_file_versions<'a>(
     for d in diagnostics {
         note(d, &mut files);
     }
-    files.sort_unstable();
+    crate::gostd::slices::stable_sort_by_u32(&mut files, |&file| file as u32);
     files.dedup();
     live_file_versions(files.into_iter())
 }
