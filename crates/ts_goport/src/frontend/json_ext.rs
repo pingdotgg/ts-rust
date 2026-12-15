@@ -383,19 +383,18 @@ pub fn unmarshal_json_method_error(val: &[u8], go_type: &str, message: String) -
 
 /// Go `newSemanticErrorWithPosition` for the type of an `UnmarshalJSONFrom`
 /// method (arshal_methods.go:343): a plain error from the method gets the Go
-/// type of `rust_type` (the `std::any::type_name` of the method's type). A
-/// `SemanticError` keeps its type, and other errors pass through.
+/// type of `shape`. A `SemanticError` keeps its type, and other errors pass
+/// through.
 ///
 /// PORT: Go wraps at every type that has a method. The port wraps at every
-/// `json_unmarshal_decode::<T>`, so the innermost type whose method made the
-/// error names it. Only method types make plain errors (`SemanticError::method`);
-/// the errors of the default arshalers have their type already. Not generic,
-/// so the binary holds one copy.
-pub(super) fn wrap_method_error(err: JsonError, go_type: impl FnOnce() -> String) -> JsonError {
+/// `json_shape::read`, so the innermost type whose method made the error
+/// names it. Only method types make plain errors (`SemanticError::method`);
+/// the errors of the default arshalers have their type already.
+pub(super) fn wrap_method_error(err: JsonError, shape: &json_shape::Shape) -> JsonError {
     match SemanticError::of(&err) {
         Some(mut s) if !s.wrapped => {
             s.wrapped = true;
-            s.go_type = go_type();
+            s.go_type = json_shape::go_type(shape);
             s.into_json_error()
         }
         _ => err,
@@ -476,14 +475,7 @@ pub fn error_pointer(data: &[u8], end: usize, pos: ErrorPos) -> String {
 /// pointer, which the caller's arshaler fills in with the pointer of the
 /// value the method read: here the error is given `ErrorPos::After` and no
 /// pointer, so `unmarshal_root` finds that value.
-#[inline(always)]
-pub fn unmarshal_read_value<T: UnmarshalerFrom>(data: &[u8], v: &mut T) -> Result<(), JsonError> {
-    unmarshal_read_value_dyn(data, Mut::new(v))
-}
-
-/// `unmarshal_read_value` of a value whose type is erased.
-#[inline(never)]
-pub fn unmarshal_read_value_dyn(data: &[u8], v: Mut<'_, Json>) -> Result<(), JsonError> {
+pub fn unmarshal_read_value(data: &[u8], v: Mut<'_, Json>) -> Result<(), JsonError> {
     let err = match unmarshal_root_dyn(data, v) {
         Ok(()) => return Ok(()),
         Err(err) => err,
@@ -838,7 +830,11 @@ pub fn append_int(enc: &mut String, v: i64) {
 
 // Go: arshal_default.go:569 makeUintArshaler (marshal)
 pub fn append_uint(enc: &mut String, v: u64) {
-    enc.push_str(&v.to_string());
+    // PERF: `to_string` allocates.
+    if v > 9 {
+        append_uint(enc, v / 10);
+    }
+    enc.push(char::from(b'0' + (v % 10) as u8));
 }
 
 // Go: arshal_default.go:659 makeFloatArshaler (marshal)
@@ -1178,7 +1174,7 @@ impl TokenWriter<'_> {
             JsonToken::Null => out.push_str("null"),
             JsonToken::False => out.push_str("false"),
             JsonToken::True => out.push_str("true"),
-            JsonToken::String(s) => s.marshal_json_to(out)?,
+            JsonToken::String(s) => append_json_quote(out, s),
             JsonToken::Number(raw) => out.push_str(raw),
             JsonToken::BeginObject => out.push('{'),
             JsonToken::EndObject => out.push('}'),

@@ -512,7 +512,7 @@ impl CaseSensitivity {
     }
 }
 
-goport_cell::shape_newtype!(Json, CaseSensitivity, "api.CaseSensitivity");
+goport_cell::shape_newtype!(Json, CaseSensitivity, "tspath.CaseSensitivity");
 
 // DocumentIdentifier identifies a document by either a file name (plain string) or a URI object.
 // On the wire it is string | { uri: string }.
@@ -1243,9 +1243,6 @@ pub struct OpenedFileOperationResult {
 json_struct!("api" OpenedFileOperationResult {
     project: "project" plain,
 });
-
-/// Go `func([]byte) (any, error)` in `unmarshalers`.
-pub type Unmarshaler = fn(&[u8]) -> Result<Option<AnyValue>, GoError>;
 
 // Go: proto.go:594 unmarshalers
 /// The type of the params of each method; `None` for a method without params.
