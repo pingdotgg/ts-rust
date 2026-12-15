@@ -330,6 +330,7 @@ impl Shards {
         for array in &self.arrays {
             array.store(new.0, Release);
         }
+        // Not the end slot: a search in the old array must still end there.
         Arrays::retire(old, end as usize * width::<WIDE>());
         true
     }
