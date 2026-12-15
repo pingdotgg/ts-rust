@@ -12,7 +12,8 @@ They are not members of the workspace.
 
 The compiler has about 500 types of hash maps. Rust makes a copy of the table code for each of
 them. Here all maps of the type `FxHashMap` or `FxHashSet` run one copy. This made `tsc` 525 KB
-smaller (opt-level z), and a check does not need more instructions.
+smaller (opt-level z). With opt-level 3 a check needs as many instructions as before (at most
+0.1% more). With opt-level z it needs up to 0.7% more.
 
 ## What we changed
 
@@ -24,6 +25,8 @@ smaller (opt-level z), and a check does not need more instructions.
   `allocator-api2` do not work: their `Allocator` trait has no place for the marker.
 - `hashbrown/src/raw.rs`, `map.rs`, `set.rs`: each operation has an early branch to the shared
   code. The step of an iterator is one function for all maps.
+- `hashbrown/src/control/bitmask.rs`: the step of a bit mask is always inlined, also with
+  opt-level z.
 - `map.rs`, `set.rs`: `entry`, `replace`, `union` and `Difference::size_hint` do what the maps of
   `std` do. This keeps the iteration order that the compiler had with `std`: see below.
 - `map.rs`: `and_replace_entry_with` and `replace_entry_with` are gone. They make a vacant entry

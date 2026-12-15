@@ -4,7 +4,8 @@
 //! value type. A program with 500 map types pays about 1.7 KB for each. A map with the marker
 //! [`Shared`](crate::Shared) in its `A` parameter calls the functions of this module instead.
 //! They know an element by an [`Elem`] (its size, the offset of its key and its drop function),
-//! a key by its hash and equality functions, and a query by a pointer.
+//! a key by its hash and equality functions, and a query by a pointer. Only the lookup of a small
+//! key (an id) has a copy for each key type.
 //!
 //! The functions run the code of [`RawTableInner`] that the typed maps run: the same layout, probe
 //! order, growth and tombstones. So a shared map and a typed map with the same history have the
@@ -69,16 +70,22 @@ impl RawTableInner {
         unsafe { self.bucket_ptr(index, elem.layout.size) }
     }
 
-    /// The element whose key is equal to the query, or null.
-    unsafe fn find_elem(&self, hash: u64, query: *const u8, eq: EqFn, elem: &Elem) -> *mut u8 {
+    /// The element whose key is `eq`, or null.
+    #[inline(always)]
+    unsafe fn probe(&self, hash: u64, elem: &Elem, eq: impl Fn(*const u8) -> bool) -> *mut u8 {
         unsafe {
             match self.find_inner(hash, &mut |index| {
-                eq(query, self.elem_ptr(index, elem).add(elem.key))
+                eq(self.elem_ptr(index, elem).add(elem.key))
             }) {
                 Some(index) => self.elem_ptr(index, elem),
                 None => ptr::null_mut(),
             }
         }
+    }
+
+    /// The element whose key is equal to the query, or null.
+    unsafe fn find_elem(&self, hash: u64, query: *const u8, eq: EqFn, elem: &Elem) -> *mut u8 {
+        unsafe { self.probe(hash, elem, |key| eq(query, key)) }
     }
 
     /// Makes room for `additional` elements.
@@ -247,7 +254,13 @@ where
         return ptr::null_mut();
     }
     let hash = hash_of::<S, Q>(query);
-    unsafe { table.find_elem(hash, (&raw const query).cast(), equal::<K, Q>, elem) }
+    unsafe {
+        if size_of::<K>() <= 8 && !K::NEEDS_DROP {
+            // Most lookups have such a key, an id. They compare it here, without a call.
+            return table.probe(hash, elem, |key| query.equivalent(&*key.cast::<K>()));
+        }
+        table.find_elem(hash, (&raw const query).cast(), equal::<K, Q>, elem)
+    }
 }
 
 unsafe fn find_or_take_key<K, S>(table: &mut RawTableInner, key: &K, elem: &Elem) -> (*mut u8, bool)
