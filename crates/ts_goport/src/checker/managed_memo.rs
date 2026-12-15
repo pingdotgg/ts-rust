@@ -4,23 +4,25 @@
 //! the checker finds the alias for it again. With React each evaluation makes
 //! about 26 types and 50 symbols, and ends at the attributes that it got.
 //!
-//! The first evaluation fills the lazy fields and the caches. The second one
-//! is measured. When it gave the same type, changed nothing but counts and
-//! read only values that are final (`infer_memo.rs`), each later one does
-//! the same again, for another new signature type. It is replaced by the
-//! addition of its counts. The limits of Go read them, and
-//! `--extendedDiagnostics` prints them.
+//! The first evaluations fill the lazy fields and the caches. When two in a
+//! row gave the same type and did the same work, nothing was left to fill: what
+//! the first one wrote is there for the second one, which then does less. So
+//! each later one does this work again, for another new signature type, until
+//! a value is replaced (`lazy::changes`). It is replaced by the addition of its
+//! counts. The limits of Go read them, and `--extendedDiagnostics` prints them.
+//! An evaluation is not kept when it did or read something else (`note_other`).
 
 use crate::checker::relater_p1::RelationKind;
 use crate::prelude::*;
+use std::cell::Cell;
 
 /// The namespace, the type of the tag in `JSX.IntrinsicElements`, the type of
 /// the attributes, and "in a JavaScript file".
 pub type ManagedKey = (SymbolId, TypeId, TypeId, bool);
 
-/// The types, symbols, signatures and instantiations, and the results of each
-/// relation.
-type Counts = [u32; 9];
+/// What an evaluation did: the types, symbols, signatures and instantiations,
+/// the results of each relation, and `lazy::touches`.
+type Work = [u32; 10];
 
 const RELATIONS: [RelationKind; 5] = [
     RelationKind::Identity,
@@ -30,46 +32,74 @@ const RELATIONS: [RelationKind; 5] = [
     RelationKind::Comparable,
 ];
 
-/// The result of the last evaluation, the version of the checker before it, and
-/// the counts of the next one when they are known. A new version: a merge of
-/// symbols or `ConstTypeVariableMemo::overwrites` can change the result.
+/// The last evaluation for a key.
+#[derive(Clone, Copy)]
+struct Evaluation {
+    result: TypeId,
+    work: Work,
+    /// The `lazy::changes` before it.
+    changes: u64,
+    /// The one before it was the same.
+    repeats: bool,
+}
+
 #[derive(Default)]
-pub struct ManagedMemo(FxHashMap<ManagedKey, (TypeId, u64, Option<Counts>)>);
+pub struct ManagedMemo {
+    evaluations: FxHashMap<ManagedKey, Evaluation>,
+    others: Cell<u32>,
+}
+
+impl ManagedMemo {
+    /// Notes what `Work` does not show: an error, because it can be at the
+    /// current node, and an answer that no cache keeps now, but that other code
+    /// can put there.
+    pub fn note_other(&self) {
+        self.others.set(self.others.get() + 1);
+    }
+}
 
 impl Checker {
-    fn counts(&self) -> Counts {
-        let mut counts = [0; 9];
-        counts[..4].copy_from_slice(&[
+    fn work(&self) -> Work {
+        let mut work = [0; 10];
+        work[..4].copy_from_slice(&[
             self.type_count,
             self.symbol_count,
             self.signature_count,
             self.total_instantiation_count,
         ]);
-        for (count, kind) in counts[4..].iter_mut().zip(RELATIONS) {
-            *count = self.relation_of(kind).borrow().size() as u32;
+        for (n, kind) in work[4..9].iter_mut().zip(RELATIONS) {
+            *n = self.relation_of(kind).borrow().size() as u32;
         }
-        counts
+        work[9] = lazy::touches() as u32;
+        work
     }
 
-    /// Adds `counts`. False when Go could stop at a limit on the way: 5 M
-    /// instantiations (checker.go:22608), or 2 M results of one comparison,
-    /// fewer when the relation has results (relater.go:369).
-    fn add_counts(&mut self, counts: &Counts) -> bool {
-        let sizes = &self.counts()[4..];
-        if self.instantiation_count + counts[3] >= 5_000_000
-            || sizes
-                .iter()
-                .zip(&counts[4..])
-                .any(|(size, n)| size + 8 * n >= 15_000_000)
+    /// What is not in `work`.
+    fn other_effects(&self) -> (usize, i32, u32, u32) {
+        (
+            self.deferred_diagnostic_callbacks.len(),
+            self.flow_invocation_count,
+            self.infer_memo.checked_expressions,
+            self.managed_memo.others.get(),
+        )
+    }
+
+    /// Adds the counts of `work`. False when Go could stop at a limit on the
+    /// way: 5 M instantiations (checker.go:22608), or 2 M results of one
+    /// comparison, fewer when the relation has results (relater.go:369).
+    fn add_counts(&mut self, work: &Work) -> bool {
+        let results = &work[4..9];
+        if self.instantiation_count + work[3] >= 5_000_000
+            || (self.work()[4..9].iter().zip(results)).any(|(size, n)| size + 8 * n >= 15_000_000)
         {
             return false;
         }
-        self.type_count += counts[0];
-        self.symbol_count += counts[1];
-        self.signature_count += counts[2];
-        self.total_instantiation_count += counts[3];
-        self.instantiation_count += counts[3];
-        for (kind, &n) in RELATIONS.into_iter().zip(&counts[4..]) {
+        self.type_count += work[0];
+        self.symbol_count += work[1];
+        self.signature_count += work[2];
+        self.total_instantiation_count += work[3];
+        self.instantiation_count += work[3];
+        for (kind, &n) in RELATIONS.into_iter().zip(results) {
             self.relation_of(kind).borrow_mut().skipped += n as usize;
         }
         true
@@ -81,9 +111,8 @@ impl Checker {
         key: ManagedKey,
         evaluate: impl FnOnce(&mut Self) -> TypeId,
     ) -> TypeId {
-        // In an open instantiation or constraint, the caches of its mappers and
-        // its depth count too. The language service can block inferences, and a
-        // trace shows each type.
+        // The depth of an open instantiation or constraint counts too. The
+        // language service can block inferences, and a trace shows each type.
         if !self.instantiation_stack.is_empty()
             || self.conditional_constraint_depth != 0
             || !self.skip_direct_inference_nodes.is_empty()
@@ -91,41 +120,42 @@ impl Checker {
         {
             return evaluate(self);
         }
-        let version = self.merge_version + u64::from(self.const_type_variable_memo.overwrites);
-        let last = self.managed_memo.0.get(&key).copied();
-        let last = last.filter(|last| last.1 == version);
-        if let Some((result, _, Some(counts))) = last
-            && self.add_counts(&counts)
+        let changes = lazy::changes();
+        let last = self.managed_memo.evaluations.get(&key).copied();
+        let last = last.filter(|last| last.changes == changes);
+        if let Some(last) = last
+            && last.repeats
+            && self.add_counts(&last.work)
         {
-            return result;
+            return last.result;
         }
-        let mut counts = self.counts();
-        let mark = self.managed_mark();
+        // An evaluation in an open computation can see a circle or a part of
+        // its result.
+        if !self.type_resolutions.is_empty() || self.shows_part() {
+            return evaluate(self);
+        }
+        let (mut work, others) = (self.work(), self.other_effects());
         let flags = std::mem::take(&mut self.reliability_flags);
         let cut_constraint = std::mem::take(&mut self.order_signs.cut_constraint);
-        let first = self.inference_contexts.len() as u32;
-        let outer = std::mem::replace(&mut self.infer_memo.first_own_context, first);
         let result = evaluate(self);
-        self.infer_memo.first_own_context = outer;
-        for (count, after) in counts.iter_mut().zip(self.counts()) {
-            *count = after - *count;
+        for (n, after) in work.iter_mut().zip(self.work()) {
+            *n = after.wrapping_sub(*n);
         }
-        let is_settled = last.is_some_and(|last| last.0 == result)
-            && self.managed_mark() == mark + counts[..4].iter().map(|&n| u64::from(n)).sum::<u64>()
-            && self.infer_memo.partial == 0
+        if others == self.other_effects()
             && self.reliability_flags == RelationComparisonResult::NONE
-            && !self.order_signs.cut_constraint;
+            && !self.order_signs.cut_constraint
+        {
+            let repeats = last.is_some_and(|last| last.result == result && last.work == work);
+            let evaluation = Evaluation {
+                result,
+                work,
+                changes,
+                repeats,
+            };
+            self.managed_memo.evaluations.insert(key, evaluation);
+        }
         self.reliability_flags |= flags;
         self.order_signs.cut_constraint |= cut_constraint;
-        let counts = is_settled.then_some(counts);
-        self.managed_memo.0.insert(key, (result, version, counts));
         result
-    }
-
-    /// `effects` and the checked expressions, without the reads of the mappers
-    /// that the evaluation made itself.
-    fn managed_mark(&self) -> u64 {
-        self.effects() + u64::from(self.infer_memo.checked_expressions)
-            - u64::from(self.infer_memo.own_reads)
     }
 }

@@ -278,9 +278,6 @@ impl Checker {
             }
 
             if error_node.is_some() {
-                // PORT: Go `c.error(...)` then mutates the stored diagnostic.
-                // Here the related info is attached before the add, which
-                // gives the same stored diagnostic.
                 let mut err = new_diagnostic_for_node(
                     decorator.expression(),
                     diag::Expression_must_be_enclosed_in_parentheses_to_be_used_as_a_decorator,
@@ -291,7 +288,7 @@ impl Checker {
                     diag::Invalid_syntax_in_decorator,
                     args![],
                 )));
-                self.add_diagnostic(err);
+                self.add_diagnostic_then_related(err);
                 return true;
             }
         }
@@ -421,8 +418,6 @@ impl Checker {
                     }
                     let source_file = get_source_file_of_node(modifier);
                     if !self.has_parse_diagnostics(source_file) {
-                        // PORT: Go `c.error(...)` then mutates the stored
-                        // diagnostic; the related info is attached before the add.
                         let mut err = new_diagnostic_for_node(
                             modifier,
                             diag::Decorators_may_not_appear_after_export_or_export_default_if_they_also_appear_before_export,
@@ -433,7 +428,7 @@ impl Checker {
                             diag::Decorator_used_before_export_here,
                             args![],
                         )));
-                        self.add_diagnostic(err);
+                        self.add_diagnostic_then_related(err);
                         return true;
                     }
                     return false;
@@ -1367,8 +1362,6 @@ impl Checker {
                     .collect();
                 if !non_simple_parameters.is_empty() {
                     for &parameter in &non_simple_parameters {
-                        // PORT: Go `c.error(...)` then mutates the stored
-                        // diagnostic; the related info is attached before the add.
                         let mut err = new_diagnostic_for_node(
                             parameter,
                             diag::This_parameter_is_not_allowed_with_use_strict_directive,
@@ -1379,7 +1372,7 @@ impl Checker {
                             diag::X_use_strict_directive_used_here,
                             args![],
                         )));
-                        self.add_diagnostic(err);
+                        self.add_diagnostic_then_related(err);
                     }
 
                     let mut err = new_diagnostic_for_node(
@@ -1399,7 +1392,7 @@ impl Checker {
                             args![],
                         )));
                     }
-                    self.add_diagnostic(err);
+                    self.add_diagnostic_then_related(err);
 
                     return true;
                 }

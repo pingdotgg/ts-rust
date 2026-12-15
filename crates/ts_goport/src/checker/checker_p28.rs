@@ -221,7 +221,7 @@ impl Checker {
         call_signature_count: usize,
         index_infos: List<IndexInfoId>,
     ) {
-        t.set_object_flags(t.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
+        crate::checker::checker_p21::set_members_resolved(t);
         t.as_structured_type().set_members(members);
         let t_symbol = t.symbol();
         // `get_named_members` returns the final list (one exact-size

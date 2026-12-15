@@ -260,8 +260,7 @@ impl Checker {
         // cases we increment the tail recursion counter and stop after 1000 iterations.
         loop {
             if tail_count == 1000 {
-                // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
-                self.const_type_variable_memo.mark += 1;
+                lazy::touch();
                 let current_node = self.current_node;
                 self.error(
                     current_node,
@@ -1194,9 +1193,13 @@ impl Checker {
                     combined_flags = self.get_generic_object_flags(d.base_type())
                         | self.get_generic_object_flags(d.constraint());
                 }
-                t.set_object_flags(
-                    t.object_flags() | ObjectFlags::IS_GENERIC_TYPE_COMPUTED | combined_flags,
-                );
+                let old = t.object_flags();
+                let new = old | ObjectFlags::IS_GENERIC_TYPE_COMPUTED | combined_flags;
+                lazy::touch();
+                if old != new && old.intersects(ObjectFlags::IS_GENERIC_TYPE_COMPUTED) {
+                    lazy::change();
+                }
+                t.set_object_flags(new);
             }
             return t.object_flags() & ObjectFlags::IS_GENERIC_TYPE;
         }
