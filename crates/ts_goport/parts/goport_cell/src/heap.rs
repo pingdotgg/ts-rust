@@ -16,7 +16,9 @@
 //!   16 GiB after its end (`GUARD`), so the process stops;
 //! - memory of the region is never unmapped. A freed chunk (`Bump::drop`)
 //!   reads as zeros and is then used again, so a stale handle reads zeros or
-//!   the data of another object: a logic error, not undefined behavior;
+//!   the data of another object. That is a logic error. But a write through
+//!   it can change the text of a `&str`, which is undefined behavior, and the
+//!   compiler does not find it: an owner must live longer than its handles;
 //! - each field access is one atomic operation of the field's size, so two
 //!   threads never race. `Relaxed` is a plain `mov` or `ldr`.
 //!
@@ -681,7 +683,6 @@ pub(crate) fn discard(h: u32, bytes: usize) {
 #[doc(hidden)]
 pub mod raw {
     use super::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, EMPTY, Ordering, address};
-    use std::sync::atomic::AtomicBool;
 
     macro_rules! access {
         ($atomic:ty, $int:ty, $at:ident, $load:ident, $store:ident) => {
@@ -738,31 +739,12 @@ pub mod raw {
         at64(h, offset).store(value, Ordering::Release);
     }
 
-    /// See `set_one_thread`.
-    static ONE_THREAD: AtomicBool = AtomicBool::new(false);
-
-    /// Says that no two threads publish at the same time (`publish32`), as
-    /// in a check with one checker thread that no other thread works beside.
-    // PERF: a locked instruction waits until all earlier writes are done. The
-    // ids of nodes and the links of symbols took 3% of the cycles of VS Code.
-    pub fn set_one_thread() {
-        ONE_THREAD.store(true, Ordering::Relaxed);
-    }
-
     /// Sets a field that is still 0. Returns the value it then has: `value`,
     /// or the value that another thread published first.
     #[inline]
     #[must_use]
     pub fn publish32(h: u32, offset: usize, value: u32) -> u32 {
         debug_assert!(h > EMPTY, "write to a nil object");
-        if ONE_THREAD.load(Ordering::Relaxed) {
-            let first = load32_acquire(h, offset);
-            if first == 0 {
-                store32_release(h, offset, value);
-                return value;
-            }
-            return first;
-        }
         match at32(h, offset).compare_exchange(0, value, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => value,
             Err(first) => first,
@@ -837,6 +819,19 @@ pub mod raw {
                 std::ptr::with_exposed_provenance::<T>(address(h) + offset),
                 n,
             )
+        }
+    }
+
+    /// Makes the first `len` bytes of an object zero, before its handle is
+    /// known.
+    #[inline]
+    pub(crate) fn clear(h: u32, len: usize) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        // SAFETY: the caller has `len` bytes at `h`, and no other code has
+        // the handle.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::ptr::with_exposed_provenance_mut::<u8>(address(h)).write_bytes(0, len);
         }
     }
 

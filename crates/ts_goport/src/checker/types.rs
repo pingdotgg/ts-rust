@@ -119,9 +119,7 @@ heap_struct! {
     pub struct ModuleSymbolLinks: (16) [
         resolved_exports: SymbolTable = 8; // Resolved exports of module or combined early- and late-bound static members of a class.
         type_only_export_star_map: NameMap<StarExport> = 12; // Set on a module symbol when some of its exports were resolved through a 'export type * from "mod"' declaration
-    ] {
-        exports_checked, set_exports_checked: bool = 5;
-    }
+    ] {}
 
     /// PORT: a value of `typeOnlyExportStarMap`.
     pub struct StarExport: (4) {
@@ -164,14 +162,10 @@ heap_struct! {
     // Links for declared types (type parameters, class types, interface types, enums)
 
     // Go: checker/types.go:309 DeclaredTypeLinks
-    pub struct DeclaredTypeLinks: (16) [
+    // PORT: the marks for checks that ran are in `FileJob`.
+    pub struct DeclaredTypeLinks: (12) [
         declared_type: TypeId = 8;
-    ] {
-        interface_checked, set_interface_checked: bool = 5;
-        index_signatures_checked, set_index_signatures_checked: bool = 6;
-        type_parameters_checked, set_type_parameters_checked: bool = 7;
-        enum_checked, set_enum_checked: bool = 12;
-    }
+    ] {}
 }
 
 // Links for switch clauses
@@ -268,7 +262,6 @@ heap_struct! {
     // Go: checker/types.go:430 NodeLinks
     pub struct NodeLinks: (12) {
         declaration_requires_scope_change, set_declaration_requires_scope_change: Tristate = 5; // Set by `useOuterVariableScopeInParameter` in checker when downlevel emit would change the name resolution scope inside of a parameter.
-        has_reported_statement_in_ambient_context, set_has_reported_statement_in_ambient_context: bool = 6; // Cache boolean if we report statements in ambient context
         // Go: checker/emitresolver.go:26 DeclarationLinks
         /// PORT: Go has a store of its own for this one.
         is_visible, set_is_visible: Tristate = 7; // if declaration is depended upon by exported declarations
@@ -311,11 +304,6 @@ heap_struct! {
     pub struct EnumMemberPlace: (12) {
         place, set_place: u32 = 8;
     }
-
-    /// The place of `SourceFileLinks` in its list (`links.rs`).
-    pub struct SourceFilePlace: (12) {
-        place, set_place: u32 = 8;
-    }
 }
 
 // SourceFile links
@@ -332,6 +320,8 @@ pub struct SourceFileLinks {
     pub aliases_marked: bool, // if file has had alias visibility marked
     pub external_helpers_module: SymbolId,
     pub requested_external_emit_helpers: ExternalEmitHelpers,
+    /// PORT: not in Go. The ones that gave an error (`Checker::add_error`).
+    pub missing_external_emit_helpers: ExternalEmitHelpers,
     pub deferred_nodes: crate::core::FxIndexSet<Node>,
     pub identifier_check_nodes: Vec<Node>,
     pub local_jsx_namespace: Name,

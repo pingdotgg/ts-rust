@@ -144,9 +144,10 @@ pub struct OrderSigns {
     /// (`Checker::get_resolved_base_constraint`). The place of the cut
     /// depends on the type that was asked for first.
     pub cut_constraint: bool,
-    /// The text of a relation error stopped at a deeply nested type
-    /// (`Checker::recursive_type_related_to`). The depth depends on the place
-    /// where a type reference was made first.
+    /// The text of a relation error stops at types that are nested too
+    /// deeply, or would stop there with other type ids
+    /// (`Checker::recursive_type_related_to`). The ids depend on the place
+    /// where each type was made first.
     pub nested_error: bool,
 }
 
@@ -299,12 +300,12 @@ impl Pass {
 
     fn check_file(&self, me: usize, checker: &mut Checker, i: usize, check: Check) {
         let file = self.files[i];
-        let seen = checker.diagnostics.all().len();
+        let seen = checker.job.diagnostics.all().len();
         let globals = checker.get_global_diagnostics().len();
         checker.order_signs = OrderSigns::default();
         let diagnostics = check(checker, file);
         let depends_on_order = order_can_show(checker.order_signs, &diagnostics);
-        let found = checker.diagnostics.all()[seen..]
+        let found = checker.job.diagnostics.all()[seen..]
             .iter()
             .filter(|diagnostic| {
                 ORDER_CODES.contains(&diagnostic.code)

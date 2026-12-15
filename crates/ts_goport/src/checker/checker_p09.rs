@@ -831,12 +831,7 @@ impl Checker {
 
     // Go: checker/checker.go:8210 checkRegularExpressionLiteral
     pub fn check_regular_expression_literal(&mut self, node: Node) -> TypeId {
-        if !self
-            .find_node_links(node)
-            .flags()
-            .intersects(NodeCheckFlags::TYPE_CHECKED)
-        {
-            self.add_node_check_flags(node, NodeCheckFlags::TYPE_CHECKED);
+        if self.first_check(Once::Node, node) {
             self.check_grammar_regular_expression_literal(node);
         }
         self.global_reg_exp_type

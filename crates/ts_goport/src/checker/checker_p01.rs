@@ -16,7 +16,7 @@ use crate::prelude::*;
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
 use goport_cell::map::HMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 // Go: checker/checker.go:53 TypeSystemEntity
 // PORT: Go `TypeSystemEntity any`. The Go callers of `pushTypeResolution`
@@ -277,16 +277,6 @@ pub struct PropertiesTypesKey {
     pub type_id: TypeId,
     pub include: TypeFlags,
     pub include_origin: bool,
-}
-
-// NonExistentPropertyKey
-
-// Go: checker/checker.go:247 NonExistentPropertyKey
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct NonExistentPropertyKey {
-    pub prop_node: Node,
-    pub containing_type: TypeId,
-    pub is_unchecked_js: bool,
 }
 
 // FlowLoopKey
@@ -1118,8 +1108,6 @@ pub struct Checker {
     pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
     pub marker_types: FxHashSet<TypeId>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
-    // Go: checker/checker.go:653 constructorOrFunctionChecked (ts#64739)
-    pub constructor_or_function_checked: FxHashSet<SymbolId>,
     pub unresolved_symbols: FxHashMap<String, SymbolId>,
     pub error_types: CacheKeyMap<TypeId>,
     pub symbol_table_alias_cache: FxHashMap<SymbolTableID, Vec<SymbolId>>,
@@ -1135,11 +1123,13 @@ pub struct Checker {
     pub(crate) union_calls: crate::checker::checker_p28::UnionCalls,
     /// PERF (not in Go): see `union_runs`.
     pub(crate) type_order: crate::checker::union_runs::TypeOrder,
-    pub diagnostics: DiagnosticsCollection,
-    pub suggestion_diagnostics: DiagnosticsCollection,
+    /// The errors, and what is checked.
+    pub(crate) job: FileJob,
+    /// What the start of this checker found, for the jobs of the files.
+    pub(crate) start_errors: Arc<Vec<Diagnostic>>,
+    /// Not nil when other checkers check the other files with the same types.
+    pub(crate) foreign_nodes: Option<Arc<ForeignNodes>>,
     pub merged_symbols: FxHashMap<SymbolId, SymbolId>,
-    // Go N' checker.go:673 mergedExportsChecked (ts#64566)
-    pub merged_exports_checked: FxHashSet<SymbolId>,
     pub factory: NodeFactory,
     /// All link stores of Go (`links.rs`).
     pub links: crate::checker::links::Links,
@@ -1184,7 +1174,6 @@ pub struct Checker {
     /// The number of `get_effects_signature` calls that look for a signature.
     pub(crate) effects_lookups: u32,
     pub flow_node_post_super: FxHashMap<FlowNodeId, bool>,
-    pub renamed_binding_elements_in_types: Vec<Node>,
     /// PERF, not in Go: the type of a callee, and whether its check can start
     /// a flow analysis (see `Checker::check_callee`).
     pub(crate) settled_callees: SettledAnswers<(TypeId, bool)>,
@@ -1225,9 +1214,6 @@ pub struct Checker {
     pub ambient_modules_once: bool,
     pub ambient_modules: Vec<SymbolId>,
     pub within_unreachable_code: bool,
-    pub reported_unreachable_nodes: FxHashSet<Node>,
-    pub non_existent_properties: FxHashSet<NonExistentPropertyKey>,
-    pub deferred_diagnostic_callbacks: Vec<Rc<dyn Fn(&mut Checker)>>,
     /// Go `typeToStringNodeBuilder` (`getNodeBuilder` caches it).
     pub type_to_string_nodebuilder: Option<Rc<RefCell<NodeBuilder>>>,
     /// PORT: not in Go. Reusable buffers of `get_named_members`.
@@ -1375,7 +1361,6 @@ impl Checker {
             substitution_types: FxHashMap::default(),
             marker_types: FxHashSet::default(),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
-            constructor_or_function_checked: FxHashSet::default(),
             unresolved_symbols: FxHashMap::default(),
             error_types: CacheKeyMap::default(),
             symbol_table_alias_cache: FxHashMap::default(),
@@ -1385,10 +1370,10 @@ impl Checker {
             union_types: FxHashMap::default(),
             union_calls: Default::default(),
             type_order: Default::default(),
-            diagnostics: DiagnosticsCollection::default(),
-            suggestion_diagnostics: DiagnosticsCollection::default(),
+            job: FileJob::default(),
+            start_errors: Arc::default(),
+            foreign_nodes: None,
             merged_symbols: FxHashMap::default(),
-            merged_exports_checked: FxHashSet::default(),
             // Go leaves `factory` as the zero `ast.NodeFactory`.
             factory: NodeFactory::new(),
             links,
@@ -1421,7 +1406,6 @@ impl Checker {
             flow_bit,
             effects_lookups: 0,
             flow_node_post_super: FxHashMap::default(),
-            renamed_binding_elements_in_types: Vec::new(),
             settled_callees: Default::default(),
             settled_property_types: Default::default(),
             settled_optional_types: Default::default(),
@@ -1454,9 +1438,6 @@ impl Checker {
             ambient_modules_once: false,
             ambient_modules: Vec::new(),
             within_unreachable_code: false,
-            reported_unreachable_nodes: FxHashSet::default(),
-            non_existent_properties: FxHashSet::default(),
-            deferred_diagnostic_callbacks: Vec::new(),
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
             member_layouts: Default::default(),

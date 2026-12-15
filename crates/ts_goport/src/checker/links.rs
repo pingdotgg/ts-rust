@@ -19,7 +19,8 @@
 //! a nil handle reads as zeros. The other methods make the struct, as Go
 //! `Get` does. All access is through the methods of `Checker` here. Only
 //! the state of one checker, which checkers never share, goes out as a
-//! reference (`source_file_links`, `symbol_container_links`).
+//! reference (`symbol_container_links`). `SourceFileLinks` is in
+//! `checker/file_job.rs`.
 
 use crate::checker::emit_resolver_p1::JSXLinks;
 use crate::prelude::*;
@@ -82,7 +83,6 @@ link_records! {
     JsxElementLinks = 26,
     ComputedNameNodeLinks = 27,
     EnumMemberPlace = 28,
-    SourceFilePlace = 29,
     JSXLinks = 30,
 }
 
@@ -234,7 +234,6 @@ pub struct Links {
     node_records: IndexTable,
     /// Links with data that Rust owns. A record of the symbol or node has
     /// their place (`place_in`).
-    source_files: Vec<SourceFileLinks>,
     enum_members: Vec<EvaluatorResult>,
     containers: Vec<ContainingSymbolLinks>,
 }
@@ -260,7 +259,6 @@ impl Default for Links {
             node_types: IndexTable::default(),
             node_signatures: IndexTable::default(),
             node_records: IndexTable::default(),
-            source_files: Vec::new(),
             enum_members: Vec::new(),
             containers: Vec::new(),
         }
@@ -593,23 +591,6 @@ impl Checker {
             .node_records
             .set(&self.heap, node.id(), record.bits());
         record
-    }
-
-    /// Go `sourceFileLinks.Get(file)`.
-    pub fn source_file_links(&mut self, file: Node) -> &mut SourceFileLinks {
-        let place: SourceFilePlace = self.node_record(file);
-        place_in(&mut self.links.source_files, place.place(), |new| {
-            place.set_place(new);
-        })
-    }
-
-    /// Go `sourceFileLinks.TryGet(file)`.
-    #[must_use]
-    pub fn find_source_file_links(&self, file: Node) -> Option<&SourceFileLinks> {
-        let place = find::<SourceFilePlace>(self.node_chain(file)).place();
-        self.links
-            .source_files
-            .get((place as usize).checked_sub(1)?)
     }
 
     /// Go `enumMemberLinks.Get(member).value`.

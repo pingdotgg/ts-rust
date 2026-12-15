@@ -35,7 +35,7 @@ use crate::checker::checker_p01::{
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
 use crate::prelude::*;
 use goport_cell::fact::{Fact, commit};
-use goport_cell::frames::{Ended, Group, Private};
+use goport_cell::frames::{Ended, Group, Private, Statement};
 pub use goport_cell::frames::{FINAL, Time};
 use goport_cell::list::{List, Word};
 
@@ -620,10 +620,6 @@ impl Drop for Frame {
     }
 }
 
-/// A statement between `begin_statement` and `end_statement`.
-#[must_use]
-pub struct Statement(Option<goport_cell::frames::Statement>);
-
 impl Frames {
     /// `on`: other threads see the slots.
     pub fn new(on: bool) -> Self {
@@ -632,6 +628,11 @@ impl Frames {
             contexts: Vec::new(),
             maps: Maps::default(),
         }
+    }
+
+    /// The check of a file has ended, and no other computation runs.
+    pub(super) fn drop_private_values(&mut self) {
+        self.values.clear();
     }
 
     /// At least the length of Go `flowLoopCache` and `unionOfUnionTypes`, for
@@ -748,25 +749,28 @@ impl Checker {
         }
     }
 
-    /// A statement starts: code that has no result.
+    /// Runs a statement: code of which only its errors are used. What it has
+    /// read says nothing about the code around it. When it is lost, its errors
+    /// can be wrong. It then runs again, and finds the values of the other
+    /// thread.
     #[inline]
-    pub(crate) fn begin_statement(&mut self) -> Statement {
-        Statement(
-            self.has_frames()
-                .then(|| self.frames.values.begin_statement()),
-        )
+    pub(crate) fn run_statement(&mut self, run: impl Fn(&mut Self)) {
+        if !self.has_frames() {
+            return run(self);
+        }
+        loop {
+            let mark = self.mark_job();
+            let statement = self.frames.values.begin_statement();
+            run(self);
+            if !self.end_statement(statement) {
+                return;
+            }
+            self.undo_job(mark);
+        }
     }
 
-    /// The statement ends. What it has read says nothing about the code
-    /// around it. True when its errors are wrong and it must run again.
-    #[inline]
-    #[must_use = "a lost statement runs again"]
-    pub(crate) fn end_statement(&mut self, statement: Statement) -> bool {
-        (statement.0).is_some_and(|statement| self.end_shared_statement(statement))
-    }
-
-    #[inline(never)]
-    fn end_shared_statement(&mut self, statement: goport_cell::frames::Statement) -> bool {
+    /// True when the statement is lost.
+    fn end_statement(&mut self, statement: Statement) -> bool {
         self.close_inference_contexts(self.frames.values.start());
         let lost = match self.frames.values.end_statement(statement) {
             Ended::Final => false,

@@ -6,10 +6,10 @@
 //! entry of a `RecordTable` is one.
 //!
 //! The order of the writes: `publish` stores the value with release order
-//! and `published` loads it with acquire order. So a thread that gets the handle
-//! of an object sees all that was written to it, and to the objects that it
-//! refers to, before the handle was published. Fields of a new object need no
-//! order of their own.
+//! and `published` loads it with acquire order. So a thread that gets the
+//! handle of an object sees all that was written to it, and to the objects
+//! that it refers to, before the handle was published. Fields of a new object
+//! need no order of their own.
 //!
 //! [`commit`] publishes a group of facts as one step.
 
@@ -22,7 +22,8 @@ use crate::shared::pause;
 use std::marker::PhantomData;
 
 /// The value of a fact while a thread commits a group that has it. No object
-/// has this handle.
+/// has this handle. As a signed number it is -1, so a read has one test for it
+/// and for nil.
 const BUSY: u32 = u32::MAX;
 
 /// True when a fact can have this value.
@@ -30,24 +31,30 @@ pub(crate) fn is_value(bits: u32) -> bool {
     bits != NIL && bits != BUSY
 }
 
-/// A field that gets its value once.
+/// A field that gets its value once, in memory that lives for `'a`: an entry
+/// of a table, which nobody can drop while the fact is in use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Fact<T = u32> {
+pub struct FactIn<'a, T = u32> {
     object: u32,
     offset: u16,
+    memory: PhantomData<&'a ()>,
     types: PhantomData<fn() -> T>,
 }
 
+/// A fact in an object. For it the rule of all handles counts, which the
+/// compiler does not check: the `Bump` of the object lives longer.
+pub type Fact<T = u32> = FactIn<'static, T>;
+
 /// A fact and its value in a group (`Fact::with`).
 #[derive(Clone, Copy, Debug)]
-pub struct Write {
-    pub fact: Fact,
+pub struct Write<'a> {
+    pub fact: FactIn<'a>,
     pub value: u32,
     /// Not even an equal value may be there before (`Fact::with_first`).
     first: bool,
 }
 
-impl<T: Word> Fact<T> {
+impl<'a, T: Word> FactIn<'a, T> {
     /// The field of `object` at `offset`, for `heap_struct!`.
     #[doc(hidden)]
     #[inline(always)]
@@ -62,6 +69,7 @@ impl<T: Word> Fact<T> {
         Self {
             object,
             offset,
+            memory: PhantomData,
             types: PhantomData,
         }
     }
@@ -72,16 +80,21 @@ impl<T: Word> Fact<T> {
     #[must_use]
     pub fn published(self) -> T {
         let value = self.load();
-        T::from_bits(if value == BUSY {
-            self.untyped().wait()
-        } else {
+        // PERF: a caller that asks for nil next needs no second test.
+        T::from_bits(if value.cast_signed() > 0 {
             value
+        } else if value == NIL {
+            NIL
+        } else {
+            self.untyped().wait()
         })
     }
 
     /// The value that all threads see, without a wait: `None` when it is nil
     /// or when a thread commits it now. A fast path reads it, and `published`
     /// after it.
+    // PERF: `published` has a call for the wait, so a small function gets a
+    // stack frame. This has none.
     #[inline(always)]
     #[must_use]
     pub fn ready(self) -> Option<T> {
@@ -123,7 +136,7 @@ impl<T: Word> Fact<T> {
     /// This fact and a value for it, for `commit`.
     #[inline]
     #[must_use]
-    pub fn with(self, value: T) -> Write {
+    pub fn with(self, value: T) -> Write<'a> {
         Write {
             fact: self.untyped(),
             value: value.to_bits(),
@@ -136,7 +149,7 @@ impl<T: Word> Fact<T> {
     /// also an equal one, because the other words can differ.
     #[inline]
     #[must_use]
-    pub fn with_first(self, value: T) -> Write {
+    pub fn with_first(self, value: T) -> Write<'a> {
         Write {
             first: true,
             ..self.with(value)
@@ -146,10 +159,11 @@ impl<T: Word> Fact<T> {
     /// The place alone.
     #[inline(always)]
     #[must_use]
-    pub fn untyped(self) -> Fact {
-        Fact {
+    pub fn untyped(self) -> FactIn<'a> {
+        FactIn {
             object: self.object,
             offset: self.offset,
+            memory: PhantomData,
             types: PhantomData,
         }
     }
@@ -166,8 +180,8 @@ impl<T: Word> Fact<T> {
 }
 
 /// The slow parts, one copy for all types.
-impl Fact {
-    /// The value after the commit of another thread.
+impl FactIn<'_> {
+    /// The value, after the commit of another thread when there is one.
     #[cold]
     #[inline(never)]
     fn wait(self) -> u32 {
@@ -224,7 +238,7 @@ impl Fact {
 /// `BUSY`. That is a few stores long, as only `fill` runs in it. The first
 /// value comes after the last `BUSY`, so who sees a value finds no fact of
 /// the group in its old state.
-pub fn commit(group: &mut [Write], fill: impl FnOnce()) -> bool {
+pub fn commit(group: &mut [Write<'_>], fill: impl FnOnce()) -> bool {
     let Some(taken) = take_all(group) else {
         return false;
     };
@@ -237,7 +251,7 @@ pub fn commit(group: &mut [Write], fill: impl FnOnce()) -> bool {
 
 /// Takes each fact of `group` that is nil, and moves these writes to the
 /// front. Returns their number, or `None` when the group is lost.
-fn take_all(group: &mut [Write]) -> Option<usize> {
+fn take_all(group: &mut [Write<'_>]) -> Option<usize> {
     for write in &*group {
         write.fact.check(write.value);
     }

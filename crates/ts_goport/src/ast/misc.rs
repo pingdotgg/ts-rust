@@ -800,6 +800,17 @@ impl DiagnosticsCollection {
         &mut self.diagnostics[id]
     }
 
+    /// Not in Go. Forgets what was added after the first `len` diagnostics.
+    pub fn truncate(&mut self, len: usize) {
+        if len < self.diagnostics.len() {
+            let mut kept = std::mem::take(self).diagnostics;
+            kept.truncate(len);
+            for diagnostic in kept {
+                self.add(diagnostic);
+            }
+        }
+    }
+
     // The equal-diagnostic search at the start of Go `Add` (#4825).
     // PORT: split out so `add` can return the stored entry after the search
     // borrows end.
