@@ -378,7 +378,7 @@ fn index_mask(cap: u32) -> u32 {
 
 /// The size of the index of a map with this room, for `Bump::block`.
 fn index_size(cap: u32) -> u32 {
-    let slot = if cap <= u32::from(u8::MAX) { 1 } else { 4 };
+    let slot = if cap < 256 { 1 } else { 4 };
     ((index_mask(cap) + 1) * slot / 8).trailing_zeros()
 }
 
