@@ -135,8 +135,8 @@ impl Checker {
         ) {
             // The unknownType indicates that an error already occurred (and was reported).  No
             // need to report another error in this case.
-            // PORT: Go `node.TypeArguments() != nil` is nil only when the list is nil.
-            if !self.is_error_type(func_type) && node.type_argument_list().is_some() {
+            // PORT: Go tests `node.TypeArguments() != nil`. The parser of Go gives nil nodes to an empty list (`f<>()`).
+            if !self.is_error_type(func_type) && !node.type_arguments().is_empty() {
                 self.error(
                     node,
                     diag::Untyped_function_calls_may_not_accept_type_arguments,
