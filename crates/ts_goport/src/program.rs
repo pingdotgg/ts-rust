@@ -32,7 +32,6 @@ use std::{
 };
 
 mod fast_check;
-pub use fast_check::OrderSigns;
 mod go_frontend;
 pub mod ls_program;
 
@@ -2653,6 +2652,18 @@ fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode:
     size
 }
 
+/// PORT: not in Go. False when fast mode has nothing to share out: one checker
+/// or one source file. Go has one answer for such a program, so its check
+/// needs no rules (`shared_rules.rs`).
+fn has_files_to_share(np: &crate::frontend::compiler::NewProgram) -> bool {
+    // A test of the store with few threads has the rules too.
+    let tests_store = crate::fast_mode::store() && crate::fast_mode::store_threads().is_some();
+    tests_store
+        || !np.single_threaded()
+            && np.options().checkers != Some(1)
+            && program_size(np).source_files > 1
+}
+
 // Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
 fn checker_count_of(
     single_threaded: bool,
@@ -2742,6 +2753,14 @@ fn restart_checkers() {
     // This waits, so the old checkers do not see the new state.
     pool.expect("checker pool").shut_down();
     with_declaration_diagnostic_cache(FxHashMap::clear);
+}
+
+/// PORT: not in Go. Gives this worker thread a new checker
+/// (`fast_check::Pass::next`). The old one stays in memory, as all checkers of
+/// a one-program process do.
+fn renew_checker(index: usize) {
+    let checker = Box::new(Checker::new(index));
+    std::mem::forget(WORKER_CHECKER.with(|slot| slot.borrow_mut().replace(checker)));
 }
 
 /// Starts `count` checker workers, each on its own thread with its own

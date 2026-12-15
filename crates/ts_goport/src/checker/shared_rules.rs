@@ -7,8 +7,8 @@
 //! depend on this: which of two types is newer, whether a value is computed
 //! yet, whether a limit is reached. Each rule replaces such an answer with one
 //! that depends only on the types. Where that is not possible, the rule leaves
-//! a sign (`OrderSigns::decided`), and `fast_check` checks the program again
-//! as Go does.
+//! a sign (`Checker::limit_decides`, `Checker::first_file_decides`), and
+//! `fast_check` checks the file or the program again.
 //!
 //! A type store that checkers share needs the same rules.
 
@@ -228,7 +228,7 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn reach_limit(&mut self) {
-        self.order_signs.decided |= self.shared_rules.limits;
+        self.limit_decides |= self.shared_rules.limits;
     }
 
     /// The first file that asked for a value, or made an object, decides a
@@ -236,7 +236,7 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn first_decides(&mut self) {
-        self.order_signs.decided |= self.shared_rules.creators;
+        self.first_file_decides |= self.shared_rules.creators;
     }
 
     /// The file of `specifier` asks for the type of `import()`. `t` is the

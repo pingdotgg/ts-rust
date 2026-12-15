@@ -192,7 +192,7 @@ pub fn store() -> bool {
 }
 
 /// Tests of the store: the number of its threads.
-fn store_threads() -> Option<usize> {
+pub fn store_threads() -> Option<usize> {
     let threads = std::env::var("GOPORT_STORE_THREADS").ok()?;
     Some(threads.parse().expect("a number"))
 }

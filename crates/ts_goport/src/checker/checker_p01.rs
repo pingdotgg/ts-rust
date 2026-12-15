@@ -848,9 +848,13 @@ pub struct Checker {
     // PORT: Go sets `resolvedSignature`, but other threads can see that.
     pub(super) open_iifes: Vec<(Node, Time)>,
     pub total_instantiation_count: u32,
-    /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
-    /// since the check of the current file started.
-    pub order_signs: crate::program::OrderSigns,
+    /// Fast mode (`program/fast_check.rs`), not in Go. True when a limit
+    /// decided a result since the check of the current file started, or would
+    /// in a checker that knew less (`Checker::reach_limit`).
+    pub limit_decides: bool,
+    /// As `limit_decides`: the first file that asked for a value decided a
+    /// result (`Checker::first_decides`).
+    pub first_file_decides: bool,
     /// Not in Go: the last file that asked for the type of an `import()`, and
     /// whether it names `default` (`Checker::ask_import_default`).
     pub names_default: (Node, bool),
@@ -1125,7 +1129,8 @@ impl Checker {
             found_base_types: Vec::new(),
             open_iifes: Vec::new(),
             total_instantiation_count: 0,
-            order_signs: Default::default(),
+            limit_decides: false,
+            first_file_decides: false,
             names_default: (Node::NIL, false),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,

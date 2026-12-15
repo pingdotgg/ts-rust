@@ -764,10 +764,6 @@ impl Checker {
                         self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
                 }
             }
-            if report_errors && !self.order_signs.nested_error && crate::fast_mode::shares_files() {
-                self.order_signs.nested_error = self.nests_in_some_order(&rb.source_stack)
-                    && self.nests_in_some_order(&rb.target_stack);
-            }
             (maybe_start, save_expanding_flags, rb.expanding_flags)
         };
         let save_reliability_flags = self.reliability_flags;
@@ -854,28 +850,6 @@ impl Checker {
         }
         self.end(frame);
         result
-    }
-
-    /// Fast mode: true when `is_deeply_nested_type` is true at this depth of
-    /// `stack` for some order of the type ids: three types have the same
-    /// recursion identity.
-    fn nests_in_some_order(&mut self, stack: &[TypeId]) -> bool {
-        if stack.len() < 3 {
-            return false;
-        }
-        let mut types = stack.to_vec();
-        let mut identities = Vec::new();
-        while let Some(t) = types.pop() {
-            let target = self.get_recursion_identity_target(t);
-            if target.flags().intersects(TypeFlags::INTERSECTION) {
-                types.extend(target.types());
-            } else {
-                identities.push(self.get_recursion_identity_from_target(target));
-            }
-        }
-        identities
-            .iter()
-            .any(|identity| identities.iter().filter(|&other| other == identity).count() >= 3)
     }
 
     // Go: checker/relater.go:3202 resetMaybeStack
