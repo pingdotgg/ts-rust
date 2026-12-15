@@ -27,7 +27,7 @@ pub struct IndexTable {
 }
 
 impl IndexTable {
-    #[inline(always)]
+    #[inline]
     #[must_use]
     pub fn get(&self, index: u32) -> u32 {
         let number = index >> PAGE_SHIFT;
