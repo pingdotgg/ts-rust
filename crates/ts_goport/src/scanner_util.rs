@@ -235,6 +235,9 @@ pub use goport_util::scanner_util::*;
 // IsUnicodeIdentifierStart reports whether ch may begin an ECMAScript
 // identifier, i.e. whether it has the Unicode ID_Start (or Other_ID_Start)
 // property.
+// PERF: not inlined, as the function below: with the lazy tables in them, the
+// ASCII loops of the scanner run more instructions (0.1% of a check).
+#[inline(never)]
 pub fn is_unicode_identifier_start(ch: char) -> bool {
     unicode_is(&IDENTIFIER_TABLES.start, ch)
 }
@@ -243,6 +246,7 @@ pub fn is_unicode_identifier_start(ch: char) -> bool {
 // IsUnicodeIdentifierPart reports whether ch may appear after the first
 // character of an ECMAScript identifier, i.e. whether it has the Unicode
 // ID_Continue (or Other_ID_Continue) property, which also includes ID_Start.
+#[inline(never)]
 pub fn is_unicode_identifier_part(ch: char) -> bool {
     unicode_is(&IDENTIFIER_TABLES.part, ch)
 }
