@@ -17,8 +17,8 @@
 //! `proc_exit` with 2. Any other panic is a trap with no message in the
 //! module that npm/wasm ships (`panic=immediate-abort`, which makes the
 //! module much smaller). After a trap the host calls `ts_trapped`, which
-//! writes the output so far and returns the exit status 70. In other
-//! builds such a panic prints its message and exits with 70.
+//! writes the output so far, and gives the exit status 70. In other builds
+//! such a panic prints its message and exits with 70.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -178,14 +178,12 @@ mod exports {
     }
 
     /// After a trap in `ts_run`: writes the output that tsc holds back and
-    /// the names of unported code that the run hit, and returns the exit
-    /// status.
+    /// the names of unported code that the run hit.
     #[allow(unsafe_code)]
     #[unsafe(no_mangle)]
-    pub extern "C" fn ts_trapped() -> i32 {
+    pub extern "C" fn ts_trapped() {
         flush_stdout();
         report_unported();
-        EXIT_UNPORTED
     }
 
     fn flush_stdout() {

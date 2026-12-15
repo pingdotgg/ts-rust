@@ -17,6 +17,9 @@ const SUCCESS = 0;
 const EBADF = 8;
 const ENOSYS = 52;
 
+/** tsgo's exit status for a panic. */
+const EXIT_PANIC = 70;
+
 /** Thrown by the WASI `proc_exit` import to end a run. */
 export class WasiExit extends Error {
     constructor(code) {
@@ -240,12 +243,22 @@ function prepareRun(module, options) {
         },
         /** The result of a `ts_run` call that returned `exitCode` or threw `error`. */
         result(exitCode, error) {
-            if (error !== undefined) {
-                if (!(error instanceof WasiExit)) {
-                    error.stderr = stderrText + stderrDecoder.decode();
-                    throw error;
-                }
+            if (error instanceof WasiExit) {
                 exitCode = error.code;
+            } else if (error instanceof WebAssembly.RuntimeError && /unreachable/i.test(error.message)) {
+                // A Rust panic, or a failed allocation. The module has no
+                // panic texts, so the stack is all there is to report.
+                exitCode = EXIT_PANIC;
+                try {
+                    exports.ts_trapped();
+                } catch {
+                    // The panic was in the output code.
+                }
+                const mb = Math.round(memory.buffer.byteLength / 2 ** 20);
+                stderr(encoder.encode(`tsgo: panic with ${mb} MB of memory in use (the limit is 4096 MB)\n${error.stack}\n`));
+            } else if (error !== undefined) {
+                error.stderr = stderrText + stderrDecoder.decode();
+                throw error;
             }
             let diagnostics;
             if (diagnosticsJson) {
@@ -271,8 +284,9 @@ function prepareRun(module, options) {
  * - `caseInsensitive`: the file system ignores case.
  * - `tty`: stdout is a terminal (tsc then defaults to `--pretty`).
  *
- * Returns `{ exitCode, diagnostics }`. A crash (a trap or an out of memory
- * error) throws, with the stderr text so far in `error.stderr`.
+ * Returns `{ exitCode, diagnostics }`. A panic (also when the memory is full)
+ * gives exit code 70 and a text on stderr. Any other crash (no more stack)
+ * throws, with the stderr text so far in `error.stderr`.
  */
 export function runTsc(module, options) {
     const run = prepareRun(module, options);
