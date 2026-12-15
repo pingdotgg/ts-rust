@@ -887,8 +887,13 @@ pub struct Bump {
     spare: Cell<u32>,
     /// The pages of all chunks.
     pages: Cell<u32>,
+    /// The blocks that maps left when they grew: for each size, `8 << i`
+    /// bytes, the first of a chain (`block`).
+    old_blocks: [Cell<u32>; BLOCK_SIZES],
     owner: u32,
 }
+
+const BLOCK_SIZES: usize = 16;
 
 /// A point in the allocation of a `Bump` (`Bump::mark`).
 #[derive(Clone, Copy)]
@@ -919,6 +924,7 @@ impl Bump {
             chunks: Cell::new(NIL),
             spare: Cell::new(NIL),
             pages: Cell::new(0),
+            old_blocks: [const { Cell::new(NIL) }; BLOCK_SIZES],
             owner,
         }
     }
@@ -1062,6 +1068,35 @@ impl Bump {
         zero(mark.next, used_end(mark.end));
         self.next.set(mark.next);
         self.end.set(mark.end);
+        // They can be in the freed memory.
+        for first in &self.old_blocks {
+            first.set(NIL);
+        }
+    }
+
+    /// A block of `8 << size` bytes for a map. It is not zero: it can be the
+    /// old block of another map.
+    pub(crate) fn block(&self, size: u32) -> u32 {
+        if let Some(first) = self.old_blocks.get(size as usize)
+            && first.get() != NIL
+        {
+            let block = first.get();
+            first.set(raw::load32(block, 0));
+            return block;
+        }
+        self.alloc_bytes(8 << size)
+    }
+
+    /// Takes a block of `8 << size` bytes back that no map uses. A block of
+    /// another owner stays with it: other threads can read it.
+    pub(crate) fn leave_block(&self, block: u32, size: u32) {
+        if let Some(first) = self.old_blocks.get(size as usize)
+            && block > EMPTY
+            && owner(block) == self.owner
+        {
+            raw::store32(block, 0, first.get());
+            first.set(block);
+        }
     }
 
     /// `rewind` of all objects.
@@ -1084,6 +1119,7 @@ impl Bump {
             chunks: Cell::new(self.chunks.replace(NIL)),
             spare: Cell::new(self.spare.replace(NIL)),
             pages: Cell::new(self.pages.take()),
+            old_blocks: std::array::from_fn(|i| Cell::new(self.old_blocks[i].replace(NIL))),
             owner: self.owner,
         }
     }
