@@ -478,6 +478,7 @@ impl PrefetchPool {
             options,
             fs,
             extra_extensions,
+            1,
         )
     }
 }
@@ -843,6 +844,7 @@ impl ParseConfigHost for ThreadConfigHost {
             options,
             &recording,
             extra_extensions,
+            1,
         );
         *self.matched.borrow_mut() =
             MatchInputs::of(config_file_specs, base_path, options, extra_extensions).map(

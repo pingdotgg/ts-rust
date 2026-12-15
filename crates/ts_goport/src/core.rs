@@ -82,7 +82,7 @@ pub struct FileBindData {
 
 /// Go `*ast.Diagnostic`. Positions are Go positions (UTF-8 byte offsets).
 /// `file` is the source file node, or nil for a global diagnostic.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
     pub file: Node,
     /// The name of `file`, "" for nil. The compares read it: a checker of the

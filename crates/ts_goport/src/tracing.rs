@@ -1209,9 +1209,9 @@ fn build_type_descriptor(
 
     // Symbol name - escape the internal symbol name prefix for valid JSON
     if alias_symbol.is_some() {
-        desc.symbol_name = escape_all_internal_symbol_names(&alias_symbol.name());
+        desc.symbol_name = escape_all_internal_symbol_names(&go_symbol_name(alias_symbol));
     } else if symbol.is_some() {
-        desc.symbol_name = escape_all_internal_symbol_names(&symbol.name());
+        desc.symbol_name = escape_all_internal_symbol_names(&go_symbol_name(symbol));
     }
 
     // Tuple flag

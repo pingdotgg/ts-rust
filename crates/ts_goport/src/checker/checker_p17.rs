@@ -31,23 +31,6 @@ fn is_resolved_p17(resolved_module: Option<&ResolvedModule>) -> bool {
     resolved_module.is_some_and(|r| !r.resolved_file_name.is_empty())
 }
 
-/// True when `specifier` is the module specifier of a top level import or export
-/// declaration and `location` is this specifier, the declaration, its clause or
-/// its namespace name. The mode of the lookup is then the mode of the specifier.
-fn is_own_module_specifier(location: Node, specifier: Node) -> bool {
-    let declaration = specifier.parent();
-    matches!(
-        declaration.kind(),
-        SyntaxKind::ImportDeclaration
-            | SyntaxKind::JsImportDeclaration
-            | SyntaxKind::ExportDeclaration
-    ) && is_source_file(declaration.parent())
-        && (location == declaration
-            || location == specifier
-            || location.parent() == declaration
-            || location.parent().parent() == declaration)
-}
-
 impl Checker {
     // Go: checker/checker.go:15208 reportNonExportedMember
     pub fn report_non_exported_member(
@@ -360,13 +343,14 @@ impl Checker {
         ignore_errors: bool,
         import_attributes_type: TypeId,
     ) -> SymbolId {
-        let known = self.found_module_of_specifier(
-            location,
-            module_reference_expression,
-            import_attributes_type,
-        );
-        if known.is_some() {
-            return known;
+        // PERF: each name of `import { a, b } from "m"` asks for the module
+        // of `"m"`. After a call that found it and reported its errors, a
+        // second call would find the same module, and its errors are not
+        // kept (`DiagnosticsCollection::add`).
+        if import_attributes_type.is_nil()
+            && let Some(&module) = self.resolved_specifiers.get(&module_reference_expression)
+        {
+            return self.get_merged_symbol(module);
         }
         let mut error_message = self
             .get_cannot_resolve_module_name_error_for_specific_module(module_reference_expression);
@@ -374,14 +358,23 @@ impl Checker {
             error_message = Some(diag::Cannot_find_module_0_or_its_corresponding_type_declarations);
         }
         let ignore_errors = ignore_errors || self.compiler_options.no_check.is_true();
-        self.resolve_external_module_name_worker(
+        let module = self.resolve_external_module_name_worker(
             location,
             module_reference_expression,
             if ignore_errors { None } else { error_message },
             ignore_errors,
             false, /*isForAugmentation*/
             import_attributes_type,
-        )
+        );
+        if module.is_some()
+            && !ignore_errors
+            && import_attributes_type.is_nil()
+            && self.serialization_level < MAX_SERIALIZATION_LEVEL
+        {
+            self.resolved_specifiers
+                .insert(module_reference_expression, module);
+        }
+        module
     }
 
     // Go: checker/checker.go:15409 getCannotResolveModuleNameErrorForSpecificModule
@@ -418,8 +411,7 @@ impl Checker {
             if is_source_phase_import(module_reference_expression.parent()) {
                 return SymbolId::NIL;
             }
-            let reports = self.diagnostics.count + self.suggestion_diagnostics.count;
-            let module = self.resolve_external_module(
+            return self.resolve_external_module(
                 location,
                 module_reference_expression.text(),
                 module_not_found_error,
@@ -431,37 +423,6 @@ impl Checker {
                 is_for_augmentation,
                 import_attributes_type,
             );
-            if !ignore_errors
-                && !is_for_augmentation
-                && import_attributes_type.is_nil()
-                && module.is_some()
-                && is_source_file(module.value_declaration())
-                && is_own_module_specifier(location, module_reference_expression)
-                && reports == self.diagnostics.count + self.suggestion_diagnostics.count
-            {
-                self.found_modules
-                    .insert(module_reference_expression, module);
-            }
-            return module;
-        }
-        SymbolId::NIL
-    }
-
-    /// PERF (not in Go): each name of an import or export declaration asks for
-    /// the module of the same specifier, and each lookup reads the mode of the
-    /// file, hashes the text and looks up the path. A module file that was found
-    /// with nothing to report is kept for its specifier.
-    fn found_module_of_specifier(
-        &self,
-        location: Node,
-        specifier: Node,
-        import_attributes_type: TypeId,
-    ) -> SymbolId {
-        if import_attributes_type.is_nil()
-            && is_own_module_specifier(location, specifier)
-            && let Some(&module) = self.found_modules.get(&specifier)
-        {
-            return self.get_merged_symbol(module);
         }
         SymbolId::NIL
     }
@@ -485,18 +446,14 @@ impl Checker {
         // resolution errors for this specifier. Resolve with ignoreErrors so that these queries
         // don't add new diagnostics (e.g. an implicit-any-module suggestion) as a side effect.
         // (ts#64479, Go N' checker.go:15385)
-        let mut module_symbol =
-            self.found_module_of_specifier(specifier, specifier, import_attributes_type);
-        if module_symbol.is_nil() {
-            module_symbol = self.resolve_external_module_name_worker(
-                specifier,
-                specifier,
-                None,  /*moduleNotFoundError*/
-                true,  /*ignoreErrors*/
-                false, /*isForAugmentation*/
-                import_attributes_type,
-            );
-        }
+        let module_symbol = self.resolve_external_module_name_worker(
+            specifier,
+            specifier,
+            None,  /*moduleNotFoundError*/
+            true,  /*ignoreErrors*/
+            false, /*isForAugmentation*/
+            import_attributes_type,
+        );
         if module_symbol.is_nil() {
             return Node::NIL;
         }

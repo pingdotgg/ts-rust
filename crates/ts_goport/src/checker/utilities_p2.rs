@@ -541,538 +541,134 @@ impl Checker {
 }
 
 // Go: checker/utilities.go:1410 FeatureMapEntry
-#[derive(Clone, Debug)]
 pub struct FeatureMapEntry {
     pub lib: &'static str,
-    pub props: Vec<&'static str>,
+    /// The property names, with spaces between them.
+    pub props: &'static str,
 }
 
 // Go: checker/utilities.go:1415 getFeatureMap
-// PORT: Go `sync.OnceValue` becomes a `OnceLock`. The map keys and entry
-// order are copied from Go.
-pub fn get_feature_map() -> &'static FxHashMap<&'static str, Vec<FeatureMapEntry>> {
-    static FEATURE_MAP: std::sync::OnceLock<FxHashMap<&'static str, Vec<FeatureMapEntry>>> =
-        std::sync::OnceLock::new();
-    FEATURE_MAP.get_or_init(|| {
-        fn entry(lib: &'static str, props: &[&'static str]) -> FeatureMapEntry {
-            FeatureMapEntry {
-                lib,
-                props: props.to_vec(),
-            }
-        }
-        let entries: Vec<(&'static str, Vec<FeatureMapEntry>)> = vec![
-            (
-                "Array",
-                vec![
-                    entry(
-                        "es2015",
-                        &[
-                            "find",
-                            "findIndex",
-                            "fill",
-                            "copyWithin",
-                            "entries",
-                            "keys",
-                            "values",
-                        ],
-                    ),
-                    entry("es2016", &["includes"]),
-                    entry("es2019", &["flat", "flatMap"]),
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            ("Iterator", vec![entry("es2015", &[])]),
-            ("IteratorConstructor", vec![entry("es2026", &["concat"])]),
-            ("RawJSON", vec![entry("es2026", &[])]),
-            ("JSON", vec![entry("es2026", &["isRawJSON", "rawJSON"])]),
-            ("AsyncIterator", vec![entry("es2015", &[])]),
-            (
-                "ArrayBuffer",
-                vec![entry(
-                    "es2024",
-                    &[
-                        "maxByteLength",
-                        "resizable",
-                        "resize",
-                        "detached",
-                        "transfer",
-                        "transferToFixedLength",
-                    ],
-                )],
-            ),
-            (
-                "Atomics",
-                vec![
-                    entry(
-                        "es2017",
-                        &[
-                            "add",
-                            "and",
-                            "compareExchange",
-                            "exchange",
-                            "isLockFree",
-                            "load",
-                            "or",
-                            "store",
-                            "sub",
-                            "wait",
-                            "notify",
-                            "xor",
-                        ],
-                    ),
-                    entry("es2024", &["waitAsync"]),
-                ],
-            ),
-            (
-                "SharedArrayBuffer",
-                vec![
-                    entry("es2017", &["byteLength", "slice"]),
-                    entry("es2024", &["growable", "maxByteLength", "grow"]),
-                ],
-            ),
-            ("AsyncIterable", vec![entry("es2018", &[])]),
-            ("AsyncIterableIterator", vec![entry("es2018", &[])]),
-            ("AsyncGenerator", vec![entry("es2018", &[])]),
-            ("AsyncGeneratorFunction", vec![entry("es2018", &[])]),
-            (
-                "RegExp",
-                vec![
-                    entry("es2015", &["flags", "sticky", "unicode"]),
-                    entry("es2018", &["dotAll"]),
-                    entry("es2024", &["unicodeSets"]),
-                ],
-            ),
-            ("RegExpConstructor", vec![entry("es2025", &["escape"])]),
-            (
-                "Reflect",
-                vec![entry(
-                    "es2015",
-                    &[
-                        "apply",
-                        "construct",
-                        "defineProperty",
-                        "deleteProperty",
-                        "get",
-                        "getOwnPropertyDescriptor",
-                        "getPrototypeOf",
-                        "has",
-                        "isExtensible",
-                        "ownKeys",
-                        "preventExtensions",
-                        "set",
-                        "setPrototypeOf",
-                    ],
-                )],
-            ),
-            (
-                "ArrayConstructor",
-                vec![
-                    entry("es2015", &["from", "of"]),
-                    entry("es2026", &["fromAsync"]),
-                ],
-            ),
-            (
-                "ObjectConstructor",
-                vec![
-                    entry(
-                        "es2015",
-                        &[
-                            "assign",
-                            "getOwnPropertySymbols",
-                            "keys",
-                            "is",
-                            "setPrototypeOf",
-                        ],
-                    ),
-                    entry(
-                        "es2017",
-                        &["values", "entries", "getOwnPropertyDescriptors"],
-                    ),
-                    entry("es2019", &["fromEntries"]),
-                    entry("es2022", &["hasOwn"]),
-                    entry("es2024", &["groupBy"]),
-                ],
-            ),
-            (
-                "NumberConstructor",
-                vec![entry(
-                    "es2015",
-                    &[
-                        "isFinite",
-                        "isInteger",
-                        "isNaN",
-                        "isSafeInteger",
-                        "parseFloat",
-                        "parseInt",
-                    ],
-                )],
-            ),
-            (
-                "Math",
-                vec![
-                    entry(
-                        "es2015",
-                        &[
-                            "clz32", "imul", "sign", "log10", "log2", "log1p", "expm1", "cosh",
-                            "sinh", "tanh", "acosh", "asinh", "atanh", "hypot", "trunc", "fround",
-                            "cbrt",
-                        ],
-                    ),
-                    entry("es2025", &["f16round"]),
-                    entry("es2026", &["sumPrecise"]),
-                ],
-            ),
-            (
-                "Map",
-                vec![
-                    entry("es2015", &["entries", "keys", "values"]),
-                    entry("es2026", &["getOrInsert", "getOrInsertComputed"]),
-                ],
-            ),
-            ("MapConstructor", vec![entry("es2024", &["groupBy"])]),
-            (
-                "Set",
-                vec![
-                    entry("es2015", &["entries", "keys", "values"]),
-                    entry(
-                        "es2025",
-                        &[
-                            "union",
-                            "intersection",
-                            "difference",
-                            "symmetricDifference",
-                            "isSubsetOf",
-                            "isSupersetOf",
-                            "isDisjointFrom",
-                        ],
-                    ),
-                ],
-            ),
-            (
-                "PromiseConstructor",
-                vec![
-                    entry("es2015", &["all", "race", "reject", "resolve"]),
-                    entry("es2020", &["allSettled"]),
-                    entry("es2021", &["any"]),
-                    entry("es2024", &["withResolvers"]),
-                    entry("es2025", &["try"]),
-                ],
-            ),
-            (
-                "Symbol",
-                vec![
-                    entry("es2015", &["for", "keyFor"]),
-                    entry("es2019", &["description"]),
-                ],
-            ),
-            (
-                "WeakMap",
-                vec![
-                    entry("es2015", &[]),
-                    entry("es2026", &["getOrInsert", "getOrInsertComputed"]),
-                ],
-            ),
-            ("WeakSet", vec![entry("es2015", &[])]),
-            (
-                "String",
-                vec![
-                    entry(
-                        "es2015",
-                        &[
-                            "codePointAt",
-                            "includes",
-                            "endsWith",
-                            "normalize",
-                            "repeat",
-                            "startsWith",
-                            "anchor",
-                            "big",
-                            "blink",
-                            "bold",
-                            "fixed",
-                            "fontcolor",
-                            "fontsize",
-                            "italics",
-                            "link",
-                            "small",
-                            "strike",
-                            "sub",
-                            "sup",
-                        ],
-                    ),
-                    entry("es2017", &["padStart", "padEnd"]),
-                    entry("es2019", &["trimStart", "trimEnd", "trimLeft", "trimRight"]),
-                    entry("es2020", &["matchAll"]),
-                    entry("es2021", &["replaceAll"]),
-                    entry("es2022", &["at"]),
-                    entry("es2024", &["isWellFormed", "toWellFormed"]),
-                ],
-            ),
-            (
-                "StringConstructor",
-                vec![entry("es2015", &["fromCodePoint", "raw"])],
-            ),
-            ("DateTimeFormat", vec![entry("es2017", &["formatToParts"])]),
-            (
-                "Promise",
-                vec![entry("es2015", &[]), entry("es2018", &["finally"])],
-            ),
-            ("RegExpMatchArray", vec![entry("es2018", &["groups"])]),
-            ("RegExpExecArray", vec![entry("es2018", &["groups"])]),
-            (
-                "Intl",
-                vec![
-                    entry("es2018", &["PluralRules"]),
-                    entry("es2020", &["RelativeTimeFormat", "Locale", "DisplayNames"]),
-                    entry("es2021", &["ListFormat", "DateTimeFormat"]),
-                    entry("es2022", &["Segmenter"]),
-                    entry("es2025", &["DurationFormat"]),
-                ],
-            ),
-            ("NumberFormat", vec![entry("es2018", &["formatToParts"])]),
-            (
-                "SymbolConstructor",
-                vec![
-                    entry("es2020", &["matchAll"]),
-                    entry("esnext", &["metadata", "dispose", "asyncDispose"]),
-                ],
-            ),
-            (
-                "DataView",
-                vec![
-                    entry(
-                        "es2020",
-                        &["setBigInt64", "setBigUint64", "getBigInt64", "getBigUint64"],
-                    ),
-                    entry("es2025", &["setFloat16", "getFloat16"]),
-                ],
-            ),
-            ("BigInt", vec![entry("es2020", &[])]),
-            (
-                "RelativeTimeFormat",
-                vec![entry(
-                    "es2020",
-                    &["format", "formatToParts", "resolvedOptions"],
-                )],
-            ),
-            (
-                "Int8Array",
-                vec![
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            (
-                "Uint8Array",
-                vec![
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                    entry(
-                        "es2026",
-                        &["toBase64", "setFromBase64", "toHex", "setFromHex"],
-                    ),
-                ],
-            ),
-            (
-                "Uint8ClampedArray",
-                vec![
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            (
-                "Int16Array",
-                vec![
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            (
-                "Uint16Array",
-                vec![
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            (
-                "Int32Array",
-                vec![
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            (
-                "Uint32Array",
-                vec![
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            ("Float16Array", vec![entry("es2025", &[])]),
-            (
-                "Float32Array",
-                vec![
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            (
-                "Float64Array",
-                vec![
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            (
-                "BigInt64Array",
-                vec![
-                    entry("es2020", &[]),
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            (
-                "BigUint64Array",
-                vec![
-                    entry("es2020", &[]),
-                    entry("es2022", &["at"]),
-                    entry(
-                        "es2023",
-                        &[
-                            "findLastIndex",
-                            "findLast",
-                            "toReversed",
-                            "toSorted",
-                            "toSpliced",
-                            "with",
-                        ],
-                    ),
-                ],
-            ),
-            ("Error", vec![entry("es2022", &["cause"])]),
-            ("ErrorConstructor", vec![entry("es2026", &["isError"])]),
-            (
-                "Uint8ArrayConstructor",
-                vec![entry("es2026", &["fromBase64", "fromHex"])],
-            ),
-            ("DisposableStack", vec![entry("esnext", &[])]),
-            ("AsyncDisposableStack", vec![entry("esnext", &[])]),
-            ("Date", vec![entry("esnext", &["toTemporalInstant"])]),
-        ];
-        entries.into_iter().collect()
+/// The entries of the type `name` in the Go map, in Go order.
+// SIZE: the Go map literal is 17 KB of code here, so the entries are a text.
+// Only the diagnostic for a missing name reads it: a linear search is enough.
+pub fn get_feature_map_entries(name: &str) -> impl Iterator<Item = FeatureMapEntry> {
+    FEATURE_MAP.lines().filter_map(move |line| {
+        let entry = line.strip_prefix(name)?.strip_prefix(' ')?;
+        let (lib, props) = entry.split_once(' ').unwrap_or((entry, ""));
+        Some(FeatureMapEntry { lib, props })
     })
 }
+
+/// A line for each entry: "type lib property ...".
+const FEATURE_MAP: &str = "\
+Array es2015 find findIndex fill copyWithin entries keys values
+Array es2016 includes
+Array es2019 flat flatMap
+Array es2022 at
+Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+Iterator es2015
+IteratorConstructor es2026 concat
+RawJSON es2026
+JSON es2026 isRawJSON rawJSON
+AsyncIterator es2015
+ArrayBuffer es2024 maxByteLength resizable resize detached transfer transferToFixedLength
+Atomics es2017 add and compareExchange exchange isLockFree load or store sub wait notify xor
+Atomics es2024 waitAsync
+SharedArrayBuffer es2017 byteLength slice
+SharedArrayBuffer es2024 growable maxByteLength grow
+AsyncIterable es2018
+AsyncIterableIterator es2018
+AsyncGenerator es2018
+AsyncGeneratorFunction es2018
+RegExp es2015 flags sticky unicode
+RegExp es2018 dotAll
+RegExp es2024 unicodeSets
+RegExpConstructor es2025 escape
+Reflect es2015 apply construct defineProperty deleteProperty get getOwnPropertyDescriptor getPrototypeOf has isExtensible ownKeys preventExtensions set setPrototypeOf
+ArrayConstructor es2015 from of
+ArrayConstructor es2026 fromAsync
+ObjectConstructor es2015 assign getOwnPropertySymbols keys is setPrototypeOf
+ObjectConstructor es2017 values entries getOwnPropertyDescriptors
+ObjectConstructor es2019 fromEntries
+ObjectConstructor es2022 hasOwn
+ObjectConstructor es2024 groupBy
+NumberConstructor es2015 isFinite isInteger isNaN isSafeInteger parseFloat parseInt
+Math es2015 clz32 imul sign log10 log2 log1p expm1 cosh sinh tanh acosh asinh atanh hypot trunc fround cbrt
+Math es2025 f16round
+Math es2026 sumPrecise
+Map es2015 entries keys values
+Map es2026 getOrInsert getOrInsertComputed
+MapConstructor es2024 groupBy
+Set es2015 entries keys values
+Set es2025 union intersection difference symmetricDifference isSubsetOf isSupersetOf isDisjointFrom
+PromiseConstructor es2015 all race reject resolve
+PromiseConstructor es2020 allSettled
+PromiseConstructor es2021 any
+PromiseConstructor es2024 withResolvers
+PromiseConstructor es2025 try
+Symbol es2015 for keyFor
+Symbol es2019 description
+WeakMap es2015
+WeakMap es2026 getOrInsert getOrInsertComputed
+WeakSet es2015
+String es2015 codePointAt includes endsWith normalize repeat startsWith anchor big blink bold fixed fontcolor fontsize italics link small strike sub sup
+String es2017 padStart padEnd
+String es2019 trimStart trimEnd trimLeft trimRight
+String es2020 matchAll
+String es2021 replaceAll
+String es2022 at
+String es2024 isWellFormed toWellFormed
+StringConstructor es2015 fromCodePoint raw
+DateTimeFormat es2017 formatToParts
+Promise es2015
+Promise es2018 finally
+RegExpMatchArray es2018 groups
+RegExpExecArray es2018 groups
+Intl es2018 PluralRules
+Intl es2020 RelativeTimeFormat Locale DisplayNames
+Intl es2021 ListFormat DateTimeFormat
+Intl es2022 Segmenter
+Intl es2025 DurationFormat
+NumberFormat es2018 formatToParts
+SymbolConstructor es2020 matchAll
+SymbolConstructor esnext metadata dispose asyncDispose
+DataView es2020 setBigInt64 setBigUint64 getBigInt64 getBigUint64
+DataView es2025 setFloat16 getFloat16
+BigInt es2020
+RelativeTimeFormat es2020 format formatToParts resolvedOptions
+Int8Array es2022 at
+Int8Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+Uint8Array es2022 at
+Uint8Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+Uint8Array es2026 toBase64 setFromBase64 toHex setFromHex
+Uint8ClampedArray es2022 at
+Uint8ClampedArray es2023 findLastIndex findLast toReversed toSorted toSpliced with
+Int16Array es2022 at
+Int16Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+Uint16Array es2022 at
+Uint16Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+Int32Array es2022 at
+Int32Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+Uint32Array es2022 at
+Uint32Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+Float16Array es2025
+Float32Array es2022 at
+Float32Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+Float64Array es2022 at
+Float64Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+BigInt64Array es2020
+BigInt64Array es2022 at
+BigInt64Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+BigUint64Array es2020
+BigUint64Array es2022 at
+BigUint64Array es2023 findLastIndex findLast toReversed toSorted toSpliced with
+Error es2022 cause
+ErrorConstructor es2026 isError
+Uint8ArrayConstructor es2026 fromBase64 fromHex
+DisposableStack esnext
+AsyncDisposableStack esnext
+Date esnext toTemporalInstant
+";
 
 // Go: checker/utilities.go:1688 rangeOfTypeParameters
 pub fn range_of_type_parameters(source_file: Node, type_parameters: NodeList) -> TextRange {

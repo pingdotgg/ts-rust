@@ -10,12 +10,13 @@
 use crate::frontend::prelude::*;
 // PORT: explicit imports. `scanner_util` (in the prelude) still has the old
 // `Scanner` and `new_scanner`. An explicit import wins over the glob.
+use crate::frontend::scanner::names::{NameCache, Step};
 use crate::frontend::scanner::scanner_p1::{
     ErrorCallback, Scanner, ScannerState, TEXT_TO_KEYWORD, new_scanner,
 };
 use goport_cell::heap::Pages;
 use smallvec::SmallVec;
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::{Arc, LazyLock};
 
 // Go: parser.go:19 ParsingContext
@@ -105,12 +106,12 @@ pub const JSDOC_SCANNER_INFO_HAS_SEE_OR_LINK: JsdocScannerInfo = 1 << 2;
 /// Go `p.diagnostics` and `p.hasParseError`.
 // PORT: Go `p.scanError` is a method value that writes the parser fields.
 // Here the scanner error callback and the parser share these two fields
-// through `Rc<RefCell<..>>` (plan contract 5), so the diagnostics keep the
-// Go order and the "same position" check.
+// through an `Rc` (plan contract 5), so the diagnostics keep the Go order
+// and the "same position" check.
 #[derive(Debug, Default)]
 pub struct ParseDiagnostics {
-    pub diagnostics: Vec<Diagnostic>,
-    pub has_parse_error: bool,
+    pub diagnostics: RefCell<Vec<Diagnostic>>,
+    pub has_parse_error: Cell<bool>,
 }
 
 impl ParseDiagnostics {
@@ -118,24 +119,21 @@ impl ParseDiagnostics {
     /// Returns the index of the new diagnostic, or `None` when Go returns nil.
     // PORT: Go returns the `*ast.Diagnostic`. Rust diagnostics are owned
     // values, so the index in `diagnostics` is returned.
+    #[cold]
     pub fn parse_error_at_range(
-        &mut self,
+        &self,
         loc: TextRange,
         message: &'static crate::diagnostics::Message,
         args: Vec<String>,
     ) -> Option<usize> {
         // Don't report another error if it would just be at the same location as the last error
         let mut result = None;
-        if self
-            .diagnostics
-            .last()
-            .is_none_or(|last| last.pos != loc.pos())
-        {
-            self.diagnostics
-                .push(new_diagnostic(Node::NIL, loc, message, args));
-            result = Some(self.diagnostics.len() - 1);
+        let mut diagnostics = self.diagnostics.borrow_mut();
+        if diagnostics.last().is_none_or(|last| last.pos != loc.pos()) {
+            diagnostics.push(new_diagnostic(Node::NIL, loc, message, args));
+            result = Some(diagnostics.len() - 1);
         }
-        self.has_parse_error = true;
+        self.has_parse_error.set(true);
         result
     }
 }
@@ -157,7 +155,7 @@ pub struct Parser<'a> {
 
     pub script_kind: ScriptKind,
     pub language_variant: LanguageVariant,
-    pub diagnostics: Rc<RefCell<ParseDiagnostics>>,
+    pub diagnostics: Rc<ParseDiagnostics>,
     pub js_diagnostics: Vec<Diagnostic>,
     pub jsdoc_diagnostics: Vec<Diagnostic>,
 
@@ -216,7 +214,7 @@ pub fn new_parser<'a>() -> Parser<'a> {
         source_text: "",
         script_kind: ScriptKind::default(),
         language_variant: LanguageVariant::default(),
-        diagnostics: Rc::new(RefCell::new(ParseDiagnostics::default())),
+        diagnostics: Rc::default(),
         js_diagnostics: Vec::new(),
         jsdoc_diagnostics: Vec::new(),
         token: SyntaxKind::Unknown,
@@ -312,7 +310,7 @@ pub fn parse_file(
     p.initialize_state(opts, &source_text, script_kind);
     p.jsdoc_cut_text = Some(&jsdoc_cut_text);
     p.factory = NodeFactory::for_file(new_file_id());
-    p.skip_go_string_marker_scans();
+    p.scanner.names = Some(NameCache::take());
     p.next_token();
     let (root, mut info) = if script_kind == ScriptKind::JSON {
         p.parse_json_text()
@@ -320,6 +318,9 @@ pub fn parse_file(
         p.parse_source_file_worker()
     };
     let nodes = p.factory.take_file_heap().freeze();
+    if let Some(names) = p.scanner.names.take() {
+        names.give_back();
+    }
     drop(p);
     info.text = source_text;
     ParsedFile {
@@ -436,7 +437,7 @@ impl<'a> Parser<'a> {
                         diag::String_literal_with_double_quotes_expected,
                         args![],
                     );
-                    self.diagnostics.borrow_mut().diagnostics.push(d);
+                    self.diagnostics.diagnostics.borrow_mut().push(d);
                 }
                 return;
             }
@@ -466,7 +467,7 @@ impl<'a> Parser<'a> {
             diag::Property_value_can_only_be_string_literal_numeric_literal_true_false_null_object_literal_or_array_literal,
             args![],
         );
-        self.diagnostics.borrow_mut().diagnostics.push(d);
+        self.diagnostics.diagnostics.borrow_mut().push(d);
     }
 
     // Go: parser.go:269 validateJsonObjectLiteral
@@ -480,7 +481,7 @@ impl<'a> Parser<'a> {
                     diag::Property_assignment_expected,
                     args![],
                 );
-                self.diagnostics.borrow_mut().diagnostics.push(d);
+                self.diagnostics.diagnostics.borrow_mut().push(d);
                 continue;
             }
             let name = element.name();
@@ -491,7 +492,7 @@ impl<'a> Parser<'a> {
                     diag::String_literal_with_double_quotes_expected,
                     args![],
                 );
-                self.diagnostics.borrow_mut().diagnostics.push(d);
+                self.diagnostics.diagnostics.borrow_mut().push(d);
             }
             self.validate_json_value(element.initializer());
         }
@@ -533,16 +534,6 @@ impl<'a> Parser<'a> {
         self.scanner.set_language_variant(self.language_variant);
     }
 
-    /// Scans the whole text once for `GO_STRING_MARKER` and tells the
-    /// scanner, so string token values skip the scan of each value
-    /// (`Scanner::set_text_has_no_go_string_marker`). A lazy JSDoc parse
-    /// (`parse_js_doc_for_node`) does not call it: it reads a few values of
-    /// a file that it would scan whole on each call.
-    fn skip_go_string_marker_scans(&mut self) {
-        let no_marker = !crate::scanner_util::contains_go_string_marker(self.source_text);
-        self.scanner.set_text_has_no_go_string_marker(no_marker);
-    }
-
     // Go: parser.go:322 parseErrorAt
     pub fn parse_error_at(
         &mut self,
@@ -572,9 +563,7 @@ impl<'a> Parser<'a> {
         message: &'static crate::diagnostics::Message,
         args: Vec<String>,
     ) -> Option<usize> {
-        self.diagnostics
-            .borrow_mut()
-            .parse_error_at_range(loc, message, args)
+        self.diagnostics.parse_error_at_range(loc, message, args)
     }
 
     /// Go `p.hasParseError`.
@@ -582,27 +571,26 @@ impl<'a> Parser<'a> {
     // callback sets it.
     #[must_use]
     pub fn has_parse_error(&self) -> bool {
-        self.diagnostics.borrow().has_parse_error
+        self.diagnostics.has_parse_error.get()
     }
 
     /// Go `p.hasParseError = value`.
     pub fn set_has_parse_error(&mut self, value: bool) {
-        self.diagnostics.borrow_mut().has_parse_error = value;
+        self.diagnostics.has_parse_error.set(value);
     }
 
     // Go: parser.go:352 mark
     #[must_use]
     pub fn mark(&self) -> ParserState<'a> {
-        let diagnostics = self.diagnostics.borrow();
         ParserState {
             scanner_state: self.scanner.mark(),
             context_flags: self.context_flags,
-            diagnostics_len: diagnostics.diagnostics.len(),
+            diagnostics_len: self.diagnostics.diagnostics.borrow().len(),
             js_diagnostics_len: self.js_diagnostics.len(),
             jsdoc_infos_len: self.jsdoc_infos.len(),
             reparsed_clones_len: self.reparsed_clones.len(),
             statement_has_await_identifier: self.statement_has_await_identifier,
-            has_parse_error: diagnostics.has_parse_error,
+            has_parse_error: self.has_parse_error(),
         }
     }
 
@@ -611,11 +599,10 @@ impl<'a> Parser<'a> {
         self.scanner.rewind(state.scanner_state);
         self.token = self.scanner.token();
         self.context_flags = state.context_flags;
-        {
-            let mut diagnostics = self.diagnostics.borrow_mut();
-            diagnostics.diagnostics.truncate(state.diagnostics_len);
-            diagnostics.has_parse_error = state.has_parse_error;
-        }
+        let mut diagnostics = self.diagnostics.diagnostics.borrow_mut();
+        diagnostics.truncate(state.diagnostics_len);
+        drop(diagnostics);
+        self.set_has_parse_error(state.has_parse_error);
         self.js_diagnostics.truncate(state.js_diagnostics_len);
         self.jsdoc_infos.truncate(state.jsdoc_infos_len);
         self.reparsed_clones.truncate(state.reparsed_clones_len);
@@ -631,25 +618,50 @@ impl<'a> Parser<'a> {
     }
 
     // Go: parser.go:384 nextToken
+    // PERF: not inlined, also not by a build with a profile: it has 500 call
+    // sites, and copies of it cost more misses in the instruction cache than
+    // they save. The rare paths are calls at the end (tail calls), so the
+    // path of most tokens saves no register.
+    #[inline(never)]
     pub fn next_token(&mut self) -> SyntaxKind {
-        // if the keyword had an escape
-        // PERF: the escape flags first, they are rare.
-        if (self.scanner.has_unicode_escape() || self.scanner.has_extended_unicode_escape())
-            && is_keyword(self.token)
+        if self
+            .scanner
+            .token_flags()
+            .intersects(TokenFlags::UNICODE_ESCAPE | TokenFlags::EXTENDED_UNICODE_ESCAPE)
         {
+            return self.next_token_after_escape();
+        }
+        self.next_token_without_check()
+    }
+
+    #[cold]
+    fn next_token_after_escape(&mut self) -> SyntaxKind {
+        // if the keyword had an escape
+        if is_keyword(self.token) {
             // issue a parse error for the escape
             self.parse_error_at_current_token(
                 diag::Keywords_cannot_contain_escape_characters,
                 args![],
             );
         }
-        self.token = self.scanner.scan();
-        self.token
+        self.next_token_without_check()
     }
 
     // Go: parser.go:394 nextTokenWithoutCheck
+    #[inline(always)]
     pub fn next_token_without_check(&mut self) -> SyntaxKind {
-        self.token = self.scanner.scan();
+        match self.scanner.scan_first() {
+            Step::Token(token) => {
+                self.token = token;
+                token
+            }
+            step => self.finish_token(step),
+        }
+    }
+
+    #[inline(never)]
+    fn finish_token(&mut self, step: Step) -> SyntaxKind {
+        self.token = self.scanner.scan_rest(step);
         self.token
     }
 
@@ -759,7 +771,7 @@ impl<'a> Parser<'a> {
             ..SourceFileInfo::default()
         };
         self.process_pragmas_into_fields(&mut info);
-        let diagnostics = self.diagnostics.borrow().diagnostics.clone();
+        let diagnostics = self.diagnostics.diagnostics.borrow().clone();
         let file_name = &self.opts.file_name;
         info.diagnostics = attach_file_to_diagnostics(diagnostics, root, file_name);
         info.jsdoc_diagnostics =
@@ -817,8 +829,7 @@ impl<'a> Parser<'a> {
         }
         let source_statements = source_file.statement_list().nodes();
         let mut statements: Vec<Node> = Vec::new();
-        let saved_parse_diagnostics =
-            std::mem::take(&mut self.diagnostics.borrow_mut().diagnostics);
+        let saved_parse_diagnostics = self.diagnostics.diagnostics.take();
 
         let mut after_await_statement: usize = 0;
         let mut i = 0;
@@ -846,8 +857,8 @@ impl<'a> Parser<'a> {
                     None => &saved_parse_diagnostics[diagnostic_start..],
                 };
                 self.diagnostics
-                    .borrow_mut()
                     .diagnostics
+                    .borrow_mut()
                     .extend_from_slice(slice);
             }
 
@@ -884,7 +895,7 @@ impl<'a> Parser<'a> {
             }
 
             // Keep diagnostics from the reparse
-            state.diagnostics_len = self.diagnostics.borrow().diagnostics.len();
+            state.diagnostics_len = self.diagnostics.diagnostics.borrow().len();
             self.rewind(state);
             i += 2;
         }
@@ -900,8 +911,8 @@ impl<'a> Parser<'a> {
                 .position(|d| d.pos >= prev_statement.pos());
             if let Some(diagnostic_start) = diagnostic_start {
                 self.diagnostics
-                    .borrow_mut()
                     .diagnostics
+                    .borrow_mut()
                     .extend_from_slice(&saved_parse_diagnostics[diagnostic_start..]);
             }
         }
@@ -1453,7 +1464,7 @@ impl<'a> Parser<'a> {
                 diag::The_parser_expected_to_find_a_1_to_match_the_0_token_here,
                 args![token_to_string(open_kind), token_to_string(close_kind)],
             );
-            self.diagnostics.borrow_mut().diagnostics[last_error].add_related_info(Some(related));
+            self.diagnostics.diagnostics.borrow_mut()[last_error].add_related_info(Some(related));
         }
     }
 
@@ -2077,15 +2088,13 @@ impl<'a> Parser<'a> {
 // PORT: Go `p.scanError` is a method. The scanner callback cannot borrow the
 // parser, so it writes the shared `ParseDiagnostics` (see there).
 fn scan_error(
-    diagnostics: &Rc<RefCell<ParseDiagnostics>>,
+    diagnostics: &ParseDiagnostics,
     message: &'static crate::diagnostics::Message,
     pos: i32,
     length: i32,
     args: Vec<String>,
 ) {
-    diagnostics
-        .borrow_mut()
-        .parse_error_at_range(TextRange::new(pos, pos + length), message, args);
+    diagnostics.parse_error_at_range(TextRange::new(pos, pos + length), message, args);
 }
 
 // Go: parser.go:227 getErrorSpanForNode
@@ -2113,7 +2122,7 @@ pub fn parse_isolated_entity_name(text: &str) -> Node {
     p.initialize_state(&SourceFileParseOptions::default(), text, ScriptKind::JS);
     p.next_token();
     let entity_name = p.parse_entity_name(true, false, None);
-    if p.token == SyntaxKind::EndOfFile && p.diagnostics.borrow().diagnostics.is_empty() {
+    if p.token == SyntaxKind::EndOfFile && p.diagnostics.diagnostics.borrow().is_empty() {
         entity_name
     } else {
         Node::NIL

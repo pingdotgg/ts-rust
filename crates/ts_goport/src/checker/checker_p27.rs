@@ -4,6 +4,7 @@
 //! object flags, and the basic type constructors (`newType` ...
 //! `newLiteralType`).
 
+use super::checker_p32::as_strs;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use smallvec::SmallVec;
@@ -173,7 +174,7 @@ impl Checker {
                 texts[i + 1] = span.literal().text().to_string();
                 types[i] = self.get_type_from_type_node(span.type_());
             }
-            let resolved = self.get_template_literal_type(&texts, &types);
+            let resolved = self.get_template_literal_type(&as_strs(&texts), &types);
             linked = resolved;
             self.link_type(node, linked);
         }
@@ -1232,6 +1233,9 @@ impl Checker {
     /// The body of `is_generic_mapped_type` for a mapped type.
     #[inline(never)]
     fn is_generic_mapped_type_worker(&mut self, t: TypeId) -> bool {
+        if t.known_not_generic() {
+            return false;
+        }
         let constraint = self.get_constraint_type_from_mapped_type(t);
         if self.is_generic_index_type(constraint) {
             return true;
@@ -1247,6 +1251,13 @@ impl Checker {
             if self.is_generic_index_type(instantiated) {
                 return true;
             }
+            // PERF: each indexed access asks this again for its object type
+            // (Sentry: 0.6 M times for 40,000 types). Go repeats the
+            // instantiation, which counts. Fast mode does not keep the count.
+            // `any` can come from the instantiation limits, so it is not final.
+            t.set_known_not_generic(
+                crate::fast_mode::enabled() && !instantiated.flags().intersects(TypeFlags::ANY),
+            );
         }
         false
     }
