@@ -244,8 +244,8 @@ impl Checker {
         result
     }
 
-    /// The tag of the member `t`, when each other tag makes the answer of its
-    /// comparison with `extends_type` no.
+    /// The tag of the member `t`, when it is not the one of the loop, and each
+    /// other tag makes the answer of the comparison with `extends_type` no.
     ///
     /// Go compares two references to `I` by their type arguments
     /// (relater.go:3854), in this order: it goes to a base type when `I` has no
@@ -268,6 +268,8 @@ impl Checker {
         let variances = self.get_final(self.variance_links(symbol).variances());
         let extends_arguments = self.get_type_arguments(extends_type);
         let tag = self.get_type_arguments(t)[test.argument];
+        let tag = self.get_regular_type_of_literal_type(tag);
+        let loop_tag = tags.type_arguments[test.parameter];
         let is_measured = variances.len() > test.argument
             && variances
                 .iter()
@@ -278,15 +280,16 @@ impl Checker {
             );
         (is_measured
             && is_tag(tag)
-            && extends_arguments[test.argument] == tags.type_arguments[test.parameter]
-            && is_tag(extends_arguments[test.argument])
+            && is_tag(loop_tag)
+            && tag != self.get_regular_type_of_literal_type(loop_tag)
+            && extends_arguments[test.argument] == loop_tag
             && !extends_arguments
                 .iter()
                 .any(|t| t.flags().intersects(TypeFlags::VOID))
             && self.get_permissive_instantiation(t) == t
             && self.get_permissive_instantiation(extends_type) == extends_type
             && !self.get_members_of_symbol(symbol).is_empty())
-        .then(|| self.get_regular_type_of_literal_type(tag))
+        .then_some(tag)
     }
 
     /// Does what Go does for the member `t`, whose last pair is `pair`, when the
