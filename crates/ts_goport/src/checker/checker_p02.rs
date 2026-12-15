@@ -387,6 +387,7 @@ impl Checker {
         let files = self.files.clone();
         let mut augmentations: Vec<Vec<Node>> = Vec::with_capacity(files.len());
         for &file in &files {
+            self.has_js_files |= is_source_file_js(file);
             if !is_external_or_common_js_module(file) {
                 // It is an error for a non-external-module (i.e. script) to declare its own `globalThis`.
                 let file_global_this_symbol = file.locals().get("globalThis");
