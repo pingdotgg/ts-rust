@@ -25,6 +25,12 @@ pub(crate) struct Stats {
     pub undone_errors: AtomicU64,
     /// Values that were private at the end of the check of a file.
     pub left: AtomicU64,
+    /// The values with a cost, and how often one was read (`costs.rs`).
+    pub costs: AtomicU64,
+    pub cost_reads: AtomicU64,
+    /// The largest number of instantiations of one expression, with those that
+    /// it has paid. At 5,000,000 the program is checked again.
+    most_instantiations: AtomicU64,
     /// Why the program is checked again, as Go does.
     redos: Mutex<Vec<String>>,
 }
@@ -75,6 +81,12 @@ impl Stats {
         }
     }
 
+    pub fn add_instantiations(n: u32) {
+        if is_on() {
+            STATS.most_instantiations.fetch_max(n.into(), Relaxed);
+        }
+    }
+
     pub fn add_redo(cause: impl FnOnce() -> String) {
         if is_on() {
             let mut redos = STATS.redos.lock().unwrap_or_else(PoisonError::into_inner);
@@ -106,6 +118,12 @@ impl Stats {
         eprintln!("store: errors taken back: {}", n(&STATS.undone_errors));
         eprintln!("store: private at the end of a file: {}", n(&STATS.left));
         eprintln!("store: waits: {}", n(&goport_cell::fact::WAITS));
+        eprintln!(
+            "store: values with a cost: {}, read {} times, most instantiations: {}",
+            n(&STATS.costs),
+            n(&STATS.cost_reads),
+            n(&STATS.most_instantiations),
+        );
         let redos = STATS.redos.lock().unwrap_or_else(PoisonError::into_inner);
         for redo in &*redos {
             eprintln!("store: checked again as Go does: {redo}");

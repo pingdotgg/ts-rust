@@ -18,6 +18,7 @@ pub mod alloc;
 mod arrays;
 pub mod atom;
 pub mod channel;
+pub mod cost;
 #[cfg(target_os = "linux")]
 mod exit;
 pub mod fact;

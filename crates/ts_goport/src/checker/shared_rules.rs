@@ -279,9 +279,9 @@ impl Checker {
     /// this one can miss the limit, or reach it at another place.
     #[cold]
     #[inline(never)]
-    pub fn reach_limit(&mut self) {
+    pub fn reach_limit(&self) {
         if self.shared_rules.limits {
-            self.limit_decides = true;
+            self.limit_decides.set(true);
             self.stop_workers("a limit");
         }
     }

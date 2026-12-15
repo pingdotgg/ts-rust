@@ -39,6 +39,7 @@ pub mod emit_resolver_p1;
 pub mod emit_resolver_p2;
 pub mod exports;
 pub mod extras;
+pub mod costs;
 pub mod file_job;
 pub mod flat_map;
 pub mod flow_p1;

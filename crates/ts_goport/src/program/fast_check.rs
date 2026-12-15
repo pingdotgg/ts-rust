@@ -477,7 +477,7 @@ impl Pass {
             checker.job.diagnostics.all().len()
         };
         let globals = checker.get_global_diagnostics().len();
-        checker.limit_decides = false;
+        checker.limit_decides.set(false);
         checker.first_file_decides = false;
         let diagnostics = check(checker, file);
         if checker.first_file_decides && !is_new {
@@ -487,7 +487,7 @@ impl Pass {
             // The check of the file can have ended early.
             return true;
         }
-        let mut depends_on_order = checker.limit_decides || checker.first_file_decides;
+        let mut depends_on_order = checker.limit_decides.get() || checker.first_file_decides;
         let mut asked = Vec::new();
         let mut errors = Vec::new();
         for found in &checker.job.diagnostics.all()[seen..] {

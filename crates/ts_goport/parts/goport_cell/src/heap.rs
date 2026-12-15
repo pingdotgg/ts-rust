@@ -582,7 +582,9 @@ fn region_pages(n: u32) -> u32 {
 impl Region {
     /// Maps at least `n` more pages.
     fn grow(&mut self, n: u32) {
-        if n > region::PAGES - self.mapped {
+        // The largest handles are numbers of costs.
+        let pages = region::PAGES.min(crate::cost::FIRST / units(PAGE));
+        if n > pages - self.mapped {
             fail(&"the program needs more than 32 GiB of compiler heap");
         }
         // Near a memory limit, and when something else is in the way, only

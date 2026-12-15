@@ -61,6 +61,13 @@
 //! A statement that is lost many times runs with `keep`: all its values stay
 //! private, so it comes to an end.
 //!
+//! # Notes
+//!
+//! A computation can have notes (`note`): numbers that its user needs at its
+//! end. The user takes them with `take_notes`. The ones that nobody takes go to
+//! the computation around it. `is_unread` is false for a computation with
+//! notes, so its end is a slow one, and all others have no test more.
+//!
 //! # Without threads
 //!
 //! `Frames::new(false)` is for a thread that shares nothing. All its times are
@@ -73,7 +80,7 @@
 use crate::shared::PairMap;
 use crate::store_only::HAS_STORE;
 use crate::stress;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 /// How many computations began before something was made. 0 is older than all.
 // PERF: 4 bytes, because caches keep one with each value. A thread that begins
@@ -82,6 +89,9 @@ pub type Time = u32;
 
 /// Newer than all: nothing unfinished was read.
 pub const FINAL: Time = Time::MAX;
+
+/// The `low` of a computation that has read nothing unfinished and has notes.
+const NOTED: Time = FINAL - 1;
 
 /// `first_mixed` has found no value.
 const NONE: usize = usize::MAX;
@@ -183,6 +193,9 @@ pub struct Frames<P> {
     // PERF: each read of a fact that is not computed looks here. It takes a
     // quarter of the cache lines of `heads`.
     filled: Vec<bool>,
+    /// The notes of the running computations with the time of each, oldest
+    /// first.
+    notes: RefCell<Vec<(Time, u32)>>,
     /// Final values that no other thread gets, by code (`keep_own`). When
     /// there are any, all of `filled` is true.
     own: Option<PairMap>,
@@ -218,6 +231,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             privates: Vec::new(),
             heads: vec![0; CHAINS],
             filled: vec![false; CHAINS],
+            notes: RefCell::default(),
             own: None,
         }
     }
@@ -239,7 +253,46 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(always)]
     #[must_use]
     pub fn low(&self) -> Time {
-        self.low.get()
+        let low = self.low.get();
+        if low == NOTED { FINAL } else { low }
+    }
+
+    /// True when `low` is `FINAL` and the running computation has no notes.
+    #[inline(always)]
+    #[must_use]
+    pub fn is_unread(&self) -> bool {
+        self.low.get() == FINAL
+    }
+
+    /// Keeps `note` for the end of the running computation.
+    pub fn note(&self, note: u32) {
+        self.low.set(self.low.get().min(NOTED));
+        self.notes.borrow_mut().push((self.time, note));
+    }
+
+    /// The notes of all running computations go away.
+    pub fn drop_notes(&self) {
+        self.notes.borrow_mut().clear();
+    }
+
+    /// True when the running computation has notes.
+    #[inline]
+    #[must_use]
+    pub fn has_notes(&self) -> bool {
+        let notes = self.notes.borrow();
+        notes.last().is_some_and(|&(time, _)| time >= self.start())
+    }
+
+    /// The notes of the running computation, oldest first. Then it has none.
+    ///
+    /// # Panics
+    ///
+    /// See `start`.
+    pub fn take_notes(&mut self) -> Vec<u32> {
+        let start = self.start();
+        let notes = self.notes.get_mut();
+        let first = notes.partition_point(|&(time, _)| time < start);
+        notes.drain(first..).map(|(_, note)| note).collect()
     }
 
     /// `low`, for a cache that keeps it with a value. Who reads the value calls
@@ -247,10 +300,12 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(always)]
     #[must_use]
     pub fn low_for_cache(&self) -> Time {
-        let low = self.low();
-        if low != FINAL {
-            self.cached.set(self.time);
+        // PERF: exact mode comes here often, and the first test is all.
+        let low = self.low.get();
+        if low == FINAL || low == NOTED {
+            return FINAL;
         }
+        self.cached.set(self.time);
         low
     }
 
@@ -298,7 +353,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(always)]
     fn begin_with(&mut self, code: u64, mark: u32) {
         self.time += 1;
-        assert!(self.time != FINAL, "too many computations");
+        assert!(self.time < NOTED, "too many computations");
         self.running.push(Running {
             start: self.time,
             outer: self.low.replace(self.first_low),
@@ -375,25 +430,60 @@ impl<P: Copy + PartialEq> Frames<P> {
     }
 
     /// The running computation ends, and it has read nothing that is
-    /// unfinished (`low` is `FINAL`).
+    /// unfinished (`is_unread`).
     #[inline(always)]
     pub fn end_unread(&mut self) {
-        let running = self.pop();
+        debug_assert!(self.is_unread(), "it has read unfinished state");
+        let running = self.pop_final();
+        self.low.set(running.outer);
+    }
+
+    /// `end_unread`, also when it has notes (`low` is `FINAL`).
+    #[inline(never)]
+    pub fn end_noted(&mut self) {
+        let running = self.pop_final();
+        self.end_low(&running);
+    }
+
+    #[inline(always)]
+    fn pop_final(&mut self) -> Running {
         debug_assert!(self.low() == FINAL, "it has read unfinished state");
+        let running = self.pop();
         debug_assert!(
             (self.privates[running.older as usize..].iter())
                 .all(|made| made.value == 0 || made.low != FINAL),
             "a final value is in the list"
         );
-        self.low.set(running.outer);
+        running
+    }
+
+    /// After `pop`: `low` is again the one of the computation around it, which
+    /// gets the notes. Gives back the `low` of the one that has ended.
+    #[inline]
+    fn end_low(&mut self, running: &Running) -> Time {
+        let notes = self.notes.get_mut();
+        if self.running.is_empty() {
+            notes.clear();
+        }
+        let has_notes = notes.last().is_some_and(|&(time, _)| time >= running.start);
+        let outer = if has_notes {
+            running.outer.min(NOTED)
+        } else {
+            running.outer
+        };
+        self.low.replace(outer)
     }
 
     /// The running computation ends. When it gives back a group, its values
     /// are final and in no list.
     #[inline(always)]
     pub fn end(&mut self) -> Option<Group<P>> {
-        if self.low() == FINAL {
+        if self.is_unread() {
             self.end_unread();
+            return None;
+        }
+        if self.low() == FINAL {
+            self.end_noted();
             return None;
         }
         self.end_read()
@@ -402,7 +492,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(never)]
     fn end_read(&mut self) -> Option<Group<P>> {
         let running = self.pop();
-        let low = self.low.replace(running.outer);
+        let low = self.end_low(&running);
         if low < running.start {
             // It is a part of an outer computation, and so is its caller.
             self.depends_on(low);
@@ -416,7 +506,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// as after `end`. The others wait for an older computation.
     pub fn end_final(&mut self) -> Option<Group<P>> {
         let running = self.pop();
-        let low = self.low.replace(running.outer);
+        let low = self.end_low(&running);
         let made = &mut self.privates[running.older as usize..];
         if low < running.start {
             // The computations around this one do not hear of `low`.
@@ -457,7 +547,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(always)]
     pub fn end_alone(&mut self) {
         let running = self.pop();
-        self.low.set(running.outer);
+        self.end_low(&running);
         if self.privates.len() > running.older as usize {
             self.pop_private();
         }
@@ -495,6 +585,8 @@ impl<P: Copy + PartialEq> Frames<P> {
 
     fn leave_nothing(&mut self, start: Time, older: usize) {
         self.drop_from(older);
+        let notes = self.notes.get_mut();
+        notes.truncate(notes.partition_point(|&(time, _)| time < start));
         // What was lost inside of it does not matter any more.
         if self.lost >= start {
             self.lost = FINAL;
@@ -610,7 +702,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[must_use]
     pub fn end_quiet_statement(&mut self, statement: &Statement) -> bool {
         let running = self.running.last();
-        let is_quiet = self.low() == FINAL
+        let is_quiet = self.is_unread()
             && self.lost == FINAL
             && self.mixed == NONE
             && running.is_some_and(|running| running.older as usize == self.privates.len());
@@ -633,7 +725,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline]
     pub fn end_statement(&mut self, statement: Statement, mixed: usize) -> Ended<P> {
         let running = self.pop();
-        let low = self.low.replace(running.outer);
+        let low = self.end_low(&running);
         self.first_low = statement.outer_first_low;
         self.mixed = statement.outer_mixed;
         let lost = std::mem::replace(&mut self.lost, statement.outer_lost) != FINAL;
@@ -683,6 +775,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     pub fn take_all(&mut self) -> Option<Group<P>> {
         debug_assert!(self.is_idle(), "a computation runs");
         self.low.set(FINAL);
+        self.notes.get_mut().clear();
         let all = Running {
             start: 0,
             outer: FINAL,

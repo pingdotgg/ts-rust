@@ -23,6 +23,7 @@ use goport_cell::map::HMap;
 use goport_cell::once::LazyLock;
 use goport_cell::shared::PairMap;
 use goport_cell::store_only::StoreOnly;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -807,7 +808,7 @@ pub struct Checker {
     /// Fast mode (`program/fast_check.rs`), not in Go. True when a limit
     /// decided a result since the check of the current file started, or would
     /// in a checker that knew less (`Checker::reach_limit`).
-    pub limit_decides: bool,
+    pub limit_decides: Cell<bool>,
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: bool,
@@ -1087,7 +1088,7 @@ impl Checker {
             found_base_types: Vec::new(),
             open_iifes: Vec::new(),
             total_instantiation_count: 0,
-            limit_decides: false,
+            limit_decides: Cell::new(false),
             first_file_decides: false,
             is_stopped: None,
             names_default: (Node::NIL, false),

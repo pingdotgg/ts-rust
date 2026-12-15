@@ -1849,6 +1849,7 @@ impl Checker {
         }
         self.total_instantiation_count += 1;
         self.instantiation_count += 1;
+        self.note_instantiation();
         self.instantiation_stack.push(t);
         // PERF: a type parameter (about 43% of the misses on T3
         // server) is the first case of `instantiate_type_worker`, done here
