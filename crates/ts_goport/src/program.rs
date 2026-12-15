@@ -24,7 +24,8 @@ use crate::prelude::*;
 use std::borrow::Cow;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use goport_cell::once::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError};
 
 mod go_frontend;
 pub(crate) use go_frontend::cached_lazy_js_doc;
@@ -2267,8 +2268,8 @@ fn with_file_options_and_meta<R>(
     file: Node,
     f: impl FnOnce(&CompilerOptions, &SourceFileMetaData) -> R,
 ) -> R {
-    static MISSING: std::sync::LazyLock<SourceFileMetaData> =
-        std::sync::LazyLock::new(SourceFileMetaData::default);
+    static MISSING: goport_cell::once::LazyLock<SourceFileMetaData> =
+        goport_cell::once::LazyLock::new(SourceFileMetaData::default);
     let path = &source_file_info(file).path;
     with_tables(|tables| {
         let options = tables

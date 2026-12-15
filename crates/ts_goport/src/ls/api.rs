@@ -2,7 +2,7 @@
 
 use crate::ls::prelude::*;
 
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: ls/api.go:15 ErrNoSourceFile
 pub static ERR_NO_SOURCE_FILE: LazyLock<GoError> =

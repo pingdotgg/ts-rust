@@ -38,7 +38,7 @@
 //! `fastmode2`).
 
 use std::cmp::Reverse;
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// The CLI flag that `take_flag` removes.

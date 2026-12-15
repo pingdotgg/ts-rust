@@ -13,7 +13,8 @@ use crate::prelude::*;
 
 use std::any::{Any, TypeId};
 use std::fmt;
-use std::sync::{Arc, LazyLock};
+use goport_cell::once::LazyLock;
+use std::sync::Arc;
 
 /// Go `error` (a non-nil value). A nil `error` is `Option<GoError>` or the
 /// `Ok` side of a `Result`.

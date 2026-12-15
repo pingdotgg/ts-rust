@@ -9,7 +9,7 @@
 //! PORT: the port has no garbage collector, so `GOGC` and `GOMEMLIMIT` do
 //! nothing (PORTING.md "Process start").
 
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 
 /// Go `runtime.GOMAXPROCS(0)` at start: the `GOMAXPROCS` variable when it
 /// is a positive number, else the CPUs that this process may run on,

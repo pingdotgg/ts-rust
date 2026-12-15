@@ -1712,5 +1712,5 @@ fn tspath_get_base_file_name(path: &str) -> &str {
 
 /// `INTERNAL_SYMBOL_NAME_COMPUTED` as a `Name`, so `get_late_bound_symbol`
 /// compares ids and does not read the name text.
-static COMPUTED_NAME: std::sync::LazyLock<Name> =
-    std::sync::LazyLock::new(|| Name::from(INTERNAL_SYMBOL_NAME_COMPUTED));
+static COMPUTED_NAME: goport_cell::once::LazyLock<Name> =
+    goport_cell::once::LazyLock::new(|| Name::from(INTERNAL_SYMBOL_NAME_COMPUTED));

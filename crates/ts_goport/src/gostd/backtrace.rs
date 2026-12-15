@@ -10,7 +10,7 @@
 use std::backtrace::Backtrace;
 use std::fmt::Write as _;
 use std::io::Read as _;
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 
 const UNKNOWN: &str = "<unknown>";
 /// The bytes of the running binary that `binary_id` reads. The ELF program

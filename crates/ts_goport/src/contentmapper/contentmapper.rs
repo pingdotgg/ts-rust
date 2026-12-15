@@ -22,7 +22,7 @@ use crate::options_json::{CompilerOptionsJSON, marshal_field_omitempty};
 // file uses only `std::result::Result`, so the explicit import picks it.
 use goport_cell::sorted_map::SortedMap;
 use std::result::Result;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: contentmapper/contentmapper.go:29 ErrProjectUnavailable
 pub static ERR_PROJECT_UNAVAILABLE: LazyLock<GoError> =

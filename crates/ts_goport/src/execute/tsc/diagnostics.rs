@@ -13,7 +13,7 @@ use crate::prelude::*;
 
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 use std::time::SystemTime;
 
 use super::compile::{System, Writer, write_str};

@@ -482,8 +482,8 @@ pub(crate) fn text_to_keyword(text: &str) -> SyntaxKind {
 
 /// Go `kind, ok := textToToken[text]`.
 pub(crate) fn text_to_token(text: &str) -> Option<SyntaxKind> {
-    static MAP: std::sync::OnceLock<FxHashMap<&'static str, SyntaxKind>> =
-        std::sync::OnceLock::new();
+    static MAP: goport_cell::once::OnceLock<FxHashMap<&'static str, SyntaxKind>> =
+        goport_cell::once::OnceLock::new();
     MAP.get_or_init(|| {
         let mut m: FxHashMap<&'static str, SyntaxKind> =
             TEXT_TO_PUNCTUATION.iter().copied().collect();

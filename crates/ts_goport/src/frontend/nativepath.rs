@@ -15,7 +15,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::OpenOptionsExt;
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 
 // Go: realpath_linux.go:32 _procSelfFD
 const PROC_SELF_FD: &str = "/proc/self/fd/";

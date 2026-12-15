@@ -20,7 +20,7 @@ use crate::flags_macros::{go_enum, go_flags};
 use crate::frontend::json::{json_marshal, json_unmarshal};
 use crate::gostd::slices::{binary_search_func, sort_func};
 use crate::gostd::{GoError, errors};
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 
 // Go: spanmap/spanmap.go:22 Kind
 // Kind describes how positions inside a segment relate the virtual span to the original span.

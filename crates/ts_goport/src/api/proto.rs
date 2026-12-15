@@ -37,7 +37,7 @@ use crate::ls::lsconv;
 use crate::lsp::lsproto;
 use crate::project;
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 /// Go JSON v2 default struct arshalers for the tagged proto structs.
 ///

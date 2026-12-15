@@ -1111,8 +1111,8 @@ pub struct GoFile {
     pub info: crate::program::SourceFileInfo,
     /// The binder fields of the nodes that are not in their node records
     /// (`ast/store.rs`, `NodeRecord`): set by the install with the records.
-    pub node_bind: std::sync::OnceLock<FileNodeBind>,
-    pub file_bind: std::sync::OnceLock<FileBindData>,
+    pub node_bind: goport_cell::once::OnceLock<FileNodeBind>,
+    pub file_bind: goport_cell::once::OnceLock<FileBindData>,
 }
 
 /// Go `Program` as the checker sees it: one per program version (Go makes a
@@ -1134,7 +1134,7 @@ pub struct GoProgram {
     // PORT: the shell (this struct with its state) stays leaked, because
     // checker code keeps `&'static GoProgram` borrows. It holds only small
     // values; the per-version data is in the tables.
-    pub(crate) state: std::sync::OnceLock<crate::program::ProgramState>,
+    pub(crate) state: goport_cell::once::OnceLock<crate::program::ProgramState>,
 }
 
 static NEXT_PROGRAM_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
@@ -1155,7 +1155,7 @@ thread_local! {
 /// The program of a one-program process (`set_prog`). A thread with no
 /// current program reads it. A multi-program process never sets it, so a
 /// missed `enter_program` panics and does not read the wrong program.
-static DEFAULT: std::sync::OnceLock<&'static GoProgram> = std::sync::OnceLock::new();
+static DEFAULT: goport_cell::once::OnceLock<&'static GoProgram> = goport_cell::once::OnceLock::new();
 
 /// Set by `register_program_version`. Then `set_prog` panics.
 static MULTI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

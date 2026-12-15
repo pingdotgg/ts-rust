@@ -237,7 +237,7 @@ mod sys {
     use rustix::fs::OFlags;
     use rustix::io::Errno;
     use std::io;
-    use std::sync::OnceLock;
+    use goport_cell::once::OnceLock;
 
     pub fn read_stdin(buf: &mut [u8]) -> io::Result<usize> {
         // Go: internal/poll/fd_unix.go FD.Read

@@ -1,6 +1,6 @@
 use crate::diagnostics::Message;
 use crate::frontend::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: tsoptions/commandlineoption.go:10 CommandLineOptionKind
 // PORT: Go `CommandLineOptionKind` is a string type. It stays a string

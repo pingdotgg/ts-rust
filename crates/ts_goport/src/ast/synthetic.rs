@@ -91,7 +91,8 @@ use crate::astdata::{BoxedData, NodeData};
 use crate::prelude::*;
 use std::cell::{Cell, OnceCell};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use goport_cell::once::OnceLock;
+use std::sync::Arc;
 
 mod print_pack;
 pub use print_pack::{PrintPack, export_print_pack, install_print_pack, release_print_packs};
@@ -1162,7 +1163,7 @@ thread_local! {
 /// an owner, and every entry belongs to its thread, as before owners (for
 /// A/B runs, and as a fallback).
 fn owners_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static ENABLED: goport_cell::once::OnceLock<bool> = goport_cell::once::OnceLock::new();
     *ENABLED.get_or_init(|| !matches!(std::env::var("GOPORT_SYNTHETIC_OWNERS").as_deref(), Ok("0")))
 }
 
@@ -3327,7 +3328,7 @@ mod tests {
             let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
                 id: next_program_id(),
                 options: Box::leak(Box::default()),
-                state: std::sync::OnceLock::new(),
+                state: goport_cell::once::OnceLock::new(),
             }));
             let f = NodeFactory::new();
             let base = f.new_identifier("base");
@@ -3413,7 +3414,7 @@ mod tests {
             let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
                 id: next_program_id(),
                 options: Box::leak(Box::default()),
-                state: std::sync::OnceLock::new(),
+                state: goport_cell::once::OnceLock::new(),
             }));
             local::keep_garbage();
             local::note_message_gap(std::time::Duration::from_millis(20));
@@ -3484,7 +3485,7 @@ mod tests {
             let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
                 id: next_program_id(),
                 options: Box::leak(Box::default()),
-                state: std::sync::OnceLock::new(),
+                state: goport_cell::once::OnceLock::new(),
             }));
             let f = NodeFactory::new();
             let export = f.new_modifier(SyntaxKind::ExportKeyword);
@@ -3839,7 +3840,7 @@ mod tests {
             let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
                 id: next_program_id(),
                 options: Box::leak(Box::default()),
-                state: std::sync::OnceLock::new(),
+                state: goport_cell::once::OnceLock::new(),
             }));
             open_synthetic_owner(program.id);
             {

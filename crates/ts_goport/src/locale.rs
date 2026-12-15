@@ -88,7 +88,7 @@ pub mod language {
     use super::internal_language as il;
     use super::tables::*;
     use crate::prelude::FxHashMap;
-    use std::sync::LazyLock;
+    use goport_cell::once::LazyLock;
 
     pub use il::{Error, Language, Region, Script, Tag};
 
@@ -3187,7 +3187,7 @@ pub mod internal_language {
 pub mod compact {
     use super::internal_language::{self as il, Tag};
     use super::tables::{CORE_TAGS, SPECIAL_TAGS_STR};
-    use std::sync::LazyLock;
+    use goport_cell::once::LazyLock;
 
     // Go: internal/language/compact/compact.go:23 ID
     /// ID is an integer identifying a single tag.

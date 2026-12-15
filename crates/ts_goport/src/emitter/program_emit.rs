@@ -8,7 +8,8 @@ use crate::prelude::*;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use goport_cell::channel::{Receiver, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use goport_cell::once::OnceLock;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::emitter::{DeclarationPrint, EmitOnly, Emitter, JsPrint, js_emit_needs_checker};
 use crate::frontend::outputpaths::{ForceEmitPaths, OutputPaths};

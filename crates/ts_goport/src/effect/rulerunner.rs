@@ -48,8 +48,8 @@ static API_RULES_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// and the plugin option check are off unless `TSGO_EFFECT_API=1` (read
 /// once). `api::new_standalone_session` calls it.
 pub fn set_api_process() {
-    static EFFECT_API: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var_os("TSGO_EFFECT_API").is_some_and(|v| v == "1"));
+    static EFFECT_API: goport_cell::once::LazyLock<bool> =
+        goport_cell::once::LazyLock::new(|| std::env::var_os("TSGO_EFFECT_API").is_some_and(|v| v == "1"));
     API_RULES_OFF.store(!*EFFECT_API, std::sync::atomic::Ordering::Relaxed);
 }
 

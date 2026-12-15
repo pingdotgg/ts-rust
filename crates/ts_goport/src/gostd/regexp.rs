@@ -546,7 +546,7 @@ impl<'a> Machine<'a> {
 pub mod syntax {
     use std::collections::HashMap;
     use std::fmt;
-    use std::sync::LazyLock;
+    use goport_cell::once::LazyLock;
 
     use super::unicode;
     use crate::gostd::unicode_tables::{self, RangeTable, map_get};

@@ -33,7 +33,8 @@ use std::cell::Cell;
 use std::io::Write;
 use std::rc::Weak;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use goport_cell::once::OnceLock;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// wasm cannot start a process (execute/tsc/compile.rs `spawn_process`), so

@@ -31,7 +31,7 @@
 //! option B), so the lightbulb, the quick fix menu and the editor
 //! "Refactor..." menu show the Effect refactors.
 
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 use crate::effect::pluginoptions::resolve_effect_plugin_options_for_source_file;
 use crate::effect::rulerunner::enabled_options;

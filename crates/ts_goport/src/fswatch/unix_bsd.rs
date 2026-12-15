@@ -22,7 +22,8 @@ use crate::gostd::errors;
 use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
 use rustix::fs::OFlags;
 use std::os::fd::{AsFd, AsRawFd};
-use std::sync::{Arc, LazyLock, Mutex};
+use goport_cell::once::LazyLock;
+use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------------------
 // Constants

@@ -8,7 +8,7 @@ use crate::modulespecifiers::{
     ImportModuleSpecifierEndingPreference, ImportModuleSpecifierPreference,
 };
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Port of Go `ls/lsutil/userpreferences.go`.
 //

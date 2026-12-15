@@ -18,7 +18,7 @@ use crate::diagnostics::Message;
 use crate::frontend::json_ext::unmarshal_struct_fields;
 use crate::frontend::prelude::*;
 use std::cell::OnceCell;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // ---------------------------------------------------------------------------
 // jsonvalue.go

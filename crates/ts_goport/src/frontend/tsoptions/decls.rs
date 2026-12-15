@@ -1,5 +1,5 @@
 use crate::frontend::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // This file ports the option declarations and tsoptions/namemap.go. Since
 // ts#64457 Go generates the declarations (tsoptions/declarations_generated.go)

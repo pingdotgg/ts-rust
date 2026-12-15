@@ -3,7 +3,8 @@
 //! cache and the `plainJSErrors` set.
 
 use crate::frontend::prelude::*;
-use std::sync::{Arc, OnceLock};
+use goport_cell::once::OnceLock;
+use std::sync::Arc;
 
 // Go: program.go:92 packageNamesInfo
 // PORT: U21 dropped the `packageNames` field and this type. It is here

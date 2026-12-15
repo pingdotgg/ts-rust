@@ -28,7 +28,7 @@ use crate::frontend::core_binarysearch::binary_search_unique_func;
 use crate::frontend::parser::{ExternalModuleIndicatorOptions, ParsedSourceFile};
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: api/encoder/encoder.go:16 init
 // PORT: the Go `init()` guard is a compile-time assertion.

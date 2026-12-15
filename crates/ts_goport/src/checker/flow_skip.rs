@@ -56,7 +56,7 @@ use crate::prelude::*;
 use smallvec::SmallVec;
 use std::cell::Cell;
 use std::hash::Hasher;
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const NONE: u32 = u32::MAX;

@@ -50,7 +50,8 @@ use crate::fswatch::prelude::*;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use goport_cell::once::LazyLock;
+use std::sync::{Arc, Mutex};
 
 use notify::event::{Flag, ModifyKind};
 use notify::{EventKind, FsEventWatcher, RecursiveMode, Watcher as _};

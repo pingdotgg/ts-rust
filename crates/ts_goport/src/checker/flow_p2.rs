@@ -6,7 +6,7 @@
 
 use crate::prelude::*;
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 impl Checker {
     // Go: checker/flow.go:966 getInstanceType

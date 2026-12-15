@@ -1,7 +1,7 @@
 use crate::format::prelude::*;
 
 use crate::flags_macros::go_enum;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: format/rulesmap.go:11 getRules
 // PORT: Go appends to the caller's slice and returns it. The caller (span.go)

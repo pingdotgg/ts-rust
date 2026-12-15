@@ -112,9 +112,9 @@ pub struct NameResolver {
 }
 
 /// The names that `NameResolver::resolve_name` compares by id.
-static CONST_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("const"));
-static ARGUMENTS_NAME: std::sync::LazyLock<Name> =
-    std::sync::LazyLock::new(|| Name::from("arguments"));
+static CONST_NAME: goport_cell::once::LazyLock<Name> = goport_cell::once::LazyLock::new(|| Name::from("const"));
+static ARGUMENTS_NAME: goport_cell::once::LazyLock<Name> =
+    goport_cell::once::LazyLock::new(|| Name::from("arguments"));
 
 thread_local! {
     /// U1 (a): the text and name of the last `resolver_name_text` call on

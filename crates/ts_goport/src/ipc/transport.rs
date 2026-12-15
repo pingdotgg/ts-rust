@@ -13,7 +13,8 @@ use crate::ipc::prelude::*;
 use crate::gostd::{GoError, errors};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, TryLockError};
+use goport_cell::once::LazyLock;
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 /// Go `io.ReadWriteCloser` for an API connection.
 pub trait ReadWriteCloser: Send + Sync {

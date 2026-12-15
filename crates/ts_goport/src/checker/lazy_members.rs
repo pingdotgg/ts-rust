@@ -35,7 +35,7 @@
 use crate::prelude::*;
 use goport_cell::list::Scalar;
 use std::cell::OnceCell;
-use std::sync::OnceLock;
+use goport_cell::once::OnceLock;
 
 /// `GOPORT_LAZY_MEMBERS`, read once per process. `1` turns lazy member
 /// tables on, `0` off; else they follow fast mode (`crate::fast_mode`), off
@@ -960,7 +960,7 @@ impl Checker {
         {
             return true;
         }
-        static BIND: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("bind"));
+        static BIND: goport_cell::once::LazyLock<Name> = goport_cell::once::LazyLock::new(|| Name::from("bind"));
         let global_function_type = self.global_function_type;
         self.get_member_of_structured_type(t, *BIND).is_some()
             && self.is_type_subtype_of(t, global_function_type)

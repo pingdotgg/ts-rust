@@ -631,9 +631,9 @@ pub fn new_diagnostic_from_text(
 // leaked once and shared (Go allocates a new message per call). The key is
 // "" (see `new_diagnostic_from_text`, the only user).
 fn new_ad_hoc_message(message: &str) -> &'static crate::diagnostics::Message {
-    static AD_HOC_MESSAGES: std::sync::LazyLock<
+    static AD_HOC_MESSAGES: goport_cell::once::LazyLock<
         std::sync::Mutex<FxHashMap<String, &'static crate::diagnostics::Message>>,
-    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(FxHashMap::default()));
+    > = goport_cell::once::LazyLock::new(|| std::sync::Mutex::new(FxHashMap::default()));
     let mut messages = AD_HOC_MESSAGES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -1,7 +1,7 @@
 //! Port of Go `core/nodemodules.go`.
 
 use crate::frontend::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: core/nodemodules.go:9 UnprefixedNodeCoreModules
 // require('module').builtinModules.filter(x => !x.match(/^(?:_|node:)/))

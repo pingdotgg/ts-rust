@@ -10,7 +10,8 @@ use std::cell::Cell;
 use std::hash::BuildHasher;
 use std::rc::Weak;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use goport_cell::once::OnceLock;
+use std::sync::{Arc, Condvar, Mutex};
 
 use crate::contentmapper::{ConcurrentTransform, PrefetchedTransform};
 

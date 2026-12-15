@@ -56,9 +56,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 // Go: api/session.go:52 sourceFileSymbolIndexKey (ts#64518)
-static SOURCE_FILE_SYMBOL_INDEX_KEY: std::sync::LazyLock<
+static SOURCE_FILE_SYMBOL_INDEX_KEY: goport_cell::once::LazyLock<
     crate::ast::source_file_ls::SourceFileDataKey<Rc<FxHashMap<SymbolID, SymbolId>>>,
-> = std::sync::LazyLock::new(crate::ast::source_file_ls::new_source_file_data_key);
+> = goport_cell::once::LazyLock::new(crate::ast::source_file_ls::new_source_file_data_key);
 
 // Go: api/session.go:55 getSourceFileSymbolIndex (ts#64518, ts#64691)
 // The binder symbols that a source file owns, by handle.

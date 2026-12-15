@@ -1,7 +1,7 @@
 //! Port of module/util.go.
 
 use crate::frontend::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: module/util.go:13 typeScriptVersion
 // PORT: Go package-level var is a `LazyLock`. It stays private, because

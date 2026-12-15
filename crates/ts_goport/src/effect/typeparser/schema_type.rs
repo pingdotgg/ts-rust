@@ -2,7 +2,7 @@
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 static EFFECT_SCHEMA_MODULE_DESCRIPTOR: LazyLock<PackageSourceFileDescriptor> =
     LazyLock::new(|| {

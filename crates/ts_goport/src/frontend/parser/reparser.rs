@@ -1284,7 +1284,7 @@ mod tests {
             let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
                 id: next_program_id(),
                 options: Box::leak(Box::default()),
-                state: std::sync::OnceLock::new(),
+                state: goport_cell::once::OnceLock::new(),
             }));
             let f = NodeFactory::new();
             let a = f.new_identifier("a");

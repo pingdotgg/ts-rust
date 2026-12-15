@@ -90,7 +90,8 @@ use std::cell::Cell;
 use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use goport_cell::once::OnceLock;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 /// The owner of one freeable file version. It is `Send + Sync`: a program
 /// version's tables carry it to worker threads.

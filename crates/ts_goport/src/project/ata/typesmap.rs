@@ -5,7 +5,7 @@
 //! keys up, so the order never reaches output.
 
 use crate::project::ata::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // type safeListEntry struct {
 // 	match   string

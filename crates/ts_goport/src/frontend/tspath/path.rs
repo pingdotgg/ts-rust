@@ -914,10 +914,10 @@ fn has_relative_path_segment(p: &str) -> bool {
 /// Two SIMD searches, for "//" and for "/." (a dot that starts a segment,
 /// rare in a path), cost less than a search per slash.
 fn has_dot_or_empty_segment(b: &[u8]) -> bool {
-    static SLASH_SLASH: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
-        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"//"));
-    static SLASH_DOT: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
-        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"/."));
+    static SLASH_SLASH: goport_cell::once::LazyLock<memchr::memmem::Finder<'static>> =
+        goport_cell::once::LazyLock::new(|| memchr::memmem::Finder::new(b"//"));
+    static SLASH_DOT: goport_cell::once::LazyLock<memchr::memmem::Finder<'static>> =
+        goport_cell::once::LazyLock::new(|| memchr::memmem::Finder::new(b"/."));
     // The segment that starts at `i` is "." or "..".
     let dot_segment = |i: usize| match b.get(i) {
         Some(b'.') => match b.get(i + 1) {

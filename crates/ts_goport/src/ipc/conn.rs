@@ -10,7 +10,7 @@ use crate::ipc::prelude::*;
 use crate::frontend::json::UnmarshalerFrom;
 use crate::frontend::json_ext::{AnyValue, JsonValue};
 use crate::gostd::{Context, GoError, errors};
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: ipc/conn.go:10
 pub static ERR_CONN_CLOSED: LazyLock<GoError> =

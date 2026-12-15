@@ -2,7 +2,7 @@
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 /// strictEffectTypeNames are the type symbol names that StrictEffectType can
 /// match. couldBeNamed takes a set so future prefilters for other wrapper

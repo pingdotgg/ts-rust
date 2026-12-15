@@ -1014,9 +1014,9 @@ impl Binder {
 }
 
 /// `eval` and `arguments`, interned once for `is_eval_or_arguments_identifier`.
-static EVAL_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("eval"));
-static ARGUMENTS_NAME: std::sync::LazyLock<Name> =
-    std::sync::LazyLock::new(|| Name::from("arguments"));
+static EVAL_NAME: goport_cell::once::LazyLock<Name> = goport_cell::once::LazyLock::new(|| Name::from("eval"));
+static ARGUMENTS_NAME: goport_cell::once::LazyLock<Name> =
+    goport_cell::once::LazyLock::new(|| Name::from("arguments"));
 
 // Go: binder/binder.go:1449 isEvalOrArgumentsIdentifier
 // PERF: U1 (a). Compares name ids (`Node::text_is`), with no text load.

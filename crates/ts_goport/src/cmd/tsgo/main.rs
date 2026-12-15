@@ -14,7 +14,8 @@ use signal_hook::consts::{SIGINT, SIGTERM};
 #[cfg(unix)]
 use signal_hook::iterator::Signals;
 use std::cell::Cell;
-use std::sync::{Arc, LazyLock};
+use goport_cell::once::LazyLock;
+use std::sync::Arc;
 
 // Go: cmd/tsc/main.go:14 main
 // PORT: `bin/goport.rs` `main` calls `run_main` before its own compile

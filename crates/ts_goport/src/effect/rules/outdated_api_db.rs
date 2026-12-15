@@ -6,7 +6,7 @@ use crate::effect::etscore::*;
 use crate::effect::rule::*;
 use crate::effect::typeparser::*;
 use crate::prelude::*;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 /// Go `MigrationTag`: identifies the type of migration for an API. The
 /// variants are the Go consts `MigrationTagUnchanged` and so on.

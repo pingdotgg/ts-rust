@@ -1,6 +1,6 @@
 //! Port of Effect-TS/tsgo `internal/fixables/disable.go`.
 
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 use crate::effect::ls::fixable::{Fixable, FixableContext};
 use crate::effect::rule::{Rule, code_to_rule_name};

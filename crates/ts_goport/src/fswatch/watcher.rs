@@ -19,7 +19,8 @@ use crate::fswatch::prelude::*;
 
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, Condvar, LazyLock, Mutex, OnceLock, Weak};
+use goport_cell::once::{LazyLock, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
 
 use crate::frontend::nativepath::is_network_path;

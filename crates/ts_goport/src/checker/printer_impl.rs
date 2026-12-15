@@ -678,8 +678,8 @@ struct PrintScope(Option<Rc<RefCell<NodeBuilder>>>);
 
 impl PrintScope {
     fn open(nb: &Rc<RefCell<NodeBuilder>>) -> Self {
-        static ON: std::sync::LazyLock<bool> =
-            std::sync::LazyLock::new(|| std::env::var("GOPORT_N1").as_deref() != Ok("0"));
+        static ON: goport_cell::once::LazyLock<bool> =
+            goport_cell::once::LazyLock::new(|| std::env::var("GOPORT_N1").as_deref() != Ok("0"));
         if !*ON {
             return Self(None);
         }

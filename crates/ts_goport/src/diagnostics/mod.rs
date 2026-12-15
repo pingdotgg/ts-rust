@@ -183,7 +183,7 @@ impl Message {
         if !self.packed() {
             return self.text;
         }
-        static TEXTS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+        static TEXTS: goport_cell::once::OnceLock<Vec<&'static str>> = goport_cell::once::OnceLock::new();
         let texts = TEXTS.get_or_init(|| {
             let packed = include_bytes!(concat!(env!("OUT_DIR"), "/diagnostic_texts.lzma"));
             let texts: &'static str =
@@ -383,12 +383,12 @@ const fn category_byte(category: Category) -> u8 {
 
 /// The key of the `CATALOG` message with `code`, made on its first read.
 fn catalog_key(code: u32) -> &'static str {
-    static KEYS: std::sync::OnceLock<Box<[std::sync::OnceLock<Box<str>>]>> =
-        std::sync::OnceLock::new();
+    static KEYS: goport_cell::once::OnceLock<Box<[goport_cell::once::OnceLock<Box<str>>]>> =
+        goport_cell::once::OnceLock::new();
     let index = CATALOG
         .binary_search_by_key(&code, |message| message.code)
         .expect("a catalog message");
-    let keys = KEYS.get_or_init(|| CATALOG.iter().map(|_| std::sync::OnceLock::new()).collect());
+    let keys = KEYS.get_or_init(|| CATALOG.iter().map(|_| goport_cell::once::OnceLock::new()).collect());
     keys[index].get_or_init(|| message_key(CATALOG[index].text(), code).into_boxed_str())
 }
 

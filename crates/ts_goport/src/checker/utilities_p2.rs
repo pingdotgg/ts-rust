@@ -661,8 +661,8 @@ pub struct FeatureMapEntry {
 // PORT: Go `sync.OnceValue` becomes a `OnceLock`. The map keys and entry
 // order are copied from Go.
 pub fn get_feature_map() -> &'static FxHashMap<&'static str, Vec<FeatureMapEntry>> {
-    static FEATURE_MAP: std::sync::OnceLock<FxHashMap<&'static str, Vec<FeatureMapEntry>>> =
-        std::sync::OnceLock::new();
+    static FEATURE_MAP: goport_cell::once::OnceLock<FxHashMap<&'static str, Vec<FeatureMapEntry>>> =
+        goport_cell::once::OnceLock::new();
     FEATURE_MAP.get_or_init(|| {
         fn entry(lib: &'static str, props: &[&'static str]) -> FeatureMapEntry {
             FeatureMapEntry {
