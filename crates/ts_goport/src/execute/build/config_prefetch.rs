@@ -263,7 +263,7 @@ impl PrefetchPool {
     ) -> Self {
         PrefetchPool {
             #[cfg(target_family = "wasm")]
-            _never: crate::switch::no_threads(),
+            _never: crate::switch::NoThreads::new(),
             shared: Arc::new(Shared {
                 queue: Mutex::new(Queue {
                     configs: VecDeque::new(),

@@ -32,13 +32,15 @@ macro_rules! read_once {
 /// field of this type there, so it has no value, and the compiler knows that
 /// no code for it can run.
 #[cfg(target_family = "wasm")]
-pub type NoThreads = std::convert::Infallible;
+pub struct NoThreads(std::convert::Infallible);
 
-/// # Panics
-///
-/// Always.
 #[cfg(target_family = "wasm")]
-#[must_use]
-pub fn no_threads() -> NoThreads {
-    unreachable!("wasm has no threads")
+impl NoThreads {
+    /// # Panics
+    ///
+    /// Always.
+    #[must_use]
+    pub fn new() -> Self {
+        unreachable!("wasm has no threads")
+    }
 }

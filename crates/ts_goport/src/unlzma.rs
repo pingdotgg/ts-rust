@@ -139,7 +139,8 @@ impl Decoder<'_> {
         while node < 0x100 {
             node = node << 1 | self.bit(contexts + node);
         }
-        (node & 0xff) as u8
+        // Without the 1 in front.
+        node.to_le_bytes()[0]
     }
 }
 

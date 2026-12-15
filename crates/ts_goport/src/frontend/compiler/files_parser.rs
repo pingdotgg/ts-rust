@@ -3598,7 +3598,7 @@ impl PrefetchPool {
     fn start(config: PrefetchConfig, workers: usize) -> Self {
         let mut pool = Self {
             #[cfg(target_family = "wasm")]
-            _never: crate::switch::no_threads(),
+            _never: crate::switch::NoThreads::new(),
             shared: Arc::new(PrefetchShared::new(config)),
             threads: Vec::new(),
             mapped_workers: false,
