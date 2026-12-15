@@ -765,8 +765,8 @@ impl Checker {
         let template_modifiers = self.get_mapped_type_modifiers(t);
         let include = TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE;
         let keyof = self.is_mapped_type_with_keyof_constraint_declaration(t);
-        // False when a member has not the declarations of the property that it
-        // is made for.
+        // False when a member has not the name and the declarations of the
+        // property that it is made for.
         let mut in_order = keyof && self.has_plain_property_order(modifiers_type);
         {
             // PORT: Go closure `addMemberForKeyTypeWorker`. It writes `members` (a
@@ -844,6 +844,7 @@ impl Checker {
                             links.set_synthetic_origin(modifiers_prop);
                             if modifiers_prop.is_some() && should_link_prop_declarations {
                                 prop.set_declarations(modifiers_prop.declarations());
+                                in_order &= prop_name == modifiers_prop.name();
                             } else {
                                 in_order = false;
                             }
