@@ -41,8 +41,7 @@ use std::sync::OnceLock;
 /// tables on, `0` off; else they follow fast mode (`crate::fast_mode`), off
 /// by default. `Checker::new` stores it in `Checker::lazy_members`.
 pub fn lazy_members_from_env() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::fast_mode::part("GOPORT_LAZY_MEMBERS"))
+    crate::read_once!(bool, crate::fast_mode::part("GOPORT_LAZY_MEMBERS"))
 }
 
 // Go: Checker.lazyMemberTables (#64475)

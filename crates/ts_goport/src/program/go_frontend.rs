@@ -1168,10 +1168,9 @@ fn build_program(
 /// tables of an older one (`reused_tables`) again from its files alone
 /// (`full_tables`), and panics when they differ. Read once.
 fn check_version_tables() -> bool {
-    static CHECK: OnceLock<bool> = OnceLock::new();
-    *CHECK.get_or_init(|| {
+    crate::read_once!(bool, {
         cfg!(debug_assertions)
-            || std::env::var("GOPORT_CHECK_VERSION_TABLES").is_ok_and(|v| v == "1")
+            || crate::switch::var("GOPORT_CHECK_VERSION_TABLES").is_some_and(|v| v == "1")
     })
 }
 

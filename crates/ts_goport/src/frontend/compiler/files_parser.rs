@@ -545,7 +545,7 @@ impl FilesParser {
             CACHED_LOADS.fetch_add(1, AtomicOrdering::Relaxed);
             workers = 0;
         }
-        if workers == 0 {
+        if workers == 0 || cfg!(target_family = "wasm") {
             if let Some(early) = early {
                 early.discard();
             }
@@ -1841,8 +1841,7 @@ pub(crate) fn prefetch_worker_count() -> usize {
 /// as many as the other parse workers. `GOPORT_MAPPED_THREADS` sets it.
 // PORT: not in Go (see `PrefetchJob::mapped`).
 fn mapped_worker_count() -> usize {
-    std::env::var("GOPORT_MAPPED_THREADS")
-        .ok()
+    crate::switch::var("GOPORT_MAPPED_THREADS")
         .and_then(|value| value.parse().ok())
         .unwrap_or_else(prefetch_worker_count)
 }
@@ -1862,9 +1861,7 @@ fn extra_worker_count(large: bool) -> usize {
 
 /// The parse thread count that `GOPORT_PARSE_THREADS` sets, if any.
 fn parse_threads_from_env() -> Option<usize> {
-    std::env::var("GOPORT_PARSE_THREADS")
-        .ok()
-        .and_then(|value| value.parse().ok())
+    crate::switch::var("GOPORT_PARSE_THREADS").and_then(|value| value.parse().ok())
 }
 
 /// True when a program load on this thread starts parse workers
@@ -2321,9 +2318,9 @@ thread_local! {
 /// loader (`FilePrep::commit`): unless `GOPORT_LOAD_COMMIT` is `0` (an A/B
 /// switch), or a test chose (`set_load_commit`).
 fn load_commit_enabled() -> bool {
-    LOAD_COMMIT
-        .with(Cell::get)
-        .unwrap_or_else(|| std::env::var_os("GOPORT_LOAD_COMMIT").is_none_or(|value| value != "0"))
+    LOAD_COMMIT.with(Cell::get).unwrap_or_else(|| {
+        crate::switch::var("GOPORT_LOAD_COMMIT").is_none_or(|value| value != "0")
+    })
 }
 
 /// Sets `load_commit_enabled` for the loads on this thread (tests).
@@ -2347,7 +2344,7 @@ pub(crate) fn note_commit(taken: bool) {
 fn load_prep_enabled() -> bool {
     LOAD_PREP
         .with(Cell::get)
-        .unwrap_or_else(|| std::env::var_os("GOPORT_LOAD_PREP").is_none_or(|value| value != "0"))
+        .unwrap_or_else(|| crate::switch::var("GOPORT_LOAD_PREP").is_none_or(|value| value != "0"))
 }
 
 /// True when the parse workers read the import names of their parses for
@@ -2356,7 +2353,7 @@ fn load_prep_enabled() -> bool {
 fn load_names_enabled() -> bool {
     LOAD_NAMES
         .with(Cell::get)
-        .unwrap_or_else(|| std::env::var_os("GOPORT_LOAD_NAMES").is_none_or(|value| value != "0"))
+        .unwrap_or_else(|| crate::switch::var("GOPORT_LOAD_NAMES").is_none_or(|value| value != "0"))
 }
 
 /// Sets `load_names_enabled` for the loads on this thread (tests).
@@ -2521,8 +2518,10 @@ fn job_map_enabled() -> bool {
     if let Some(on) = JOB_MAP.with(Cell::get) {
         return on;
     }
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GOPORT_JOB_MAP").is_none_or(|value| value != "0"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_JOB_MAP").is_none_or(|value| value != "0")
+    )
 }
 
 #[cfg(test)]
@@ -3149,7 +3148,7 @@ impl PrefetchShared {
         let jobs = Arc::new(JobMap::default());
         Self {
             queue: Mutex::new(PrefetchQueue {
-                timed: std::env::var_os("GOPORT_PREFETCH_STATS").is_some(),
+                timed: crate::switch::var("GOPORT_PREFETCH_STATS").is_some(),
                 move_up: move_up_enabled(),
                 by_name: jobs.clone(),
                 ..PrefetchQueue::default()
@@ -3162,7 +3161,7 @@ impl PrefetchShared {
             config,
             stats: Arc::new(SharedStatCache::default()),
             resolve: OnceLock::new(),
-            counts: std::env::var_os("GOPORT_PREFETCH_STATS").map(|_| {
+            counts: crate::switch::var("GOPORT_PREFETCH_STATS").map(|_| {
                 Mutex::new(PrefetchStats {
                     started: Some(std::time::Instant::now()),
                     ..PrefetchStats::default()
@@ -3779,8 +3778,10 @@ pub fn start_default_lib_prefetch(
 /// False when `GOPORT_EARLY_ROOTS=0`: an early pool parses no root files
 /// (`start_default_lib_prefetch`). An A/B switch.
 fn early_roots_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GOPORT_EARLY_ROOTS").is_none_or(|value| value != "0"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_EARLY_ROOTS").is_none_or(|value| value != "0")
+    )
 }
 
 /// False when `GOPORT_PREFETCH_MOVE_UP=0`: a worker does not move up the
@@ -3792,8 +3793,10 @@ fn move_up_enabled() -> bool {
     if let Some(on) = MOVE_UP.with(Cell::get) {
         return on;
     }
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GOPORT_PREFETCH_MOVE_UP").is_none_or(|value| value != "0"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_PREFETCH_MOVE_UP").is_none_or(|value| value != "0")
+    )
 }
 
 #[cfg(test)]

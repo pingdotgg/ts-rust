@@ -75,6 +75,9 @@ notify = { version = "=8.2.0", default-features = false }
 # Go build tag `noembed`: the lib files are read from next to the binary, not
 # embedded (src/frontend/bundled.rs). Build it through ts_goport's feature.
 noembed = []
+# wasm only: the embedder gives the file system (`osvfs::install_os_override`),
+# so the OS one is not in the module. ts_wasm turns it on.
+host-fs = []
 
 [lints]
 workspace = true

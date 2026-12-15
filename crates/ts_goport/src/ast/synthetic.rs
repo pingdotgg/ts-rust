@@ -1162,8 +1162,13 @@ thread_local! {
 /// an owner, and every entry belongs to its thread, as before owners (for
 /// A/B runs, and as a fallback).
 fn owners_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| !matches!(std::env::var("GOPORT_SYNTHETIC_OWNERS").as_deref(), Ok("0")))
+    crate::read_once!(
+        bool,
+        !matches!(
+            crate::switch::var("GOPORT_SYNTHETIC_OWNERS").as_deref(),
+            Some("0")
+        )
+    )
 }
 
 /// Makes program version `id` an owner on this thread: the synthetic

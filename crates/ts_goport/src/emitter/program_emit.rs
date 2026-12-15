@@ -503,8 +503,10 @@ pub fn check_cannot_see_outputs() -> bool {
 /// check, as in Go (`emit_can_start_with_check`). For tests and timing on
 /// one binary. Read once.
 fn early_emit_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("GOPORT_EARLY_EMIT").as_deref() != Ok("0"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_EARLY_EMIT").as_deref() != Some("0")
+    )
 }
 
 /// Go `tr.Push(tracing.PhaseEmit, "emit", nil, true)` at the start of
@@ -1140,15 +1142,14 @@ pub fn set_dts_twin_mode(mode: Option<DtsTwinMode>) {
 /// `Off` when `GOPORT_DTS_TWIN=0`, `Check` when `GOPORT_DTS_TWIN_CHECK=1`,
 /// else `On`. The environment is read once.
 pub fn dts_twin_mode() -> DtsTwinMode {
-    static ENV: OnceLock<DtsTwinMode> = OnceLock::new();
     match DTS_TWIN_MODE_SET.load(std::sync::atomic::Ordering::Relaxed) {
         1 => DtsTwinMode::Off,
         2 => DtsTwinMode::On,
         3 => DtsTwinMode::Check,
-        _ => *ENV.get_or_init(|| {
-            if std::env::var("GOPORT_DTS_TWIN").as_deref() == Ok("0") {
+        _ => crate::read_once!(DtsTwinMode, {
+            if crate::switch::var("GOPORT_DTS_TWIN").as_deref() == Some("0") {
                 DtsTwinMode::Off
-            } else if std::env::var("GOPORT_DTS_TWIN_CHECK").as_deref() == Ok("1") {
+            } else if crate::switch::var("GOPORT_DTS_TWIN_CHECK").as_deref() == Some("1") {
                 DtsTwinMode::Check
             } else {
                 DtsTwinMode::On

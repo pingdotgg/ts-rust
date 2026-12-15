@@ -94,7 +94,9 @@ pub fn wrap_fs(fs: Rc<dyn Fs>) -> Rc<dyn Fs> {
 /// so the loader can use the text that a parse worker read.
 // PORT: not in Go (the Go loader reads each file once, on its own task).
 pub fn is_wrapped_os_fs(fs: &Rc<dyn Fs>) -> bool {
-    !os_override_installed()
+    // `host-fs`: no OS file system (`osvfs_fs`).
+    !cfg!(all(target_family = "wasm", feature = "host-fs"))
+        && !os_override_installed()
         && WRAPPED_OS_FS.with(|os| os.get().is_some_and(|os| Rc::ptr_eq(os, fs)))
 }
 
@@ -227,14 +229,9 @@ fn new_file_info(name: &str, mode: FileMode, size: i64) -> FileInfo {
 #[cfg(not(target_family = "wasm"))]
 fn embedded_contents(rest: &str) -> Option<&'static str> {
     static MAP: OnceLock<FxHashMap<&'static str, &'static str>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        EMBEDDED_CONTENTS
-            .iter()
-            .copied()
-            .collect()
-    })
-    .get(rest)
-    .copied()
+    MAP.get_or_init(|| EMBEDDED_CONTENTS.iter().copied().collect())
+        .get(rest)
+        .copied()
 }
 
 // Go: embed_generated.go:244 embeddedContents

@@ -77,7 +77,8 @@ pub mod transpile;
 
 // Macros that goport_util exports. `crate::go_assert` and `crate::unported`
 // keep working.
-pub use goport_util::{go_assert, unported};
+pub use goport_util::switch;
+pub use goport_util::{go_assert, read_once, unported};
 
 pub mod astnav;
 pub use goport_util::{fswatch, gostd, jsonrpc};

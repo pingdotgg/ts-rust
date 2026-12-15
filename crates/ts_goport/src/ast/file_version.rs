@@ -283,13 +283,13 @@ pub(crate) fn frees_file_versions_by_default() -> bool {
 /// is on in a language server, API or `tsc --watch` process only
 /// (`frees_file_versions_by_default`).
 pub fn free_file_versions() -> bool {
-    static FLAG: OnceLock<Option<bool>> = OnceLock::new();
-    let flag = *FLAG.get_or_init(
-        || match std::env::var("GOPORT_FREE_FILE_VERSIONS").as_deref() {
-            Ok("0") => Some(false),
-            Ok("1") => Some(true),
+    let flag = crate::read_once!(
+        Option<bool>,
+        match crate::switch::var("GOPORT_FREE_FILE_VERSIONS").as_deref() {
+            Some("0") => Some(false),
+            Some("1") => Some(true),
             _ => None,
-        },
+        }
     );
     flag.unwrap_or_else(frees_file_versions_by_default)
 }

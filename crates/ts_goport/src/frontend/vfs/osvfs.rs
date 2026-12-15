@@ -186,6 +186,12 @@ pub fn osvfs_fs() -> Rc<dyn Fs> {
     if let Some(o) = OS_OVERRIDE.get() {
         return OVERRIDE_FS.with(|cell| Rc::clone(cell.get_or_init(|| (o.fs)())));
     }
+    // The wasm module has only the file system of its host (feature
+    // `host-fs`). This leaves the OS one out of it.
+    assert!(
+        !cfg!(all(target_family = "wasm", feature = "host-fs")),
+        "no OS file system"
+    );
     OS_VFS.with(Rc::clone)
 }
 

@@ -143,7 +143,7 @@ fn blank_flags(args: &mut [String], build: bool) -> bool {
 pub fn enabled() -> bool {
     match STATE.load(Ordering::Relaxed) {
         0 => {
-            let on = std::env::var("GOPORT_FAST").as_deref() == Ok("1");
+            let on = crate::switch::var("GOPORT_FAST").as_deref() == Some("1");
             STATE.store(if on { 2 } else { 1 }, Ordering::Relaxed);
             on
         }
@@ -154,9 +154,9 @@ pub fn enabled() -> bool {
 /// A part switch: `name=1` turns it on, `name=0` off, else it follows fast
 /// mode.
 pub fn part(name: &str) -> bool {
-    match std::env::var(name).as_deref() {
-        Ok("1") => true,
-        Ok("0") => false,
+    match crate::switch::var(name).as_deref() {
+        Some("1") => true,
+        Some("0") => false,
         _ => enabled(),
     }
 }
@@ -170,14 +170,15 @@ pub fn part(name: &str) -> bool {
 /// thread timing, so where Go's output depends on which files share a
 /// checker, the output can change from run to run. Read once.
 pub fn steal() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| enabled() && std::env::var("GOPORT_FAST_STEAL").as_deref() == Ok("1"))
+    crate::read_once!(
+        bool,
+        enabled() && crate::switch::var("GOPORT_FAST_STEAL").as_deref() == Some("1")
+    )
 }
 
 /// One jemalloc arena per checker (`GOPORT_FAST_ARENAS`). Read once.
 pub fn own_arenas() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| enabled() && part("GOPORT_FAST_ARENAS"))
+    crate::read_once!(bool, enabled() && part("GOPORT_FAST_ARENAS"))
 }
 
 /// The checker count of fast mode for a program with `source_files` files
@@ -202,18 +203,18 @@ pub fn checker_count(source_files: usize) -> usize {
 /// The experimental cost split (`GOPORT_FAST_SPLIT=cost`, `cost_split`) in
 /// fast mode. Read once.
 pub fn cost_split_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| enabled() && std::env::var("GOPORT_FAST_SPLIT").as_deref() == Ok("cost"))
+    crate::read_once!(
+        bool,
+        enabled() && crate::switch::var("GOPORT_FAST_SPLIT").as_deref() == Some("cost")
+    )
 }
 
 /// The percent of an import's weight that `cost_split` adds to a checker
 /// that does not read that import yet: `GOPORT_FAST_SPLIT_DEP`, default
 /// `DEP_SHARE`. Read once.
 fn dep_share() -> u64 {
-    static SHARE: OnceLock<u64> = OnceLock::new();
-    *SHARE.get_or_init(|| {
-        std::env::var("GOPORT_FAST_SPLIT_DEP")
-            .ok()
+    crate::read_once!(u64, {
+        crate::switch::var("GOPORT_FAST_SPLIT_DEP")
             .and_then(|share| share.parse().ok())
             .unwrap_or(DEP_SHARE)
     })

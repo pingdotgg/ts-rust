@@ -70,6 +70,7 @@ default = []
 # and glibc tunables in program.rs. Only ts_goport's `jemalloc` turns it on.
 jemalloc = ["dep:tikv-jemalloc-ctl"]
 noembed = ["goport_util/noembed"]
+host-fs = ["goport_util/host-fs"]
 
 [lints]
 workspace = true

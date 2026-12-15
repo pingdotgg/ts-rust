@@ -283,7 +283,7 @@ impl PrefetchPool {
 
     /// A pool that parses `configs` and the configs they reference, and
     /// reads the build info file of each when `reads_build_info`. None
-    /// when no thread starts.
+    /// when no thread starts (always on wasm).
     pub fn start(
         compiler_options: CompilerOptions,
         command_line_raw: Option<IndexMap<String, CompilerOptionsValue>>,
@@ -291,6 +291,9 @@ impl PrefetchPool {
         reads_build_info: bool,
         configs: &[String],
     ) -> Option<Self> {
+        if cfg!(target_family = "wasm") {
+            return None;
+        }
         let options = ParseOptions {
             compiler_options,
             command_line_raw,

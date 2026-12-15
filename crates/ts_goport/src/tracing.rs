@@ -368,7 +368,7 @@ fn timestamp(deterministic: bool, start_time: std::time::Instant, state: &mut Tr
 
 /// Go `float64(d.Nanoseconds()) / 1000.0`.
 fn micros(d: std::time::Duration) -> f64 {
-    d.as_nanos() as f64 / 1000.0
+    d.as_nanos() as u64 as f64 / 1000.0
 }
 
 // Go: tracing/tracing.go:201 writeEventTo

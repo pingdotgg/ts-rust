@@ -78,6 +78,22 @@ impl GoPanic {
     }
 }
 
+/// wasm: ends the run for a Go panic. `ts_wasm` sets it. Nothing can catch a
+/// panic there, and the module is built with `panic=immediate-abort`, which
+/// runs no panic hook, so `raise` calls this.
+#[cfg(target_family = "wasm")]
+pub static END_RUN: std::sync::OnceLock<fn(&GoPanic) -> !> = std::sync::OnceLock::new();
+
+/// Starts the panic `panic`.
+#[cold]
+fn raise(panic: GoPanic) -> ! {
+    #[cfg(target_family = "wasm")]
+    if let Some(end) = END_RUN.get() {
+        end(&panic);
+    }
+    std::panic::panic_any(panic)
+}
+
 /// Go `panic(message)` at a site where the pinned Go panics on the same
 /// input. It is not a port gap, so the run ends as the Go runtime ends it:
 /// guards that keep a run going after a port gap pass it on
@@ -86,7 +102,7 @@ impl GoPanic {
 /// (`execute::tsc::EXIT_UNPORTED`).
 #[track_caller]
 pub fn go_panic(message: String) -> ! {
-    std::panic::panic_any(GoPanic {
+    raise(GoPanic {
         message,
         go_type: None,
         repanicked: false,
@@ -102,7 +118,7 @@ pub fn go_panic(message: String) -> ! {
 /// prints `panic: <go_type>("<message>")`.
 #[track_caller]
 pub fn go_panic_typed(go_type: &'static str, message: String) -> ! {
-    std::panic::panic_any(GoPanic {
+    raise(GoPanic {
         message,
         go_type: Some(go_type),
         repanicked: false,
@@ -455,7 +471,7 @@ pub fn go_nil_dereference() -> ! {
 #[inline(never)]
 #[track_caller]
 pub fn go_nil_dereference_at(address: u64) -> ! {
-    std::panic::panic_any(GoPanic {
+    raise(GoPanic {
         message: NIL_DEREFERENCE.to_string(),
         go_type: None,
         repanicked: false,

@@ -110,17 +110,22 @@ pub enum FlowSkipMode {
 
 /// `GOPORT_FLOWSKIP`, read once per process.
 pub fn flow_skip_mode_from_env() -> FlowSkipMode {
-    static MODE: OnceLock<FlowSkipMode> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("GOPORT_FLOWSKIP").as_deref() {
-        Ok("0") => FlowSkipMode::Off,
-        Ok("verify") => FlowSkipMode::Verify,
-        _ => FlowSkipMode::On,
-    })
+    crate::read_once!(
+        FlowSkipMode,
+        match crate::switch::var("GOPORT_FLOWSKIP").as_deref() {
+            Some("0") => FlowSkipMode::Off,
+            Some("verify") => FlowSkipMode::Verify,
+            _ => FlowSkipMode::On,
+        }
+    )
 }
 
 /// A tuning value from the environment (read once per process), else
 /// `default`.
 fn tuning(name: &'static str, default: u32) -> u32 {
+    if cfg!(target_family = "wasm") {
+        return default;
+    }
     static VALUES: OnceLock<FxHashMap<&'static str, u32>> = OnceLock::new();
     let values = VALUES.get_or_init(|| {
         [
@@ -131,7 +136,7 @@ fn tuning(name: &'static str, default: u32) -> u32 {
             "GOPORT_FLOWSKIP_NEAR_GAP",
         ]
         .into_iter()
-        .filter_map(|n| Some((n, std::env::var(n).ok()?.parse().ok()?)))
+        .filter_map(|n| Some((n, crate::switch::var(n)?.parse().ok()?)))
         .collect()
     });
     values.get(name).copied().unwrap_or(default)
@@ -190,8 +195,11 @@ const STAT_SLOTS: usize = 6 + REFUSALS;
 static STATS_TOTAL: [AtomicU64; STAT_SLOTS] = [const { AtomicU64::new(0) }; STAT_SLOTS];
 
 fn stats_path() -> Option<&'static str> {
+    if cfg!(target_family = "wasm") {
+        return None;
+    }
     static PATH: OnceLock<Option<String>> = OnceLock::new();
-    PATH.get_or_init(|| std::env::var("GOPORT_FLOWSKIP_STATS").ok())
+    PATH.get_or_init(|| crate::switch::var("GOPORT_FLOWSKIP_STATS"))
         .as_deref()
 }
 

@@ -3221,12 +3221,14 @@ pub fn enter_freeable_parse() -> FreeableParseScope {
 // planned fix of the read cost is the AST node records plan
 // (`target/continuation-r97-goport/ast-design/study.md`).
 fn owned_nodes_enabled() -> bool {
-    static FLAG: OnceLock<Option<bool>> = OnceLock::new();
-    let flag = *FLAG.get_or_init(|| match std::env::var("GOPORT_OWNED_NODES").as_deref() {
-        Ok("0") => Some(false),
-        Ok("1") => Some(true),
-        _ => None,
-    });
+    let flag = crate::read_once!(
+        Option<bool>,
+        match crate::switch::var("GOPORT_OWNED_NODES").as_deref() {
+            Some("0") => Some(false),
+            Some("1") => Some(true),
+            _ => None,
+        }
+    );
     flag.unwrap_or_else(crate::ast::frees_file_versions_by_default)
 }
 
