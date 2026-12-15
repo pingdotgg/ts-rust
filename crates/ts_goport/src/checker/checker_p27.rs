@@ -612,6 +612,7 @@ impl Checker {
         result
             .as_type_parameter()
             .set_constraint(no_constraint_type);
+        result.set_is_restrictive(true);
         self.cached_types.insert(key, result);
         result
     }

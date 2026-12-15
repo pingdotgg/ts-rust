@@ -15,6 +15,10 @@ pub(crate) struct SharedRules {
     /// `IsEmptyAnonymousObjectType` does not ask if the members are resolved
     /// (`Checker::has_no_members`).
     pub(crate) empty: bool,
+    /// `getConstraintOfDistributiveConditionalType` does not ask if the type
+    /// is marked as its own restrictive instantiation
+    /// (`Checker::has_restrictive_parameter`).
+    pub(crate) distributive: bool,
 }
 
 impl SharedRules {
@@ -27,6 +31,7 @@ impl SharedRules {
             let on = |rule| names.split(',').any(|name| name == rule || name == "all");
             Self {
                 empty: on("empty"),
+                distributive: on("distributive"),
             }
         })
     }
