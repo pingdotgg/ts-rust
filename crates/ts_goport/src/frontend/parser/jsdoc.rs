@@ -373,7 +373,7 @@ impl<'a> Parser<'a> {
         // dropped. PORT: the scanner state keeps only a length into the
         // scanner's one `Vec`, so the save also takes that `Vec` (issue #49).
         let save_comment_directives = std::mem::take(&mut self.scanner.comment_directives);
-        let save_diagnostics_length = self.diagnostics.borrow().diagnostics.len();
+        let save_diagnostics_length = self.diagnostics.diagnostics.borrow().len();
         let save_has_parse_error = self.has_parse_error();
         let save_has_await_identifier = self.statement_has_await_identifier;
 
@@ -423,8 +423,8 @@ impl<'a> Parser<'a> {
         // move jsdoc diagnostics to jsdocDiagnostics -- for JS files only
         let mut moved = self
             .diagnostics
-            .borrow_mut()
             .diagnostics
+            .borrow_mut()
             .split_off(save_diagnostics_length);
         if self.jsdoc_tail_first != i32::MAX {
             for d in &mut moved {
@@ -1611,20 +1611,20 @@ impl<'a> Parser<'a> {
                             // PORT: Go gets the appended `*Diagnostic` back and
                             // adds related info through the pointer. Here the
                             // new diagnostic is the last one in the shared sink.
-                            let before = self.diagnostics.borrow().diagnostics.len();
+                            let before = self.diagnostics.diagnostics.borrow().len();
                             self.parse_error_at_current_token(
                                 diag::A_JSDoc_typedef_comment_may_not_contain_multiple_type_tags,
                                 vec![],
                             );
-                            let mut sink = self.diagnostics.borrow_mut();
-                            if sink.diagnostics.len() > before {
+                            let mut sink = self.diagnostics.diagnostics.borrow_mut();
+                            if sink.len() > before {
                                 let related = new_diagnostic(
                                     Node::NIL,
                                     TextRange::new(0, 0),
                                     diag::The_tag_was_first_specified_here,
                                     vec![],
                                 );
-                                if let Some(last_error) = sink.diagnostics.last_mut() {
+                                if let Some(last_error) = sink.last_mut() {
                                     last_error.add_related_info(Some(related));
                                 }
                             }

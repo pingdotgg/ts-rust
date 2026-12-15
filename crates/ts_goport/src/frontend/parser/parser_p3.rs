@@ -14,10 +14,10 @@ use crate::frontend::prelude::*;
 use smallvec::SmallVec;
 
 // PORT: Go reads `p.diagnostics` directly. The parser and the scanner share
-// the diagnostics through `Rc<RefCell<ParseDiagnostics>>` (contract 4.5).
+// the diagnostics through `Rc<ParseDiagnostics>` (contract 4.5).
 // These two helpers are the only places in this file that touch that store.
 fn diagnostics_len(p: &Parser<'_>) -> usize {
-    p.diagnostics.borrow().diagnostics.len()
+    p.diagnostics.diagnostics.borrow().len()
 }
 
 // PORT: Go repeats this block in parseImportType and parseImportAttributes:
@@ -33,8 +33,8 @@ fn diagnostics_len(p: &Parser<'_>) -> usize {
 // Both copies call this helper. Go changes the diagnostic through its pointer;
 // Rust changes the stored diagnostic in place.
 fn add_related_brace_info_to_last_diagnostic(p: &Parser<'_>, open_brace_position: i32) {
-    let mut sink = p.diagnostics.borrow_mut();
-    if let Some(last_diagnostic) = sink.diagnostics.last_mut() {
+    let mut sink = p.diagnostics.diagnostics.borrow_mut();
+    if let Some(last_diagnostic) = sink.last_mut() {
         if last_diagnostic.code == diag::X_0_expected.code() as i32 {
             let related = new_diagnostic(
                 Node::NIL,
@@ -1633,8 +1633,12 @@ impl<'a> Parser<'a> {
 
     // Go: parser/parser.go:3995 parseContextualModifier
     pub fn parse_contextual_modifier(&mut self, t: SyntaxKind) -> bool {
+        // PERF: most tokens are no modifier. They need no state.
+        if self.token != t {
+            return false;
+        }
         let state = self.mark();
-        if self.token == t && self.next_token_can_follow_modifier() {
+        if self.next_token_can_follow_modifier() {
             return true;
         }
         self.rewind(state);
@@ -1643,8 +1647,12 @@ impl<'a> Parser<'a> {
 
     // Go: parser/parser.go:4004 parseAnyContextualModifier
     pub fn parse_any_contextual_modifier(&mut self) -> bool {
+        // PERF: as `parse_contextual_modifier`.
+        if !is_modifier_kind(self.token) {
+            return false;
+        }
         let state = self.mark();
-        if is_modifier_kind(self.token) && self.next_token_can_follow_modifier() {
+        if self.next_token_can_follow_modifier() {
             return true;
         }
         self.rewind(state);

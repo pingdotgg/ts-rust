@@ -860,7 +860,16 @@ impl<'a> Parser<'a> {
 
     // Go: parser/parser.go:6125 isStartOfDeclaration
     pub fn is_start_of_declaration(&mut self) -> bool {
-        self.look_ahead(Parser::scan_start_of_declaration)
+        // PERF: the first token is enough for these, so no state is saved.
+        matches!(
+            self.token,
+            SyntaxKind::VarKeyword
+                | SyntaxKind::LetKeyword
+                | SyntaxKind::ConstKeyword
+                | SyntaxKind::FunctionKeyword
+                | SyntaxKind::ClassKeyword
+                | SyntaxKind::EnumKeyword
+        ) || self.look_ahead(Parser::scan_start_of_declaration)
     }
 
     // Go: parser/parser.go:6160 scanStartOfDeclaration
