@@ -819,9 +819,7 @@ impl Checker {
      * no constituent property has type 'never', but the intersection of the constituent property types is 'never'.
      */
     // Go: checker/checker.go:22281 getReducedType
-    // PORT: split in two. This part returns `t` for the common case (not a
-    // union with intersections and not an intersection) without the frame of
-    // the slow part. The slow part repeats the same tests.
+    // PORT: split in two. This part has no call for a known answer.
     #[inline]
     pub fn get_reduced_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::UNION) {
@@ -831,45 +829,43 @@ impl Checker {
             {
                 return t;
             }
-        } else if !t.flags().intersects(TypeFlags::INTERSECTION) {
-            return t;
-        }
-        self.get_reduced_type_slow(t)
-    }
-
-    /// The full `get_reduced_type` body. Only `get_reduced_type` calls it.
-    #[inline(never)]
-    fn get_reduced_type_slow(&mut self, t: TypeId) -> TypeId {
-        let flags = t.flags();
-        if flags.intersects(TypeFlags::UNION) {
-            if t.object_flags()
-                .intersects(ObjectFlags::CONTAINS_INTERSECTIONS)
-            {
-                let reduced_type = t.as_union_type().resolved_reduced_type();
-                if reduced_type.is_some() {
-                    return reduced_type;
-                }
-                let reduced_type = self.get_reduced_union_type(t);
-                t.as_union_type().set_resolved_reduced_type(reduced_type);
+            let reduced_type = t.as_union_type().resolved_reduced_type();
+            if reduced_type.is_some() {
                 return reduced_type;
             }
-        } else if flags.intersects(TypeFlags::INTERSECTION) {
-            if !t
-                .object_flags()
-                .intersects(ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED)
+        } else if !t.flags().intersects(TypeFlags::INTERSECTION)
+            || t.object_flags()
+                & (ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED | ObjectFlags::IS_NEVER_INTERSECTION)
+                == ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED
+        {
+            return t;
+        }
+        self.compute_reduced_type(t)
+    }
+
+    /// `get_reduced_type` of a union with intersections or of an intersection.
+    #[inline(never)]
+    fn compute_reduced_type(&mut self, t: TypeId) -> TypeId {
+        if t.flags().intersects(TypeFlags::UNION) {
+            let reduced_type = self.get_reduced_union_type(t);
+            t.as_union_type().set_resolved_reduced_type(reduced_type);
+            return reduced_type;
+        }
+        if !t
+            .object_flags()
+            .intersects(ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED)
+        {
+            t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED);
+            if !self.is_mapping_of_same_object_type(&t.types())
+                && self.some_property_reduces_to_never(t)
             {
-                t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED);
-                if !self.is_mapping_of_same_object_type(&t.types())
-                    && self.some_property_reduces_to_never(t)
-                {
-                    t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION);
-                }
+                t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION);
             }
-            if t.object_flags()
-                .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
-            {
-                return self.never_type;
-            }
+        }
+        if t.object_flags()
+            .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
+        {
+            return self.never_type;
         }
         t
     }

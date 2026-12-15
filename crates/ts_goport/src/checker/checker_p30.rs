@@ -1424,29 +1424,34 @@ pub fn get_name_from_index_info(info: IndexInfoId) -> String {
 
 impl Checker {
     // Go: checker/checker.go:28408 isUnknownLikeUnionType
+    #[inline]
     pub fn is_unknown_like_union_type(&mut self, t: TypeId) -> bool {
-        if self.strict_null_checks && t.flags().intersects(TypeFlags::UNION) {
-            if !t
-                .object_flags()
-                .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED)
-            {
-                t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED);
-                let types = t.types();
-                if types.len() >= 3
-                    && types[0].flags().intersects(TypeFlags::UNDEFINED)
-                    && types[1].flags().intersects(TypeFlags::NULL)
-                    && types
-                        .into_iter()
-                        .any(|t| self.is_empty_anonymous_object_type(t))
-                {
-                    t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION);
-                }
-            }
-            return t
-                .object_flags()
-                .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION);
+        if !t.flags().intersects(TypeFlags::UNION) || !self.strict_null_checks {
+            return false;
         }
-        false
+        if !t
+            .object_flags()
+            .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED)
+        {
+            self.compute_is_unknown_like_union_type(t);
+        }
+        t.object_flags()
+            .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION)
+    }
+
+    #[inline(never)]
+    fn compute_is_unknown_like_union_type(&mut self, t: TypeId) {
+        t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED);
+        let types = t.types();
+        if types.len() >= 3
+            && types[0].flags().intersects(TypeFlags::UNDEFINED)
+            && types[1].flags().intersects(TypeFlags::NULL)
+            && types
+                .into_iter()
+                .any(|t| self.is_empty_anonymous_object_type(t))
+        {
+            t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION);
+        }
     }
 
     // Return true the given type is a primitive union type where no two literal type constituents are
