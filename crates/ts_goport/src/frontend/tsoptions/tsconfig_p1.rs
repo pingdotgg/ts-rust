@@ -1307,12 +1307,20 @@ pub trait ParseConfigHost {
         options: Option<&CompilerOptions>,
         extra_extensions: &[String],
     ) -> (Vec<String>, i32) {
+        let fs = self.fs();
+        let single_threaded = options.is_some_and(|options| options.single_threaded.is_true());
+        let threads = if single_threaded || !crate::frontend::bundled::is_wrapped_os_fs(&fs) {
+            1
+        } else {
+            crate::program::ThreadBudget::current().threads(false)
+        };
         get_file_names_from_config_specs(
             config_file_specs,
             base_path,
             options,
-            &*self.fs(),
+            &*fs,
             extra_extensions,
+            threads,
         )
     }
 }
