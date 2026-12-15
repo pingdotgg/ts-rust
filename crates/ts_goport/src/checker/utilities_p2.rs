@@ -553,9 +553,11 @@ pub struct FeatureMapEntry {
 // Only the diagnostic for a missing name reads it: a linear search is enough.
 pub fn get_feature_map_entries(name: &str) -> impl Iterator<Item = FeatureMapEntry> {
     FEATURE_MAP.lines().filter_map(move |line| {
-        let entry = line.strip_prefix(name)?.strip_prefix(' ')?;
+        // The key is the whole first word. `name` can have spaces (a quoted
+        // method name), so a test for a prefix of the line is wrong.
+        let (key, entry) = line.split_once(' ')?;
         let (lib, props) = entry.split_once(' ').unwrap_or((entry, ""));
-        Some(FeatureMapEntry { lib, props })
+        (key == name).then_some(FeatureMapEntry { lib, props })
     })
 }
 
