@@ -332,9 +332,6 @@ fn with_pinned<R>(file: usize, read: impl FnOnce(&Arc<SourceFile>) -> R) -> Opti
 /// the last call. A program release calls it (`program::ReleasedProgram`).
 /// The files that the live programs read are pinned again on their next read.
 pub fn release_file_version_pins() {
-    // A test waits while another test reads the pin epoch.
-    #[cfg(test)]
-    let _turn = crate::test_lock::pin_release();
     let epoch = PIN_EPOCH.fetch_add(1, Ordering::AcqRel) + 1;
     let pins = PINS.try_with(|pins| Some(std::mem::take(&mut pins.try_borrow_mut().ok()?.files)));
     drop(pins);
@@ -728,5 +725,102 @@ impl PartialEq<str> for FileText {
 impl PartialEq<&str> for FileText {
     fn eq(&self, other: &&str) -> bool {
         &**self == *other
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
+
+    /// A freeable file, with one identifier.
+    fn parse_freeable(name: &str) -> Arc<SourceFile> {
+        let options = SourceFileParseOptions {
+            file_name: name.to_string(),
+            ..Default::default()
+        };
+        let _freeable = enter_freeable_parse();
+        parse_source_file(
+            &options,
+            FileText::new("name;".to_string(), true),
+            ScriptKind::TS,
+        )
+    }
+
+    // A map keeps the entries of a dead version until its next write, then
+    // forgets them and keeps the entries of other files.
+    #[test]
+    fn per_file_map_forgets_dead_file_versions() {
+        let (dying, other) = (parse_freeable("/map/a.ts"), parse_freeable("/map/b.ts"));
+        let mut map = PerFileMap::new();
+        map.write().insert(dying.root, 1);
+        map.write().insert(other.root, 2);
+        let root = dying.root;
+        let probe = file_version_probe(root).expect("the registry has the version");
+        let text = dying.text.weak().expect("a shared text");
+        drop(dying);
+        assert!(probe.is_freed() && text.upgrade().is_none());
+        assert!(file_version_probe(root).is_none());
+        assert_eq!(map.get(&root), Some(&1));
+        assert!(!map.is_dead(root));
+        map.write();
+        assert_eq!(map.get(&root), None);
+        assert!(map.is_dead(root) && !map.is_dead(other.root));
+        assert_eq!(map.get(&other.root), Some(&2));
+    }
+
+    #[test]
+    #[should_panic(expected = "is released")]
+    fn a_dying_file_version_is_released() {
+        let file = parse_freeable("/dying.ts");
+        let id = file.id();
+        drop(file);
+        go_file(id);
+    }
+
+    // A read of a freeable file pins it for the thread until the thread
+    // releases its pins. A guard keeps it longer.
+    #[test]
+    fn a_pin_release_keeps_a_version_that_a_guard_shares() {
+        let file = parse_freeable("/guard.ts");
+        let (id, root) = (file.id(), file.root);
+        let probe = file_version_probe(root).expect("a live version");
+        drop(file);
+        assert!(probe.is_freed(), "nothing read the file");
+
+        let file = parse_freeable("/guard.ts");
+        let (next, root) = (file.id(), file.root);
+        assert_ne!(next, id);
+        let probe = file_version_probe(root).expect("a live version");
+        let guard = go_file(next);
+        drop(file);
+        release_file_version_pins();
+        assert!(!probe.is_freed(), "the guard keeps the version");
+        assert_eq!((guard.id(), &*guard.text), (next, "name;"));
+        drop(guard);
+        assert!(probe.is_freed(), "the version dies with the guard");
+    }
+
+    // A file that another thread parses reads as one that this thread
+    // parses: its nodes, its data and its place in the registry.
+    #[test]
+    fn a_file_moves_between_threads() {
+        let parsed = std::thread::spawn(|| {
+            crate::frontend::parser::parse_file(
+                &SourceFileParseOptions::default(),
+                "import a from 'b'; /** @type {string} */ let c;",
+                ScriptKind::JS,
+            )
+        })
+        .join()
+        .expect("the parse ends");
+        let root = parsed.root;
+        assert!(!is_published(root.file_index()));
+        assert_eq!(parsed.info.imports.len(), 1);
+        let file = parsed.register();
+        assert!(is_published(root.file_index()));
+        assert_eq!(file.imports.get(0).text(), "b");
+        assert_eq!(get_source_file_of_node(file.imports.get(0)), root);
+        assert_eq!(root.go_file().id(), file.id());
     }
 }

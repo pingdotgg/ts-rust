@@ -815,3 +815,158 @@ pub fn is_declaration_node(node: Node) -> bool {
 pub fn is_locals_container(node: Node) -> bool {
     super::ast_generated::LOCALS[node.class()] != 0
 }
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
+
+    /// Source text with most syntax kinds.
+    pub(in crate::ast) const SOURCE: &str = "@dec export abstract class C<T extends object = {}> extends B implements I {\n\
+        ;  #p?: T; static { debugger; } constructor(private a: number) { super(); }\n\
+        get g(): this { return this; } set g(v) {} [k: string]: any; m?<U>(...r: U[]): void;\n\
+        }\n\
+        interface I { (x: number): string; new (): I; readonly [P in keyof T]-?: T[P] }\n\
+        type M<T> = { [P in keyof T as `k${string & P}`]+?: T[P] extends infer U ? U : never };\n\
+        type F = typeof import('m', { with: { a: 'b' } }).x | (new () => unknown) & [a: 1, b?: 2, ...c: 3[]];\n\
+        enum E { A = 1 << 2, B }\n\
+        declare module 'm' { export = x; }\n\
+        namespace N.M { export import Q = N.Q; }\n\
+        import d, { a as b, type c } from 'm';\n\
+        label: for (const [a, , ...b] of x) { if (a) continue label; else break; }\n\
+        switch (x) { case 1: throw new Error(); default: }\n\
+        try { using r = f(); } catch ({ e = 1 }) { } finally { }\n\
+        async function* g() { yield* await x!; return void delete o[1]?.[2]; }\n\
+        const o = { a, b: 1, ...c, ['d']: 2, m() {}, get x() { return 1; } } satisfies O as const;\n\
+        let t = tag<string>`a${1}b${2}c` + /re/g.source + 1n + (x, y++) - ~!x + (-x) ** 2;\n\
+        const j = <A b='c' {...d}><></>{e}<F.G /></A>;\n\
+        /** @param a text */ function h(this: Window, a: unknown): asserts a is string {}\n";
+
+    pub(in crate::ast) fn parse(text: &'static str) -> Node {
+        let options = SourceFileParseOptions {
+            file_name: "/a.tsx".to_string(),
+            ..Default::default()
+        };
+        parse_source_file(&options, text, ScriptKind::TSX).root
+    }
+
+    pub(in crate::ast) fn collect(node: Node, out: &mut Vec<Node>) {
+        out.push(node);
+        node.for_each_child(|child| {
+            collect(child, out);
+            false
+        });
+    }
+
+    /// Go `(*Node)(nil).SubtreeFacts()` dereferences nil.
+    #[test]
+    #[should_panic(expected = "nil node dereference")]
+    fn subtree_facts_of_nil_is_a_nil_dereference() {
+        let _ = Node::NIL.subtree_facts();
+    }
+
+    /// Go caches `SubtreeFacts()` only in nodes of a `CompositeBase` type
+    /// (`ast.go:1602`). The other nodes compute the same facts on each call.
+    #[test]
+    fn subtree_facts_are_cached_only_for_composite_kinds() {
+        let root = parse(SOURCE);
+        assert!(
+            root.subtree_facts()
+                .intersects(SubtreeFacts::SUBTREE_CONTAINS_DECORATORS)
+        );
+        let mut nodes = Vec::new();
+        collect(root, &mut nodes);
+        let (mut cached, mut computed) = (0, 0);
+        for n in nodes {
+            let facts = n.subtree_facts();
+            assert_eq!(n.subtree_facts(), facts, "{:?}", n.kind());
+            let kept = n.known_facts();
+            if super::super::ast_generated::KNOWN_FACTS[n.class()] == 0 {
+                assert_eq!(kept, SubtreeFacts::NONE, "{:?}", n.kind());
+                computed += 1;
+            } else {
+                assert_eq!(kept, facts | SubtreeFacts::COMPUTED, "{:?}", n.kind());
+                cached += 1;
+            }
+        }
+        assert!(cached > 100 && computed > 100, "{cached} {computed}");
+    }
+
+    /// Every walk visits the same children, in the order of their positions
+    /// for a parsed node, and each child has the node as its parent.
+    #[test]
+    fn all_walks_visit_the_same_children() {
+        let mut nodes = Vec::new();
+        collect(parse(SOURCE), &mut nodes);
+        assert!(nodes.len() > 300, "{}", nodes.len());
+        for n in nodes {
+            let mut children = Vec::new();
+            n.for_each_child(|child| {
+                children.push(child);
+                false
+            });
+            assert_eq!(n.iter_children().collect::<Vec<_>>(), children);
+            let mut with_lists = Vec::new();
+            n.for_each_child_and_lists(
+                &mut |child| {
+                    with_lists.push(child);
+                    false
+                },
+                &mut |list, _| assert!(list.is_some()),
+            );
+            assert_eq!(with_lists, children);
+            for &child in &children {
+                assert_eq!(child.parent(), n, "{:?} in {:?}", child.kind(), n.kind());
+            }
+            // Go stops at the first `true`.
+            let mut count = 0;
+            let stopped = n.for_each_child(|_| {
+                count += 1;
+                true
+            });
+            assert_eq!((stopped, count), (!children.is_empty(), i32::from(stopped)));
+        }
+    }
+
+    /// A field that a kind does not have reads as Go's zero value.
+    #[test]
+    fn a_field_of_another_kind_is_nil() {
+        let f = NodeFactory::new();
+        let name = f.new_identifier("x");
+        assert!(name.expression().is_nil() && name.statement_list().is_nil());
+        assert!(name.modifiers().is_nil() && name.operator_token().kind() == SyntaxKind::Unknown);
+        assert!(Node::NIL.expression().is_nil() && Node::NIL.parent().is_nil());
+        assert_eq!(Node::NIL.kind(), SyntaxKind::Unknown);
+        assert_eq!(Node::NIL.text(), "");
+    }
+
+    #[test]
+    fn a_missing_list_is_not_an_empty_list() {
+        let f = NodeFactory::new();
+        let loc = TextRange::new(3, 3);
+        let (empty, missing) = (
+            f.new_node_list_with_loc(&[], loc),
+            f.new_missing_node_list(loc),
+        );
+        assert!(!empty.is_missing() && missing.is_missing());
+        assert!(missing.is_some() && missing.nodes().is_empty() && missing.loc() == loc);
+        let x = f.new_identifier("x");
+        set_node_loc(x, TextRange::new(3, 4));
+        assert!(
+            f.new_node_list_with_loc(&[x], TextRange::new(3, 5))
+                .has_trailing_comma()
+        );
+        assert!(
+            !f.new_node_list_with_loc(&[x], TextRange::new(3, 4))
+                .has_trailing_comma()
+        );
+        let modifiers = f.new_modifier_list(&[
+            f.new_modifier(SyntaxKind::ExportKeyword),
+            f.new_modifier(SyntaxKind::AsyncKeyword),
+        ]);
+        assert_eq!(
+            modifiers.modifier_flags(),
+            ModifierFlags::EXPORT | ModifierFlags::ASYNC
+        );
+    }
+}

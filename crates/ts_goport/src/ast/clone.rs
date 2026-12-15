@@ -114,3 +114,60 @@ impl NodeFactory {
         get_deep_clone_visitor(self, false /*syntheticLocation*/).visit_modifiers(modifiers)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::node::tests::{SOURCE, collect, parse};
+    use super::*;
+
+    /// (kind, range, text, facts) of each node of `root`.
+    fn tree(root: Node) -> Vec<(SyntaxKind, TextRange, &'static str, SubtreeFacts)> {
+        let mut nodes = Vec::new();
+        collect(root, &mut nodes);
+        let text = |n: Node| if is_identifier(n) { n.text() } else { "" };
+        nodes
+            .iter()
+            .map(|&n| (n.kind(), n.loc(), text(n), n.subtree_facts()))
+            .collect()
+    }
+
+    /// A deep clone, and a visit that replaces each identifier, make every
+    /// node again with the same fields.
+    #[test]
+    fn clones_and_updates_keep_the_tree() {
+        let f = NodeFactory::new();
+        for statement in parse(SOURCE).statements() {
+            let old = tree(statement);
+            assert_eq!(tree(f.deep_clone_reparse(statement)), old);
+            // Go gives the nodes of the other deep clone no range.
+            let mut no_loc = old.clone();
+            for node in &mut no_loc {
+                node.1 = TextRange::undefined();
+            }
+            assert_eq!(tree(f.deep_clone_node(statement)), no_loc);
+
+            let mut same = new_node_visitor(
+                |n, v| v.visit_each_child(n),
+                Some(&f),
+                NodeVisitorHooks::default(),
+                (),
+            );
+            assert_eq!(same.visit_node(statement), statement);
+
+            let mut rename = new_node_visitor(
+                |n, v| {
+                    if !is_identifier(n) {
+                        return v.visit_each_child(n);
+                    }
+                    let new = f.new_identifier(n.text());
+                    set_node_loc(new, n.loc());
+                    new
+                },
+                Some(&f),
+                NodeVisitorHooks::default(),
+                (),
+            );
+            assert_eq!(tree(rename.visit_node(statement)), old);
+        }
+    }
+}

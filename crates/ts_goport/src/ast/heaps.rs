@@ -288,3 +288,142 @@ pub fn exit_print_scope(forget: impl FnOnce(&[Node])) {
     forget(&call.nodes);
     call.heap.0.print.rewind(call.start);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{GoProgram, enter_program, next_program_id};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    fn to_string_factory() -> NodeFactory {
+        let factory = NodeFactory::new();
+        factory.set_print_owned();
+        factory
+    }
+
+    /// The nodes that the end of a to-string call frees.
+    fn exit() -> Option<Vec<Node>> {
+        let mut freed = None;
+        exit_print_scope(|nodes| freed = Some(nodes.to_vec()));
+        freed
+    }
+
+    // The end of a to-string call frees the nodes of the to-string factory
+    // only. The next call uses the same memory, and `Node::id` never gives
+    // an id twice.
+    #[test]
+    fn print_scope_frees_the_nodes_of_its_call() {
+        let printer = to_string_factory();
+        let plain = NodeFactory::new();
+        let before = printer.new_identifier("before");
+
+        enter_print_scope();
+        let a = printer.new_identifier("a");
+        let block = printer.new_block(printer.new_node_list(&[a, before]), false);
+        let other = plain.new_identifier("other");
+        assert!(is_print_node(a) && is_print_node(block));
+        assert!(!is_print_node(before) && !is_print_node(other));
+        assert_eq!(block.statements().to_vec(), vec![a, before]);
+        let id = a.id();
+        assert_eq!(exit(), Some(vec![a, block]));
+        assert_eq!((before.text(), other.text()), ("before", "other"));
+
+        enter_print_scope();
+        let b = printer.new_identifier("b");
+        assert_eq!(b, a);
+        assert_eq!((b.text(), b.known_id()), ("b", 0));
+        assert_ne!(b.id(), id);
+        exit();
+        assert!(!is_print_node(printer.new_identifier("after")));
+    }
+
+    #[test]
+    fn a_pinned_print_scope_keeps_its_nodes() {
+        let printer = to_string_factory();
+        enter_print_scope();
+        let kept = printer.new_identifier("kept");
+        let list = printer.new_node_list(&[kept]);
+        pin_print_scope();
+        assert_eq!(exit(), None);
+        assert!(!is_print_node(kept));
+        enter_print_scope();
+        let next = printer.new_identifier("next");
+        assert_eq!(exit(), Some(vec![next]));
+        assert_eq!(kept.text(), "kept");
+        assert_eq!(list.nodes().to_vec(), vec![kept]);
+    }
+
+    #[test]
+    fn nested_print_scopes_free_at_the_outermost_end() {
+        let printer = to_string_factory();
+        enter_print_scope();
+        let outer = printer.new_identifier("outer");
+        enter_print_scope();
+        let inner = printer.new_identifier("inner");
+        assert_eq!(exit(), None);
+        assert_eq!(inner.text(), "inner");
+        let late = printer.new_identifier("late");
+        assert_eq!(exit(), Some(vec![outer, inner, late]));
+    }
+
+    #[test]
+    fn a_print_scope_that_unwinds_keeps_its_nodes() {
+        struct Scope;
+        impl Drop for Scope {
+            fn drop(&mut self) {
+                assert_eq!(exit(), None);
+            }
+        }
+        let printer = to_string_factory();
+        let mut made = Node::NIL;
+        let caught = catch_unwind(AssertUnwindSafe(|| {
+            enter_print_scope();
+            let _scope = Scope;
+            made = printer.new_identifier("made");
+            panic!("in a to-string call");
+        }));
+        assert!(caught.is_err());
+        assert_eq!(made.text(), "made");
+    }
+
+    // The nodes that a thread makes while a program version is current go
+    // with it. The nodes from before stay.
+    #[test]
+    fn program_owner_frees_its_entries() {
+        let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
+            id: next_program_id(),
+            options: Box::leak(Box::default()),
+            state: std::sync::OnceLock::new(),
+        }));
+        let f = NodeFactory::new();
+        let base = f.new_identifier("base");
+        let before = synthetic_live_bytes();
+        open_synthetic_owner(program.id);
+        {
+            let _program = enter_program(Some(program));
+            let block = f.new_block(f.new_node_list(&[base]), false);
+            assert_eq!(block.statements().to_vec(), vec![base]);
+            assert!(synthetic_live_bytes() > before);
+        }
+        free_synthetic_owner(program.id);
+        assert_eq!(synthetic_live_bytes(), before);
+        assert_eq!(base.text(), "base");
+    }
+
+    // The synthetic imports of a load live as long as a holder of their
+    // memory.
+    #[test]
+    fn load_owner_frees_imports_after_its_last_holder_drops() {
+        let f = NodeFactory::new();
+        let base = f.new_identifier("base");
+        let owner = NodeHeap::new();
+        let other = owner.clone();
+        let import = {
+            let _owner = owner.enter();
+            f.new_string_literal("tslib", TokenFlags::NONE)
+        };
+        drop(owner);
+        assert_eq!((import.text(), base.text()), ("tslib", "base"));
+        assert_eq!(Rc::strong_count(&other.0), 1);
+    }
+}

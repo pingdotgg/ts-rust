@@ -615,3 +615,88 @@ pub(crate) fn import_attributes_list(node: Node) -> NodeList {
     );
     node.attribute_list()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn factory_nodes_read_like_go_nodes() {
+        let f = NodeFactory::new();
+        let this = f.new_keyword_expression(SyntaxKind::ThisKeyword);
+        let name = f.new_identifier("x");
+        let access = f.new_property_access_expression(
+            this,
+            Node::NIL,
+            name,
+            NodeFlags::OPTIONAL_CHAIN | NodeFlags::SYNTHESIZED,
+        );
+
+        // Go `newNode`: undefined loc, nil parent, and only OptionalChain kept.
+        assert_eq!(access.kind(), SyntaxKind::PropertyAccessExpression);
+        assert_eq!(access.flags(), NodeFlags::OPTIONAL_CHAIN);
+        assert_eq!(access.loc(), TextRange::undefined());
+        assert!(access.parent().is_nil());
+        // Children keep their identity, like Go pointers.
+        assert_eq!(access.expression(), this);
+        assert_eq!(access.name(), name);
+        assert_eq!(name.text(), "x");
+
+        // Go field writes after creation.
+        set_node_parent(this, access);
+        assert_eq!(this.parent(), access);
+        set_node_loc(access, TextRange::new(3, 7));
+        assert_eq!(access.pos(), 3);
+
+        let sig =
+            f.new_index_signature_declaration(ModifierList::NIL, f.new_node_list(&[]), Node::NIL);
+        assert!(sig.type_().is_nil());
+        assert_eq!(f.node_count(), 4);
+        assert_eq!(f.text_count(), 1);
+    }
+
+    #[test]
+    fn literal_flags_are_masked_like_go() {
+        let f = NodeFactory::new();
+        let s = f.new_string_literal("a", TokenFlags(-1));
+        assert_eq!(s.token_flags(), TokenFlags::STRING_LITERAL_FLAGS);
+        let list = f.new_node_list(&[s]);
+        assert_eq!(list.loc(), TextRange::undefined());
+        assert_eq!(list.nodes().get(0), s);
+    }
+
+    /// Go `updateNode`: the same fields give the old node. Other fields give
+    /// a node with the flags and range of the old one.
+    #[test]
+    fn an_update_makes_a_node_only_for_a_change() {
+        let f = NodeFactory::new();
+        let (x, y) = (f.new_identifier("x"), f.new_identifier("y"));
+        let old = f.new_parenthesized_expression(x);
+        set_node_loc(old, TextRange::new(1, 4));
+        set_node_flags(old, NodeFlags::AWAIT_CONTEXT);
+        assert_eq!(f.update_parenthesized_expression(old, x), old);
+        let new = f.update_parenthesized_expression(old, y);
+        assert!(new != old && new.expression() == y && old.expression() == x);
+        assert_eq!((new.loc(), new.flags()), (old.loc(), old.flags()));
+        // An update of an empty text list compares the texts.
+        let link = f.new_js_doc_link(x, vec!["a".to_string()]);
+        assert_eq!(f.update_js_doc_link(link, x, "a"), link);
+        assert_ne!(f.update_js_doc_link(link, x, "b"), link);
+    }
+
+    /// A factory SourceFile has its own data, as in Go: a write to it does
+    /// not change the file that it comes from.
+    #[test]
+    fn a_factory_source_file_has_its_own_data() {
+        let f = NodeFactory::new();
+        let root = node::tests::parse("export const a = 1;");
+        let new = f.update_source_file(root, f.new_node_list(&[]), root.end_of_file_token());
+        assert_ne!(new, root);
+        assert_eq!(source_file_file_name(new), "/a.tsx");
+        assert_eq!(&*source_file_text(new), "export const a = 1;");
+        update_source_file_info(new, |info| info.is_declaration_file = true);
+        assert!(source_file_info(new).is_declaration_file);
+        assert!(!source_file_info(root).is_declaration_file);
+        assert_eq!(source_file_ecma_line_map(new).to_vec(), vec![0]);
+    }
+}
