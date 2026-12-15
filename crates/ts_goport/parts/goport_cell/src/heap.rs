@@ -484,6 +484,7 @@ impl Run {
     fn take(&self, n: u32) -> u32 {
         if self.end.get() - self.next.get() < n {
             if let Some(page) = free_pages(n) {
+                region::fill(page_address(page), n as usize * PAGE);
                 return page;
             }
             self.give_back();
@@ -506,13 +507,8 @@ impl Run {
     }
 
     fn give_back(&self) {
-        let (next, end) = (self.next.get(), self.end.replace(0));
-        self.next.set(0);
-        if next < end
-            && let Ok(mut free) = FREE.lock()
-        {
-            free.push((next, end - next));
-        }
+        let (next, end) = (self.next.replace(0), self.end.replace(0));
+        give_pages(next, end - next);
     }
 }
 
@@ -542,18 +538,31 @@ fn free_pages(n: u32) -> Option<u32> {
     Some(page)
 }
 
-/// `n` new pages of the region. The first one is at a multiple of `RUN`.
+/// Adds zeroed pages to `FREE`.
+#[cfg(target_pointer_width = "64")]
+fn give_pages(page: u32, n: u32) {
+    if n > 0
+        && let Ok(mut free) = FREE.lock()
+    {
+        free.push((page, n));
+    }
+}
+
+/// `n` new pages of the region. The first one is at a multiple of `RUN`, and
+/// the rest of the last run goes to `FREE`: with huge pages it has memory.
 #[cfg(target_pointer_width = "64")]
 fn region_pages(n: u32) -> u32 {
-    let page = NEXT_PAGE.fetch_add(n.next_multiple_of(RUN), Ordering::Relaxed);
-    if page.checked_add(n).is_none_or(|end| end > region::PAGES) {
+    let all = n.next_multiple_of(RUN);
+    let page = NEXT_PAGE.fetch_add(all, Ordering::Relaxed);
+    if page.checked_add(all).is_none_or(|end| end > region::PAGES) {
         fail("the program needs more than 32 GiB of compiler heap");
     }
-    region::commit(page_address(page), n as usize * PAGE);
-    let steps = page.div_ceil(STEP)..(page + n).div_ceil(STEP);
+    region::commit(page_address(page), all as usize * PAGE);
+    let steps = page.div_ceil(STEP)..(page + all).div_ceil(STEP);
     if !steps.is_empty() {
         ask_huge_pages(steps);
     }
+    give_pages(page + n, all - n);
     page
 }
 
