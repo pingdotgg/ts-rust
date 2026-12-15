@@ -1,0 +1,10 @@
+variadicTupleBase.ts(2,11): error TS2430: Interface 'D<T>' incorrectly extends interface '[number, ...T]'.
+variadicTupleBase.ts(4,7): error TS2322: Type 'number' is not assignable to type 'string'.
+variadicTupleBase.ts(5,7): error TS2322: Type 'string' is not assignable to type 'number'.
+variadicTupleBase.ts(6,7): error TS2322: Type 'boolean' is not assignable to type 'number'.
+variadicTupleBase.ts(8,7): error TS2322: Type '3' is not assignable to type '4'.
+variadicTupleBase.ts(9,7): error TS2322: Type '[string, boolean]' is not assignable to type '[number]'.
+  Source has 2 element(s) but target allows only 1.
+variadicTupleBase.ts(10,7): error TS2322: Type 'D<[string, boolean]>' is not assignable to type 'D<[number]>'.
+  Type '[string, boolean]' is not assignable to type '[number]'.
+    Source has 2 element(s) but target allows only 1.

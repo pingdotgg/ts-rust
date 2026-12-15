@@ -502,6 +502,12 @@ impl Checker {
         self.links.ids.next_id()
     }
 
+    /// `take_symbol_id` for `n` symbols (`SymbolIdGenerator::next_ids`).
+    #[inline]
+    pub(crate) fn take_symbol_ids(&self, n: u32, add: impl FnMut(u32, u32)) {
+        self.links.ids.next_ids(n, add);
+    }
+
     /// Notes that `symbol` is a new symbol of this checker.
     #[inline]
     pub(crate) fn own_symbol(&self, symbol: SymbolId) {

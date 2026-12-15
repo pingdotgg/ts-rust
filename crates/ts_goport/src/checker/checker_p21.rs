@@ -3,7 +3,7 @@
 //! and index info lookup, structured member resolution, base types, and
 //! signature instantiation.
 
-use crate::checker::member_layout::{LayoutBase, LazyMembers};
+use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::borrow::Cow;
@@ -748,6 +748,7 @@ impl Checker {
     /// are made again too.
     pub fn rebuild_augment_filters(&mut self) {
         self.member_layouts.clear();
+        self.long_lists.clear();
         let of = self.augment_filters.of;
         self.augment_filters = AugmentFilters::default();
         for (slot, g) in of.into_iter().enumerate() {
@@ -1101,7 +1102,7 @@ impl Checker {
         let mut construct_signatures = resolved.declared_construct_signatures();
         let mut index_infos = resolved.declared_index_infos();
         let mut mapper = MapperId::NIL;
-        let mut named_members = List::NIL;
+        let mut named_members = NamedMembers::default();
         let mut lazy = LazyMembers::NIL;
         if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);

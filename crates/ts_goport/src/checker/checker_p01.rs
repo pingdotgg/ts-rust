@@ -1233,6 +1233,8 @@ pub struct Checker {
     pub(crate) alternative_module_import_misses: FxHashSet<(SymbolId, Node)>,
     /// Go `memberLayoutCache` (ts#64915).
     pub(crate) member_layouts: crate::checker::member_layout::MemberLayouts,
+    /// By `Properties::id` (`pair_properties`).
+    pub(crate) long_lists: FxHashMap<u32, crate::checker::relater_p2::LongList>,
     /// PERF: not in Go. See `MatchingReferenceMemo`.
     pub(crate) matching_reference_memo: crate::checker::flow_p2::MatchingReferenceMemo,
     /// flowskip1: the index and state of the flow walk skip (flow_skip.rs).
@@ -1653,6 +1655,7 @@ impl Checker {
             type_to_string_nodebuilder: None,
             named_members_scratch: Default::default(),
             member_layouts: Default::default(),
+            long_lists: Default::default(),
             alternative_module_import_misses: FxHashSet::default(),
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),
