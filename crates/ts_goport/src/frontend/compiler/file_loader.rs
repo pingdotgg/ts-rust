@@ -69,6 +69,8 @@ pub struct FileLoader {
     pub root_tasks: Vec<SubTask>,
     /// The diagnostics of the root files that failed (`TaskKind::FailedLookup`).
     pub root_diagnostics: Vec<Rc<ProcessingDiagnostic>>,
+    /// The root files from this index on got no stat (`missing_listed_root`).
+    first_listed_root: usize,
 
     pub total_file_count: Cell<i32>,
     pub lib_file_count: Cell<i32>,
@@ -277,6 +279,7 @@ pub fn process_all_program_files(
             root_files.len() + compiler_options.lib.as_ref().map_or(0, Vec::len),
         ),
         root_diagnostics: Vec::new(),
+        first_listed_root: root_files.len(),
         supported_extensions,
         supported_extensions_with_json_if_resolve_json_module,
         content_mapper_extensions: opts.config.content_mapper_extensions(),
@@ -352,7 +355,13 @@ pub fn process_all_program_files(
             // PERF (parload2): the cache of the early workers, which
             // resolved the root files with this config already.
             let early = super::files_parser::early_shared_resolution(&loader);
-            roots_are_listed = early.is_some();
+            // A redirect of a project reference comes after Go's stat.
+            roots_are_listed = early.is_some()
+                && loader
+                    .opts
+                    .config
+                    .resolved_project_reference_paths()
+                    .is_empty();
             let shared = early.unwrap_or_default();
             resolver.caches.shared = Some(SharedResolutionLink {
                 cache: shared.clone(),
@@ -391,13 +400,12 @@ pub fn process_all_program_files(
         )
     });
     // PERF: an early pool starts right after the config parse. So the glob
-    // listed its files just now, and Go's stat of each says that it exists.
-    // VS Code has 7,000: 10 ms.
-    let first_listed = if roots_are_listed {
-        root_files.len() - config.globbed_file_names().len()
-    } else {
-        root_files.len()
-    };
+    // listed its files just now, and a file that can be read needs no stat.
+    // The others get it later (`missing_listed_root`). VS Code has 7,000
+    // files: 10 ms.
+    if roots_are_listed {
+        loader.first_listed_root -= config.globbed_file_names().len();
+    }
     for (index, root_file) in root_files.iter().enumerate() {
         // ts#64159 (Go N' fileloader.go:210): the diagnostics name a root
         // file as the command line gave it.
@@ -405,7 +413,7 @@ pub fn process_all_program_files(
         loader.add_root_file_task(
             root_file,
             reference_text,
-            index >= first_listed,
+            index >= loader.first_listed_root,
             None,
             new_file_include_reason(
                 FileIncludeKind::ROOT_FILE,
@@ -936,6 +944,37 @@ impl FileLoader {
                 ));
         }
         self.root_tasks.push(root_task);
+    }
+
+    /// The diagnostic of `task`, which has no file, when it is a root file
+    /// that got no stat (`first_listed_root`): the stat of
+    /// `add_root_file_task` comes now. A listed file is not always there: its
+    /// name can have a backslash or bytes that are not UTF-8, or its
+    /// directory allows no access.
+    // PORT: not in Go.
+    pub fn missing_listed_root(&self, task: &ParseTask) -> Option<Rc<ProcessingDiagnostic>> {
+        let reason = task.include_reason.as_ref()?;
+        let FileIncludeData::Index(index) = reason.data else {
+            return None;
+        };
+        let index = index as usize;
+        // A `FailedLookup` has its diagnostic already.
+        if task.kind != TaskKind::File
+            || reason.kind != FileIncludeKind::ROOT_FILE
+            || index < self.first_listed_root
+        {
+            return None;
+        }
+        let reference_text = self.opts.config.root_file_name_for_diagnostic(index);
+        let (_, diagnostic) =
+            self.get_source_file_from_reference(&task.normalized_file_path, reference_text, false);
+        diagnostic.map(|diagnostic| {
+            new_explaining_processing_diagnostic(
+                task.include_reason.clone(),
+                diagnostic.message,
+                diagnostic.args,
+            )
+        })
     }
 
     // Go: fileloader.go:278 (*fileLoader).addAutomaticTypeDirectiveTasks
