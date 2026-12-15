@@ -16,12 +16,14 @@ use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
+use crate::switch::OfThreads;
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
 use goport_cell::map::HMap;
 use goport_cell::once::LazyLock;
 use goport_cell::shared::PairMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 // Go: checker/checker.go:53 TypeSystemEntity
 // PORT: Go `TypeSystemEntity any`. The Go callers of `pushTypeResolution`
@@ -808,6 +810,9 @@ pub struct Checker {
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: bool,
+    /// Not in Go. True when nobody needs the result of the running check of
+    /// all files any more (`fast_check::Pass`).
+    pub(crate) is_stopped: Option<OfThreads<AtomicBool>>,
     /// Not in Go: the last file that asked for the type of an `import()`, and
     /// whether it names `default` (`Checker::ask_import_default`).
     pub names_default: (Node, bool),
@@ -1083,6 +1088,7 @@ impl Checker {
             total_instantiation_count: 0,
             limit_decides: false,
             first_file_decides: false,
+            is_stopped: None,
             names_default: (Node::NIL, false),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
