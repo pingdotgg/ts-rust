@@ -1,6 +1,6 @@
 //! Port of internal/testutil/parsetestutil/parsetestutil.go.
 
-use ts_goport::ast::{NodeVisitorHooks, new_node_visitor, set_node_loc, source_file_diagnostics};
+use ts_goport::ast::{set_node_loc, source_file_diagnostics};
 use ts_goport::frontend::core_ext::get_script_kind_from_file_name;
 use ts_goport::frontend::parser::{SourceFileParseOptions, parse_source_file};
 use ts_goport::frontend::tspath::Path;
@@ -56,6 +56,22 @@ pub(crate) fn check_diagnostics_message(file: Node, message: &str) -> Result<(),
     match format_parse_diagnostics(file) {
         Some(text) => Err(format!("{message}{text}")),
         None => Ok(()),
+    }
+}
+
+/// Go `&ast.NodeVisitor{}` with a closure as `Visit`.
+pub(crate) struct VisitWith<'a> {
+    pub(crate) factory: &'a NodeFactory,
+    pub(crate) visit: &'a dyn Fn(Node) -> Node,
+}
+
+impl<'a> NodeVisitor<'a> for VisitWith<'a> {
+    fn visit(&mut self, node: Node) -> Node {
+        (self.visit)(node)
+    }
+
+    fn factory(&self) -> &'a NodeFactory {
+        self.factory
     }
 }
 

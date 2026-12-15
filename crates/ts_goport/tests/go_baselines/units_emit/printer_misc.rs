@@ -172,15 +172,27 @@ fn test_name_generation() {
 
 /// The visitor of TestNoTrailingCommaAfterTransform and
 /// TestTrailingCommaAfterTransform: it drops each `!` (NonNullExpression).
-fn strip_non_null(emit_context: &Rc<EmitContext>, file: Node) -> Node {
-    let mut visitor = emit_context.new_node_visitor(
-        |node: Node, v: &mut ts_goport::ast::NodeVisitor<'_, ()>| match node.kind() {
+struct StripNonNull<'a>(&'a EmitContext);
+
+impl<'a> NodeVisitor<'a> for StripNonNull<'a> {
+    fn visit(&mut self, node: Node) -> Node {
+        match node.kind() {
             SyntaxKind::NonNullExpression => node.expression(),
-            _ => node.visit_each_child(v),
-        },
-        (),
-    );
-    visitor.visit_source_file(file)
+            _ => self.visit_each_child(node),
+        }
+    }
+
+    fn factory(&self) -> &'a NodeFactory {
+        self.0.factory().as_node_factory()
+    }
+
+    fn emit_context(&self) -> Option<&'a EmitContext> {
+        Some(self.0)
+    }
+}
+
+fn strip_non_null(emit_context: &EmitContext, file: Node) -> Node {
+    visit_source_file(&mut StripNonNull(emit_context), file)
 }
 
 // Go: printer/printer_test.go:2466 TestNoTrailingCommaAfterTransform

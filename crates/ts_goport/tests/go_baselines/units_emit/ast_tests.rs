@@ -2,7 +2,7 @@
 //! positionmap_test.go.
 
 use super::Subtests;
-use super::parsetestutil::parse_type_script;
+use super::parsetestutil::{VisitWith, parse_type_script};
 use ts_goport::ast::compute_position_map;
 use ts_goport::diagnostics::Message;
 use ts_goport::frontend::core_ext::get_script_kind_from_file_name;
@@ -18,7 +18,7 @@ fn get_children(node: Node) -> Vec<Node> {
     let children = RefCell::new(Vec::new());
     VisitWith {
         factory: &NodeFactory::new(),
-        visit: &|_, node| {
+        visit: &|node| {
             children.borrow_mut().push(node);
             node
         },

@@ -252,10 +252,10 @@ impl ts_goport::printer::EmitResolver for NilResolver {
 /// Context: emitContext}`: no emit resolver and no resolver. The other
 /// fields have their Go zero values (ts#64581: no rewrites,
 /// `CaseInsensitive`).
-pub(crate) fn transform_options(
+pub(crate) fn transform_options<'a>(
     compiler_options: &'static CompilerOptions,
-    emit_context: &EmitContext,
-) -> TransformOptions<'_> {
+    emit_context: &'a EmitContext,
+) -> TransformOptions<'a> {
     TransformOptions {
         context: emit_context,
         compiler_options,

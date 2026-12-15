@@ -11,6 +11,7 @@
 
 use super::Subtests;
 use crate::support::baseline;
+use crate::units_emit::parsetestutil::VisitWith;
 use std::cell::Cell;
 use std::sync::Arc;
 use ts_goport::api::encoder::{
@@ -23,8 +24,8 @@ use ts_goport::api::encoder::{
 };
 use ts_goport::ast::{
     ContentMapperSourceFileInfo, FileText, MappedDiagnosticDirective,
-    MappedDiagnosticDirectivePolicy, NodeVisitor, NodeVisitorHooks, SourceFile, TextRange,
-    go_data_name, new_node_visitor, source_file_file_name, source_file_info, source_file_text,
+    MappedDiagnosticDirectivePolicy, NodeFactory, NodeVisitor, SourceFile, TextRange, go_data_name,
+    source_file_file_name, source_file_info, source_file_text,
 };
 use ts_goport::astdata::SyntaxKind;
 use ts_goport::core::Node;
@@ -872,7 +873,7 @@ fn test_decode_nodes_subtree_round_trip() {
     let func_node: Cell<Node> = Cell::new(Node::NIL);
     let mut visitor = VisitWith {
         factory: &NodeFactory::new(),
-        visit: &|_, node| {
+        visit: &|node| {
             if node.kind() == SyntaxKind::FunctionDeclaration && func_node.get().is_nil() {
                 func_node.set(node);
             }
