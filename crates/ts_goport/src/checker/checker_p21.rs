@@ -1993,13 +1993,15 @@ pub const AUGMENT_CALLABLE: usize = 1;
 pub const AUGMENT_NEWABLE: usize = 2;
 pub const AUGMENT_OBJECT: usize = 3;
 
-/// An object type with a complete member table. For it, a lookup in that
-/// table is all that `get_property_of_type` does before the augment lookups.
+/// An object type with a complete member table that is its own apparent
+/// type. For it, a lookup in that table is all that `get_property_of_type`
+/// does before the augment lookups.
 #[inline(always)]
 fn is_resolved_plain_object(t: TypeId) -> bool {
     t.flags().intersects(TypeFlags::OBJECT)
-        && t.object_flags() & (ObjectFlags::MAPPED | ObjectFlags::MEMBERS_RESOLVED)
-            == ObjectFlags::MEMBERS_RESOLVED
+        && t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
+        && (!t.object_flags().intersects(ObjectFlags::MAPPED)
+            || t.as_mapped_type().resolved_apparent_type() == t)
 }
 
 /// True when `prop`, found in the member table of `t`, is the property (see
