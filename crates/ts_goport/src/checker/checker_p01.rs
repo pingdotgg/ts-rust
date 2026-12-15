@@ -1239,6 +1239,8 @@ pub struct Checker {
     pub(crate) fast_never_order: bool,
     /// Not in Go. Set once at creation.
     pub(crate) shared_rules: crate::checker::shared_rules::SharedRules,
+    #[cfg(feature = "stress")]
+    pub(crate) stress: crate::checker::stress::Stress,
     /// Go `freePropertyCounts` (checker.go:694): the empty count maps that
     /// `some_property_reduces_to_never` reuses
     /// (`get_temporary_property_counts`).
@@ -1636,6 +1638,8 @@ impl Checker {
             union_subset_answers: FxHashMap::default(),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             shared_rules: crate::checker::shared_rules::SharedRules::from_env(),
+            #[cfg(feature = "stress")]
+            stress: crate::checker::stress::Stress::default(),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
             instantiations: CacheKeyMap::default(),

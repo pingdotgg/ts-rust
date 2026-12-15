@@ -1661,6 +1661,8 @@ impl Checker {
     pub fn add_diagnostic(&mut self, diagnostic: Diagnostic) -> Option<&mut Diagnostic> {
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
+            #[cfg(feature = "stress")]
+            self.stress_error(&diagnostic);
             return Some(self.diagnostics.add(diagnostic));
         }
         None
@@ -1689,6 +1691,8 @@ impl Checker {
         let diagnostic = new_diagnostic_for_node(location, message, args);
         // Inlined `c.addDiagnostic`, so the discarded diagnostic can be returned.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
+            #[cfg(feature = "stress")]
+            self.stress_error(&diagnostic);
             return self.diagnostics.add(diagnostic).clone();
         }
         diagnostic

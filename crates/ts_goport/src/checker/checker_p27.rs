@@ -1404,6 +1404,8 @@ impl Checker {
                 | ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES
                 | ObjectFlags::MEMBERS_RESOLVED,
         ));
+        #[cfg(feature = "stress")]
+        self.stress.add_type(t);
         if let Some(tracer) = self.tracer {
             tracer.record_type(t);
         }

@@ -46,6 +46,7 @@ flate2 = "=1.1.10"
 
 [features]
 noembed = ["goport_util/noembed"]
+stress = []
 
 [lints]
 workspace = true

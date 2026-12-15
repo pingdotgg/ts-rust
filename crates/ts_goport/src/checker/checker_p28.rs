@@ -365,6 +365,8 @@ impl Checker {
     ) -> SignatureId {
         self.signature_count += 1;
         let sig = SignatureId::alloc(&self.heap);
+        #[cfg(feature = "stress")]
+        self.stress.signatures.push(sig);
         sig.set_id(self.signature_count);
         sig.set_flags(flags);
         sig.set_declaration(declaration);

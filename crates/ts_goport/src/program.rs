@@ -3029,9 +3029,13 @@ fn start_checker_group_do(
                         })
                         .collect()
                 });
-                mine.into_iter()
+                let results = mine
+                    .into_iter()
                     .map(|(i, file)| (i, cb(checker, file)))
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                #[cfg(feature = "stress")]
+                checker.stress_end();
+                results
             })
         })
         .collect();
