@@ -1146,7 +1146,7 @@ pub(super) fn take_checker_split(program: &NewProgram, checker_count: usize) -> 
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
     }
     if crate::fast_mode::shares_files()
-        && (checker_count > 1 || crate::fast_mode::store_workers() > 0)
+        && (checker_count > 1 || crate::fast_mode::store())
     {
         let skip_lib_check = program.options().skip_lib_check.is_true();
         return SplitInputs::of(program).fast_split(checker_count, skip_lib_check, |resolved| {

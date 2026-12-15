@@ -1206,7 +1206,7 @@ impl Checker {
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
         let fixed = Fixed::new(program, &files);
-        let store = crate::fast_mode::store();
+        let store = crate::program::uses_store();
         let mut c = Checker::with_start(checker_index, Start::new(fixed, store));
         // Go: compiler/checkerpool.go:375 makes the tracer when the pool
         // has a tracing session; NewChecker stores it (checker.go:941).

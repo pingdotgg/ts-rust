@@ -173,20 +173,24 @@ pub fn shares_files() -> bool {
     !cfg!(target_family = "wasm") && enabled() && ONE_PROGRAM.load(Ordering::Relaxed)
 }
 
-/// True when each lazy fact of a checker goes through a frame
-/// (`checker/frames.rs`): fast mode with `GOPORT_STORE=1`, until it is a part
-/// of fast mode.
+/// True when the threads of a check share one store of types
+/// (`checker/worker.rs`): with `GOPORT_STORE=1`, until it is a part of fast
+/// mode. `program::uses_store` says it for a program.
 pub fn store() -> bool {
-    enabled() && std::env::var("GOPORT_STORE").as_deref() == Ok("1")
+    shares_files() && std::env::var("GOPORT_STORE").as_deref() == Ok("1")
 }
 
-/// Tests of the store: how many workers each thread has in place of its
-/// checker (`checker/worker.rs`). They take the files in turn, so a value that
-/// depends on the worker shows without threads.
+/// Tests of the store: the number of its threads.
+fn store_threads() -> Option<usize> {
+    let threads = std::env::var("GOPORT_STORE_THREADS").ok()?;
+    Some(threads.parse().expect("a number"))
+}
+
+/// Tests of the store: how many workers a thread has. They take its files in
+/// turn, so a value that depends on the worker shows without threads.
 pub fn store_workers() -> usize {
     let workers = std::env::var("GOPORT_STORE_WORKERS");
-    let workers = workers.map_or(0, |workers| workers.parse().expect("a number"));
-    if store() { workers } else { 0 }
+    workers.map_or(1, |workers| workers.parse().expect("a number"))
 }
 
 /// Tests of the store: how a pass takes its files. `rev`, a seed, or `@` and
@@ -224,6 +228,11 @@ pub fn random_split() -> Option<u64> {
 pub fn checker_count(size: Size) -> usize {
     if BUILD.load(Ordering::Relaxed) {
         return 4;
+    }
+    if store()
+        && let Some(threads) = store_threads()
+    {
+        return threads;
     }
     static CORES: OnceLock<(usize, usize)> = OnceLock::new();
     let (cores, for_repeated_work) = *CORES.get_or_init(|| {

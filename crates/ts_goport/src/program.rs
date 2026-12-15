@@ -2715,14 +2715,18 @@ fn create_checkers() -> CheckerPool {
 }
 
 /// True when the checkers of the current program are workers of a store
-/// (`checker/worker.rs`). Only when the check is all that the process does.
-fn uses_store() -> bool {
+/// (`checker/worker.rs`). Only when the check of the files is all that the
+/// process does with them: what comes after it (emit, declarations, build
+/// info) asks a checker about facts that a worker forgets with the file.
+pub(crate) fn uses_store() -> bool {
     let options = options();
-    crate::fast_mode::shares_files()
-        && crate::fast_mode::store_workers() > 0
+    crate::fast_mode::store()
         && options.no_emit.is_true()
         && !options.get_emit_declarations()
         && !options.is_incremental()
+        // These print or collect what each checker does.
+        && crate::tracing::get().is_none()
+        && crate::effect::rulerunner::enabled_options(options).is_none()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
@@ -2744,21 +2748,36 @@ fn restart_checkers() {
 #[cfg(not(target_family = "wasm"))]
 fn start_checkers(count: usize) -> CheckerPool {
     let store = uses_store();
+    // The checkers of a store go on after one start, which the first makes.
+    let (mut give, take): (Vec<_>, Vec<_>) = (1..count)
+        .map(|_| crate::gostd::chan::channel::<crate::checker::worker::Start>())
+        .unzip();
+    let mut take = take.into_iter();
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
             let (sender, receiver) = crate::gostd::chan::channel::<Job>();
             let seed = WorkerSeed::take();
+            let start = if store && index > 0 { take.next() } else { None };
+            let give = std::mem::take(&mut give);
             let thread = crate::core::GoThread::new()
                 .name(format!("checker-{index}"))
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    let mut checker = Box::new(Checker::new(index));
-                    if store {
+                    let mut checker = Box::new(match start {
+                        // Else the first thread has a panic.
+                        Some(start) => match start.recv() {
+                            Ok(start) => Checker::with_start(index, start),
+                            Err(_) => return,
+                        },
+                        None => Checker::new(index),
+                    });
+                    if store && index == 0 {
                         checker.end_start();
-                        let worker = Box::new(checker.worker());
-                        // Its heap holds the objects of the start.
-                        std::mem::forget(std::mem::replace(&mut checker, worker));
+                        for give in give {
+                            let _ = give.send(checker.start());
+                        }
+                        checker = checker.into_worker();
                     }
                     WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
                     WORKER_INDEX.with(|slot| slot.set(Some(index)));
@@ -2788,7 +2807,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         worked: false,
-        store: uses_store(),
+        store,
     }
 }
 
@@ -2801,7 +2820,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         split: None,
         pass: None,
         worked: false,
-        store: uses_store(),
+        store: false,
     }
 }
 

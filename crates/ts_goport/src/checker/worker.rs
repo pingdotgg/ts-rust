@@ -31,6 +31,12 @@ pub(crate) struct Start {
     pub foreign_nodes: Option<Arc<ForeignNodes>>,
 }
 
+// The first checker sends it to the threads of the others.
+const _: () = {
+    const fn is_send<T: Send>() {}
+    is_send::<Start>();
+};
+
 impl Start {
     /// For a checker that has made nothing yet. `store`: its tables are for
     /// other workers, too.
@@ -104,6 +110,19 @@ impl Checker {
     /// Another checker with the same start and the same tables.
     pub(crate) fn worker(&self) -> Checker {
         Checker::with_start(self.id as usize - 1, self.start())
+    }
+
+    /// This checker has made the start, and it goes on as a worker.
+    pub(crate) fn into_worker(self: Box<Self>) -> Box<Checker> {
+        let mut worker = Box::new(self.worker());
+        // The statistics count the start once.
+        worker.type_count = self.type_count;
+        worker.symbol_count = self.symbol_count;
+        worker.signature_count = self.signature_count;
+        worker.total_instantiation_count = self.total_instantiation_count;
+        // Its heap holds the objects of the start.
+        std::mem::forget(self);
+        worker
     }
 
     /// The start for one more checker.
