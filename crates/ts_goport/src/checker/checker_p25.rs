@@ -35,7 +35,14 @@ impl Checker {
         if outer_type_parameters.is_nil() {
             outer_type_parameters = self.outer_type_parameters_of_declaration(t, target);
             if !is_reference {
-                target.set_instantiation_parameters(outer_type_parameters);
+                // `pad_object_literal_type` copies the flags of an instantiated
+                // type, but not its target. Go stops when it needs the target.
+                if target.is_nil() && outer_type_parameters.is_empty() {
+                    return t;
+                }
+                target
+                    .as_object_type()
+                    .set_instantiation_parameters(outer_type_parameters);
             }
         }
         if outer_type_parameters.is_empty() {
