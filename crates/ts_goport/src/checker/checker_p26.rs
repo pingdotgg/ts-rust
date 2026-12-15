@@ -1116,6 +1116,12 @@ impl Checker {
     // Go: checker/checker.go:24484 getEnumMemberValue
     pub fn get_enum_member_value(&mut self, node: Node) -> EvaluatorResult {
         self.compute_enum_member_values(node.parent());
+        let value = self.find_enum_member_links(node).value();
+        if self.get_optional(value).is_nil() {
+            // A circle of enums: the running computation of the parent did not
+            // come to `node`. Who enters the circle here gets a value.
+            self.reach_limit();
+        }
         self.enum_member_value(node)
     }
 

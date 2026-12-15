@@ -728,6 +728,12 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.depends_on(self.time);
     }
 
+    /// True when the private value of the place says "this is being computed".
+    #[must_use]
+    pub fn is_unfinished(&self, code: u64) -> bool {
+        (self.find(code)).is_some_and(|at| self.privates[at].unfinished)
+    }
+
     /// The place has no private value any more, for the running computation.
     pub fn forget(&mut self, code: u64, place: P) {
         if self.find(code).is_some() {

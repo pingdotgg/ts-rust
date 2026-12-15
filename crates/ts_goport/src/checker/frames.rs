@@ -1641,6 +1641,12 @@ impl Checker {
         }
     }
 
+    /// True when `get` finds the value that a running computation has put there
+    /// for itself (`set_unfinished`, `show_part`). False in exact mode.
+    pub(crate) fn is_unfinished<S: Slot>(&self, slot: S) -> bool {
+        self.shares() && self.frames.values.is_unfinished(slot.code())
+    }
+
     /// The value of a fact when it is final, or nil. For a cache that lives
     /// longer than the running computation.
     #[inline(always)]

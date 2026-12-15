@@ -254,7 +254,16 @@ impl Checker {
         let table = self
             .members_and_exports_links(symbol)
             .table(resolution_kind);
-        let mut resolved = self.get(table);
+        let mut resolved = self.get_final(table);
+        if resolved.is_some() {
+            return resolved;
+        }
+        resolved = self.get(table);
+        if resolved.is_some() && self.is_unfinished(table) {
+            // The type of a late name asks for the table that shall have it.
+            // Who starts with the type gets another answer.
+            self.reach_limit();
+        }
         if resolved.is_nil() {
             let frame = self.begin();
             let mut early_symbols = symbol.exports();
