@@ -658,8 +658,8 @@ fn js_doc_comment_has_stability_tag(mut comment_text: &str) -> bool {
 }
 
 /// PORT: Go `node.FunctionLikeData() != nil`. These are the node kinds whose
-/// Go data embeds `FunctionLikeBase` (as `has_function_like_data_p4` in
-/// `ast/utilities_p4.rs`, which is private).
+/// Go data embeds `FunctionLikeBase` (as `has_function_like_data` in
+/// `ast/node.rs`, which is private).
 pub fn api_stability_has_function_like_data(node: Node) -> bool {
     matches!(
         node.kind(),

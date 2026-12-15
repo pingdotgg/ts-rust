@@ -239,8 +239,7 @@ pub fn is_multi_program() -> bool {
 }
 
 /// Installs the program of a one-program process and makes it current on
-/// this thread. Call once. The caller publishes the files of the program
-/// first (`crate::ast::publish_file_stores`).
+/// this thread. Call once.
 pub fn set_prog(program: &'static GoProgram) {
     assert!(
         !MULTI.load(std::sync::atomic::Ordering::SeqCst),

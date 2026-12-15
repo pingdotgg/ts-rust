@@ -88,10 +88,12 @@ impl Checker {
 
     /// PERF, not in Go: moves when the checker makes, instantiates or reports
     /// something, starts a flow analysis, or reads a value that can still
-    /// change. A sum: each part only grows. When it is equal before and after
-    /// an evaluation, the next one gives the same answer and has no effect, if
-    /// the contextual types and the inference contexts on the stacks are the
-    /// same. So it does not have to run.
+    /// change. A sum: during an evaluation no part gets smaller (the callbacks
+    /// are emptied only at the end of a file, and `make_lazy_member` takes back
+    /// only what it counted just before). When it is equal before and after an
+    /// evaluation, the next one gives the same answer and has no effect, if the
+    /// contextual types and the inference contexts on the stacks are the same.
+    /// So it does not have to run.
     #[inline]
     pub(crate) fn effects(&self) -> u64 {
         u64::from(self.type_count)

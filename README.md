@@ -361,9 +361,11 @@ with `tsc-rs` 0.1.0 and R179 on Linux.
 
 ## Development
 
-`crates/ts_goport` is the compiler. It has three parts crates in `crates/ts_goport/parts`:
+`crates/ts_goport` is the compiler. It has four parts crates in `crates/ts_goport/parts`:
 `goport_core` (everything below the language service), `goport_util` and `goport_lsproto`. Their
-files stay in `crates/ts_goport/src`. It uses the lib files in `crates/ts_goport/libs`.
+files stay in `crates/ts_goport/src`. The fourth, `goport_cell`, is the kernel: the heap of the
+nodes, symbols and types, the allocator, the shared containers, and all code with `unsafe`. The
+compiler uses the lib files in `crates/ts_goport/libs`.
 `tools/ts_ast_codegen` generates `crates/ts_goport/src/ast/ast_generated.rs` and
 `crates/ts_goport/src/astdata/syntax_kind.rs`, and
 `tools/ts_diagnostics_codegen` generates `crates/ts_goport/src/diagnostics/catalog.rs` and
@@ -395,8 +397,7 @@ CI builds and tests `x86_64-pc-windows-msvc` (the Windows job of
 - Install Rust with the MSVC toolchain (rustup's default on Windows) and the Visual Studio Build
   Tools (C++ workload).
 - Clone with LF line endings: `git clone -c core.autocrlf=false ...`. `.gitattributes` forces LF
-  for `*.rs`, `*.sh` and the bundled libs (the lib snapshot tests hash their bytes), but the test
-  fixtures need LF too.
+  for `*.rs`, `*.sh` and the bundled libs, but the test fixtures need LF too.
 - Use `cargo` directly. `scripts/run-cargo-capped.sh` needs `systemd-run`.
 - Run the tests with `RUST_TEST_THREADS=1`, as CI and `goport-tests.sh` do. The Go baseline tests
   need `TS_GO_REPO` and Node, as on Linux (see the CI job for the setup).
