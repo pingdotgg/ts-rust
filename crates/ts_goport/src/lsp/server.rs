@@ -1935,7 +1935,7 @@ impl ServerShared {
                             continue;
                         }
                     };
-                    let resp = self.handle_initialize(ctx, Some(&params), req)?;
+                    let resp = self.handle_initialize(ctx, Some(params), req)?;
                     self.send_result(req.id.clone(), Box::new(resp))?;
                 } else {
                     self.send_error(
@@ -2690,7 +2690,12 @@ static HANDLERS: LazyLock<HandlerMap> = LazyLock::new(|| {
         |s: &Rc<Server>,
          ctx: &Context,
          params: Option<&lsproto::InitializeParams>,
-         req: &Rc<lsproto::RequestMessage>| s.shared.handle_initialize(ctx, params, req),
+         req: &Rc<lsproto::RequestMessage>| {
+            // The server keeps the params. Decode them again: a clone of
+            // them is 8 KB of code.
+            let params = params.map(|_| lsproto::unmarshal_params(req)).transpose()?;
+            s.shared.handle_initialize(ctx, params, req)
+        },
     );
     register_notification_handler(
         &mut handlers,
@@ -3466,7 +3471,7 @@ impl ServerShared {
     pub fn handle_initialize(
         self: &Arc<Self>,
         _ctx: &Context,
-        params: Option<&lsproto::InitializeParams>,
+        params: Option<lsproto::InitializeParams>,
         _req: &lsproto::RequestMessage,
     ) -> Result<lsproto::InitializeResponse, GoError> {
         if self.initialize_params.get().is_some() {
@@ -3476,7 +3481,7 @@ impl ServerShared {
         self.init_started.store(true, Ordering::SeqCst);
 
         let params = params.unwrap_or_else(|| crate::core::go_nil_dereference());
-        let _ = self.initialize_params.set(params.clone());
+        let params = self.initialize_params.get_or_init(|| params);
         // The spec types initializationOptions as nullable; treat both null and an
         // absent value as empty options so the rest of the server can read fields
         // off s.initializationOptions without nil-checking the container.

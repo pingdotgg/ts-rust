@@ -1085,7 +1085,7 @@ fn build_program(
     // per-file part on two threads while this thread makes and publishes
     // the Go files (`TableParts::build`). Port only: Go has no tables.
     let parts = if replaced.is_none() {
-        Some(TableParts::build(np, publish))
+        Some(TableParts::build(np, Box::new(publish)))
     } else {
         publish();
         None
@@ -1135,7 +1135,7 @@ fn build_program(
             (tables, common_source_directory)
         }
         _ => {
-            let parts = parts.unwrap_or_else(|| TableParts::build(np, || ()));
+            let parts = parts.unwrap_or_else(|| TableParts::build(np, Box::new(|| ())));
             let tables = full_tables_of(np, previous_shared, parts);
             let common_source_directory = intern_program_str(&common_source_directory_of(np));
             (tables, common_source_directory)
@@ -1278,7 +1278,7 @@ fn replaced_files<'a>(
 /// frontend program and shared state of the version that `np` was updated
 /// from (`GoSharedState::new`).
 fn full_tables(np: &NewProgram, previous: Option<(&NewProgram, &GoSharedState)>) -> VersionTables {
-    full_tables_of(np, previous, TableParts::build(np, || ()))
+    full_tables_of(np, previous, TableParts::build(np, Box::new(|| ())))
 }
 
 /// `full_tables` of `np` with its per-file part `parts`.
@@ -1328,7 +1328,7 @@ impl TableParts {
     /// built on this thread); `beside` must not change the program.
     // PERF (serialgap1): in build_program `beside` makes and publishes the
     // Go files (VS Code: the two parts took 6.9 ms of the 16 ms build).
-    fn build(np: &NewProgram, beside: impl FnOnce()) -> TableParts {
+    fn build(np: &NewProgram, beside: Box<dyn FnOnce() + '_>) -> TableParts {
         let files = np.source_files();
         let source_file_order: Vec<usize> = files.iter().map(|file| file.store).collect();
         let paths: Vec<&GoPath> = files.iter().map(|file| file.path()).collect();
@@ -2369,7 +2369,7 @@ pub(super) mod tests {
         assert!(np.files_by_path().len() > np.source_files().len());
         let parts = || {
             let mut beside = false;
-            let parts = TableParts::build(&np, || beside = true);
+            let parts = TableParts::build(&np, Box::new(|| beside = true));
             assert!(beside);
             (
                 parts.source_file_order,

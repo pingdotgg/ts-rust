@@ -1026,31 +1026,33 @@ fn with_tables<R>(f: impl FnOnce(&VersionTables) -> R) -> R {
         TablesSlot::Leaked(tables) => return f(tables),
         TablesSlot::Version(slot) => slot,
     };
+    let (mut f, mut result) = (Some(f), None);
+    with_version_tables(program.id, slot, &mut |tables| {
+        result = f.take().map(|f| f(tables));
+    });
+    result.expect("the function ran")
+}
+
+/// `with_tables` for a program version, one copy for all functions.
+#[inline(never)]
+fn with_version_tables(
+    id: u32,
+    slot: &Mutex<Option<Arc<VersionTables>>>,
+    f: &mut dyn FnMut(&VersionTables),
+) {
     TABLES.with(|cache| {
         if let Ok(cached) = cache.try_borrow()
-            && let Some((id, tables)) = &*cached
-            && *id == program.id
+            && let Some((cached_id, tables)) = &*cached
+            && *cached_id == id
         {
             return f(tables);
         }
-        f(&cache_tables(cache, program.id, slot))
-    })
-}
-
-/// The tables in `slot` of program version `id`, also put in the cache of
-/// this thread when no caller reads it.
-#[cold]
-#[inline(never)]
-fn cache_tables(
-    cache: &RefCell<Option<(u32, Arc<VersionTables>)>>,
-    id: u32,
-    slot: &Mutex<Option<Arc<VersionTables>>>,
-) -> Arc<VersionTables> {
-    let tables = slot_tables(id, slot);
-    if let Ok(mut cached) = cache.try_borrow_mut() {
-        *cached = Some((id, Arc::clone(&tables)));
-    }
-    tables
+        let tables = slot_tables(id, slot);
+        if let Ok(mut cached) = cache.try_borrow_mut() {
+            *cached = Some((id, Arc::clone(&tables)));
+        }
+        f(&tables);
+    });
 }
 
 /// The tables in `slot` of program version `id`. Panics when the version
