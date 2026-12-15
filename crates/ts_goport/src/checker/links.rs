@@ -18,6 +18,7 @@
 //! a nil handle reads as zeros. The other methods make the struct, as Go
 //! `Get` does. All access is through the methods of `Checker` here.
 
+use crate::checker::emit_resolver_p1::JSXLinks;
 use crate::prelude::*;
 use goport_cell::heap::EMPTY;
 use goport_cell::index::IndexTable;
@@ -142,6 +143,14 @@ impl MembersAndExportsLinks {
         } else {
             self.set_members(table);
         }
+    }
+}
+
+impl ModuleSymbolLinks {
+    /// Go `links.typeOnlyExportStarMap[name]`.
+    #[must_use]
+    pub fn type_only_export_star(self, name: &str) -> Node {
+        self.type_only_export_star_map().get_str(name).declaration()
     }
 }
 

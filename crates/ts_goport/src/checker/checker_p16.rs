@@ -1449,10 +1449,7 @@ impl Checker {
             let exports = self.get_exports_of_symbol(symbol);
             let export_symbol = exports.get(name);
             let resolved = self.resolve_symbol_ex(export_symbol, dont_resolve_alias);
-            let export_star_declaration = self.find_module_symbol_links(symbol).type_only_export_star_map()
-                .get(name_text)
-                .copied()
-                .unwrap_or(Node::NIL);
+            let export_star_declaration = self.find_module_symbol_links(symbol).type_only_export_star(name_text);
             self.mark_symbol_of_alias_declaration_if_type_only(specifier, export_star_declaration);
             return resolved;
         }

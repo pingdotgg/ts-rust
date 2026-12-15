@@ -496,9 +496,7 @@ impl Checker {
                 if !include_type_only_members
                     && t_symbol.is_some()
                     && t_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
-                    && self.find_module_symbol_links(t_symbol).type_only_export_star_map()
-                        .get(name.text())
-                        .is_some_and(|n| n.is_some())
+                    && self.find_module_symbol_links(t_symbol).type_only_export_star(name.text()).is_some()
                 {
                     // If this is the type of a module, `resolved.members.get(name)` might have effectively skipped over
                     // an `export type * from './foo'`, leaving `symbolIsValue` unable to see that the symbol is being

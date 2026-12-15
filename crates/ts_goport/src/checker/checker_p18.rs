@@ -4,6 +4,7 @@
 //! `getTypeForVariableLikeDeclaration`).
 
 use crate::prelude::*;
+use goport_cell::table::NameMap;
 
 // Go: checker/checker.go:16549 ExportCollision
 // PERF: Go stores `specifierText`, the text of the first export node's
@@ -29,8 +30,7 @@ struct ExportsOfModuleVisitState {
     visited_symbols: Vec<SymbolId>,
     // PERF: interned names, so collecting them copies no text.
     non_type_only_names: FxHashSet<Name>,
-    // PORT: Go nil map is an empty map; Go only reads it with lookups.
-    type_only_export_star_map: FxHashMap<String, Node>,
+    type_only_export_star_map: NameMap<StarExport>,
 }
 
 // Go: checker/utilities.go:218 entityNameToString
@@ -530,13 +530,13 @@ impl Checker {
     pub fn get_exports_of_module_worker(
         &mut self,
         module_symbol: SymbolId,
-    ) -> (SymbolTable, FxHashMap<String, Node>) {
+    ) -> (SymbolTable, NameMap<StarExport>) {
         let mut module_symbol = module_symbol;
         let size_hint = module_symbol.exports().len();
         let mut state = ExportsOfModuleVisitState {
             visited_symbols: Vec::new(),
             non_type_only_names: FxHashSet::with_capacity_and_hasher(size_hint, Default::default()),
-            type_only_export_star_map: FxHashMap::default(),
+            type_only_export_star_map: NameMap::NIL,
         };
         let mut original_module = SymbolId::NIL;
         if module_symbol.is_some() {
@@ -577,7 +577,7 @@ impl Checker {
             }
         }
         for name in &state.non_type_only_names {
-            state.type_only_export_star_map.remove(name.as_str());
+            state.type_only_export_star_map.remove(name.0);
         }
         (exports, state.type_only_export_star_map)
     }
@@ -676,10 +676,15 @@ impl Checker {
             self.extend_export_symbols(symbols, nested_symbols, None, Node::NIL);
         }
         if export_star.is_some() && export_star.is_type_only() {
+            if state.type_only_export_star_map.is_nil() {
+                state.type_only_export_star_map = NameMap::new(&self.heap, 0);
+            }
+            let star = StarExport::alloc(&self.heap);
+            star.set_declaration(export_star);
             for (name, _) in symbols {
                 state
                     .type_only_export_star_map
-                    .insert(name.to_string(), export_star);
+                    .set(&self.heap, name.0, star);
             }
         }
         symbols

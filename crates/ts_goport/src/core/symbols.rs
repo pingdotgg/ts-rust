@@ -3,6 +3,7 @@
 //! of their file or, for the symbols that a checker makes, of the checker.
 
 use super::{FlowFlags, Node};
+use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;

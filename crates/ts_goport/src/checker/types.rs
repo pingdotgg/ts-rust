@@ -15,7 +15,9 @@
 //! write them like Go code in the same package does.
 
 use crate::prelude::*;
+use goport_cell::heap_struct;
 use goport_cell::list::List;
+use goport_cell::table::NameMap;
 
 // Go: checker/types.go:37 IndexKind
 // PORT: `flags.rs` was generated at an older pin, so this enum (ts#64264) is
