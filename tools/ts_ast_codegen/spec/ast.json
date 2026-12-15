@@ -2097,6 +2097,7 @@
             "NotEmittedTypeElement": {
                 "extends": [
                     "NodeBase",
+                    "DeclarationBase",
                     "TypeElementBase"
                 ]
             },
@@ -4197,6 +4198,7 @@
             "JsxSpreadAttribute": {
                 "extends": [
                     "ObjectLiteralElementBase",
+                    "DeclarationBase",
                     "NodeBase"
                 ],
                 "members": [

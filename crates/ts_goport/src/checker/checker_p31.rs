@@ -221,9 +221,22 @@ impl Checker {
         if t.object_flags()
             .intersects(ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED)
         {
+            self.infer_memo.read(t.bits());
             return self.cached_types.get(&key).copied().unwrap_or_default();
         }
         t.set_object_flags(t.object_flags() | ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED);
+        self.infer_memo.open_record(t.bits());
+        let base = self.compute_single_base(t);
+        self.infer_memo.close_record();
+        if base.is_some() {
+            self.cached_types.insert(key, base);
+        }
+        base
+    }
+
+    /// The rest of `get_single_base_for_non_augmenting_subtype`.
+    fn compute_single_base(&mut self, t: TypeId) -> TypeId {
+        let target = t.target();
         if target.object_flags().intersects(ObjectFlags::CLASS) {
             let base_type_node = self.get_base_type_node_of_class(target);
             // A base type expression may circularly reference the class itself (e.g. as an argument to function call), so we only
@@ -259,7 +272,6 @@ impl Checker {
                 false,
             );
         }
-        self.cached_types.insert(key, instantiated_base);
         instantiated_base
     }
 
@@ -328,9 +340,10 @@ impl Checker {
         let members = self.transform_type_of_members(t, &mut |c: &mut Checker, pt: TypeId| {
             c.get_regular_type_of_object_literal(pt)
         });
-        let regular = self.new_anonymous_type(
+        let regular = self.new_anonymous_type_ex(
             t.symbol(),
             members,
+            true, /*in_order*/
             &resolved.call_signatures(),
             &resolved.construct_signatures(),
             &resolved.index_infos(),

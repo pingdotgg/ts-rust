@@ -23,8 +23,7 @@ use std::sync::OnceLock;
 // expression, `instantiate_type_with_alias`): with fewer instantiations, a
 // TS2589 that Go reports can go away, and the types after it can change.
 pub fn fast_never_order_from_env() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
+    crate::read_once!(bool, crate::fast_mode::part("GOPORT_FAST_NEVER_ORDER"))
 }
 
 /// Go `temporaryPropertyCounts` (utilities.go:936): the declaration count of
@@ -248,6 +247,7 @@ impl Checker {
                         .set(&self.heap, name, nested);
                 }
             }
+            lazy::replaces(cache.get(name), prop);
             cache.set(&self.heap, name, prop);
         }
         prop
@@ -603,7 +603,7 @@ impl Checker {
         );
         result.set_declarations(self.list(&declarations));
         if !has_non_uniform_value_declaration && first_value_declaration.is_some() {
-            result.set_value_declaration(first_value_declaration);
+            result.set_value_declaration(&self.heap, first_value_declaration);
             // Inherit information about parent type.
             let parent = first_value_declaration.symbol().parent();
             result.set_parent(parent);
@@ -696,7 +696,7 @@ impl Checker {
         );
         symbol.set_declarations(source.declarations());
         symbol.set_parent(source.parent());
-        symbol.set_value_declaration(source.value_declaration());
+        symbol.set_value_declaration(&self.heap, source.value_declaration());
         // Go reads the links of `symbol` before those of `source`.
         let links = self.new_value_symbol_links(symbol);
         links.set_resolved_type(t);
@@ -925,14 +925,12 @@ impl Checker {
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED)
             {
                 t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED);
-                // The flag can be seen before the answer.
-                self.infer_memo.partial += 1;
-                if !self.is_mapping_of_same_object_type(&t.types())
-                    && self.some_property_reduces_to_never(t)
-                {
+                if self.show_partly(|c| {
+                    !c.is_mapping_of_same_object_type(&t.types())
+                        && c.some_property_reduces_to_never(t)
+                }) {
                     t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION);
                 }
-                self.infer_memo.partial -= 1;
             }
             if t.object_flags()
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
@@ -1376,10 +1374,6 @@ impl Checker {
         if self.pop_type_resolution() {
             if d.resolved_type_arguments().is_nil() {
                 let resolved = self.instantiate_types(&type_arguments, d.mapper());
-                // constvar1: the instantiation can write the list first.
-                let old = d.resolved_type_arguments();
-                let changed = old.is_some() && old[..] != resolved[..];
-                self.const_type_variable_memo.overwrite(changed);
                 d.set_resolved_type_arguments(self.list_non_nil(&resolved));
             }
         } else {
@@ -1558,7 +1552,7 @@ impl Checker {
                 }
                 if d.resolved_default_type() == self.resolving_default_type {
                     // If we have not been called recursively, set the correct default type.
-                    d.set_resolved_default_type(default_type);
+                    lazy::settle(|| d.set_resolved_default_type(default_type));
                 }
             }
         } else if d.resolved_default_type() == self.resolving_default_type {
@@ -1612,11 +1606,13 @@ impl Checker {
         if has_alias {
             scratch.symbols.retain(|&s| self.symbol_is_value(s));
         }
-        self.sort_named_members(container, &mut scratch);
-        let NamedMembersScratch { symbols, keys, .. } = &mut scratch;
-        symbols.clear();
-        symbols.extend(keys.iter().map(|key| key.symbol));
-        let result = self.list(symbols);
+        if scratch.symbols.len() > 1 {
+            self.sort_named_members(container, &mut scratch);
+            let NamedMembersScratch { symbols, keys, .. } = &mut scratch;
+            symbols.clear();
+            symbols.extend(keys.iter().map(|key| key.symbol));
+        }
+        let result = self.list(&scratch.symbols);
         self.named_members_scratch = scratch;
         result
     }
@@ -1668,6 +1664,18 @@ impl Checker {
         self.sort_symbol_sort_keys(keys);
         self.sort_symbol_sort_keys(other_keys);
         keys.append(other_keys);
+    }
+
+    /// True when the properties of `t` have the order that
+    /// `get_named_members` gives to a type that is no class or interface. So
+    /// this is also the order for a type with the same members.
+    pub(crate) fn has_plain_property_order(&self, t: TypeId) -> bool {
+        t.flags().intersects(TypeFlags::OBJECT)
+            && (t.symbol().is_nil()
+                || !t
+                    .symbol()
+                    .flags()
+                    .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE))
     }
 
     /// `is_declaration_contained_by` with the container's declaration ranges
@@ -1795,7 +1803,7 @@ impl Checker {
             };
             if let Some(&cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
-                self.infer_memo.unsettled += 1;
+                lazy::touch();
                 return cached_type;
             }
             cache_key = Some((cache_index, alias_key));
@@ -1837,8 +1845,7 @@ impl Checker {
         // We have reached 100 recursive type instantiations, or 5M type instantiations caused by the same statement
         // or expression. There is a very high likelihood we're dealing with a combination of infinite generic types
         // that perpetually generate new type identities, so we stop the recursion here by yielding the error type.
-        // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
-        self.const_type_variable_memo.mark += 1;
+        lazy::touch();
         if let Some(tr) = self.tracer {
             tr.instant(
                 crate::tracing::Phase::CheckTypes,

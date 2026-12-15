@@ -189,6 +189,12 @@ pub fn osvfs_fs() -> Rc<dyn Fs> {
     if let Some(o) = OS_OVERRIDE.get() {
         return OVERRIDE_FS.with(|cell| Rc::clone(cell.get_or_init(|| (o.fs)())));
     }
+    // The wasm module has only the file system of its host (feature
+    // `host-fs`). This leaves the OS one out of it.
+    assert!(
+        !cfg!(all(target_family = "wasm", feature = "host-fs")),
+        "no OS file system"
+    );
     OS_VFS.with(Rc::clone)
 }
 
@@ -599,7 +605,9 @@ pub fn os_fs_realpath(path: &str) -> String {
     if is_network_path(&path) {
         return orig.to_string();
     }
-    normalize_slashes(&path).into()
+    // Go: tspath/rooted_path.go:48 RootedPathFromAbsolute
+    try_rooted_path_from_absolute(&path)
+        .unwrap_or_else(|| crate::core::go_panic("path must be absolute".to_string()))
 }
 
 impl OsFs {

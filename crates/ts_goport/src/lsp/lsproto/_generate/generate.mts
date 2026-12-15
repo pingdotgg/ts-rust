@@ -2821,7 +2821,7 @@ function generateCode(): Map<string, string> {
         writeLine("");
     }
 
-    // rustArm is a union field in a table: its index in the Rust struct.
+    // armIndex is a union field in a table: its index in the Rust struct.
     function armIndex(entry: UnionEntry): number {
         const index = currentFields.findIndex(f => f.goName === entry.fieldName);
         if (index < 0) throw new Error(`${currentUnion}: no field ${entry.fieldName}`);
@@ -3469,7 +3469,7 @@ function generateCode(): Map<string, string> {
         }
 
         // PORT: Go names the params type as a pointer (*HoverParams); the Rust
-        // type parameter is the value type (handlers downcast Box<dyn AnyValue>).
+        // type parameter is the value type (handlers downcast an AnyValue).
         const paramType = request.params ? resolveType(request.params) : undefined;
         const paramRustType = paramType ? goTypeToRust(paramType.name) : "NoParams";
 

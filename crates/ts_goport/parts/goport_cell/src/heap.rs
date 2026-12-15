@@ -5,7 +5,7 @@
 //! is a constant, so a field read of a handle is one machine instruction on
 //! x86-64 (`mov eax, [h*8 + BASE + offset]`): no registry, no chunk table and
 //! no bounds check. Handles are half the size of a pointer. On wasm32 a
-//! handle is the distance in bytes from the nil page, which is a static.
+//! handle is the address less 8, and a field read is one `i32.load`.
 //!
 //! Why the field functions are safe to call with any handle:
 //! - every chunk that a `Bump` ever gave out is mapped readable and writable,
@@ -16,7 +16,9 @@
 //!   16 GiB after its end (`GUARD`), so the process stops;
 //! - memory of the region is never unmapped. A freed chunk (`Bump::drop`)
 //!   reads as zeros and is then used again, so a stale handle reads zeros or
-//!   the data of another object: a logic error, not undefined behavior;
+//!   the data of another object. That is a logic error. But a write through
+//!   it can change the text of a `&str`, which is undefined behavior, and the
+//!   compiler does not find it: an owner must live longer than its handles;
 //! - each field access is one atomic operation of the field's size, so two
 //!   threads never race. `Relaxed` is a plain `mov` or `ldr`.
 //!
@@ -37,7 +39,7 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 /// Each object starts at a multiple of this many bytes.
 pub const ALIGN: usize = 8;
 /// log2 of the bytes of one handle unit: `ALIGN`, so that 32 bits reach 32
-/// GiB. On a 32-bit target a handle is a distance in bytes.
+/// GiB. On a 32-bit target a handle counts bytes.
 #[cfg(target_pointer_width = "64")]
 const UNIT_SHIFT: u32 = 3;
 #[cfg(not(target_pointer_width = "64"))]
@@ -86,14 +88,23 @@ pub const fn after(h: u32, bytes: usize) -> u32 {
 /// The address of a handle.
 #[inline(always)]
 fn address(h: u32) -> usize {
-    region::base().wrapping_add((h as usize) << UNIT_SHIFT)
+    region::base() + ((h as usize) << UNIT_SHIFT)
 }
 
-/// The handle of an address. On a 32-bit target it can wrap: the statics
-/// have no order.
+/// True while nil and `EMPTY` read as zeros. On wasm they are at the far end
+/// of the stack: a stack that is full to its last KB writes over them, and
+/// the run goes on with garbage in nil.
+#[cfg(target_family = "wasm")]
+#[must_use]
+pub fn nil_is_zero() -> bool {
+    (0..1024).step_by(4).all(|at| raw::load32(NIL, at) == 0)
+}
+
+/// The handle of an address.
 #[cfg(not(target_pointer_width = "64"))]
+#[inline(always)]
 pub(crate) fn handle<T>(at: *const T) -> u32 {
-    at.expose_provenance().wrapping_sub(region::base()) as u32
+    (at.expose_provenance() - region::base()) as u32
 }
 
 #[cfg(all(target_pointer_width = "64", not(miri)))]
@@ -193,20 +204,15 @@ mod region {
 }
 
 // wasm32 and other 32-bit targets: the region is a set of blocks of the
-// global allocator (`take_pages`), and the base is the nil page.
+// global allocator (`take_pages`). The nil page is the unused end of the
+// stack, which is first in the memory of the module: zeros. The base is not
+// 0: nil would be a null pointer, and LLVM removes code that reads one
+// (`List::NIL.all()`).
 #[cfg(not(target_pointer_width = "64"))]
 mod region {
-    use super::{AtomicU64, PAGE};
-
-    #[repr(align(4096))]
-    struct NilPage([AtomicU64; PAGE / 8]);
-
-    /// A read of the address 0 is undefined behavior, also on wasm32.
-    static NIL_PAGE: NilPage = NilPage([const { AtomicU64::new(0) }; PAGE / 8]);
-
     #[inline(always)]
     pub fn base() -> usize {
-        NIL_PAGE.0.as_ptr().expose_provenance()
+        super::ALIGN
     }
 }
 
@@ -298,10 +304,11 @@ pub(crate) fn out_of_memory() -> ! {
 // ── Region setup ──────────────────────────────────────────────────────
 
 /// Maps the region and its nil page. It runs before `main` (`INIT`), so a
-/// nil handle can be read at any time. A 32-bit target needs no start: the
-/// nil page is a static.
+/// nil handle can be read at any time. A 32-bit target needs no start.
 #[cfg(target_pointer_width = "64")]
 extern "C" fn init() {
+    #[cfg(target_os = "linux")]
+    crate::thp::before_main();
     region::reserve();
     if region_pages(1 + OWNER_PAGES + KNOWN_PAGES) != 0 {
         fail(&format_args!(
@@ -681,7 +688,6 @@ pub(crate) fn discard(h: u32, bytes: usize) {
 #[doc(hidden)]
 pub mod raw {
     use super::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, EMPTY, Ordering, address};
-    use std::sync::atomic::AtomicBool;
 
     macro_rules! access {
         ($atomic:ty, $int:ty, $at:ident, $load:ident, $store:ident) => {
@@ -738,31 +744,12 @@ pub mod raw {
         at64(h, offset).store(value, Ordering::Release);
     }
 
-    /// See `set_one_thread`.
-    static ONE_THREAD: AtomicBool = AtomicBool::new(false);
-
-    /// Says that no two threads publish at the same time (`publish32`), as
-    /// in a check with one checker thread that no other thread works beside.
-    // PERF: a locked instruction waits until all earlier writes are done. The
-    // ids of nodes and the links of symbols took 3% of the cycles of VS Code.
-    pub fn set_one_thread() {
-        ONE_THREAD.store(true, Ordering::Relaxed);
-    }
-
     /// Sets a field that is still 0. Returns the value it then has: `value`,
     /// or the value that another thread published first.
     #[inline]
     #[must_use]
     pub fn publish32(h: u32, offset: usize, value: u32) -> u32 {
         debug_assert!(h > EMPTY, "write to a nil object");
-        if ONE_THREAD.load(Ordering::Relaxed) {
-            let first = load32_acquire(h, offset);
-            if first == 0 {
-                store32_release(h, offset, value);
-                return value;
-            }
-            return first;
-        }
         match at32(h, offset).compare_exchange(0, value, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => value,
             Err(first) => first,
@@ -795,6 +782,13 @@ pub mod raw {
     pub fn or32(h: u32, offset: usize, bits: u32) {
         debug_assert!(h > EMPTY, "write to a nil object");
         at32(h, offset).fetch_or(bits, Ordering::Release);
+    }
+
+    /// Clears `bits` in a word of `or32`.
+    #[inline(always)]
+    pub fn clear32(h: u32, offset: usize, bits: u32) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at32(h, offset).fetch_and(!bits, Ordering::Release);
     }
 
     /// The bytes of a string object. Its writer (`Bump::str`) returned the
@@ -840,6 +834,19 @@ pub mod raw {
         }
     }
 
+    /// Makes the first `len` bytes of an object zero, before its handle is
+    /// known.
+    #[inline]
+    pub(crate) fn clear(h: u32, len: usize) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        // SAFETY: the caller has `len` bytes at `h`, and no other code has
+        // the handle.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::ptr::with_exposed_provenance_mut::<u8>(address(h)).write_bytes(0, len);
+        }
+    }
+
     /// Copies `data` into a new object, before its handle is known.
     #[inline]
     pub(crate) fn write_bytes(h: u32, offset: usize, data: &[u8]) {
@@ -857,6 +864,7 @@ pub mod raw {
 // ── Bump allocation ───────────────────────────────────────────────────
 
 /// The start of a chunk: the handle of the chunk before it, and its pages.
+/// On a 32-bit target only a handle after it is in the page `h / PAGE_UNITS`.
 const HEAD: u32 = units(8);
 
 fn chunk_end(chunk: u32) -> u32 {
@@ -892,8 +900,13 @@ pub struct Bump {
     spare: Cell<u32>,
     /// The pages of all chunks.
     pages: Cell<u32>,
+    /// The blocks that maps left when they grew: for each size, `8 << i`
+    /// bytes, the first of a chain (`block`).
+    old_blocks: [Cell<u32>; BLOCK_SIZES],
     owner: u32,
 }
+
+const BLOCK_SIZES: usize = 16;
 
 /// A point in the allocation of a `Bump` (`Bump::mark`).
 #[derive(Clone, Copy)]
@@ -924,6 +937,7 @@ impl Bump {
             chunks: Cell::new(NIL),
             spare: Cell::new(NIL),
             pages: Cell::new(0),
+            old_blocks: [const { Cell::new(NIL) }; BLOCK_SIZES],
             owner,
         }
     }
@@ -974,7 +988,7 @@ impl Bump {
             let pages = need.max((self.pages.get() / 4).min(MAX_CHUNK_PAGES));
             let chunk = take_pages(pages);
             if self.owner != 0 {
-                set_owner(chunk / PAGE_UNITS, pages, self.owner);
+                set_owner((chunk + HEAD) / PAGE_UNITS, pages, self.owner);
             }
             raw::store32(chunk, 4, pages);
             self.pages.set(self.pages.get() + pages);
@@ -1067,6 +1081,35 @@ impl Bump {
         zero(mark.next, used_end(mark.end));
         self.next.set(mark.next);
         self.end.set(mark.end);
+        // They can be in the freed memory.
+        for first in &self.old_blocks {
+            first.set(NIL);
+        }
+    }
+
+    /// A block of `8 << size` bytes for a map. It is not zero: it can be the
+    /// old block of another map.
+    pub(crate) fn block(&self, size: u32) -> u32 {
+        if let Some(first) = self.old_blocks.get(size as usize)
+            && first.get() != NIL
+        {
+            let block = first.get();
+            first.set(raw::load32(block, 0));
+            return block;
+        }
+        self.alloc_bytes(8 << size)
+    }
+
+    /// Takes a block of `8 << size` bytes back that no map uses. A block of
+    /// another owner stays with it: other threads can read it.
+    pub(crate) fn leave_block(&self, block: u32, size: u32) {
+        if let Some(first) = self.old_blocks.get(size as usize)
+            && block > EMPTY
+            && owner(block) == self.owner
+        {
+            raw::store32(block, 0, first.get());
+            first.set(block);
+        }
     }
 
     /// `rewind` of all objects.
@@ -1089,6 +1132,7 @@ impl Bump {
             chunks: Cell::new(self.chunks.replace(NIL)),
             spare: Cell::new(self.spare.replace(NIL)),
             pages: Cell::new(self.pages.take()),
+            old_blocks: std::array::from_fn(|i| Cell::new(self.old_blocks[i].replace(NIL))),
             owner: self.owner,
         }
     }
@@ -1182,13 +1226,12 @@ impl Drop for Pages {
         while chunk != NIL {
             let (before, pages) = (raw::load32(chunk, 0), raw::load32(chunk, 4));
             if self.owner != 0 {
-                set_owner(chunk / PAGE_UNITS, pages, 0);
+                set_owner((chunk + HEAD) / PAGE_UNITS, pages, 0);
             }
             LIVE_PAGES.fetch_sub(pages, Ordering::Relaxed);
             #[cfg(not(target_pointer_width = "64"))]
             {
                 let at = address(chunk);
-                region::release(at, pages as usize * PAGE, true);
                 let layout = std::alloc::Layout::from_size_align(pages as usize * PAGE, PAGE)
                     .expect("chunk layout");
                 let block = std::ptr::with_exposed_provenance_mut::<u8>(at);
@@ -1360,11 +1403,15 @@ mod region_tests {
         assert_eq!(region::map(at, RUN as usize * PAGE, false), Some(at));
         raw::store64(other * PAGE_UNITS, 0, 7);
         let heap = Bump::new();
-        // Each list takes 2 MiB of the region.
+        // Each list takes 2 MiB of the region, or pages that another test
+        // gave back.
         let items: Vec<u32> = (0..300_000).collect();
-        let lists: Vec<_> = (0..64).map(|_| List::new(&heap, &items)).collect();
+        let mut lists = Vec::new();
+        while REGION.with(|region| region.next) <= other + RUN {
+            assert!(lists.len() < 1024, "the region does not go on");
+            lists.push(List::new(&heap, &items));
+        }
         assert!(lists.iter().all(|list| **list == *items));
-        assert!(REGION.with(|region| region.next) > other + RUN);
         assert_eq!(raw::load64(other * PAGE_UNITS, 0), 7);
         assert_eq!(raw::load64(other * PAGE_UNITS, 8), 0);
     }

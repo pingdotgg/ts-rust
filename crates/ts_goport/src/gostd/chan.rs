@@ -249,11 +249,6 @@ impl<T: 'static> Receiver<T> {
     pub fn iter(&self) -> impl Iterator<Item = T> + '_ {
         std::iter::from_fn(|| self.recv().ok())
     }
-
-    /// The messages that are in the queue now.
-    pub fn try_iter(&self) -> impl Iterator<Item = T> + '_ {
-        std::iter::from_fn(|| self.try_recv().ok())
-    }
 }
 
 /// The messages of a `Receiver` until the last sender goes.

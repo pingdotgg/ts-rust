@@ -1913,7 +1913,8 @@ impl<'a> Parser<'a> {
         //
         // Note: we call reScanGreaterToken so that we get an appropriately merged token
         // for cases like `> > =` becoming `>>=`
-        // PERF: the token first. A rescan changes only a `>` token.
+        // PERF: the token first. It is the scanner's token here, so a rescan
+        // changes only a `>`.
         if (self.token == SyntaxKind::GreaterThanToken || is_assignment_operator(self.token))
             && is_left_hand_side_expression(expr)
             && is_assignment_operator(self.re_scan_greater_than_token())

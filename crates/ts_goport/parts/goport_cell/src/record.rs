@@ -3,7 +3,7 @@
 // As in `heap.rs`.
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
-use crate::fact::{Fact, is_value};
+use crate::fact::{Fact, FactIn, is_value};
 use crate::heap::{Bump, NIL, raw};
 use crate::list::Word;
 use std::marker::PhantomData;
@@ -17,10 +17,10 @@ const PAGE_SHIFT: u32 = 6;
 const PAGE_LEN: u32 = 1 << PAGE_SHIFT;
 
 /// A map from an index to a handle or a small number that is not 0, for the
-/// links of the symbols and nodes with that index. Index 0 is "no index" and
-/// has no entry. Each entry is a `Fact`.
+/// links of the symbols and nodes with that index. Each entry is a fact.
 ///
-/// Pages of entries exist only where an entry was set.
+/// Pages of entries exist only where an entry was set. Index 0 has an entry
+/// too, unlike in `IndexTable`.
 pub struct RecordTable<T = u32> {
     pages: Pages,
     types: PhantomData<fn() -> T>,
@@ -59,7 +59,7 @@ impl<T: Word> RecordTable<T> {
     pub fn get(&self, index: u32) -> T {
         // PERF: a page that does not exist is the nil page, which reads as
         // zeros, so only the length of the directory needs a test.
-        Fact::at(self.pages.find(index), offset(index)).get()
+        Fact::at(self.pages.find(index), offset(index)).published()
     }
 
     /// Sets the entry of `index` when it is still nil. Returns the value that
@@ -67,7 +67,7 @@ impl<T: Word> RecordTable<T> {
     ///
     /// # Panics
     ///
-    /// When `index` is 0 or `value` is nil.
+    /// When `value` is nil.
     #[inline]
     pub fn publish(&self, index: u32, value: T) -> T {
         T::from_bits(self.pages.publish(index, value.to_bits()))
@@ -77,8 +77,7 @@ impl<T: Word> RecordTable<T> {
     ///
     /// # Panics
     ///
-    /// When `index` is 0. When the table is shared: other threads keep what
-    /// they read there.
+    /// When the table is shared: other threads keep what they read there.
     #[inline]
     pub fn set(&self, index: u32, value: T) {
         self.pages.set(index, value.to_bits());
@@ -103,14 +102,24 @@ impl<T: Word> RecordTable<T> {
         copy
     }
 
-    /// The entry of `index` as a fact, for `commit`.
+    /// The entry of `index` as a fact, for `commit`. It is a place in the
+    /// memory of the table, so it ends before the table:
     ///
-    /// # Panics
+    /// ```compile_fail,E0505
+    /// let table = goport_cell::record::RecordTable::<u32>::shared();
+    /// let fact = table.fact(5);
+    /// drop(table);
+    /// let _ = fact.publish(7);
+    /// ```
     ///
-    /// When `index` is 0.
+    /// ```compile_fail,E0597
+    /// let table = goport_cell::record::RecordTable::<u32>::shared();
+    /// let fact = table.fact(5);
+    /// std::thread::spawn(move || fact.publish(7));
+    /// ```
     #[must_use]
-    pub fn fact(&self, index: u32) -> Fact<T> {
-        Fact::at(self.pages.make(index), offset(index))
+    pub fn fact(&self, index: u32) -> FactIn<'_, T> {
+        FactIn::at(self.pages.make(index), offset(index))
     }
 }
 
@@ -144,7 +153,6 @@ impl Pages {
     /// The page of `index`, made when it does not exist.
     #[inline(never)]
     fn make(&self, index: u32) -> u32 {
-        assert!(index != 0, "a record has no index");
         let page = self.find(index);
         if page != NIL {
             return page;
@@ -184,7 +192,7 @@ impl Pages {
             return fact.publish(value);
         }
         assert!(is_value(value), "a record is nil");
-        let first = fact.get();
+        let first = fact.published();
         if first != NIL {
             return first;
         }

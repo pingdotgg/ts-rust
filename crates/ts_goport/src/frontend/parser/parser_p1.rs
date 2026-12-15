@@ -419,7 +419,8 @@ impl<'a> Parser<'a> {
         if let Some(first) = statements.nodes().first() {
             self.validate_json_value(first.expression());
         }
-        let info = self.finish_source_file(node, false);
+        let mut info = self.finish_source_file(node, false);
+        self.move_diagnostics(node, &mut info);
         (node, info)
     }
 
@@ -750,11 +751,24 @@ impl<'a> Parser<'a> {
             }
         }
         collect_external_module_references(&self.factory, self.source_text, root, &mut info);
-        if is_in_js_file(node) {
-            info.js_diagnostics =
-                attach_file_to_diagnostics(self.js_diagnostics.clone(), root, &self.opts.file_name);
-        }
+        self.move_diagnostics(root, &mut info);
         (root, info)
+    }
+
+    /// The last step of a parse: gives `info` the vectors that a second
+    /// `finish_source_file` still needs. Go does it in `finishSourceFile`,
+    /// which shares the slices.
+    fn move_diagnostics(&mut self, root: Node, info: &mut SourceFileInfo) {
+        use std::mem::take;
+        let attach = |diagnostics: Vec<Diagnostic>| {
+            attach_file_to_diagnostics(diagnostics, root, &self.opts.file_name)
+        };
+        info.diagnostics = attach(self.diagnostics.diagnostics.take());
+        info.jsdoc_diagnostics = attach(take(&mut self.jsdoc_diagnostics));
+        if self.is_javascript() {
+            info.js_diagnostics = attach(take(&mut self.js_diagnostics));
+        }
+        info.reparsed_clones = take(&mut self.reparsed_clones);
     }
 
     // Go: parser.go:466 finishSourceFile
@@ -779,17 +793,11 @@ impl<'a> Parser<'a> {
             ..SourceFileInfo::default()
         };
         self.process_pragmas_into_fields(&mut info);
-        let diagnostics = self.diagnostics.diagnostics.borrow().clone();
-        let file_name = &self.opts.file_name;
-        info.diagnostics = attach_file_to_diagnostics(diagnostics, root, file_name);
-        info.jsdoc_diagnostics =
-            attach_file_to_diagnostics(self.jsdoc_diagnostics.clone(), root, file_name);
         set_node_flags(root, root.flags() | self.source_flags);
         // Go: parser/parser.go:484 slices.SortFunc(p.reparsedClones, ast.CompareNodePositions)
         crate::gostd::slices::sort_func(&mut self.reparsed_clones, |a, b| {
             compare_node_positions(*a, *b)
         });
-        info.reparsed_clones = self.reparsed_clones.clone();
         set_external_module_indicator(root, &mut info, self.opts.external_module_indicator_options);
         info
     }
@@ -2186,5 +2194,70 @@ mod debug_site_tests {
             text,
             "Debug failure. False expression: Missing parsing context"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SourceFileParseOptions, parse_source_file};
+    use crate::frontend::prelude::*;
+
+    /// The parser looks at the next bytes, or keeps the last token, where Go
+    /// scans. Go's scan goes past the `*` of a JSDoc line and past a conflict
+    /// marker (error 1185). The errors (start, end, code) are Go's.
+    #[test]
+    fn a_shortcut_finds_the_token_that_go_scans() {
+        let cases: [(ScriptKind, &str, &[(i32, i32, i32)]); 6] = [
+            (
+                ScriptKind::JS,
+                "/**\n * @typedef {{\n *   [K in keyof T]?: T[K]\n * }} M\n */\n",
+                &[],
+            ),
+            (
+                ScriptKind::JS,
+                "/** @type {typeof\n * import('a')} */\nlet x;\n",
+                &[],
+            ),
+            (
+                ScriptKind::TS,
+                "type T = typeof\n<<<<<<< a\nimport('a');\n",
+                &[(16, 23, 1185)],
+            ),
+            (
+                ScriptKind::TS,
+                "type T = {\n<<<<<<< a\n[K in keyof U]: K };\n",
+                &[(11, 18, 1185)],
+            ),
+            (
+                ScriptKind::TS,
+                "async () => { await\n<<<<<<< a\nusing x = y; };\n",
+                &[(20, 27, 1185)],
+            ),
+            (
+                ScriptKind::TSX,
+                "<>{class {}\nclass D extends M\n<<<<<<< a\n.C {}\n",
+                &[
+                    (12, 17, 1005),
+                    (30, 37, 1185),
+                    (11, 39, 1005),
+                    (40, 41, 1128),
+                    (41, 42, 1434),
+                ],
+            ),
+        ];
+        for (kind, text, errors) in cases {
+            let options = SourceFileParseOptions {
+                file_name: "/a".to_string(),
+                path: "/a".into(),
+                ..Default::default()
+            };
+            let file = parse_source_file(&options, text, kind);
+            let found: Vec<_> = [&file.diagnostics, &file.jsdoc_diagnostics]
+                .into_iter()
+                .flatten()
+                .map(|d| (d.pos, d.end, d.code))
+                .collect();
+            assert_eq!(found, errors, "{text}");
+        }
     }
 }

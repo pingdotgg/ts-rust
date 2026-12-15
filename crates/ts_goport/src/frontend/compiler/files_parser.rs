@@ -5,6 +5,7 @@ use super::file_loader::{ImportUsage, SyntheticImports, import_adds_file, import
 use crate::frontend::prelude::*;
 use crate::gostd::slices::stable_sort_by;
 use crate::program::ThreadBudget;
+use crate::switch::OfThreads;
 use rustc_hash::FxBuildHasher;
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -417,7 +418,7 @@ pub struct FilesParser {
     /// Go `singleThreaded`: no parse workers.
     pub single_threaded: bool,
     /// The parse workers whose loads this parser waits for.
-    workers: Option<Arc<PrefetchShared>>,
+    workers: Option<OfThreads<PrefetchShared>>,
     /// The number of `data` entries that wait for a parse worker.
     waits: usize,
     /// The hashes of the loaded paths in lower case.
@@ -548,7 +549,7 @@ impl FilesParser {
             CACHED_LOADS.fetch_add(1, AtomicOrdering::Relaxed);
             workers = 0;
         }
-        if workers == 0 {
+        if workers == 0 || cfg!(target_family = "wasm") {
             if let Some(early) = early {
                 early.discard();
             }
@@ -633,7 +634,7 @@ impl FilesParser {
                 .is_true()
             && pool.workers > 0
         {
-            self.workers = Some(Arc::clone(&pool.shared));
+            self.workers = Some(pool.shared.clone());
         }
         self.start(loader, None, tasks, 0);
         if !roots_queued {
@@ -646,13 +647,13 @@ impl FilesParser {
         self.workers = None;
         // Closes the queue, then waits for the workers.
         drop(prefetch);
-        let shared = Arc::clone(&pool.shared);
+        let shared = pool.shared.clone();
         drop(pool);
         // The program keeps the lookups of the plain OS host's load for the
         // thread that finishes its symlink cache (`HostStatCache`). A `tsc
         // -b` host keeps its own (`CompilerHost::stat_cache`).
         if loader.host.is_plain_os_fs() && shared.stats.host.get().is_none() {
-            self.load_stats = Some(HostStatCache::Load(Arc::clone(&shared.stats)));
+            self.load_stats = Some(HostStatCache::Load(shared.stats.clone()));
         }
         // PERF: the state of the workers is freed beside the rest of the
         // load, as Go's GC frees it; this thread has the last reference now.
@@ -1277,6 +1278,9 @@ impl FilesParser {
 
                     let Some(file) = file else {
                         // !!! sheetal file preprocessing diagnostic explaining getSourceFileFromReferenceWorker
+                        self.include_processor
+                            .processing_diagnostics
+                            .extend(loader.missing_listed_root(task));
                         self.missing_files
                             .push(task.normalized_file_path.as_str().to_string());
                         continue;
@@ -1668,6 +1672,9 @@ pub(crate) fn new_unknown_reference_processing_diagnostic(
 /// (`ThreadBudget::threads`), less the loading thread.
 /// `GOPORT_PARSE_THREADS` sets it (0 turns prefetch off).
 pub(crate) fn prefetch_worker_count() -> usize {
+    if cfg!(target_family = "wasm") {
+        return 0;
+    }
     if let Some(count) = parse_threads_from_env() {
         return count;
     }
@@ -1678,8 +1685,7 @@ pub(crate) fn prefetch_worker_count() -> usize {
 /// as many as the other parse workers. `GOPORT_MAPPED_THREADS` sets it.
 // PORT: not in Go (see `PrefetchJob::mapped`).
 fn mapped_worker_count() -> usize {
-    std::env::var("GOPORT_MAPPED_THREADS")
-        .ok()
+    crate::switch::var("GOPORT_MAPPED_THREADS")
         .and_then(|value| value.parse().ok())
         .unwrap_or_else(prefetch_worker_count)
 }
@@ -1697,9 +1703,7 @@ fn extra_worker_count(large: bool) -> usize {
 
 /// The parse thread count that `GOPORT_PARSE_THREADS` sets, if any.
 fn parse_threads_from_env() -> Option<usize> {
-    std::env::var("GOPORT_PARSE_THREADS")
-        .ok()
-        .and_then(|value| value.parse().ok())
+    crate::switch::var("GOPORT_PARSE_THREADS").and_then(|value| value.parse().ok())
 }
 
 /// True when a program load on this thread starts parse workers
@@ -1935,10 +1939,8 @@ fn take_file_load(loader: &FileLoader, task: &ParseTask) -> Option<Box<FileLoad>
             _ => return None,
         }
     };
-    for (index, (package_jsons, lookups)) in load.logs.drain(..).enumerate() {
-        if loader.note_worker_logs(&package_jsons, &lookups) && index == 0 {
-            loader.adopt_worker_package_jsons(&package_jsons);
-        }
+    for (package_jsons, lookups) in load.logs.drain(..) {
+        loader.note_worker_logs(&package_jsons, &lookups);
     }
     let mapper = loader.project_reference_file_mapper.borrow();
     if load.complete && !mapper.is_empty() {
@@ -1980,7 +1982,7 @@ thread_local! {
 fn load_prep_enabled() -> bool {
     LOAD_PREP
         .with(Cell::get)
-        .unwrap_or_else(|| std::env::var_os("GOPORT_LOAD_PREP").is_none_or(|value| value != "0"))
+        .unwrap_or_else(|| crate::switch::var("GOPORT_LOAD_PREP").is_none_or(|value| value != "0"))
 }
 
 #[cfg(test)]
@@ -2257,7 +2259,9 @@ struct WorkerResolveConfig {
     extra_extensions: Vec<String>,
     /// The cache that the loader's resolver reads (`FileLoader::shared_resolution`).
     /// `None`: the worker answers are only hints for the parse queue.
-    shared: Option<Arc<SharedResolutionCache>>,
+    shared: Option<OfThreads<SharedResolutionCache>>,
+    /// The package.json entries of `shared`. With `None`, those of the workers.
+    package_jsons: OfThreads<SharedInfoCache>,
     /// The project references of the files in `redirects`: config name
     /// and options.
     references: Vec<(String, CompilerOptions)>,
@@ -2287,7 +2291,7 @@ impl WorkerResolveConfig {
     /// before the loader keeps it (`early_shared_resolution`).
     fn of_loader_with(
         loader: &FileLoader,
-        shared: Option<Arc<SharedResolutionCache>>,
+        shared: Option<OfThreads<SharedResolutionCache>>,
     ) -> Option<Self> {
         let options = loader.opts.config.compiler_options();
         // PORT: see `skip_module_resolution` and `create_module_resolver` in
@@ -2329,6 +2333,9 @@ impl WorkerResolveConfig {
             project_name: loader.opts.project_name.clone(),
             extra_extensions: loader.content_mapper_extensions.clone(),
             prep: shared.is_some() && load_prep_enabled(),
+            package_jsons: shared
+                .as_ref()
+                .map_or_else(OfThreads::default, |shared| shared.package_jsons.clone()),
             shared,
             references,
             redirects,
@@ -2348,12 +2355,14 @@ impl WorkerResolveConfig {
         {
             return None;
         }
+        let shared: OfThreads<SharedResolutionCache> = OfThreads::default();
         Some(WorkerResolveConfig {
             options: (**options).clone(),
             typings_location: String::new(),
             project_name: String::new(),
             extra_extensions: Vec::new(),
-            shared: Some(Arc::default()),
+            package_jsons: shared.package_jsons.clone(),
+            shared: Some(shared),
             references: Vec::new(),
             redirects: FxHashMap::default(),
             prep: load_prep_enabled(),
@@ -2364,7 +2373,7 @@ impl WorkerResolveConfig {
     /// fields and the same shared resolution cache.
     fn same(&self, other: &Self) -> bool {
         let shared = match (&self.shared, &other.shared) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (Some(a), Some(b)) => OfThreads::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
         shared
@@ -2397,7 +2406,7 @@ struct PrefetchShared {
     closed: AtomicBool,
     config: PrefetchConfig,
     /// The stat cache of the workers' file systems (`WorkerFs`).
-    stats: Arc<SharedStatCache>,
+    stats: OfThreads<SharedStatCache>,
     /// Set when the loader takes the workers (`FilesParser::parse`), or
     /// before the loader exists by an early pool with root jobs
     /// (`start_default_lib_prefetch`), which the loader takes only with an
@@ -2545,7 +2554,7 @@ pub fn prefetch_counts() -> PrefetchCounts {
 
 thread_local! {
     /// Set on the loading thread while parse workers run.
-    static PREFETCH: RefCell<Option<Arc<PrefetchShared>>> = const { RefCell::new(None) };
+    static PREFETCH: RefCell<Option<OfThreads<PrefetchShared>>> = const { RefCell::new(None) };
 
     /// Parse workers that `start_default_lib_prefetch` started before the
     /// loader exists. The next `FilesParser::parse` on this thread takes
@@ -2573,9 +2582,9 @@ impl PrefetchShared {
             exited: Condvar::new(),
             closed: AtomicBool::new(false),
             config,
-            stats: Arc::new(SharedStatCache::default()),
+            stats: OfThreads::new(SharedStatCache::default()),
             resolve: OnceLock::new(),
-            counts: std::env::var_os("GOPORT_PREFETCH_STATS").map(|_| {
+            counts: crate::switch::var("GOPORT_PREFETCH_STATS").map(|_| {
                 Mutex::new(PrefetchStats {
                     started: Some(std::time::Instant::now()),
                     ..PrefetchStats::default()
@@ -2884,7 +2893,7 @@ impl PrefetchShared {
 /// The parse workers of one program load and their jobs. Dropping it
 /// closes the queue and waits for the workers.
 struct PrefetchPool {
-    shared: Arc<PrefetchShared>,
+    shared: OfThreads<PrefetchShared>,
     /// The number of workers that started.
     workers: usize,
     /// True once the workers of content-mapped jobs started
@@ -2903,7 +2912,7 @@ struct PrefetchPool {
 impl PrefetchPool {
     fn start(config: PrefetchConfig, workers: usize) -> Self {
         let mut pool = Self {
-            shared: Arc::new(PrefetchShared::new(config)),
+            shared: OfThreads::new(PrefetchShared::new(config)),
             workers: 0,
             mapped_workers: false,
             handed: false,
@@ -2929,11 +2938,6 @@ impl PrefetchPool {
     }
 
     fn spawn_workers(&mut self, workers: usize, mapped_only: bool) {
-        // wasm32-wasip1 has no threads, so no worker can start. Saying so
-        // leaves the worker thread out of the wasm module.
-        if cfg!(target_family = "wasm") {
-            return;
-        }
         for _ in 0..workers {
             let shared = self.shared.clone();
             *lock(&self.shared.running) += 1;
@@ -3097,8 +3101,10 @@ pub fn start_default_lib_prefetch(
 /// False when `GOPORT_EARLY_ROOTS=0`: an early pool parses no root files
 /// (`start_default_lib_prefetch`). An A/B switch.
 fn early_roots_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GOPORT_EARLY_ROOTS").is_none_or(|value| value != "0"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_EARLY_ROOTS").is_none_or(|value| value != "0")
+    )
 }
 
 /// The shared resolution cache of the early pool of this thread, for the
@@ -3110,7 +3116,9 @@ fn early_roots_enabled() -> bool {
 /// loader makes a new cache. When `parse` stops a pool that gave its cache
 /// here, it waits for the workers (`PrefetchPool::discard`).
 // PORT: not in Go (see `start_default_lib_prefetch`).
-pub(crate) fn early_shared_resolution(loader: &FileLoader) -> Option<Arc<SharedResolutionCache>> {
+pub(crate) fn early_shared_resolution(
+    loader: &FileLoader,
+) -> Option<OfThreads<SharedResolutionCache>> {
     EARLY_POOL.with(|early| {
         let mut early = early.borrow_mut();
         let pool = early.as_ref()?;
@@ -3182,10 +3190,10 @@ fn bundled_lib_references(text: &'static str) -> Vec<&'static str> {
 
 /// Installs `PREFETCH` for the loading thread. Dropping it closes the
 /// queue, so the workers stop (also when the loader panics).
-struct PrefetchGuard(Arc<PrefetchShared>);
+struct PrefetchGuard(OfThreads<PrefetchShared>);
 
 impl PrefetchGuard {
-    fn install(shared: Arc<PrefetchShared>) -> Self {
+    fn install(shared: OfThreads<PrefetchShared>) -> Self {
         PREFETCH.with(|p| *p.borrow_mut() = Some(shared.clone()));
         Self(shared)
     }
@@ -3288,7 +3296,6 @@ impl<'s> PrefetchWorker<'s> {
             fs: Rc::new(WorkerFs {
                 fs: os_fs.clone(),
                 stats: shared.stats.clone(),
-                keep_package_jsons: None,
             }),
             os_fs,
             resolver: None,
@@ -3356,7 +3363,6 @@ impl<'s> PrefetchWorker<'s> {
             let resolver_fs: Rc<dyn Fs> = Rc::new(WorkerFs {
                 fs: self.os_fs.clone(),
                 stats: shared.stats.clone(),
-                keep_package_jsons: config.shared.clone(),
             });
             self.resolver = Some(WorkerResolver::new(
                 config,
@@ -3506,16 +3512,9 @@ impl WorkerResolver {
             publish: true,
             by_root: !log_lookups,
         });
-        // The worker keeps what it reads for each package.json entry (`fs`
-        // keeps the texts, `WorkerFs::keep_package_jsons`), and the lookups
-        // of the package scope walk for a file's metadata carry it. When the
-        // loader takes the metadata, it keeps those reads in its own cache as
-        // texts that the cache parses on the first lookup (`InfoCache::get`),
-        // as the Go loader finds the metadata with the program's resolver
-        // (`Caches::adopt_worker_package_jsons`). The other reads of the load
-        // go into that cache at its end
-        // (`SharedResolutionCache::end_package_json_reads`).
-        resolver.caches.worker_package_json_reads = Some(WorkerPackageJsonReads::default());
+        resolver
+            .package_json_info_cache
+            .share(config.package_jsons.clone());
         set_worker_lookup_log(log_lookups);
         WorkerResolver {
             resolver,
@@ -3569,17 +3568,11 @@ impl WorkerResolver {
             None => {
                 let caches = &self.resolver.caches;
                 caches.start_package_json_log();
-                let attach = caches
-                    .worker_package_json_reads
-                    .as_ref()
-                    .map(|reads| &reads.attach);
-                attach.inspect(|attach| attach.set(true));
                 let value = PackageScope::of(
                     self.resolver
                         .get_package_scope_for_path(&directory)
                         .as_deref(),
                 );
-                attach.inspect(|attach| attach.set(false));
                 let package_jsons = caches.take_package_json_log();
                 let lookups = caches.take_worker_lookup_log();
                 cache.store_scope(
@@ -4135,11 +4128,6 @@ impl BuildStatCache {
 pub(crate) struct SharedStatCache {
     own: StatCache,
     host: OnceLock<Arc<BuildStatCache>>,
-    /// The package.json texts that the workers' resolvers read
-    /// (`WorkerFs::read_file`), so that each is read once in the load. Go
-    /// reads each once into the resolver's package.json cache, which all
-    /// parse tasks share; each worker resolver here has its own cache.
-    package_jsons: StatMap<(Arc<str>, bool)>,
     /// The OS stat of each path that a `FileExists`, `DirectoryExists` or
     /// root file size (`PrefetchShared::rank_largest`) asked for in the load,
     /// as (is a directory, size), when there is no host cache. Go
@@ -4213,11 +4201,7 @@ impl SharedStatCache {
 /// shared stat cache.
 struct WorkerFs {
     fs: Rc<dyn Fs>,
-    stats: Arc<SharedStatCache>,
-    /// The file system of the worker's resolver: it keeps the text of each
-    /// package.json that it reads and the load has no read of yet
-    /// (`note_worker_package_json_read`, `SharedResolutionCache::has_package_json_read`).
-    keep_package_jsons: Option<Arc<SharedResolutionCache>>,
+    stats: OfThreads<SharedStatCache>,
 }
 
 impl Fs for WorkerFs {
@@ -4238,20 +4222,7 @@ impl Fs for WorkerFs {
     }
 
     fn read_file(&self, path: &str) -> (String, bool) {
-        if !path.ends_with("/package.json") {
-            return self.fs.read_file(path);
-        }
-        let (text, ok) = self.stats.package_jsons.get_or_load(path, || {
-            let (text, ok) = self.fs.read_file(path);
-            (Arc::from(text), ok)
-        });
-        let read = (text.to_string(), ok);
-        if let Some(shared) = &self.keep_package_jsons
-            && !shared.has_package_json_read(path)
-        {
-            note_worker_package_json_read(path, &read.0);
-        }
-        read
+        self.fs.read_file(path)
     }
 
     fn write_file(&self, path: &str, data: &str) -> Result<(), FsError> {
@@ -4386,7 +4357,7 @@ impl LoaderStatFs {
 /// host does not read the pool of a host that never loaded. A flow that
 /// makes no host after it starts a pool leaves the pool to the next host
 /// on the thread, until a load takes the pool or a new pool replaces it.
-fn worker_stats(host: u64) -> Option<Arc<SharedStatCache>> {
+fn worker_stats(host: u64) -> Option<OfThreads<SharedStatCache>> {
     let shared = PREFETCH.with(|p| p.borrow().clone()).or_else(|| {
         EARLY_POOL.with(|early| {
             early
@@ -4471,7 +4442,7 @@ pub(crate) enum HostStatCache {
     /// They answer for the host: every answer is the OS answer, and the
     /// load writes no file. Empty for a load that made none that another
     /// thread can read (`empty`).
-    Load(Arc<SharedStatCache>),
+    Load(OfThreads<SharedStatCache>),
     /// The cache of the `tsc -b` host (`CompilerHost::stat_cache`).
     Build(Arc<BuildStatCache>),
 }
@@ -4482,7 +4453,7 @@ impl HostStatCache {
     /// `CachedFs`, which only the loading thread reads. A `HostStatFs` on
     /// it makes each lookup that it needs, once.
     pub(crate) fn empty() -> Self {
-        HostStatCache::Load(Arc::default())
+        HostStatCache::Load(OfThreads::default())
     }
 
     /// Lets go of these lookups. A load's lookups go to the free thread
@@ -4624,7 +4595,7 @@ mod host_stat_fs_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.to_string_lossy().replace('\\', "/");
         let gone = format!("{dir}/node_modules/gone");
-        let stats = Arc::new(SharedStatCache::default());
+        let stats = OfThreads::new(SharedStatCache::default());
         // The load found `gone`, which does not exist now: an answer from
         // the cache shows that no call was made.
         stats.nodes.insert_if_absent(&gone, Some((true, 0)));
@@ -4632,7 +4603,7 @@ mod host_stat_fs_tests {
             .own
             .realpath
             .insert_if_absent(&gone, format!("{dir}/real/gone"));
-        let fs = HostStatFs::new(HostStatCache::Load(Arc::clone(&stats)));
+        let fs = HostStatFs::new(HostStatCache::Load(stats.clone()));
         assert!(fs.directory_exists(&gone));
         assert!(!fs.file_exists(&gone));
         assert_eq!(fs.realpath(&gone), format!("{dir}/real/gone"));
@@ -5081,7 +5052,7 @@ mod stat_cache_tests {
         }
         let first = new_host();
         let later = new_host();
-        let reads = |host| worker_stats(host).is_some_and(|got| Arc::ptr_eq(&got, &stats));
+        let reads = |host| worker_stats(host).is_some_and(|got| OfThreads::ptr_eq(&got, &stats));
         let read = [reads(before), reads(first), reads(later)];
         if let Some(pool) = EARLY_POOL.with(|early| early.borrow_mut().take()) {
             pool.discard();

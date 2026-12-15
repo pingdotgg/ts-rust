@@ -52,6 +52,7 @@ use crate::execute::build::shared_outputs::PathKeys;
 use crate::execute::incremental::build_info::BuildInfo;
 use crate::execute::incremental::incremental::parse_build_info;
 use crate::frontend::prelude::*;
+use crate::switch::OfThreads;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -250,7 +251,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// graph and the build info files of its tasks. Dropping it closes the
 /// queue; each thread ends after its job.
 pub struct PrefetchPool {
-    shared: Arc<Shared>,
+    shared: OfThreads<Shared>,
 }
 
 impl PrefetchPool {
@@ -260,7 +261,7 @@ impl PrefetchPool {
         reads_build_info: bool,
     ) -> Self {
         PrefetchPool {
-            shared: Arc::new(Shared {
+            shared: OfThreads::new(Shared {
                 queue: Mutex::new(Queue {
                     configs: VecDeque::new(),
                     reads: VecDeque::new(),
@@ -283,7 +284,7 @@ impl PrefetchPool {
 
     /// A pool that parses `configs` and the configs they reference, and
     /// reads the build info file of each when `reads_build_info`. None
-    /// when no thread starts.
+    /// when no thread starts (always on wasm).
     pub fn start(
         compiler_options: CompilerOptions,
         command_line_raw: Option<IndexMap<String, CompilerOptionsValue>>,
@@ -291,6 +292,9 @@ impl PrefetchPool {
         reads_build_info: bool,
         configs: &[String],
     ) -> Option<Self> {
+        if cfg!(target_family = "wasm") {
+            return None;
+        }
         let options = ParseOptions {
             compiler_options,
             command_line_raw,
@@ -512,14 +516,8 @@ fn threads_to_start(shared: &Shared, queue: &mut Queue) -> usize {
 /// Starts `count` threads that `threads_to_start` counted: one here, which
 /// starts the others, half of them each on two threads, before its first
 /// job. A thread that cannot start leaves its jobs to the others.
-fn spawn_threads(shared: &Arc<Shared>, count: usize) {
+fn spawn_threads(shared: &OfThreads<Shared>, count: usize) {
     if count == 0 {
-        return;
-    }
-    // wasm32-wasip1 has no threads, so no thread can start. Saying so
-    // leaves the threads out of the wasm module.
-    if cfg!(target_family = "wasm") {
-        lock(&shared.queue).threads -= count;
         return;
     }
     let thread_shared = shared.clone();
@@ -542,7 +540,7 @@ fn spawn_threads(shared: &Arc<Shared>, count: usize) {
 
 /// Queues the parse of each config in `configs` that was not queued
 /// before.
-fn queue_configs(shared: &Arc<Shared>, configs: &[String]) {
+fn queue_configs(shared: &OfThreads<Shared>, configs: &[String]) {
     let mut added = 0;
     let spawn = {
         let mut slots = lock(&shared.slots);
@@ -603,7 +601,7 @@ enum Job {
 
 /// A pool thread: runs queued jobs, configs first, until the pool closes
 /// and the queue is empty.
-fn run_thread(shared: &Arc<Shared>) {
+fn run_thread(shared: &OfThreads<Shared>) {
     // Go: sys.FS() is bundled.WrapFS(osvfs.FS()), and the build host
     // caches it (`cachedvfs.From`). Made at the first config.
     let mut config_host: Option<(ThreadConfigHost, TscExtendedConfigCache)> = None;
@@ -703,7 +701,7 @@ impl Drop for ThreadEnd<'_> {
 /// its own thread. So the slot does not stay `Running`, and the
 /// orchestrator does not wait for it forever.
 fn parse_config(
-    shared: &Arc<Shared>,
+    shared: &OfThreads<Shared>,
     options: &ParseOptions,
     host: &ThreadConfigHost,
     extended_config_cache: &TscExtendedConfigCache,

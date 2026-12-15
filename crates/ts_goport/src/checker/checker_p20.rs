@@ -1125,11 +1125,13 @@ impl Checker {
             let widened = self.get_widened_property(prop, context.clone());
             members.set(&self.heap, prop.name(), widened);
         }
+        let mut in_order = true;
         if let Some(ctx) = &context {
             for prop in self.get_properties_of_context(ctx) {
                 if members.get(prop.name()).is_nil() {
                     let undefined_property = self.get_undefined_property(prop);
                     members.set(&self.heap, prop.name(), undefined_property);
+                    in_order = false;
                 }
             }
         }
@@ -1145,7 +1147,8 @@ impl Checker {
                 &info.components(),
             ));
         }
-        let result = self.new_anonymous_type(t.symbol(), members, &[], &[], &widened_infos);
+        let result =
+            self.new_anonymous_type_ex(t.symbol(), members, in_order, &[], &[], &widened_infos);
         // Retain js literal flag through widening
         let retained =
             t.object_flags() & (ObjectFlags::JS_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE);
@@ -1453,13 +1456,11 @@ impl Checker {
                 return self.error_type;
             }
             let target_symbol = self.resolve_alias(symbol);
-            let alias_links = self.alias_symbol_links(symbol);
-            let export_symbol = if alias_links.search_repeats() {
-                alias_links.immediate_target()
-            } else {
+            let mut export_symbol = self.kept_alias_target(symbol);
+            if export_symbol.is_nil() {
                 let alias_declaration = self.get_declaration_of_alias_symbol(symbol);
-                self.get_target_of_alias_declaration(alias_declaration)
-            };
+                export_symbol = self.get_target_of_alias_declaration(alias_declaration);
+            }
             // It only makes sense to get the type of a value symbol. If the result of resolving
             // the alias is not a value, then it has no type. To get the type associated with a
             // type symbol, call getDeclaredTypeOfSymbol.
