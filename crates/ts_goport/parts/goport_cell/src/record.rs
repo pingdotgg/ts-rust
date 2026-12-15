@@ -19,7 +19,8 @@ const PAGE_LEN: u32 = 1 << PAGE_SHIFT;
 /// A map from an index to a handle or a small number that is not 0, for the
 /// links of the symbols and nodes with that index. Each entry is a fact.
 ///
-/// Pages of entries exist only where an entry was set.
+/// Pages of entries exist only where an entry was set. Index 0 has an entry
+/// too, unlike in `IndexTable`.
 pub struct RecordTable<T = u32> {
     pages: Pages,
     types: PhantomData<fn() -> T>,
