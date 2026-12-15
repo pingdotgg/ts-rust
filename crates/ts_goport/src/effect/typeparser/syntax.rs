@@ -31,12 +31,12 @@ pub fn unwrap_expression(mut node: Node) -> Node {
 /// Reads a node of a list that can be too short.
 pub trait NodeAt {
     /// Nil when there is no such node.
-    fn at(self, index: usize) -> Node;
+    fn at(&self, index: usize) -> Node;
 }
 
-impl NodeAt for NodeSlice {
-    fn at(self, index: usize) -> Node {
-        self.iter().nth(index).unwrap_or(Node::NIL)
+impl NodeAt for [Node] {
+    fn at(&self, index: usize) -> Node {
+        self.get(index).copied().unwrap_or_default()
     }
 }
 
@@ -133,9 +133,21 @@ impl TypeParser<'_> {
         returned.collect()
     }
 
+    /// What `t` returns when it has one call signature.
+    pub fn single_return_type(&mut self, t: TypeId) -> TypeId {
+        if t.is_nil() {
+            return TypeId::NIL;
+        }
+        let kind = SignatureKind::CALL;
+        match *self.checker.get_signatures_of_type_exported(t, kind) {
+            [one] => self.checker.get_return_type_of_signature_exported(one),
+            _ => TypeId::NIL,
+        }
+    }
+
     /// The members of the union `t` that are not assignable to `target`.
     pub fn members_outside(&mut self, t: TypeId, target: TypeId) -> Vec<TypeId> {
-        let mut members = self.unroll_union_members(t);
+        let mut members = self.unroll_union_members(t).to_vec();
         members.retain(|&member| !self.checker.is_type_assignable_to(member, target));
         members
     }

@@ -4,9 +4,9 @@
 //! (default true).
 
 use crate::effect::etscore::EffectPluginOptions;
-use crate::effect::layergraph;
+use crate::effect::layergraph::*;
 use crate::effect::rulerunner::enabled_options;
-use crate::effect::typeparser::{Effect, EffectContextFlags, TypeParser};
+use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 // Go: etslshooks/init.go:183 afterQuickInfo
@@ -24,235 +24,128 @@ pub fn after_quick_info(
     c: &mut Checker,
     sf: Node,
     node: Node,
-    quick_info: String,
-    documentation: String,
+    mut quick_info: String,
+    mut documentation: String,
     is_markdown: bool,
 ) -> (String, String, Node) {
-    // Check if Effect is enabled
-    let Some(effect_config) = enabled_options(c.compiler_options) else {
-        return (quick_info, documentation, Node::NIL);
-    };
-    if !effect_config.get_quickinfo_enabled() {
-        return (quick_info, documentation, Node::NIL);
-    }
-    let program = c.program;
-    let mut tp = TypeParser::new(program, c);
-
-    // Yield* hover: normalize positions on yield, *, and the space before the operand.
-    let mut yield_node = Node::NIL;
-    match node.kind() {
-        SyntaxKind::YieldExpression => yield_node = node,
-        SyntaxKind::YieldKeyword | SyntaxKind::AsteriskToken => {
-            let parent = node.parent();
-            if parent.is_some() && parent.kind() == SyntaxKind::YieldExpression {
-                yield_node = parent;
+    let mut range_node = Node::NIL;
+    let options = enabled_options(c.compiler_options);
+    if let Some(options) = options.filter(|options| options.get_quickinfo_enabled()) {
+        let tp = &mut TypeParser::new(c.program, c);
+        let yielded = yielded_at(tp, node);
+        let t = tp.get_type_at_location(yielded);
+        let added = if let Some(effect) = tp.effect_yieldable_type(t) {
+            quick_info = format!("(yield*) {}", tp.full_name(t));
+            documentation = String::new();
+            range_node = yielded.parent();
+            effect_text(tp, &effect, is_markdown)
+        } else {
+            let t = tp.get_type_at_location(node);
+            if tp.layer_type(t).is_some() && is_declaration_name(node) {
+                layer_text(tp, sf, node.parent().initializer(), is_markdown, options)
+            } else if let Some(effect) = tp.effect_type(t) {
+                effect_text(tp, &effect, is_markdown)
+            } else {
+                return (quick_info, documentation, range_node);
             }
+        };
+        if !documentation.is_empty() {
+            documentation.insert(0, '\n');
         }
-        _ => {}
+        documentation.insert_str(0, &added);
     }
-    if yield_node.is_some() {
-        let asterisk_token = yield_node.asterisk_token();
-        let expression = yield_node.expression();
-        if asterisk_token.is_some()
-            && expression.is_some()
-            && tp
-                .get_effect_context_flags(yield_node)
-                .intersects(EffectContextFlags::CAN_YIELD_EFFECT)
-        {
-            let t = tp.get_type_at_location(expression);
-            if t.is_some()
-                && let Some(effect) = tp.effect_yieldable_type(t)
-            {
-                let type_str = tp.checker.type_to_string_ex(
-                    t,
-                    Node::NIL,
-                    TypeFormatFlags::NO_TRUNCATION,
-                    None,
-                );
-                let quick_info = "(yield*) ".to_string() + &type_str;
-                let documentation = format_effect_type_params(tp.checker, &effect, "", is_markdown);
-                return (quick_info, documentation, yield_node);
-            }
-        }
-    }
-
-    // General symbol hover: enrich Effect-typed symbols with type parameters
-    let t = tp.get_type_at_location(node);
-    if t.is_nil() {
-        return (quick_info, documentation, Node::NIL);
-    }
-
-    // Layer hover: detect Layer types and show providers/requirers summary.
-    // Layer extends Effect in V4, so this check must come before the Effect check.
-    // Only activate layer hover enrichment when the cursor is on the name of the declaration,
-    // not on arbitrary nodes within the initializer expression.
-    if tp.layer_type(t).is_some() && is_declaration_name(node) {
-        let documentation = format_layer_hover(
-            &mut tp,
-            sf,
-            node,
-            &documentation,
-            is_markdown,
-            effect_config,
-        );
-        return (quick_info, documentation, Node::NIL);
-    }
-
-    let Some(effect) = tp.effect_type(t) else {
-        return (quick_info, documentation, Node::NIL);
-    };
-
-    let documentation = format_effect_type_params(tp.checker, &effect, &documentation, is_markdown);
-
-    (quick_info, documentation, Node::NIL)
+    (quick_info, documentation, range_node)
 }
 
-// Go: etslshooks/init.go:245 formatLayerHover
-/// formatLayerHover builds the Layer hover documentation including providers/requirers
-/// summary, Mermaid diagram links, and Layer type parameters.
-// PORT: Go also takes the checker (the type parser's checker here) and the
-// Layer type, which it does not read. Go's comment names Layer type
-// parameters, but the function adds none.
-fn format_layer_hover(
+/// The expression of the `yield*` of an Effect generator that `node` is, or is
+/// a token of.
+fn yielded_at(tp: &mut TypeParser<'_>, node: Node) -> Node {
+    let yield_node = match node.kind() {
+        SyntaxKind::YieldKeyword | SyntaxKind::AsteriskToken => node.parent(),
+        _ => node,
+    };
+    let can_yield = EffectContextFlags::CAN_YIELD_EFFECT;
+    if yield_node.kind() == SyntaxKind::YieldExpression
+        && yield_node.asterisk_token().is_some()
+        && yield_node.expression().is_some()
+        && tp
+            .get_effect_context_flags(yield_node)
+            .intersects(can_yield)
+    {
+        return yield_node.expression();
+    }
+    Node::NIL
+}
+
+// Go: etslshooks/init.go formatLayerHover
+/// The services of the layer that `value` makes, and links to diagrams of it.
+fn layer_text(
     tp: &mut TypeParser<'_>,
     sf: Node,
-    node: Node,
-    documentation: &str,
+    value: Node,
     is_markdown: bool,
-    effect_config: &EffectPluginOptions,
+    options: &EffectPluginOptions,
 ) -> String {
-    // Try to resolve the initializer expression for layer graph extraction.
-    let mut initializer = Node::NIL;
-    let parent = node.parent();
-    if parent.is_some()
-        && matches!(
-            parent.kind(),
-            SyntaxKind::VariableDeclaration | SyntaxKind::PropertyDeclaration
-        )
-    {
-        initializer = parent.initializer();
+    let mut text = String::new();
+    if value.is_nil() {
+        return text;
     }
-
-    let mut quick_info_summary = String::new();
-    let mut has_graph = false;
-    let mut nested_diagram = String::new();
-    let mut outline_diagram = String::new();
-    if initializer.is_some() {
-        // PORT: Go `FollowSymbolsDepth` is an `int`; the port's option is an
-        // `i32`, and a larger depth is never reached.
-        let opts = layergraph::ExtractLayerGraphOptions {
-            follow_symbols_depth: i32::try_from(effect_config.get_layer_graph_follow_depth())
-                .unwrap_or(i32::MAX),
-            ..Default::default()
-        };
-        let full_graph = layergraph::extract_layer_graph(tp, &[initializer], sf, opts);
-        let info = layergraph::extract_providers_and_requirers(tp.checker, &full_graph);
-        quick_info_summary = layergraph::format_quick_info(tp.checker, &info, sf);
-        has_graph = true;
-
-        if !effect_config.no_external {
-            nested_diagram = layergraph::format_nested_layer_graph(tp.checker, &full_graph, sf);
-            let outline_graph = layergraph::extract_outline_graph(tp, &full_graph);
-            outline_diagram = layergraph::format_outline_graph(&outline_graph, sf);
+    let depth = i32::try_from(options.get_layer_graph_follow_depth());
+    let extract = ExtractLayerGraphOptions {
+        follow_symbols_depth: depth.unwrap_or(i32::MAX),
+        ..ExtractLayerGraphOptions::default()
+    };
+    let graph = extract_layer_graph(tp, value, sf, extract);
+    let services = format_quick_info(tp, &graph, sf);
+    let fence = if is_markdown { "```\n" } else { "" };
+    if !services.is_empty() {
+        text = format!("{fence}{services}\n{fence}");
+    }
+    if options.no_external {
+        return text;
+    }
+    let nested = format_nested_layer_graph(tp, &graph, sf);
+    let outline = format_outline_graph(&extract_outline_graph(tp, &graph), sf);
+    let base_url = options.get_mermaid_base_url();
+    let mut separator = "";
+    for (title, diagram) in [("Show full graph", nested), ("Show outline", outline)] {
+        if diagram.is_empty() {
+            continue;
         }
-    }
-
-    // Build combined documentation: quickinfo summary (provides/requires) and links.
-    let mut b = String::new();
-
-    if !quick_info_summary.is_empty() {
+        let url = encode_mermaid_url(&base_url, &diagram);
         if is_markdown {
-            b.push_str("```\n");
-            b.push_str(&quick_info_summary);
-            b.push_str("\n```\n");
+            text += &format!("{separator}[{title}]({url})");
+            separator = " - ";
         } else {
-            b.push_str(&quick_info_summary);
-            b.push('\n');
+            text += &format!("{{@link {url} {title}}}\n\n");
         }
     }
-
-    // Generate Mermaid diagram links when we have a graph and external links are not suppressed.
-    if has_graph && !effect_config.no_external {
-        let base_url = effect_config.get_mermaid_base_url();
-
-        let mut nested_url = String::new();
-        let mut outline_url = String::new();
-        if !nested_diagram.is_empty() {
-            nested_url = layergraph::encode_mermaid_url(&base_url, &nested_diagram);
-        }
-        if !outline_diagram.is_empty() {
-            outline_url = layergraph::encode_mermaid_url(&base_url, &outline_diagram);
-        }
-
-        if is_markdown {
-            match (nested_url.is_empty(), outline_url.is_empty()) {
-                (false, false) => b.push_str(&format!(
-                    "[Show full graph]({nested_url}) - [Show outline]({outline_url})\n\n"
-                )),
-                (false, true) => b.push_str(&format!("[Show full graph]({nested_url})\n\n")),
-                (true, false) => b.push_str(&format!("[Show outline]({outline_url})\n\n")),
-                (true, true) => {}
-            }
-        } else {
-            if !nested_url.is_empty() {
-                b.push_str(&format!("{{@link {nested_url} Show full graph}}\n\n"));
-            }
-            if !outline_url.is_empty() {
-                b.push_str(&format!("{{@link {outline_url} Show outline}}\n\n"));
-            }
-        }
+    if !separator.is_empty() {
+        text += "\n\n";
     }
-
-    if !documentation.is_empty() {
-        b.push('\n');
-        b.push_str(documentation);
-    }
-
-    b
+    text
 }
 
-// Go: etslshooks/init.go:332 isDeclarationName
-/// isDeclarationName checks whether the given node is the name node of a variable or property declaration.
-/// This is used to restrict layer hover enrichment to the declaration name only,
-/// not to arbitrary nodes within the initializer expression.
-#[must_use]
-pub fn is_declaration_name(node: Node) -> bool {
+// Go: etslshooks/init.go isDeclarationName
+/// The node is the name of a variable or a property.
+fn is_declaration_name(node: Node) -> bool {
     let parent = node.parent();
-    if parent.is_nil() {
-        return false;
-    }
-    match parent.kind() {
-        SyntaxKind::VariableDeclaration | SyntaxKind::PropertyDeclaration => parent.name() == node,
-        _ => false,
-    }
+    let kinds = [
+        SyntaxKind::VariableDeclaration,
+        SyntaxKind::PropertyDeclaration,
+    ];
+    kinds.contains(&parent.kind()) && parent.name() == node
 }
 
-// Go: etslshooks/init.go:347 formatEffectTypeParams
-/// formatEffectTypeParams formats Effect type parameters (A, E, R) and prepends them to documentation.
-pub fn format_effect_type_params(
-    c: &mut Checker,
-    effect: &Effect,
-    documentation: &str,
-    is_markdown: bool,
-) -> String {
-    let a_str = c.type_to_string_ex(effect.a, Node::NIL, TypeFormatFlags::NO_TRUNCATION, None);
-    let e_str = c.type_to_string_ex(effect.e, Node::NIL, TypeFormatFlags::NO_TRUNCATION, None);
-    let r_str = c.type_to_string_ex(effect.r, Node::NIL, TypeFormatFlags::NO_TRUNCATION, None);
-
-    let prefix = if is_markdown {
+// Go: etslshooks/init.go formatEffectTypeParams
+/// The three type parameters of an Effect.
+fn effect_text(tp: &mut TypeParser<'_>, effect: &Effect, is_markdown: bool) -> String {
+    let [a, e, r] = [effect.a, effect.e, effect.r].map(|t| tp.full_name(t));
+    if is_markdown {
         format!(
-            "```ts\n/* Effect Type Parameters */\ntype Success = {a_str}\ntype Failure = {e_str}\ntype Requirements = {r_str}\n```\n"
+            "```ts\n/* Effect Type Parameters */\ntype Success = {a}\ntype Failure = {e}\ntype Requirements = {r}\n```\n"
         )
     } else {
-        format!(
-            "Effect Type Parameters:\n  Success = {a_str}\n  Failure = {e_str}\n  Requirements = {r_str}\n"
-        )
-    };
-
-    let mut b = prefix;
-    if !documentation.is_empty() {
-        b.push('\n');
-        b.push_str(documentation);
+        format!("Effect Type Parameters:\n  Success = {a}\n  Failure = {e}\n  Requirements = {r}\n")
     }
-    b
 }

@@ -6,434 +6,275 @@
 //! Go keeps the rewriter tracker in both generators and calls only its node
 //! factory (`g.Tracker.New*`). The port keeps that factory.
 
-use crate::effect::ls::rewriter::{access, call};
-use crate::effect::typeparser::NodeAt;
-use crate::effect::typeparser::{EffectMajorVersion, TypeParser, find_module_identifier};
+use crate::effect::ls::rewriter::{access, call, property};
+use crate::effect::typeparser::{EffectMajorVersion, NodeAt, TypeParser, find_module_identifier};
 use crate::prelude::*;
-
-// Go: schemagen/schemagen.go:18
-// Errors returned by schema generation when a type cannot be converted.
-const ERR_TYPE_PARAMETERS_NOT_SUPPORTED: &str = "could not process types with type parameters";
-const ERR_ONLY_LITERAL_PROPERTIES_SUPPORTED: &str = "only literal properties are supported";
-const ERR_REQUIRED_EXPLICIT_TYPES: &str = "only explicit types are supported";
-const ERR_INDEX_SIGNATURE_MULTIPLE_PARAMETERS: &str =
-    "only index signatures with one parameter are supported";
-
-/// `<schema_id>.<name>` (e.g., `Schema.String`).
-// PORT: Go repeats this body as `createApiPropertyAccess` in both
-// generators.
-fn api_property_access(f: &NodeFactory, schema_id: &str, name: &str) -> Node {
-    access(f, f.new_identifier(schema_id), name)
-}
-
-/// `<schema_id>.<name>(...args)` (e.g., `Schema.Array(Schema.String)`).
-// PORT: Go repeats this body as `createApiCall` in both generators.
-fn api_call(f: &NodeFactory, schema_id: &str, name: &str, args: &[Node]) -> Node {
-    f.new_call_expression(
-        access(f, f.new_identifier(schema_id), name),
-        Node::NIL,     // questionDotToken
-        NodeList::NIL, // typeArguments
-        f.new_node_list(args),
-        NodeFlags::NONE,
-    )
-}
-
-/// `first.pipe(<schema_id>.extend(second), <schema_id>.extend(third), ...)`.
-// PORT: Go repeats this tail for intersection types in both generators.
-fn extend_pipe(f: &NodeFactory, schema_id: &str, members: &[Node]) -> Node {
-    let first = members[0];
-    let extend_args: Vec<Node> = members[1..]
-        .iter()
-        .map(|&member| api_call(f, schema_id, "extend", &[member]))
-        .collect();
-    call(f, access(f, first, "pipe"), &extend_args)
-}
-
-/// `{ <key_name>: key, <value_name>: value }` on one line.
-fn two_property_object(
-    f: &NodeFactory,
-    key_name: &str,
-    key: Node,
-    value_name: &str,
-    value: Node,
-) -> Node {
-    f.new_object_literal_expression(
-        f.new_node_list(&[
-            f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier(key_name),
-                Node::NIL,
-                Node::NIL,
-                key,
-            ),
-            f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier(value_name),
-                Node::NIL,
-                Node::NIL,
-                value,
-            ),
-        ]),
-        false,
-    )
-}
-
-/// `export` as a new modifier list.
-fn export_modifiers(f: &NodeFactory) -> ModifierList {
-    f.new_modifier_list(&[f.new_modifier(SyntaxKind::ExportKeyword)])
-}
-
-/// `class <name> extends <schema_id>.Class<name>("name")(fields) {}` with
-/// `modifiers`.
-// PORT: Go builds this class in `createExportSchemaClassDeclaration` (with
-// `export`) and in `processObjectType` (no modifiers).
-fn schema_class_declaration(
-    f: &NodeFactory,
-    schema_id: &str,
-    modifiers: impl FnOnce(&NodeFactory) -> ModifierList,
-    name: &str,
-    fields: Node,
-) -> Node {
-    // Schema.Class
-    let class_access = api_property_access(f, schema_id, "Class");
-
-    // Schema.Class<Name>("Name")
-    let inner_call = f.new_call_expression(
-        class_access,
-        Node::NIL, // questionDotToken
-        f.new_node_list(&[f.new_type_reference_node(f.new_identifier(name), NodeList::NIL)]),
-        f.new_node_list(&[f.new_string_literal(name, TokenFlags::NONE)]),
-        NodeFlags::NONE,
-    );
-
-    // Schema.Class<Name>("Name")({...})
-    let outer_call = call(f, inner_call, &[fields]);
-
-    // extends ...
-    let expr_with_type_args =
-        f.new_expression_with_type_arguments(outer_call, f.new_node_list(&[]));
-    let heritage_clause = f.new_heritage_clause(
-        SyntaxKind::ExtendsKeyword,
-        f.new_node_list(&[expr_with_type_args]),
-    );
-
-    f.new_class_declaration(
-        modifiers(f),
-        f.new_identifier(name),
-        NodeList::NIL, // typeParameters
-        f.new_node_list(&[heritage_clause]),
-        f.new_node_list(&[]), // empty members
-    )
-}
+use goport_cell::atom::Atom;
 
 // Go: schemagen/schemagen.go:26 SchemaGen
-/// SchemaGen holds the context needed to convert AST type nodes into Schema expressions.
+/// Makes schemas from type nodes.
+#[derive(Clone, Copy)]
 pub struct SchemaGen<'f> {
-    pub f: &'f NodeFactory,
-    pub source_file: Node,
-    pub schema_identifier: String,
-    pub version: EffectMajorVersion,
+    f: &'f NodeFactory,
+    source_file: Node,
+    /// The name of the Schema module in the file.
+    schema: &'static str,
+    is_v4: bool,
 }
 
+/// A schema, or why there is none.
+type Made = Result<Node, &'static str>;
+
 impl<'f> SchemaGen<'f> {
-    // Go: schemagen/schemagen.go:35 New
-    /// New creates a SchemaGen from the given tracker and source file, resolving the
-    /// Schema import identifier automatically.
     #[must_use]
     pub fn new(f: &'f NodeFactory, sf: Node, version: EffectMajorVersion) -> Self {
         SchemaGen {
             f,
             source_file: sf,
-            schema_identifier: find_module_identifier(sf, "Schema"),
-            version,
+            schema: find_module_identifier(sf, "Schema"),
+            is_v4: version == EffectMajorVersion::V4,
         }
     }
 
-    // Go: schemagen/schemagen.go:45 createApiPropertyAccess
-    /// createApiPropertyAccess creates Schema.<name> (e.g., Schema.String).
-    fn create_api_property_access(&self, name: &str) -> Node {
-        api_property_access(self.f, &self.schema_identifier, name)
+    /// `Schema.name`
+    fn api(&self, name: &str) -> Node {
+        access(self.f, self.f.new_identifier(self.schema), name)
     }
 
-    // Go: schemagen/schemagen.go:55 createApiCall
-    /// createApiCall creates Schema.<name>(...args) (e.g., Schema.Array(Schema.String)).
-    fn create_api_call(&self, name: &str, args: &[Node]) -> Node {
-        api_call(self.f, &self.schema_identifier, name, args)
+    /// `Schema.name(arguments)`
+    fn call(&self, name: &str, arguments: &[Node]) -> Node {
+        call(self.f, self.api(name), arguments)
     }
 
-    // Go: schemagen/schemagen.go:72 unsupportedComment
-    /// unsupportedComment creates a placeholder identifier for unsupported conversions.
-    /// This produces /* Not supported conversion: <text> */ in the emitted output.
-    fn unsupported_comment(&self, node: Node) -> Node {
-        let text = get_text_of_node(node);
+    /// `Schema.name(members)`, in v4 `Schema.name([members])`
+    fn call_with_list(&self, name: &str, members: &[Node]) -> Node {
+        if self.is_v4 {
+            self.call(name, &[self.array(members)])
+        } else {
+            self.call(name, members)
+        }
+    }
+
+    fn array(&self, items: &[Node]) -> Node {
+        let items = self.f.new_node_list(items);
+        self.f.new_array_literal_expression(items, false)
+    }
+
+    fn object(&self, properties: &[Node], multi_line: bool) -> Node {
+        let properties = self.f.new_node_list(properties);
+        self.f.new_object_literal_expression(properties, multi_line)
+    }
+
+    /// `{ key: a, value: b }`
+    fn pair(&self, names: [&str; 2], values: [Node; 2]) -> Node {
+        let first = property(self.f, names[0], values[0]);
+        self.object(&[first, property(self.f, names[1], values[1])], false)
+    }
+
+    /// `first.pipe(Schema.extend(second), Schema.extend(third))`
+    fn extend(&self, members: &[Node]) -> Node {
+        let mut others = members.iter();
+        let first = others.next().copied().unwrap_or_default();
+        let others: Vec<Node> = others
+            .map(|&member| self.call("extend", &[member]))
+            .collect();
+        if others.is_empty() {
+            first
+        } else {
+            call(self.f, access(self.f, first, "pipe"), &others)
+        }
+    }
+
+    fn modifiers(&self, is_exported: bool) -> ModifierList {
+        if !is_exported {
+            return ModifierList::NIL;
+        }
         self.f
-            .new_identifier(format!("undefined /* Not supported conversion: {text} */"))
+            .new_modifier_list(&[self.f.new_modifier(SyntaxKind::ExportKeyword)])
+    }
+
+    /// `const name = value`
+    fn constant(&self, name: &str, value: Node, is_exported: bool) -> Node {
+        let f = self.f;
+        let name = f.new_identifier(name);
+        let declaration = f.new_variable_declaration(name, Node::NIL, Node::NIL, value);
+        let list = f.new_node_list(&[declaration]);
+        let list = f.new_variable_declaration_list(list, NodeFlags::CONST);
+        f.new_variable_statement(self.modifiers(is_exported), list)
+    }
+
+    /// `class name extends Schema.Class<name>("name")(fields) {}`
+    fn class(&self, name: &str, fields: Node, is_exported: bool) -> Node {
+        let f = self.f;
+        let own = f.new_type_reference_node(f.new_identifier(name), NodeList::NIL);
+        let maker = f.new_call_expression(
+            self.api("Class"),
+            Node::NIL,
+            f.new_node_list(&[own]),
+            f.new_node_list(&[f.new_string_literal(name, TokenFlags::NONE)]),
+            NodeFlags::NONE,
+        );
+        let parent = call(f, maker, &[fields]);
+        let parent = f.new_expression_with_type_arguments(parent, f.new_node_list(&[]));
+        let parents = f.new_node_list(&[parent]);
+        let extends = f.new_heritage_clause(SyntaxKind::ExtendsKeyword, parents);
+        f.new_class_declaration(
+            self.modifiers(is_exported),
+            f.new_identifier(name),
+            NodeList::NIL,
+            f.new_node_list(&[extends]),
+            f.new_node_list(&[]),
+        )
+    }
+
+    fn unsupported(&self, why: &str) -> Node {
+        self.f.new_identifier(format!("undefined /* {why} */"))
+    }
+
+    // Go: schemagen/schemagen.go:684 Process
+    /// `export const X = Schema.Struct(..)`, or the class form, for an interface
+    /// or a type alias.
+    #[must_use]
+    pub fn process(&self, node: Node, prefer_class: bool) -> Node {
+        let made = self.declaration_of(node, prefer_class);
+        let made = made.unwrap_or_else(|error| self.unsupported(error));
+        set_parent_in_children(made);
+        made
+    }
+
+    fn declaration_of(&self, node: Node, prefer_class: bool) -> Made {
+        let name = get_text_of_node(node.name());
+        let Some(members) = object_members(node) else {
+            return Ok(self.constant(&name, self.process_node(node.type_())?, true));
+        };
+        if prefer_class {
+            let fields = self.process_members(members)?[0];
+            return Ok(self.class(&name, fields, true));
+        }
+        let schema = self.call("Struct", &self.process_members(members)?);
+        Ok(self.constant(&name, schema, true))
     }
 
     // Go: schemagen/schemagen.go:78 processNode
-    /// processNode recursively converts a TypeScript type AST node into a Schema expression.
-    fn process_node(&self, node: Node) -> Result<Node, &'static str> {
-        if node.is_nil() {
-            return Ok(self.create_api_property_access("Unknown"));
-        }
-
-        // Primitive keywords
-        let keyword = match node.kind() {
-            SyntaxKind::AnyKeyword => Some("Any"),
-            SyntaxKind::NeverKeyword => Some("Never"),
-            SyntaxKind::UnknownKeyword => Some("Unknown"),
-            SyntaxKind::VoidKeyword => Some("Void"),
-            SyntaxKind::NullKeyword => Some("Null"),
-            SyntaxKind::UndefinedKeyword => Some("Undefined"),
-            SyntaxKind::StringKeyword => Some("String"),
-            SyntaxKind::NumberKeyword => Some("Number"),
-            SyntaxKind::BooleanKeyword => Some("Boolean"),
-            SyntaxKind::BigIntKeyword => Some("BigInt"),
-            _ => None,
+    /// The schema of a type node.
+    fn process_node(&self, node: Node) -> Made {
+        const NAMES: [(SyntaxKind, &str); 11] = [
+            // No type.
+            (SyntaxKind::Unknown, "Unknown"),
+            (SyntaxKind::AnyKeyword, "Any"),
+            (SyntaxKind::NeverKeyword, "Never"),
+            (SyntaxKind::UnknownKeyword, "Unknown"),
+            (SyntaxKind::VoidKeyword, "Void"),
+            (SyntaxKind::NullKeyword, "Null"),
+            (SyntaxKind::UndefinedKeyword, "Undefined"),
+            (SyntaxKind::StringKeyword, "String"),
+            (SyntaxKind::NumberKeyword, "Number"),
+            (SyntaxKind::BooleanKeyword, "Boolean"),
+            (SyntaxKind::BigIntKeyword, "BigInt"),
+        ];
+        let is_literal = node.kind() == SyntaxKind::LiteralType;
+        let named = if is_literal {
+            node.literal().kind()
+        } else {
+            node.kind()
         };
-        if let Some(name) = keyword {
-            return Ok(self.create_api_property_access(name));
+        if let Some((_, name)) = NAMES.iter().find(|(kind, _)| *kind == named) {
+            return Ok(self.api(name));
         }
-
-        // Literal types: string/number/boolean literals and null
-        if node.kind() == SyntaxKind::LiteralType {
-            if node.literal().kind() == SyntaxKind::NullKeyword {
-                return Ok(self.create_api_property_access("Null"));
-            }
-            if let Some(literals) = self.parse_all_literals(node)
-                && !literals.is_empty()
-            {
-                return Ok(self.create_api_call("Literal", &literals));
-            }
+        let mut literals = Vec::new();
+        if (is_literal || node.kind() == SyntaxKind::UnionType && !self.is_v4)
+            && self.add_literals(node, &mut literals)
+        {
+            return Ok(self.call("Literal", &literals));
         }
-
-        // Union types: A | B
-        if node.kind() == SyntaxKind::UnionType {
-            let types = node.types();
-            if types.is_nil() {
-                return Ok(self.unsupported_comment(node));
+        Ok(match node.kind() {
+            SyntaxKind::UnionType => {
+                self.call_with_list("Union", &self.process_nodes(node.types().nodes())?)
             }
-
-            // Optimization: try to collapse all-literal unions into Schema.Literal(...)
-            if self.version != EffectMajorVersion::V4
-                && let Some(all_literals) = self.parse_all_literals(node)
-                && !all_literals.is_empty()
-            {
-                return Ok(self.create_api_call("Literal", &all_literals));
+            SyntaxKind::IntersectionType => self.extend(&self.process_nodes(node.types().nodes())?),
+            SyntaxKind::TypeOperator if node.operator() == SyntaxKind::KeyOfKeyword => {
+                self.call("keyof", &[self.process_node(node.type_())?])
             }
-
-            let members = self.process_node_list(types.nodes())?;
-
-            let args = if self.version == EffectMajorVersion::V4 {
-                vec![
-                    self.f
-                        .new_array_literal_expression(self.f.new_node_list(&members), false),
-                ]
-            } else {
-                members
-            };
-            return Ok(self.create_api_call("Union", &args));
-        }
-
-        // Intersection types: A & B
-        if node.kind() == SyntaxKind::IntersectionType {
-            let types = node.types();
-            if types.is_nil() || types.nodes().is_empty() {
-                return Ok(self.unsupported_comment(node));
+            SyntaxKind::TypeOperator if node.operator() == SyntaxKind::ReadonlyKeyword => {
+                self.process_node(node.type_())?
             }
-
-            let members = self.process_node_list(types.nodes())?;
-
-            if members.len() == 1 {
-                return Ok(members[0]);
+            SyntaxKind::ParenthesizedType => self.process_node(node.type_())?,
+            SyntaxKind::ArrayType => self.call("Array", &[self.process_node(node.element_type())?]),
+            SyntaxKind::TupleType => {
+                self.call_with_list("Tuple", &self.process_nodes(node.elements())?)
             }
+            SyntaxKind::TypeLiteral => self.call("Struct", &self.process_members(node.members())?),
+            SyntaxKind::TypeReference => self.process_type_reference(node)?,
+            _ => self.unsupported_node(node),
+        })
+    }
 
-            // firstSchema.pipe(Schema.extend(second), Schema.extend(third), ...)
-            return Ok(extend_pipe(self.f, &self.schema_identifier, &members));
-        }
-
-        // Type operator: keyof T, readonly T
-        if node.kind() == SyntaxKind::TypeOperator {
-            if node.operator() == SyntaxKind::KeyOfKeyword {
-                let inner = self.process_node(node.type_())?;
-                return Ok(self.create_api_call("keyof", &[inner]));
-            }
-            if node.operator() == SyntaxKind::ReadonlyKeyword {
-                return self.process_node(node.type_());
-            }
-        }
-
-        // Array type: T[]
-        if node.kind() == SyntaxKind::ArrayType {
-            let elem_schema = self.process_node(node.element_type())?;
-            return Ok(self.create_api_call("Array", &[elem_schema]));
-        }
-
-        // Tuple type: [A, B, C]
-        if node.kind() == SyntaxKind::TupleType {
-            // PORT: Go processes `tt.Elements` only when the list is not nil;
-            // a nil list gives no elements, as `elements()` does.
-            let elems = self.process_node_list(node.elements())?;
-            let args = if self.version == EffectMajorVersion::V4 {
-                vec![
-                    self.f
-                        .new_array_literal_expression(self.f.new_node_list(&elems), false),
-                ]
-            } else {
-                elems
-            };
-            return Ok(self.create_api_call("Tuple", &args));
-        }
-
-        // Type literal (object shape): { a: string, b: number }
-        if node.kind() == SyntaxKind::TypeLiteral {
-            let (properties, records) = self.process_members(node.members())?;
-            let mut args = vec![
-                self.f
-                    .new_object_literal_expression(self.f.new_node_list(&properties), true),
-            ];
-            args.extend(records);
-            return Ok(self.create_api_call("Struct", &args));
-        }
-
-        // Parenthesized type: (A)
-        if node.kind() == SyntaxKind::ParenthesizedType {
-            return self.process_node(node.type_());
-        }
-
-        // Type reference: resolve known Effect types and data types
-        if node.kind() == SyntaxKind::TypeReference {
-            let data_type_name = self.entity_name_to_data_type_name(node.type_name());
-            if !data_type_name.is_empty() {
-                return self.process_type_reference(node, data_type_name);
-            }
-
-            // Simple type reference without type arguments → pass through as identifier
-            if node.type_arguments().is_empty() {
-                return Ok(self.type_entity_name_to_node(node.type_name()));
-            }
-        }
-
-        // Unsupported
-        Ok(self.unsupported_comment(node))
+    // Go: schemagen/schemagen.go:72 unsupportedComment
+    fn unsupported_node(&self, node: Node) -> Node {
+        self.unsupported(&format!(
+            "Not supported conversion: {}",
+            get_text_of_node(node)
+        ))
     }
 
     // Go: schemagen/schemagen.go:268 processTypeReference
-    /// processTypeReference handles known type references like Array, Record, Option, etc.
-    fn process_type_reference(
-        &self,
-        node: Node,
-        data_type_name: &'static str,
-    ) -> Result<Node, &'static str> {
-        let type_args = node.type_arguments();
-
-        match data_type_name {
-            "Duration" | "Date" => Ok(self.create_api_property_access(data_type_name)),
-
-            "Option" | "Chunk" | "Array" => {
-                let elements = self.process_node_list(type_args)?;
-                Ok(self.create_api_call(data_type_name, &elements))
-            }
-
-            "Record" => {
-                let elements = self.process_node_list(type_args)?;
-                if elements.len() >= 2 {
-                    if self.version == EffectMajorVersion::V4 {
-                        return Ok(self.create_api_call("Record", &[elements[0], elements[1]]));
-                    }
-                    return Ok(self.create_api_call(
-                        data_type_name,
-                        &[two_property_object(
-                            self.f,
-                            "key",
-                            elements[0],
-                            "value",
-                            elements[1],
-                        )],
-                    ));
-                }
-                Ok(self.unsupported_comment(node))
-            }
-
-            "Either" => {
-                let elements = self.process_node_list(type_args)?;
-                if elements.len() >= 2 {
-                    return Ok(self.create_api_call(
-                        data_type_name,
-                        &[two_property_object(
-                            self.f,
-                            "right",
-                            elements[0],
-                            "left",
-                            elements[1],
-                        )],
-                    ));
-                }
-                Ok(self.unsupported_comment(node))
-            }
-
-            "Pick" | "Omit" => {
-                if type_args.len() != 2 {
-                    return Ok(self.unsupported_comment(node));
-                }
-                let base_type = self.process_node(type_args[0])?;
-                let Some(string_literals) = self
-                    .parse_all_literals(type_args[1])
-                    .filter(|literals| !literals.is_empty())
-                else {
-                    return Ok(self.unsupported_comment(node));
-                };
-                // Use lowercase: "pick" or "omit"
-                let method_name = if data_type_name == "Omit" {
-                    "omit"
-                } else {
-                    "pick"
-                };
-                let f = self.f;
-                Ok(call(
-                    f,
-                    access(f, base_type, "pipe"),
-                    &[self.create_api_call(method_name, &string_literals)],
-                ))
-            }
-
-            _ => Ok(self.unsupported_comment(node)),
+    fn process_type_reference(&self, node: Node) -> Made {
+        let arguments = node.type_arguments();
+        let name = self.data_type_name(node.type_name());
+        if name.is_empty() && arguments.is_empty() {
+            return Ok(self.entity_name(node.type_name()));
         }
+        if matches!(name, "Duration" | "Date") {
+            return Ok(self.api(name));
+        }
+        if matches!(name, "Pick" | "Omit") {
+            let mut literals = Vec::new();
+            if arguments.len() == 2 {
+                let base = self.process_node(arguments.at(0))?;
+                if self.add_literals(arguments.at(1), &mut literals) {
+                    let method = if name == "Omit" { "omit" } else { "pick" };
+                    let step = self.call(method, &literals);
+                    return Ok(call(self.f, access(self.f, base, "pipe"), &[step]));
+                }
+            }
+            return Ok(self.unsupported_node(node));
+        }
+        if name.is_empty() {
+            return Ok(self.unsupported_node(node));
+        }
+        let elements = self.process_nodes(arguments)?;
+        let names = match name {
+            "Record" => ["key", "value"],
+            "Either" => ["right", "left"],
+            _ => return Ok(self.call(name, &elements)),
+        };
+        let [first, second, ..] = *elements else {
+            return Ok(self.unsupported_node(node));
+        };
+        if name == "Record" && self.is_v4 {
+            return Ok(self.call(name, &[first, second]));
+        }
+        Ok(self.call(name, &[self.pair(names, [first, second])]))
     }
 
     // Go: schemagen/schemagen.go:352 entityNameToDataTypeName
-    /// entityNameToDataTypeName maps a type name to a recognized data type name.
-    fn entity_name_to_data_type_name(&self, type_name: Node) -> &'static str {
-        if type_name.is_nil() {
-            return "";
-        }
-        if type_name.kind() == SyntaxKind::Identifier {
-            return match type_name.text() {
-                "Date" => "Date",
-                "Pick" => "Pick",
-                "Omit" => "Omit",
-                "Record" => "Record",
-                "ReadonlyArray" | "Array" => "Array",
+    /// The known type that a type name stands for, else an empty text.
+    fn data_type_name(&self, name: Node) -> &'static str {
+        if name.kind() == SyntaxKind::Identifier {
+            return match name.text() {
+                "ReadonlyArray" => "Array",
+                known @ ("Array" | "Date" | "Pick" | "Omit" | "Record") => known,
                 _ => "",
             };
         }
-        // Qualified name: Module.Name (e.g., Option.Option)
-        if type_name.kind() == SyntaxKind::QualifiedName {
-            let left = type_name.left();
-            let right = type_name.right();
-            if left.is_nil() || right.is_nil() {
-                return "";
-            }
-            if left.kind() != SyntaxKind::Identifier {
-                return "";
-            }
-            let right_name = get_text_of_node(right);
-            let left_name = get_text_of_node(left);
-            // Check if leftName is an imported module identifier for a known module
-            for module_name in ["Option", "Either", "Chunk", "Duration"] {
-                let imported = find_module_identifier(self.source_file, module_name);
-                if left_name == imported && right_name == module_name {
-                    return module_name;
+        if name.left().kind() == SyntaxKind::Identifier {
+            let (left, right) = (
+                get_text_of_node(name.left()),
+                get_text_of_node(name.right()),
+            );
+            for module in ["Option", "Either", "Chunk", "Duration"] {
+                if right == module && left == find_module_identifier(self.source_file, module) {
+                    return module;
                 }
             }
         }
@@ -441,524 +282,286 @@ impl<'f> SchemaGen<'f> {
     }
 
     // Go: schemagen/schemagen.go:389 typeEntityNameToNode
-    /// typeEntityNameToNode converts a type entity name to an expression node (identifier or property access).
-    fn type_entity_name_to_node(&self, entity_name: Node) -> Node {
-        if entity_name.is_nil() {
-            return self.f.new_identifier("unknown");
+    /// `a.b` as an expression.
+    fn entity_name(&self, name: Node) -> Node {
+        match name.kind() {
+            SyntaxKind::Unknown => self.f.new_identifier("unknown"),
+            SyntaxKind::QualifiedName => {
+                let left = self.entity_name(name.left());
+                access(self.f, left, &get_text_of_node(name.right()))
+            }
+            _ => self.f.new_identifier(name.text()),
         }
-        if entity_name.kind() == SyntaxKind::Identifier {
-            return self.f.new_identifier(entity_name.text());
-        }
-        if entity_name.kind() == SyntaxKind::QualifiedName {
-            let left = self.type_entity_name_to_node(entity_name.left());
-            return access(self.f, left, &get_text_of_node(entity_name.right()));
-        }
-        self.f.new_identifier(get_text_of_node(entity_name))
     }
 
     // Go: schemagen/schemagen.go:410 parseAllLiterals
-    /// parseAllLiterals tries to parse a type node as a collection of literal values.
-    /// Returns Some(literals) on success, None if the node contains non-literal types.
-    // PORT: Go returns `(literals, ok)`.
-    fn parse_all_literals(&self, node: Node) -> Option<Vec<Node>> {
-        if node.is_nil() {
-            return None;
-        }
-
-        if node.kind() == SyntaxKind::LiteralType {
-            let literal = node.literal();
-            return match literal.kind() {
-                SyntaxKind::StringLiteral => Some(vec![
-                    self.f.new_string_literal(literal.text(), TokenFlags::NONE),
-                ]),
-                SyntaxKind::NumericLiteral => Some(vec![
-                    self.f.new_numeric_literal(literal.text(), TokenFlags::NONE),
-                ]),
-                SyntaxKind::TrueKeyword => {
-                    Some(vec![self.f.new_keyword_expression(SyntaxKind::TrueKeyword)])
-                }
-                SyntaxKind::FalseKeyword => Some(vec![
-                    self.f.new_keyword_expression(SyntaxKind::FalseKeyword),
-                ]),
-                _ => None,
-            };
-        }
-
-        if node.kind() == SyntaxKind::UnionType {
-            let types = node.types();
-            if types.is_nil() {
-                return None;
+    /// Adds the literals of a type that has nothing else. False when it has.
+    fn add_literals(&self, node: Node, literals: &mut Vec<Node>) -> bool {
+        let literal = node.literal();
+        let f = self.f;
+        match node.kind() {
+            SyntaxKind::UnionType => {
+                let mut members = node.types().nodes().into_iter();
+                members.all(|member| self.add_literals(member, literals))
             }
-            let mut result = Vec::new();
-            for t in types.nodes() {
-                result.extend(self.parse_all_literals(t)?);
+            SyntaxKind::ParenthesizedType => self.add_literals(node.type_(), literals),
+            SyntaxKind::LiteralType => {
+                literals.push(match literal.kind() {
+                    SyntaxKind::StringLiteral => {
+                        f.new_string_literal(literal.text(), TokenFlags::NONE)
+                    }
+                    SyntaxKind::NumericLiteral => {
+                        f.new_numeric_literal(literal.text(), TokenFlags::NONE)
+                    }
+                    kind @ (SyntaxKind::TrueKeyword | SyntaxKind::FalseKeyword) => {
+                        f.new_keyword_expression(kind)
+                    }
+                    _ => return false,
+                });
+                true
             }
-            return Some(result);
+            _ => false,
         }
-
-        if node.kind() == SyntaxKind::ParenthesizedType {
-            return self.parse_all_literals(node.type_());
-        }
-
-        None
     }
 
     // Go: schemagen/schemagen.go:455 processNodeList
-    /// processNodeList processes a list of type nodes, converting each to a Schema expression.
-    fn process_node_list(
-        &self,
-        nodes: impl IntoIterator<Item = Node>,
-    ) -> Result<Vec<Node>, &'static str> {
-        nodes.into_iter().map(|n| self.process_node(n)).collect()
+    fn process_nodes(&self, nodes: NodeSlice) -> Result<Vec<Node>, &'static str> {
+        nodes
+            .into_iter()
+            .map(|node| self.process_node(node))
+            .collect()
     }
 
     // Go: schemagen/schemagen.go:474 processMembers
-    /// processMembers handles property signatures and index signatures from type members.
-    /// Returns (properties, records).
-    // PORT: Go's unused `membersResult` type is not ported.
-    fn process_members(&self, members: NodeSlice) -> Result<(Vec<Node>, Vec<Node>), &'static str> {
+    /// The arguments of `Schema.Struct` for the members of an object type:
+    /// `{ name: schema }` and a `{ key, value }` for each index signature.
+    fn process_members(&self, members: NodeSlice) -> Result<Vec<Node>, &'static str> {
+        const NO_TYPE: &str = "only explicit types are supported";
         let f = self.f;
         let mut properties = Vec::new();
-        let mut records = Vec::new();
+        let mut made = vec![Node::NIL];
         for member in members {
+            let name = member.name();
             if member.kind() == SyntaxKind::PropertySignature {
-                let name = member.name();
-                if name.is_nil() {
-                    return Err(ERR_ONLY_LITERAL_PROPERTIES_SUPPORTED);
-                }
-                if name.kind() != SyntaxKind::Identifier && name.kind() != SyntaxKind::StringLiteral
-                {
-                    return Err(ERR_ONLY_LITERAL_PROPERTIES_SUPPORTED);
-                }
-                let type_node = member.type_();
-                if type_node.is_nil() {
-                    return Err(ERR_REQUIRED_EXPLICIT_TYPES);
-                }
-
-                let mut prop_schema = self.process_node(type_node)?;
-
-                // Wrap in Schema.optional(...) if question token present
-                if member.question_token().is_some() {
-                    prop_schema = self.create_api_call("optional", &[prop_schema]);
-                }
-
-                // Create property name node
-                let prop_name = if name.kind() == SyntaxKind::Identifier {
-                    f.new_identifier(name.text())
-                } else {
-                    f.new_string_literal(name.text(), TokenFlags::NONE)
+                let name = match name.kind() {
+                    SyntaxKind::Identifier => f.new_identifier(name.text()),
+                    SyntaxKind::StringLiteral => {
+                        f.new_string_literal(name.text(), TokenFlags::NONE)
+                    }
+                    _ => return Err("only literal properties are supported"),
                 };
-
-                let assignment = f.new_property_assignment(
-                    ModifierList::NIL,
-                    prop_name,
-                    Node::NIL,
-                    Node::NIL,
-                    prop_schema,
-                );
-                properties.push(assignment);
-            }
-
-            if member.kind() == SyntaxKind::IndexSignature {
-                let parameters = member.parameter_list();
-                if parameters.is_nil() || parameters.nodes().len() != 1 {
-                    return Err(ERR_INDEX_SIGNATURE_MULTIPLE_PARAMETERS);
+                if member.type_().is_nil() {
+                    return Err(NO_TYPE);
                 }
-                let param = parameters.nodes().at(0);
-                let param_type = param.type_();
-                if param_type.is_nil() {
-                    return Err(ERR_REQUIRED_EXPLICIT_TYPES);
+                let mut schema = self.process_node(member.type_())?;
+                if member.question_token().is_some() {
+                    schema = self.call("optional", &[schema]);
                 }
-
-                let key = self.process_node(param_type)?;
+                properties.push(self.assignment(name, schema));
+            } else if member.kind() == SyntaxKind::IndexSignature {
+                let [parameter] = *member.parameters() else {
+                    return Err("only index signatures with one parameter are supported");
+                };
+                if parameter.type_().is_nil() {
+                    return Err(NO_TYPE);
+                }
+                let key = self.process_node(parameter.type_())?;
                 let value = self.process_node(member.type_())?;
-
-                records.push(two_property_object(f, "key", key, "value", value));
+                made.push(self.pair(["key", "value"], [key, value]));
             }
         }
-        Ok((properties, records))
+        made[0] = self.object(&properties, true);
+        Ok(made)
     }
 
-    // Go: schemagen/schemagen.go:545 ProcessInterfaceDeclaration
-    /// ProcessInterfaceDeclaration generates schema statements for an interface declaration.
-    /// When preferClass is true and there are no index signatures, generates a Schema.Class declaration.
-    /// Otherwise generates a Schema.Struct variable declaration.
-    /// Returns the generated statement node.
-    pub fn process_interface_declaration(
-        &self,
-        node: Node,
-        prefer_class: bool,
-    ) -> Result<Node, &'static str> {
-        if !node.type_parameters().is_empty() {
-            return Err(ERR_TYPE_PARAMETERS_NOT_SUPPORTED);
-        }
-
-        let name = get_text_of_node(node.name());
-
-        let (properties, records) = self.process_members(node.members())?;
-
-        if prefer_class && records.is_empty() {
-            return Ok(self.create_export_schema_class_declaration(&name, &properties));
-        }
-
-        let mut args = vec![
-            self.f
-                .new_object_literal_expression(self.f.new_node_list(&properties), true),
-        ];
-        args.extend(records);
-        let schema_struct = self.create_api_call("Struct", &args);
-        Ok(self.create_export_variable_declaration(&name, schema_struct))
+    fn assignment(&self, name: Node, value: Node) -> Node {
+        self.f
+            .new_property_assignment(ModifierList::NIL, name, Node::NIL, Node::NIL, value)
     }
+}
 
-    // Go: schemagen/schemagen.go:579 ProcessTypeAliasDeclaration
-    /// ProcessTypeAliasDeclaration generates schema statements for a type alias declaration.
-    /// When preferClass is true and the type is an object literal without index signatures,
-    /// generates a Schema.Class declaration. Otherwise generates a variable declaration.
-    /// Returns the generated statement node.
-    pub fn process_type_alias_declaration(
-        &self,
-        node: Node,
-        prefer_class: bool,
-    ) -> Result<Node, &'static str> {
-        if !node.type_parameters().is_empty() {
-            return Err(ERR_TYPE_PARAMETERS_NOT_SUPPORTED);
-        }
-
-        let name = get_text_of_node(node.name());
-
-        // For preferClass with object literal types, generate class declaration
-        let type_node = node.type_();
-        if prefer_class && type_node.is_some() && type_node.kind() == SyntaxKind::TypeLiteral {
-            let (properties, records) = self.process_members(type_node.members())?;
-            if records.is_empty() {
-                return Ok(self.create_export_schema_class_declaration(&name, &properties));
-            }
-        }
-
-        let effect_schema = self.process_node(type_node)?;
-
-        Ok(self.create_export_variable_declaration(&name, effect_schema))
-    }
-
-    // Go: schemagen/schemagen.go:612 createExportVariableDeclaration
-    /// createExportVariableDeclaration creates: export const <name> = <initializer>
-    fn create_export_variable_declaration(&self, name: &str, initializer: Node) -> Node {
-        let f = self.f;
-        let var_decl = f.new_variable_declaration(
-            f.new_identifier(name),
-            Node::NIL, // exclamationToken
-            Node::NIL, // type
-            initializer,
-        );
-        let var_decl_list =
-            f.new_variable_declaration_list(f.new_node_list(&[var_decl]), NodeFlags::CONST);
-        f.new_variable_statement(export_modifiers(f), var_decl_list)
-    }
-
-    // Go: schemagen/schemagen.go:632 createExportSchemaClassDeclaration
-    /// createExportSchemaClassDeclaration creates:
-    ///
-    ///	export class <Name> extends Schema.Class<Name>("Name")({...}) { }
-    fn create_export_schema_class_declaration(&self, name: &str, properties: &[Node]) -> Node {
-        let fields = self
-            .f
-            .new_object_literal_expression(self.f.new_node_list(properties), true);
-        schema_class_declaration(
-            self.f,
-            &self.schema_identifier,
-            export_modifiers,
-            name,
-            fields,
-        )
-    }
-
-    // Go: schemagen/schemagen.go:684 Process
-    /// Process converts an interface or type alias declaration into a schema statement.
-    /// On error, returns a comment node describing the error.
-    #[must_use]
-    pub fn process(&self, node: Node, prefer_class: bool) -> Node {
-        let result = match node.kind() {
-            SyntaxKind::InterfaceDeclaration => {
-                self.process_interface_declaration(node, prefer_class)
-            }
-            SyntaxKind::TypeAliasDeclaration => {
-                self.process_type_alias_declaration(node, prefer_class)
-            }
-            _ => return Node::NIL,
-        };
-
-        match result {
-            Err(err) => self.f.new_identifier(format!("undefined /* {err} */")),
-            Ok(result) => {
-                set_parent_in_children(result);
-                result
-            }
-        }
-    }
+/// The members of an interface, or of a type alias for an object type.
+fn object_members(node: Node) -> Option<NodeSlice> {
+    let object = match node.kind() {
+        SyntaxKind::TypeAliasDeclaration => node.type_(),
+        _ => node,
+    };
+    let kinds = [SyntaxKind::InterfaceDeclaration, SyntaxKind::TypeLiteral];
+    kinds.contains(&object.kind()).then(|| object.members())
 }
 
 // Go: schemagen/schemagen.go:707 HasIndexSignatures
-/// HasIndexSignatures checks whether an interface or type alias has index signatures.
-/// Used by typeToEffectSchemaClass to determine applicability.
 #[must_use]
 pub fn has_index_signatures(node: Node) -> bool {
-    let members = match node.kind() {
-        SyntaxKind::InterfaceDeclaration => node.members(),
-        SyntaxKind::TypeAliasDeclaration => {
-            let type_node = node.type_();
-            if type_node.is_some() && type_node.kind() == SyntaxKind::TypeLiteral {
-                type_node.members()
-            } else {
-                NodeSlice::NIL
-            }
-        }
-        _ => NodeSlice::NIL,
-    };
+    let members = object_members(node).unwrap_or(NodeSlice::NIL);
     members
         .into_iter()
-        .any(|m| m.kind() == SyntaxKind::IndexSignature)
-}
-
-// Go: schemagen/structural.go:41 hoistedEntry
-// PORT: Go keeps a `createRef` closure; every closure gives a new
-// identifier of one name, so the entry keeps that name (`ref_name`) and
-// `StructuralSchemaGen::create_ref` makes the identifier.
-#[derive(Clone)]
-struct HoistedEntry {
-    t: TypeId,
-    ref_name: String,
-}
-
-// Go: schemagen/structural.go:47 processingContext
-/// processingContext tracks state during recursive type traversal.
-#[derive(Clone)]
-struct ProcessingContext {
-    depth: i32,
-    max_depth: i32,
-    hoist_name: String,
-    version: EffectMajorVersion,
+        .any(|member| member.kind() == SyntaxKind::IndexSignature)
 }
 
 // Go: schemagen/structural.go:21 StructuralSchemaGen
-/// StructuralSchemaGen holds the context for converting resolved types to Schema expressions.
-// PORT: Go's `Checker` field is `tp.checker`. The Go maps that are ranged
-// over (`hoistedSchemas`, `nameToType`) have random order in Go; the
-// IndexMaps keep insertion order. The order only shows when two entries
-// match the same type.
+/// Makes schemas from checker types. A type that has a name gets a statement of
+/// its own, and the schemas that use it refer to it.
 pub struct StructuralSchemaGen<'f, 'a, 'c> {
-    pub f: &'f NodeFactory,
-    pub source_file: Node,
+    pub schemas: SchemaGen<'f>,
     pub tp: &'a mut TypeParser<'c>,
-    pub schema_identifier: String,
-    pub version: EffectMajorVersion,
-
-    /// hoistedSchemas maps types to expression generators for reuse
-    hoisted_schemas: IndexMap<TypeId, HoistedEntry>,
-    /// typeToStatementIndex tracks which types have been hoisted to which statement index
-    type_to_statement_index: FxHashMap<TypeId, usize>,
-    /// nameToType maps requested names to their types
-    name_to_type: IndexMap<String, TypeId>,
-    /// schemaStatements accumulates generated top-level statements
-    schema_statements: Vec<Node>,
-    /// usedGlobalIdentifiers tracks used identifier names and their count
-    used_global_identifiers: FxHashMap<String, i32>,
+    /// The type to convert and its name.
+    pub name: &'static str,
+    pub type_: TypeId,
+    pub is_exported: bool,
+    /// The types that have a schema, and its name.
+    known: Vec<(TypeId, &'static str)>,
+    /// The new statements.
+    statements: Vec<(TypeId, Node)>,
+    /// How many times a name is used.
+    used_names: FxHashMap<&'static str, i32>,
 }
 
 // Go: schemagen/structural.go:434 validIdentifierRegex
-/// validIdentifierRegex matches valid JS identifiers: `^[a-zA-Z_$][a-zA-Z0-9_$]*$`.
+// `^[a-zA-Z_$][a-zA-Z0-9_$]*$`
 fn is_valid_identifier(s: &str) -> bool {
-    let mut bytes = s.bytes();
-    let Some(first) = bytes.next() else {
-        return false;
-    };
-    (first.is_ascii_alphabetic() || first == b'_' || first == b'$')
-        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+    let is_part = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    !s.is_empty() && !s.as_bytes()[0].is_ascii_digit() && s.bytes().all(is_part)
 }
 
 impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
     // Go: schemagen/structural.go:55 NewStructuralSchemaGen
-    /// NewStructuralSchemaGen creates a StructuralSchemaGen for type-checker-based schema generation.
     pub fn new(
-        f: &'f NodeFactory,
+        schemas: SchemaGen<'f>,
         tp: &'a mut TypeParser<'c>,
-        sf: Node,
-        version: EffectMajorVersion,
+        name: &'static str,
+        type_: TypeId,
+        is_exported: bool,
     ) -> Self {
         StructuralSchemaGen {
-            f,
-            source_file: sf,
+            schemas,
             tp,
-            schema_identifier: find_module_identifier(sf, "Schema"),
-            version,
-            hoisted_schemas: IndexMap::new(),
-            type_to_statement_index: FxHashMap::default(),
-            name_to_type: IndexMap::new(),
-            schema_statements: Vec::new(),
-            used_global_identifiers: FxHashMap::default(),
+            name,
+            type_,
+            is_exported,
+            known: Vec::new(),
+            statements: Vec::new(),
+            used_names: FxHashMap::default(),
         }
     }
 
-    // Go: schemagen/structural.go:72 createApiPropertyAccess
-    /// createApiPropertyAccess creates Schema.<name>.
-    fn create_api_property_access(&self, name: &str) -> Node {
-        api_property_access(self.f, &self.schema_identifier, name)
+    // Go: schemagen/structural.go:596 Process
+    /// The statements that make the schema, after the schemas that `scope`
+    /// has already.
+    pub fn process(mut self, scope: Node) -> Vec<Node> {
+        self.scan_existing_schemas(scope);
+        let made = self.process_type(self.type_, 0);
+        if !self.statements.iter().any(|(t, _)| *t == self.type_) {
+            let schema = made.unwrap_or_else(|error| self.schemas.unsupported(error));
+            let statement = self.schemas.constant(self.name, schema, true);
+            self.statements.push((self.type_, statement));
+        }
+        let statements = self.statements.into_iter().map(|(_, statement)| statement);
+        let statements: Vec<Node> = statements.collect();
+        for &statement in &statements {
+            set_parent_in_children(statement);
+        }
+        statements
     }
 
-    // Go: schemagen/structural.go:82 createApiCall
-    /// createApiCall creates Schema.<name>(...args).
-    fn create_api_call(&self, name: &str, args: &[Node]) -> Node {
-        api_call(self.f, &self.schema_identifier, name, args)
-    }
-
-    /// The reference expression of a hoisted entry (Go `entry.createRef()`).
-    fn create_ref(&self, ref_name: &str) -> Node {
-        self.f.new_identifier(ref_name)
-    }
-
-    // Go: schemagen/structural.go:97 pushHoistedStatement
-    /// pushHoistedStatement records a generated statement and its reference generator.
-    fn push_hoisted_statement(&mut self, name: &str, t: TypeId, statement: Node, ref_name: &str) {
-        *self
-            .used_global_identifiers
-            .entry(name.to_string())
-            .or_insert(0) += 1;
-        self.schema_statements.push(statement);
-        self.type_to_statement_index
-            .insert(t, self.schema_statements.len() - 1);
-        self.hoisted_schemas.insert(
-            t,
-            HoistedEntry {
-                t,
-                ref_name: ref_name.to_string(),
-            },
-        );
-    }
-
-    // Go: schemagen/structural.go:105 pushHoistedVariableStatement
-    /// pushHoistedVariableStatement creates a const variable statement and hoists it.
-    fn push_hoisted_variable_statement(&mut self, name: &str, t: TypeId, result: Node) {
-        let f = self.f;
-        let var_decl =
-            f.new_variable_declaration(f.new_identifier(name), Node::NIL, Node::NIL, result);
-        let var_decl_list =
-            f.new_variable_declaration_list(f.new_node_list(&[var_decl]), NodeFlags::CONST);
-        let stmt = f.new_variable_statement(ModifierList::NIL, var_decl_list);
-        self.push_hoisted_statement(name, t, stmt, name);
-    }
-
-    /// The reference of the hoisted entry of `t`, if any.
-    fn hoisted_ref(&self, t: TypeId) -> Option<Node> {
-        self.hoisted_schemas
-            .get(&t)
-            .map(|entry| self.create_ref(&entry.ref_name))
+    // Go: schemagen/structural.go:570 ScanExistingSchemas
+    fn scan_existing_schemas(&mut self, scope: Node) {
+        let symbols = self
+            .tp
+            .checker
+            .get_symbols_in_scope_exported(scope, SymbolFlags::VALUE);
+        for symbol in symbols {
+            let name = Atom::new(&self.tp.checker.symbol_to_string(symbol)).as_str();
+            self.used_names.insert(name, 1);
+            let file = self.schemas.source_file;
+            let t = self.tp.checker.get_type_of_symbol_at_location(symbol, file);
+            if let Some(schema) = self.tp.effect_schema_types(t) {
+                match self.known.iter_mut().find(|(known, _)| *known == schema.a) {
+                    Some(known) => known.1 = name,
+                    None => self.known.push((schema.a, name)),
+                }
+            }
+        }
     }
 
     // Go: schemagen/structural.go:122 processType
-    /// processType converts a TypeScript type to a Schema expression, with hoisting support.
-    fn process_type(&mut self, t: TypeId, ctx: &ProcessingContext) -> Result<Node, String> {
-        if ctx.depth >= ctx.max_depth {
-            return Err("maximum depth exceeded".to_string());
+    fn process_type(&mut self, t: TypeId, depth: i32) -> Made {
+        if depth >= 200 {
+            return Err("maximum depth exceeded");
         }
-
-        // Try to resolve a hoist name from the type
-        let hoist_name = self.resolve_hoist_name(t);
-
-        let nested_ctx = ProcessingContext {
-            depth: ctx.depth + 1,
-            max_depth: ctx.max_depth,
-            hoist_name: hoist_name.clone(),
-            version: ctx.version,
-        };
-
-        // Check if we can reuse a hoisted schema
-        for i in 0..self.hoisted_schemas.len() {
-            let entry_t = self.hoisted_schemas[i].t;
-            if entry_t == t || self.types_equal(t, entry_t) {
-                let ref_name = self.hoisted_schemas[i].ref_name.clone();
-                return Ok(self.create_ref(&ref_name));
+        let name = self.resolve_hoist_name(t);
+        for i in 0..self.known.len() {
+            let (known, schema) = self.known[i];
+            if known == t || self.types_equal(t, known) {
+                return Ok(self.schemas.f.new_identifier(schema));
             }
         }
-
-        // Process the type
-        let (expr, skip_hoisting) = self.process_type_impl(t, &nested_ctx)?;
-
-        // Hoist if we have a name and hoisting isn't skipped
-        if !skip_hoisting && !hoist_name.is_empty() {
-            self.push_hoisted_variable_statement(&hoist_name, t, expr);
-            if let Some(reference) = self.hoisted_ref(t) {
-                return Ok(reference);
-            }
+        let (schema, is_final) = self.process_type_impl(t, name, depth + 1)?;
+        if is_final || name.is_empty() {
+            return Ok(schema);
         }
+        let statement = self
+            .schemas
+            .constant(name, schema, self.is_exported && t == self.type_);
+        Ok(self.hoist(t, name, statement))
+    }
 
-        Ok(expr)
+    /// Adds a statement that makes the schema `name` of `t`.
+    fn hoist(&mut self, t: TypeId, name: &'static str, statement: Node) -> Node {
+        *self.used_names.entry(name).or_insert(0) += 1;
+        self.statements.push((t, statement));
+        self.known.push((t, name));
+        self.schemas.f.new_identifier(name)
     }
 
     // Go: schemagen/structural.go:162 resolveHoistName
-    /// resolveHoistName tries to find a name for the type for hoisting purposes.
-    fn resolve_hoist_name(&mut self, t: TypeId) -> String {
-        // Check nameToType map first
-        for (name, &existing_type) in &self.name_to_type {
-            if existing_type == t {
-                return name.clone();
-            }
+    /// The name for the schema of an interface or a type alias, else an empty
+    /// text.
+    fn resolve_hoist_name(&mut self, t: TypeId) -> &'static str {
+        if t == self.type_ {
+            return self.name;
         }
-
-        // Try to get name from the type's symbol
         let symbol = t.symbol();
-        if symbol.is_some() && symbol.declarations().len() == 1 {
-            let decl = symbol.declarations()[0];
-            let hoist_name = if decl.kind() == SyntaxKind::InterfaceDeclaration {
-                decl.name().text().to_string()
-            } else if decl.parent().is_some()
-                && decl.parent().kind() == SyntaxKind::TypeAliasDeclaration
-            {
-                decl.parent().name().text().to_string()
-            } else {
-                String::new()
-            };
-            if !hoist_name.is_empty() {
-                if let Some(&existing_type) = self.name_to_type.get(&hoist_name)
-                    && existing_type.is_some()
-                    && self.types_equal(t, existing_type)
-                {
-                    return hoist_name;
-                }
-                // Avoid name conflicts
-                let used_count = self
-                    .used_global_identifiers
-                    .get(&hoist_name)
-                    .copied()
-                    .unwrap_or(0);
-                self.used_global_identifiers
-                    .insert(hoist_name.clone(), used_count + 1);
-                if used_count > 0 {
-                    return format!("{hoist_name}_{used_count}");
-                }
-                return hoist_name;
-            }
+        if symbol.is_nil() {
+            return "";
         }
-
-        String::new()
+        let [declaration] = *symbol.declarations() else {
+            return "";
+        };
+        let name = if declaration.kind() == SyntaxKind::InterfaceDeclaration {
+            declaration.name().text()
+        } else if declaration.parent().kind() == SyntaxKind::TypeAliasDeclaration {
+            declaration.parent().name().text()
+        } else {
+            ""
+        };
+        if name.is_empty() || name == self.name && self.types_equal(t, self.type_) {
+            return name;
+        }
+        let used = self.used_names.entry(name).or_insert(0);
+        *used += 1;
+        if *used > 1 {
+            Atom::new(&format!("{name}_{}", *used - 1)).as_str()
+        } else {
+            name
+        }
     }
 
     // Go: schemagen/structural.go:198 typesEqual
-    /// typesEqual checks if two types are bidirectionally assignable.
     fn types_equal(&mut self, a: TypeId, b: TypeId) -> bool {
         self.tp.checker.is_type_assignable_to(a, b) && self.tp.checker.is_type_assignable_to(b, a)
     }
 
     // Go: schemagen/structural.go:204 processTypeImpl
-    /// processTypeImpl dispatches type processing based on type flags.
-    /// Returns (expr, skipHoisting).
+    /// The schema of a type, and whether it is for use as it is, also when the
+    /// type has a name.
     fn process_type_impl(
         &mut self,
         t: TypeId,
-        ctx: &ProcessingContext,
-    ) -> Result<(Node, bool), String> {
-        let flags = t.flags();
-
-        // Primitive types
-        let primitive = [
+        name: &'static str,
+        depth: i32,
+    ) -> Result<(Node, bool), &'static str> {
+        const PRIMITIVES: [(TypeFlags, &str); 10] = [
             (TypeFlags::STRING, "String"),
             (TypeFlags::NUMBER, "Number"),
             (TypeFlags::BOOLEAN, "Boolean"),
@@ -970,430 +573,155 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
             (TypeFlags::ANY, "Any"),
             (TypeFlags::UNKNOWN, "Unknown"),
         ];
-        for (flag, name) in primitive {
+        let schemas = self.schemas;
+        let flags = t.flags();
+        for (flag, name) in PRIMITIVES {
             if flags.intersects(flag) {
-                return Ok((self.create_api_property_access(name), true));
+                return Ok((schemas.api(name), true));
             }
         }
-
-        // Literal types
-        if flags.intersects(TypeFlags::STRING_LITERAL)
-            && let Some(LiteralValue::String(val)) = t.as_literal_type().literal_value()
-        {
-            let literal = self.f.new_string_literal(val.as_str(), TokenFlags::NONE);
-            return Ok((self.create_api_call("Literal", &[literal]), true));
+        let literals = TypeFlags::STRING_LITERAL | TypeFlags::BOOLEAN_LITERAL;
+        let is_literal = flags.intersects(literals);
+        let literal_value = is_literal
+            .then(|| t.as_literal_type().literal_value())
+            .flatten();
+        let literal = match literal_value {
+            Some(LiteralValue::String(text)) => schemas
+                .f
+                .new_string_literal(text.as_str(), TokenFlags::NONE),
+            Some(LiteralValue::Bool(true)) => {
+                schemas.f.new_keyword_expression(SyntaxKind::TrueKeyword)
+            }
+            _ if flags.intersects(TypeFlags::BOOLEAN_LITERAL) => {
+                schemas.f.new_keyword_expression(SyntaxKind::FalseKeyword)
+            }
+            _ if flags.intersects(TypeFlags::NUMBER_LITERAL) => {
+                let text = t.as_literal_type().literal_string();
+                schemas.f.new_numeric_literal(text, TokenFlags::NONE)
+            }
+            _ => Node::NIL,
+        };
+        if literal.is_some() {
+            return Ok((schemas.call("Literal", &[literal]), true));
         }
-        if flags.intersects(TypeFlags::NUMBER_LITERAL) {
-            let text = t.as_literal_type().literal_string();
-            let literal = self.f.new_numeric_literal(text, TokenFlags::NONE);
-            return Ok((self.create_api_call("Literal", &[literal]), true));
-        }
-        if flags.intersects(TypeFlags::BOOLEAN_LITERAL) {
-            let is_true = matches!(
-                t.as_literal_type().literal_value(),
-                Some(LiteralValue::Bool(true))
-            );
-            let keyword = if is_true {
-                SyntaxKind::TrueKeyword
-            } else {
-                SyntaxKind::FalseKeyword
-            };
-            let literal = self.f.new_keyword_expression(keyword);
-            return Ok((self.create_api_call("Literal", &[literal]), true));
-        }
-
-        // Union types
-        if flags.intersects(TypeFlags::UNION) {
-            return self.process_union_type(&t.types(), ctx);
-        }
-
-        // Intersection types
-        if flags.intersects(TypeFlags::INTERSECTION) {
-            return self.process_intersection_type(&t.types(), ctx);
-        }
-
-        // Array types (check before generic object)
-        if self.tp.checker.is_array_type(t) {
-            return self.process_array_type(t, ctx);
-        }
-
-        // Tuple types
-        if self.tp.checker.is_tuple_type(t) {
-            return self.process_tuple_type(t, ctx);
-        }
-
-        // Object types
-        if flags.intersects(TypeFlags::OBJECT) {
+        let schema = if flags.intersects(TypeFlags::UNION) {
+            self.process_union_type(t.types(), depth)?
+        } else if flags.intersects(TypeFlags::INTERSECTION) {
+            schemas.extend(&self.process_types(t.types(), depth)?)
+        } else if self.tp.checker.is_array_type(t) {
+            self.process_array_type(t, depth)?
+        } else if self.tp.checker.is_tuple_type(t) {
+            let elements = self.tp.checker.get_type_arguments(t);
+            schemas.call_with_list("Tuple", &self.process_types(elements, depth)?)
+        } else if flags.intersects(TypeFlags::OBJECT) {
             let symbol = t.symbol();
-            if symbol.is_some() {
-                let type_name = self.tp.checker.symbol_to_string(symbol);
-                if type_name == "Date" {
-                    return Ok((self.create_api_property_access("Date"), false));
-                }
-                if type_name == "ReadonlyArray" || type_name == "Array" {
-                    return self.process_array_type(t, ctx);
-                }
+            let own = if symbol.is_some() {
+                self.tp.checker.symbol_to_string(symbol)
+            } else {
+                String::new()
+            };
+            match &*own {
+                "Date" => schemas.api("Date"),
+                "ReadonlyArray" | "Array" => self.process_array_type(t, depth)?,
+                _ => return self.process_object_type(t, name, depth),
             }
-            return self.process_object_type(t, ctx);
-        }
+        } else {
+            let error = format!("type with flags {} is not supported", flags.bits());
+            return Err(Atom::new(&error).as_str());
+        };
+        Ok((schema, false))
+    }
 
-        Err(format!("type with flags {} is not supported", flags.bits()))
+    fn process_types(
+        &mut self,
+        types: List<TypeId>,
+        depth: i32,
+    ) -> Result<Vec<Node>, &'static str> {
+        types
+            .into_iter()
+            .map(|t| self.process_type(t, depth))
+            .collect()
     }
 
     // Go: schemagen/structural.go:306 processUnionType
-    /// processUnionType converts union types to Schema.Union or optimized Schema.Literal.
-    fn process_union_type(
-        &mut self,
-        types: &[TypeId],
-        ctx: &ProcessingContext,
-    ) -> Result<(Node, bool), String> {
-        // Check if all members are literals (V3 optimization)
-        let all_literals = types.iter().all(|&t| {
-            t.flags().intersects(
-                TypeFlags::STRING_LITERAL | TypeFlags::NUMBER_LITERAL | TypeFlags::BOOLEAN_LITERAL,
-            )
-        });
-
-        if all_literals && ctx.version != EffectMajorVersion::V4 {
-            let mut literals = Vec::with_capacity(types.len());
-            for &t in types {
-                let expr = self.process_type(t, ctx)?;
-                // Extract literal value from Schema.Literal(value) call
-                if expr.kind() == SyntaxKind::CallExpression {
-                    let args = expr.arguments();
-                    if !args.is_empty() {
-                        literals.push(args.at(0));
-                        continue;
-                    }
-                }
-                literals.push(expr);
+    fn process_union_type(&mut self, types: List<TypeId>, depth: i32) -> Made {
+        let literal =
+            TypeFlags::STRING_LITERAL | TypeFlags::NUMBER_LITERAL | TypeFlags::BOOLEAN_LITERAL;
+        let mut members = self.process_types(types, depth)?;
+        if self.schemas.is_v4 || !types.iter().all(|t| t.flags().intersects(literal)) {
+            return Ok(self.schemas.call_with_list("Union", &members));
+        }
+        // `Schema.Literal(a, b)` from `Schema.Literal(a)` and `Schema.Literal(b)`
+        for member in &mut members {
+            let literal = member.arguments().at(0);
+            if member.kind() == SyntaxKind::CallExpression && literal.is_some() {
+                *member = literal;
             }
-            return Ok((self.create_api_call("Literal", &literals), false));
         }
-
-        // Process each union member
-        let mut members = Vec::with_capacity(types.len());
-        for &t in types {
-            members.push(self.process_type(t, ctx)?);
-        }
-
-        if members.len() == 1 {
-            return Ok((members[0], false));
-        }
-
-        let args = if ctx.version == EffectMajorVersion::V4 {
-            vec![
-                self.f
-                    .new_array_literal_expression(self.f.new_node_list(&members), false),
-            ]
-        } else {
-            members
-        };
-        Ok((self.create_api_call("Union", &args), false))
-    }
-
-    // Go: schemagen/structural.go:361 processIntersectionType
-    /// processIntersectionType converts intersection types to Schema.extend chains.
-    fn process_intersection_type(
-        &mut self,
-        types: &[TypeId],
-        ctx: &ProcessingContext,
-    ) -> Result<(Node, bool), String> {
-        let mut members = Vec::with_capacity(types.len());
-        for &t in types {
-            members.push(self.process_type(t, ctx)?);
-        }
-
-        if members.is_empty() {
-            return Err("empty intersection type".to_string());
-        }
-        if members.len() == 1 {
-            return Ok((members[0], false));
-        }
-
-        // firstSchema.pipe(Schema.extend(second), Schema.extend(third), ...)
-        Ok((
-            extend_pipe(self.f, &self.schema_identifier, &members),
-            false,
-        ))
+        Ok(self.schemas.call("Literal", &members))
     }
 
     // Go: schemagen/structural.go:395 processArrayType
-    /// processArrayType converts array types to Schema.Array (wrapping in Schema.mutable for non-readonly).
-    fn process_array_type(
-        &mut self,
-        t: TypeId,
-        ctx: &ProcessingContext,
-    ) -> Result<(Node, bool), String> {
-        let type_args = self.tp.checker.get_type_arguments(t);
-        if type_args.is_empty() {
-            return Err("array type has no type arguments".to_string());
-        }
-
-        let elem_schema = self.process_type(type_args[0], ctx)?;
-        let expr = self.create_api_call("Array", &[elem_schema]);
-        if self.tp.checker.is_readonly_array_type(t) {
-            return Ok((expr, false));
-        }
-        Ok((self.create_api_call("mutable", &[expr]), false))
-    }
-
-    // Go: schemagen/structural.go:413 processTupleType
-    /// processTupleType converts tuple types to Schema.Tuple.
-    fn process_tuple_type(
-        &mut self,
-        t: TypeId,
-        ctx: &ProcessingContext,
-    ) -> Result<(Node, bool), String> {
-        let type_args = self.tp.checker.get_type_arguments(t);
-        let mut elems = Vec::with_capacity(type_args.len());
-        for ta in type_args {
-            elems.push(self.process_type(ta, ctx)?);
-        }
-
-        let args = if ctx.version == EffectMajorVersion::V4 {
-            vec![
-                self.f
-                    .new_array_literal_expression(self.f.new_node_list(&elems), false),
-            ]
-        } else {
-            elems
+    fn process_array_type(&mut self, t: TypeId, depth: i32) -> Made {
+        let arguments = self.tp.checker.get_type_arguments(t);
+        let Some(&element) = arguments.first() else {
+            return Err("array type has no type arguments");
         };
-        Ok((self.create_api_call("Tuple", &args), false))
+        let element = self.process_type(element, depth)?;
+        let array = self.schemas.call("Array", &[element]);
+        if self.tp.checker.is_readonly_array_type(t) {
+            return Ok(array);
+        }
+        Ok(self.schemas.call("mutable", &[array]))
     }
 
     // Go: schemagen/structural.go:437 processObjectType
-    /// processObjectType converts object types to Schema.Struct or Schema.Class.
     fn process_object_type(
         &mut self,
         t: TypeId,
-        ctx: &ProcessingContext,
-    ) -> Result<(Node, bool), String> {
-        let properties = self.tp.checker.get_properties_of_type_exported(t);
-        let mut property_assignments = Vec::with_capacity(properties.len());
-
-        for prop in properties {
-            let prop_name = self.tp.checker.symbol_to_string(prop);
-            let prop_type = self.tp.checker.get_type_of_symbol_exported(prop);
-
-            let is_optional = prop.flags().intersects(SymbolFlags::OPTIONAL);
-
-            let schema_expr = if is_optional {
-                let inner_expr = self.process_type(prop_type, ctx)?;
-                self.create_api_call("optional", &[inner_expr])
+        name: &'static str,
+        depth: i32,
+    ) -> Result<(Node, bool), &'static str> {
+        let schemas = self.schemas;
+        let mut properties = Vec::new();
+        for property in self.tp.checker.get_properties_of_type_exported(t) {
+            let own = self.tp.checker.symbol_to_string(property);
+            let own = if is_valid_identifier(&own) {
+                schemas.f.new_identifier(own)
             } else {
-                self.process_type(prop_type, ctx)?
+                schemas.f.new_string_literal(own, TokenFlags::NONE)
             };
-
-            // Create property name node
-            let prop_name_node = if is_valid_identifier(&prop_name) {
-                self.f.new_identifier(prop_name)
+            let of = self.tp.checker.get_type_of_symbol_exported(property);
+            let mut schema = self.process_type(of, depth)?;
+            if property.flags().intersects(SymbolFlags::OPTIONAL) {
+                schema = schemas.call("optional", &[schema]);
+            }
+            properties.push(schemas.assignment(own, schema));
+        }
+        let mut records = Vec::new();
+        for info in self.tp.checker.get_index_infos_of_type(t) {
+            let key = self.process_type(info.key_type(), depth)?;
+            let value = self.process_type(info.value_type(), depth)?;
+            records.push(if schemas.is_v4 {
+                schemas.call("Record", &[key, value])
             } else {
-                self.f.new_string_literal(prop_name, TokenFlags::NONE)
-            };
-
-            let assignment = self.f.new_property_assignment(
-                ModifierList::NIL,
-                prop_name_node,
-                Node::NIL,
-                Node::NIL,
-                schema_expr,
-            );
-            property_assignments.push(assignment);
+                schemas.pair(["key", "value"], [key, value])
+            });
         }
-
-        // Handle index signatures
-        let index_infos = self.tp.checker.get_index_infos_of_type(t);
-        let mut args = vec![self.f.new_object_literal_expression(
-            self.f.new_node_list(&property_assignments),
-            !property_assignments.is_empty(),
-        )];
-
-        // PORT: Go `recordEntry{key, value}` is a pair.
-        let mut records: Vec<(Node, Node)> = Vec::new();
-        for info in index_infos {
-            let key_schema = self.process_type(info.key_type(), ctx)?;
-            let value_schema = self.process_type(info.value_type(), ctx)?;
-            records.push((key_schema, value_schema));
+        let is_empty = properties.is_empty();
+        let fields = schemas.object(&properties, !is_empty);
+        if records.is_empty() && !name.is_empty() {
+            let class = schemas.class(name, fields, self.is_exported && t == self.type_);
+            return Ok((self.hoist(t, name, class), true));
         }
-
-        // V4: use StructWithRest for structs with index signatures
-        if ctx.version == EffectMajorVersion::V4 && !records.is_empty() {
-            let record_exprs: Vec<Node> = records
-                .iter()
-                .map(|&(key, value)| self.create_api_call("Record", &[key, value]))
-                .collect();
-            let expr = self.create_api_call(
-                "StructWithRest",
-                &[
-                    self.create_api_call("Struct", &args),
-                    self.f
-                        .new_array_literal_expression(self.f.new_node_list(&record_exprs), false),
-                ],
-            );
-            return Ok((expr, property_assignments.is_empty()));
-        }
-
-        // When no records and we have a hoistName, generate Schema.Class
-        if records.is_empty() && !ctx.hoist_name.is_empty() {
-            let fields = args[0];
-            let class_decl = schema_class_declaration(
-                self.f,
-                &self.schema_identifier,
-                |_| ModifierList::NIL, // modifiers (export added later)
-                &ctx.hoist_name,
-                fields,
-            );
-
-            self.push_hoisted_statement(&ctx.hoist_name, t, class_decl, &ctx.hoist_name);
-            if let Some(reference) = self.hoisted_ref(t) {
-                return Ok((reference, true));
-            }
-            return Ok((self.f.new_identifier(ctx.hoist_name.as_str()), true));
-        }
-
-        // V3: records go as additional arguments to Schema.Struct
-        for (key, value) in records {
-            args.push(two_property_object(self.f, "key", key, "value", value));
-        }
-
-        Ok((
-            self.create_api_call("Struct", &args),
-            property_assignments.is_empty(),
-        ))
-    }
-
-    // Go: schemagen/structural.go:570 ScanExistingSchemas
-    /// ScanExistingSchemas looks for existing schema variables in scope and records them
-    /// in the hoisted map, so they can be reused instead of regenerated.
-    // PORT: Go's symbol list comes from a Go map (random order); the port
-    // gives the symbols in its own order (`get_symbols_in_scope`).
-    pub fn scan_existing_schemas(&mut self, scope: Node) {
-        let symbols = self
-            .tp
-            .checker
-            .get_symbols_in_scope_exported(scope, SymbolFlags::VALUE);
-        for sym in symbols {
-            let name = self.tp.checker.symbol_to_string(sym);
-            self.used_global_identifiers.insert(name.clone(), 1);
-            let t = self
-                .tp
-                .checker
-                .get_type_of_symbol_at_location(sym, self.source_file);
-            if t.is_nil() {
-                continue;
-            }
-            let Some(schema_types) = self.tp.effect_schema_types(t) else {
-                continue;
-            };
-            let a_type = schema_types.a;
-            self.hoisted_schemas.insert(
-                a_type,
-                HoistedEntry {
-                    t: a_type,
-                    ref_name: name,
-                },
-            );
-        }
-    }
-
-    // Go: schemagen/structural.go:596 Process
-    /// Process generates schema statements for one or more named types.
-    /// It populates internal state and returns accumulated statements.
-    // PORT: Go's `typeMap` is a Go map (random order); the refactor passes
-    // one entry, so the port takes a slice of (name, type) pairs.
-    pub fn process(
-        &mut self,
-        type_map: &[(String, TypeId)],
-        scope: Node,
-        is_exported: bool,
-    ) -> Vec<Node> {
-        for (name, t) in type_map {
-            self.name_to_type.insert(name.clone(), *t);
-        }
-
-        // Scan existing schemas in scope for reuse
-        self.scan_existing_schemas(scope);
-
-        // Process each type
-        // PORT: Go `processResult{requestedName, t, result}` is a tuple.
-        let mut results: Vec<(String, TypeId, Node)> = Vec::new();
-        for (name, t) in type_map {
-            let ctx = ProcessingContext {
-                depth: 0,
-                max_depth: 200,
-                hoist_name: String::new(),
-                version: self.version,
-            };
-            let expr = match self.process_type(*t, &ctx) {
-                Ok(expr) => expr,
-                // On error, emit an error comment
-                Err(err) => self.f.new_identifier(format!("undefined /* {err} */")),
-            };
-            results.push((name.clone(), *t, expr));
-        }
-
-        let f = self.f;
-
-        // Add variable statements for types that were not hoisted
-        for (requested_name, t, result) in results {
-            if self.type_to_statement_index.contains_key(&t) {
-                continue;
-            }
-            let var_decl = f.new_variable_declaration(
-                f.new_identifier(requested_name),
-                Node::NIL,
-                Node::NIL,
-                result,
-            );
-            let var_decl_list =
-                f.new_variable_declaration_list(f.new_node_list(&[var_decl]), NodeFlags::CONST);
-            let stmt = f.new_variable_statement(export_modifiers(f), var_decl_list);
-            self.schema_statements.push(stmt);
-            self.type_to_statement_index
-                .insert(t, self.schema_statements.len() - 1);
-        }
-
-        // Add export modifiers to requested type statements
-        if is_exported {
-            let export_indices: FxHashSet<usize> = self
-                .name_to_type
-                .values()
-                .filter_map(|t| self.type_to_statement_index.get(t).copied())
-                .collect();
-            for i in 0..self.schema_statements.len() {
-                if !export_indices.contains(&i) {
-                    continue;
-                }
-                let stmt = self.schema_statements[i];
-                if stmt.kind() == SyntaxKind::VariableStatement {
-                    // Already has export modifier from non-hoisted path; skip if so
-                    if !stmt.modifiers().nodes().is_empty() {
-                        continue;
-                    }
-                    self.schema_statements[i] =
-                        f.new_variable_statement(export_modifiers(f), stmt.declaration_list());
-                } else if stmt.kind() == SyntaxKind::ClassDeclaration {
-                    if !stmt.modifiers().nodes().is_empty() {
-                        continue;
-                    }
-                    self.schema_statements[i] = f.new_class_declaration(
-                        export_modifiers(f),
-                        stmt.name(),
-                        stmt.type_parameter_list(),
-                        stmt.heritage_clauses(),
-                        stmt.member_list(),
-                    );
-                }
-            }
-        }
-
-        // Set parent pointers
-        for &stmt in &self.schema_statements {
-            set_parent_in_children(stmt);
-        }
-
-        self.schema_statements.clone()
+        let schema = if schemas.is_v4 && !records.is_empty() {
+            let own = schemas.call("Struct", &[fields]);
+            schemas.call("StructWithRest", &[own, schemas.array(&records)])
+        } else {
+            records.insert(0, fields);
+            schemas.call("Struct", &records)
+        };
+        Ok((schema, is_empty))
     }
 }
 

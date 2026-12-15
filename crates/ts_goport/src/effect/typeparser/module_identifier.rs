@@ -1,175 +1,66 @@
-// Go: internal/typeparser/module_identifier.go
+//! Port of Effect-TS/tsgo `internal/typeparser/module_identifier.go`.
 
-use crate::effect::typeparser::*;
 use crate::prelude::*;
+use goport_cell::atom::Atom;
 
-/// FindEffectModuleIdentifier finds the local name for the Effect module from imports.
-/// It checks both namespace imports (import * as X from "effect/Effect") and
-/// named imports (import { Effect } from "effect"), falling back to "Effect".
-pub fn find_effect_module_identifier(sf: Node) -> String {
-    if sf.is_nil() {
-        return "Effect".to_string();
-    }
-    for stmt in sf.statements().iter() {
-        if stmt.kind() != SyntaxKind::ImportDeclaration {
-            continue;
-        }
-        if stmt.module_specifier().is_nil() || stmt.import_clause().is_nil() {
-            continue;
-        }
-        let mut module_name = get_text_of_node(stmt.module_specifier());
-        if module_name.len() >= 2
-            && (module_name.as_bytes()[0] == b'"' || module_name.as_bytes()[0] == b'\'')
-        {
-            module_name = module_name[1..module_name.len() - 1].to_string();
-        }
-
-        let clause = stmt.import_clause();
-        let named_bindings = clause.named_bindings();
-        if named_bindings.is_nil() {
-            continue;
-        }
-
-        // Check namespace import: import * as X from "effect/Effect"
-        if module_name == "effect/Effect" && named_bindings.kind() == SyntaxKind::NamespaceImport {
-            if named_bindings.name().is_some() {
-                return get_text_of_node(named_bindings.name());
-            }
-        }
-
-        // Check named imports: import { Effect } from "effect"
-        if module_name == "effect" && named_bindings.kind() == SyntaxKind::NamedImports {
-            // PORT: Go skips a nil Elements list; a nil list has no elements here.
-            for elem in named_bindings.elements().iter() {
-                let imported_name = if elem.property_name().is_some() {
-                    get_text_of_node(elem.property_name())
-                } else {
-                    get_text_of_node(elem.name())
-                };
-                if imported_name == "Effect" {
-                    return get_text_of_node(elem.name());
-                }
-            }
-        }
-    }
-    "Effect".to_string()
+/// The name that the file gives to the export `name` of `module`, with
+/// `import { name as other } from "module"`. `name` when it has no such import.
+pub fn named_import(sf: Node, module: &str, name: &'static str) -> &'static str {
+    import_name(sf, module, name, false)
 }
 
-/// FindModuleIdentifier resolves the imported identifier name for the given export
-/// from the "effect" package. Falls back to the provided exportName if not found.
-/// It checks named imports: import { ExportName as Alias } from "effect".
-pub fn find_module_identifier(sf: Node, export_name: &str) -> String {
-    if sf.is_nil() {
-        return export_name.to_string();
-    }
-    for stmt in sf.statements().iter() {
-        if stmt.kind() != SyntaxKind::ImportDeclaration {
-            continue;
-        }
-        if stmt.module_specifier().is_nil() {
-            continue;
-        }
-        let mut module_name = get_text_of_node(stmt.module_specifier());
-        if module_name.len() >= 2
-            && (module_name.as_bytes()[0] == b'"' || module_name.as_bytes()[0] == b'\'')
-        {
-            module_name = module_name[1..module_name.len() - 1].to_string();
-        }
-
-        if stmt.import_clause().is_nil() {
-            continue;
-        }
-        let clause = stmt.import_clause();
-        let named_bindings = clause.named_bindings();
-        if named_bindings.is_nil() {
-            continue;
-        }
-
-        // Check namespace import: import * as X from "effect/<exportName>"
-        if module_name == format!("effect/{export_name}")
-            && named_bindings.kind() == SyntaxKind::NamespaceImport
-        {
-            if named_bindings.name().is_some() {
-                return get_text_of_node(named_bindings.name());
-            }
-        }
-
-        // Check named imports: import { ExportName as Alias } from "effect"
-        if module_name == "effect" && named_bindings.kind() == SyntaxKind::NamedImports {
-            for elem in named_bindings.elements().iter() {
-                let imported_name = if elem.property_name().is_some() {
-                    get_text_of_node(elem.property_name())
-                } else {
-                    get_text_of_node(elem.name())
-                };
-                if imported_name == export_name {
-                    return get_text_of_node(elem.name());
-                }
-            }
-        }
-    }
-    export_name.to_string()
-}
-
-/// FindModuleIdentifierForPackage resolves the imported identifier name for the given
-/// module from an arbitrary package. It checks:
-///   - Namespace imports: import * as X from "<packageName>/<moduleName>"
-///   - Named imports: import { <moduleName> as X } from "<packageName>"
-///
-/// Falls back to moduleName if not found.
+/// The name of the module `module_name` of a package in the file: `X` of
+/// `import * as X from "package/Module"` and of
+/// `import { Module as X } from "package"`, else `module_name`.
+// Go: typeparser/module_identifier.go FindModuleIdentifierForPackage
 pub fn find_module_identifier_for_package(
     sf: Node,
     package_name: &str,
-    module_name: &str,
-) -> String {
-    if sf.is_nil() {
-        return module_name.to_string();
-    }
-    for stmt in sf.statements().iter() {
-        if stmt.kind() != SyntaxKind::ImportDeclaration {
-            continue;
-        }
-        if stmt.module_specifier().is_nil() {
-            continue;
-        }
-        let mut specifier = get_text_of_node(stmt.module_specifier());
-        if specifier.len() >= 2
-            && (specifier.as_bytes()[0] == b'"' || specifier.as_bytes()[0] == b'\'')
-        {
-            specifier = specifier[1..specifier.len() - 1].to_string();
-        }
+    module_name: &'static str,
+) -> &'static str {
+    import_name(sf, package_name, module_name, true)
+}
 
-        if stmt.import_clause().is_nil() {
-            continue;
-        }
-        let clause = stmt.import_clause();
-        let named_bindings = clause.named_bindings();
-        if named_bindings.is_nil() {
-            continue;
-        }
+/// The name of a module of the package "effect" in the file.
+// Go: typeparser/module_identifier.go FindModuleIdentifier
+pub fn find_module_identifier(sf: Node, name: &'static str) -> &'static str {
+    import_name(sf, "effect", name, true)
+}
 
-        // Check namespace import: import * as X from "<packageName>/<moduleName>"
-        if specifier == format!("{package_name}/{module_name}")
-            && named_bindings.kind() == SyntaxKind::NamespaceImport
-        {
-            if named_bindings.name().is_some() {
-                return get_text_of_node(named_bindings.name());
+// Go: typeparser/module_identifier.go FindEffectModuleIdentifier
+pub fn find_effect_module_identifier(sf: Node) -> &'static str {
+    find_module_identifier(sf, "Effect")
+}
+
+fn import_name(sf: Node, package: &str, name: &'static str, or_namespace: bool) -> &'static str {
+    for statement in sf.statements() {
+        if statement.kind() != SyntaxKind::ImportDeclaration {
+            continue;
+        }
+        let bindings = statement.import_clause().named_bindings();
+        let kind = bindings.kind();
+        let is_namespace = or_namespace && kind == SyntaxKind::NamespaceImport;
+        if !is_namespace && kind != SyntaxKind::NamedImports {
+            continue;
+        }
+        let specifier = get_text_of_node(statement.module_specifier());
+        let from = specifier.trim_matches(['"', '\'']).strip_prefix(package);
+        if is_namespace {
+            let module = from.and_then(|path| path.strip_prefix('/'));
+            if module == Some(name) && bindings.name().is_some() {
+                return Atom::new(&get_text_of_node(bindings.name())).as_str();
             }
-        }
-
-        // Check named imports: import { <moduleName> as X } from "<packageName>"
-        if specifier == package_name && named_bindings.kind() == SyntaxKind::NamedImports {
-            for elem in named_bindings.elements().iter() {
-                let imported_name = if elem.property_name().is_some() {
-                    get_text_of_node(elem.property_name())
-                } else {
-                    get_text_of_node(elem.name())
+        } else if from == Some("") {
+            for import in bindings.elements() {
+                let exported = match import.property_name() {
+                    Node::NIL => import.name(),
+                    exported => exported,
                 };
-                if imported_name == module_name {
-                    return get_text_of_node(elem.name());
+                if get_text_of_node(exported) == name {
+                    return Atom::new(&get_text_of_node(import.name())).as_str();
                 }
             }
         }
     }
-    module_name.to_string()
+    name
 }

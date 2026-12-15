@@ -210,6 +210,13 @@ impl<'a, 'c> ActionContext<'a, 'c> {
             .take_while(|node| node.is_some())
     }
 
+    /// The request starts in the text of `name`.
+    #[must_use]
+    pub fn is_on(&self, name: Node) -> bool {
+        let start = crate::astnav::get_start_of_node(name, self.source_file, false);
+        (start..name.end()).contains(&self.span.pos())
+    }
+
     /// The request is about the error range of `node`, and this fix has no
     /// action from another place. A fix asks this last: as in Go, it looks at
     /// all places of the file, because that can change what the checker says to

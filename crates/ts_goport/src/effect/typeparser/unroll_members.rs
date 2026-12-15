@@ -4,16 +4,15 @@ use crate::effect::typeparser::*;
 use crate::prelude::*;
 
 impl TypeParser<'_> {
-    /// UnrollUnionMembers returns the constituent types of a union type,
-    /// or a single-element slice containing the type itself if it's not a union.
+    /// The members of a union type, else the type itself. None for nil.
     // Go: typeparser/unroll_members.go UnrollUnionMembers
-    pub fn unroll_union_members(&mut self, t: TypeId) -> Vec<TypeId> {
+    pub fn unroll_union_members(&mut self, t: TypeId) -> List<TypeId> {
         if t.is_nil() {
-            return Vec::new();
+            List::NIL
+        } else if t.flags().intersects(TypeFlags::UNION) {
+            t.types()
+        } else {
+            List::new(&self.checker.heap, &[t])
         }
-        if t.flags().intersects(TypeFlags::UNION) {
-            return t.types().to_vec();
-        }
-        vec![t]
     }
 }

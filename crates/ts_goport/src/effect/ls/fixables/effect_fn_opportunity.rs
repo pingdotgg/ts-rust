@@ -82,7 +82,7 @@ fn write_effect_fn(
     let module = if function.effect_module.is_some() {
         get_text_of_node(function.effect_module)
     } else {
-        find_effect_module_identifier(sf)
+        find_effect_module_identifier(sf).to_string()
     };
     prefix += &format!("{module}.{}", form.method);
     let mut moved_span = Node::NIL;

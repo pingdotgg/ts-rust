@@ -47,7 +47,7 @@ fn accessors_of(ctx: &mut ActionContext<'_, '_>, class: Node) -> String {
     let names = Names {
         class,
         service: get_text_of_node(class.name()),
-        effect: find_effect_module_identifier(ctx.source_file),
+        effect: find_effect_module_identifier(ctx.source_file).to_string(),
     };
     let Names {
         service, effect, ..

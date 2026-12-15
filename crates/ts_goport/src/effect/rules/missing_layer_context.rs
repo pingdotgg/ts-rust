@@ -2,79 +2,29 @@
 
 use super::prelude::*;
 
-
-/// MissingLayerContext detects when a Layer has context requirements that are not
-/// handled by the expected type. This happens when assigning a Layer with requirements
-/// to a variable/parameter expecting a Layer with fewer or no requirements.
+/// A Layer needs services that the expected Layer type does not have.
 pub static MISSING_LAYER_CONTEXT: Rule = Rule {
     name: "missingLayerContext",
     default_severity: Severity::Error,
     codes: &[377034],
     only: None,
-    check: Check::File(run_missing_layer_context),
+    check: Check::File(|ctx| {
+        for error in ctx.tp.checker.get_relation_errors(ctx.source_file) {
+            let found = ctx.tp.layer_type(error.source);
+            let expected = ctx.tp.layer_type(error.target);
+            let (Some(found), Some(expected)) = (found, expected) else {
+                continue;
+            };
+            let missing = ctx.tp.members_outside(found.r_in, expected.r_in);
+            if !missing.is_empty() {
+                let missing = ctx.tp.sorted_by_name(missing);
+                let missing = ctx.tp.union_text(&missing);
+                ctx.report_node(
+                    error.error_node,
+                    diag::Missing_0_in_the_expected_Layer_context_effect_missingLayerContext,
+                    &[&missing],
+                );
+            }
+        }
+    }),
 };
-
-fn run_missing_layer_context(ctx: &mut RuleContext<'_, '_>) {
-    let sf = ctx.source_file;
-    for re in ctx.tp.checker.get_relation_errors(sf) {
-        // Parse both types as Layers
-        let src_layer = ctx.tp.layer_type(re.source);
-        let tgt_layer = ctx.tp.layer_type(re.target);
-
-        // Both must be Layer types
-        let (Some(src_layer), Some(tgt_layer)) = (src_layer, tgt_layer) else {
-            continue;
-        };
-
-        // Find unhandled context types by checking each source RIn member
-        // against the target RIn type
-        let mut unhandled = find_unhandled_layer_contexts(ctx.tp, src_layer.r_in, tgt_layer.r_in);
-        if !unhandled.is_empty() {
-            // Sort deterministically by type name (alphabetical)
-            let c = &mut *ctx.tp.checker;
-            crate::gostd::slices::sort_slice(&mut unhandled, |a, b| {
-                c.type_to_string_exported(*a) < c.type_to_string_exported(*b)
-            });
-            let context_type_str = format_layer_context_types(ctx.tp.checker, &unhandled);
-            ctx.report_node(re.error_node, diag::Missing_0_in_the_expected_Layer_context_effect_missingLayerContext, &[&context_type_str]);
-        }
-    }
-}
-
-// Go: rules/missing_layer_context.go findUnhandledLayerContexts
-/// findUnhandledLayerContexts returns the source Layer RIn types that are not assignable to the target RIn type.
-fn find_unhandled_layer_contexts(
-    tp: &mut TypeParser<'_>,
-    src_r_in: TypeId,
-    tgt_r_in: TypeId,
-) -> Vec<TypeId> {
-    // Unroll source RIn union into individual members
-    let src_members = tp.unroll_union_members(src_r_in);
-
-    let mut unhandled = Vec::new();
-    for member in src_members {
-        // Check if this specific member is assignable to target
-        if !tp.checker.is_type_assignable_to(member, tgt_r_in) {
-            unhandled.push(member);
-        }
-    }
-    unhandled
-}
-
-// Go: rules/missing_layer_context.go formatLayerContextTypes
-/// formatLayerContextTypes formats a slice of Layer context types as a union string (e.g., "ServiceA | ServiceB").
-fn format_layer_context_types(c: &mut Checker, types: &[TypeId]) -> String {
-    if types.is_empty() {
-        return String::new();
-    }
-    if types.len() == 1 {
-        return c.type_to_string_exported(types[0]);
-    }
-    let mut result = String::new();
-    result.push_str(&c.type_to_string_exported(types[0]));
-    for t in &types[1..] {
-        result.push_str(" | ");
-        result.push_str(&c.type_to_string_exported(*t));
-    }
-    result
-}

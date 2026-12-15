@@ -24,7 +24,6 @@ mod effect_fn;
 mod effect_fn_opportunity;
 mod effect_gen;
 mod effect_types;
-mod execution_flow;
 mod expected_and_real_type;
 mod expression_stability;
 mod function_node;
@@ -63,7 +62,6 @@ pub use effect_context::*;
 pub use effect_fn::*;
 pub use effect_fn_opportunity::*;
 pub use effect_gen::*;
-pub use execution_flow::*;
 pub use expected_and_real_type::*;
 pub use expression_stability::*;
 pub use function_node::*;
@@ -131,7 +129,6 @@ pub struct EffectLinks {
     pub effect_fn_call: FxHashMap<Node, Option<EffectFnCallResult>>,
     pub parse_effect_fn_opportunity: NodeOptCache<EffectFnOpportunityResult>,
     pub parse_pipe_call: FxHashMap<Node, Option<ParsedPipeCallResult>>,
-    pub execution_flow: FxHashMap<Node, Option<Rc<ExecutionFlow>>>,
     pub effect_context_flags: LinkStore<EffectContextFlags>,
     pub effect_yield_generator_function: LinkStore<Node>,
 

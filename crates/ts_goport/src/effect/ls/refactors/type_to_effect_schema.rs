@@ -1,70 +1,87 @@
-//! Port of Effect-TS/tsgo `internal/refactors/type_to_effect_schema.go`.
+//! Port of Effect-TS/tsgo `internal/refactors/type_to_effect_schema.go`,
+//! `type_to_effect_schema_class.go` and `structural_type_to_schema.go`.
 
-use crate::astnav;
 use crate::effect::ls::prelude::*;
-use crate::effect::ls::schemagen::SchemaGen;
+use crate::effect::ls::schemagen::{SchemaGen, StructuralSchemaGen, has_index_signatures};
 use crate::ls::change::LeadingTriviaOption;
+use crate::printer::new_emit_context;
 
-// Go: refactors/type_to_effect_schema.go:12 TypeToEffectSchema
+/// `export const X = Schema.Struct(..)` for an interface or a type alias.
 pub static TYPE_TO_EFFECT_SCHEMA: Refactor = Refactor {
     kind: "typeToEffectSchema",
-    run: run_type_to_effect_schema,
+    run: |ctx| add_schema(ctx, "Generate Effect.Schema from type", false),
 };
 
-// Go: refactors/type_to_effect_schema.go:22 findInterfaceOrTypeAlias
-/// findInterfaceOrTypeAlias walks the ancestor chain from the token at the cursor
-/// to find an InterfaceDeclaration or TypeAliasDeclaration whose name overlaps the
-/// selection span, and that has no type parameters.
-// PORT: Go has one switch arm per kind with the same body; the Rust
-// accessors are the same for both kinds.
-pub(crate) fn find_interface_or_type_alias(ctx: &ActionContext<'_, '_>) -> Node {
-    let token = astnav::get_token_at_position(ctx.source_file, ctx.span.pos());
-    if token.is_nil() {
-        return Node::NIL;
-    }
+/// `export class X extends Schema.Class<X>("X")(..) {}`
+pub static TYPE_TO_EFFECT_SCHEMA_CLASS: Refactor = Refactor {
+    kind: "typeToEffectSchemaClass",
+    run: |ctx| add_schema(ctx, "Generate Schema.Class from type", true),
+};
 
-    let mut node = token;
-    while node.is_some() && node.kind() != SyntaxKind::SourceFile {
-        let current = node;
-        node = node.parent();
-        if current.kind() != SyntaxKind::InterfaceDeclaration
-            && current.kind() != SyntaxKind::TypeAliasDeclaration
-        {
-            continue;
+/// Schemas from what the checker knows of the type, one for each named type
+/// that it uses.
+pub static STRUCTURAL_TYPE_TO_SCHEMA: Refactor = Refactor {
+    kind: "structuralTypeToSchema",
+    run: |ctx| {
+        let declaration = find_interface_or_type_alias(ctx);
+        if declaration.is_nil() {
+            return;
         }
+        let version = ctx.tp.supported_effect_version();
+        let t = ctx.tp.get_type_at_location(declaration.name());
+        let name = declaration.name().text();
+        let modifiers = get_combined_modifier_flags(declaration);
+        let is_exported = modifiers.intersects(ModifierFlags::EXPORT);
+        // PORT: Go runs the generator in the closure of the action. The port
+        // runs it before, with a factory of its own: the generator only makes
+        // nodes, and these have no data in the context.
+        let emit_context = new_emit_context();
+        let schemas = SchemaGen::new(&emit_context.factory().ast, ctx.source_file, version);
+        let generator = StructuralSchemaGen::new(schemas, ctx.tp, name, t, is_exported);
+        let statements = generator.process(declaration);
+        ctx.action(
+            "Refactor to Schema (Recursive Structural)",
+            &mut |tracker| {
+                for &statement in statements.iter().rev() {
+                    insert_before(tracker, ctx.source_file, declaration, statement);
+                }
+            },
+        );
+    },
+};
 
-        // Must have no type parameters
-        if !current.type_parameters().is_empty() {
-            continue;
-        }
-        // Name must overlap the selection
-        let name = current.name();
-        let name_pos = astnav::get_start_of_node(name, ctx.source_file, false);
-        let name_end = name.end();
-        if ctx.span.pos() < name_pos || ctx.span.pos() >= name_end {
-            continue;
-        }
-        return current;
-    }
-
-    Node::NIL
-}
-
-// Go: refactors/type_to_effect_schema.go:64 runTypeToEffectSchema
-fn run_type_to_effect_schema(ctx: &mut ActionContext<'_, '_>) {
-    let matched_node = find_interface_or_type_alias(ctx);
-    if matched_node.is_nil() {
+fn add_schema(ctx: &mut ActionContext<'_, '_>, description: &str, as_class: bool) {
+    let declaration = find_interface_or_type_alias(ctx);
+    if declaration.is_nil() || as_class && has_index_signatures(declaration) {
         return;
     }
-
     let version = ctx.tp.supported_effect_version();
-
     let sf = ctx.source_file;
-    ctx.action("Generate Effect.Schema from type", &mut |tracker| {
-        let new_node =
-            SchemaGen::new(tracker.node_factory(), sf, version).process(matched_node, false);
-        if new_node.is_some() {
-            tracker.insert_node_before(sf, matched_node, new_node, true, LeadingTriviaOption::NONE);
-        }
+    ctx.action(description, &mut |tracker| {
+        let schemas = SchemaGen::new(tracker.node_factory(), sf, version);
+        insert_before(
+            tracker,
+            sf,
+            declaration,
+            schemas.process(declaration, as_class),
+        );
     });
+}
+
+fn insert_before(tracker: &mut Tracker, sf: Node, declaration: Node, new: Node) {
+    tracker.insert_node_before(sf, declaration, new, true, LeadingTriviaOption::NONE);
+}
+
+// Go: refactors/type_to_effect_schema.go findInterfaceOrTypeAlias
+/// The interface or type alias, without type parameters, whose name the request
+/// is on.
+fn find_interface_or_type_alias(ctx: &ActionContext<'_, '_>) -> Node {
+    let kinds = [
+        SyntaxKind::InterfaceDeclaration,
+        SyntaxKind::TypeAliasDeclaration,
+    ];
+    let found = ctx.enclosing().find(|node| {
+        kinds.contains(&node.kind()) && node.type_parameters().is_empty() && ctx.is_on(node.name())
+    });
+    found.unwrap_or_default()
 }
