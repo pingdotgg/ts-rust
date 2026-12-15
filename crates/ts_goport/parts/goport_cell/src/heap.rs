@@ -583,7 +583,10 @@ fn take_pages(n: u32) -> u32 {
                 .try_with(|run| run.take(n))
                 .unwrap_or_else(|_| free_pages(n).unwrap_or_else(|| region_pages(n)))
         } else {
-            region_pages(n)
+            // A hash table, which is read before it is written: see `fill`.
+            let page = region_pages(n);
+            region::fill(page_address(page), n as usize * PAGE);
+            page
         };
         page * PAGE_UNITS
     }

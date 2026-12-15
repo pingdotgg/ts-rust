@@ -6,6 +6,7 @@
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
 use crate::heap::{self, Bump, NIL, raw};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 
@@ -37,9 +38,19 @@ impl Atom {
         if text.is_empty() {
             return Self::EMPTY;
         }
-        let shard = shard(hash);
-        find(shard.table.load(Ordering::Acquire), hash, text)
-            .unwrap_or_else(|| shard.add(hash, text))
+        // PERF: most names of a file come again. A hit reads no cache line
+        // that another thread writes.
+        RECENT.with(|recent| {
+            let recent = &recent[hash as usize % RECENT_NAMES];
+            let entry = recent.get();
+            let atom = Self(entry as u32);
+            if (entry >> 32) as u32 == hash && entry != 0 && atom.as_str() == text {
+                return atom;
+            }
+            let atom = find(shard(hash).1, hash, text).unwrap_or_else(|| add(hash, text));
+            recent.set(entry_of(hash, atom.0));
+            atom
+        })
     }
 
     /// The name with this text when something interned it. No table has a
@@ -51,7 +62,7 @@ impl Atom {
         }
         add_known();
         let hash = hash_text(text.as_bytes());
-        find(shard(hash).table.load(Ordering::Acquire), hash, text)
+        find(shard(hash).1, hash, text)
     }
 
     #[inline(always)]
@@ -159,37 +170,49 @@ pub fn hash_text(text: &[u8]) -> u32 {
 // ── Tables ────────────────────────────────────────────────────────────
 
 const SHARD_BITS: u32 = 6;
+const RECENT_NAMES: usize = 1024;
+
+thread_local! {
+    /// The last names that this thread asked for, by the low bits of the
+    /// hash, as table entries.
+    static RECENT: [Cell<u64>; RECENT_NAMES] = const { [const { Cell::new(0) }; RECENT_NAMES] };
+}
+
+/// An entry of a table: the hash and the atom.
+#[inline(always)]
+fn entry_of(hash: u32, atom: u32) -> u64 {
+    u64::from(hash) << 32 | u64::from(atom)
+}
 /// The slots of the first table of a shard.
 const FIRST_SLOTS: u32 = 64;
 
-/// The names whose hash has the same low bits.
-struct Shard {
-    /// The slot table: the slot count less 1, then from byte 8 on one `u64`
-    /// for each slot, `hash << 32 | atom` or 0. Threads read it without the
-    /// lock. A larger table replaces a full one, which is not freed, so such
-    /// a read is always of a table. When it misses, the lock decides.
-    table: AtomicU32,
-    lock: Mutex<ShardHeap>,
-}
+/// For each shard, the names whose hash has the same low bits, the slot
+/// table: the slot count less 1, then from byte 8 on one `u64` for each slot
+/// (`entry_of`), or 0. Threads read it without the lock. A larger table
+/// replaces a full one, which is not freed, so such a read is always of a
+/// table. When it misses, the lock decides.
+// PERF: apart from the locks, whose writes take a cache line from all readers.
+static TABLES: [AtomicU32; 1 << SHARD_BITS] = [const { AtomicU32::new(NIL) }; 1 << SHARD_BITS];
+static LOCKS: [Shard; 1 << SHARD_BITS] = [const {
+    Shard(Mutex::new(ShardHeap {
+        heap: Bump::new(),
+        len: 0,
+    }))
+}; 1 << SHARD_BITS];
+
+#[repr(align(64))]
+struct Shard(Mutex<ShardHeap>);
 
 struct ShardHeap {
     heap: Bump,
     len: u32,
 }
 
-static SHARDS: [Shard; 1 << SHARD_BITS] = [const {
-    Shard {
-        table: AtomicU32::new(NIL),
-        lock: Mutex::new(ShardHeap {
-            heap: Bump::new(),
-            len: 0,
-        }),
-    }
-}; 1 << SHARD_BITS];
-
+/// The shard of a hash, and its table.
 #[inline(always)]
-fn shard(hash: u32) -> &'static Shard {
-    &SHARDS[(hash & ((1 << SHARD_BITS) - 1)) as usize]
+fn shard(hash: u32) -> (usize, u32) {
+    let shard = hash as usize % TABLES.len();
+    (shard, TABLES[shard].load(Ordering::Acquire))
 }
 
 /// The handle of slot `i` of a table with `mask`.
@@ -218,40 +241,39 @@ fn find(table: u32, hash: u32, text: &str) -> Option<Atom> {
     }
 }
 
-impl Shard {
-    #[cold]
-    #[inline(never)]
-    fn add(&self, hash: u32, text: &str) -> Atom {
-        add_known();
-        self.add_as(hash, text, NIL)
-    }
+#[cold]
+#[inline(never)]
+fn add(hash: u32, text: &str) -> Atom {
+    add_known();
+    add_as(hash, text, NIL)
+}
 
-    /// Adds the name `text`, which is at `atom` when that is not nil.
-    fn add_as(&self, hash: u32, text: &str, mut atom: u32) -> Atom {
-        let mut state = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut table = self.table.load(Ordering::Relaxed);
-        // Another thread can have added it before this one got the lock.
-        if let Some(found) = find(table, hash, text) {
-            return found;
-        }
-        if table == NIL || state.len * 2 > raw::load32(table, 0) {
-            table = grow(&state.heap, table);
-            self.table.store(table, Ordering::Release);
-        }
-        if atom == NIL {
-            atom = state.heap.alloc_bytes(TEXT + text.len());
-            raw::store32(atom, 0, hash);
-            raw::store32(
-                atom,
-                4,
-                u32::try_from(text.len()).expect("a name is below 4 GiB"),
-            );
-            raw::write_bytes(atom, TEXT, text.as_bytes());
-        }
-        put(table, u64::from(hash) << 32 | u64::from(atom));
-        state.len += 1;
-        Atom(atom)
+/// Adds the name `text`, which is at `atom` when that is not nil.
+fn add_as(hash: u32, text: &str, mut atom: u32) -> Atom {
+    let lock = &LOCKS[shard(hash).0];
+    let mut state = lock.0.lock().unwrap_or_else(PoisonError::into_inner);
+    // Another thread can have added it before this one got the lock.
+    let (shard, mut table) = shard(hash);
+    if let Some(found) = find(table, hash, text) {
+        return found;
     }
+    if table == NIL || state.len * 2 > raw::load32(table, 0) {
+        table = grow(&state.heap, table);
+        TABLES[shard].store(table, Ordering::Release);
+    }
+    if atom == NIL {
+        atom = state.heap.alloc_bytes(TEXT + text.len());
+        raw::store32(atom, 0, hash);
+        raw::store32(
+            atom,
+            4,
+            u32::try_from(text.len()).expect("a name is below 4 GiB"),
+        );
+        raw::write_bytes(atom, TEXT, text.as_bytes());
+    }
+    put(table, entry_of(hash, atom));
+    state.len += 1;
+    Atom(atom)
 }
 
 fn grow(heap: &Bump, old: u32) -> u32 {
@@ -425,7 +447,7 @@ fn add_known() {
             let hash = hash_text(text.as_bytes());
             let atom = known_atom(i);
             raw::store32(atom.0, 0, hash);
-            let added = shard(hash).add_as(hash, text, atom.0);
+            let added = add_as(hash, text, atom.0);
             assert!(added == atom, "known name {text:?} is there twice");
         }
     });
