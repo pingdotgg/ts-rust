@@ -2754,10 +2754,13 @@ fn create_checkers() -> CheckerPool {
 /// the file, so each later question about a file is a job of its own, and the
 /// jobs of the check make the outputs (`file_jobs`).
 pub(crate) fn uses_store() -> bool {
+    let options = options();
     crate::fast_mode::store()
         // These print or collect what each checker does.
         && crate::tracing::get().is_none()
-        && crate::effect::rulerunner::enabled_options(options()).is_none()
+        && !options.diagnostics.is_true()
+        && !options.extended_diagnostics.is_true()
+        && crate::effect::rulerunner::enabled_options(options).is_none()
 }
 
 /// PORT: not in Go. Ends the checkers of the current program and makes new
