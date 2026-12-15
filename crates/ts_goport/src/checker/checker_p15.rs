@@ -1051,7 +1051,7 @@ impl Checker {
         let effects = self.effects();
         let answer = self.is_const_context_worker(node, contextual_type);
         if self.effects() == effects {
-            let low = self.low();
+            let low = self.low_for_cache();
             let info = &mut self.contextual_infos[index];
             info.low = info.low.min(low);
             info.is_const_context = Some(answer);
@@ -1755,7 +1755,7 @@ impl Checker {
     pub fn add_deferred_diagnostic(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
         // It reports an error in most cases (`Checker::add_error`).
         self.only_for_job();
-        self.job.deferred_diagnostic_callbacks.push(callback);
+        self.add_callback(callback);
     }
 
     // Go: checker/checker.go:14247 produceDeferredDiagnostics
@@ -1773,6 +1773,7 @@ impl Checker {
     /// adds the related information again.
     pub(crate) fn keeps_errors(&self) -> bool {
         lazy::touch();
+        self.managed_memo.note_other();
         self.serialization_level < MAX_SERIALIZATION_LEVEL
     }
 
@@ -1805,7 +1806,7 @@ impl Checker {
     pub fn add_suggestion_diagnostic(&mut self, diagnostic: Diagnostic) -> Option<&mut Diagnostic> {
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.keeps_errors() {
-            return Some(self.job.suggestion_diagnostics.add(diagnostic));
+            return Some(self.add_suggestion(diagnostic));
         }
         None
     }

@@ -69,7 +69,7 @@ impl Checker {
     pub fn push_contextual_type(&mut self, node: Node, t: TypeId, is_cache: bool) {
         self.contextual_infos.push(ContextualInfo {
             time: self.now(),
-            low: self.low(),
+            low: self.low_for_cache(),
             node,
             t,
             is_cache,
@@ -133,6 +133,15 @@ impl Checker {
     #[inline]
     pub(crate) fn touches(&self) -> u64 {
         self.lazy_touches() + self.unfinished_reads()
+    }
+
+    /// Moves when a value that the running computation has read can be another
+    /// one now, for a result that is used again while other work runs. In exact
+    /// mode a value was replaced (`lazy::changes`). In a store only an
+    /// unfinished value can be replaced, so this moves when one is read.
+    #[inline]
+    pub(crate) fn changes(&self) -> u64 {
+        lazy::changes() + self.unfinished_reads()
     }
 
     /// True while a member table or another result can be seen that is not the
@@ -838,7 +847,7 @@ impl Checker {
         });
         let mut awaited_type = self.get(slot);
         if awaited_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             awaited_type =
                 self.compute_awaited_type_no_alias(t, error_node, diagnostic_message, args);
             awaited_type = self.finish(frame, slot, awaited_type);

@@ -82,7 +82,6 @@ keys! {
     DiscriminatedContextualTypeKey: |k| [pair(k.node_id, k.type_id), 0];
     InstantiationExpressionKey: |k| [pair(k.node_id, k.type_id), 0];
     EnumRelationKey: |k| [pair(k.source_id, k.target_id), 0];
-    JsxIntrinsicKey: |k| [pair(k.namespace, k.attributes), 0];
     UnionProperty: |k| [pair(k.t, k.name), k.without_augment.into()];
     PlainRelationKey: |k| [pair(k.source, k.target), k.intersection_state.into()];
     UnionOfUnionKey: |k| {
@@ -702,13 +701,6 @@ pub(super) mod tests {
                 without_augment: i % 2 == 0,
             }
         });
-        check::<FxHashMap<JsxIntrinsicKey, SignatureId>>(|i| {
-            let (namespace, attributes) = types(i);
-            JsxIntrinsicKey {
-                namespace: SymbolId::of(namespace.bits()),
-                attributes,
-            }
-        });
         check::<FxHashMap<UnionOfUnionKey, TypeId>>(|i| {
             let (id1, id2) = types(i / 6);
             UnionOfUnionKey {
@@ -737,7 +729,7 @@ pub(super) mod tests {
                         .fact(heap, hash(u64::from(i) << 32 | 1 << 31))
                         .with(value),
                 ];
-                commit(&mut group);
+                commit(&mut group, || {});
                 // Another thread can have done it, but not only a part.
                 let t = types.get(hash(i.into())).unwrap().bits();
                 assert_eq!(lists.get(TypeId::of(i + 1)).unwrap().to_bits(), t);

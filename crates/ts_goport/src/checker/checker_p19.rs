@@ -178,7 +178,7 @@ impl Checker {
         let links = self.value_symbol_links(symbol);
         let mut t = self.get(links.resolved_type());
         if t.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.resolved_type());
             t = self.get_type_of_func_class_enum_module_worker(symbol);
             t = self.finish(frame, links.resolved_type(), t);
         }
@@ -249,13 +249,12 @@ impl Checker {
     pub fn get_base_constructor_type_of_class(&mut self, t: TypeId) -> TypeId {
         let base_constructor_type = t.as_interface_type().resolved_base_constructor_type();
         if self.get(base_constructor_type).is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(base_constructor_type);
             let resolved = self.get_base_constructor_type_of_class_worker(t);
             // The worker can set it.
             if resolved.is_some() && self.get(base_constructor_type).is_nil() {
                 return self.finish(frame, base_constructor_type, resolved);
             }
-            self.drop_result(base_constructor_type);
             self.end(frame);
             if resolved.is_nil() {
                 return self.error_type;
@@ -456,7 +455,7 @@ impl Checker {
         let slot = t.as_type_parameter().type_parameter_constraint();
         let mut constraint = self.get(slot);
         if constraint.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             let tp_target = t.as_type_parameter().target();
             let tp_mapper = t.as_type_parameter().mapper();
             if tp_target.is_some() {
@@ -705,7 +704,7 @@ impl Checker {
         let d = t.as_conditional_type();
         let mut resolved = self.get(d.resolved_default_constraint());
         if resolved.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(d.resolved_default_constraint());
             // An `any` branch of a conditional type would normally be viral - specifically, without special handling here,
             // a conditional type with a single branch of type `any` would be assignable to anything, since it's constraint would simplify to
             // just `any`. This result is _usually_ unwanted - so instead here we elide an `any` branch from the constraint type,
@@ -790,7 +789,7 @@ impl Checker {
             .resolved_constraint_of_distributive();
         let mut constraint = self.get(slot);
         if constraint.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             constraint = self.compute_constraint_of_distributive_conditional_type(t);
             constraint = self.finish(frame, slot, constraint);
         }

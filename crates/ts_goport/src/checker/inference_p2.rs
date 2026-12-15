@@ -41,7 +41,7 @@ impl Checker {
         });
         let mut t = self.get(slot);
         if t.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             t = self.create_reverse_mapped_type(source, target, constraint);
             t = self.finish(frame, slot, t);
         }
@@ -171,7 +171,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         if self.reverse_mapped_source_stack.is_empty() {
             self.reverse_mapped_start = self.now();
         }
@@ -343,7 +343,7 @@ impl Checker {
         let links = self.value_symbol_links(symbol);
         let mut resolved_type = self.get(links.resolved_type());
         if resolved_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.resolved_type());
             let reverse_links = self.find_reverse_mapped_symbol_links(symbol);
             let inferred = self.infer_reverse_mapped_type(
                 reverse_links.property_type(),
@@ -969,7 +969,7 @@ impl Checker {
         }
         let slot = inference.inferred_type();
         if self.is_closed(n) {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             self.infer_type(n, index);
             let inferred_type = self.get(slot);
             return self.finish(frame, slot, inferred_type);

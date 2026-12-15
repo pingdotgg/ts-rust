@@ -10,8 +10,6 @@
 //! - checkers that share out the files while they check
 //!   (`program/fast_check.rs`), in a tsc process with one program
 //!   (`shares_files`);
-//! - the fast form of `some_property_reduces_to_never`
-//!   (`GOPORT_FAST_NEVER_ORDER`, `checker/checker_p24.rs`);
 //! - the checks of a node that report only errors (type arguments against
 //!   their constraints, the signature of a function expression) run only in
 //!   the checker that checks the file of the node
@@ -19,13 +17,7 @@
 //! - the checkers of a program share the variances of its generic types
 //!   (`program::with_shared_variances`);
 //! - a template literal type that the text ends reject adds nothing to Go's
-//!   relation and instantiation counts (`Checker::template_literal_rejects`);
-//! - elements like `<div>` share one signature
-//!   (`Checker::jsx_intrinsic_signatures`), and the answer that a mapped type
-//!   is not generic is kept (`TypeId::known_not_generic`).
-//!
-//! The name order also has its own switch: `GOPORT_FAST_NEVER_ORDER=0` turns
-//! it off in fast mode, and `=1` turns it on without fast mode.
+//!   relation and instantiation counts (`Checker::template_literal_rejects`).
 //!
 //! The default (no flag, no variable) does none of this, so its output,
 //! counts included, stays Go's. Fast mode changes the counts, but not the
@@ -162,16 +154,6 @@ pub fn enabled() -> bool {
     }
 }
 
-/// A part switch: `name=1` turns it on, `name=0` off, else it follows fast
-/// mode.
-pub fn part(name: &str) -> bool {
-    match crate::switch::var(name).as_deref() {
-        Some("1") => true,
-        Some("0") => false,
-        _ => enabled(),
-    }
-}
-
 /// True when the checkers share out the files while they check
 /// (`program/fast_check.rs`). Not in `tsc -b`, the LSP and the API server.
 pub fn shares_files() -> bool {
@@ -197,6 +179,20 @@ pub fn store_threads() -> Option<usize> {
     Some(threads.parse().expect("a number"))
 }
 
+/// True when a store has one thread. Then no computation of another thread can
+/// be faster.
+pub(crate) fn is_one_thread() -> bool {
+    store_threads() == Some(1)
+}
+
+/// Tests of the store: `GOPORT_STORE_PAUSE=<seed>`.
+#[cfg(feature = "stress")]
+pub(crate) fn set_store_pauses() {
+    if let Ok(seed) = std::env::var("GOPORT_STORE_PAUSE") {
+        goport_cell::stress::set_pauses(seed.parse().expect("a number"));
+    }
+}
+
 /// Tests of the store: how many workers a thread has. They take its files in
 /// turn, so a value that depends on the worker shows without threads.
 pub fn store_workers() -> usize {
@@ -207,8 +203,8 @@ pub fn store_workers() -> usize {
 /// Tests of the store: how a pass takes its files. `rev`, a seed, or `@` and
 /// the path of a list: the pass checks only the files with these names, in
 /// this order.
-pub fn store_order() -> String {
-    std::env::var("GOPORT_STORE_ORDER").unwrap_or_default()
+pub fn store_order() -> Option<String> {
+    std::env::var("GOPORT_STORE_ORDER").ok()
 }
 
 /// Turns fast mode off for the checkers that this process makes from now on.

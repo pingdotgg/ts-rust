@@ -180,7 +180,7 @@ impl Checker {
         if result.is_nil() {
             #[cfg(debug_assertions)]
             self.note_call(slot, Call::Intersection(types.to_vec(), flags, alias));
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             if includes.intersects(TypeFlags::UNION) {
                 let reduced = self.intersect_unions_of_primitive_types(&mut type_set);
                 let every_union_with_undefined =
@@ -726,6 +726,7 @@ impl Checker {
         if resolved.is_nil() && !empty {
             // The answer can be another one after the members are resolved.
             lazy::touch();
+            self.managed_memo.note_other();
         }
         empty
     }
@@ -1267,7 +1268,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(PropertiesType(key));
         let mut origin = TypeId::NIL;
         if include_origin
             && t.object_flags()

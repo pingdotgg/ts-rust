@@ -289,7 +289,7 @@ impl Checker {
         let slot = sig.resolved_type_predicate();
         let mut resolved = self.get(slot);
         if resolved.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             if self.infers_type_predicate(sig) {
                 // avoid infinite loop
                 self.show_record(slot, self.no_type_predicate, sig.bits());

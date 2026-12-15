@@ -488,7 +488,7 @@ impl Checker {
             // (ast.go:200).
             crate::core::go_nil_dereference_at(0x18);
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(NodeSignature(declaration));
         let mut parameters: Vec<SymbolId> = Vec::new();
         let mut flags = SignatureFlags::NONE;
         let mut this_parameter = SymbolId::NIL;
@@ -807,7 +807,6 @@ impl Checker {
         if resolved.is_nil() {
             return self.finish(frame, sig.resolved_return_type(), t);
         }
-        self.drop_result(sig.resolved_return_type());
         self.end(frame);
         resolved
     }

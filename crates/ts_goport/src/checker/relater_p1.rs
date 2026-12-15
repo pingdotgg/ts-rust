@@ -355,8 +355,9 @@ pub struct Relation {
     failed_templates: usize,
     /// In a store, instead of `plain`, `plain_wide` and `templates`.
     store: Option<Arc<StoreResults>>,
-    /// The results of this checker that `StoreResults::size` does not have.
-    new_results: usize,
+    /// The results that `Checker::managed_attributes` did not make again. In a
+    /// store all results of this checker (`StoreResults::count`).
+    counted: usize,
     /// For `recheck_facts`: a key that has no result, and the result that it
     /// gets then.
     #[cfg(debug_assertions)]
@@ -505,7 +506,7 @@ impl Relation {
             RelationKey::Plain(key) => return self.set_plain(key, result),
             RelationKey::Generic(key) => {
                 if let Some(store) = &self.store {
-                    store.count(&mut self.new_results);
+                    store.count(&mut self.counted, 1);
                     return self.generic.insert(heap, key, result);
                 }
                 self.generic.insert_own(key, result)
@@ -524,7 +525,7 @@ impl Relation {
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
         if let Some(store) = &self.store {
-            store.count(&mut self.new_results);
+            store.count(&mut self.counted, 1);
             let map = &store.plain[key.intersection_state as usize];
             return map.insert(pair(key.source, key.target), result);
         }
@@ -545,28 +546,49 @@ impl Relation {
     #[inline]
     pub fn size(&self) -> i32 {
         if let Some(store) = &self.store {
-            return store.size(self.new_results);
+            return store.size(self.counted);
         }
         let plain = self.plain.used + self.plain_wide.len();
-        (plain + self.generic.own().len() + self.failed_templates) as i32
+        (plain + self.generic.own().len() + self.failed_templates + self.counted) as i32
+    }
+
+    /// `size` with the results of this checker only.
+    pub(super) fn own_size(&self) -> u32 {
+        if self.store.is_some() {
+            self.counted as u32
+        } else {
+            self.size() as u32
+        }
+    }
+
+    /// Counts `n` results without a key.
+    pub(super) fn add_skipped(&mut self, n: usize) {
+        match &self.store {
+            Some(store) => store.count(&mut self.counted, n),
+            None => self.counted += n,
+        }
     }
 }
 
 impl StoreResults {
-    #[inline(never)]
-    fn size(&self, new: usize) -> i32 {
-        (self.size.load(Ordering::Relaxed) + new) as i32
-    }
-
-    /// Counts a result of a checker. `new` is what `size` does not have.
+    /// `size` has the results of a checker in steps.
     // PERF: a write to `size` for each result makes the checkers wait for
     // each other.
+    const STEP: usize = 1024;
+
+    #[inline(never)]
+    fn size(&self, counted: usize) -> i32 {
+        (self.size.load(Ordering::Relaxed) + counted % Self::STEP) as i32
+    }
+
+    /// Adds `n` results to the `counted` ones of a checker.
     #[inline]
-    fn count(&self, new: &mut usize) {
-        *new += 1;
-        if *new == 1024 {
-            self.size.fetch_add(*new, Ordering::Relaxed);
-            *new = 0;
+    fn count(&self, counted: &mut usize, n: usize) {
+        let steps = *counted / Self::STEP;
+        *counted += n;
+        let steps = *counted / Self::STEP - steps;
+        if steps != 0 {
+            self.size.fetch_add(steps * Self::STEP, Ordering::Relaxed);
         }
     }
 }
@@ -1038,7 +1060,7 @@ impl Checker {
         {
             return entry.intersects(RelationComparisonResult::SUCCEEDED);
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(EnumRelation(key));
         let result = if self.enum_members_are_related(source_symbol, target_symbol, error_reporter)
         {
             RelationComparisonResult::SUCCEEDED

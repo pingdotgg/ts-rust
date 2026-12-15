@@ -608,7 +608,7 @@ impl Checker {
         if result.is_some() {
             return result;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let mut state = InstantiationExpressionTypeState {
             node,
             type_arguments: type_arguments.nodes(),

@@ -1056,7 +1056,7 @@ impl Checker {
                     return cached;
                 }
             }
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             let mut result = TypeId::NIL;
             let flags = t.flags();
             if flags.intersects(TypeFlags::ANY | TypeFlags::NULLABLE) {
@@ -1312,7 +1312,7 @@ impl Checker {
         let links = self.value_symbol_links(symbol);
         let mut t = self.get(links.resolved_type());
         if t.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(links.resolved_type());
             t = self.get_declared_type_of_enum_member(symbol);
             t = self.finish(frame, links.resolved_type(), t);
         }
@@ -1424,7 +1424,6 @@ impl Checker {
             if self.get(links.resolved_type()).is_nil() {
                 return self.finish(frame, links.resolved_type(), t);
             }
-            self.drop_result(links.resolved_type());
             self.end(frame);
         }
         self.get(links.resolved_type())
@@ -1471,7 +1470,6 @@ impl Checker {
                 }
                 return self.finish(frame, links.new_write_type(&self.heap), write_type);
             }
-            self.drop_result(links.write_type());
             self.end(frame);
         }
         self.get(links.write_type())

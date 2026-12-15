@@ -1057,15 +1057,7 @@ impl Checker {
         if self.get(t.resolved_base_constraint()).is_nil() {
             return self.finish(frame, t.resolved_base_constraint(), constraint);
         }
-        self.drop_result(t.resolved_base_constraint());
         self.end(frame);
-        if self.has_frames() {
-            // Another thread was faster.
-            let known = self.get_final(t.resolved_base_constraint());
-            if known.is_some() {
-                return known;
-            }
-        }
         constraint
     }
 

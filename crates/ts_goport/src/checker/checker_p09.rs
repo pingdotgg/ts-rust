@@ -1511,11 +1511,6 @@ impl Checker {
             // In such a case we ignore the local result and reuse the correct one that was cached.
             let links_resolved = self.get(slot);
             if links_resolved != self.resolving_signature {
-                if links_resolved != result {
-                    // An argument can have got its types from the resolution
-                    // of the other thread, and then this one can fail.
-                    self.drop_result(slot);
-                }
                 result = links_resolved;
             }
             // If signature resolution originated in control flow type analysis (for example to compute the

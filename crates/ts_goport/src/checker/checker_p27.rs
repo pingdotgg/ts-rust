@@ -558,7 +558,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let permissive_mapper = self.permissive_mapper;
         let result = self.instantiate_type(t, permissive_mapper);
         self.finish(frame, slot, result)
@@ -579,7 +579,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let restrictive_mapper = self.restrictive_mapper;
         let result = self.instantiate_type(t, restrictive_mapper);
         // We set the following so we don't attempt to set the restrictive instance of a restrictive instance
@@ -643,7 +643,7 @@ impl Checker {
         let d = t.as_conditional_type();
         let mut resolved = self.get(d.resolved_true_type());
         if resolved.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(d.resolved_true_type());
             let true_type = self.get_type_from_type_node(d.root().node().true_type());
             resolved = self.instantiate_type(true_type, d.mapper());
             resolved = self.finish(frame, d.resolved_true_type(), resolved);
@@ -656,7 +656,7 @@ impl Checker {
         let d = t.as_conditional_type();
         let mut resolved = self.get(d.resolved_false_type());
         if resolved.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(d.resolved_false_type());
             let false_type = self.get_type_from_type_node(d.root().node().false_type());
             resolved = self.instantiate_type(false_type, d.mapper());
             resolved = self.finish(frame, d.resolved_false_type(), resolved);
@@ -669,7 +669,7 @@ impl Checker {
         let d = t.as_conditional_type();
         let mut resolved = self.get(d.resolved_inferred_true_type());
         if resolved.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(d.resolved_inferred_true_type());
             resolved = if d.combined_mapper().is_some() {
                 let true_type = self.get_type_from_type_node(d.root().node().true_type());
                 self.instantiate_type(true_type, d.combined_mapper())
@@ -1198,7 +1198,7 @@ impl Checker {
         if flags.intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::SUBSTITUTION) {
             let mut known = self.get(GenericKind(t));
             if known == ObjectFlags::NONE {
-                let frame = self.begin();
+                let frame = self.begin_fact(GenericKind(t));
                 if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
                     for u in t.types() {
                         combined_flags |= self.get_generic_object_flags(u);
@@ -1246,9 +1246,6 @@ impl Checker {
     /// The body of `is_generic_mapped_type` for a mapped type.
     #[inline(never)]
     fn is_generic_mapped_type_worker(&mut self, t: TypeId) -> bool {
-        if self.get(NotGeneric(t)).is_some() {
-            return false;
-        }
         let constraint = self.get_constraint_type_from_mapped_type(t);
         if self.is_generic_index_type(constraint) {
             return true;
@@ -1263,13 +1260,6 @@ impl Checker {
             let instantiated = self.instantiate_type(name_type, mapper);
             if self.is_generic_index_type(instantiated) {
                 return true;
-            }
-            // PERF: each indexed access asks this again for its object type
-            // (Sentry: 0.6 M times for 40,000 types). Go repeats the
-            // instantiation, which counts. Fast mode does not keep the count.
-            // `any` can come from the instantiation limits, so it is not final.
-            if crate::fast_mode::enabled() && !instantiated.flags().intersects(TypeFlags::ANY) {
-                let _ = self.set(NotGeneric(t), t);
             }
         }
         false
@@ -1301,7 +1291,7 @@ impl Checker {
         let d = t.as_intersection_type();
         let mut filled = self.get(d.unique_literal_filled_instantiation());
         if filled.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(d.unique_literal_filled_instantiation());
             filled = self.instantiate_type(t, self.unique_literal_mapper);
             filled = self.finish(frame, d.unique_literal_filled_instantiation(), filled);
         }

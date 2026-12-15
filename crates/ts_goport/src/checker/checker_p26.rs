@@ -679,8 +679,12 @@ impl Checker {
                 Call::TypeAlias(symbol, type_arguments.to_vec(), alias),
             );
             let frame = self.begin_fact(slot);
-            // Again, because the value depends on it and the key does not say it.
-            let t = self.get_declared_type_of_symbol(symbol);
+            let mut t = t;
+            if self.has_frames() {
+                // Again, because the value depends on it and the key does not
+                // say it.
+                t = self.get_declared_type_of_symbol(symbol);
+            }
             let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
             let filled = self.fill_missing_type_arguments(
@@ -1059,7 +1063,6 @@ impl Checker {
             if self.get(links.declared_type()).is_nil() {
                 return self.finish(frame, links.declared_type(), t);
             }
-            self.drop_result(links.declared_type());
             self.end(frame);
         }
         self.get(links.declared_type())
@@ -1070,7 +1073,7 @@ impl Checker {
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut enum_type = self.get(declared_type);
         if enum_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(declared_type);
             let mut member_type_list = Vec::new();
             for declaration in symbol.declarations() {
                 if declaration.kind() == SyntaxKind::EnumDeclaration {
@@ -1131,7 +1134,7 @@ impl Checker {
     pub fn get_declared_type_of_enum_member(&mut self, symbol: SymbolId) -> TypeId {
         let declared_type = self.declared_type_links(symbol).declared_type();
         if self.get(declared_type).is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(declared_type);
             let parent = self.get_parent_of_symbol(symbol);
             let enum_type = self.get_declared_type_of_enum(parent);
             if self.get(declared_type).is_nil() {
@@ -1443,7 +1446,7 @@ impl Checker {
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut t = self.get(declared_type);
         if t.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(declared_type);
             let resolved = self.resolve_alias(symbol);
             t = self.get_declared_type_of_symbol(resolved);
             t = self.finish(frame, declared_type, t);
