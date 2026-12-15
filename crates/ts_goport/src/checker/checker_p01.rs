@@ -1204,10 +1204,14 @@ impl Checker {
     }
 
     pub fn new(checker_index: usize) -> Checker {
+        Self::first(checker_index, crate::program::uses_store())
+    }
+
+    /// `store`: more checkers can go on after its start (`Checker::start`).
+    pub(crate) fn first(checker_index: usize, store: bool) -> Checker {
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
-        let store = crate::program::uses_store();
         let fixed = Fixed::new(program, &files, store);
         let mut c = Checker::with_start(checker_index, Start::new(fixed, store));
         // Go: compiler/checkerpool.go:375 makes the tracer when the pool

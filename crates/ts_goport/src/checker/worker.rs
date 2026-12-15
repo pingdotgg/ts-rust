@@ -170,3 +170,65 @@ impl Checker {
         self.job = FileJob::with_errors(self.start_errors.iter());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checker::utilities_p1::union_sort_tests::with_alias_types;
+    use std::sync::Barrier;
+
+    /// The workers of one start compute the same types at the same time. All
+    /// get the same handles, and the job of the file gets each node that the
+    /// others leave to it.
+    #[test]
+    fn workers_have_one_store() {
+        const SOURCE: &str = "
+            type A = { a: string } | { b: number };
+            type B = { [K in 'x' | 'y']: A };
+            type C = B['x'] & { c: keyof B };
+            type D = C extends { c: infer U } ? [U, C] : never;";
+        with_alias_types(SOURCE, |c, types| {
+            let program = c.program;
+            let file = get_source_file_of_node(types[1].symbol().declarations()[0]);
+            const THREADS: usize = 8;
+            for _ in 0..20 {
+                let mut first = Checker::first(THREADS, true);
+                first.end_start();
+                let barrier = &Barrier::new(THREADS);
+                let types: Vec<Vec<TypeId>> = std::thread::scope(|scope| {
+                    let threads: Vec<_> = (0..THREADS)
+                        .map(|index| {
+                            let start = first.start();
+                            scope.spawn(move || {
+                                let _program = crate::core::enter_program(Some(program));
+                                let mut worker = Checker::with_start(index, start);
+                                let aliases = file.statements();
+                                barrier.wait();
+                                assert!(worker.leave_to_job(file, aliases[index % 4]));
+                                let mut types: Vec<TypeId> = (aliases.iter())
+                                    .map(|alias| worker.get_type_from_type_node(alias.type_()))
+                                    .collect();
+                                // No node has this one: it is found by its content.
+                                let parts = [worker.string_type, worker.bigint_type];
+                                types.push(worker.get_union_type(&parts));
+                                // The other workers use the objects of its heap.
+                                std::mem::forget(worker);
+                                types
+                            })
+                        })
+                        .collect();
+                    (threads.into_iter())
+                        .map(|thread| thread.join().unwrap())
+                        .collect()
+                });
+                assert!(types.iter().all(|it| *it == types[0]));
+
+                let mut worker = first.worker();
+                worker.begin_file(file);
+                assert!(worker.take_foreign_nodes(file));
+                assert_eq!(worker.source_file_links(file).deferred_nodes.len(), 4);
+                assert!(!worker.take_foreign_nodes(file));
+            }
+        });
+    }
+}
