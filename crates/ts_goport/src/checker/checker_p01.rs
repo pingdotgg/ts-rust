@@ -873,7 +873,7 @@ pub struct Checker {
     pub links: crate::checker::links::Links,
     /// Go `NodeCheckFlagsInCheckIdentifier`: the nodes that have it now. It
     /// tells what this checker does, so it is not in the links of the node.
-    pub in_check_identifier: Vec<Node>,
+    pub in_check_identifier: Vec<(Node, Time)>,
     // ts#64469, Go N' checker.go:701. Go nil is `None`.
     pub external_module_containers:
         Option<Box<crate::checker::symbol_accessibility::ExternalModuleContainerIndex>>,
