@@ -1338,7 +1338,9 @@ impl Checker {
     /// computation is lost.
     #[inline]
     pub(crate) fn end_known<S: Slot>(&mut self, frame: Frame, slot: S) {
+        // With one thread a computation inside of this one has filled it.
         if self.has_frames()
+            && !crate::fast_mode::is_one_thread()
             && let known = self.settled(slot)
             && known.to_bits() != 0
         {

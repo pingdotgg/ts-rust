@@ -363,7 +363,7 @@ impl Checker {
             // In the event we attempt to resolve the late-bound name of this member recursively,
             // fall back to the early-bound name of this member.
             linked = decl.symbol();
-            self.set_unfinished(NodeSymbol(decl), linked);
+            self.set_unfinished_cycle(NodeSymbol(decl), linked);
             let decl_name = if is_binary_expression(decl) {
                 decl.left()
             } else {
@@ -556,7 +556,9 @@ impl Checker {
             let frame = self.begin_fact(links.resolved_exports());
             let type_only_export_star_map;
             (exports, type_only_export_star_map) = self.get_exports_of_module_worker(module_symbol);
-            let _ = self.set(links.type_only_export_star_map(), type_only_export_star_map);
+            if type_only_export_star_map.is_some() {
+                let _ = self.set(links.type_only_export_star_map(), type_only_export_star_map);
+            }
             exports = self.finish(frame, links.resolved_exports(), exports);
         }
         exports

@@ -1421,10 +1421,7 @@ impl Checker {
                 }
                 t = self.any_type;
             }
-            if self.get(links.resolved_type()).is_nil() {
-                return self.finish(frame, links.resolved_type(), t);
-            }
-            self.end_known(frame, links.resolved_type());
+            return self.finish_first(frame, links.resolved_type(), t);
         }
         self.get(links.resolved_type())
     }
@@ -1498,8 +1495,10 @@ impl Checker {
             // type symbol, call getDeclaredTypeOfSymbol.
             // This check is important because without it, a call to getTypeOfSymbol could end
             // up recursively calling getTypeOfAlias, causing a stack overflow.
-            if self.get(links.resolved_type()).is_nil() {
-                let t = if self
+            let is_known = self.get(links.resolved_type()).is_some();
+            let mut t = TypeId::NIL;
+            if !is_known {
+                t = if self
                     .get_symbol_flags(target_symbol)
                     .intersects(SymbolFlags::VALUE)
                 {
@@ -1507,19 +1506,19 @@ impl Checker {
                 } else {
                     self.error_type
                 };
-                let _ = self.set(links.resolved_type(), t);
             }
+            // PORT: Go sets the type before this. Nobody reads it here.
             if !self.pop_type_resolution() {
                 self.report_circularity_error(if export_symbol.is_some() {
                     export_symbol
                 } else {
                     symbol
                 });
-                if self.get(links.resolved_type()).is_nil() {
-                    let _ = self.set(links.resolved_type(), self.error_type);
-                }
             }
-            self.end(frame);
+            if !is_known {
+                return self.finish(frame, links.resolved_type(), t);
+            }
+            self.end_known(frame, links.resolved_type());
         }
         self.get(links.resolved_type())
     }
