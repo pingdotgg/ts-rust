@@ -1806,7 +1806,7 @@ mod node_at_position_cursor_tests {
         parse_source_file(
             &SourceFileParseOptions {
                 file_name: name.to_string(),
-                path: Path(name.to_string()),
+                path: Path::from(name.to_string()),
                 ..Default::default()
             },
             text,
@@ -1939,7 +1939,7 @@ mod module_instance_state_tests {
                 .leak();
         let options = SourceFileParseOptions {
             file_name: "/index.ts".to_string(),
-            path: Path("/index.ts".to_string()),
+            path: Path::from("/index.ts"),
             ..Default::default()
         };
         let file = parse_source_file(&options, text, ScriptKind::TS).root;

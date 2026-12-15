@@ -171,7 +171,7 @@ impl Clone for SlotFacts {
 pub struct SyntheticSourceFileData {
     // Fields set by NewSourceFile
     pub file_name: &'static str,
-    pub path: String,
+    pub path: crate::frontend::tspath::Path,
     pub text: FileText,
 
     // Fields set by copyFrom (Go "fields set by parser") and later writes

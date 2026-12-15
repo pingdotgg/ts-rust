@@ -207,7 +207,7 @@ fn parse_result_with(
         // ts#64159: Go `PathKey.AppendCanonicalSuffix(suffix)`. The suffix is
         // a checked extension in lower case, so it is canonical under either
         // case sensitivity, and the key is the same text as before.
-        supplemental_options.path = Path(format!("{}{}", parse_options.path.0, suffix));
+        supplemental_options.path = Path::from(format!("{}{}", parse_options.path, suffix));
         if is_module_virtual_extension(&supplemental.virtual_extension) {
             supplemental_options.external_module_indicator_options.force = true;
         }
@@ -286,7 +286,7 @@ mod tests {
     fn astro_parse_options() -> SourceFileParseOptions {
         SourceFileParseOptions {
             file_name: "/component.astro".to_string(),
-            path: Path("/component.astro".to_string()),
+            path: Path::from("/component.astro"),
             ..Default::default()
         }
     }
@@ -390,7 +390,7 @@ mod tests {
         for (i, (file_name, script_kind)) in expected.iter().enumerate() {
             let file = &files.supplemental[i];
             assert_eq!(file.file_name(), *file_name);
-            assert_eq!(*file.path(), Path((*file_name).to_string()));
+            assert_eq!(*file.path(), Path::from((*file_name).to_string()));
             assert_eq!(file.script_kind, *script_kind);
             assert_eq!(
                 file.content_mapper_transform_identity(),

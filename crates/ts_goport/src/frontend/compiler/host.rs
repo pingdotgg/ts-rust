@@ -318,7 +318,7 @@ impl CompilerHost for CompilerHostImpl {
     // which goes with the version.
     fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Rc<ParsedSourceFile>> {
         let script_kind = ensure_script_kind_from_file_name(&opts.file_name);
-        let freeable = crate::ast::freeable_path(&opts.path.0);
+        let freeable = crate::ast::freeable_path(&opts.path);
         let text: FileText = if self.plain_os_fs {
             // PERF: on the plain OS file system a worker read the same
             // bytes, so the file is read once, as in Go. A bundled lib is

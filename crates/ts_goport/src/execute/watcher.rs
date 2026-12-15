@@ -83,7 +83,7 @@ pub(crate) fn note_kept_parse(file: &Rc<ParsedSourceFile>) {
     if crate::ast::is_published(file.store) {
         return;
     }
-    if file.version.get().is_none() && crate::ast::freeable_path(&file.path().0) {
+    if file.version.get().is_none() && crate::ast::freeable_path(file.path()) {
         let _ = file.version.set(crate::ast::FileVersion::new(file.store));
     }
     crate::program::note_parsed_source_file(file);

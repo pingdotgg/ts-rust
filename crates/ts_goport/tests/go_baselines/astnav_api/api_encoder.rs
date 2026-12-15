@@ -59,7 +59,7 @@ fn parse_source_file(code: &'static str) -> Node {
     let file = Rc::new(parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         code,
@@ -106,7 +106,7 @@ fn test_encode_content_mapper_source_file_metadata() {
     let file = Rc::new(parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: "/component.vue".to_string(),
-            path: Path("/component.vue".to_string()),
+            path: Path::from("/component.vue"),
             ..Default::default()
         },
         "😀virtual",
@@ -319,7 +319,7 @@ fn test_encode_source_file_jsdoc_cut_inside_a_char() {
         let file = Rc::new(parser::parse_source_file(
             &SourceFileParseOptions {
                 file_name: name.to_string(),
-                path: Path(name.to_string()),
+                path: Path::from(name.to_string()),
                 ..Default::default()
             },
             text,
@@ -401,7 +401,7 @@ fn test_encode_source_file_position_inside_a_wtf8_surrogate() {
         let file = Rc::new(parser::parse_source_file(
             &SourceFileParseOptions {
                 file_name: name.to_string(),
-                path: Path(name.to_string()),
+                path: Path::from(name.to_string()),
                 ..Default::default()
             },
             text,
@@ -601,7 +601,7 @@ fn test_decode_source_file_metadata() {
             let file = Rc::new(parser::parse_source_file(
                 &SourceFileParseOptions {
                     file_name: tt.file_name.to_string(),
-                    path: Path(tt.file_name.to_string()),
+                    path: Path::from(tt.file_name.to_string()),
                     ..Default::default()
                 },
                 tt.code,
@@ -627,7 +627,7 @@ fn test_decode_source_file_rejects_invalid_file_name() {
     let file = Rc::new(parser::parse_source_file(
         &SourceFileParseOptions {
             file_name: "/Test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         "",

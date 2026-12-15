@@ -1672,7 +1672,7 @@ impl FileLoader {
                             "refKind",
                             FileIncludeKind::TYPE_REFERENCE_DIRECTIVE.0.into(),
                         ),
-                        ("refPath", t.path.0.clone().into()),
+                        ("refPath", t.path.to_string().into()),
                     ],
                     false,
                 )
@@ -3107,18 +3107,18 @@ mod tests {
         // The include reasons name files by path (Go `tspath.Path`), which
         // is in lower case on a case-insensitive file system (macOS).
         let case_sensitive = osvfs_fs().use_case_sensitive_file_names();
-        let cwd_path = to_path(&cwd, "", case_sensitive).0;
+        let cwd_path = to_path(&cwd, "", case_sensitive).as_str();
         // A node_modules file is named by its real path (Go
         // `resolutionState.realPath`, module/resolver.go:1859). On macOS the
         // temp dir is under /var, a symlink to /private/var, and the real
         // path contains the plain one, so it is replaced first.
-        let real_path = to_path(&real, "", case_sensitive).0;
+        let real_path = to_path(&real, "", case_sensitive).as_str();
         let name = |file_name: &str| {
             file_name
                 .replace(&real, "<dir>")
-                .replace(&real_path, "<dir>")
+                .replace(real_path, "<dir>")
                 .replace(&cwd, "<dir>")
-                .replace(&cwd_path, "<dir>")
+                .replace(cwd_path, "<dir>")
         };
         for file in &processed.files {
             let path = file.path();
@@ -3163,7 +3163,7 @@ mod tests {
                 let data = match &reason.data {
                     FileIncludeData::ReferencedFile(data) => format!(
                         "{} #{} synthetic {}",
-                        name(&data.file.0),
+                        name(&data.file),
                         data.index,
                         data.synthetic.is_some()
                     ),

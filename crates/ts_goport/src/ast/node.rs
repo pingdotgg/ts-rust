@@ -6328,7 +6328,7 @@ static HAS_CONTENT_MAPPER_INFO: std::sync::atomic::AtomicBool =
 static EMPTY_PARSE_OPTIONS: crate::frontend::parser::SourceFileParseOptions =
     crate::frontend::parser::SourceFileParseOptions {
         file_name: String::new(),
-        path: crate::frontend::tspath::Path(String::new()),
+        path: crate::frontend::tspath::Path::EMPTY,
         external_module_indicator_options:
             crate::frontend::parser::ExternalModuleIndicatorOptions {
                 jsx: false,

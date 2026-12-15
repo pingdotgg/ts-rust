@@ -70,7 +70,7 @@ impl HasFileName for HasFileNameImpl {
         self.file_name.clone()
     }
     fn path(&self) -> Path {
-        Path(self.path.clone())
+        Path::from(self.path.clone())
     }
 }
 

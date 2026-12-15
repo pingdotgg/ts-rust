@@ -581,7 +581,7 @@ pub fn resolve_symbol_reference_for_checker(
         else {
             return client_error("invalid file symbol reference".to_string());
         };
-        let source_file = program.get_source_file_by_path(&tspath::Path(file.path.clone()));
+        let source_file = program.get_source_file_by_path(&tspath::Path::from(file.path.clone()));
         let Some(source_file) =
             source_file.filter(|parsed| new_parsed_source_file_descriptor(parsed) == *file)
         else {
@@ -780,7 +780,7 @@ pub fn new_parsed_source_file_descriptor(
     }
     SourceFileDescriptor {
         file_name: parse_options.file_name.clone(),
-        path: parse_options.path.0.clone(),
+        path: parse_options.path.to_string(),
         content_hash: encoder::parsed_source_file_hash(parsed),
         parse_options_key: parse_options_key.to_string(),
         script_kind: parsed.script_kind,
@@ -846,7 +846,7 @@ impl SourceFileDescriptor {
         }
         let options = crate::frontend::parser::SourceFileParseOptions {
             file_name: self.file_name.clone(),
-            path: tspath::Path(self.path.clone()),
+            path: tspath::Path::from(self.path.clone()),
             external_module_indicator_options:
                 crate::frontend::parser::ExternalModuleIndicatorOptions {
                     jsx: parse_options_key & 1 != 0,
@@ -5222,7 +5222,7 @@ mod textedit_tests {
         let source_file = Rc::new(parser::parse_source_file(
             &SourceFileParseOptions {
                 file_name: "/app.vue".to_string(),
-                path: tspath::Path("/app.vue".to_string()),
+                path: tspath::Path::from("/app.vue"),
                 ..Default::default()
             },
             "const transformed = true;",
@@ -5299,7 +5299,7 @@ mod textedit_tests {
             let source_file = Rc::new(parser::parse_source_file(
                 &SourceFileParseOptions {
                     file_name: "/app.vue".to_string(),
-                    path: tspath::Path("/app.vue".to_string()),
+                    path: tspath::Path::from("/app.vue"),
                     ..Default::default()
                 },
                 "const transformed = true;",

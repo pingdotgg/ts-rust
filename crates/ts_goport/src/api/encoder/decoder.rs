@@ -423,7 +423,7 @@ impl AstDecoder<'_> {
         let parse_opts = read_le32(self.raw, HEADER_OFFSET_PARSE_OPTIONS as i64);
         let opts = SourceFileParseOptions {
             file_name,
-            path: Path(path),
+            path: Path::from(path),
             external_module_indicator_options: ExternalModuleIndicatorOptions {
                 jsx: parse_opts & 1 != 0,
                 force: parse_opts & 2 != 0,
@@ -454,7 +454,7 @@ impl AstDecoder<'_> {
         let text: &'static str = Box::leak(text.into_boxed_str());
         let node = self
             .factory
-            .new_source_file(file_name, &opts.path.0, text, stmts, end_of_file);
+            .new_source_file(file_name, &opts.path, text, stmts, end_of_file);
         // ts#64320
         update_synthetic_source_file(node, |source_file| {
             source_file.language_variant = language_variant;
@@ -652,7 +652,7 @@ mod tests {
         let file = Rc::new(parser::parse_source_file(
             &SourceFileParseOptions {
                 file_name: name.clone(),
-                path: Path(name),
+                path: Path::from(name),
                 ..Default::default()
             },
             "let x = 1;",

@@ -1811,7 +1811,7 @@ pub fn to_context_range(
 // root `Node` maps to the program file with the same path.
 fn parsed_source_file(program: &compiler::NewProgram, file: Node) -> Rc<ParsedSourceFile> {
     program
-        .get_source_file_by_path(&tspath::Path(source_file_info(file).path.clone()))
+        .get_source_file_by_path(&source_file_info(file).path.clone())
         .expect("source file is not in the program")
 }
 

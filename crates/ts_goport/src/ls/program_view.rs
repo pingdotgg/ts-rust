@@ -111,9 +111,7 @@ impl ProgramView for compiler::NewProgram {
     fn references_to_file(&self, referencing_file: Node, target: Node) -> Vec<FileReference> {
         let mut refs: Vec<FileReference> = Vec::new();
         let referencing_parsed_file = self
-            .get_source_file_by_path(&tspath::Path(
-                source_file_info(referencing_file).path.clone(),
-            ))
+            .get_source_file_by_path(&source_file_info(referencing_file).path.clone())
             .filter(|parsed| parsed.root == referencing_file)
             .or_else(|| ls_program::parsed_source_file(referencing_file))
             // PORT: a port-only lookup (Go passes the file itself), so a miss

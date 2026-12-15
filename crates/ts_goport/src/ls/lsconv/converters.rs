@@ -1369,12 +1369,12 @@ mod tests {
         let original = "x";
         let parse_options = SourceFileParseOptions {
             file_name: "/component.vue".to_string(),
-            path: tspath::Path("/component.vue".to_string()),
+            path: tspath::Path::from("/component.vue"),
             ..Default::default()
         };
         let canonical = Rc::new(parse_source_file(&parse_options, " x", ScriptKind::TS));
         let mut supplemental_options = parse_options;
-        supplemental_options.path = tspath::Path("/component.vue::supplemental".to_string());
+        supplemental_options.path = tspath::Path::from("/component.vue::supplemental");
         let supplemental = Rc::new(parse_source_file(
             &supplemental_options,
             "  x",

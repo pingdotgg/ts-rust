@@ -69,7 +69,7 @@ class MissingImplements implements B. {}
 "#;
     let opts = SourceFileParseOptions {
         file_name: "/index.ts".to_string(),
-        path: Path("/index.ts".to_string()),
+        path: Path::from("/index.ts"),
         ..Default::default()
     };
 
@@ -372,7 +372,7 @@ test("", async function () {
 "#;
     let opts = SourceFileParseOptions {
         file_name: "/index.js".to_string(),
-        path: Path("/index.js".to_string()),
+        path: Path::from("/index.js"),
         ..Default::default()
     };
 
@@ -428,7 +428,7 @@ fn js_doc_type_source_survives_reparse() {
 const value = 0;"#;
     let opts = SourceFileParseOptions {
         file_name: "/index.js".to_string(),
-        path: Path("/index.js".to_string()),
+        path: Path::from("/index.js"),
         ..Default::default()
     };
 
@@ -484,7 +484,7 @@ fn test_text_of_js_doc_node_that_ends_inside_a_char() {
     let source_text = "/** @typedef {\"日";
     let opts = SourceFileParseOptions {
         file_name: "/index.js".to_string(),
-        path: Path("/index.js".to_string()),
+        path: Path::from("/index.js"),
         ..Default::default()
     };
     let file = parse_source_file(&opts, leak(source_text), ScriptKind::JS);
@@ -516,7 +516,7 @@ fn test_missing_typedef_name_error_starts_one_go_byte_back() {
     let source_text = go_string_from_bytes(b"/** @typedef {\"\xFFyz".to_vec());
     let opts = SourceFileParseOptions {
         file_name: "/index.js".to_string(),
-        path: Path("/index.js".to_string()),
+        path: Path::from("/index.js"),
         ..Default::default()
     };
     let file = parse_source_file(&opts, leak(&source_text), ScriptKind::JS);
@@ -549,7 +549,7 @@ fn js_doc_type_source_propagates_to_constructed_reparse() {
 function foo(options) {}"#;
     let opts = SourceFileParseOptions {
         file_name: "/index.js".to_string(),
-        path: Path("/index.js".to_string()),
+        path: Path::from("/index.js"),
         ..Default::default()
     };
 
@@ -608,7 +608,7 @@ fn js_doc_augments_heritage() {
             );
             let opts = SourceFileParseOptions {
                 file_name: "/index.js".to_string(),
-                path: Path("/index.js".to_string()),
+                path: Path::from("/index.js"),
                 ..Default::default()
             };
             let file = Rc::new(parse_source_file(&opts, leak(&source_text), ScriptKind::JS));
@@ -693,7 +693,7 @@ fn parse_lazy_js_doc_file() -> ParsedSourceFile {
     let source_text = "/** Lazy. */\nfunction f() {}\n/** See {@link f}. */\nfunction g() {}\n";
     let opts = SourceFileParseOptions {
         file_name: "/index.ts".to_string(),
-        path: Path("/index.ts".to_string()),
+        path: Path::from("/index.ts"),
         ..Default::default()
     };
     parse_source_file(&opts, leak(source_text), ScriptKind::TS)
@@ -728,7 +728,7 @@ namespace N {
 ";
     let opts = SourceFileParseOptions {
         file_name: "/index.ts".to_string(),
-        path: Path("/index.ts".to_string()),
+        path: Path::from("/index.ts"),
         ..Default::default()
     };
 

@@ -52,7 +52,7 @@ impl ModuleID {
     // Go: ls/autoimport/export.go:36 AsString (ts#64159)
     pub fn as_string(&self) -> &str {
         match self.kind {
-            ModuleIDKind::File => &self.path.0,
+            ModuleIDKind::File => &self.path,
             ModuleIDKind::Ambient => &self.specifier,
             ModuleIDKind::Invalid => "",
         }
@@ -214,7 +214,7 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
     }
 
     let module_symbol = ch.get_merged_symbol_exported(file.symbol());
-    let module_id = file_module_id(tspath::Path(source_file_info(file).path.clone()));
+    let module_id = file_module_id(source_file_info(file).path.clone());
     let module_file_name = source_file_file_name(file).to_string();
     let skipped = ch.skip_alias_exported(symbol);
     let target = ch.get_merged_symbol_exported(skipped);
@@ -339,10 +339,10 @@ mod export_tests {
         assert_eq!(zero.as_string(), "");
         assert!(!zero.is_ambient());
 
-        let path = tspath::Path("/project/src/a.ts".to_string());
+        let path = tspath::Path::from("/project/src/a.ts");
         let file = file_module_id(path.clone());
         assert_eq!(file.as_path_key(), Some(&path));
-        assert_eq!(file.as_string(), path.0);
+        assert_eq!(file.as_string(), path.as_str());
         assert!(!file.is_ambient());
 
         let ambient = ambient_module_id("node:fs");

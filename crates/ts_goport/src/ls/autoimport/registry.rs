@@ -602,7 +602,7 @@ impl Registry {
             let dir = dir.borrow();
             if dir.has_node_modules {
                 dirs.insert(
-                    tspath::Path(tspath::combine_paths(dir_path, &["node_modules"])),
+                    tspath::Path::from(tspath::combine_paths(dir_path, &["node_modules"])),
                     tspath::combine_paths(&dir.name, &["node_modules"]),
                 );
             }
@@ -1167,10 +1167,9 @@ impl RegistryBuilder {
                     // ts#64159: registry.go:749 `SplitAtCanonicalComponent`: a
                     // "node_modules" component, also the last one (a deleted
                     // node_modules directory), below the root.
-                    if let Some(dir_path) =
-                        split_before_canonical_component(&path.0, "node_modules")
+                    if let Some(dir_path) = split_before_canonical_component(&path, "node_modules")
                     {
-                        let dir_path = tspath::Path(dir_path.to_string());
+                        let dir_path = tspath::Path::from(dir_path.to_string());
                         if clean_node_modules_buckets.contains(&dir_path) {
                             let entry = self
                                 .node_modules
@@ -2493,7 +2492,7 @@ impl RegistryBuilder {
                 return None;
             }
             let file_exports = extractor.extract_from_file(entrypoint);
-            let entrypoint_path = tspath::Path(source_file_info(entrypoint).path.clone());
+            let entrypoint_path = source_file_info(entrypoint).path.clone();
             let entrypoint_file_name = source_file_file_name(entrypoint).to_string();
             for name in &source_file_info(entrypoint).ambient_module_names {
                 result

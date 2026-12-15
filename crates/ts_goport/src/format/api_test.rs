@@ -82,7 +82,7 @@ fn test_format_format_checker_ts() {
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/checker.ts".to_string(),
-            path: Path("/checker.ts".to_string()),
+            path: Path::from("/checker.ts"),
             ..Default::default()
         },
         text,

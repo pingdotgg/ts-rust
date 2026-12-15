@@ -14,7 +14,13 @@ use ts_goport::prelude::*;
 /// Go `factory.NewSourceFile(ast.SourceFileParseOptions{FileName: "/file.ts",
 /// Path: "/file.ts"}, "", statements, endOfFileToken)`.
 fn new_source_file(f: &NodeFactory, statements: NodeList, end_of_file_token: Node) -> Node {
-    f.new_source_file("/file.ts", "/file.ts", "", statements, end_of_file_token)
+    f.new_source_file(
+        "/file.ts",
+        &"/file.ts".into(),
+        "",
+        statements,
+        end_of_file_token,
+    )
 }
 
 // Go: printer/printer_test.go:592 TestParenthesizeDecorator

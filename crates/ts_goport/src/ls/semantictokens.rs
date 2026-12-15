@@ -424,9 +424,9 @@ impl SemanticTokenCollector<'_> {
                         let decl_source_file = get_source_file_of_node(decl);
                         // PORT: Go `declSourceFile.Path()` is `source_file_info(file).path`.
                         if decl_source_file.is_some()
-                            && self.program.is_source_file_default_library(&tspath::Path(
-                                source_file_info(decl_source_file).path.clone(),
-                            ))
+                            && self.program.is_source_file_default_library(
+                                &source_file_info(decl_source_file).path.clone(),
+                            )
                         {
                             token_modifier |= TokenModifier::DEFAULT_LIBRARY;
                         }
@@ -434,9 +434,9 @@ impl SemanticTokenCollector<'_> {
                         for decl in symbol.declarations() {
                             let decl_source_file = get_source_file_of_node(decl);
                             if decl_source_file.is_some()
-                                && self.program.is_source_file_default_library(&tspath::Path(
-                                    source_file_info(decl_source_file).path.clone(),
-                                ))
+                                && self.program.is_source_file_default_library(
+                                    &source_file_info(decl_source_file).path.clone(),
+                                )
                             {
                                 token_modifier |= TokenModifier::DEFAULT_LIBRARY;
                                 break;

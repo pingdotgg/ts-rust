@@ -155,7 +155,7 @@ impl SymbolExtractor<'_> {
             let realpath = realpath(source_file_file_name(file));
             return file_module_id(to_path(&realpath));
         }
-        file_module_id(tspath::Path(source_file_info(file).path.clone()))
+        file_module_id(source_file_info(file).path.clone())
     }
 
     // Go: ls/autoimport/extract.go:91 getModuleIDForSymbol
@@ -487,7 +487,7 @@ impl SymbolExtractor<'_> {
             module_file_name: module_file_name.to_string(),
             syntax,
             flags: symbol.combined_local_and_export_symbol_flags(),
-            path: tspath::Path(source_file_info(file).path.clone()),
+            path: source_file_info(file).path.clone(),
             package_name: self.package_name.clone(),
             ..Default::default()
         };
@@ -544,9 +544,8 @@ impl SymbolExtractor<'_> {
                     checker_lease.try_checker(&mut *self.checker),
                     target_symbol,
                 );
-                let mut target_module_id = file_module_id(tspath::Path(
-                    source_file_info(get_source_file_of_node(decl)).path.clone(),
-                ));
+                let mut target_module_id =
+                    file_module_id(source_file_info(get_source_file_of_node(decl)).path.clone());
                 if parent.is_some() && parent.is_external_module() {
                     let (id, ok) = self.get_module_id_for_symbol(parent);
                     if ok {

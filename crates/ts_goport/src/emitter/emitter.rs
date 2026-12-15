@@ -159,10 +159,7 @@ impl Emitter {
             tr.push(
                 crate::tracing::Phase::Emit,
                 "emit",
-                vec![(
-                    "path",
-                    source_file_info(self.source_file).path.clone().into(),
-                )],
+                vec![("path", (&source_file_info(self.source_file).path).into())],
                 true,
             )
         });
@@ -235,7 +232,7 @@ impl Emitter {
             tr.push(
                 crate::tracing::Phase::Emit,
                 "transformNodes",
-                vec![("path", source_file_info(source_file).path.clone().into())],
+                vec![("path", (&source_file_info(source_file).path).into())],
                 false,
             )
         });
@@ -260,7 +257,7 @@ impl Emitter {
             tr.push(
                 crate::tracing::Phase::Emit,
                 "transformNodes",
-                vec![("path", source_file_info(source_file).path.clone().into())],
+                vec![("path", (&source_file_info(source_file).path).into())],
                 false,
             )
         });

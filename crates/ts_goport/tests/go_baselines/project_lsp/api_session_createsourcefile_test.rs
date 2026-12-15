@@ -52,7 +52,7 @@ child_test! {
 
         let source_file = lease.source_file();
         assert_eq!(ast::source_file_file_name(source_file), "/src/input.tsx");
-        assert_eq!(ast::source_file_info(source_file).path, "/src/input.tsx");
+        assert_eq!(ast::source_file_info(source_file).path.as_str(), "/src/input.tsx");
         assert_eq!(
             ast::source_file_text(source_file),
             "export const element = <div />;"

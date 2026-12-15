@@ -1124,7 +1124,7 @@ impl NewProgram {
                 self.include_processor.late_processing_diagnostics.borrow_mut().push(Rc::new(ProcessingDiagnostic {
                     kind: ProcessingDiagnosticKind::EXPLAINING_FILE_INCLUDE,
                     data: ProcessingDiagnosticData::IncludeExplaining(IncludeExplainingDiagnostic {
-                        file: Path(absolute_source_file_path),
+                        file: Path::from(absolute_source_file_path),
                         diagnostic_reason: None,
                         message: diag::File_0_is_not_under_rootDir_1_rootDir_is_expected_to_contain_all_source_files,
                         args: vec![file.clone(), root_directory.to_string()],

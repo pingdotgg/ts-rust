@@ -761,7 +761,7 @@ impl ProjectReferenceDtsFakingVfs {
             return;
         }
 
-        let directory_path = Path(ensure_trailing_directory_separator(
+        let directory_path = Path::from(ensure_trailing_directory_separator(
             &self.to_path(directory),
         ));
         if self
@@ -778,7 +778,7 @@ impl ProjectReferenceDtsFakingVfs {
             // not symlinked
             return;
         }
-        let real_path = Path(ensure_trailing_directory_separator(
+        let real_path = Path::from(ensure_trailing_directory_separator(
             &self.to_path(&real_directory),
         ));
         if real_path == directory_path {

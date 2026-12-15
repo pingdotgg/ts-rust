@@ -39,7 +39,7 @@ fn test_comment_formatting_format_comment_issue_reproduction() {
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         original_text,
@@ -68,7 +68,7 @@ fn test_comment_formatting_format_comment_issue_reproduction() {
     let source_file2 = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         first_formatted,
@@ -117,7 +117,7 @@ fn test_comment_formatting_format_js_doc_with_tab_indentation() {
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         original_text,
@@ -175,7 +175,7 @@ fn test_comment_formatting_format_comment_inside_multi_line_argument_list() {
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         original_text,
@@ -226,7 +226,7 @@ fn test_comment_formatting_format_comment_in_chained_method_calls() {
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         original_text,
@@ -279,7 +279,7 @@ fn test_comment_formatting_format_chained_method_call_with_comment_issue_1928() 
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         original_text,
@@ -327,7 +327,7 @@ fn test_comment_formatting_multiline_comment_inside_block_that_opens_on_first_li
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.js".to_string(),
-            path: Path("/test.js".to_string()),
+            path: Path::from("/test.js"),
             ..Default::default()
         },
         original_text,
@@ -365,7 +365,7 @@ fn test_comment_formatting_single_line_comment_inside_block_that_opens_on_first_
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         original_text,
@@ -406,7 +406,7 @@ fn test_format_selection_preserves_comments_format_selection_should_not_delete_b
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         original_text,
@@ -456,7 +456,7 @@ fn test_format_selection_preserves_comments_format_selection_should_not_delete_b
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         original_text,
@@ -511,7 +511,7 @@ fn test_format_selection_preserves_comments_full_document_format_should_preserve
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         original_text,
@@ -556,7 +556,7 @@ fn test_slice_bounds_panic_format_code_with_trailing_semicolon_should_not_panic(
     let source_file = parse_source_file(
         &SourceFileParseOptions {
             file_name: "/test.ts".to_string(),
-            path: Path("/test.ts".to_string()),
+            path: Path::from("/test.ts"),
             ..Default::default()
         },
         original_text,

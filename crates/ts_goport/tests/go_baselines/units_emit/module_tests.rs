@@ -1222,7 +1222,8 @@ fn test_resolve_module_name_blocked_by_null_export() {
         resolved.resolved_file_name
     );
     assert_eq!(
-        resolved.resolved_path.0, "",
+        resolved.resolved_path.as_str(),
+        "",
         "unresolved module has a resolved path"
     );
 }

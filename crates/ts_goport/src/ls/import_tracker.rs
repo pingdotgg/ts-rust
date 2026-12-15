@@ -249,7 +249,7 @@ pub fn for_each_import<P: ProgramView>(
     action: &mut dyn FnMut(Node, Node), /*importStatement, imported*/
 ) {
     let mut implicit_imports: Vec<Node> = Vec::new();
-    let source_file_path = tspath::Path(source_file_info(source_file).path.clone());
+    let source_file_path = source_file_info(source_file).path.clone();
     let jsx_specifier = program.jsx_runtime_import_specifier(&source_file_path);
     if jsx_specifier.is_some() {
         implicit_imports.push(jsx_specifier);

@@ -21,7 +21,7 @@ pub trait SourceFileForSpecifierGeneration {
 /// Go `*ast.SourceFile` implements `SourceFileForSpecifierGeneration`.
 impl SourceFileForSpecifierGeneration for Node {
     fn path(&self) -> tspath::Path {
-        tspath::Path(source_file_info(*self).path.clone())
+        source_file_info(*self).path.clone()
     }
 
     fn file_name(&self) -> String {

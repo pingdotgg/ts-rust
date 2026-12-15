@@ -2228,7 +2228,7 @@ mod tests {
         let file = parse_source_file(
             &SourceFileParseOptions {
                 file_name: "/a.js".to_string(),
-                path: Path("/a.js".to_string()),
+                path: Path::from("/a.js"),
                 ..Default::default()
             },
             &*Box::leak(text.into()),

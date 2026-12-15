@@ -61,7 +61,7 @@ pub fn create_synthetic_source_file(
     node: Node,
     text: &str,
     file_name: &'static str,
-    path: &str,
+    path: &crate::frontend::tspath::Path,
 ) -> Node {
     let eof = factory.new_token(SyntaxKind::EndOfFile);
     set_node_loc(eof, TextRange::new(text.len() as i32, text.len() as i32));

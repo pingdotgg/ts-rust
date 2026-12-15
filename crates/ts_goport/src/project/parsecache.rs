@@ -179,7 +179,7 @@ pub fn new_parse_cache(options: RefCountCacheOptions) -> Rc<ParseCache> {
             // (lsshells M3a). Its parse keeps its nodes in its store, not in
             // the leaked AST arena, so they are freed with it (M3c). A
             // prefetched parse keeps its leaked nodes.
-            let freeable = crate::ast::freeable_path(&key.path.0);
+            let freeable = crate::ast::freeable_path(&key.path);
             let _owned_nodes = freeable.then(crate::ast::enter_freeable_parse);
             let opts = key.source_file_parse_options();
             let content = fh.content();

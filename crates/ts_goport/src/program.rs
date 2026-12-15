@@ -18,7 +18,7 @@
 
 use crate::execute::tsc::compile::CompileTimes;
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
-use crate::frontend::tspath;
+use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
 use crate::prelude::*;
 use std::borrow::Cow;
@@ -191,7 +191,7 @@ pub struct SourceOutputAndProjectReference {
 // so they are in `VersionTables::file_meta`.
 pub struct SourceFileInfo {
     pub file_name: String,
-    pub path: String,
+    pub path: Path,
     pub is_declaration_file: bool,
     pub language_variant: LanguageVariant,
     pub script_kind: ScriptKind,
@@ -825,7 +825,7 @@ pub(crate) struct VersionTables {
     other_files: Vec<usize>,
     /// The slot of the file at each path (`file_at_path`). Versions with
     /// the same paths in the same slots share it.
-    file_by_path: Arc<FxHashMap<String, usize>>,
+    file_by_path: Arc<FxHashMap<Path, usize>>,
     /// The Go `SourceFile` fields that the program sets, for each program
     /// file, by slot. Versions share it while it is equal.
     file_meta: Arc<Vec<FileProgramMeta>>,
@@ -876,7 +876,7 @@ impl VersionTables {
     /// path replaces an earlier one.
     fn new(
         source_file_order: Vec<usize>,
-        file_by_path: impl IntoIterator<Item = (String, usize)>,
+        file_by_path: impl IntoIterator<Item = (Path, usize)>,
     ) -> Self {
         let mut slots = SlotsBuilder::new(&source_file_order);
         let file_by_path = file_by_path
@@ -897,7 +897,7 @@ impl VersionTables {
     fn from_parts(
         source_file_order: Vec<usize>,
         other_files: Vec<usize>,
-        file_by_path: Arc<FxHashMap<String, usize>>,
+        file_by_path: Arc<FxHashMap<Path, usize>>,
         file_meta: Arc<Vec<FileProgramMeta>>,
     ) -> Self {
         VersionTables {
@@ -926,7 +926,7 @@ impl VersionTables {
     }
 
     /// The id of the file at `path` (Go `filesByPath`), or None.
-    fn file_at_path(&self, path: &str) -> Option<usize> {
+    fn file_at_path(&self, path: &Path) -> Option<usize> {
         self.file_by_path
             .get(path)
             .map(|&slot| self.file_at_slot(slot))
@@ -934,7 +934,7 @@ impl VersionTables {
 
     /// The program-set fields of the file at `path`, or None when `path` is
     /// not a program file.
-    fn file_meta_by_path(&self, path: &str) -> Option<&FileProgramMeta> {
+    fn file_meta_by_path(&self, path: &Path) -> Option<&FileProgramMeta> {
         self.file_by_path
             .get(path)
             .and_then(|&slot| self.file_meta.get(slot))
@@ -1536,7 +1536,7 @@ fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
         tr.push(
             crate::tracing::Phase::Bind,
             "bindSourceFile",
-            vec![("path", source_file_info(file).path.clone().into())],
+            vec![("path", (&source_file_info(file).path).into())],
             true,
         )
     })
@@ -2226,7 +2226,7 @@ pub fn uses_uri_style_node_core_modules() -> Tristate {
 // Go: compiler/program.go:215 GetProjectReferenceFromSource
 // PORT: the Go frontend program has the port.
 pub fn get_project_reference_from_source(
-    path: &str,
+    path: &Path,
 ) -> Option<Arc<SourceOutputAndProjectReference>> {
     // Go: ls/autoimport/aliasresolver.go:209 GetProjectReferenceFromSource (unimplemented)
     alias_resolver_unimplemented();
@@ -2234,7 +2234,7 @@ pub fn get_project_reference_from_source(
 }
 
 // Go: compiler/program.go:220 IsSourceFromProjectReference
-pub fn is_source_from_project_reference(path: &str) -> bool {
+pub fn is_source_from_project_reference(path: &Path) -> bool {
     // Go: ls/autoimport/aliasresolver.go:239 IsSourceFromProjectReference (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.is_source_from_project_reference(path))
@@ -2243,7 +2243,7 @@ pub fn is_source_from_project_reference(path: &str) -> bool {
 // Go: compiler/program.go:224 GetProjectReferenceFromOutputDts
 // PORT: see `get_project_reference_from_source`.
 pub fn get_project_reference_from_output_dts(
-    path: &str,
+    path: &Path,
 ) -> Option<Arc<SourceOutputAndProjectReference>> {
     // Go: ls/autoimport/aliasresolver.go:204 GetProjectReferenceFromOutputDts (unimplemented)
     alias_resolver_unimplemented();
@@ -2696,7 +2696,7 @@ pub fn get_resolved_modules()
 }
 
 // Go: compiler/program.go:1776 GetSourceFileMetaData
-pub fn get_source_file_meta_data(path: &str) -> SourceFileMetaData {
+pub fn get_source_file_meta_data(path: &Path) -> SourceFileMetaData {
     // Go: ls/autoimport/aliasresolver.go:155 GetSourceFileMetaData (unimplemented)
     alias_resolver_unimplemented();
     with_tables(|tables| {
@@ -2782,7 +2782,7 @@ pub fn get_default_resolution_mode_for_file(source_file: Node) -> ResolutionMode
 }
 
 // Go: compiler/program.go:1817 IsSourceFileDefaultLibrary
-pub fn is_source_file_default_library(path: &str) -> bool {
+pub fn is_source_file_default_library(path: &Path) -> bool {
     with_tables(|tables| {
         tables
             .file_meta_by_path(path)
@@ -2938,11 +2938,11 @@ pub fn get_source_file(file_name: &str) -> Node {
         get_current_directory(),
         use_case_sensitive_file_names(),
     );
-    get_source_file_by_path(path.as_str())
+    get_source_file_by_path(&path)
 }
 
 // Go: compiler/program.go:2130 GetSourceFileByPath
-pub fn get_source_file_by_path(path: &str) -> Node {
+pub fn get_source_file_by_path(path: &Path) -> Node {
     with_tables(|tables| tables.file_at_path(path))
         .map_or(Node::NIL, |index| crate::ast::go_file(index).root)
 }
@@ -2992,7 +2992,7 @@ pub fn get_source_file_for_resolved_module(resolved: &ResolvedModule) -> Node {
     if let Some(file) = hit {
         return file;
     }
-    let mut file = get_source_file_by_path(resolved.resolved_path.as_str());
+    let mut file = get_source_file_by_path(&resolved.resolved_path);
     if file.is_nil()
         && let Some(redirect) =
             with_go(|go| go.get_parse_file_redirect(file_name).map(str::to_string))
@@ -3004,10 +3004,10 @@ pub fn get_source_file_for_resolved_module(resolved: &ResolvedModule) -> Node {
 }
 
 // Go: compiler/program.go:199 GetRedirectTargets
-pub fn get_redirect_targets(path: &crate::frontend::tspath::Path) -> Vec<String> {
+pub fn get_redirect_targets(path: &Path) -> Vec<String> {
     // Go: ls/autoimport/aliasresolver.go:219 GetRedirectTargets (unimplemented)
     alias_resolver_unimplemented();
-    with_go(|go| go.get_redirect_targets(&path.0))
+    with_go(|go| go.get_redirect_targets(path))
 }
 
 // Go: compiler/program.go:276 GetSourceFileFromReference
@@ -3045,7 +3045,7 @@ pub fn get_output_paths_for_source_file(
 // Go: compiler/fileloader.go:853 jsxRuntimeImportSpecifier (the value the loader records)
 // PORT: the Go frontend loader records the value and its synthetic import
 // (Go `createSyntheticImport`).
-pub fn get_jsx_runtime_import_specifier(path: &str) -> (String, Node) {
+pub fn get_jsx_runtime_import_specifier(path: &Path) -> (String, Node) {
     // Go: ls/autoimport/aliasresolver.go:189 GetJSXRuntimeImportSpecifier
     // (no specifier, ts#64417)
     if state().alias_resolver {
@@ -3056,7 +3056,7 @@ pub fn get_jsx_runtime_import_specifier(path: &str) -> (String, Node) {
 
 // Go: compiler/program.go:2248 GetImportHelpersImportSpecifier
 // PORT: the Go frontend loader records the synthetic imports.
-pub fn get_import_helpers_import_specifier(path: &str) -> Node {
+pub fn get_import_helpers_import_specifier(path: &Path) -> Node {
     // Go: ls/autoimport/aliasresolver.go:184 GetImportHelpersImportSpecifier (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_import_helpers_import_specifier(path))

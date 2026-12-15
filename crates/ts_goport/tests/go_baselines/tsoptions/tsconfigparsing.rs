@@ -54,7 +54,7 @@ fn parse_config_file_text_to_json() {
                 baseline_content.push('\n');
                 let (parsed, errors) = tsoptions::parse_config_file_text_to_json(
                     "/apath/tsconfig.json",
-                    Path("/apath".to_string()),
+                    Path::from("/apath"),
                     json_text,
                 );
                 baseline_content.push_str("Config::\n");
@@ -155,7 +155,7 @@ fn parse_json_config_file_content_accepts_json_representations() {
 
     let (ordered_map, parse_errors) = tsoptions::parse_config_file_text_to_json(
         "/project/tsconfig.json",
-        Path("/project/tsconfig.json".to_string()),
+        Path::from("/project/tsconfig.json"),
         r#"{"compilerOptions":{"strict":true},"files":["index.ts"]}"#,
     );
     assert_eq!(parse_errors.len(), 0);

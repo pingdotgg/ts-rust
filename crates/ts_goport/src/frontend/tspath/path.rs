@@ -6,41 +6,81 @@ use super::dynamic::{
     DYNAMIC_URI_FILE_NAME_PREFIX, canonical_dynamic_uri_path, is_encoded_dynamic_file_name,
 };
 use crate::gostd::unicode;
+use goport_cell::atom::Atom;
 use std::borrow::Cow;
 
 // Go: tspath/path.go:14 Path (at 673a5f17d713; ts#64159 renames it PathKey, tspath/pathkey.go:15)
 // PORT: Go `type Path string`. A newtype keeps the Go method set
-// (`GetDirectoryPath`, `ContainsPath`, ...). `Deref<Target = str>` and
-// `Borrow<str>` stand in for Go `string(p)`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Path(pub String);
+// (`GetDirectoryPath`, `ContainsPath`, ...). `Deref<Target = str>` stands in
+// for Go `string(p)`.
+// PERF: an interned text, so a copy is 4 bytes and `==` is one test. The
+// loader and the tables of a program use it as the key of a file: with
+// strings, VS Code spent a quarter of the loader's time in copies and compares.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Path(Atom);
 
 impl Path {
-    pub fn as_str(&self) -> &str {
-        &self.0
+    pub const EMPTY: Self = Self(Atom::EMPTY);
+
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        self.0.as_str()
     }
 
+    #[must_use]
     pub fn into_string(self) -> String {
-        self.0
+        self.as_str().to_string()
+    }
+
+    /// The path with this text when something made it. A map has no other
+    /// path, so a lookup by text does not need to make one.
+    #[must_use]
+    pub fn find(text: &str) -> Option<Self> {
+        Atom::get(text).map(Self)
+    }
+}
+
+impl From<&str> for Path {
+    fn from(text: &str) -> Self {
+        Self(Atom::new(text))
+    }
+}
+
+impl From<String> for Path {
+    fn from(text: String) -> Self {
+        Self::from(text.as_str())
+    }
+}
+
+/// The hash of the text, so the order of a hash map is the same in each run.
+impl std::hash::Hash for Path {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u32(self.0.hash());
+    }
+}
+
+impl PartialOrd for Path {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Path {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
     }
 }
 
 impl std::ops::Deref for Path {
     type Target = str;
     fn deref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::borrow::Borrow<str> for Path {
-    fn borrow(&self) -> &str {
-        &self.0
+        self.as_str()
     }
 }
 
 impl std::fmt::Display for Path {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(self.as_str())
     }
 }
 
@@ -522,7 +562,7 @@ pub fn get_directory_path_from_normalized(path: &str) -> &str {
 impl Path {
     // Go: tspath/path.go:263 Path.GetDirectoryPath
     pub fn get_directory_path(&self) -> Path {
-        Path(get_directory_path(&self.0))
+        Path::from(get_directory_path(self))
     }
 }
 
@@ -1171,10 +1211,10 @@ impl Path {
     // `tasksSeenByNameIgnoreCase`.
     #[must_use]
     pub fn case_insensitive_key(&self) -> String {
-        if is_encoded_dynamic_file_name(&self.0) {
-            return self.0.clone();
+        if is_encoded_dynamic_file_name(self) {
+            return self.as_str().to_string();
         }
-        to_file_name_lower_case(&self.0)
+        to_file_name_lower_case(self)
     }
 }
 
@@ -1187,9 +1227,9 @@ pub fn to_path(file_name: &str, base_path: &str, use_case_sensitive_file_names: 
     // (`normalize_path`), so only the canonical copy is made.
     if is_rooted_disk_path(file_name) && is_normalized_path(file_name) {
         if is_encoded_dynamic_file_name(file_name) {
-            return Path(canonical_dynamic_uri_path(file_name).into_owned());
+            return Path::from(canonical_dynamic_uri_path(file_name).into_owned());
         }
-        return Path(get_canonical_file_name(
+        return Path::from(get_canonical_file_name(
             file_name,
             use_case_sensitive_file_names,
         ));
@@ -1200,9 +1240,9 @@ pub fn to_path(file_name: &str, base_path: &str, use_case_sensitive_file_names: 
         get_normalized_absolute_path(file_name, base_path)
     };
     if is_encoded_dynamic_file_name(&non_canonicalized_path) {
-        return Path(canonical_dynamic_uri_path(&non_canonicalized_path).into_owned());
+        return Path::from(canonical_dynamic_uri_path(&non_canonicalized_path).into_owned());
     }
-    Path(get_canonical_file_name(
+    Path::from(get_canonical_file_name(
         &non_canonicalized_path,
         use_case_sensitive_file_names,
     ))
@@ -1241,7 +1281,7 @@ pub fn remove_trailing_directory_separator(path: &str) -> &str {
 impl Path {
     // Go: tspath/path.go:714 Path.RemoveTrailingDirectorySeparator
     pub fn remove_trailing_directory_separator(&self) -> Path {
-        Path(remove_trailing_directory_separator(&self.0).to_string())
+        Path::from(remove_trailing_directory_separator(self).to_string())
     }
 }
 
@@ -1266,7 +1306,7 @@ pub fn ensure_trailing_directory_separator(path: &str) -> String {
 impl Path {
     // Go: tspath/path.go:728 Path.EnsureTrailingDirectorySeparator
     pub fn ensure_trailing_directory_separator(&self) -> Path {
-        Path(ensure_trailing_directory_separator(&self.0))
+        Path::from(ensure_trailing_directory_separator(self))
     }
 }
 
@@ -1963,7 +2003,7 @@ impl Path {
     // `contains_path_key`: the roots compare without case ("C:/x" holds
     // "c:/x/a" on a case-sensitive file system).
     pub fn contains_path(&self, child: &Path) -> bool {
-        contains_path_key(&self.0, &child.0)
+        contains_path_key(self, child)
     }
 }
 
@@ -2029,7 +2069,7 @@ impl Path {
         &self,
         mut callback: impl FnMut(Path) -> (T, bool),
     ) -> (T, bool) {
-        for_each_ancestor_directory(&self.0, |directory| callback(Path(directory.to_string())))
+        for_each_ancestor_directory(self, |directory| callback(Path::from(directory)))
     }
 }
 
@@ -2252,7 +2292,7 @@ mod relative_segment_tests {
                 }
                 for case_sensitive in [true, false] {
                     assert_eq!(
-                        to_path(path, "/base/Dir", case_sensitive).0,
+                        to_path(path, "/base/Dir", case_sensitive).as_str(),
                         slow_to_path(path, "/base/Dir", case_sensitive),
                         "{path} {case_sensitive}"
                     );
@@ -2293,11 +2333,11 @@ mod unicode_case_tests {
     #[test]
     fn to_path_lowers_unicode_17_letters() {
         assert_eq!(
-            to_path("/Proj/\u{A7CB}\u{10D50}.ts", "/", false).0,
+            to_path("/Proj/\u{A7CB}\u{10D50}.ts", "/", false).as_str(),
             "/proj/\u{264}\u{10D70}.ts"
         );
         assert_eq!(
-            to_path("/Proj/\u{A7CB}.ts", "/", true).0,
+            to_path("/Proj/\u{A7CB}.ts", "/", true).as_str(),
             "/Proj/\u{A7CB}.ts"
         );
         assert_eq!(

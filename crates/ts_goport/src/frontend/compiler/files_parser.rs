@@ -1741,7 +1741,7 @@ mod file_maps_tests {
             move |sink: &mut FileMapSink| {
                 assert_eq!(sink.send.is_some(), threaded);
                 for i in 0..3 * FileMapSink::BATCH {
-                    let path = Path(format!("/p/f{}.ts", i % 300));
+                    let path = Path::from(format!("/p/f{}.ts", i % 300));
                     sink.add(if i % 7 == 0 {
                         FileMapEntry::Found(path)
                     } else {
@@ -1766,9 +1766,9 @@ mod file_maps_tests {
                 .source_files_found_searching_node_modules
                 .into_iter()
                 .collect();
-            crate::gostd::slices::stable_sort_by(&mut resolved, |a, b| a.0.cmp(&b.0));
-            crate::gostd::slices::stable_sort_by(&mut metas, |a, b| a.0.0.cmp(&b.0.0));
-            crate::gostd::slices::stable_sort_by(&mut found, |a, b| a.0.cmp(&b.0));
+            crate::gostd::slices::stable_sort_by(&mut resolved, |a, b| a.cmp(b));
+            crate::gostd::slices::stable_sort_by(&mut metas, |a, b| a.0.cmp(&b.0));
+            crate::gostd::slices::stable_sort_by(&mut found, |a, b| a.cmp(b));
             (resolved, metas, found)
         };
         let serial = sorted(FileMaps::collect(true, walk(false)));
@@ -2622,7 +2622,7 @@ impl PrefetchQueue {
             .get(&opts.file_name)
             .filter(|refs| mapped.is_none() && refs.fits(|| opts.external_module_indicator_options))
             .cloned();
-        let freeable = !self.freeable.is_empty() && self.freeable.contains(&opts.path.0);
+        let freeable = !self.freeable.is_empty() && self.freeable.contains(&*opts.path);
         let job = Arc::new(PrefetchJob {
             job: self.next_job,
             opts,
@@ -5839,7 +5839,7 @@ mod move_up_tests {
     fn a_queued_job_moves_up_only_with_the_switch() {
         let opts = |name: &str| SourceFileParseOptions {
             file_name: format!("/p/{name}"),
-            path: Path(format!("/p/{name}")),
+            path: Path::from(format!("/p/{name}")),
             external_module_indicator_options: ExternalModuleIndicatorOptions::default(),
         };
         for (on, pending) in [

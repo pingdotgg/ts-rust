@@ -73,7 +73,7 @@ pub fn new_view(
     program: Rc<compiler::NewProgram>,
     preferences: modulespecifiers::UserPreferences,
 ) -> View {
-    let mut importing_file_path = tspath::Path(source_file_info(importing_file).path.clone());
+    let mut importing_file_path = source_file_info(importing_file).path.clone();
     // PORT: Go `importingFile.CanonicalSourceFile()` is read from the program's
     // `ParsedSourceFile` for the file root `Node` (see `ls/utilities.rs`).
     if let Some(canonical) = program
@@ -200,7 +200,7 @@ impl View {
         search_fn: &dyn Fn(&RegistryBucket) -> Vec<Rc<Export>>,
     ) -> Vec<Rc<Export>> {
         let mut results: Vec<Rc<Export>> = Vec::new();
-        let importing_file_path = tspath::Path(source_file_info(self.importing_file).path.clone());
+        let importing_file_path = source_file_info(self.importing_file).path.clone();
 
         if let Some(bucket) = self.registry.projects.get(&self.project_id) {
             let exports = search_fn(&**bucket);
@@ -379,7 +379,7 @@ impl View {
                     e.package_name.clone(),
                 ]),
             };
-            if e.package_name == "@types/node" || e.path.0.contains("/node_modules/@types/node/") {
+            if e.package_name == "@types/node" || e.path.contains("/node_modules/@types/node/") {
                 if UNPREFIXED_NODE_CORE_MODULES
                     .contains_key(key.ambient_module_or_package_name.as_str())
                 {

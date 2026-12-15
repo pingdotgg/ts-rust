@@ -1862,7 +1862,7 @@ mod tests {
         let mut entries = Vec::new();
         resolver.package_json_cache_entries(|key, entry| {
             entries.push((
-                key.0.clone(),
+                key.to_string(),
                 entry.package_directory.to_string(),
                 entry.directory_exists,
                 entry.exists,

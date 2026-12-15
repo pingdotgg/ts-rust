@@ -23,7 +23,7 @@ pub(crate) fn parse_type_script_file(text: &str, jsx: bool) -> ParsedSourceFile 
     parse_source_file(
         &SourceFileParseOptions {
             file_name: file_name.to_string(),
-            path: Path(file_name.to_string()),
+            path: Path::from(file_name.to_string()),
             ..Default::default()
         },
         leak(text),

@@ -937,7 +937,7 @@ impl LanguageService {
             );
         }
 
-        let script_path = tspath::Path(source_file_info(file).path.clone());
+        let script_path = source_file_info(file).path.clone();
         // ts#64159: the directory of the file name, not of the path key
         // (Go N' string_completions.go:676).
         let script_directory = tspath::get_directory_path(source_file_file_name(file));
@@ -3175,7 +3175,7 @@ M24 21-26
             let file = parse_source_file(
                 &SourceFileParseOptions {
                     file_name: "/a.ts".to_string(),
-                    path: Path("/a.ts".to_string()),
+                    path: Path::from("/a.ts"),
                     ..Default::default()
                 },
                 crate::ast::FileText::new(text.clone(), false),

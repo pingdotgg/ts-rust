@@ -266,7 +266,7 @@ impl NodeFactory {
     pub fn new_source_file(
         &self,
         file_name: &'static str,
-        path: &str,
+        path: &crate::frontend::tspath::Path,
         text: impl Into<FileText>,
         statements: NodeList,
         end_of_file_token: Node,
@@ -283,7 +283,7 @@ impl NodeFactory {
                 node,
                 SyntheticSourceFileData {
                     file_name,
-                    path: path.to_string(),
+                    path: path.clone(),
                     text: text.into(),
                     ..Default::default()
                 },

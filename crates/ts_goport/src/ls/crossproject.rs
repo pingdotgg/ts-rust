@@ -253,7 +253,7 @@ where
             let mut requested_project_trees: FxHashSet<tspath::Path> = FxHashSet::default();
             for (key, response) in state.results.borrow().iter() {
                 if response.borrow().complete {
-                    requested_project_trees.insert(tspath::Path(key.clone()));
+                    requested_project_trees.insert(tspath::Path::from(key.clone()));
                 }
             }
 

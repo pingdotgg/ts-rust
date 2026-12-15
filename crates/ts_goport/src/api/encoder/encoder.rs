@@ -465,7 +465,7 @@ impl SourceFileFields {
     fn path(&self) -> &str {
         match self {
             SourceFileFields::Published(info) => &info.path,
-            SourceFileFields::Parsed(file) => &file.path().0,
+            SourceFileFields::Parsed(file) => file.path(),
         }
     }
 
@@ -2174,7 +2174,7 @@ module.exports.z = "z";
     fn assert_same_encoding(file_name: &str, text: &str, freeable: bool) {
         let options = SourceFileParseOptions {
             file_name: file_name.to_string(),
-            path: tspath::Path(file_name.to_string()),
+            path: tspath::Path::from(file_name.to_string()),
             ..Default::default()
         };
         let script_kind = crate::frontend::core_ext::ensure_script_kind_from_file_name(file_name);

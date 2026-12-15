@@ -332,7 +332,7 @@ fn is_namespace_reexport(export: &Export) -> bool {
 // PORT: Go `tspath.RootedFilePath` is `String` here, as `Fix::module_file_name`.
 fn module_id_file_name(id: &ModuleID) -> String {
     id.as_path_key()
-        .map(|path| path.0.clone())
+        .map(|path| path.to_string())
         .unwrap_or_default()
 }
 

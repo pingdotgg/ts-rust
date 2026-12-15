@@ -123,7 +123,7 @@ impl SnapshotHost {
         // `ast::freeable_path`, keeps the first version of a path static), so
         // the release of its last lease frees it (`drop_released_lease`), as
         // Go's GC frees it. The publish of the parse notes the path anyway.
-        crate::ast::note_published_path(&key.path.0);
+        crate::ast::note_published_path(&key.path);
         // PORT: `acquire_bound` is Go `Acquire`, whose parse cache binds.
         let source_file = acquire_bound(
             &self.parse_cache,

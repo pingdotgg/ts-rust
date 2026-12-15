@@ -123,7 +123,7 @@ fn test_name_generation() {
     let f = ec.factory();
     let file = f.new_source_file(
         "/file.ts",
-        "/file.ts",
+        &"/file.ts".into(),
         "",
         f.new_node_list(&[
             f.new_variable_statement(

@@ -243,7 +243,7 @@ fn test_project_id_narrowing() {
     assert!(ok);
     assert_eq!(
         configured_id,
-        ConfiguredProjectID(Path("/project/tsconfig.json".to_string()))
+        ConfiguredProjectID(Path::from("/project/tsconfig.json"))
     );
     let (_, ok) = configured.inferred();
     assert!(!ok);
@@ -271,9 +271,9 @@ fn test_project_id_narrowing() {
     let (_, ok) = ID("/dev/null/synthetic/invalid".to_string()).configured();
     assert!(ok);
 
-    let (_, ok) = parse_configured_project_id(&Path(INFERRED_PROJECT_NAME.to_string()));
+    let (_, ok) = parse_configured_project_id(&Path::from(INFERRED_PROJECT_NAME.to_string()));
     assert!(!ok);
-    let (_, ok) = parse_configured_project_id(&Path(new_synthetic_project_id(1).0));
+    let (_, ok) = parse_configured_project_id(&Path::from(new_synthetic_project_id(1).0));
     assert!(!ok);
 }
 

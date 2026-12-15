@@ -2553,11 +2553,8 @@ mod tests {
     // Go: build/buildtask_contentmapper_test.go:11 TestIsContentMapperSupplementalBuildInfoPath (tsgo#4712)
     #[test]
     fn test_is_content_mapper_supplemental_build_info_path() {
-        let roots = [
-            Path("/src/app.vue".to_string()),
-            Path("/src/index.ts".to_string()),
-        ];
-        let path = |text: &str| Path(text.to_string());
+        let roots = [Path::from("/src/app.vue"), Path::from("/src/index.ts")];
+        let path = |text: &str| Path::from(text.to_string());
 
         assert!(is_content_mapper_supplemental_build_info_path(
             &path("/src/app.vue.0.ts"),

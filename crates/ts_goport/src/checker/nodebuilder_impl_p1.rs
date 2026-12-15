@@ -66,7 +66,8 @@ pub struct NodeBuilderLinks {
 // `(path, resolution mode)`. `None` is the nil cache.
 #[derive(Clone, Debug, Default)]
 pub struct NodeBuilderSymbolLinks {
-    pub specifier_cache: Option<FxHashMap<(String, ResolutionMode), ModuleSpecifierResult>>,
+    pub specifier_cache:
+        Option<FxHashMap<(crate::frontend::tspath::Path, ResolutionMode), ModuleSpecifierResult>>,
 }
 
 // Go: checker/nodebuilderimpl.go:59 moduleSpecifierResult

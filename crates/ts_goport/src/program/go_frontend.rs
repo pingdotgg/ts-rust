@@ -38,9 +38,9 @@ pub(super) struct GoSharedState {
     // (`ModeAwareKey`).
     resolved_modules: Arc<FrontendResolutions>,
     /// Go `processedFiles.jsxRuntimeImportSpecifiers`, by file path.
-    jsx_runtime_import_specifiers: FxHashMap<String, (String, Node)>,
+    jsx_runtime_import_specifiers: FxHashMap<GoPath, (String, Node)>,
     /// Go `processedFiles.importHelpersImportSpecifiers`, by file path.
-    import_helpers_import_specifiers: FxHashMap<String, Node>,
+    import_helpers_import_specifiers: FxHashMap<GoPath, Node>,
     /// Go include processor diagnostics of each program file, by file index.
     /// Go builds them at the first read (`includeProcessor.getDiagnostics`),
     /// and their file format lines read the bound CommonJS indicator. The
@@ -55,18 +55,18 @@ pub(super) struct GoSharedState {
     program_bound: Arc<std::sync::atomic::AtomicBool>,
     /// Go `projectReferenceFileMapper.realpathDtsToSource` after the load,
     /// by path: the entries with a source (`get_parse_file_redirect`).
-    realpath_dts_to_source: FxHashMap<String, Arc<SourceOutputAndProjectReference>>,
+    realpath_dts_to_source: FxHashMap<GoPath, Arc<SourceOutputAndProjectReference>>,
     /// Go `processedFiles.redirectTargetsMap`, by path.
-    redirect_targets: FxHashMap<String, Vec<String>>,
+    redirect_targets: FxHashMap<GoPath, Vec<String>>,
     /// Go `GetSourceFileFromReference` of each preserved `/// <reference
     /// path>` of a program file, by file index and reference file name.
     references: FxHashMap<(usize, String), Node>,
     /// Go `processedFiles.outputFileToProjectReferenceSource`, by path.
-    output_file_to_project_reference_source: FxHashMap<String, String>,
+    output_file_to_project_reference_source: FxHashMap<GoPath, String>,
     /// Go `projectReferenceFileMapper.sourceToProjectReference`, by path.
-    source_to_project_reference: FxHashMap<String, Arc<SourceOutputAndProjectReference>>,
+    source_to_project_reference: FxHashMap<GoPath, Arc<SourceOutputAndProjectReference>>,
     /// Go `projectReferenceFileMapper.outputDtsToProjectReference`, by path.
-    output_dts_to_project_reference: FxHashMap<String, Arc<SourceOutputAndProjectReference>>,
+    output_dts_to_project_reference: FxHashMap<GoPath, Arc<SourceOutputAndProjectReference>>,
     /// Go `projectReferenceFileMapper.opts.canUseProjectReferenceSource()`.
     can_use_project_reference_source: bool,
     /// Go `GetRedirectForResolution` of each program file, by file index.
@@ -83,9 +83,9 @@ pub(super) struct GoSharedState {
     symlink_seed: SymlinkSeedSlot,
     /// Go `processedFiles.sourceFilesFoundSearchingNodeModules`, by path.
     /// Shared like `resolved_modules`.
-    source_files_found_searching_node_modules: Arc<FxHashSet<String>>,
+    source_files_found_searching_node_modules: Arc<FxHashSet<GoPath>>,
     /// Go `Program.hasEmitBlockingDiagnostics`, by path.
-    has_emit_blocking_diagnostics: FxHashSet<String>,
+    has_emit_blocking_diagnostics: FxHashSet<GoPath>,
     /// Go `Program.toPath` inputs.
     current_directory: String,
     use_case_sensitive_file_names: bool,
@@ -294,7 +294,7 @@ pub(super) fn mark_freeable_parses(np: &NewProgram) {
     for file in np.get_source_files() {
         if file.version.get().is_none()
             && !crate::ast::is_published(file.store)
-            && crate::ast::freeable_path(&file.path().0)
+            && crate::ast::freeable_path(file.path())
         {
             let _ = file.version.set(crate::ast::FileVersion::new(file.store));
         }
@@ -757,7 +757,7 @@ pub(super) fn resolve_lazy_js_doc(
     }
     let parse_options = SourceFileParseOptions {
         file_name: info.file_name.clone(),
-        path: GoPath(info.path.clone()),
+        path: info.path.clone(),
         external_module_indicator_options: info.external_module_indicator_options,
     };
     let text = crate::ast::file_store_text(file.file_index());
@@ -838,7 +838,7 @@ fn go_files_of_unpublished_stores(
         let file = parsed.get(&store).copied().or_else(|| outside.get(&store));
         let info = match file {
             Some(file) => {
-                crate::ast::note_published_path(&file.path().0);
+                crate::ast::note_published_path(file.path());
                 let lists = if file.version.get().is_some() {
                     KeptLists::copied(file)
                 } else {
@@ -1086,7 +1086,10 @@ fn build_program(
     // the Go files (`TableParts::build`). Port only: Go has no tables.
     crate::timeline::mark("publish start");
     let parts = if replaced.is_none() {
-        let publish = || { publish(); crate::timeline::mark("published"); };
+        let publish = || {
+            publish();
+            crate::timeline::mark("published");
+        };
         Some(TableParts::build(np, publish))
     } else {
         publish();
@@ -1321,7 +1324,7 @@ fn full_tables_of(
 struct TableParts {
     source_file_order: Vec<usize>,
     other_files: Vec<usize>,
-    file_by_path: FxHashMap<String, usize>,
+    file_by_path: FxHashMap<GoPath, usize>,
     file_meta: Vec<FileProgramMeta>,
 }
 
@@ -1344,10 +1347,10 @@ impl TableParts {
         // program file path is in `files_by_path` too (`collect_files`
         // adds each file at its path), so the map has other paths only when
         // it has more entries than the program has files.
-        let redirects: Vec<(&str, usize)> = if by_path_len > files.len() {
+        let redirects: Vec<(&GoPath, usize)> = if by_path_len > files.len() {
             np.files_by_path()
                 .iter()
-                .map(|(path, file)| (path.as_str(), file.store))
+                .map(|(path, file)| (path, file.store))
                 .collect()
         } else {
             if check_version_tables() {
@@ -1362,26 +1365,21 @@ impl TableParts {
         };
         let metas: &FxHashMap<GoPath, SourceFileMetaData> =
             &np.processed_files.source_file_meta_datas;
-        let libs: FxHashSet<&str> = np
-            .processed_files
-            .lib_files
-            .keys()
-            .map(|path| path.as_str())
-            .collect();
+        let libs: FxHashSet<&GoPath> = np.processed_files.lib_files.keys().collect();
         let slots = || {
             let mut slots = SlotsBuilder::new(&source_file_order);
             let mut file_by_path = FxHashMap::with_capacity_and_hasher(
                 by_path_len.max(paths.len()),
                 Default::default(),
             );
-            for (slot, path) in paths.iter().enumerate() {
-                file_by_path.insert(path.0.clone(), slot);
+            for (slot, &path) in paths.iter().enumerate() {
+                file_by_path.insert(path.clone(), slot);
             }
             // PERF: copies the path only when it adds an entry (`entry`
             // needs an owned key even when the path is already there).
             for &(path, store) in &redirects {
                 if !file_by_path.contains_key(path) {
-                    file_by_path.insert(path.to_string(), slots.slot_of(store));
+                    file_by_path.insert(path.clone(), slots.slot_of(store));
                 }
             }
             (file_by_path, slots.other_files)
@@ -1393,7 +1391,7 @@ impl TableParts {
                 .iter()
                 .map(|path| FileProgramMeta {
                     meta_data: metas.get(*path).cloned().unwrap_or_default(),
-                    is_default_library: libs.contains(path.as_str()),
+                    is_default_library: libs.contains(*path),
                 })
                 .collect()
         };
@@ -1654,7 +1652,7 @@ fn program_file_info(store: usize, file: &ParsedSourceFile, lists: KeptLists) ->
     };
     SourceFileInfo {
         file_name: file.file_name().to_string(),
-        path: file.path().0.clone(),
+        path: file.path().clone(),
         is_declaration_file: file.is_declaration_file,
         language_variant: file.language_variant,
         script_kind: file.script_kind,
@@ -1684,7 +1682,7 @@ fn other_store_info(
 ) -> SourceFileInfo {
     let file_name = file_store_file_name(store).to_string();
     let info = SourceFileInfo {
-        path: tspath::to_path(&file_name, cwd, use_case_sensitive_file_names).into_string(),
+        path: tspath::to_path(&file_name, cwd, use_case_sensitive_file_names),
         file_name,
         is_declaration_file: false,
         language_variant: LanguageVariant::STANDARD,
@@ -1772,19 +1770,19 @@ impl GoSharedState {
             .jsx_runtime_import_specifiers
             .iter()
             .flat_map(|map| map.iter())
-            .map(|(path, s)| (path.0.clone(), (s.module_reference.clone(), s.specifier)))
+            .map(|(path, s)| (path.clone(), (s.module_reference.clone(), s.specifier)))
             .collect();
         let import_helpers_import_specifiers = files
             .import_helpers_import_specifiers
             .iter()
             .flat_map(|map| map.iter())
-            .map(|(path, &specifier)| (path.0.clone(), specifier))
+            .map(|(path, &specifier)| (path.clone(), specifier))
             .collect();
         let redirect_targets = files
             .redirect_targets_map
             .iter()
             .flat_map(|map| map.iter())
-            .map(|(path, targets)| (path.0.clone(), targets.clone()))
+            .map(|(path, targets)| (path.clone(), targets.clone()))
             .collect();
         // Go: the declaration transformer asks only for preserved references
         // (transformers/declarations/transform.go:469). A reference can
@@ -1817,13 +1815,13 @@ impl GoSharedState {
             .output_file_to_project_reference_source
             .iter()
             .flat_map(|map| map.iter())
-            .map(|(path, source)| (path.0.clone(), source.clone()))
+            .map(|(path, source)| (path.clone(), source.clone()))
             .collect();
         let mut project_references = ProjectReferenceCopies::default();
         let mapper = p.mapper();
         let mut copy_map = |map: &FxHashMap<GoPath, Rc<FrontendSourceOutput>>| {
             map.iter()
-                .map(|(path, entry)| (path.0.clone(), project_references.entry(entry)))
+                .map(|(path, entry)| (path.clone(), project_references.entry(entry)))
                 .collect::<FxHashMap<_, _>>()
         };
         let source_to_project_reference = copy_map(&mapper.source_to_project_reference);
@@ -1837,7 +1835,7 @@ impl GoSharedState {
             .borrow()
             .iter()
             .filter_map(|(path, entry)| {
-                Some((path.0.clone(), project_references.entry(entry.as_ref()?)))
+                Some((path.clone(), project_references.entry(entry.as_ref()?)))
             })
             .collect();
         let can_use_project_reference_source = mapper.use_source_of_project_reference;
@@ -1907,14 +1905,14 @@ impl GoSharedState {
                 files
                     .source_files_found_searching_node_modules
                     .iter()
-                    .map(|path| path.0.clone())
+                    .map(|path| path.clone())
                     .collect(),
             ),
         };
         let has_emit_blocking_diagnostics = p
             .has_emit_blocking_diagnostics
             .iter()
-            .map(|path| path.0.clone())
+            .map(|path| path.clone())
             .collect();
         Self {
             has_emit_blocking_diagnostics,
@@ -1969,7 +1967,7 @@ impl GoSharedState {
     // (the map lookup; the caller falls back to the file name)
     pub(super) fn get_source_of_project_reference_if_output_included(
         &self,
-        path: &str,
+        path: &GoPath,
     ) -> Option<&str> {
         self.output_file_to_project_reference_source
             .get(path)
@@ -1979,7 +1977,7 @@ impl GoSharedState {
     // Go: compiler/projectreferencefilemapper.go:78 getProjectReferenceFromSource
     pub(super) fn get_project_reference_from_source(
         &self,
-        path: &str,
+        path: &GoPath,
     ) -> Option<Arc<SourceOutputAndProjectReference>> {
         self.source_to_project_reference.get(path).cloned()
     }
@@ -1987,13 +1985,13 @@ impl GoSharedState {
     // Go: compiler/projectreferencefilemapper.go:82 getProjectReferenceFromOutputDts
     pub(super) fn get_project_reference_from_output_dts(
         &self,
-        path: &str,
+        path: &GoPath,
     ) -> Option<Arc<SourceOutputAndProjectReference>> {
         self.output_dts_to_project_reference.get(path).cloned()
     }
 
     // Go: compiler/projectreferencefilemapper.go:86 isSourceFromProjectReference
-    pub(super) fn is_source_from_project_reference(&self, path: &str) -> bool {
+    pub(super) fn is_source_from_project_reference(&self, path: &GoPath) -> bool {
         self.can_use_project_reference_source && self.source_to_project_reference.contains_key(path)
     }
 
@@ -2044,8 +2042,8 @@ impl GoSharedState {
             let path = to_path();
             let source = self
                 .output_dts_to_project_reference
-                .get(&path.0)
-                .or_else(|| self.realpath_dts_to_source.get(&path.0))?;
+                .get(&path)
+                .or_else(|| self.realpath_dts_to_source.get(&path))?;
             source.source.as_str()
         } else {
             // Map to dts file from project reference
@@ -2053,7 +2051,7 @@ impl GoSharedState {
                 return None;
             }
             self.source_to_project_reference
-                .get(&to_path().0)?
+                .get(&to_path())?
                 .output_dts
                 .as_str()
         };
@@ -2061,7 +2059,7 @@ impl GoSharedState {
     }
 
     // Go: compiler/program.go:199 GetRedirectTargets
-    pub(super) fn get_redirect_targets(&self, path: &str) -> Vec<String> {
+    pub(super) fn get_redirect_targets(&self, path: &GoPath) -> Vec<String> {
         self.redirect_targets.get(path).cloned().unwrap_or_default()
     }
 
@@ -2084,9 +2082,8 @@ impl GoSharedState {
         mode: ResolutionMode,
     ) -> Option<&Arc<ResolvedModule>> {
         let info = source_file_info(file);
-        let path = info.path.as_str();
         self.resolved_modules
-            .get(path)?
+            .get(&info.path)?
             .get(&(module_reference, mode) as &dyn crate::frontend::module::ModeAwareKey)
     }
 
@@ -2103,7 +2100,7 @@ impl GoSharedState {
     }
 
     // Go: compiler/program.go:2241 GetJSXRuntimeImportSpecifier
-    pub(super) fn get_jsx_runtime_import_specifier(&self, path: &str) -> (String, Node) {
+    pub(super) fn get_jsx_runtime_import_specifier(&self, path: &GoPath) -> (String, Node) {
         self.jsx_runtime_import_specifiers
             .get(path)
             .cloned()
@@ -2117,17 +2114,17 @@ impl GoSharedState {
             &self.current_directory,
             self.use_case_sensitive_file_names,
         );
-        self.has_emit_blocking_diagnostics.contains(&path.0)
+        self.has_emit_blocking_diagnostics.contains(&path)
     }
 
     // Go: compiler/program.go:2237 IsSourceFileFromExternalLibrary
-    pub(super) fn is_source_file_from_external_library(&self, path: &str) -> bool {
+    pub(super) fn is_source_file_from_external_library(&self, path: &GoPath) -> bool {
         self.source_files_found_searching_node_modules
             .contains(path)
     }
 
     // Go: compiler/program.go:2248 GetImportHelpersImportSpecifier
-    pub(super) fn get_import_helpers_import_specifier(&self, path: &str) -> Node {
+    pub(super) fn get_import_helpers_import_specifier(&self, path: &GoPath) -> Node {
         self.import_helpers_import_specifiers
             .get(path)
             .copied()
@@ -2174,7 +2171,7 @@ impl GoSharedState {
     /// Builds the include processor diagnostics of `p`, the frontend
     /// program of this state, once. `file_by_path` holds the slots of the
     /// program files (`VersionTables::file_by_path`).
-    fn fill_include_diagnostics(&self, p: &NewProgram, file_by_path: &FxHashMap<String, usize>) {
+    fn fill_include_diagnostics(&self, p: &NewProgram, file_by_path: &FxHashMap<GoPath, usize>) {
         let mut built = false;
         self.include_diagnostics.get_or_init(|| {
             built = true;
@@ -2238,7 +2235,7 @@ impl GoSharedState {
 // one program has one file name per path.
 fn include_diagnostics_of(
     p: &NewProgram,
-    file_by_path: &FxHashMap<String, usize>,
+    file_by_path: &FxHashMap<GoPath, usize>,
 ) -> FxHashMap<usize, Vec<Diagnostic>> {
     let files = p.source_files();
     let mut collection = p.include_processor.get_diagnostics(p).borrow_mut();
@@ -2246,7 +2243,7 @@ fn include_diagnostics_of(
     names
         .into_iter()
         .filter_map(|name| {
-            let file = files.get(*file_by_path.get(&p.to_path(name).0)?)?;
+            let file = files.get(*file_by_path.get(&p.to_path(name))?)?;
             (file.file_name() == name)
                 .then(|| (file.store, collection.get_diagnostics_for_file_name(name)))
         })
@@ -2511,7 +2508,7 @@ pub(super) mod tests {
         assert!(
             directories(&built)
                 .iter()
-                .any(|path| path.0.ends_with("/node_modules/pkg/")),
+                .any(|path| path.ends_with("/node_modules/pkg/")),
             "node_modules/pkg is not a known symlink"
         );
         drop(frontend);
@@ -2601,7 +2598,7 @@ pub(super) mod tests {
             assert!(
                 directories(&seeded)
                     .iter()
-                    .any(|path| path.0.ends_with(&format!("/node_modules/{name}/"))),
+                    .any(|path| path.ends_with(&format!("/node_modules/{name}/"))),
                 "node_modules/{name} is not a known symlink"
             );
         }
@@ -2792,16 +2789,15 @@ pub(super) mod tests {
             .as_ref()
             .expect("a redirect path for the second copy of pkg");
         assert!(
-            redirects.keys().any(|path| path
-                .0
-                .ends_with("/node_modules/b/node_modules/pkg/index.d.ts")),
+            redirects
+                .keys()
+                .any(|path| path.ends_with("/node_modules/b/node_modules/pkg/index.d.ts")),
             "the second copy of pkg is not a redirect path"
         );
         let files = np.source_files();
         assert!(
             files.iter().any(|file| file
                 .path()
-                .0
                 .ends_with("/node_modules/a/node_modules/pkg/index.d.ts")),
             "the first copy of pkg is not a program file"
         );
@@ -2809,7 +2805,7 @@ pub(super) mod tests {
             assert!(
                 !redirects.contains_key(file.path()),
                 "program file {} has a redirect path",
-                file.path().0
+                file.path().to_string()
             );
         }
         // Each redirect path still finds its target (Go `filesByPath`).

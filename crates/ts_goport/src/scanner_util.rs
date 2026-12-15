@@ -4641,7 +4641,7 @@ mod position_panic_tests {
         let file = parse_source_file(
             &SourceFileParseOptions {
                 file_name: "/a.ts".to_string(),
-                path: Path("/a.ts".to_string()),
+                path: Path::from("/a.ts"),
                 ..Default::default()
             },
             text,

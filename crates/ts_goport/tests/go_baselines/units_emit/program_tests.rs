@@ -307,7 +307,7 @@ fn test_get_source_file_for_resolved_module_uses_resolved_path() {
             );
             let resolved = ts_goport::program::ResolvedModule {
                 resolved_file_name: "/different.ts".to_string(),
-                resolved_path: ts_goport::frontend::tspath::Path("/resolved.ts".to_string()),
+                resolved_path: ts_goport::frontend::tspath::Path::from("/resolved.ts"),
                 ..Default::default()
             };
             let got = program.get_source_file_for_resolved_module(&resolved);

@@ -597,7 +597,7 @@ impl SearchView {
             self.data.use_case_sensitive_file_names,
         );
         match self.data.by_path.get(&path) {
-            Some(&root) if source_file_info(root).path == path.0 => root,
+            Some(&root) if source_file_info(root).path == path => root,
             _ => Node::NIL,
         }
     }

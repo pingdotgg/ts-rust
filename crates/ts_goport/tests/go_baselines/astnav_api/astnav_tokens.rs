@@ -53,7 +53,7 @@ fn parse(name: &str, text: &'static str, kind: ScriptKind) -> Node {
     parse_source_file(
         &SourceFileParseOptions {
             file_name: name.to_string(),
-            path: Path(name.to_string()),
+            path: Path::from(name.to_string()),
             ..Default::default()
         },
         text,

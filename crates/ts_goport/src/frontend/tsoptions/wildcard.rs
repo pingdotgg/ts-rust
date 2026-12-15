@@ -113,7 +113,7 @@ pub fn get_wildcard_directories(
 // PORT: Go `PathKey` of a rooted path: the canonical file name
 // (`to_path` of a rooted, normal path).
 fn to_canonical_key(path: &str, use_case_sensitive_file_names: bool) -> String {
-    to_path(path, "", use_case_sensitive_file_names).0
+    to_path(path, "", use_case_sensitive_file_names).into_string()
 }
 
 /// Go `wildcardDirectoryMatch`: the result of a wildcard directory match.

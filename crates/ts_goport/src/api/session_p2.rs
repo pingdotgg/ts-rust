@@ -2130,7 +2130,7 @@ impl SnapshotData {
                 vec![ERR_CLIENT_ERROR.clone()],
             ));
         }
-        let path = tspath::Path(s[second_dot + 1..].to_string());
+        let path = tspath::Path::from(s[second_dot + 1..].to_string());
 
         let source_file = program
             .get_source_file_by_path(&path)

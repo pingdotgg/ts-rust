@@ -33,7 +33,7 @@ pub fn try_get_module_id_and_file_name_of_module_symbol(
     }
     if decl.kind() == SyntaxKind::SourceFile {
         return (
-            file_module_id(tspath::Path(source_file_info(decl).path.clone())),
+            file_module_id(source_file_info(decl).path.clone()),
             source_file_file_name(decl).to_string(),
             true,
         );
@@ -55,7 +55,7 @@ pub fn get_module_id_and_file_name_of_module_symbol(symbol: SymbolId) -> (Module
     }
     if decl.kind() == SyntaxKind::SourceFile {
         return (
-            file_module_id(tspath::Path(source_file_info(decl).path.clone())),
+            file_module_id(source_file_info(decl).path.clone()),
             source_file_file_name(decl).to_string(),
         );
     }

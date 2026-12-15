@@ -291,7 +291,7 @@ pub fn parsed_source_file(file: Node) -> Option<Rc<ParsedSourceFile>> {
 // (`source_file_content_hash`) uses this to write Hash 0 for other parses.
 pub fn program_parsed_source_file(file: Node) -> Option<Rc<ParsedSourceFile>> {
     let go_file = crate::ast::try_go_file(file.file_index())?;
-    let path = tspath::Path(go_file.info.path.clone());
+    let path = tspath::Path::from(go_file.info.path.clone());
     let programs: Vec<Rc<NewProgram>> = PROGRAM_CHECKERS.with(|programs| {
         programs
             .borrow()
@@ -1027,11 +1027,11 @@ fn checker_associations_of(
 struct SplitInputs {
     sizes: Vec<SplitSize>,
     /// The path of each program file.
-    paths: Vec<String>,
+    paths: Vec<Path>,
     /// The program file index of each other path of `files_by_path` (the
     /// package dedup redirects), or None for a file that is not a program
     /// file.
-    redirects: Vec<(String, Option<usize>)>,
+    redirects: Vec<(Path, Option<usize>)>,
     resolved_modules: Arc<FxHashMap<tspath::Path, module::ModeAwareCache<Arc<ResolvedModule>>>>,
     checker_count: usize,
 }
@@ -1053,14 +1053,14 @@ impl SplitInputs {
                 .collect();
             by_path
                 .iter()
-                .map(|(path, file)| (path.0.clone(), file_indices.get(&file.store).copied()))
+                .map(|(path, file)| (path.clone(), file_indices.get(&file.store).copied()))
                 .collect()
         } else {
             Vec::new()
         };
         SplitInputs {
             sizes: files.iter().map(|file| SplitSize::of(file)).collect(),
-            paths: files.iter().map(|file| file.path().0.clone()).collect(),
+            paths: files.iter().map(|file| file.path().clone()).collect(),
             redirects,
             resolved_modules: Arc::clone(&program.processed_files.resolved_modules),
             checker_count,
@@ -1076,10 +1076,11 @@ impl SplitInputs {
     /// `get_import_adjacency` of the program that these inputs were copied
     /// from, with the same lists in the same order.
     fn adjacency(&self) -> Vec<Vec<usize>> {
-        let mut index_by_path: FxHashMap<&str, Option<usize>> = FxHashMap::with_capacity_and_hasher(
-            self.paths.len() + self.redirects.len(),
-            Default::default(),
-        );
+        let mut index_by_path: FxHashMap<&Path, Option<usize>> =
+            FxHashMap::with_capacity_and_hasher(
+                self.paths.len() + self.redirects.len(),
+                Default::default(),
+            );
         for (i, path) in self.paths.iter().enumerate() {
             index_by_path.insert(path, Some(i));
         }
@@ -1088,7 +1089,7 @@ impl SplitInputs {
         }
         let mut adjacent_files: Vec<Vec<usize>> = vec![Vec::new(); self.paths.len()];
         for (file_index, path) in self.paths.iter().enumerate() {
-            let Some(resolved_modules) = self.resolved_modules.get(path.as_str()) else {
+            let Some(resolved_modules) = self.resolved_modules.get(path) else {
                 continue;
             };
             for resolved in resolved_modules.values() {
@@ -1098,8 +1099,7 @@ impl SplitInputs {
                 // A path that is not in `files_by_path` finds no file
                 // (`get_source_file_for_resolved_module`): the program has no
                 // project reference redirects (`start_checker_associations`).
-                let Some(&imported_index) = index_by_path.get(resolved.resolved_path.as_str())
-                else {
+                let Some(&imported_index) = index_by_path.get(&resolved.resolved_path) else {
                     continue;
                 };
                 let Some(imported_index) = imported_index else {
@@ -1762,7 +1762,7 @@ pub fn skip_type_checking(p: &NewProgram, source_file: Node, ignore_no_check: bo
     let _program = enter(p);
     let options = p.options();
     let info = source_file_info(source_file);
-    let path = tspath::Path(info.path.clone());
+    let path = tspath::Path::from(info.path.clone());
     (!ignore_no_check && options.no_check.is_true())
         || options.skip_lib_check.is_true() && info.is_declaration_file
         || options.skip_default_lib_check.is_true() && p.is_source_file_default_library(&path)
