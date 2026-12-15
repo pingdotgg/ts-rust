@@ -2,34 +2,33 @@
 //! replace or collapse the steps of a piping flow while keeping how each
 //! step's input is applied in source.
 
+use crate::effect::ls::rewriter::call;
 use rustc_hash::FxHashMap;
 
 use crate::ast::visitor::{NodeVisitorHooks, new_node_visitor};
 use crate::effect::ls::rewriter::Tracker;
-use crate::effect::typeparser::{
-    PipingFlow, PipingFlowTransformation, TransformationKind, applied_call_of,
-    piping_flow_transformation_call,
-};
+use crate::effect::typeparser::NodeAt;
+use crate::effect::typeparser::{PipingFlow, Step, TransformationKind, applied_call_of, step_call};
 use crate::prelude::*;
 
-// Go: rewriter/piping_flow.go:11 PipingFlowTransformationReplacement
-/// PipingFlowTransformationReplacement describes a replacement operator in its
+// Go: rewriter/piping_flow.go:11 StepReplacement
+/// StepReplacement describes a replacement operator in its
 /// normalized, pipeable form. A nil Arguments list represents a bare operator;
 /// a non-nil list represents a call, including an explicit zero-argument call.
 // PORT: Go nil lists are `NodeList::NIL`; a list from `new_node_list(&[])`
 // is an empty list that is not nil.
 #[derive(Clone, Copy, Debug)]
-pub struct PipingFlowTransformationReplacement {
+pub struct StepReplacement {
     pub callee: Node,
     pub type_arguments: NodeList,
     pub arguments: NodeList,
 }
 
-impl PipingFlowTransformationReplacement {
+impl StepReplacement {
     /// A bare operator: Go `{Callee: callee}`.
     #[must_use]
     pub fn callee(callee: Node) -> Self {
-        PipingFlowTransformationReplacement {
+        StepReplacement {
             callee,
             type_arguments: NodeList::NIL,
             arguments: NodeList::NIL,
@@ -47,20 +46,20 @@ impl Tracker {
     pub fn replace_piping_flow_prefix(
         &mut self,
         source_file: Node,
-        flow: &PipingFlow,
-        transformation_count: i32,
+        flow: PipingFlow,
+        transformation_count: usize,
         replacement_subject: Node,
     ) -> bool {
         if replacement_subject.is_nil()
-            || transformation_count <= 0
-            || transformation_count as usize > flow.transformations.len()
+            || transformation_count == 0
+            || transformation_count > flow.transformations().len()
         {
             return false;
         }
 
-        let last = &flow.transformations[transformation_count as usize - 1];
+        let last = flow.transformations()[transformation_count - 1];
         let transformation_node = piping_flow_transformation_node(last);
-        let target = match last.kind {
+        let target = match last.kind() {
             TransformationKind::Call
             | TransformationKind::DataFirst
             | TransformationKind::DataLast => transformation_node,
@@ -84,8 +83,7 @@ impl Tracker {
             return false;
         }
 
-        set_parent_in_children(replacement_subject);
-        self.replace_node(source_file, target, replacement_subject, None);
+        self.replace_by_new(target, replacement_subject);
         true
     }
 
@@ -116,8 +114,7 @@ impl Tracker {
                 call_node.flags(),
             );
         }
-        set_parent_in_children(replacement);
-        self.replace_node(source_file, call_node, replacement, None);
+        self.replace_by_new(call_node, replacement);
         true
     }
 
@@ -162,8 +159,7 @@ impl Tracker {
                 call_node.flags(),
             );
         }
-        set_parent_in_children(replacement);
-        self.replace_node(source_file, call_node, replacement, None);
+        self.replace_by_new(call_node, replacement);
         true
     }
 }
@@ -192,12 +188,12 @@ fn containing_call_argument(node: Node) -> (Node, i32) {
 // PORT: Go's own `callExpressionForCallee` and `appliedCallExpression` are
 // copies of typeparser `pipingFlowTransformationCall` and `appliedCallOf`;
 // the port calls those.
-fn piping_flow_transformation_node(transformation: &PipingFlowTransformation) -> Node {
-    if transformation.callee.is_nil() {
+fn piping_flow_transformation_node(transformation: Step) -> Node {
+    if transformation.callee().is_nil() {
         return Node::NIL;
     }
-    let mut call = piping_flow_transformation_call(Some(transformation));
-    if transformation.kind == TransformationKind::Call {
+    let mut call = step_call(transformation);
+    if transformation.kind() == TransformationKind::Call {
         // Curried factories decompose into a factory call and a trailing
         // application; the replaced node is the outermost applied call.
         call = applied_call_of(call);
@@ -205,7 +201,7 @@ fn piping_flow_transformation_node(transformation: &PipingFlowTransformation) ->
     if call.is_some() {
         return call;
     }
-    transformation.callee
+    transformation.callee()
 }
 
 impl Tracker {
@@ -216,8 +212,8 @@ impl Tracker {
     pub fn replace_piping_flow_transformation(
         &mut self,
         source_file: Node,
-        transformation: &PipingFlowTransformation,
-        replacement: PipingFlowTransformationReplacement,
+        transformation: Step,
+        replacement: StepReplacement,
     ) -> bool {
         if replacement.callee.is_nil() {
             return false;
@@ -228,7 +224,7 @@ impl Tracker {
         }
 
         let f = self.node_factory();
-        let replacement_node = match transformation.kind {
+        let replacement_node = match transformation.kind() {
             TransformationKind::Pipe
             | TransformationKind::Pipeable
             | TransformationKind::EffectFn
@@ -247,13 +243,13 @@ impl Tracker {
                 }
                 let call_arguments = transformation_node.arguments();
                 let mut arguments = clone_node_list_nodes(f, replacement.arguments);
-                let subject_index = if transformation.kind == TransformationKind::DataLast {
+                let subject_index = if transformation.kind() == TransformationKind::DataLast {
                     call_arguments.len() - 1
                 } else {
                     0
                 };
                 let subject = f.deep_clone_node(call_arguments.get(subject_index));
-                if transformation.kind == TransformationKind::DataFirst {
+                if transformation.kind() == TransformationKind::DataFirst {
                     arguments.insert(0, subject);
                 } else {
                     arguments.push(subject);
@@ -279,24 +275,21 @@ impl Tracker {
                     return false;
                 }
                 let operator = piping_flow_operator(f, replacement);
-                f.new_call_expression(
+                call(
+                    f,
                     operator,
-                    Node::NIL,
-                    NodeList::NIL,
-                    f.new_node_list(&[f.deep_clone_node(transformation_node.arguments().get(0))]),
-                    NodeFlags::NONE,
+                    &[f.deep_clone_node(transformation_node.arguments().at(0))],
                 )
             }
         };
-        set_parent_in_children(replacement_node);
-        self.replace_node(source_file, transformation_node, replacement_node, None);
+        self.replace_by_new(transformation_node, replacement_node);
         true
     }
 }
 
 // Go: rewriter/piping_flow.go:247 pipingFlowOperator
 // PORT: a Go `*Tracker` method that only uses the factory.
-fn piping_flow_operator(f: &NodeFactory, replacement: PipingFlowTransformationReplacement) -> Node {
+fn piping_flow_operator(f: &NodeFactory, replacement: StepReplacement) -> Node {
     if replacement.arguments.is_nil() && replacement.type_arguments.is_nil() {
         return replacement.callee;
     }
@@ -346,14 +339,14 @@ impl Tracker {
     pub fn collapse_piping_flow_transformations(
         &mut self,
         source_file: Node,
-        flow: &PipingFlow,
+        flow: PipingFlow,
         start: i32,
         end: i32,
-        replacement: PipingFlowTransformationReplacement,
+        replacement: StepReplacement,
     ) -> bool {
         if start < 0
             || end < start
-            || end as usize >= flow.transformations.len()
+            || end as usize >= flow.transformations().len()
             || replacement.callee.is_nil()
         {
             return false;
@@ -361,12 +354,12 @@ impl Tracker {
         let mut steps: FxHashMap<Node, i32> = FxHashMap::default();
         let mut emptied_pipes: FxHashMap<Node, TransformationKind> = FxHashMap::default();
         for i in start..=end {
-            let node = piping_flow_transformation_node(&flow.transformations[i as usize]);
+            let node = piping_flow_transformation_node(flow.transformations()[i as usize]);
             if node.is_nil() {
                 return false;
             }
             steps.insert(node, i);
-            let kind = flow.transformations[i as usize].kind;
+            let kind = flow.transformations()[i as usize].kind();
             if i < end && (kind == TransformationKind::Pipe || kind == TransformationKind::Pipeable)
             {
                 let (call, _) = containing_call_argument(node);
@@ -375,10 +368,10 @@ impl Tracker {
         }
         // Find the smallest source subtree containing all edited steps. Pipe
         // arguments require their containing call so they can be removed as a list.
-        let mut target = piping_flow_transformation_node(&flow.transformations[end as usize]);
+        let mut target = piping_flow_transformation_node(flow.transformations()[end as usize]);
         for i in start..=end {
-            let mut node = piping_flow_transformation_node(&flow.transformations[i as usize]);
-            if is_piping_flow_argument(flow.transformations[i as usize].kind) {
+            let mut node = piping_flow_transformation_node(flow.transformations()[i as usize]);
+            if is_piping_flow_argument(flow.transformations()[i as usize].kind()) {
                 node = containing_call_argument(node).0;
             }
             if node.is_nil() {
@@ -418,19 +411,19 @@ impl Tracker {
                                 && arguments.is_some()
                                 && arguments.nodes().len() == 1
                             {
-                                return arguments.nodes().get(0);
+                                return arguments.nodes().at(0);
                             }
                         }
                         return updated;
                     };
-                    let step = &flow.transformations[index as usize];
-                    if is_piping_flow_argument(step.kind) {
+                    let step = flow.transformations()[index as usize];
+                    if is_piping_flow_argument(step.kind()) {
                         if index < end {
                             return Node::NIL;
                         }
                         return piping_flow_operator(v.factory(), replacement);
                     }
-                    let input = flow.transformation_input_node(index);
+                    let input = flow.transformation_input_node(index as usize);
                     if input.is_nil() {
                         return node;
                     }
@@ -440,17 +433,11 @@ impl Tracker {
                     }
                     let f = v.factory();
                     let mut arguments = clone_node_list_nodes(f, replacement.arguments);
-                    match step.kind {
+                    match step.kind() {
                         TransformationKind::DataFirst => arguments.insert(0, subject),
                         TransformationKind::DataLast => arguments.push(subject),
                         _ => {
-                            return f.new_call_expression(
-                                piping_flow_operator(f, replacement),
-                                Node::NIL,
-                                NodeList::NIL,
-                                f.new_node_list(&[subject]),
-                                NodeFlags::NONE,
-                            );
+                            return call(f, piping_flow_operator(f, replacement), &[subject]);
                         }
                     }
                     f.new_call_expression(
@@ -468,8 +455,7 @@ impl Tracker {
             let visited = visitor.visit_node(target);
             f.deep_clone_node(visited)
         };
-        set_parent_in_children(result);
-        self.replace_node(source_file, target, result, None);
+        self.replace_by_new(target, result);
         true
     }
 }

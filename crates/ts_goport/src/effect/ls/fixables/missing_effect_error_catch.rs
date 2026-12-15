@@ -1,13 +1,9 @@
 //! Port of Effect-TS/tsgo `internal/fixables/missing_effect_error_catch.go`.
 
-use crate::effect::ls::fixable::{Fixable, FixableContext};
-use crate::effect::rules::missing_effect_error::analyze_missing_effect_error;
-use crate::effect::typeparser::{EffectMajorVersion, TypeParser};
+use crate::effect::ls::prelude::*;
+use crate::effect::rules::missing_effect_error::missing_errors;
 use crate::gostd::strconv;
-use crate::ls::CodeAction;
-use crate::prelude::*;
 
-// Go: fixables/missing_effect_error_catch.go:19 MissingEffectErrorCatchFix
 pub static MISSING_EFFECT_ERROR_CATCH_FIX: Fixable = Fixable {
     error_codes: &[377003],
     fix_ids: &[
@@ -15,213 +11,116 @@ pub static MISSING_EFFECT_ERROR_CATCH_FIX: Fixable = Fixable {
         "missingEffectError_catchAll",
         "missingEffectError_tagged",
     ],
-    run: run_missing_effect_error_catch_fix,
+    fix: Fix::File(|ctx| {
+        // The first effect for each of the two actions.
+        let mut catch_all: Option<TextRange> = None;
+        let mut catch_tags: Option<(TextRange, Vec<&'static str>)> = None;
+        let is_before = |a: TextRange, b: TextRange| (a.pos(), a.end()) < (b.pos(), b.end());
+        for m in missing_errors(ctx.tp, ctx.source_file) {
+            let effect = effect_expression(m.node);
+            if effect.is_nil() || !ctx.touches(m.node) {
+                continue;
+            }
+            let start = get_token_pos_of_node(effect, ctx.source_file, false);
+            let range = TextRange::new(start, effect.end());
+            if m.expected.flags().intersects(TypeFlags::NEVER)
+                && catch_all.is_none_or(|other| is_before(range, other))
+            {
+                catch_all = Some(range);
+            }
+            if let Some(tags) = tags_of(ctx.tp, &m.missing)
+                && catch_tags
+                    .as_ref()
+                    .is_none_or(|other| is_before(range, other.0))
+            {
+                catch_tags = Some((range, tags));
+            }
+        }
+        if let Some(range) = catch_all {
+            let method = if ctx.tp.supported_effect_version() == EffectMajorVersion::V3 {
+                "catchAll"
+            } else {
+                "catch"
+            };
+            let todo = strconv::quote(&format!("TODO: {method} not implemented"));
+            let handler = format!("() => Effect.dieMessage({todo})");
+            let description = format!("Catch all errors with Effect.{method}");
+            call_with(ctx, &description, range, method, &handler);
+        }
+        if let Some((range, tags)) = catch_tags {
+            let handlers = tags.into_iter().map(|tag| {
+                let todo = strconv::quote(&format!("TODO: catchTags() not implemented for {tag}"));
+                format!("{}: () => Effect.dieMessage({todo})", strconv::quote(tag))
+            });
+            let handlers = handlers.collect::<Vec<_>>().join(", ");
+            let description = "Catch unexpected errors with Effect.catchTag";
+            call_with(
+                ctx,
+                description,
+                range,
+                "catchTags",
+                &format!("{{ {handlers} }}"),
+            );
+        }
+    }),
 };
 
-// Go: fixables/missing_effect_error_catch.go:32 fixCandidate
-struct FixCandidate {
-    start: i32,
-    end: i32,
-    tags: Vec<String>,
-}
-
-impl FixCandidate {
-    /// Go: `candidate == nil || start < candidate.start || (start ==
-    /// candidate.start && end < candidate.end)`.
-    fn is_replaced_by(candidate: &Option<FixCandidate>, start: i32, end: i32) -> bool {
-        match candidate {
-            None => true,
-            Some(c) => start < c.start || (start == c.start && end < c.end),
-        }
-    }
-}
-
-// Go: fixables/missing_effect_error_catch.go:27 runMissingEffectErrorCatchFix
-fn run_missing_effect_error_catch_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeAction> {
+/// Makes `Effect.method(effect, argument)` of the effect at `range`.
+fn call_with(
+    ctx: &ActionContext<'_, '_>,
+    description: &str,
+    range: TextRange,
+    method: &str,
+    argument: &str,
+) {
     let sf = ctx.source_file;
-
-    let mut catch_candidate: Option<FixCandidate> = None;
-    let mut tagged_candidate: Option<FixCandidate> = None;
-
-    let matches = analyze_missing_effect_error(ctx.tp, sf);
-    for m in &matches {
-        if !m.location.intersects(ctx.span) && !ctx.span.contained_by(m.location) {
-            continue;
-        }
-
-        let error_expr = expression_node_for_missing_effect_error(m.error_node);
-        if error_expr.is_nil() {
-            continue;
-        }
-
-        let node_start_pos = get_token_pos_of_node(error_expr, sf, false);
-        let node_end_pos = error_expr.end();
-
-        // Offer catch/catchAll only when expected error type is `never`.
-        if m.expected_error_type.flags().intersects(TypeFlags::NEVER)
-            && FixCandidate::is_replaced_by(&catch_candidate, node_start_pos, node_end_pos)
-        {
-            catch_candidate = Some(FixCandidate {
-                start: node_start_pos,
-                end: node_end_pos,
-                tags: Vec::new(),
-            });
-        }
-
-        // Offer catchTags only when all missing error members have a literal _tag.
-        if let Some(tags) = collect_literal_missing_error_tags(ctx.tp, &m.unhandled_errors)
-            && FixCandidate::is_replaced_by(&tagged_candidate, node_start_pos, node_end_pos)
-        {
-            tagged_candidate = Some(FixCandidate {
-                start: node_start_pos,
-                end: node_end_pos,
-                tags,
-            });
-        }
-    }
-
-    let mut actions = Vec::new();
-
-    if let Some(candidate) = &catch_candidate {
-        let method_name = if ctx.tp.supported_effect_version() == EffectMajorVersion::V3 {
-            "catchAll"
-        } else {
-            "catch"
-        };
-
-        let description = format!("Catch all errors with Effect.{method_name}");
-        let todo_message = format!("TODO: {method_name} not implemented");
-
-        let start = ctx.byte_pos_to_lsp_position(candidate.start);
-        let end = ctx.byte_pos_to_lsp_position(candidate.end);
-        if let Some(action) = ctx.new_fix_action(description, |tracker| {
-            tracker.insert_text(sf, start, &format!("Effect.{method_name}("));
-            tracker.insert_text(
-                sf,
-                end,
-                &format!(
-                    ", () => Effect.dieMessage({}))",
-                    strconv::quote(&todo_message)
-                ),
-            );
-        }) {
-            actions.push(action);
-        }
-    }
-
-    if let Some(candidate) = &tagged_candidate {
-        let start = ctx.byte_pos_to_lsp_position(candidate.start);
-        let end = ctx.byte_pos_to_lsp_position(candidate.end);
-        if let Some(action) = ctx.new_fix_action(
-            "Catch unexpected errors with Effect.catchTag".to_string(),
-            |tracker| {
-                tracker.insert_text(sf, start, "Effect.catchTags(");
-                tracker.insert_text(
-                    sf,
-                    end,
-                    &format!(", {})", build_catch_tags_handlers_object(&candidate.tags)),
-                );
-            },
-        ) {
-            actions.push(action);
-        }
-    }
-
-    actions
+    let start = ctx.byte_pos_to_lsp_position(range.pos());
+    let end = ctx.byte_pos_to_lsp_position(range.end());
+    ctx.action(description, &mut |tracker| {
+        tracker.insert_text(sf, start, &format!("Effect.{method}("));
+        tracker.insert_text(sf, end, &format!(", {argument})"));
+    });
 }
 
-// Go: fixables/missing_effect_error_catch.go:114 collectLiteralMissingErrorTags
-// PORT: Go returns `(nil, false)` for "not all literal tags"; Rust returns
-// None. Go's checker argument is `tp.checker`.
-fn collect_literal_missing_error_tags(
-    tp: &mut TypeParser<'_>,
-    missing: &[TypeId],
-) -> Option<Vec<String>> {
-    if missing.is_empty() {
-        return None;
-    }
-
-    let mut seen = FxHashSet::default();
-    let mut tags = Vec::with_capacity(missing.len());
-    for &missing_type in missing {
-        let mut tag_type = tp
+/// The sorted tags of the errors. None when an error has no tag.
+fn tags_of(tp: &mut TypeParser<'_>, errors: &[TypeId]) -> Option<Vec<&'static str>> {
+    let mut tags: Vec<&'static str> = Vec::new();
+    for &error in errors {
+        let mut tag = tp
             .checker
-            .get_type_of_property_of_type_exported(missing_type, "_tag");
-        if tag_type.is_nil() {
-            tag_type = tp.get_type_of_property_by_name(missing_type, "_tag");
+            .get_type_of_property_of_type_exported(error, "_tag");
+        if tag.is_nil() {
+            tag = tp.get_type_of_property_by_name(error, "_tag");
         }
-        if tag_type.is_nil() || !tag_type.flags().intersects(TypeFlags::STRING_LITERAL) {
+        if tag.is_nil() || !tag.flags().intersects(TypeFlags::STRING_LITERAL) {
             return None;
         }
-        let Some(LiteralValue::String(tag_value)) = tag_type.as_literal_type().literal_value()
-        else {
+        let Some(LiteralValue::String(tag)) = tag.as_literal_type().literal_value() else {
             return None;
         };
-        if seen.insert(tag_value) {
-            tags.push(tag_value.to_string());
+        let tag = tag.as_str();
+        if !tags.contains(&tag) {
+            tags.push(tag);
         }
     }
-
-    crate::gostd::slices::stable_sort_by(&mut tags, Ord::cmp);
-    Some(tags)
+    crate::gostd::slices::stable_sort_by(&mut tags, |a, b| a.cmp(b));
+    (!tags.is_empty()).then_some(tags)
 }
 
-// Go: fixables/missing_effect_error_catch.go:146 buildCatchTagsHandlersObject
-fn build_catch_tags_handlers_object(tags: &[String]) -> String {
-    let mut b = String::from("{ ");
-    for (i, tag) in tags.iter().enumerate() {
-        if i > 0 {
-            b.push_str(", ");
-        }
-        b.push_str(&strconv::quote(tag));
-        b.push_str(": () => Effect.dieMessage(");
-        b.push_str(&strconv::quote(&format!(
-            "TODO: catchTags() not implemented for {tag}"
-        )));
-        b.push(')');
+/// The expression with the effect at the node of the error. Nil when there is
+/// none.
+fn effect_expression(node: Node) -> Node {
+    let inner = match node.kind() {
+        SyntaxKind::SatisfiesExpression => return node.expression(),
+        _ if is_expression(node) => return node,
+        SyntaxKind::VariableDeclaration => node.initializer(),
+        SyntaxKind::ReturnStatement => node.expression(),
+        SyntaxKind::ArrowFunction => node.body(),
+        _ => Node::NIL,
+    };
+    if is_expression(inner) {
+        inner
+    } else {
+        Node::NIL
     }
-    b.push_str(" }");
-    b
-}
-
-// Go: fixables/missing_effect_error_catch.go:162 expressionNodeForMissingEffectError
-// A bare `return` panics in Go `ast.IsExpression(stmt.Expression)` (nil
-// dereference), and `is_expression(Node::NIL)` panics the same way. No
-// match reaches it: the checker's error node for a bare return has the
-// source type `undefined` (checkReturnExpression), and
-// AnalyzeMissingEffectError skips a source that is not an Effect.
-fn expression_node_for_missing_effect_error(node: Node) -> Node {
-    if node.is_nil() {
-        return Node::NIL;
-    }
-    // Handle SatisfiesExpression before the general IsExpression check:
-    // we want to wrap just the LHS expression, not the entire `expr satisfies Type`.
-    if node.kind() == SyntaxKind::SatisfiesExpression {
-        return node.expression();
-    }
-    if is_expression(node) {
-        return node;
-    }
-    match node.kind() {
-        SyntaxKind::VariableDeclaration => {
-            let initializer = node.initializer();
-            if initializer.is_some() && is_expression(initializer) {
-                return initializer;
-            }
-        }
-        SyntaxKind::ReturnStatement => {
-            let expression = node.expression();
-            if is_expression(expression) {
-                return expression;
-            }
-        }
-        SyntaxKind::ArrowFunction => {
-            let body = node.body();
-            if is_expression(body) {
-                return body;
-            }
-        }
-        _ => {}
-    }
-    Node::NIL
 }
