@@ -311,7 +311,7 @@ macro_rules! fact_field {
         $(#[$meta])*
         #[inline(always)]
         pub fn $get(self) -> $ty {
-            self.$fact().get()
+            self.$fact().published()
         }
         /// Sets the field when it is still nil, and returns its value.
         #[inline]
@@ -389,10 +389,12 @@ pub fn debug_handle(name: &str, bits: u32, f: &mut std::fmt::Formatter<'_>) -> s
 #[derive(Clone, Copy)]
 pub struct Column<T> {
     object: u32,
-    /// The bytes before the first value, and from one value to the next.
-    first: u32,
-    step: u32,
     len: u32,
+    /// The bytes before the first value, and from one value to the next.
+    // PERF: with `u16` a column and a handle are 16 bytes, so a function
+    // returns the two in registers.
+    first: u16,
+    step: u16,
     value: PhantomData<fn() -> T>,
 }
 
@@ -401,9 +403,9 @@ impl<T: Word> Column<T> {
     pub(crate) fn new(object: u32, first: usize, step: usize, len: usize) -> Self {
         Self {
             object,
-            first: first as u32,
-            step: step as u32,
             len: len as u32,
+            first: first as u16,
+            step: step as u16,
             value: PhantomData,
         }
     }

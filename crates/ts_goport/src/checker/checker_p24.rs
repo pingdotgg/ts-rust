@@ -1607,11 +1607,13 @@ impl Checker {
         if has_alias {
             scratch.symbols.retain(|&s| self.symbol_is_value(s));
         }
-        self.sort_named_members(container, &mut scratch);
-        let NamedMembersScratch { symbols, keys, .. } = &mut scratch;
-        symbols.clear();
-        symbols.extend(keys.iter().map(|key| key.symbol));
-        let result = self.list(symbols);
+        if scratch.symbols.len() > 1 {
+            self.sort_named_members(container, &mut scratch);
+            let NamedMembersScratch { symbols, keys, .. } = &mut scratch;
+            symbols.clear();
+            symbols.extend(keys.iter().map(|key| key.symbol));
+        }
+        let result = self.list(&scratch.symbols);
         self.named_members_scratch = scratch;
         result
     }
@@ -1663,6 +1665,18 @@ impl Checker {
         self.sort_symbol_sort_keys(keys);
         self.sort_symbol_sort_keys(other_keys);
         keys.append(other_keys);
+    }
+
+    /// True when the properties of `t` have the order that
+    /// `get_named_members` gives to a type that is no class or interface. So
+    /// this is also the order for a type with the same members.
+    pub(crate) fn has_plain_property_order(&self, t: TypeId) -> bool {
+        t.flags().intersects(TypeFlags::OBJECT)
+            && (t.symbol().is_nil()
+                || !t
+                    .symbol()
+                    .flags()
+                    .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE))
     }
 
     /// `is_declaration_contained_by` with the container's declaration ranges
