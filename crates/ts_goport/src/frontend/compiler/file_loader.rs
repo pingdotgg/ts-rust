@@ -195,6 +195,9 @@ pub struct ProcessedFiles {
     pub project_reference_file_mapper: Option<Rc<RefCell<ProjectReferenceFileMapper>>>,
     pub missing_files: Vec<String>,
     pub resolved_modules: Arc<FxHashMap<Path, ModeAwareCache<Arc<ResolvedModule>>>>,
+    /// The values of `resolved_modules` that have a symlink or a diagnostic.
+    // PERF: Go walks the whole map for each of these two (VS Code: 3 ms each).
+    pub noted_resolutions: Arc<Vec<Arc<ResolvedModule>>>,
     pub type_resolutions_in_file:
         Rc<FxHashMap<Path, ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>>>,
     pub source_file_meta_datas: Arc<FxHashMap<Path, SourceFileMetaData>>,
@@ -1849,6 +1852,7 @@ impl FileLoader {
             }
 
             t.resolutions_in_file = resolutions_in_file;
+            t.may_note = true;
             t.resolutions_trace = resolutions_trace;
         }
     }

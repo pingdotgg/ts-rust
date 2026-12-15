@@ -114,6 +114,8 @@ pub struct ParseTask {
 
     pub metadata: SourceFileMetaData,
     pub resolutions_in_file: ModeAwareCache<Arc<ResolvedModule>>,
+    /// False when no resolution `is_noted`.
+    pub may_note: bool,
     pub resolutions_trace: Vec<DiagAndArgs>,
     pub type_resolutions_in_file: ModeAwareCache<Rc<ResolvedTypeReferenceDirective>>,
     pub type_resolutions_trace: Vec<DiagAndArgs>,
@@ -364,6 +366,7 @@ impl ParseTask {
         self.outside_root = load.outside_root;
         self.sub_tasks = std::mem::take(&mut load.sub_tasks);
         self.resolutions_in_file = std::mem::take(&mut load.resolutions);
+        self.may_note = load.may_note;
         let synthetic = loader.make_synthetic_imports(self, &load.synthetic, &file);
         for sub_task in self.sub_tasks.iter_mut().take(synthetic.len()) {
             if let Some(FileIncludeReason {
@@ -1428,6 +1431,7 @@ impl FilesParser {
                     self.file_maps.add(FileMapEntry::File {
                         path,
                         resolutions: std::mem::take(&mut task.resolutions_in_file),
+                        may_note: task.may_note,
                         meta: std::mem::take(&mut task.metadata),
                         found_searching_node_modules,
                     });
@@ -1435,11 +1439,7 @@ impl FilesParser {
             }
         }
 
-        let FileMaps {
-            mut resolved_modules,
-            source_file_meta_datas,
-            source_files_found_searching_node_modules,
-        } = FileMaps::collect(self.single_threaded, |file_maps| {
+        let mut maps = FileMaps::collect(self.single_threaded, |file_maps| {
             let roots = std::mem::take(&mut self.tasks[ROOTS].sub_tasks);
             let references = self.tasks.iter().map(|task| task.sub_tasks.len());
             include_processor.file_include_reasons = Rc::new(FileIncludeReasons::with_capacity(
@@ -1508,7 +1508,7 @@ impl FilesParser {
                 },
                 value.resolution.clone(),
             );
-            resolved_modules.insert(key, cache);
+            maps.add_resolutions(key, cache, true);
             for trace in &value.trace {
                 loader.host.trace(trace.message, trace.args.clone());
             }
@@ -1530,13 +1530,14 @@ impl FilesParser {
             duplicate_source_files,
             files_by_path: Arc::new(files_by_path),
             project_reference_file_mapper: Some(loader.project_reference_file_mapper.clone()),
-            resolved_modules: Arc::new(resolved_modules),
+            resolved_modules: Arc::new(maps.resolved_modules),
+            noted_resolutions: Arc::new(maps.noted_resolutions),
             type_resolutions_in_file: Rc::new(type_resolutions_in_file),
-            source_file_meta_datas: Arc::new(source_file_meta_datas),
+            source_file_meta_datas: Arc::new(maps.source_file_meta_datas),
             jsx_runtime_import_specifiers: jsx_runtime_import_specifiers.map(Arc::new),
             import_helpers_import_specifiers: import_helpers_import_specifiers.map(Arc::new),
             source_files_found_searching_node_modules: Arc::new(
-                source_files_found_searching_node_modules,
+                maps.source_files_found_searching_node_modules,
             ),
             lib_files: Arc::new(lib_files_map),
             missing_files,
@@ -1551,6 +1552,11 @@ impl FilesParser {
     }
 }
 
+/// True for a resolution of `ProcessedFiles::noted_resolutions`.
+fn is_noted(resolution: &ResolvedModule) -> bool {
+    !resolution.original_path.is_empty() || !resolution.resolution_diagnostics.is_empty()
+}
+
 /// What `collect_files` adds for one file to the maps of `FileMaps`.
 enum FileMapEntry {
     /// A program file at `path`: its module resolutions and metadata, and
@@ -1558,6 +1564,7 @@ enum FileMapEntry {
     File {
         path: Path,
         resolutions: ModeAwareCache<Arc<ResolvedModule>>,
+        may_note: bool,
         meta: SourceFileMetaData,
         found_searching_node_modules: bool,
     },
@@ -1572,21 +1579,39 @@ enum FileMapEntry {
 #[derive(Default)]
 struct FileMaps {
     resolved_modules: FxHashMap<Path, ModeAwareCache<Arc<ResolvedModule>>>,
+    /// `ProcessedFiles::noted_resolutions`.
+    noted_resolutions: Vec<Arc<ResolvedModule>>,
     source_file_meta_datas: FxHashMap<Path, SourceFileMetaData>,
     source_files_found_searching_node_modules: FxHashSet<Path>,
 }
 
 impl FileMaps {
+    fn add_resolutions(
+        &mut self,
+        path: Path,
+        resolutions: ModeAwareCache<Arc<ResolvedModule>>,
+        may_note: bool,
+    ) {
+        if may_note {
+            let noted = resolutions
+                .values()
+                .filter(|resolution| is_noted(resolution));
+            self.noted_resolutions.extend(noted.cloned());
+        }
+        self.resolved_modules.insert(path, resolutions);
+    }
+
     /// Adds `entry` as Go `collectFiles` adds it (filesparser.go:455-548).
     fn add(&mut self, entry: FileMapEntry) {
         match entry {
             FileMapEntry::File {
                 path,
                 resolutions,
+                may_note,
                 meta,
                 found_searching_node_modules,
             } => {
-                self.resolved_modules.insert(path.clone(), resolutions);
+                self.add_resolutions(path.clone(), resolutions, may_note);
                 self.source_file_meta_datas.insert(path.clone(), meta);
                 if found_searching_node_modules {
                     self.source_files_found_searching_node_modules.insert(path);
@@ -1697,6 +1722,7 @@ mod file_maps_tests {
                         FileMapEntry::File {
                             path,
                             resolutions: ModeAwareCache::default(),
+                            may_note: false,
                             meta: SourceFileMetaData {
                                 package_json_type: i.to_string(),
                                 ..SourceFileMetaData::default()
@@ -1943,6 +1969,8 @@ pub(crate) struct FileLoad {
     synthetic: SyntheticImports,
     /// Go resolutionsInFile.
     resolutions: ModeAwareCache<Arc<ResolvedModule>>,
+    /// True when a resolution `is_noted`.
+    may_note: bool,
     /// Go subTasks. The first ones are those of the synthetic imports.
     sub_tasks: Vec<SubTask>,
     /// False when the file has another reference than an import, or when an
@@ -2010,6 +2038,7 @@ impl FileLoad {
                 ));
             }
         }
+        self.may_note |= is_noted(&resolved);
         self.resolutions.insert(
             ModeAwareCacheKey {
                 name: name.to_string(),

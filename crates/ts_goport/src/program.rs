@@ -1104,9 +1104,16 @@ pub fn bind_all() {
             .filter(|file| file.file_bind.get().is_none())
             .map(|file| file.root)
             .collect();
+        // PERF: a file of `bind_after_parse` is not read again, unless it has
+        // a class for `give_private_name_class_ids`.
+        let mut done: FxHashSet<Node> = FxHashSet::default();
         for file in std::mem::take(&mut *bound_after_parse()) {
+            if !file.has_private_names() {
+                done.insert(file.root());
+            }
             file.install();
         }
+        files.retain(|file| !done.contains(file));
         let new_files = files.clone();
         files.retain(|&file| !source_file_is_bound(file));
         if program.single_threaded() {
@@ -1626,6 +1633,10 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
 // syntactic diagnostics.
 pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
     if single_threaded() || crate::tracing::get().is_some() || early_bind_is_off() {
+        return;
+    }
+    // PERF: mostly no file is left. `bind_all` starts the threads when one is.
+    if bound_after_parse().len() >= program_files.len() {
         return;
     }
     let options = &prog().options;

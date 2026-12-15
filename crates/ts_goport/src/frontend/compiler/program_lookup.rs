@@ -501,20 +501,14 @@ impl NewProgram {
             KnownSymlinks::new(&current_directory, use_case_sensitive_file_names);
 
         // Resolved modules store realpath information when they're resolved inside node_modules
-        if !self.processed_files.resolved_modules.is_empty()
-            || !self.processed_files.type_resolutions_in_file.is_empty()
-        {
-            known_symlinks.set_symlinks_from_resolutions(
-                &|callback: &mut ResolutionCallback<'_, Arc<ResolvedModule>>,
-                  file: Option<&SourceFile>| {
-                    self.for_each_resolved_module(callback, file);
-                },
-                &|callback: &mut ResolutionCallback<'_, Rc<ResolvedTypeReferenceDirective>>,
-                  file: Option<&SourceFile>| {
-                    self.for_each_resolved_type_reference_directive(callback, file);
-                },
-            );
-        }
+        // PORT: `finish` adds the modules.
+        known_symlinks.set_symlinks_from_resolutions(
+            &|_: &mut ResolutionCallback<'_, Arc<ResolvedModule>>, _| {},
+            &|callback: &mut ResolutionCallback<'_, Rc<ResolvedTypeReferenceDirective>>,
+              file: Option<&SourceFile>| {
+                self.for_each_resolved_type_reference_directive(callback, file);
+            },
+        );
 
         // Check other dependencies for symlinks
         let mut seen_package_jsons: FxHashSet<Path> = FxHashSet::default();
@@ -549,6 +543,7 @@ impl NewProgram {
         }
         SymlinkCacheSeed {
             known_symlinks,
+            resolutions: self.noted_resolutions.clone(),
             packages,
             current_directory,
             use_case_sensitive_file_names,
@@ -559,15 +554,6 @@ impl NewProgram {
     // PORT: a nil Go `error` is `None`.
     pub fn module_resolution_error(&self) -> Option<crate::gostd::GoError> {
         self.module_resolution_error.clone()
-    }
-
-    // Go: program.go:2393 (*Program).ForEachResolvedModule
-    pub fn for_each_resolved_module(
-        &self,
-        callback: &mut ResolutionCallback<'_, Arc<ResolvedModule>>,
-        file: Option<&SourceFile>,
-    ) {
-        for_each_resolution(&self.processed_files.resolved_modules, callback, file);
     }
 
     // Go: program.go:2397 (*Program).ForEachResolvedTypeReferenceDirective
@@ -1156,7 +1142,10 @@ impl NewProgram {
 // the loading thread makes the seed, and the thread that first uses the
 // cache finishes it (`go_frontend::known_symlinks`).
 pub struct SymlinkCacheSeed {
+    /// The symlinks of the type reference directives.
     known_symlinks: KnownSymlinks,
+    /// `ProcessedFiles::noted_resolutions`.
+    resolutions: Arc<Vec<Arc<ResolvedModule>>>,
     packages: Vec<SymlinkCachePackage>,
     current_directory: String,
     use_case_sensitive_file_names: bool,
@@ -1178,10 +1167,21 @@ impl SymlinkCacheSeed {
     pub fn finish(self, resolve: impl Fn(&str, &str) -> Option<ResolvedModule>) -> KnownSymlinks {
         let SymlinkCacheSeed {
             mut known_symlinks,
+            resolutions,
             packages,
             current_directory,
             use_case_sensitive_file_names,
         } = self;
+        // The other resolutions have no symlink, and the callback reads only
+        // the resolution.
+        known_symlinks.set_symlinks_from_resolutions(
+            &|callback: &mut ResolutionCallback<'_, Arc<ResolvedModule>>, _| {
+                for resolution in resolutions.iter() {
+                    callback(resolution, "", RESOLUTION_MODE_NONE, &Path::default());
+                }
+            },
+            &|_: &mut ResolutionCallback<'_, Rc<ResolvedTypeReferenceDirective>>, _| {},
+        );
         let to_path = |name: &str| to_path(name, &current_directory, use_case_sensitive_file_names);
         for package in packages {
             for dep in package.dependencies {

@@ -168,11 +168,9 @@ impl IncludeProcessor {
                 computed_diagnostics.add(d.to_diagnostic(p));
             }
             // PORT: Go map order is random here; the collection sorts later.
-            for resolutions in p.resolved_modules.values() {
-                for resolved_module in resolutions.values() {
-                    for diag in &resolved_module.resolution_diagnostics {
-                        computed_diagnostics.add(diag.clone());
-                    }
+            for resolved_module in p.noted_resolutions.iter() {
+                for diag in &resolved_module.resolution_diagnostics {
+                    computed_diagnostics.add(diag.clone());
                 }
             }
             for type_resolutions in p.type_resolutions_in_file.values() {
