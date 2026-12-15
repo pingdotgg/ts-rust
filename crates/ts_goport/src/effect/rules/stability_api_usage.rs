@@ -19,7 +19,7 @@ pub static EXPERIMENTAL_API_USAGE: Rule = Rule {
             ctx,
             node,
             ApiStabilityLevel::Experimental,
-            ctx.options.allowed_experimental_apis(),
+            ctx.options.names(NameList::AllowedExperimentalApis),
             diag::X_0_is_an_experimental_API_effect_experimentalApiUsage,
         );
     }),
@@ -35,7 +35,7 @@ pub static UNSTABLE_API_USAGE: Rule = Rule {
             ctx,
             node,
             ApiStabilityLevel::Unstable,
-            ctx.options.allowed_unstable_apis(),
+            ctx.options.names(NameList::AllowedUnstableApis),
             diag::X_0_is_an_unstable_API_Breaking_changes_may_happen_between_versions_effect_unstableApiUsage,
         );
     }),

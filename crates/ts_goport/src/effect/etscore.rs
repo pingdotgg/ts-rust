@@ -264,16 +264,31 @@ pub struct Override {
     pub options: OverrideOptions,
 }
 
+/// The options that are a list of names, in the order of the build info.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameList {
+    AllowedUnstableApis,
+    AllowedExperimentalApis,
+    AllowedDuplicatedPackages,
+    EffectFn,
+}
+
+/// The name of each `NameList` in the config.
+pub const NAME_LISTS: [&str; 4] = [
+    "allowedUnstableApis",
+    "allowedExperimentalApis",
+    "allowedDuplicatedPackages",
+    "effectFn",
+];
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OverrideOptions {
     pub diagnostic_severity: Option<Named<Severity>>,
     pub pipeable_min_arg_count: Option<i64>,
     pub key_patterns: SlicePtr<KeyPattern>,
     pub extended_key_detection: Option<bool>,
-    pub allowed_unstable_apis: SlicePtr<&'static str>,
-    pub allowed_experimental_apis: SlicePtr<&'static str>,
-    pub allowed_duplicated_packages: SlicePtr<&'static str>,
-    pub effect_fn: SlicePtr<&'static str>,
+    /// By `NameList`.
+    pub names: [SlicePtr<&'static str>; NAME_LISTS.len()],
 }
 
 pub const EFFECT_FN_SPAN: &str = "span";
@@ -352,32 +367,19 @@ impl<'a> ResolvedEffectPluginOptions<'a> {
     }
 
     #[must_use]
-    pub fn allowed_unstable_apis(&self) -> &'a [&'static str] {
-        names_of(self.last(|o| o.allowed_unstable_apis.as_ref()))
-    }
-
-    #[must_use]
-    pub fn allowed_experimental_apis(&self) -> &'a [&'static str] {
-        names_of(self.last(|o| o.allowed_experimental_apis.as_ref()))
-    }
-
-    #[must_use]
-    pub fn allowed_duplicated_packages(&self) -> &'a [&'static str] {
-        names_of(self.last(|o| o.allowed_duplicated_packages.as_ref()))
+    pub fn names(&self, list: NameList) -> &'a [&'static str] {
+        let names = self.last(|o| o.names[list as usize].as_ref());
+        names.and_then(Option::as_deref).unwrap_or_default()
     }
 
     // Go: etscore/options.go GetEffectFn, EffectFnIncludes
     #[must_use]
     pub fn effect_fn_includes(&self, variant: &str) -> bool {
-        match names_of(self.last(|o| o.effect_fn.as_ref())) {
+        match self.names(NameList::EffectFn) {
             [] => variant == EFFECT_FN_SPAN,
             variants => variants.contains(&variant),
         }
     }
-}
-
-fn names_of<'a>(list: Option<&'a Option<Vec<&'static str>>>) -> &'a [&'static str] {
-    list.and_then(Option::as_deref).unwrap_or_default()
 }
 
 // Go: etscore/options_parser.go
@@ -487,16 +489,17 @@ fn severities(value: &Value) -> Named<Severity> {
 // Go: etscore/options_parser.go parseKeyPatterns, which gives nil when no
 // item is a pattern.
 fn key_patterns(list: &[Value]) -> Option<Vec<KeyPattern>> {
-    let patterns = list.iter().filter_map(as_map).map(|values| {
+    let mut patterns = Vec::new();
+    for values in list.iter().filter_map(as_map) {
         let text = |name: &str| values.get(name).and_then(as_str);
         let mut pattern = KeyPattern::of(text("target").unwrap_or("service"));
         pattern.pattern = text("pattern").unwrap_or(pattern.pattern);
         if let Some(folders) = texts(values.get("skipLeadingPath"), true) {
             pattern.skip_leading_path = Some(folders);
         }
-        pattern
-    });
-    Some(patterns.collect()).filter(|patterns: &Vec<_>| !patterns.is_empty())
+        patterns.push(pattern);
+    }
+    (!patterns.is_empty()).then_some(patterns)
 }
 
 // Go: etscore/options_parser.go ParseFromPlugins
@@ -543,36 +546,37 @@ impl EffectPluginOptions {
 
 // Go: etscore/options_parser.go parseOverrides
 fn overrides(value: Option<&Value>) -> Vec<Override> {
-    let overrides = value.and_then(as_list).unwrap_or_default().iter();
-    let overrides = overrides.filter_map(as_map).map(|values| {
-        let options = values.get("options").and_then(as_map);
-        Override {
-            include: texts(values.get("include"), true).unwrap_or_default(),
-            exclude: texts(values.get("exclude"), true).unwrap_or_default(),
-            options: options
-                .map(|o| OverrideOptions::read(o, false))
-                .unwrap_or_default(),
+    let list = value.and_then(as_list).unwrap_or_default();
+    let mut overrides = Vec::new();
+    for values in list.iter().filter_map(as_map) {
+        let globs = |name: &str| texts(values.get(name), true).unwrap_or_default();
+        let mut result = Override {
+            include: globs("include"),
+            exclude: globs("exclude"),
+            ..Override::default()
+        };
+        if let Some(options) = values.get("options").and_then(as_map) {
+            result.options = OverrideOptions::read(options, false);
         }
-    });
-    overrides.collect()
+        overrides.push(result);
+    }
+    overrides
 }
 
 impl OverrideOptions {
     // Go: etscore/options_parser.go parseOverrideOptions
     /// The options that `values` sets. The root of the config has them too:
-    /// there an empty or zero one is not set, and 2 lists skip an item that
-    /// is not a text.
+    /// there an empty or zero one is not set, and the last 2 lists skip an
+    /// item that is not a text.
     fn read(values: &Values, is_root: bool) -> Self {
         let get = |name: &str| values.get(name);
+        let names = |i: usize| texts(get(NAME_LISTS[i]), is_root && i >= 2).map(Some);
         let mut options = OverrideOptions {
             diagnostic_severity: get("diagnosticSeverity").map(severities),
             pipeable_min_arg_count: get("pipeableMinArgCount").and_then(as_int),
             key_patterns: get("keyPatterns").and_then(as_list).map(key_patterns),
             extended_key_detection: get("extendedKeyDetection").and_then(as_bool),
-            allowed_unstable_apis: texts(get("allowedUnstableApis"), false).map(Some),
-            allowed_experimental_apis: texts(get("allowedExperimentalApis"), false).map(Some),
-            allowed_duplicated_packages: texts(get("allowedDuplicatedPackages"), is_root).map(Some),
-            effect_fn: texts(get("effectFn"), is_root).map(Some),
+            names: std::array::from_fn(names),
         };
         if is_root {
             if options.pipeable_min_arg_count == Some(0) {
@@ -581,51 +585,41 @@ impl OverrideOptions {
             if options.extended_key_detection == Some(false) {
                 options.extended_key_detection = None;
             }
-            if options.key_patterns == Some(None) {
+            if matches!(options.key_patterns, Some(None)) {
                 options.key_patterns = None;
             }
-            if names_of(options.effect_fn.as_ref()).is_empty() {
-                options.effect_fn = None;
+            let effect_fn = &mut options.names[NameList::EffectFn as usize];
+            if matches!(effect_fn, Some(Some(names)) if names.is_empty()) {
+                *effect_fn = None;
             }
         }
         options
     }
 
-    /// The options that are set, by name, in the order of the build info.
-    fn values(&self) -> [(&'static str, Option<Value>); 8] {
-        // A nil slice is written as `[]` (json v2), as a non-nil one.
-        let list =
-            |list: &SlicePtr<&'static str>| list.as_ref().map(|l| list_value(names_of(Some(l))));
-        [
-            (
-                "diagnosticSeverity",
-                self.diagnostic_severity.as_ref().map(severities_value),
-            ),
-            (
-                "pipeableMinArgCount",
-                self.pipeable_min_arg_count.map(Value::Int),
-            ),
-            (
-                "keyPatterns",
-                self.key_patterns
-                    .as_ref()
-                    .map(|p| key_patterns_value(p.iter().flatten())),
-            ),
-            (
-                "extendedKeyDetection",
-                self.extended_key_detection.map(Value::Bool),
-            ),
-            ("allowedUnstableApis", list(&self.allowed_unstable_apis)),
-            (
-                "allowedExperimentalApis",
-                list(&self.allowed_experimental_apis),
-            ),
-            (
-                "allowedDuplicatedPackages",
-                list(&self.allowed_duplicated_packages),
-            ),
-            ("effectFn", list(&self.effect_fn)),
-        ]
+    /// Adds the options that are set to `out`.
+    fn write(&self, out: &mut Values, is_root: bool) {
+        let mut severities = self.diagnostic_severity.as_ref().map(severities_value);
+        let mut count = self.pipeable_min_arg_count.map(Value::Int);
+        // The root has these two after other ones.
+        if !is_root {
+            put(out, "diagnosticSeverity", severities.take());
+            put(out, "pipeableMinArgCount", count.take());
+        }
+        // A nil list is written as `[]` (json v2), as a non-nil one.
+        if let Some(patterns) = &self.key_patterns {
+            let patterns = patterns.as_deref().unwrap_or_default();
+            put(out, "keyPatterns", Some(key_patterns_value(patterns)));
+        }
+        let extended = self.extended_key_detection.map(Value::Bool);
+        put(out, "extendedKeyDetection", extended);
+        put(out, "pipeableMinArgCount", count);
+        for (name, names) in NAME_LISTS.iter().zip(&self.names) {
+            if let Some(names) = names {
+                let names = names.as_deref().unwrap_or_default();
+                put(out, name, Some(list_value(names)));
+            }
+        }
+        put(out, "diagnosticSeverity", severities);
     }
 }
 
@@ -643,78 +637,45 @@ impl EffectPluginOptions {
                 put(out, name, on.then_some(Value::Bool(true)));
             }
         };
-        let list = |names: &[&'static str]| (!names.is_empty()).then(|| list_value(names));
         let depth = self.layer_graph_follow_depth;
         put_switches(&mut out, 12);
-        put(
-            &mut out,
-            "mermaidProvider",
-            text_value(self.mermaid_provider),
-        );
+        put_text(&mut out, "mermaidProvider", self.mermaid_provider);
         put_switches(&mut out, 1);
-        put(
-            &mut out,
-            "layerGraphFollowDepth",
-            (depth != 0).then_some(Value::Int(depth)),
-        );
+        if depth != 0 {
+            put(&mut out, "layerGraphFollowDepth", Some(Value::Int(depth)));
+        }
         put_switches(&mut out, 1);
-        put(
+        put_list(
             &mut out,
             "namespaceImportPackages",
-            list(&self.namespace_import_packages),
+            &self.namespace_import_packages,
         );
-        put(
+        put_list(
             &mut out,
             "barrelImportPackages",
-            list(&self.barrel_import_packages),
+            &self.barrel_import_packages,
         );
         let mut aliases = Values::new();
         for (package, alias) in self.import_aliases.entries() {
-            put(
-                &mut aliases,
-                package,
-                Some(Value::String(alias.to_string())),
-            );
+            put(&mut aliases, package, Some(text_value(alias)));
         }
-        put(
-            &mut out,
-            "importAliases",
-            (!aliases.is_empty()).then_some(Value::Map(aliases)),
-        );
-        put(
-            &mut out,
-            "topLevelNamedReexports",
-            text_value(self.top_level_named_reexports.as_str()),
-        );
-        let mut base = self.base.values();
-        // The order of the root is not the one of an override.
-        for i in [2, 3, 1, 4, 5, 6, 7, 0] {
-            put(&mut out, base[i].0, base[i].1.take());
+        put_map(&mut out, "importAliases", aliases);
+        let mode = self.top_level_named_reexports.as_str();
+        put_text(&mut out, "topLevelNamedReexports", mode);
+        self.base.write(&mut out, true);
+        let mut overrides = Vec::new();
+        for o in &self.overrides {
+            let mut out = Values::new();
+            put_list(&mut out, "include", &o.include);
+            put_list(&mut out, "exclude", &o.exclude);
+            let mut options = Values::new();
+            o.options.write(&mut options, false);
+            put_map(&mut out, "options", options);
+            overrides.push(Value::Map(out));
         }
-        let overrides: Vec<Value> = self
-            .overrides
-            .iter()
-            .map(|o| {
-                let mut out = Values::new();
-                put(&mut out, "include", list(&o.include));
-                put(&mut out, "exclude", list(&o.exclude));
-                let mut options = Values::new();
-                for (name, value) in o.options.values() {
-                    put(&mut options, name, value);
-                }
-                put(
-                    &mut out,
-                    "options",
-                    (!options.is_empty()).then_some(Value::Map(options)),
-                );
-                Value::Map(out)
-            })
-            .collect();
-        put(
-            &mut out,
-            "overrides",
-            (!overrides.is_empty()).then_some(Value::List(overrides)),
-        );
+        if !overrides.is_empty() {
+            put(&mut out, "overrides", Some(Value::List(overrides)));
+        }
         Value::Map(out)
     }
 
@@ -742,47 +703,54 @@ fn put(out: &mut Values, name: &str, value: Option<Value>) {
     }
 }
 
-/// An empty text is not set.
-fn text_value(text: &str) -> Option<Value> {
-    (!text.is_empty()).then(|| Value::String(text.to_string()))
+// An empty text, list or map is not set.
+
+fn put_text(out: &mut Values, name: &str, text: &str) {
+    if !text.is_empty() {
+        put(out, name, Some(text_value(text)));
+    }
+}
+
+fn put_list(out: &mut Values, name: &str, texts: &[&'static str]) {
+    if !texts.is_empty() {
+        put(out, name, Some(list_value(texts)));
+    }
+}
+
+fn put_map(out: &mut Values, name: &str, map: Values) {
+    if !map.is_empty() {
+        put(out, name, Some(Value::Map(map)));
+    }
+}
+
+fn text_value(text: &str) -> Value {
+    Value::String(text.to_string())
 }
 
 fn list_value(texts: &[&'static str]) -> Value {
-    Value::List(
-        texts
-            .iter()
-            .map(|text| Value::String((*text).to_string()))
-            .collect(),
-    )
+    Value::List(texts.iter().map(|text| text_value(text)).collect())
 }
 
 fn severities_value(severities: &Named<Severity>) -> Value {
     let mut out = Values::new();
     for (rule, severity) in severities.entries() {
-        put(&mut out, rule, text_value(severity.as_str()));
+        put(&mut out, rule, Some(text_value(severity.as_str())));
     }
     Value::Map(out)
 }
 
-fn key_patterns_value<'a>(patterns: impl Iterator<Item = &'a KeyPattern>) -> Value {
-    let patterns = patterns.map(|pattern| {
+fn key_patterns_value(patterns: &[KeyPattern]) -> Value {
+    let mut list = Vec::new();
+    for pattern in patterns {
         let mut out = Values::new();
-        put(
-            &mut out,
-            "target",
-            Some(Value::String(pattern.target.to_string())),
-        );
-        put(
-            &mut out,
-            "pattern",
-            Some(Value::String(pattern.pattern.to_string())),
-        );
+        put(&mut out, "target", Some(text_value(pattern.target)));
+        put(&mut out, "pattern", Some(text_value(pattern.pattern)));
         // No `omitzero`: a nil list is written as `[]` (json v2).
         let folders = pattern.skip_leading_path.as_deref().unwrap_or_default();
         put(&mut out, "skipLeadingPath", Some(list_value(folders)));
-        Value::Map(out)
-    });
-    Value::List(patterns.collect())
+        list.push(Value::Map(out));
+    }
+    Value::List(list)
 }
 
 #[cfg(test)]
@@ -929,22 +897,25 @@ mod tests {
         ])]);
         let options = parse_from_plugins(&plugin).expect("plugin");
         assert_eq!(
-            options.base.allowed_unstable_apis,
+            options.base.names[NameList::AllowedUnstableApis as usize],
             Some(Some(vec!["effect/cli/Command#make"]))
         );
         assert_eq!(
-            options.base.allowed_experimental_apis,
+            options.base.names[NameList::AllowedExperimentalApis as usize],
             Some(Some(Vec::new()))
         );
         // The root `allowedDuplicatedPackages` parse skips a non-string item.
         assert_eq!(
-            options.base.allowed_duplicated_packages,
+            options.base.names[NameList::AllowedDuplicatedPackages as usize],
             Some(Some(vec!["x"]))
         );
         let o = &options.overrides[0].options;
-        assert_eq!(o.allowed_unstable_apis, Some(Some(Vec::new())));
+        assert_eq!(
+            o.names[NameList::AllowedUnstableApis as usize],
+            Some(Some(Vec::new()))
+        );
         // A strict parse drops the whole list for a non-string item.
-        assert_eq!(o.allowed_experimental_apis, None);
+        assert_eq!(o.names[NameList::AllowedExperimentalApis as usize], None);
 
         let value = options.to_value();
         let CompilerOptionsValue::Map(m) = &value else {
@@ -983,10 +954,7 @@ mod tests {
         };
         let o = &mut empty.overrides[0].options;
         o.key_patterns = Some(Some(Vec::new()));
-        o.allowed_unstable_apis = Some(Some(Vec::new()));
-        o.allowed_experimental_apis = Some(Some(Vec::new()));
-        o.allowed_duplicated_packages = Some(Some(Vec::new()));
-        o.effect_fn = Some(Some(Vec::new()));
+        o.names.fill(Some(Some(Vec::new())));
         assert_eq!(round_trip(&empty), empty);
 
         let nil_cases: [fn(&mut EffectPluginOptions); 6] = [
@@ -995,10 +963,16 @@ mod tests {
                 patterns.expect("patterns")[0].skip_leading_path = None;
             },
             |c| c.overrides[0].options.key_patterns = Some(None),
-            |c| c.overrides[0].options.allowed_unstable_apis = Some(None),
-            |c| c.overrides[0].options.allowed_experimental_apis = Some(None),
-            |c| c.overrides[0].options.allowed_duplicated_packages = Some(None),
-            |c| c.overrides[0].options.effect_fn = Some(None),
+            |c| c.overrides[0].options.names[NameList::AllowedUnstableApis as usize] = Some(None),
+            |c| {
+                c.overrides[0].options.names[NameList::AllowedExperimentalApis as usize] =
+                    Some(None)
+            },
+            |c| {
+                c.overrides[0].options.names[NameList::AllowedDuplicatedPackages as usize] =
+                    Some(None)
+            },
+            |c| c.overrides[0].options.names[NameList::EffectFn as usize] = Some(None),
         ];
         for (i, set_nil) in nil_cases.into_iter().enumerate() {
             let mut nil = empty.clone();
@@ -1047,7 +1021,7 @@ mod tests {
         let parsed = parse_from_plugins(&plugin).expect("plugin");
         assert_eq!(parsed.overrides[0].options.key_patterns, Some(None));
         assert_eq!(
-            parsed.overrides[0].options.effect_fn,
+            parsed.overrides[0].options.names[NameList::EffectFn as usize],
             Some(Some(Vec::new()))
         );
     }

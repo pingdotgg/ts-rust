@@ -33,12 +33,15 @@ pub fn validate(options: &CompilerOptions, source_file: Node) -> Vec<Diagnostic>
     let plugin = effect_plugin_syntax(source_file);
     let mut result = Vec::new();
     let mut check = |options: &OverrideOptions, syntax: Node| {
-        let severities = options.diagnostic_severity.iter();
-        let names = severities.flat_map(|severities| severities.entries().map(|entry| entry.0));
         let known = [UNUSED_DIRECTIVE_NAME, UNKNOWN_RULE_NAME_NAME];
-        let unknown =
-            names.filter(|name| !known.contains(name) && by_name(rules::ALL, name).is_none());
-        let mut unknown: Vec<&str> = unknown.collect();
+        let mut unknown: Vec<&str> = Vec::new();
+        if let Some(severities) = &options.diagnostic_severity {
+            for (name, _) in severities.entries() {
+                if !known.contains(&name) && by_name(rules::ALL, name).is_none() {
+                    unknown.push(name);
+                }
+            }
+        }
         crate::gostd::slices::stable_sort_by(&mut unknown, Ord::cmp);
         for name in unknown {
             let property = find_property(syntax, name);

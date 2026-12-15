@@ -21,7 +21,7 @@ pub static DUPLICATE_PACKAGE: Rule = Rule {
         } else {
             ctx.source_file
         };
-        let allowed = ctx.options.allowed_duplicated_packages();
+        let allowed = ctx.options.names(NameList::AllowedDuplicatedPackages);
         for name in names {
             let versions = packages.iter().filter(|package| package.name == name);
             let versions = versions.map(|package| {

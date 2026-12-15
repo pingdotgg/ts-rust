@@ -88,12 +88,25 @@ pub struct ExtractLayerGraphOptions {
 /// What the walk of `extract_layer_graph` knows of a node.
 #[derive(Clone, Copy, Default)]
 struct Visit {
+    node: Node,
     /// The levels of symbols that are left to follow.
     depth: i32,
     in_pipe: bool,
     /// The parts of the node are visited.
     expanded: bool,
     layer: Option<NodeIndex>,
+}
+
+fn visit_of(visits: &mut Vec<Visit>, node: Node) -> &mut Visit {
+    let known = visits.iter().position(|visit| visit.node == node);
+    let index = known.unwrap_or(visits.len());
+    if known.is_none() {
+        visits.push(Visit {
+            node,
+            ..Visit::default()
+        });
+    }
+    &mut visits[index]
 }
 
 // Go: layergraph/extract.go ExtractLayerGraph
@@ -106,28 +119,30 @@ pub fn extract_layer_graph(
     options: ExtractLayerGraphOptions,
 ) -> LayerGraph {
     let mut graph = LayerGraph::new();
-    let mut visits: FxHashMap<Node, Visit> = FxHashMap::default();
-    visits.entry(root).or_default().depth = options.follow_symbols_depth;
+    let mut visits = Vec::new();
+    visit_of(&mut visits, root).depth = options.follow_symbols_depth;
     let mut stack = vec![root];
     let layer_module = named_import(sf, "effect", "Layer");
     while let Some(node) = stack.pop() {
-        let visit = visits[&node];
+        let visit = *visit_of(&mut visits, node);
         if let Some((relationship, parts)) =
             parts_of(tp, node, visit.depth, &options, &layer_module)
         {
             if !visit.expanded {
-                visits.entry(node).or_default().expanded = true;
+                visit_of(&mut visits, node).expanded = true;
                 stack.push(node);
                 stack.extend(parts);
                 for (i, part) in parts.into_iter().enumerate() {
-                    let part = visits.entry(part).or_default();
+                    let part = visit_of(&mut visits, part);
                     part.depth = visit.depth - i32::from(relationship == EdgeRelationship::Symbol);
                     part.in_pipe |= relationship == EdgeRelationship::Pipe && i > 0;
                 }
                 continue;
             }
-            let layers = parts.iter().filter_map(|part| visits.get(part)?.layer);
-            let layers: Vec<NodeIndex> = layers.collect();
+            let mut layers: Vec<NodeIndex> = Vec::new();
+            for part in parts {
+                layers.extend(visit_of(&mut visits, part).layer);
+            }
             let needs_all = matches!(
                 relationship,
                 EdgeRelationship::Pipe | EdgeRelationship::Call
@@ -145,7 +160,7 @@ pub fn extract_layer_graph(
                     related = &layers[layers.len() - 1..];
                 }
                 let layer = graph.add_node(layer_node(tp, node, visit.in_pipe));
-                visits.entry(node).or_default().layer = Some(layer);
+                visit_of(&mut visits, node).layer = Some(layer);
                 for (i, &part) in (0..).zip(related) {
                     graph.add_edge(layer, part, edge(i));
                 }
@@ -156,7 +171,7 @@ pub fn extract_layer_graph(
             }
             if needs_all {
                 for part in parts {
-                    if let Some(layer) = visits.entry(part).or_default().layer.take() {
+                    if let Some(layer) = visit_of(&mut visits, part).layer.take() {
                         graph.remove_node(layer);
                     }
                 }
@@ -165,7 +180,7 @@ pub fn extract_layer_graph(
         if is_expression(node) {
             let layer = layer_node(tp, node, visit.in_pipe);
             if layer.is_layer {
-                visits.entry(node).or_default().layer = Some(graph.add_node(layer));
+                visit_of(&mut visits, node).layer = Some(graph.add_node(layer));
             }
         }
     }

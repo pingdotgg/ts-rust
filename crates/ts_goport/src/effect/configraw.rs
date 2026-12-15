@@ -5,7 +5,8 @@
 //! declared them.
 
 use crate::effect::etscore::{
-    EFFECT_PLUGIN_NAME, EffectPluginOptions, OverrideOptions, SWITCHES, SlicePtr, Switch,
+    EFFECT_PLUGIN_NAME, EffectPluginOptions, NAME_LISTS, OverrideOptions, SWITCHES, SlicePtr,
+    Switch,
 };
 use crate::frontend::tsoptions::command_line_option::CompilerOptionsValue;
 use crate::frontend::tspath::path::{
@@ -72,10 +73,11 @@ fn merge_effect_options(
         "keyPatterns" => base.key_patterns,
         "extendedKeyDetection" => base.extended_key_detection,
         "pipeableMinArgCount" => base.pipeable_min_arg_count,
-        "allowedUnstableApis" => base.allowed_unstable_apis,
-        "allowedExperimentalApis" => base.allowed_experimental_apis,
-        "allowedDuplicatedPackages" => base.allowed_duplicated_packages,
-        "effectFn" => base.effect_fn,
+    }
+    for (i, name) in NAME_LISTS.iter().enumerate() {
+        if raw.contains_key(*name) {
+            std::mem::swap(&mut merged.base.names[i], &mut source.base.names[i]);
+        }
     }
     if raw.contains_key("diagnosticSeverity")
         && let Some(severities) = &source.base.diagnostic_severity
@@ -117,12 +119,7 @@ fn clone_effect_options(source: &EffectPluginOptions) -> EffectPluginOptions {
 
 /// Makes each empty list nil: `nil` for a list of names.
 fn empty_to_nil(options: &mut OverrideOptions, nil: SlicePtr<&'static str>) {
-    for list in [
-        &mut options.allowed_unstable_apis,
-        &mut options.allowed_experimental_apis,
-        &mut options.allowed_duplicated_packages,
-        &mut options.effect_fn,
-    ] {
+    for list in &mut options.names {
         if matches!(list, Some(Some(names)) if names.is_empty()) {
             list.clone_from(&nil);
         }
