@@ -5,6 +5,7 @@
 
 use crate::jsnum::Number;
 use crate::prelude::*;
+use goport_cell::writers::allow;
 use smallvec::{SmallVec, smallvec};
 
 impl Checker {
@@ -316,7 +317,7 @@ impl Checker {
     // Go: checker/checker.go:30767 getSpreadIndices
     pub fn get_spread_indices(&mut self, node: Node) -> (i32, i32) {
         let links = self.array_literal_links(node);
-        if !links.indices_computed() {
+        if links.spread_indices() == 0 {
             let (mut first, mut last) = (-1i32, -1i32);
             for (i, element) in node.elements().iter().enumerate() {
                 if is_spread_element(element) {
@@ -326,11 +327,11 @@ impl Checker {
                     last = i as i32;
                 }
             }
-            links.set_first_spread_index(first);
-            links.set_last_spread_index(last);
-            links.set_indices_computed(true);
+            let indices = ((first + 2) as u64) << 32 | (last + 2) as u64;
+            allow(|| links.set_spread_indices(indices));
         }
-        (links.first_spread_index(), links.last_spread_index())
+        let indices = links.spread_indices();
+        ((indices >> 32) as i32 - 2, indices as u32 as i32 - 2)
     }
 
     // Returns the synthetic argument list for a decorator invocation.

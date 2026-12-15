@@ -29,6 +29,10 @@ pub struct FileJob {
     pub deferred_diagnostic_callbacks: Vec<Rc<dyn Fn(&mut Checker)>>,
     pub renamed_binding_elements_in_types: Vec<Node>,
     pub reported_unreachable_nodes: FxIndexSet<Node>,
+    /// Go `AssertionLinks.exprType`, for `check_assertion_deferred`: the last
+    /// type of the expression that was found. It can come from an inference
+    /// that runs. So another thread of a store must not see it.
+    pub assertion_types: FxHashMap<Node, TypeId>,
     /// The number of errors before each check.
     checked: FxIndexMap<(Once, u32), usize>,
     /// How many errors the job has given in all files that are checked.

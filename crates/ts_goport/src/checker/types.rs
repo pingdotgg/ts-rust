@@ -196,9 +196,10 @@ heap_struct! {
 
     // Go: checker/types.go:336 ArrayLiteralLinks
     pub struct ArrayLiteralLinks: (16) {
-        indices_computed, set_indices_computed: bool = 5;
-        first_spread_index, set_first_spread_index: i32 = 8; // Index of first spread expression (or -1 if none)
-        last_spread_index, set_last_spread_index: i32 = 12; // Index of last spread expression (or -1 if none)
+        /// The index of the first and of the last spread expression (or -1 if
+        /// none), each + 2. 0: not computed. In one word, because the threads
+        /// of a store read them while one of them writes.
+        spread_indices, set_spread_indices: u64 = 8;
     }
 
     // Links for late-binding containers
@@ -282,13 +283,6 @@ heap_struct! {
         /// PORT: `INTERNAL_SYMBOL_NAME_MISSING` for Go `hasName == TSFalse`.
         name: Name = 8; // Resolved name associated with the type of the node
     ] {}
-
-    // Links for assertion expressions
-
-    // Go: checker/types.go:476 AssertionLinks
-    pub struct AssertionLinks: (12) {
-        expr_type, set_expr_type: TypeId = 8; // Assertion expression type
-    }
 
     // Signature specific links
 
