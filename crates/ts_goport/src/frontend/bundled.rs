@@ -16,6 +16,8 @@
 
 use crate::frontend::prelude::*;
 
+#[cfg(target_family = "wasm")]
+mod blanks;
 #[cfg(not(feature = "noembed"))]
 mod embed;
 #[cfg(not(feature = "noembed"))]

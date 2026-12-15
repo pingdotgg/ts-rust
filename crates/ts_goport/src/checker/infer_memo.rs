@@ -304,3 +304,80 @@ impl Checker {
         n.open_action = caller.map(|_| self.action_mark());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::checker::checker_p21::augment_filter_tests::with_diagnostics_of_a;
+
+    /// Each program infers from a value while the checker computes it, and
+    /// again when it is there: the type of a property, of a parameter, of a
+    /// parameter with a pattern, a type predicate, and the members of a type.
+    /// The errors are those of Go at the pin.
+    #[test]
+    fn no_memo_keeps_an_answer_from_an_open_computation() {
+        let cases: [(&str, &[&str]); 5] = [
+            (
+                "class Signal<T> { constructor(public value: T) {} listeners: ((v: T) => void)[] = []; }
+                declare function read<U>(x: { count: Signal<U> }): U;
+                declare function signal<T>(v: T, equal?: (a: T, b: T) => boolean): Signal<T>;
+                function watch(s: Store<string>) { s.count.value.toFixed(); }
+                declare const store: Store<string>;
+                class Store<K> { key!: K; count = signal(0, () => read(store) === read(store)); }
+                const n: number = read(store).valueOf();
+                read(store).toFixed();",
+                &["TS7022: 'count'", "TS7024: Function"],
+            ),
+            (
+                "interface Box<T> { v: T; set(v: T): void }
+                declare function call<T>(v: T, f: (a: { x?: any }, b: Box<T>) => void): void;
+                declare function probe<U>(f: (a: any, b: Box<U>) => void): U;
+                call(1, function F({ x = [probe(F), probe(F), probe(F)] }, b) {
+                    const y: never = probe(F);
+                });",
+                &["TS2322: Type 'number' is"],
+            ),
+            (
+                "interface Box<T> { v: T; set(v: T): void }
+                declare function probe<U>(f: (a: { x?: Box<U> }) => void): U;
+                declare function make<T>(v: T): Box<T>;
+                declare function call<T>(f: (a: T) => void): T;
+                call(function F({ x = (probe(F), probe(F), probe(F), make(1)) }) {
+                    const y: never = probe(F);
+                });",
+                &["TS2345: Argument", "TS2322: Type 'number' is"],
+            ),
+            (
+                "declare function guard<S extends string | number>(f: (x: string | number, n: number) => x is S): S;
+                declare function guard(f: Function): undefined;
+                function isStr(x: string | number, n: number) {
+                    return (guard(isStr), guard(isStr), guard(isStr), typeof x === 'string');
+                }
+                const r: never = guard(isStr);",
+                &["TS2322: Type 'string' is"],
+            ),
+            (
+                "declare let m: M;
+                m.a;
+                declare function f<T>(x: T): (n: number) => void;
+                type M = { a: (n: number) => void; [x: string]: typeof other };
+                const other = f({ a: (n) => { n.x; } } satisfies M);
+                const r: M = { a: (n) => { n.x; } };",
+                &["TS7006: Parameter 'n'", "TS2339: Property 'x'"],
+            ),
+        ];
+        for (text, errors) in cases {
+            let options = r#""strict": true, "target": "esnext", "noEmit": true"#;
+            let found =
+                with_diagnostics_of_a(&[("a.ts", text.into())], options, |_, diagnostics, _| {
+                    let lines = diagnostics.iter().map(crate::program::format_diagnostic);
+                    lines.collect::<Vec<String>>()
+                });
+            let is_equal = found.len() == errors.len()
+                && found
+                    .iter()
+                    .zip(errors)
+                    .all(|(line, error)| line.contains(error));
+            assert!(is_equal, "{text}\n{found:#?}");
+        }
+    }
+}
