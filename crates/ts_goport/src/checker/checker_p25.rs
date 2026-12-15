@@ -439,7 +439,7 @@ impl Checker {
             .enumerate()
         {
             let tag = self.get_mapped_type(arguments[i], mapper);
-            if tag.flags().intersects(TypeFlags::STRING_LITERAL)
+            if is_tag(tag)
                 && self.get_properties_of_type(target).into_iter().any(|p| {
                     !p.flags().intersects(SymbolFlags::OPTIONAL) && self.get_type_of_symbol(p) == tp
                 })
@@ -456,8 +456,7 @@ impl Checker {
         let (target, i, tag) = tag;
         t.object_flags().intersects(ObjectFlags::REFERENCE) && t.target() == target && {
             let other = self.get_type_arguments(t)[i];
-            other.flags().intersects(TypeFlags::STRING_LITERAL)
-                && self.get_regular_type_of_literal_type(other) != tag
+            is_tag(other) && self.get_regular_type_of_literal_type(other) != tag
         }
     }
 
@@ -717,6 +716,12 @@ impl Checker {
             prop_type
         }
     }
+}
+
+/// Whether `t` can be a tag of `Checker::tag_of_extends_type`. An enum member
+/// cannot: `E.A` with the value "a" is assignable to "a".
+fn is_tag(t: TypeId) -> bool {
+    t.flags() & (TypeFlags::STRING_LITERAL | TypeFlags::ENUM_LITERAL) == TypeFlags::STRING_LITERAL
 }
 
 // Go: checker/checker.go:23186 getModifiedReadonlyState
