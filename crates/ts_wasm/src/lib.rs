@@ -304,7 +304,7 @@ mod wasm_tests {
         ts_goport::program::release_checker(0);
         let released = LIVE.load(Ordering::Relaxed);
         let freed = held - released;
-        // About 1.2 MB of 49 MB here; 0 when the checker is not dropped.
+        // About 0.8 MB of 41 MB here; 0 when the checker is not dropped.
         assert!(freed > 256 << 10, "the release freed {freed} bytes");
         ts_goport::program::release_checker(0);
         ts_goport::program::release_checker(usize::MAX);
