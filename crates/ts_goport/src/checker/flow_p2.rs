@@ -610,7 +610,7 @@ impl Checker {
             .find(|loop_info| loop_info.key == key && !loop_info.types.is_empty())
             .map(|loop_info| (loop_info.time, loop_info.types.clone()));
         if let Some((time, loop_types)) = in_process {
-            self.depends_on(time);
+            self.depends_on_open_loop(time);
             let union =
                 self.get_union_or_evolving_array_type(f, &loop_types, UnionReduction::LITERAL);
             return self.new_flow_type(union, true /*incomplete*/);

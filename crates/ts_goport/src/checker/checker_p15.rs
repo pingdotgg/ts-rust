@@ -1751,22 +1751,6 @@ impl Checker {
         self.job.diagnostics.get_global_diagnostics()
     }
 
-    // Go: checker/checker.go:14243 addDeferredDiagnostic
-    pub fn add_deferred_diagnostic(&mut self, callback: Rc<dyn Fn(&mut Checker)>) {
-        // It reports an error in most cases (`Checker::add_error`).
-        self.only_for_job();
-        self.add_callback(callback);
-    }
-
-    // Go: checker/checker.go:14247 produceDeferredDiagnostics
-    pub fn produce_deferred_diagnostics(&mut self) {
-        let callbacks = self.job.deferred_diagnostic_callbacks.clone();
-        for cb in callbacks {
-            self.run_statement(|c| cb(c));
-        }
-        self.job.deferred_diagnostic_callbacks = Vec::new();
-    }
-
     /// Whether the error that the caller reports is stored: not while a type
     /// is printed in the print of another type. No memo keeps a check that
     /// reports: a later check can store the error that is lost now, and it
@@ -1774,7 +1758,12 @@ impl Checker {
     pub(crate) fn keeps_errors(&self) -> bool {
         lazy::touch();
         self.managed_memo.note_other();
-        self.serialization_level < MAX_SERIALIZATION_LEVEL
+        let keeps = self.serialization_level < MAX_SERIALIZATION_LEVEL;
+        if !keeps {
+            // Each job must have the chance to report it.
+            self.only_for_job();
+        }
+        keeps
     }
 
     // Go: checker/checker.go:14254 addDiagnostic

@@ -85,6 +85,10 @@ pub const FINAL: Time = Time::MAX;
 /// `first_mixed` has found no value.
 const NONE: usize = usize::MAX;
 
+/// The mark of a statement. Its user keeps the real one, because the statement
+/// can run again.
+const STATEMENT: u32 = u32::MAX;
+
 /// The first number of chains of private values: a power of two.
 const CHAINS: usize = if cfg!(miri) { 4 } else { 1 << 11 };
 
@@ -326,6 +330,13 @@ impl<P: Copy + PartialEq> Frames<P> {
         running
     }
 
+    /// True when the running computation is a statement, or when none runs. So
+    /// what is found now belongs to no fact.
+    #[must_use]
+    pub fn is_in_statement(&self) -> bool {
+        (self.running.last()).is_none_or(|running| running.mark == STATEMENT)
+    }
+
     /// The start of the running computation.
     ///
     /// # Panics
@@ -509,7 +520,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             outer_mixed: std::mem::replace(&mut self.mixed, NONE),
             outer_first_low: std::mem::replace(&mut self.first_low, first_low),
         };
-        self.begin(0);
+        self.begin(STATEMENT);
         statement
     }
 

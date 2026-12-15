@@ -1066,7 +1066,7 @@ impl Checker {
             comparable_relation,
             identity_relation,
         ] = relations.map(|relation| Rc::new(RefCell::new(relation)));
-        let job = FileJob::with_errors(errors.iter());
+        let job = FileJob::with_errors(errors.iter().cloned());
         let merges_at_start = if fixed.globals_complete { 0 } else { u64::MAX };
         let flow_bit = crate::ast::checker_bit(links.number());
         Checker {

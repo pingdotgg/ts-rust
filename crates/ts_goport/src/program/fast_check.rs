@@ -17,6 +17,9 @@
 //! file first, or at another place. So a store tests for each file with such
 //! an error whether that shows (`is_same_backwards`, `owners_agree`), and only
 //! then the pass gives no result.
+//!
+//! A job of a store can find errors in other files. After the last job they go
+//! to the results of their files (`Pass::add_later_errors`).
 
 use std::cmp::Reverse;
 use std::collections::VecDeque;
@@ -24,6 +27,7 @@ use std::sync::Condvar;
 
 use super::file_queue::FileQueue;
 use super::*;
+use crate::checker::file_job::CYCLE_CODES;
 use crate::checker::store_stats::Stats;
 use crate::gostd::slices::stable_sort_by;
 
@@ -171,11 +175,14 @@ fn test_order(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> Option<
     Some(queue)
 }
 
-/// The errors of a cycle. A checker reports a cycle where it enters it, so
-/// the place depends on the files that it checked before.
-const CYCLE_CODES: [i32; 12] = [
-    1062, 2303, 2310, 2313, 2456, 2502, 2506, 2577, 2716, 7022, 7023, 7024,
-];
+/// The result for a file.
+#[derive(Clone, Default)]
+struct Checked {
+    diagnostics: Vec<Diagnostic>,
+    /// In a store: the errors of the job in the file, before a comment turns
+    /// one off.
+    own: Vec<Diagnostic>,
+}
 
 /// One check of files by all checkers of a program.
 pub(super) struct Pass {
@@ -203,7 +210,7 @@ struct State {
     kept: Vec<usize>,
     /// The weight of each queue.
     left: Vec<u64>,
-    results: Vec<Option<Vec<Diagnostic>>>,
+    results: Vec<Option<Checked>>,
     /// How many files have no result.
     open: usize,
     has_errors: bool,
@@ -215,6 +222,8 @@ struct State {
     /// In a store, the errors of cycles: the file of the job that found it,
     /// the file with the error, the code and the position.
     cycles: FxHashSet<(usize, usize, i32, i32)>,
+    /// In a store: the errors that jobs found in other files.
+    later_errors: Vec<(usize, Diagnostic)>,
     /// The pass ends without a result.
     stopped: bool,
     panic: Option<Box<dyn std::any::Any + Send>>,
@@ -225,7 +234,7 @@ impl Pass {
         let tables = held_tables(prog());
         let order = &tables.source_files;
         let mut position = vec![None; tables.file_id_limit()];
-        let mut results = vec![Some(Vec::new()); files.len()];
+        let mut results = vec![Some(Checked::default()); files.len()];
         let mut open = 0;
         for (i, &file) in files.iter().enumerate() {
             if !skip_type_checking(file, false) {
@@ -269,7 +278,7 @@ impl Pass {
             queue = if let Some(all) = test_order(all.clone(), &files, &weights) {
                 // A test can leave files out.
                 open = all.len();
-                results = vec![Some(Vec::new()); files.len()];
+                results = vec![Some(Checked::default()); files.len()];
                 for &i in &all {
                     results[i] = None;
                 }
@@ -296,6 +305,7 @@ impl Pass {
                 globals: Vec::new(),
                 asked: vec![FxHashSet::default(); split.queues.len()],
                 cycles: FxHashSet::default(),
+                later_errors: Vec::new(),
                 stopped: false,
                 panic: None,
             }),
@@ -406,6 +416,9 @@ impl Pass {
             });
             self.check_declarations(file);
             with_checker_at(me, |checker| {
+                if self.declarations {
+                    self.add_errors_for_others(&checker.job, i, false);
+                }
                 checker.end_file();
                 for other in &mut more {
                     std::mem::swap(checker, other);
@@ -444,13 +457,17 @@ impl Pass {
         if checker.first_file_decides && !is_new {
             return false;
         }
+        let own = if self.workers {
+            checker.job.diagnostics.get_diagnostics_for_file(file)
+        } else {
+            Vec::new()
+        };
+        let checked = Checked { diagnostics, own };
         let mut depends_on_order = checker.limit_decides || checker.first_file_decides;
         let mut asked = Vec::new();
         let mut cycles = Vec::new();
         for found in &checker.job.diagnostics.all()[seen..] {
-            // A global diagnostic has no file.
-            let place = || self.position[found.file.file_index()];
-            if let Some(place) = found.file.is_some().then(place).flatten() {
+            if let Some(place) = self.place_of(found) {
                 let is_cycle = CYCLE_CODES.contains(&found.code);
                 if !self.workers {
                     asked.push(place);
@@ -461,9 +478,11 @@ impl Pass {
             }
         }
         if !depends_on_order && cycles.iter().any(|cycle| cycle.1 == i) {
-            depends_on_order = !Self::is_same_backwards(checker, file, check, &diagnostics);
+            depends_on_order = !self.is_same_backwards(checker, i, check, &checked);
         }
         let found_globals = checker.get_global_diagnostics();
+        // Before the file counts as checked (`State::open`).
+        self.add_errors_for_others(&checker.job, i, true);
         #[cfg(debug_assertions)]
         self.recheck(checker, depends_on_order);
         // The later work of the file is for the checker that has its types.
@@ -475,7 +494,7 @@ impl Pass {
             checkers[file.file_index()].store(me, Ordering::Relaxed);
         });
         let mut state = self.lock();
-        state.has_errors |= !diagnostics.is_empty();
+        state.has_errors |= !checked.diagnostics.is_empty();
         for place in asked {
             if place != i && state.results[place].is_none() {
                 state.asked[me].insert(place);
@@ -485,7 +504,7 @@ impl Pass {
         if found_globals.len() > globals {
             state.globals.extend(found_globals);
         }
-        state.results[i] = Some(diagnostics);
+        state.results[i] = Some(checked);
         state.queue.done(i);
         state.open -= 1;
         if depends_on_order {
@@ -501,19 +520,49 @@ impl Pass {
         true
     }
 
-    /// In a store: true when `file` has the same errors when it is checked from
-    /// its last statement to the first. A new worker does it, so it enters each
-    /// cycle again, and most of them at another place.
+    /// The file of `error`. A global diagnostic has none, and a file that is not
+    /// checked does not count.
+    fn place_of(&self, error: &Diagnostic) -> Option<usize> {
+        let file = error.file.is_some().then(|| error.file.file_index());
+        file.and_then(|file| self.position[file])
+    }
+
+    /// The job of file `i` has found errors for other files. `of_statements`:
+    /// also the ones that do not belong to a public fact, for a file that comes
+    /// later.
+    fn add_errors_for_others(&self, job: &FileJob, i: usize, of_statements: bool) {
+        let mut errors = Vec::new();
+        for (error, is_public) in job.shared_errors() {
+            if let Some(place) = self.place_of(error)
+                && (is_public && place != i || of_statements && place > i)
+            {
+                errors.push((place, error.clone()));
+            }
+        }
+        if !errors.is_empty() {
+            let mut state = self.lock();
+            state.has_errors = true;
+            state.later_errors.extend(errors);
+        }
+    }
+
+    /// In a store: true when file `i` has the same errors when it is checked
+    /// from its last statement to the first. A new worker does it, so it enters
+    /// each cycle again, and most of them at another place.
     fn is_same_backwards(
+        &self,
         checker: &Checker,
-        file: Node,
+        i: usize,
         check: Check,
-        diagnostics: &[Diagnostic],
+        checked: &Checked,
     ) -> bool {
+        let file = self.files[i];
+        let diagnostics = &checked.diagnostics;
         let mut other = Box::new(checker.worker());
-        other.begin_file(file);
+        other.begin_file_again(file, &checker.job);
         other.job.backwards = true;
         let found = check(&mut other, file);
+        self.add_errors_for_others(&other.job, i, false);
         // Its heap holds objects that the others use.
         std::mem::forget(other);
         found.len() == diagnostics.len()
@@ -558,13 +607,19 @@ impl Pass {
 
     /// Waits for the check. The diagnostics of each file, or None when they
     /// can depend on the order of the files.
-    pub(super) fn wait(&self) -> Option<Vec<Vec<Diagnostic>>> {
+    pub(super) fn wait(&self, check: Check) -> Option<Vec<Vec<Diagnostic>>> {
         let mut state = self.lock();
         while state.open > 0 && !state.stopped {
             state = self
                 .done
                 .wait(state)
                 .unwrap_or_else(PoisonError::into_inner);
+        }
+        if self.workers && self.declarations && !state.stopped {
+            // The declarations of the last files can have errors for others.
+            drop(state);
+            for_each_checker_parallel(|_, _| ());
+            state = self.lock();
         }
         if let Some(panic) = state.panic.take() {
             drop(state);
@@ -578,11 +633,47 @@ impl Pass {
             return None;
         }
         let results = state.results.iter_mut();
-        Some(
-            results
-                .map(|result| result.take().unwrap_or_default())
-                .collect(),
-        )
+        let mut results: Vec<_> = results.map(|r| r.take().unwrap_or_default()).collect();
+        let errors = std::mem::take(&mut state.later_errors);
+        drop(state);
+        self.add_later_errors(&mut results, errors, check);
+        Some(results.into_iter().map(|r| r.diagnostics).collect())
+    }
+
+    /// Adds `errors` to the results of their files, without the ones that the
+    /// job of the file has found, too. A comment can turn one off, so the
+    /// diagnostics of the file are made again.
+    fn add_later_errors(
+        &self,
+        results: &mut [Checked],
+        mut errors: Vec<(usize, Diagnostic)>,
+        check: Check,
+    ) {
+        stable_sort_by(&mut errors, |a, b| a.0.cmp(&b.0));
+        for errors in errors.chunk_by(|a, b| a.0 == b.0) {
+            let i = errors[0].0;
+            let file = self.files[i];
+            let mut all = DiagnosticsCollection::default();
+            for error in std::mem::take(&mut results[i].own) {
+                all.add(error);
+            }
+            let own = all.count;
+            for (_, error) in errors {
+                all.add(error.clone());
+            }
+            if all.count == own {
+                continue;
+            }
+            let globals = std::mem::take(&mut results[i].diagnostics).into_iter();
+            let mut diagnostics = with_type_checker_for_file(file, move |checker| {
+                checker.begin_checked_file(file, all);
+                let diagnostics = check(checker, file);
+                checker.end_file();
+                diagnostics
+            });
+            diagnostics.extend(globals.filter(|d| d.file.is_nil()));
+            results[i].diagnostics = diagnostics;
+        }
     }
 
     /// The global diagnostics that the check found. Call it after `wait`.
