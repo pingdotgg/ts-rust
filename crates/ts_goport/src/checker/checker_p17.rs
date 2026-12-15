@@ -103,7 +103,7 @@ impl Checker {
                         args![declaration_name],
                     )));
                 }
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             }
         } else {
             self.error(

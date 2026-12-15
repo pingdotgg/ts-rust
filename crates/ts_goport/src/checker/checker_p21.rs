@@ -42,17 +42,7 @@ impl Checker {
         {
             return t;
         }
-        if is_property {
-            return self.get_union_type(&[t, missing_or_undefined]);
-        }
-        // PERF: `check_identifier` asks for this at most references to a variable.
-        let key = (t.bits(), 0);
-        if let Some(optional_type) = self.settled_optional_types.get(key) {
-            return optional_type;
-        }
-        let optional_type = self.get_union_type(&[t, missing_or_undefined]);
-        self.settled_optional_types.put(key, optional_type);
-        optional_type
+        self.get_union_type(&[t, missing_or_undefined])
     }
 
     // Go: checker/checker.go:19086 getNullableType
@@ -384,7 +374,7 @@ impl Checker {
     pub fn get_properties_of_union_or_intersection_type(&mut self, t: TypeId) -> List<SymbolId> {
         let d = t.as_union_or_intersection_type();
         if d.resolved_properties().is_nil() {
-            let mut checked: FxHashSet<Name> = FxHashSet::default();
+            let mut checked: FlatMap<Name, ()> = FlatMap::default();
             let mut props: Vec<SymbolId> = Vec::new();
             let t_flags = t.flags();
             let types = d.types();
@@ -431,7 +421,7 @@ impl Checker {
                                 .set(&self.heap, prop_name, prop);
                         }
                         props.push(prop);
-                    } else if checked.insert(prop_name) {
+                    } else if checked.insert(prop_name, ()).is_none() {
                         // PORT: a `Name` key, so the lookups compare ids.
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
                             t,

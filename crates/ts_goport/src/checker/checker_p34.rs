@@ -29,47 +29,6 @@ const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::UNION)
     .union(TypeFlags::INTERSECTION);
 
-/// PERF, not in Go: a small table of answers that another evaluation gives
-/// again, with no effect (see `Checker::effects`). An answer takes the slot of
-/// its hash.
-pub(crate) struct SettledAnswers<T> {
-    slots: [((u32, u32), T); 256],
-    /// The `lazy::changes` of the answers.
-    changes: u64,
-}
-
-impl<T: Copy + Default> Default for SettledAnswers<T> {
-    fn default() -> Self {
-        Self {
-            slots: [Default::default(); 256],
-            changes: lazy::changes(),
-        }
-    }
-}
-
-impl<T: Copy + Default> SettledAnswers<T> {
-    #[inline]
-    fn slot((a, b): (u32, u32)) -> usize {
-        (a.wrapping_add(b.rotate_left(16)).wrapping_mul(0x9E37_79B1) >> 24) as usize
-    }
-
-    #[inline]
-    pub fn get(&self, key: (u32, u32)) -> Option<T> {
-        let (kept, answer) = self.slots[Self::slot(key)];
-        (kept == key && self.changes == lazy::changes()).then_some(answer)
-    }
-
-    #[inline]
-    pub fn put(&mut self, key: (u32, u32), answer: T) {
-        if self.changes != lazy::changes() {
-            // Not a new table: it would be on the stack of each nested call.
-            self.slots.fill(Default::default());
-            self.changes = lazy::changes();
-        }
-        self.slots[Self::slot(key)] = (key, answer);
-    }
-}
-
 impl Checker {
     // Go: checker/checker.go:31499 instantiateInstantiableTypes
     pub fn instantiate_instantiable_types(&mut self, t: TypeId, mapper: MapperId) -> TypeId {
@@ -158,15 +117,6 @@ impl Checker {
     /// last one.
     pub(crate) fn shows_part(&self) -> bool {
         self.members_in_progress != 0 || self.infer_memo.partial != 0
-    }
-
-    /// PERF, not in Go: drops the kept answers that can read the resolved
-    /// signature of a call.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn forget_settled_signatures(&mut self) {
-        self.settled_callees = Default::default();
-        self.popped_contextual_info = Default::default();
     }
 
     /// PERF, not in Go: the index of the cached entry of `node`, when the

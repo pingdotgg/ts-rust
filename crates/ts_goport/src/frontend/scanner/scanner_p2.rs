@@ -228,7 +228,9 @@ impl<'a> Scanner<'a> {
             // Here scanIdentifierParts is reused to ensure Unicode escapes are handled.
             let value = self.token_value();
             let parts = self.scan_identifier_parts(IdentifierVariant::JSX);
-            if !parts.is_empty() {
+            // PERF: Go does this for every name. When no text is added, it
+            // changes only the token of `#x`, to an identifier.
+            if !parts.is_empty() || self.scanner_state.token == SyntaxKind::PrivateIdentifier {
                 self.set_token_value(&format!("{value}{parts}"));
                 self.scanner_state.token = get_identifier_token(self.token_value());
             }

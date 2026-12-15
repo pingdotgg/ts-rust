@@ -10,10 +10,9 @@ license.workspace = true
 # src/goport_lsproto_root.rs).
 goport_core = { path = "parts/goport_core" }
 goport_lsproto = { path = "parts/goport_lsproto" }
-goport_cell = { path = "parts/goport_cell" }
 goport_util = { path = "parts/goport_util" }
+goport_cell = { path = "parts/goport_cell" }
 rustc-hash = "=2.1.2"
-indexmap = "=2.14.0"
 memchr = "=2.8.2"
 smallvec = "=1.15.1"
 xxhash-rust = { version = "=0.8.15", features = ["xxh3"] }

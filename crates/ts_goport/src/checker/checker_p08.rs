@@ -264,7 +264,7 @@ impl Checker {
                         }
                     }
                 }
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
             } else {
                 let mut identifier_text = symbol.name().to_string();
                 if is_identifier(error_node) {
@@ -370,7 +370,7 @@ impl Checker {
                                 if is_type { Node::NIL } else { type_only_alias },
                                 &name,
                             );
-                            self.add_diagnostic(diagnostic);
+                            self.add_diagnostic_then_related(diagnostic);
                         }
                         if is_type
                             && node.kind() == SyntaxKind::ImportEqualsDeclaration
@@ -418,7 +418,7 @@ impl Checker {
                                 if is_type { Node::NIL } else { type_only_alias },
                                 &name,
                             );
-                            self.add_diagnostic(diagnostic);
+                            self.add_diagnostic_then_related(diagnostic);
                         }
                     }
                     _ => {}
@@ -1314,10 +1314,7 @@ impl Checker {
             }
         }
         let start_invocation_count = self.flow_invocation_count;
-        let save_reader = self.flow_count_reader;
-        self.flow_count_reader = start_invocation_count;
         let t = self.check_expression_ex(node, CheckMode::TYPE_ONLY);
-        self.flow_count_reader = save_reader;
         // If control flow analysis was required to determine the type, it is worth caching.
         if self.flow_invocation_count != start_invocation_count {
             // PORT: Go lazily makes the nil map; the Rust map always exists.
@@ -1349,14 +1346,12 @@ impl Checker {
             if is_call_chain(expr) {
                 return self.get_return_type_of_single_non_generic_signature_of_call_chain(expr);
             }
-            let func_type = self.check_callee(expr.expression());
-            let func_type = self.check_non_null_type(func_type, expr.expression());
+            let func_type = self.check_non_null_expression(expr.expression());
             return self
                 .get_return_type_of_single_non_generic_signature(func_type, SignatureKind::CALL);
         }
         if is_new_expression(expr) {
-            let func_type = self.check_callee(expr.expression());
-            let func_type = self.check_non_null_type(func_type, expr.expression());
+            let func_type = self.check_non_null_expression(expr.expression());
             return self.get_return_type_of_single_non_generic_signature(
                 func_type,
                 SignatureKind::CONSTRUCT,

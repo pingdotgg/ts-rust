@@ -557,10 +557,6 @@ impl Checker {
                     // Go's `left.Name()` holds the class's symbol id, which
                     // Go prints here (`go_symbol_name`).
                     let left_name = go_symbol_name(left);
-                    // PORT: Go calls `c.error` (which adds the diagnostic) and then
-                    // mutates the returned `*ast.Diagnostic` with `AddRelatedInfo`.
-                    // Diagnostics are owned values here, so the related info is
-                    // attached before the diagnostic is added. The result is the same.
                     let mut diagnostic = new_diagnostic_for_node(
                         left.value_declaration(),
                         diag::X_0_is_specified_more_than_once_so_this_usage_will_be_overwritten,
@@ -571,7 +567,7 @@ impl Checker {
                         diag::This_spread_always_overwrites_this_property,
                         args![],
                     )));
-                    self.add_diagnostic(diagnostic);
+                    self.add_diagnostic_then_related(diagnostic);
                 }
             }
         }
@@ -1047,9 +1043,7 @@ impl Checker {
         if self.is_valid_const_assertion_argument(node) {
             let effects = self.effects();
             let t = self.get_contextual_type(node, ContextFlags::NONE);
-            // In the flow analysis of a loop no resolved signature is kept.
-            *contextual_type =
-                (self.effects() == effects && self.flow_loop_stack.is_empty()).then_some(t);
+            *contextual_type = (self.effects() == effects).then_some(t);
             if self.is_const_type_variable(t, 0) {
                 return true;
             }
@@ -1549,7 +1543,7 @@ impl Checker {
         check_mode: CheckMode,
     ) -> TypeId {
         let t = self.check_expression_ex(node, check_mode);
-        let mut contextual_type = None;
+        let (mut contextual_type, changes) = (None, lazy::changes());
         if self.is_const_context_ex(node, &mut contextual_type) {
             self.get_regular_type_of_literal_type(t)
         } else if checker_is_type_assertion(node) {
@@ -1557,6 +1551,7 @@ impl Checker {
         } else {
             // PERF: the test above mostly made the same call.
             let contextual_type = contextual_type
+                .filter(|_| changes == lazy::changes())
                 .unwrap_or_else(|| self.get_contextual_type(node, ContextFlags::NONE));
             let instantiated =
                 self.instantiate_contextual_type(contextual_type, node, ContextFlags::NONE);
@@ -1763,6 +1758,16 @@ impl Checker {
             return Some(self.diagnostics.add(diagnostic));
         }
         None
+    }
+
+    /// `add_diagnostic` where Go adds the related information to the diagnostic
+    /// that `c.error` returns. The stored one has it by then. So Go stores an
+    /// equal error again when it comes again, and the sort joins the two.
+    pub fn add_diagnostic_then_related(&mut self, mut diagnostic: Diagnostic) {
+        let related = std::mem::take(&mut diagnostic.related_information);
+        if let Some(stored) = self.add_diagnostic(diagnostic) {
+            stored.related_information.extend(related);
+        }
     }
 
     // Go: checker/checker.go:14262 addSuggestionDiagnostic

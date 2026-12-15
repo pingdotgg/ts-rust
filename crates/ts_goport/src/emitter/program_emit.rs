@@ -6,7 +6,8 @@
 
 use crate::prelude::*;
 
-use crate::gostd::chan::{Receiver, sync_channel};
+use goport_cell::channel::{Receiver, sync_channel};
+use goport_cell::once::OnceLock;
 use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
