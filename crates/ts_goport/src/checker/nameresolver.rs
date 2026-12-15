@@ -1051,5 +1051,7 @@ pub fn is_self_reference_location(node: Node, last_location: Node) -> bool {
 // PERF: Go tests the module indicators of the file. The binder gives a symbol
 // to modules and JSON files only, and the resolver reads it next.
 fn is_script(location: Node) -> bool {
-    is_source_file(location) && (location.symbol().is_nil() || is_in_json_file(location))
+    is_source_file(location)
+        && (location.symbol().is_nil()
+            || is_in_json_file(location) && is_global_source_file(location))
 }

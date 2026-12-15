@@ -25,7 +25,7 @@ impl Checker {
         args: Vec<String>,
     ) -> Diagnostic {
         let mut diagnostic = new_diagnostic_for_node(location, message, args);
-        if self.serialization_level < MAX_SERIALIZATION_LEVEL {
+        if self.keeps_errors() {
             let stored = self.diagnostics.add(diagnostic);
             stored.set_skipped_on_no_emit();
             return stored.clone();
@@ -61,7 +61,7 @@ impl Checker {
         let related = maybe_missing_await.then(|| {
             create_diagnostic_for_node(location, diag::Did_you_forget_to_use_await, args![])
         });
-        if self.serialization_level < MAX_SERIALIZATION_LEVEL {
+        if self.keeps_errors() {
             let stored = self.diagnostics.add(diagnostic);
             stored.add_related_info(related);
             return stored.clone();
@@ -120,7 +120,7 @@ impl Checker {
             }
         }
         // Inlined `c.addSuggestionDiagnostic`, so the discarded diagnostic can be returned.
-        if self.serialization_level < MAX_SERIALIZATION_LEVEL {
+        if self.keeps_errors() {
             return self.suggestion_diagnostics.add(diagnostic).clone();
         }
         diagnostic
@@ -334,7 +334,7 @@ impl Checker {
             }
             target.set_flags(target.flags() | merged_flags);
             if source.value_declaration().is_some() {
-                set_value_declaration(target, source.value_declaration());
+                set_value_declaration(&self.heap, target, source.value_declaration());
             }
             target
                 .set_declarations(self.concat_lists(target.declarations(), source.declarations()));
@@ -591,9 +591,9 @@ impl Checker {
         // what the Go capacity-limited slice ensures.
         result.set_declarations(symbol.declarations());
         result.set_parent(symbol.parent());
-        result.set_value_declaration(symbol.value_declaration());
-        result.set_members(symbol.members().copy(&self.heap));
-        result.set_exports(symbol.exports().copy(&self.heap));
+        result.set_value_declaration(&self.heap, symbol.value_declaration());
+        result.set_members(&self.heap, symbol.members().copy(&self.heap));
+        result.set_exports(&self.heap, symbol.exports().copy(&self.heap));
         self.record_merged_symbol(result, symbol);
         result
     }
@@ -628,9 +628,17 @@ impl Checker {
         SymbolId::NIL
     }
 
+    /// PERF: not in Go. False while the start of the checker fills the globals,
+    /// and after a later merge: then a name can get another symbol. An answer
+    /// about names is kept and used only while this is true.
+    pub(crate) fn names_are_final(&self) -> bool {
+        self.merge_version == self.merges_at_start
+    }
+
     // Go: checker/checker.go:14642 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
+        lazy::change();
         self.merged_symbols.insert(source, target);
         source.mark_merged();
     }
@@ -887,7 +895,7 @@ impl Checker {
                     related_message,
                     args![name_text],
                 )));
-                self.add_diagnostic(diagnostic);
+                self.add_diagnostic_then_related(diagnostic);
                 break;
             }
             if is_identifier(name) {
@@ -1102,7 +1110,7 @@ impl Checker {
                     )));
                 }
             }
-            self.add_diagnostic(diagnostic);
+            self.add_diagnostic_then_related(diagnostic);
         }
     }
 
@@ -1409,9 +1417,9 @@ impl Checker {
         }
         result.set_declarations(self.list(&declarations));
         result.set_parent(parent);
-        result.set_value_declaration(value_symbol.value_declaration());
-        result.set_members(type_symbol.members().copy(&self.heap));
-        result.set_exports(value_symbol.exports().copy(&self.heap));
+        result.set_value_declaration(&self.heap, value_symbol.value_declaration());
+        result.set_members(&self.heap, type_symbol.members().copy(&self.heap));
+        result.set_exports(&self.heap, value_symbol.exports().copy(&self.heap));
         result
     }
 
@@ -1613,7 +1621,7 @@ impl Checker {
             let mut diagnostic = new_diagnostic_for_node(
                 name,
                 diag::X_0_has_no_exported_member_named_1_Did_you_mean_2,
-                args![module_name, declaration_name, suggestion_name],
+                args![module_name, declaration_name, &suggestion_name],
             );
             let value_declaration = suggestion.value_declaration();
             if value_declaration.is_some() {
@@ -1623,7 +1631,7 @@ impl Checker {
                     args![suggestion_name],
                 )));
             }
-            self.add_diagnostic(diagnostic);
+            self.add_diagnostic_then_related(diagnostic);
         } else {
             if module_symbol
                 .exports()

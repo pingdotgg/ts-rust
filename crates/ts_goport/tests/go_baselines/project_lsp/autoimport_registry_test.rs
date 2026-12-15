@@ -3,6 +3,7 @@
 //! `TestAutoImportEntrypointDirectorySearch`, `TestUpdateIndexesConcurrentMapSafety`).
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 use ts_goport::core::Node;
@@ -1813,8 +1814,8 @@ impl RegistryCloneHost for DiscoverHost {
     fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<Rc<NewProgram>> {
         None
     }
-    fn get_package_json(&self, file_name: &str) -> Option<Rc<InfoCacheEntry>> {
-        Some(Rc::new(InfoCacheEntry {
+    fn get_package_json(&self, file_name: &str) -> Option<Arc<InfoCacheEntry>> {
+        Some(Arc::new(InfoCacheEntry {
             package_directory: tspath::get_directory_path(file_name),
             directory_exists: true,
             contents: None,

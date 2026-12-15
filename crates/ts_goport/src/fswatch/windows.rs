@@ -31,9 +31,10 @@
 
 use crate::fswatch::prelude::*;
 
+use goport_cell::once::LazyLock;
 use std::path::Path;
-use std::sync::mpsc;
-use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::sync::mpsc; // `notify` takes a sender of std.
+use std::sync::{Arc, Mutex, Weak};
 
 use notify::Watcher as _;
 use notify::event::{ModifyKind, RenameMode};

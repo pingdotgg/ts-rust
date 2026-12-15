@@ -491,7 +491,7 @@ fn dropped_tables_give_their_memory_back() {
     };
     let (_first, start) = probe();
     let work = |t: u32, random: &mut Random| {
-        for round in 0..size(300, 4) {
+        for round in 0..size(600, 4) {
             let (set, map) = if (t + round).is_multiple_of(4) {
                 (HandleSet::<u32>::shared(), PairMap::<u32>::shared())
             } else {
@@ -513,9 +513,10 @@ fn dropped_tables_give_their_memory_back() {
     };
     on_threads(size(4, 2), 1, work, |_| std::thread::yield_now());
     let (_second, end) = probe();
-    // All arrays of all rounds have about 500 MiB.
+    // The first probe has 64 MiB. The small arrays of all rounds have 330,
+    // and the large ones 160.
     if !cfg!(miri) {
-        assert!(end.abs_diff(start) < units(200 << 20), "the memory is lost");
+        assert!(end.abs_diff(start) < units(128 << 20), "the memory is lost");
     }
 }
 

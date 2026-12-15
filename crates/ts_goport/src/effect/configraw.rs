@@ -15,7 +15,7 @@ use crate::frontend::tspath::path::{
 };
 use crate::options::CompilerOptions;
 use goport_cell::atom::Atom;
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use std::sync::Arc;
 
 // Go: effectconfigraw MergeEffectCompilerOptions

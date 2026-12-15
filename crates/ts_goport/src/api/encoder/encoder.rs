@@ -13,8 +13,9 @@ use crate::api::encoder::prelude::*;
 use crate::ast::source_file_ls::{SourceFileDataKey, new_source_file_data_key};
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::scanner_util::contains_go_string_marker;
+use goport_cell::once::{LazyLock, OnceLock};
 use std::cell::LazyCell;
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::Arc;
 use xxhash_rust::xxh3::xxh3_128;
 
 // Go: api/encoder/encoder.go:16 init
@@ -323,11 +324,15 @@ fn content_hash(source_file: Node) -> u128 {
     let Some(&hash) = file.hash.get() else {
         return 0;
     };
-    let text = file.text();
-    if contains_go_string_marker(text) && hash == xxh3_128(text.as_bytes()) {
-        return xxh3_128(&go_string_bytes(text));
-    }
-    hash
+    // PERF: the search reads the whole text, and an answer can ask for the
+    // hash of the same file for each of its symbols.
+    file.content_hash(|| {
+        let text = file.text();
+        if contains_go_string_marker(text) && hash == xxh3_128(text.as_bytes()) {
+            return xxh3_128(&go_string_bytes(text));
+        }
+        hash
+    })
 }
 
 /// Go `%v` of an `ast.Kind` (the generated stringer): "KindX", or "Kind(N)"
@@ -397,7 +402,7 @@ impl NodeIndexTable {
             let mut idx: Vec<u32> = (0..self.nodes.len() as u32)
                 .filter(|i| self.nodes[*i as usize].is_some())
                 .collect();
-            idx.sort_unstable_by_key(bits);
+            crate::gostd::slices::stable_sort_by_u32(&mut idx, bits);
             idx
         });
         match sorted_idx.binary_search_by_key(&node.bits(), bits) {

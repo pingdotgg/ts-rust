@@ -112,8 +112,8 @@ mod tests {
         let mut types: LinkStore<TypeId> = LinkStore::default();
         for node in nodes {
             assert!(types.try_get(node).is_none());
-            *types.get(node) = TypeId::NIL;
-            assert_eq!(types.try_get(node), Some(&TypeId::NIL));
+            types.set(node, TypeId::NIL);
+            assert_eq!(types.try_get(node), Some(TypeId::NIL));
         }
 
         let mut table = LinkTable::default();

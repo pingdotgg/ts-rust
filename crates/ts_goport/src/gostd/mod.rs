@@ -5,11 +5,10 @@
 //! `golang.org/x/text/collate` and `unicode/norm`, the dispatch-thread `go`
 //! queue, the goroutine stack size, `GOMAXPROCS` and the open-file limit),
 //! the `internal/debug` checks and the backtrace text that takes the place
-//! of a goroutine stack (`backtrace`), and channels (`chan`). See PORTING.md
-//! "Go runtime".
+//! of a goroutine stack (`backtrace`). See PORTING.md "Go runtime". Go
+//! channels are `goport_cell::channel`.
 
 pub mod backtrace;
-pub mod chan;
 pub mod collate;
 pub mod compress;
 pub mod context;

@@ -8,7 +8,7 @@
 use crate::frontend::tsoptions::command_line_option::CompilerOptionsValue as Value;
 use crate::gostd::strings;
 use goport_cell::atom::Atom;
-use indexmap::IndexMap;
+use goport_cell::index_map::IndexMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 // Go: etscore/consts.go

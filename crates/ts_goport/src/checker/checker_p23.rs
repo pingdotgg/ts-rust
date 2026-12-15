@@ -347,12 +347,14 @@ impl Checker {
             let construct_signatures = self.instantiate_signatures(&constructs, d.mapper());
             let target_index_infos = self.get_index_infos_of_type(d.target());
             let index_infos = self.instantiate_index_infos(&target_index_infos, d.mapper());
-            self.set_structured_type_members(
+            let signatures = self.join_signatures(&call_signatures, &construct_signatures);
+            self.set_structured_type_members_ex(
                 t,
                 members,
-                &call_signatures,
-                &construct_signatures,
-                &index_infos,
+                true, /*in_order*/
+                signatures,
+                call_signatures.len(),
+                self.list(&index_infos),
             );
             return;
         }
@@ -572,7 +574,7 @@ impl Checker {
     /// declarations, value declaration, parent, members, exports and export
     /// symbol.
     /// PORT: Go shares one `symbolData`, so a later set on either symbol writes
-    /// both. Here the instance gets a copy (both hold the same tables). The copy
+    /// both. Here the instance has a part of it (`share_data`). It
     /// reads the same as the shared data because no Go setter writes these
     /// fields of a symbol after it can be instantiated: every setter writes a
     /// symbol that its own function made, or a merge or late-bind target before
@@ -588,12 +590,7 @@ impl Checker {
             s.name(),
             CheckFlags::INSTANTIATED | s.check_flags() & kept,
         );
-        result.set_declarations(s.declarations());
-        result.set_value_declaration(s.value_declaration());
-        result.set_members(s.members());
-        result.set_exports(s.exports());
-        result.set_parent(s.parent());
-        result.set_export_symbol(s.export_symbol());
+        result.share_data(s);
         result
     }
 }
@@ -767,6 +764,10 @@ impl Checker {
         // The 'T' in 'keyof T'
         let template_modifiers = self.get_mapped_type_modifiers(t);
         let include = TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE;
+        let keyof = self.is_mapped_type_with_keyof_constraint_declaration(t);
+        // False when a member has not the declarations of the property that it
+        // is made for.
+        let mut in_order = keyof && self.has_plain_property_order(modifiers_type);
         {
             // PORT: Go closure `addMemberForKeyTypeWorker`. It writes `members` (a
             // table handle) and `indexInfos` (captured by `&mut`).
@@ -843,6 +844,8 @@ impl Checker {
                             links.set_synthetic_origin(modifiers_prop);
                             if modifiers_prop.is_some() && should_link_prop_declarations {
                                 prop.set_declarations(modifiers_prop.declarations());
+                            } else {
+                                in_order = false;
                             }
                             members.set(&c.heap, prop_name, prop);
                         }
@@ -891,7 +894,7 @@ impl Checker {
                     add_member_for_key_type_worker(c, key_type, u);
                 });
             };
-            if self.is_mapped_type_with_keyof_constraint_declaration(t) {
+            if keyof {
                 // We have a { [P in keyof T]: X }
                 self.for_each_mapped_type_property_key_type_and_index_signature_key_type(
                     modifiers_type,
@@ -904,7 +907,8 @@ impl Checker {
                 self.for_each_type(lower_bound, &mut add_member_for_key_type);
             }
         }
-        self.set_structured_type_members(t, members, &[], &[], &index_infos);
+        let index_infos = self.list(&index_infos);
+        self.set_structured_type_members_ex(t, members, in_order, List::NIL, 0, index_infos);
     }
 
     // Go: checker/checker.go:21425 getTypeOfMappedSymbol
@@ -1046,7 +1050,7 @@ impl Checker {
                 self.get_signatures_of_type(u, SignatureKind::CALL).to_vec()
             })
             .collect();
-        let mut call_signatures = self.get_union_signatures(&call_signature_lists);
+        let mut call_signatures = self.get_union_signatures(&types, &call_signature_lists);
         if call_signatures.is_empty() {
             call_signatures = self.get_array_member_call_signatures(t);
         }
@@ -1057,7 +1061,7 @@ impl Checker {
                     .to_vec()
             })
             .collect();
-        let construct_signatures = self.get_union_signatures(&construct_signature_lists);
+        let construct_signatures = self.get_union_signatures(&types, &construct_signature_lists);
         let index_infos = self.get_union_index_infos(&types);
         self.set_structured_type_members(
             t,
@@ -1136,8 +1140,10 @@ impl Checker {
     // parameters and may differ in return types. When signatures differ in return types, the resulting return
     // type is the union of the constituent return types.
     // Go: checker/checker.go:21553 getUnionSignatures
+    // PORT: `types` are the types that have the lists.
     pub fn get_union_signatures(
         &mut self,
+        types: &[TypeId],
         signature_lists: &[Vec<SignatureId>],
     ) -> Vec<SignatureId> {
         let mut result: Vec<SignatureId> = Vec::new();
@@ -1208,11 +1214,10 @@ impl Checker {
             // ordering would be non-obvious)
             let master_list = &signature_lists[index_with_length_over_one];
             let mut results: Vec<SignatureId> = master_list.clone();
-            for signatures in signature_lists {
-                // PORT: Go `core.Same` compares slice identity (same backing array
-                // and length). Rust lists are owned copies, so equal contents
-                // stand in for identity.
-                if signatures != master_list {
+            for (i, signatures) in signature_lists.iter().enumerate() {
+                if signatures != master_list
+                    || !self.share_signatures(types[i], types[index_with_length_over_one])
+                {
                     let signature = signatures[0];
                     debug_assert!(
                         signature.is_some(),
@@ -1248,6 +1253,15 @@ impl Checker {
             result = results;
         }
         result
+    }
+
+    /// Go `core.Same` of the equal signature lists of two types: are they one
+    /// slice? A type can take the slice of its base type. An intersection or a
+    /// union makes its own.
+    fn share_signatures(&mut self, a: TypeId, b: TypeId) -> bool {
+        let a = self.get_reduced_apparent_type(a);
+        let b = self.get_reduced_apparent_type(b);
+        a == b || !(a.flags() | b.flags()).intersects(TypeFlags::UNION_OR_INTERSECTION)
     }
 
     // Go: checker/checker.go:21624 combineUnionOrIntersectionMemberSignatures

@@ -180,12 +180,14 @@ macro_rules! scalar_newtype {
 /// read them: `name()` sees all that the value refers to, and
 /// `publish_name` keeps the first value. A third name
 /// (`[ name, publish_name, name_fact: Type = 16; ]`) gives the field as a
-/// `Fact`, which can be in a group (`fact::commit`).
+/// `Fact`, which can be in a group (`fact::commit`). A field with `lazy`
+/// after its offset (`t, set_t: Type = 8, lazy;`) is nil until its value is
+/// computed: see `lazy.rs`.
 #[macro_export]
 macro_rules! heap_struct {
     ($($(#[$meta:meta])* $vis:vis struct $name:ident : ($size:expr)
         $([ $($(#[$lmeta:meta])* $lget:ident, $publish:ident $(, $fact:ident)? : $lty:ty = $loffset:expr;)* ])?
-        { $($(#[$fmeta:meta])* $get:ident, $set:ident : $ty:ty = $offset:expr;)* }
+        { $($(#[$fmeta:meta])* $get:ident, $set:ident : $ty:ty = $offset:expr $(, $lazy:ident)?;)* }
     )*) => {$(
         $(#[$meta])*
         #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -239,12 +241,12 @@ macro_rules! heap_struct {
                 #[inline(always)]
                 pub fn $get(self) -> $ty {
                     const { $crate::list::check_field::<$ty>($offset, $size) };
-                    <$ty as $crate::list::Scalar>::load(self.0, $offset)
+                    $crate::load_field!($ty, self.0, $offset $(, $lazy)?)
                 }
                 #[inline(always)]
                 pub fn $set(self, value: $ty) {
                     const { $crate::list::check_field::<$ty>($offset, $size) };
-                    <$ty as $crate::list::Scalar>::store(self.0, $offset, value);
+                    $crate::store_field!($ty, self.0, $offset, value $(, $lazy)?);
                 }
             )*
             $($(
@@ -260,6 +262,30 @@ macro_rules! heap_struct {
             }
         }
     )*};
+}
+
+/// The read of a field of `heap_struct!`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! load_field {
+    ($ty:ty, $h:expr, $offset:expr) => {
+        <$ty as $crate::list::Scalar>::load($h, $offset)
+    };
+    ($ty:ty, $h:expr, $offset:expr, lazy) => {
+        $crate::lazy::load::<$ty>($h, $offset)
+    };
+}
+
+/// The write of a field of `heap_struct!`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! store_field {
+    ($ty:ty, $h:expr, $offset:expr, $value:expr) => {
+        <$ty as $crate::list::Scalar>::store($h, $offset, $value)
+    };
+    ($ty:ty, $h:expr, $offset:expr, $value:expr, lazy) => {
+        $crate::lazy::store::<$ty>($h, $offset, $value)
+    };
 }
 
 /// The methods of a field in brackets of `heap_struct!`.
@@ -363,10 +389,12 @@ pub fn debug_handle(name: &str, bits: u32, f: &mut std::fmt::Formatter<'_>) -> s
 #[derive(Clone, Copy)]
 pub struct Column<T> {
     object: u32,
-    /// The bytes before the first value, and from one value to the next.
-    first: u32,
-    step: u32,
     len: u32,
+    /// The bytes before the first value, and from one value to the next.
+    // PERF: with `u16` a column and a handle are 16 bytes, so a function
+    // returns the two in registers.
+    first: u16,
+    step: u16,
     value: PhantomData<fn() -> T>,
 }
 
@@ -375,9 +403,9 @@ impl<T: Word> Column<T> {
     pub(crate) fn new(object: u32, first: usize, step: usize, len: usize) -> Self {
         Self {
             object,
-            first: first as u32,
-            step: step as u32,
             len: len as u32,
+            first: first as u16,
+            step: step as u16,
             value: PhantomData,
         }
     }
@@ -401,6 +429,11 @@ impl<T: Word> Column<T> {
         self.object
     }
 
+    /// Value `i`.
+    ///
+    /// # Panics
+    ///
+    /// When there is no value `i`.
     #[inline(always)]
     #[must_use]
     pub fn get(self, i: usize) -> T {
@@ -523,7 +556,7 @@ impl<T> List<T> {
 
 impl<T: Scalar> List<T> {
     /// The offset of element 0.
-    const FIRST: usize = if T::SIZE > 4 { T::SIZE } else { 4 };
+    pub const FIRST: usize = if T::SIZE > 4 { T::SIZE } else { 4 };
 
     /// A list of the elements of `items`; `EMPTY` when there are none.
     pub fn new(heap: &Bump, items: &[T]) -> Self {

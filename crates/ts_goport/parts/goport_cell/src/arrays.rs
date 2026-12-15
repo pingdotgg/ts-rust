@@ -23,7 +23,9 @@ const HEAD: u32 = units(16);
 pub(crate) struct Arrays {
     /// The list of the small ones.
     small: u32,
-    large: Bump,
+    /// One for each large array. One for all would take more pages than the
+    /// arrays need.
+    large: Vec<Bump>,
 }
 
 /// The small arrays that no table has.
@@ -64,14 +66,16 @@ impl Arrays {
     pub(crate) const fn new() -> Self {
         Self {
             small: NIL,
-            large: Bump::new(),
+            large: Vec::new(),
         }
     }
 
     /// `bytes` bytes of zeros.
     pub(crate) fn take(&mut self, bytes: usize) -> u32 {
         if bytes >= LARGE {
-            let array = aligned(&self.large, bytes);
+            let pages = Bump::new();
+            let array = aligned(&pages, bytes);
+            self.large.push(pages);
             // PERF: without it, 100,000 inserts take 1.2 to 1.3 times as
             // long, and a million 1.4 times.
             heap::fill(array, bytes);

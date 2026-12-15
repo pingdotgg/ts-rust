@@ -776,7 +776,7 @@ impl Checker {
                 .set_resolved_type(any_type);
             if t.symbol().is_some() {
                 literal_prop.set_declarations(t.symbol().declarations());
-                literal_prop.set_value_declaration(t.symbol().value_declaration());
+                literal_prop.set_value_declaration(&self.heap, t.symbol().value_declaration());
             }
             members.set(&self.heap, name, literal_prop);
         }
@@ -1545,8 +1545,12 @@ impl Checker {
     }
 
     // Go: checker/inference.go:1634 isSkipDirectInferenceNode
+    // PERF: each checked expression asks, and the set is empty outside the
+    // language service.
+    #[inline(always)]
     pub fn is_skip_direct_inference_node(&self, node: Node) -> bool {
-        self.skip_direct_inference_nodes.contains(&node)
+        !self.skip_direct_inference_nodes.is_empty()
+            && self.skip_direct_inference_nodes.contains(&node)
     }
 }
 

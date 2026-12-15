@@ -20,6 +20,8 @@ pub enum Topic {
     // The flows of a file, with and without the ones of `Effect.fn`.
     Flows,
     FlowsOfCalls,
+    // The generator function of this body.
+    Generator,
     // The Effect types in a type.
     Parsed,
     // The symbol is this export of a module.

@@ -30,7 +30,7 @@
 //! the lightbulb, the quick fix menu and the editor "Refactor..." menu show
 //! the Effect refactors.
 
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 use crate::effect::etscore::{ResolvedEffectPluginOptions, Switch};
 use crate::effect::ls::action::ActionContext;

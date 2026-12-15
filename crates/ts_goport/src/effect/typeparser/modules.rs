@@ -1,11 +1,12 @@
 //! Port of the parts of `internal/typeparser` that know the modules of Effect and
 //! vitest, for example `module_export_reference.go`.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{LazyLock, Mutex};
 
 use crate::effect::typeparser::{EffectKind, EffectMajorVersion, LinkKey, Topic, TypeParser};
 use crate::prelude::*;
+use goport_cell::once::LazyLock;
 
 /// A module of a package. Its file is known by what it exports.
 pub struct Module {
@@ -223,7 +224,7 @@ impl TypeParser<'_> {
         if node.is_nil() {
             return SymbolId::NIL;
         }
-        if let Some(&known) = self.links().reference_symbol.try_get(node) {
+        if let Some(known) = self.links().reference_symbol.try_get(node) {
             return known;
         }
         let mut symbol = self.get_symbol_at_location(node);
@@ -234,7 +235,7 @@ impl TypeParser<'_> {
         if node.kind() == SyntaxKind::Identifier && !is_declaration_name(node) {
             symbol = self.resolve_constant_alias_symbol(symbol);
         }
-        *self.links().reference_symbol.get(node) = symbol;
+        self.links().reference_symbol.set(node, symbol);
         symbol
     }
 

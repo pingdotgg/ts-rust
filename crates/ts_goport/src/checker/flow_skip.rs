@@ -41,11 +41,12 @@
 //! the flow node of a condition which references it mentions, so that a walk
 //! passes most conditions without `narrowType` (`passes_condition`).
 
+use crate::gostd::slices::stable_sort_by;
 use crate::prelude::*;
 use goport_cell::map::HMap;
+use goport_cell::once::OnceLock;
 use smallvec::SmallVec;
 use std::hash::Hasher;
-use std::sync::OnceLock;
 
 const NONE: u32 = u32::MAX;
 
@@ -115,9 +116,11 @@ pub struct FlowSkip {
 
 impl Default for FlowSkip {
     fn default() -> Self {
-        static IS_ON: OnceLock<bool> = OnceLock::new();
         FlowSkip {
-            is_on: *IS_ON.get_or_init(|| std::env::var("GOPORT_FLOWSKIP").as_deref() != Ok("0")),
+            is_on: crate::read_once!(
+                bool,
+                crate::switch::var("GOPORT_FLOWSKIP").as_deref() != Some("0")
+            ),
             has_index: false,
             files: FxHashMap::default(),
             plain_file: None,
@@ -603,6 +606,8 @@ impl Checker {
                     break node.text_name();
                 }
                 SyntaxKind::ThisKeyword => break Name::default(),
+                // Only a part of an optional chain matches through it.
+                SyntaxKind::SatisfiesExpression => {}
                 // No reference matches it.
                 _ => return Some(keys),
             }
@@ -1147,7 +1152,7 @@ impl FileIndex {
                 out.event(ev);
             }
             cand.blocked = out.blocked;
-            out.resolves.sort_unstable_by_key(|r| r.0.bits());
+            stable_sort_by(&mut out.resolves, |a, b| a.0.bits().cmp(&b.0.bits()));
             cand.res_start = res_pool.len() as u32;
             for &(x, bits) in &out.resolves {
                 let merge = res_pool.len() as u32 > cand.res_start;
@@ -1160,20 +1165,22 @@ impl FileIndex {
             cand.alias_start = alias_pool.len() as u32;
             alias_pool.extend_from_slice(&out.aliases);
             cand.alias_end = alias_pool.len() as u32;
-            out.mentions.sort_unstable();
+            stable_sort_by(&mut out.mentions, Ord::cmp);
             out.mentions.dedup();
             for &key in &out.mentions {
                 mention_in.push((key, tin[i]));
                 mention_out.push((key, tout[i]));
             }
-            out.chains.sort_unstable_by_key(|c| (c.0, c.1.bits()));
+            stable_sort_by(&mut out.chains, |a, b| {
+                (a.0, a.1.bits()).cmp(&(b.0, b.1.bits()))
+            });
             out.chains.dedup();
             for &(key, root) in &out.chains {
                 chain_sites.push((key, tin[i], tout[i], root));
             }
         }
-        mention_in.sort_unstable();
-        mention_out.sort_unstable();
+        stable_sort_by(&mut mention_in, Ord::cmp);
+        stable_sort_by(&mut mention_out, Ord::cmp);
         let mut mention_range = FxHashMap::default();
         let mut start = 0;
         while start < mention_in.len() {
@@ -1187,7 +1194,7 @@ impl FileIndex {
         }
         let mention_in = mention_in.into_iter().map(|e| e.1).collect();
         let mention_out = mention_out.into_iter().map(|e| e.1).collect();
-        chain_sites.sort_unstable_by_key(|s| (s.0, s.1));
+        stable_sort_by(&mut chain_sites, |a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         FileIndex {
             flows,
             numbers,
@@ -1684,8 +1691,9 @@ impl Checker {
         if cand.call.is_some() {
             // getTypeAtFlowCall (flow.go:288): a cached "none" effects
             // signature continues; a real one nests or reads a return type.
+            // A lookup that still runs can set the signature again.
             let signature = self.find_signature_links(cand.call).effects_signature();
-            if signature.is_nil() {
+            if signature.is_nil() || self.effects_lookups != 0 {
                 return Settle::Unsettled;
             }
             if signature != self.unknown_signature {
@@ -2079,6 +2087,8 @@ mod tests {
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
             checker.flow_skip.verify.is_on = true;
+            // A late checker of the test process has no bit of its own.
+            checker.flow_bit = crate::ast::checker_bit(19);
             let ctx = crate::gostd::context::background();
             let codes: Vec<i32> = checker
                 .get_diagnostics(&ctx, file, false)
@@ -2260,5 +2270,73 @@ mod tests {
         let (codes, trace) = check_with_skip("switch_true", source, r#""strict": true"#);
         assert_eq!(codes, Vec::<i32>::new());
         assert_eq!(skipped_at(&trace, source, "return x", "x"), vec![false]);
+    }
+
+    /// `isReachableFlowNode` can start another lookup of the same flow node,
+    /// and the answers can differ: the type of `C.fail` (or the return type
+    /// of `u`) is not known yet in the inner one. In Go the outer answer
+    /// counts, which comes last.
+    #[test]
+    fn the_last_reachability_answer_counts() {
+        let options = r#""strict": true, "allowUnreachableCode": false"#;
+        let source = "declare const c: boolean;\n\
+            class Base { static fail(): never { throw 0; } }\n\
+            function early() { return z; }\n\
+            C.fail();\n\
+            if (c) { }\n\
+            let k: number | string = 1;\n\
+            const z = k;\n\
+            let B = Base;\n\
+            class C extends B { }\n\
+            const q: number = z;\n\
+            early();\n";
+        let (codes, _) = check_with_skip("last_answer", source, options);
+        assert_eq!(codes, vec![2449, 7027, 7027, 2322]);
+        let source = "declare const c: boolean;\n\
+            function f() { return c ? z : 1; }\n\
+            declare const u: (() => never) | typeof n;\n\
+            const z = (u(), z);\n\
+            const y = f();\n\
+            function die(x: unknown): never { throw 0; }\n\
+            if (c) { }\n\
+            const g = () => y;\n\
+            const n = () => die(g());\n";
+        let (codes, _) = check_with_skip("last_answer_2", source, options);
+        assert_eq!(
+            codes,
+            vec![7023, 2577, 7022, 2448, 7027, 7022, 7027, 7023, 7023]
+        );
+    }
+
+    /// The index keeps that a call has no effects signature. `C.as` has none
+    /// yet while the type of `B` is made, and narrows `v` later.
+    #[test]
+    fn an_effects_signature_of_a_running_lookup_is_not_kept() {
+        let source = "declare let v: string | number, w: string | number;\n\
+            class Base { static as(x: unknown): asserts x is string { } }\n\
+            function early() { return z; }\n\
+            C.as(v);\n\
+            let k: number | string = 1;\n\
+            const z = k;\n\
+            let B = (w, w, Base);\n\
+            class C extends B { }\n\
+            const s: string = v;\n";
+        let (codes, _) = check_with_skip("running_lookup", source, r#""strict": true"#);
+        assert_eq!(codes, vec![2449, 2695, 2695]);
+    }
+
+    /// The parts of an optional chain match through `satisfies`, which other
+    /// operands do not (flow.go:1620). Two names can have the same bit in
+    /// `Mentions`, so there is more than one condition.
+    #[test]
+    fn satisfies_in_an_optional_chain_narrows() {
+        let source = "declare const a: { b: { c?: { d: number } } };\n\
+            declare const k: number, l: number, m: number, n: number;\n\
+            if ((a.b satisfies object).c?.d === k) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === l) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === m) { a.b.c.d; }\n\
+            if ((a.b satisfies object).c?.d === n) { a.b.c.d; }\n";
+        let (codes, _) = check_with_skip("satisfies_chain", source, r#""strict": true"#);
+        assert_eq!(codes, Vec::<i32>::new());
     }
 }

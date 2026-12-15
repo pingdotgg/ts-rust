@@ -20,10 +20,12 @@ use crate::frontend::parser::ExternalModuleIndicatorOptions;
 use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
 use crate::prelude::*;
+use crate::switch::{OfThreads, Threads};
+use goport_cell::once::OnceLock;
 use std::borrow::Cow;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(not(target_family = "wasm"))]
 use std::{
     collections::VecDeque,
@@ -170,7 +172,7 @@ struct CheckerPool {
     #[cfg(not(target_family = "wasm"))]
     threads: Vec<std::thread::JoinHandle<()>>,
     #[cfg(not(target_family = "wasm"))]
-    workers: Vec<crate::gostd::chan::Sender<Job>>,
+    workers: Vec<goport_cell::channel::Sender<Job>>,
     /// wasm has one thread: the checkers stay on the loading thread, and
     /// each job runs when it is sent (`send_thread_job`).
     #[cfg(target_family = "wasm")]
@@ -182,7 +184,7 @@ struct CheckerPool {
     /// Fast mode: the split for the first check pass, until it starts.
     split: Option<fast_check::Split>,
     /// Fast mode: the first check pass.
-    pass: Option<Arc<fast_check::Pass>>,
+    pass: Option<OfThreads<fast_check::Pass>>,
     /// Fast mode: a checker had a job before the first check pass (the
     /// signatures of an incremental build), so the checkers are not equal.
     worked: bool,
@@ -205,19 +207,19 @@ impl CheckerPool {
     /// at process exit a worker that is still freeing just stops.
     fn shut_down_in_background(self) {
         let threads = self.stop();
-        if threads.is_empty() {
+        if threads.is_empty() || cfg!(target_family = "wasm") {
             return;
         }
         // A thread joins the workers, so each worker stack is freed when the
         // worker ends (as with a detached thread), and
         // `wait_for_background_releases` can wait for the joins.
-        let reaper = std::thread::spawn(move || {
+        let reaper = std::thread::spawn(crate::core::thread_main(move || {
             for thread in threads {
                 // A job panic stays in its job result, so a worker ends
                 // normally.
                 let _ = thread.join();
             }
-        });
+        }));
         let mut reapers = BACKGROUND_STOPS
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -369,7 +371,7 @@ impl EmitPoolSender {
         f: impl FnOnce() -> R + Send + 'static,
         push: fn(&mut VecDeque<Job>, Job),
     ) -> EmitPoolJob<R> {
-        let (sender, receiver) = crate::gostd::chan::channel();
+        let (sender, receiver) = goport_cell::channel::channel();
         let token = Arc::clone(&self.token);
         let job: Job = Box::new(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
@@ -408,12 +410,9 @@ fn emit_thread_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    static ENV: OnceLock<Option<usize>> = OnceLock::new();
     let set = match TEST_EMIT_THREADS.load(Ordering::Relaxed) {
-        usize::MAX => *ENV.get_or_init(|| {
-            std::env::var("GOPORT_EMIT_THREADS")
-                .ok()
-                .and_then(|value| value.parse::<usize>().ok())
+        usize::MAX => crate::read_once!(Option<usize>, {
+            crate::switch::var("GOPORT_EMIT_THREADS").and_then(|value| value.parse::<usize>().ok())
         }),
         count => Some(count),
     };
@@ -520,7 +519,7 @@ type JobResult<R> = std::thread::Result<R>;
 
 /// Where the result of a job arrives (`send_thread_job`, `job_result`).
 #[cfg(not(target_family = "wasm"))]
-type JobReceiver<R> = crate::gostd::chan::Receiver<JobResult<R>>;
+type JobReceiver<R> = goport_cell::channel::Receiver<JobResult<R>>;
 
 /// wasm: the result of a job, which ran when it was sent
 /// (`send_thread_job`). With no channel, the module has no channel code
@@ -656,8 +655,10 @@ impl TablesSlot {
 /// keeps its tables, as before lsshells M2a (for A/B runs, and as a field
 /// fallback). Read once.
 fn keep_version_tables() -> bool {
-    static KEEP: OnceLock<bool> = OnceLock::new();
-    *KEEP.get_or_init(|| std::env::var("GOPORT_KEEP_VERSION_TABLES").is_ok_and(|v| v == "1"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_KEEP_VERSION_TABLES").is_some_and(|v| v == "1")
+    )
 }
 
 thread_local! {
@@ -1104,12 +1105,15 @@ pub fn bind_all() {
             .filter(|file| file.file_bind.get().is_none())
             .map(|file| file.root)
             .collect();
-        for file in std::mem::take(&mut *bound_after_parse()) {
-            file.install();
+        if !cfg!(target_family = "wasm") {
+            for file in std::mem::take(&mut *bound_after_parse()) {
+                file.install();
+            }
         }
         let new_files = files.clone();
         files.retain(|&file| !source_file_is_bound(file));
-        if program.single_threaded() {
+        // wasm has one thread.
+        if program.single_threaded() || cfg!(target_family = "wasm") {
             // Go `core.singleThreadedWorkGroup` runs the queued binds
             // last-queued-first (core/workgroup.go:67).
             for &file in files.iter().rev() {
@@ -1179,17 +1183,12 @@ fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
 // first program of the query chain build (`tsc -b`, 445 files, 27 root
 // tasks) bound in 5.6 ms less wall time on 16 bind threads than on 4.
 fn bind_thread_count(files: usize) -> usize {
-    // wasm has one thread.
-    if cfg!(target_family = "wasm") {
-        return 1;
-    }
     #[cfg(test)]
     if let Some(count) = TEST_BIND_THREADS.get() {
         return count;
     }
-    if let Some(count) = std::env::var("GOPORT_BIND_THREADS")
-        .ok()
-        .and_then(|value| value.parse().ok())
+    if let Some(count) =
+        crate::switch::var("GOPORT_BIND_THREADS").and_then(|value| value.parse().ok())
     {
         return count;
     }
@@ -1269,7 +1268,7 @@ where
     let f: Box<dyn FnOnce() -> T + Send + 'scope> = Box::new(f);
     std::thread::Builder::new()
         .name(name.to_string())
-        .spawn_scoped(scope, f)
+        .spawn_scoped(scope, crate::core::thread_main(f))
         .ok()
 }
 
@@ -1460,7 +1459,9 @@ struct BindQueue {
 impl BindQueue {
     fn new(files: &[Node]) -> Self {
         let mut files = files.to_vec();
-        files.sort_by_cached_key(|&file| std::cmp::Reverse(source_file(file).node_count));
+        crate::gostd::slices::stable_sort_by_u32(&mut files, |&file| {
+            !(source_file(file).node_count as u32)
+        });
         BindQueue {
             files,
             next: AtomicUsize::new(0),
@@ -1485,7 +1486,7 @@ impl BindQueue {
 
 /// The threads of a parallel bind (`bind_all`).
 struct BindThreads {
-    queue: Arc<BindQueue>,
+    queue: OfThreads<BindQueue>,
     threads: Vec<std::thread::JoinHandle<Vec<BoundFile>>>,
 }
 
@@ -1497,11 +1498,11 @@ impl BindThreads {
     /// Starts the bind of `files` on `bind_thread_count` threads, less the
     /// thread that calls `finish`.
     fn start(files: &[Node]) -> Self {
-        let queue = Arc::new(BindQueue::new(files));
+        let queue = OfThreads::new(BindQueue::new(files));
         let count = bind_thread_count(files.len()).min(files.len());
         let threads = (1..count)
             .map(|_| {
-                let queue = Arc::clone(&queue);
+                let queue = queue.clone();
                 let seed = WorkerSeed::take_unbuilt();
                 crate::core::GoThread::new()
                     .stack_size(crate::gostd::stack::max_stack_size())
@@ -1563,21 +1564,21 @@ fn bound_after_parse() -> std::sync::MutexGuard<'static, Vec<BoundFile>> {
 
 /// True when this process has no early bind: `GOPORT_EARLY_BIND=0`.
 fn early_bind_is_off() -> bool {
-    std::env::var_os("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
+    crate::switch::var("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
 }
 
 /// Turns `bind_after_parse` on. Call it before the one load of a `tsc`
 /// process with `options`.
 pub(crate) fn start_bind_after_parse(options: &CompilerOptions) {
-    // A trace has the binds that `bind_all` makes. On wasm the stack is
-    // smaller, and `bind_after_parse` cannot catch a panic.
-    let on =
-        !cfg!(target_family = "wasm") && options.generate_trace.is_empty() && !early_bind_is_off();
+    // A trace has the binds that `bind_all` makes.
+    let on = options.generate_trace.is_empty() && !early_bind_is_off();
     BIND_AFTER_PARSE.store(on, Ordering::Relaxed);
 }
 
 pub(crate) fn binds_after_parse() -> bool {
-    BIND_AFTER_PARSE.load(Ordering::Relaxed)
+    // On wasm the stack is smaller, and `bind_after_parse` cannot catch a
+    // panic.
+    !cfg!(target_family = "wasm") && BIND_AFTER_PARSE.load(Ordering::Relaxed)
 }
 
 /// Binds `file`, which this thread just parsed and no other code has seen,
@@ -1625,7 +1626,11 @@ pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
 // PERF: the binds run while this thread makes the program state and the
 // syntactic diagnostics.
 pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
-    if single_threaded() || crate::tracing::get().is_some() || early_bind_is_off() {
+    if cfg!(target_family = "wasm")
+        || single_threaded()
+        || crate::tracing::get().is_some()
+        || early_bind_is_off()
+    {
         return;
     }
     let options = &prog().options;
@@ -2729,7 +2734,7 @@ fn restart_checkers() {
 fn start_checkers(count: usize) -> CheckerPool {
     let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
         .map(|index| {
-            let (sender, receiver) = crate::gostd::chan::channel::<Job>();
+            let (sender, receiver) = goport_cell::channel::channel::<Job>();
             let seed = WorkerSeed::take();
             let thread = crate::core::GoThread::new()
                 .name(format!("checker-{index}"))
@@ -2913,7 +2918,7 @@ fn send_thread_job<R: Send + 'static>(
     index: usize,
     f: impl FnOnce() -> R + Send + 'static,
 ) -> JobReceiver<R> {
-    let (sender, receiver) = crate::gostd::chan::channel();
+    let (sender, receiver) = goport_cell::channel::channel();
     with_pool(|pool| {
         let job: Job = Box::new(move || {
             let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
@@ -3121,7 +3126,7 @@ fn for_each_checker_group_do(
 // the results are the same as with an immediate wait.
 struct PendingCheckerGroup {
     /// Fast mode: the pass that checks the files, and its check of a file.
-    pass: Option<(Arc<fast_check::Pass>, fast_check::Check)>,
+    pass: Option<(OfThreads<fast_check::Pass>, fast_check::Check)>,
     files: Arc<Vec<Node>>,
     receivers: Vec<JobReceiver<Vec<(usize, Vec<Diagnostic>)>>>,
 }
@@ -3155,10 +3160,10 @@ fn start_checker_group_do(
     if !cfg!(target_family = "wasm")
         && let Some(split) = with_pool(|pool| pool.split.take())
     {
-        let pass = Arc::new(fast_check::Pass::new(Arc::clone(&files), &split));
-        with_pool(|pool| pool.pass = Some(Arc::clone(&pass)));
+        let pass = OfThreads::new(fast_check::Pass::new(Arc::clone(&files), &split));
+        with_pool(|pool| pool.pass = Some(pass.clone()));
         for index in 0..count {
-            let pass = Arc::clone(&pass);
+            let pass = pass.clone();
             // The result comes from `Pass::wait`.
             drop(send_thread_job(index, move || pass.run(index, cb)));
         }
@@ -4016,15 +4021,15 @@ fn apply_content_mapper_diagnostic_directives(
 
 // Go: compiler/program.go:1616 getDiagnosticsWithPrecedingDirectives
 // PORT: Go returns a map by line; its iteration order is random and the
-// caller sorts the result later. A BTreeMap gives a fixed order.
+// caller sorts the result later. A `SortedMap` gives a fixed order.
 fn get_diagnostics_with_preceding_directives(
     source_file: Node,
     diags: Vec<Diagnostic>,
 ) -> (
     Vec<Diagnostic>,
-    std::collections::BTreeMap<i32, CommentDirective>,
+    goport_cell::sorted_map::SortedMap<i32, CommentDirective>,
 ) {
-    let mut directives_by_line = std::collections::BTreeMap::new();
+    let mut directives_by_line = goport_cell::sorted_map::SortedMap::new();
     let info = source_file_info(source_file);
     if info.comment_directives.is_empty() {
         return (diags, directives_by_line);
