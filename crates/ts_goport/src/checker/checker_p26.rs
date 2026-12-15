@@ -1102,7 +1102,7 @@ impl Checker {
     // Go: checker/checker.go:24484 getEnumMemberValue
     pub fn get_enum_member_value(&mut self, node: Node) -> EvaluatorResult {
         self.compute_enum_member_values(node.parent());
-        self.enum_member_links(node).value.clone()
+        self.enum_member_value(node)
     }
 
     // Go: checker/checker.go:24489 createComputedEnumType
@@ -1133,12 +1133,9 @@ impl Checker {
 
     // Go: checker/checker.go:24510 computeEnumMemberValues
     pub fn compute_enum_member_values(&mut self, node: Node) {
-        let node_links = self.node_links(node);
-        if !(node_links
-            .flags()
-            .intersects(NodeCheckFlags::ENUM_VALUES_COMPUTED))
-        {
-            node_links.set_flags(node_links.flags() | NodeCheckFlags::ENUM_VALUES_COMPUTED);
+        if self.get(EnumValues(node)) == 0 {
+            let frame = self.begin();
+            self.set_unfinished(EnumValues(node), 1);
             let mut auto_value: Option<Number> = Some(Number::new(0.0));
             let mut previous = Node::NIL;
             for member in node.members() {
@@ -1147,7 +1144,7 @@ impl Checker {
                     Some(LiteralValue::Number(value)) => Some(*value),
                     _ => None,
                 };
-                self.enum_member_links(member).value = result;
+                self.set_enum_member_value(member, result);
                 if let Some(value) = number_value {
                     let next_value = value + Number::new(1.0);
                     auto_value = Some(next_value);
@@ -1156,6 +1153,7 @@ impl Checker {
                 }
                 previous = member;
             }
+            let _ = self.finish(frame, EnumValues(node), 1);
         }
     }
 

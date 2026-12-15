@@ -760,12 +760,14 @@ impl Checker {
                     return c;
                 }
             } else {
-                let one_is_instantiation = (t1.object_flags().0 ^ t2.object_flags().0)
+                // One of them is an instantiation expression type. Its order to
+                // the other one is by symbol: declaration, name, id. Its order to
+                // its own kind is by declaration, then by expression. All of its
+                // kind have one symbol name, so the two orders only disagree
+                // when the other type has that name too (see `union_runs`).
+                if (t1.object_flags().0 ^ t2.object_flags().0)
                     & ObjectFlags::INSTANTIATION_EXPRESSION_TYPE.0
-                    != 0;
-                if one_is_instantiation
-                    && t1.symbol().is_some()
-                    && t2.symbol().is_some()
+                    != 0
                     && t1.symbol().name() == t2.symbol().name()
                 {
                     self.type_order.not_transitive.set(true);
@@ -1828,7 +1830,8 @@ type U = I & M & O;
     /// Each arm of `compare_types`, and the ties: two interfaces with one
     /// name, references to one generic type, intersections with the same
     /// first member, string literals with a long shared prefix, objects
-    /// with no symbol (tuples), instantiations of one anonymous type.
+    /// with no symbol (tuples), instantiations of one anonymous type,
+    /// instantiation expression types beside other object types.
     const SOURCE: &str = r#"
 interface A { a: 1 }
 interface B { b: 1 }
@@ -1913,10 +1916,14 @@ type T69 = Promise<A> | Promise<B> | Array<A> | Array<B> | [A] | [B, A];
 type T70 = (A & B) | (A & { z: 1 }) | (Abcdefghijklmn1 & B) | (B & Abcdefghijklmn2);
 type T71 = "abcdefghijklmnop1" | "abcdefghijklmnop2" | `x${string}` | `x${number}`;
 type T72 = { x: 1 } | { y: 2 } | ReturnType<typeof f<string>> | ReturnType<typeof f<number>>;
+type T73 = typeof f;
+type T74 = typeof f<string>;
+type T75 = typeof f<number>;
+type T76 = typeof f<boolean> | [string] | {} | { x: 1 };
 "#;
 
-    /// `compare_types` is a strict total order on the types of `SOURCE`. A
-    /// run merge needs that.
+    /// `compare_types` is a strict total order on the types of `SOURCE`. A run
+    /// merge needs that.
     #[test]
     fn union_sort_key_agrees_with_compare_types() {
         with_alias_types(SOURCE, |c, types| {
@@ -1941,12 +1948,17 @@ type T72 = { x: 1 } | { y: 2 } | ReturnType<typeof f<string>> | ReturnType<typeo
     /// `CompareTypes`, once each.
     fn go_union_members(c: &Checker, sources: &[TypeId]) -> Vec<TypeId> {
         let mut types = Vec::new();
+        let mut last = TypeId::NIL;
         for &t in sources {
+            if t == last {
+                continue;
+            }
             if t.flags().intersects(TypeFlags::UNION) {
                 types.extend(t.types());
             } else if !t.flags().intersects(TypeFlags::NEVER) {
                 types.push(t);
             }
+            last = t;
         }
         sort_stable_func(&mut types, |&a, &b| c.compare_types(a, b));
         types.dedup();
@@ -2014,6 +2026,50 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
         types.sort_unstable_by_key(|t| t.id());
         types.dedup();
         types
+    }
+
+    /// Go compares two instantiation expression types by expression. It
+    /// compares one of them and a spread, which can have its symbol, by
+    /// symbol. So Go's order can have a cycle. No merge runs then, and a
+    /// union has the list of Go's sort.
+    #[test]
+    fn spread_of_an_instantiation_expression_is_sorted_as_go() {
+        const SPREAD: &str = r#"
+declare function f<T>(x: T): T;
+declare namespace f { export const p: 1; }
+declare const c: boolean;
+const s = f<string>;
+const n = f<number>;
+function spread<T>(t: T) { return { ...t, ...(c ? s : {}) }; }
+type S = typeof s;
+type N = typeof n;
+type Copy = ReturnType<typeof spread>;
+"#;
+        with_alias_types(SPREAD, |c, types| {
+            let (s, n) = (types[0], types[1]);
+            let copy = *types
+                .iter()
+                .find(|&&t| t != s && t.symbol() == s.symbol())
+                .expect("a spread with the symbol of `s`");
+            assert!(!c.type_order.not_transitive.get());
+            // The later expression gets the lower symbol id.
+            assert!(get_symbol_id(n.symbol()) < get_symbol_id(s.symbol()));
+            for (a, b) in [(copy, s), (s, n), (n, copy)] {
+                assert!(c.compare_types(a, b) < 0, "{a:?} {b:?}");
+            }
+            for list in [
+                [copy, s, n],
+                [copy, n, s],
+                [s, copy, n],
+                [s, n, copy],
+                [n, copy, s],
+                [n, s, copy],
+            ] {
+                let go = go_union_members(c, &list);
+                let (set, _, ordered) = c.add_types_to_union(&list);
+                assert_eq!((&set[..], ordered), (&go[..], false), "{list:?}");
+            }
+        });
     }
 
     /// Long lists with many repeated types and unions have Go's members.

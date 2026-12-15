@@ -50,7 +50,8 @@ fn chain(code: u64) -> usize {
     (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - CHAINS.ilog2())) as usize
 }
 
-/// A value that is not final, for the place `P`. A place has at most one.
+/// A value that is not final, for the place `P`. A computation has at most one
+/// for a place. It hides the ones of the computations around it.
 #[derive(Clone, Copy, Debug)]
 pub struct Private<P> {
     /// A number that no other place has.
@@ -74,12 +75,20 @@ pub struct Group<P> {
     start: Time,
 }
 
+/// A computation between `begin` and `end`.
+#[derive(Debug)]
+struct Running {
+    start: Time,
+    /// `low` of its caller.
+    outer: Time,
+    /// The number of private values that are older.
+    older: usize,
+}
+
 /// A statement between `begin_statement` and `end_statement`.
 #[derive(Debug)]
 #[must_use]
 pub struct Statement {
-    /// The number of private values that are older.
-    older: usize,
     /// The statement around it is lost.
     outer_lost: bool,
 }
@@ -102,11 +111,11 @@ pub struct Frames<P> {
     /// The running statement is lost.
     lost: bool,
     low: Cell<Time>,
+    /// See `reads`.
+    reads: Cell<u64>,
     /// The start of the newest computation.
     time: Time,
-    /// The running computations: the start of each one, and `low` of its
-    /// caller.
-    running: Vec<(Time, Time)>,
+    running: Vec<Running>,
     /// The private values, oldest first.
     privates: Vec<Private<P>>,
     /// The newest private value of each chain: its number from 1, or 0.
@@ -124,6 +133,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             on,
             lost: false,
             low: Cell::new(FINAL),
+            reads: Cell::new(0),
             time: if on { 0 } else { FINAL },
             running: Vec::new(),
             privates: Vec::new(),
@@ -156,16 +166,28 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// `time`.
     #[inline(always)]
     pub fn depends_on(&self, time: Time) {
-        if time < self.low.get() {
-            self.low.set(time);
+        if time != FINAL {
+            self.low.set(self.low.get().min(time));
+            self.reads.set(self.reads.get() + 1);
         }
+    }
+
+    /// Moves when unfinished state is read.
+    #[inline(always)]
+    #[must_use]
+    pub fn reads(&self) -> u64 {
+        self.reads.get()
     }
 
     /// A computation starts. Before it makes unfinished state.
     #[inline]
     pub fn begin(&mut self) {
         self.time += 1;
-        self.running.push((self.time, self.low.replace(FINAL)));
+        self.running.push(Running {
+            start: self.time,
+            outer: self.low.replace(FINAL),
+            older: self.privates.len(),
+        });
     }
 
     /// The start of the running computation.
@@ -175,16 +197,24 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// When no computation runs. `end` and `end_statement` too.
     #[must_use]
     pub fn start(&self) -> Time {
-        self.running.last().expect("a computation runs").0
+        self.running.last().expect("a computation runs").start
     }
 
     /// The running computation ends. When it gives back a group, its values
     /// are final and in no list.
     #[inline]
     pub fn end(&mut self) -> Option<Group<P>> {
-        let (start, outer) = self.running.pop().expect("a computation runs");
+        let Running {
+            start,
+            outer,
+            older,
+        } = self.running.pop().expect("a computation runs");
         let low = self.low.replace(outer);
         if low == FINAL {
+            debug_assert!(
+                self.privates[older..].iter().all(|made| made.low < start),
+                "a statement has left a final value"
+            );
             return None;
         }
         if low < start {
@@ -192,27 +222,35 @@ impl<P: Copy + PartialEq> Frames<P> {
             self.depends_on(low);
             return None;
         }
-        // These are all that were made since `start`: a value that was made
-        // before depends on something older than itself.
-        let older = self
-            .privates
-            .iter()
-            .rposition(|private| private.low < start);
-        self.take(older.map_or(0, |i| i + 1), start)
+        self.take(older, start, low)
     }
 
     /// Takes the private values from `older` on out of the list. Those that
-    /// say "this is being computed" are dropped.
-    fn take(&mut self, older: usize, start: Time) -> Option<Group<P>> {
+    /// depend on something before `start` stay there: a statement inside of the
+    /// computation has left them, or the computation depends on it (`low`).
+    fn take(&mut self, older: usize, start: Time, low: Time) -> Option<Group<P>> {
         let mut values = Vec::with_capacity(self.privates.len() - older);
         while self.privates.len() > older {
             let private = self.privates.pop().expect("there is one");
             self.heads[chain(private.code)] = private.next;
+            // This value hides an older one of a computation that has ended.
+            if let Some(at) = self.find(private.code).filter(|&at| at >= older) {
+                self.privates[at].value = 0;
+            }
             if private.value != 0 && !private.unfinished {
                 values.push(private);
             }
         }
         values.reverse();
+        if values.iter().any(|private| private.low.min(low) < start) {
+            values.retain(|&private| {
+                let low = private.low.min(low);
+                if low < start {
+                    self.add(Private { low, ..private });
+                }
+                low >= start
+            });
+        }
         (!values.is_empty()).then_some(Group { values, start })
     }
 
@@ -221,7 +259,6 @@ impl<P: Copy + PartialEq> Frames<P> {
     pub fn begin_statement(&mut self) -> Statement {
         self.begin();
         Statement {
-            older: self.privates.len(),
             outer_lost: std::mem::replace(&mut self.lost, false),
         }
     }
@@ -234,32 +271,25 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// See `start`.
     #[inline]
     pub fn end_statement(&mut self, statement: Statement) -> Ended<P> {
-        let (start, outer) = self.running.pop().expect("a statement runs");
+        let Running {
+            start,
+            outer,
+            older,
+        } = self.running.pop().expect("a statement runs");
         let low = self.low.replace(outer);
-        let lost = std::mem::replace(&mut self.lost, statement.outer_lost);
-        if low == FINAL {
-            return Ended::Final;
-        }
-        let made = self.take(statement.older, start);
-        if lost {
+        if std::mem::replace(&mut self.lost, statement.outer_lost) {
+            let _ = self.take(older, 0, FINAL);
             self.drop_memos();
             return Ended::Lost;
         }
-        let Some(group) = made else {
-            return Ended::Final;
-        };
-        if low >= start {
-            return Ended::Group(group);
-        }
         // A computation that stopped at a limit is never final, and so is each
-        // value that was made in it.
-        for private in group.values {
-            self.add(Private {
-                low: private.low.min(low),
-                ..private
-            });
+        // value that was made in it: `low` lowers theirs. But a statement
+        // inside can have left values that depend on this one, and `low` does
+        // not say so.
+        match self.take(older, start, low) {
+            Some(group) => Ended::Group(group),
+            None => Ended::Final,
         }
-        Ended::Final
     }
 
     /// The commit of `group` was lost. `known` says for each of its values
@@ -317,7 +347,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// empty.
     pub fn clear(&mut self) {
         debug_assert!(self.running.is_empty(), "a computation runs");
-        let _ = self.take(0, 0);
+        let _ = self.take(0, 0, FINAL);
         self.dead.clear();
     }
 
@@ -382,27 +412,32 @@ impl<P: Copy + PartialEq> Frames<P> {
         self.depends_on(self.time);
     }
 
-    /// The place has no private value any more.
+    /// The place has no private value any more, for the running computation.
     pub fn forget(&mut self, code: u64, place: P) {
-        self.put_with(code, place, 0, FINAL, false);
+        if self.find(code).is_some() {
+            self.put_with(code, place, 0, FINAL, false);
+        }
     }
 
     fn put_with(&mut self, code: u64, place: P, value: u32, low: Time, unfinished: bool) {
-        if let Some(at) = self.find(code) {
-            let private = &mut self.privates[at];
-            debug_assert!(private.place == place, "two places have one code");
-            private.value = value;
-            private.low = low;
-            private.unfinished = unfinished;
-        } else if value != 0 {
-            self.add(Private {
-                code,
-                place,
-                value,
-                next: 0,
-                low,
-                unfinished,
-            });
+        let private = Private {
+            code,
+            place,
+            value,
+            next: 0,
+            low,
+            unfinished,
+        };
+        let older = self.running.last().map_or(0, |running| running.older);
+        if let Some(at) = self.find(code).filter(|&at| at >= older) {
+            let old = &mut self.privates[at];
+            debug_assert!(old.place == place, "two places have one code");
+            *old = Private {
+                next: old.next,
+                ..private
+            };
+        } else {
+            self.add(private);
         }
     }
 

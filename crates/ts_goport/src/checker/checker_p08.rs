@@ -1309,11 +1309,16 @@ impl Checker {
         if let Some(&(cached_type, low)) = self.flow_type_cache.get(&node) {
             if cached_type.is_some() {
                 self.depends_on(low);
+                // Some checks run with this cache empty.
+                self.infer_memo.unsettled += 1;
                 return cached_type;
             }
         }
         let start_invocation_count = self.flow_invocation_count;
+        let save_reader = self.flow_count_reader;
+        self.flow_count_reader = start_invocation_count;
         let t = self.check_expression_ex(node, CheckMode::TYPE_ONLY);
+        self.flow_count_reader = save_reader;
         // If control flow analysis was required to determine the type, it is worth caching.
         if self.flow_invocation_count != start_invocation_count {
             // PORT: Go lazily makes the nil map; the Rust map always exists.
@@ -1345,12 +1350,14 @@ impl Checker {
             if is_call_chain(expr) {
                 return self.get_return_type_of_single_non_generic_signature_of_call_chain(expr);
             }
-            let func_type = self.check_non_null_expression(expr.expression());
+            let func_type = self.check_callee(expr.expression());
+            let func_type = self.check_non_null_type(func_type, expr.expression());
             return self
                 .get_return_type_of_single_non_generic_signature(func_type, SignatureKind::CALL);
         }
         if is_new_expression(expr) {
-            let func_type = self.check_non_null_expression(expr.expression());
+            let func_type = self.check_callee(expr.expression());
+            let func_type = self.check_non_null_type(func_type, expr.expression());
             return self.get_return_type_of_single_non_generic_signature(
                 func_type,
                 SignatureKind::CONSTRUCT,

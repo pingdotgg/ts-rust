@@ -415,7 +415,6 @@ impl Checker {
         sig.resolved_return_type().init(resolved_return_type);
         sig.resolved_type_predicate().init(resolved_type_predicate);
         sig.set_min_argument_count(min_argument_count);
-        sig.set_resolved_min_argument_count(-1);
         sig
     }
 

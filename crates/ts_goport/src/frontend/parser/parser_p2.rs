@@ -1846,6 +1846,7 @@ impl<'a> Parser<'a> {
         self.parse_semicolon();
         self.context_flags = save_context_flags;
         self.statement_has_await_identifier = save_has_await_identifier;
+        self.export_statements += 1;
         let node = self.factory.new_export_assignment(
             modifiers,
             is_export_equals,
@@ -1929,6 +1930,7 @@ impl<'a> Parser<'a> {
         self.parse_semicolon();
         self.context_flags = save_context_flags;
         self.statement_has_await_identifier = save_has_await_identifier;
+        self.export_statements += 1;
         let node = self.factory.new_export_declaration(
             modifiers,
             is_type_only,

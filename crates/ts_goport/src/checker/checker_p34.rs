@@ -29,6 +29,35 @@ const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::UNION)
     .union(TypeFlags::INTERSECTION);
 
+/// PERF, not in Go: a small table of answers that another evaluation gives
+/// again, with no effect (see `Checker::effects`). An answer takes the slot of
+/// its hash.
+pub(crate) struct SettledAnswers<T>([((u32, u32), T); 256]);
+
+impl<T: Copy + Default> Default for SettledAnswers<T> {
+    fn default() -> Self {
+        Self([Default::default(); 256])
+    }
+}
+
+impl<T: Copy> SettledAnswers<T> {
+    #[inline]
+    fn slot((a, b): (u32, u32)) -> usize {
+        (a.wrapping_add(b.rotate_left(16)).wrapping_mul(0x9E37_79B1) >> 24) as usize
+    }
+
+    #[inline]
+    pub fn get(&self, key: (u32, u32)) -> Option<T> {
+        let (kept, answer) = self.0[Self::slot(key)];
+        (kept == key).then_some(answer)
+    }
+
+    #[inline]
+    pub fn put(&mut self, key: (u32, u32), answer: T) {
+        self.0[Self::slot(key)] = (key, answer);
+    }
+}
+
 impl Checker {
     // Go: checker/checker.go:31499 instantiateInstantiableTypes
     pub fn instantiate_instantiable_types(&mut self, t: TypeId, mapper: MapperId) -> TypeId {
@@ -57,23 +86,82 @@ impl Checker {
 
     // Go: checker/checker.go:31516 pushCachedContextualType
     pub fn push_cached_contextual_type(&mut self, node: Node) {
+        let effects = self.effects();
         let t = self.get_contextual_type(node, ContextFlags::NONE);
         self.push_contextual_type(node, t, true /*isCache*/);
+        let is_settled = self.effects() == effects;
+        self.contextual_infos.last_mut().unwrap().is_settled = is_settled;
     }
 
     // Go: checker/checker.go:31520 pushContextualType
     pub fn push_contextual_type(&mut self, node: Node, t: TypeId, is_cache: bool) {
         self.contextual_infos.push(ContextualInfo {
             time: self.now(),
+            low: self.low(),
             node,
             t,
             is_cache,
+            ..Default::default()
         });
+        self.popped_contextual_info = ContextualInfo::default();
     }
 
     // Go: checker/checker.go:31524 popContextualType
     pub fn pop_contextual_type(&mut self) {
-        self.contextual_infos.pop();
+        let info = self.contextual_infos.pop().unwrap_or_default();
+        self.popped_contextual_info = if info.is_cache {
+            info
+        } else {
+            ContextualInfo::default()
+        };
+    }
+
+    /// PERF, not in Go: moves when the checker makes, instantiates or reports
+    /// something, starts a flow analysis, or reads a value that can still
+    /// change. A sum: each part only grows. When it is equal before and after
+    /// an evaluation, the next one gives the same answer and has no effect, if
+    /// the contextual types and the inference contexts on the stacks are the
+    /// same. So it does not have to run.
+    ///
+    /// It does not move when a frame ends without a final value: the next
+    /// evaluation finds the private one. So a kept answer also needs `low`,
+    /// or an equal `unfinished_reads` when it lives longer than the
+    /// computation.
+    #[inline]
+    pub(crate) fn effects(&self) -> u64 {
+        u64::from(self.type_count)
+            + u64::from(self.symbol_count)
+            + u64::from(self.signature_count)
+            + u64::from(self.total_instantiation_count)
+            + self.diagnostics.count as u64
+            + self.suggestion_diagnostics.count as u64
+            + self.deferred_diagnostic_callbacks.len() as u64
+            + self.flow_invocation_count as u64
+            + u64::from(self.infer_memo.unsettled)
+            + self.const_type_variable_memo.mark
+    }
+
+    /// PERF, not in Go: drops the kept answers that can read the resolved
+    /// signature of a call.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn forget_settled_signatures(&mut self) {
+        self.settled_callees = Default::default();
+        self.popped_contextual_info = Default::default();
+    }
+
+    /// PERF, not in Go: the index of the cached entry of `node`, when the
+    /// stacks are as they were at its push: nothing is above it but the cached
+    /// entry of a child that is checked now.
+    ///
+    /// Its answers depend on its `low`.
+    pub(crate) fn cached_contextual_info(&self, node: Node) -> Option<usize> {
+        let infos = &self.contextual_infos;
+        (0..infos.len())
+            .rev()
+            .take(2)
+            .take_while(|&i| infos[i].is_cache)
+            .find(|&i| infos[i].node == node)
     }
 
     // Go: checker/checker.go:31530 findContextualNode
