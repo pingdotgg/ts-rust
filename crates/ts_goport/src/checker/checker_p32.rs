@@ -371,9 +371,7 @@ impl Checker {
             &mut too_large,
         ) {
             if too_large {
-                let current_node = self.current_node;
-                self.error(
-                    current_node,
+                self.error_at_current_node(
                     diag::Type_instantiation_is_excessively_deep_and_possibly_infinite,
                     args![],
                 );

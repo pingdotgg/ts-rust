@@ -1124,6 +1124,7 @@ impl Checker {
                     ],
                 );
             }
+            self.reach_limit();
             if error_node.is_nil() {
                 error_node = self.current_node;
             }

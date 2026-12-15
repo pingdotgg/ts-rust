@@ -343,6 +343,8 @@ impl Checker {
                 vec![("depth", 2000.into())],
             );
         }
+        // The rest of the files of this checker has no flow analysis.
+        self.reach_limit();
         self.flow_analysis_disabled = true;
         self.report_flow_control_error(f.reference);
         FlowType {

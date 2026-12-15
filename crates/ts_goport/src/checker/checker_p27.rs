@@ -236,7 +236,7 @@ impl Checker {
                     false,            /*forConstraint*/
                 );
                 self.instantiations
-                    .insert(instantiation_key(root.bits(), key), resolved);
+                    .insert(instantiation_key(root.bits(), key), resolved.into());
             }
         }
         self.linked_type(node)
@@ -262,9 +262,7 @@ impl Checker {
             if tail_count == 1000 {
                 // constvar1: `ConstTypeVariableMemo` (a guard that Go's model does not need).
                 self.const_type_variable_memo.mark += 1;
-                let current_node = self.current_node;
-                self.error(
-                    current_node,
+                self.error_at_current_node(
                     diag::Type_instantiation_is_excessively_deep_and_possibly_infinite,
                     args![],
                 );
@@ -1072,7 +1070,7 @@ impl Checker {
         // TypeParameters() is allTypeParameters without the trailing this type.
         let resolved_type_arguments = self.list(&type_parameters);
         let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
-        self.instantiations.insert(key, t);
+        self.instantiations.insert(key, t.into());
         type_parameters.push(this_type);
         t.set_this_type(this_type);
         t.set_all_type_parameters(self.list(&type_parameters));
