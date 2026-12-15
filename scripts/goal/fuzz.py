@@ -25,7 +25,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
   --out DIR       results (default ~/fuzz/<seed>)
   --kinds K=N,..  the share of each kind of block: batch (30 changed cases in one program), case (one case with its own
                   options and files), gen (random typed code), emit (random syntax, js emit only), project (random
-                  packages and imports), big (long lists of types, members, cases and overloads), clean (gen and batch
+                  packages and imports), big (long lists of types, members, cases and overloads), names (members whose names
+                  are nearly the same: 1, "+1", [+1], 0x1), clean (gen and batch
                   without the statements that have an error: valid code, mostly for the fast modes)
   -j N            worker processes (default: the core count)
   --modes M,..    only these modes
@@ -1742,6 +1743,81 @@ class Project:
 SIZES = [3, 5, 8, 9, 10, 11, 15, 16, 17, 20, 25, 26, 31, 32, 33, 40, 50, 63, 64, 65, 80, 100, 128, 130, 200, 257, 300, 520, 1100]
 
 
+# Names that are the same key, or nearly the same: the binder, the checker and the printer each have a rule of their own for them.
+NAME_GROUPS = [g.split() for g in (
+    '1 "1" [1] [+1] 0x1 1.0 1e0 "+1" "1.0" 1n [1n] [n] ["1"] 0b1 "0x1" [E0.A] ["+1"] "01" [(1)]',
+    '"-1" [-1] ["-1"] [-1.0] "-1.0" [m] [E0.C] [-(1)] 1 [+1]',
+    '0 "0" [-0] [+0] "-0" "+0" ["-0"] 0.0 "" [""] [``] 0e0',
+    'a "a" ["a"] [`a`] [s] \\u0061 "\\u0061" "\\x61" __a "__a" _a #a [E0.B] ["a"_as_const] \'a\' \\u{61}',
+    '__proto__ "__proto__" ["__proto__"] ___proto__ "___proto__" [`__proto__`]',
+    'constructor "constructor" ["constructor"] prototype "prototype" #constructor name length "name" caller toString hasOwnProperty',
+    '1e21 1000000000000000000000 "1e+21" "1e21" [1e21] [+1e21] 1e-7 0.0000001 "1e-7" 9007199254740993 9007199254740992',
+    '0.1 .1 "0.1" ".1" [0.1] [+.1] 1_0 10 "10" "1_0" 0o12 0xA',
+    'Infinity "Infinity" [Infinity] [-Infinity] NaN "NaN" [NaN] 1e999 "-Infinity" [+Infinity] undefined "undefined"',
+    '[u] [Symbol.iterator] [Symbol.toStringTag] "__@iterator" "Symbol.iterator" [w] [Symbol["iterator"]] "__@u" __computed',
+    'default "default" class "class" get set static async await readonly declare accessor abstract public in out const function new "new"',
+    'this any typeof import export enum yield let of type satisfies as is asserts infer keyof unique override private interface namespace',
+    'module global require object string number symbol bigint never unknown void null true "true" "null" [null] [true] [undefined]',
+    '"\\ud800" "\\udc00" "\\ud83d\\ude00" "😀" "\\u{1f600}" é "é" "e\\u0301" ["😀"] "\\ud83d" "a-b" "\\n" "\\0" "\'" \'"\'',
+    '[v] [str] [num] ["a"+"b"] [`${s}`] [`x${str}`] [E0["B"]] [("a")] [f0()] [s_as_any] [str!] [a0.b] [a0["b"]] [a0?.b]')]
+NAME_VALUES = ["1", '"s"', "true", "null", "{ q: 1 }", "[1]", "() => 1", "(p) => p", "class { }", "undefined", "s", "x0", "-1", "1n", "this"]
+NAME_TYPES = ["1", "string", "number", "() => void", "(p: string) => number", "any", "this", '"s" | 1', "unique symbol", "{ q: 1 }", "undefined"]
+
+
+def names_module(rng, js=False):
+    """One module: members whose names are nearly the same, in all things that have members, and uses of them."""
+    group = choose(rng, NAME_GROUPS) if rng.random() < 0.8 else [n for g in NAME_GROUPS for n in g]
+    names = [choose(rng, group).replace("_as_any", "" if js else " as any").replace("_as_const", "" if js else " as const") for _ in range(rng.choice([2, 2, 3, 3, 4, 6]))]
+    for other in rng.sample(["b", "zz", "1", '"c"'], rng.choice([0, 1, 1, 2])):
+        names.insert(rng.randrange(len(names) + 1), other)
+    value, typ = (lambda: choose(rng, NAME_VALUES)), (lambda: choose(rng, NAME_TYPES))
+    mod = lambda ms: choose(rng, ms) + " " if rng.random() < 0.12 else ""
+    at = lambda n: n if n[0] == "[" else "." + n if re.match(r"[\w#\\$]|[^\x00-\x7f]", n) and not n[0].isdigit() else f"[{n}]"
+
+    def literal(n):
+        m = mod(["default", "export", "static", "async", "readonly", "*", "get", "public", "const", "abstract"])
+        return m + rng.choice([f"{n}: {value()}"] * 5 + [f"{n}() {{ return {value()}; }}", f"get {n}() {{ return {value()}; }}", f"set {n}(v) {{ }}",
+                               n, f"{n}: {value()}, ...x0", f"...{{ {n}: {value()} }}"])
+
+    def member(n):
+        m = mod(["static", "readonly", "declare", "abstract", "default", "export", "async", "accessor", "override", "private", "*", "@v"])
+        t = "" if js else rng.choice(["", "", f": {typ()}", f"?: {typ()}", f"!: {typ()}"])
+        return m + rng.choice([f"{n}{t} = {value()};"] * 3 + [f"{n}{t};", f"{n}() {{ return {value()}; }}", f"get {n}() {{ return {value()}; }}", f"set {n}(v) {{ }}",
+                               f"static {n} = {value()};", f"static {n}() {{ return this{at(n)}; }}"])
+
+    def signature(n):
+        return mod(["readonly", "static", "default", "export", "public", "get"]) + rng.choice(
+            [f"{n}: {typ()};"] * 4 + [f"{n}?: {typ()};", f"{n}(): {typ()};", f"get {n}(): {typ()};", f"set {n}(v: {typ()});", f"{n};"])
+
+    def pattern(n, k):
+        return rng.choice([f"{n}: p{k}"] * 4 + [f"{n}: p{k} = {value()}", n, f"{n}: {{ q: p{k} }}"])
+    # A comma list has a line for each member, so that the reduction can take it away.
+    rows = lambda f, sep=",": (sep + "\n").join(f(n) for n in names)
+    types = [f"export interface X {{\n{rows(signature, '')}\n}}\ndeclare let x: X;", f"export type X = {{\n{rows(signature, '')}\n}};\ndeclare const x: X;",
+             f"export enum X {{\n{rows(lambda n: n + rng.choice(['', ' = 1', ' = X' + at(n)]))}\n}}\nlet x = X;",
+             f"export type X = {{ [K in {' | '.join(n if n[0] != '[' else n[1:-1] for n in names)}]: K }};\ndeclare const x: X;",
+             f"export type X = [\n{rows(lambda n: (n if re.match('[a-z_]', n) else 'e') + ': ' + typ())}\n];\ndeclare const x: X;"]
+    code = rng.choice([f"export const x = {{\n{rows(literal)}\n}};"] * 4 + [f"export class X {{\n{rows(member, '')}\n}}\nconst x = new X();"] * 2 + [
+        f"export function x() {{ }}\n{rows(lambda n: f'x{at(n)} = {value()}', ';')};", f"export const x = {{ }}{'' if js else ' as any'};\nexport const {{\n{rows(lambda n: pattern(n, names.index(n)))},\n...r0 }} = x;",
+        *([f"exports{at(n)} = {value()};" for n in names[:1]] + [f"function X() {{\n{rows(lambda n: f'this{at(n)} = {value()}', ';')} }}\nX.prototype{at(names[0])} = function () {{ }};\nexport const x = new X();"] if js else types * 2)])
+    n = lambda: choose(rng, names)
+    uses = [lambda: f"x{at(n())};", lambda: f"x{at(n())} = {value()};", lambda: f"export const c{rng.randrange(99)} = x{at(n())};", lambda: f"({n().strip('[]')}) in x;",
+            lambda: f"export const {{ {n()}: d{rng.randrange(99)}, ...rest{rng.randrange(99)} }} = x;", lambda: f"export const s{rng.randrange(99)} = {{ ...x, {literal(n())} }};",
+            lambda: f"({{ {n()}: x0.y }} = x);", lambda: f"delete x{at(n())};", lambda: f"x?.{at(n()).lstrip('.')};", lambda: f"if (x{at(n())}) x{at(n())}; else x{at(n())};"]
+    if not js:
+        key = lambda: n().strip("[]") or '"a"'
+        uses += [lambda: f"let bad{rng.randrange(99)}: {{ nope: 1 }} = x;", lambda: f"export let k{rng.randrange(99)}: keyof typeof x = {key()};", lambda: f"export type T{rng.randrange(99)} = typeof x[{key()}];",
+                 lambda: f"let i{rng.randrange(99)}: {{\n{rows(signature, '')}\n}} = {{\n{rows(literal)}\n}};", lambda: f"export type O{rng.randrange(99)} = Omit<typeof x, {key()}>; export type P{rng.randrange(99)} = Pick<typeof x, {key()}>;",
+                 lambda: f"export type M{rng.randrange(99)} = {{ [K in keyof typeof x as K extends {key()} ? K : never]: K }};", lambda: f"x.nope;",
+                 lambda: f"export class D{rng.randrange(99)} implements Record<{key()}, any> {{\n{member(n())}\n{member(n())}\n}}",
+                 lambda: f"declare function f{rng.randrange(99)}<T>(p: {{ {signature(n())} t: T }}): T;", lambda: f"export function g({{ {n()}: p }}: typeof x) {{ return p; }}"]
+    lines = [choose(rng, uses)() for _ in range(rng.randint(1, 5))]
+    head = 'const s = "a", n = 1, m = -1, u = Symbol(), w = Symbol(); let v, str = "", num = 0, x0 = { y: 1 }, a0 = { b: "a" }; function f0() { return "a"; }' if js else (
+        'const s = "a", n = 1, m = -1; declare const u: unique symbol, w: unique symbol, v: any, str: string, num: number, a0: { b: "a" }; declare let x0: { y?: any };'
+        ' declare function f0(): "a"; enum E0 { A = 1, B = "a", C = -1 }')
+    return "\n".join([head, code, *lines]) + "\n"
+
+
 def big_module(rng):
     """One module with a few long things of the same size that meet each other."""
     n = choose(rng, SIZES)
@@ -2756,6 +2832,22 @@ class Fuzz:
             # One time with the syntax errors, then without these files.
             bad = parser_errors(go) and {at[0] for at, _ in diagnostics(go.out)[0]} if go else ()
             files = {n: t for n, t in files.items() if n not in bad}
+
+    def block_names(self, rng):
+        for _ in range(3):
+            js = rng.random() < 0.2
+            files = {f"n{k:02}.{'js' if js and rng.random() < 0.8 else 'ts'}": "" for k in range(rng.randint(20, 50))}
+            files = {n: names_module(rng, n.endswith("js")) for n in files}
+            o = random_options(rng)
+            o.pop("isolatedModules", None), o.pop("verbatimModuleSyntax", None)
+            if js:
+                o.update(allowJs=True, checkJs=rng.random() < 0.8)
+            for _ in range(2):
+                go = self.semantic(rng, files, dict(o), "names")
+                bad = {at[0] for at, _ in diagnostics(go.out)[0]} if go and parser_errors(go) else ()
+                files = {n: t for n, t in files.items() if n not in bad}
+                if not bad or not files:
+                    break
 
     def block_big(self, rng):
         for _ in range(4):
