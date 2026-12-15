@@ -718,42 +718,88 @@ mod tests {
 
     const OPTIONS: &str = r#""strict": true, "target": "esnext", "noEmit": true"#;
 
-    /// The test case of microsoft/TypeScript#64475 with its baseline, which
-    /// is the output of Go before any lazy members.
+    /// A case of `tests/fixtures/lazy_members` and the lines of its
+    /// `.errors.txt`, when it has one.
+    macro_rules! case {
+        ($name:literal) => {
+            ($name, case!($name, ".ts"), "")
+        };
+        ($name:literal, errors) => {
+            ($name, case!($name, ".ts"), case!($name, ".errors.txt"))
+        };
+        ($name:literal, $end:literal) => {
+            include_str!(concat!("../../tests/fixtures/lazy_members/", $name, $end))
+        };
+    }
+
+    /// The cases of microsoft/TypeScript#64475, #64915, #65093 and #65529,
+    /// and of the reviews of #64915. The errors are the output of Go at the
+    /// pin, which makes all members in the resolve. Later versions give other
+    /// errors for `inheritedMemberOrder` and `circularDeclaredPropertyAccess`.
     #[test]
-    fn instantiated_reference_lazy_members() {
-        const CASE: &str =
-            include_str!("../../tests/fixtures/lazy_members/instantiatedReferenceLazyMembers.ts");
-        const ERRORS: &str = include_str!(
-            "../../tests/fixtures/lazy_members/instantiatedReferenceLazyMembers.errors.txt"
-        );
-        // The compiler runner takes the option lines at the top out.
-        let unit: String = CASE
-            .lines()
-            .skip_while(|line| line.starts_with("// @") || line.trim().is_empty())
-            .map(|line| format!("{line}\n"))
-            .collect();
-        let errors = with_diagnostics_of_a(&[("a.ts", unit)], OPTIONS, |_, diagnostics, _| {
-            let mut lines = Vec::new();
-            for diagnostic in &diagnostics {
-                let text = crate::program::format_diagnostic(diagnostic);
-                lines.extend(text.lines().map(|line| {
-                    let start = line.find("a.ts(").unwrap_or(0);
-                    line[start..].to_string()
-                }));
+    fn the_cases_give_the_errors_of_eager_members() {
+        let cases = [
+            case!("instantiatedReferenceLazyMembers", errors),
+            case!("lateBoundMemberLayoutReentrancy"),
+            case!("lazyInheritedMemberLookup"),
+            case!("namespaceImportOfCallableInterfaceExport"),
+            case!("sharedMemberLayoutGenericBase1"),
+            case!("sharedMemberLayoutGenericBase2"),
+            case!("sharedMemberLayoutThisIntersectionBase", errors),
+            case!("sharedMemberLayoutTupleBases", errors),
+            case!("inheritedMemberOrder", errors),
+            case!("circularDeclaredPropertyAccess", errors),
+            case!("mixinTwoBases", errors),
+            case!("variadicTupleBase", errors),
+            case!("declaredMemberThroughInterfaces"),
+            case!("inheritedMemberOverOther", errors),
+            case!("augmentationAfterLayout", errors),
+        ];
+        for (name, text, errors) in cases {
+            // The option lines at the top are not a part of the file, and the
+            // last file is the one with the errors.
+            let mut files: Vec<(&str, String)> = Vec::new();
+            for line in text.lines() {
+                if let Some(file) = line.strip_prefix("// @filename: ") {
+                    files.push((file, String::new()));
+                } else if let Some((_, text)) = files.last_mut() {
+                    *text += line;
+                    *text += "\n";
+                } else if !line.starts_with("// @") && !line.trim().is_empty() {
+                    files.push((name, format!("{line}\n")));
+                }
             }
-            lines
-        });
-        let expected: Vec<String> = ERRORS
-            .lines()
-            .take_while(|line| !line.trim().is_empty())
-            .map(|line| {
-                line.trim_end()
-                    .replace("instantiatedReferenceLazyMembers", "a")
-            })
-            .collect();
-        assert_eq!(expected.len(), 13);
-        assert_eq!(errors, expected);
+            files.last_mut().expect("the case has a file").0 = "a.ts";
+            let options = if name == "namespaceImportOfCallableInterfaceExport" {
+                r#""strict": true, "module": "commonjs", "esModuleInterop": true, "noEmit": true"#
+            } else {
+                OPTIONS
+            };
+            let found = with_diagnostics_of_a(&files, options, |_, diagnostics, _| {
+                let mut lines = Vec::new();
+                for diagnostic in &diagnostics {
+                    let text = crate::program::format_diagnostic(diagnostic);
+                    lines.extend(text.lines().map(|line| {
+                        let start = line.find("a.ts(").unwrap_or(0);
+                        line[start..].to_string()
+                    }));
+                }
+                lines
+            });
+            // The errors of the last file.
+            let start = format!("{name}.ts(");
+            let mut expected = Vec::new();
+            let mut last = false;
+            for line in errors.lines().take_while(|line| !line.trim().is_empty()) {
+                if !line.starts_with(' ') {
+                    last = line.starts_with(&start);
+                }
+                if last {
+                    expected.push(line.trim_end().replace(&start, "a.ts("));
+                }
+            }
+            assert_eq!(found, expected, "{name}");
+        }
     }
 
     /// Two instantiations share the layout. A lookup makes one member, an
