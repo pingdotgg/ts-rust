@@ -30,11 +30,11 @@ const RELATIONS: [RelationKind; 5] = [
     RelationKind::Comparable,
 ];
 
-/// The result of the last evaluation, the
-/// `ConstTypeVariableMemo::overwrites` before it, and the counts of the next
-/// one when they are known.
+/// The result of the last evaluation, the version of the checker before it, and
+/// the counts of the next one when they are known. A new version: a merge of
+/// symbols or `ConstTypeVariableMemo::overwrites` can change the result.
 #[derive(Default)]
-pub struct ManagedMemo(FxHashMap<ManagedKey, (TypeId, u32, Option<Counts>)>);
+pub struct ManagedMemo(FxHashMap<ManagedKey, (TypeId, u64, Option<Counts>)>);
 
 impl Checker {
     fn counts(&self) -> Counts {
@@ -91,9 +91,9 @@ impl Checker {
         {
             return evaluate(self);
         }
-        let overwrites = self.const_type_variable_memo.overwrites;
+        let version = self.merge_version + u64::from(self.const_type_variable_memo.overwrites);
         let last = self.managed_memo.0.get(&key).copied();
-        let last = last.filter(|last| last.1 == overwrites);
+        let last = last.filter(|last| last.1 == version);
         if let Some((result, _, Some(counts))) = last
             && self.add_counts(&counts)
         {
@@ -103,9 +103,10 @@ impl Checker {
         let mark = self.managed_mark();
         let flags = std::mem::take(&mut self.reliability_flags);
         let cut_constraint = std::mem::take(&mut self.order_signs.cut_constraint);
-        self.infer_memo.first_own_context = self.inference_contexts.len() as u32;
+        let first = self.inference_contexts.len() as u32;
+        let outer = std::mem::replace(&mut self.infer_memo.first_own_context, first);
         let result = evaluate(self);
-        self.infer_memo.first_own_context = 0;
+        self.infer_memo.first_own_context = outer;
         for (count, after) in counts.iter_mut().zip(self.counts()) {
             *count = after - *count;
         }
@@ -117,9 +118,7 @@ impl Checker {
         self.reliability_flags |= flags;
         self.order_signs.cut_constraint |= cut_constraint;
         let counts = is_settled.then_some(counts);
-        self.managed_memo
-            .0
-            .insert(key, (result, overwrites, counts));
+        self.managed_memo.0.insert(key, (result, version, counts));
         result
     }
 
