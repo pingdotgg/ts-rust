@@ -4,7 +4,7 @@
 //! `STRESS_SECONDS=1800 cargo test --release --test shared -- --ignored`
 
 use goport_cell::fact::commit;
-use goport_cell::heap::{Bump, raw};
+use goport_cell::heap::{Bump, raw, units};
 use goport_cell::list::List;
 use goport_cell::map::hash_words;
 use goport_cell::record::RecordTable;
@@ -479,11 +479,59 @@ fn a_bit_announces_an_object() {
     assert_eq!(holder.id(), 3);
 }
 
+/// The heap has 32 GiB of addresses. A process that makes and drops tables
+/// all the time does not use them up, and a new table finds nothing in the
+/// arrays that it got from an old one.
+#[test]
+fn dropped_tables_give_their_memory_back() {
+    let probe = || {
+        let heap = Bump::new();
+        let at = heap.alloc_bytes(size(64 << 20, 8) as usize);
+        (heap, at)
+    };
+    let (_first, start) = probe();
+    let work = |t: u32, random: &mut Random| {
+        for round in 0..size(300, 4) {
+            let (set, map) = if (t + round).is_multiple_of(4) {
+                (HandleSet::<u32>::shared(), PairMap::<u32>::shared())
+            } else {
+                (HandleSet::private(), PairMap::private())
+            };
+            // 500 to 4000 entries: small and large arrays.
+            let n = size(500, 10) << random.below(4);
+            for i in 1..=n {
+                assert_eq!(set.find(i, |_| true), 0, "an entry of another table");
+                assert_eq!(map.get(u64::from(i)), None, "an entry of another table");
+                set.insert(i, |_| true, i * 8 + t);
+                map.insert(u64::from(i), i ^ round);
+            }
+            for i in 1..=n {
+                assert_eq!(set.find(i, |_| true), i * 8 + t);
+                assert_eq!(map.get(u64::from(i)), Some(i ^ round));
+            }
+        }
+    };
+    on_threads(size(4, 2), 1, work, |_| std::thread::yield_now());
+    let (_second, end) = probe();
+    // All arrays of all rounds have about 500 MiB.
+    if !cfg!(miri) {
+        assert!(end.abs_diff(start) < units(200 << 20), "the memory is lost");
+    }
+}
+
 /// Two threads break the rule of a private table. The answers can be wrong,
 /// but each access is still correct for the machine (Miri checks it), and
 /// all calls return.
 #[test]
 fn two_threads_in_a_private_table_do_no_harm() {
+    private_table_round(size(30_000, 40), 1);
+    // The first array of a table is the shortest moment.
+    for seed in 0..size(300, 4) {
+        private_table_round(20, seed.into());
+    }
+}
+
+fn private_table_round(n: u32, seed: u64) {
     let (set, map, table) = (
         HandleSet::<Thing>::private(),
         PairMap::<u32>::private(),
@@ -491,7 +539,7 @@ fn two_threads_in_a_private_table_do_no_harm() {
     );
     let work = |t, random: &mut Random| {
         let heap = Bump::new();
-        for number in random.order(size(30_000, 40)) {
+        for number in random.order(n) {
             let same = |thing: Thing| thing.number() == number;
             let thing = set.insert(hash_words([number]), same, make(&heap, number, t));
             check(thing, number);
@@ -508,7 +556,9 @@ fn two_threads_in_a_private_table_do_no_harm() {
         let _ = map.get(pair(number, 1u32));
         let _ = table.get(number);
     };
-    on_threads(2, 1, work, read);
+    on_threads(2, seed, work, read);
+    // An empty table reads the nil page. Nothing may write there.
+    assert!((0..64).all(|word| raw::load64(0, word * 8) == 0));
 }
 
 /// Each type gives the same answers as a std map, in both modes.

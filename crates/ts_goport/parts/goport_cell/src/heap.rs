@@ -788,6 +788,19 @@ pub mod raw {
         }
     }
 
+    /// Makes the first `len` bytes of an object zero, before its handle is
+    /// known.
+    #[inline]
+    pub(crate) fn clear(h: u32, len: usize) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        // SAFETY: the caller has `len` bytes at `h`, and no other code has
+        // the handle.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::ptr::with_exposed_provenance_mut::<u8>(address(h)).write_bytes(0, len);
+        }
+    }
+
     /// Copies `data` into a new object, before its handle is known.
     #[inline]
     pub(crate) fn write_bytes(h: u32, offset: usize, data: &[u8]) {
