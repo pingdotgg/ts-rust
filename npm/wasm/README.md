@@ -69,7 +69,7 @@ To try the example, run `python3 -m http.server -d npm/wasm` and open
   profile (opt-level z, fat LTO), the settings of `scripts/wasm/build.sh` and wasm-opt make it
   3.7 MB (1.6 MB gzip, 1.3 MB brotli). `scripts/wasm/order-functions.mjs` puts similar functions
   next to each other, so gzip and brotli find more matches. With
-  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 9% to 14% fewer instructions, at 5.2 MB.
+  `CARGO_PROFILE_WASM_OPT_LEVEL=s` a run takes 6% to 14% fewer instructions, at 5.2 MB.
 - The libs are in the module as one LZMA stream (0.12 MB), and the diagnostic message texts are
   packed too. The libs have blanks in place of the comments that fill whole lines, so each position
   stays the same. A code frame of `--pretty` that covers such lines of a lib shows the blanks.
