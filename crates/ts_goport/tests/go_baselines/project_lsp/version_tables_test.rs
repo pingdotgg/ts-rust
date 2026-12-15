@@ -18,6 +18,7 @@ use super::projecttestutil::{FileMap, files, wrapped_map_fs};
 use super::util::*;
 
 const CONFIG: &str = "/home/projects/TS/p1/tsconfig.json";
+const INDEX_FILE: &str = "/home/projects/TS/p1/index.ts";
 const INDEX_URI: &str = "file:///home/projects/TS/p1/index.ts";
 const INDEX_TEXT: &str = "import { a } from './a';\nexport const x = a + 1;";
 const A_FILE: &str = "/home/projects/TS/p1/a.ts";
@@ -25,7 +26,7 @@ const A_FILE: &str = "/home/projects/TS/p1/a.ts";
 fn p1_files() -> FileMap {
     files(&[
         (CONFIG, "{}"),
-        ("/home/projects/TS/p1/index.ts", INDEX_TEXT),
+        (INDEX_FILE, INDEX_TEXT),
         (A_FILE, "export const a = 1;"),
         ("/home/projects/TS/p1/b.ts", "export const b = 1;"),
     ])
@@ -70,6 +71,11 @@ fn version_and_probe(p: &NewProgram) -> (&'static GoProgram, VersionTablesProbe)
     (version, probe)
 }
 
+/// True when `new` shares the maps of `old` (Go `ReuseProgram`).
+fn reused(new: &NewProgram, old: &NewProgram) -> bool {
+    Arc::ptr_eq(&new.resolved_modules, &old.resolved_modules)
+}
+
 /// Waits until `probe` sees the tables freed.
 fn wait_freed(probe: &VersionTablesProbe) {
     let deadline = Instant::now() + Duration::from_mins(1);
@@ -99,7 +105,7 @@ child_test! {
         let (_, live) = version_and_probe(&p3);
         assert!(clone.is_freed(), "the released clone keeps its tables");
         assert!(!live.is_freed());
-        assert_eq!(sem_diag_count(&p3, "/home/projects/TS/p1/index.ts"), 0);
+        assert_eq!(sem_diag_count(&p3, INDEX_FILE), 0);
         let _program = ls_program::enter(&p3);
         assert!(program::get_source_file(A_FILE).is_some());
     }
@@ -185,7 +191,6 @@ child_test! {
     // maps, and the next body edit shares those.
     fn version_tables_reuse_only_files_replaced_in_place() {
         const B_FILE: &str = "/home/projects/TS/p1/b.ts";
-        const INDEX_FILE: &str = "/home/projects/TS/p1/index.ts";
         let session = bare_session(files(&[
             (CONFIG, r#"{"files": ["index.ts"]}"#),
             (INDEX_FILE, INDEX_TEXT),
@@ -193,9 +198,6 @@ child_test! {
             (B_FILE, "export const b = 1;"),
         ]));
         open(&session, INDEX_URI, INDEX_TEXT);
-        let reused = |new: &NewProgram, old: &NewProgram| {
-            Arc::ptr_eq(&new.resolved_modules, &old.resolved_modules)
-        };
         let p1 = program(&session, INDEX_URI);
         let count = p1.source_files().len();
 
@@ -222,5 +224,49 @@ child_test! {
         assert_eq!(sem_diag_count(&p4, INDEX_FILE), 0);
         let _program = ls_program::enter(&p4);
         assert!(program::get_source_file(B_FILE).is_some());
+    }
+}
+
+child_test! {
+    // Two packages have their own copies of pkg@1.0.0, so the second copy
+    // redirects to the first one. An edit of either copy makes a new program
+    // (Go `ReuseProgram`, program.go:388), where both are the file of the
+    // first copy again. An edit of another file shares the maps.
+    fn replaced_file_in_redirect_group_takes_the_full_build() {
+        const DIR: &str = "/home/projects/TS/p1/node_modules";
+        const COPY_TEXT: &str = "export declare const p: number;\n";
+        let copies = ["a", "b"].map(|name| format!("{DIR}/{name}/node_modules/pkg/index.d.ts"));
+        let index = "import { a } from 'a';\nimport { b } from 'b';\nexport const x: number = a + b;\n";
+        let mut all = files(&[(CONFIG, r#"{"compilerOptions":{"types":[]}}"#), (INDEX_FILE, index)]);
+        for (name, copy) in ["a", "b"].iter().zip(&copies) {
+            let package = |name: &str, version: &str| format!(r#"{{"name":"{name}"{version},"types":"index.d.ts"}}"#);
+            let types = format!("import {{ p }} from 'pkg';\nexport declare const {name}: typeof p;\n");
+            all.extend(files(&[
+                (&format!("{DIR}/{name}/package.json"), &package(name, "")),
+                (&format!("{DIR}/{name}/index.d.ts"), &types),
+                (&format!("{DIR}/{name}/node_modules/pkg/package.json"), &package("pkg", r#","version":"1.0.0""#)),
+                (copy, COPY_TEXT),
+            ]));
+        }
+        let session = bare_session(all);
+        open(&session, INDEX_URI, index);
+        for copy in &copies {
+            open(&session, &format!("file://{copy}"), COPY_TEXT);
+        }
+        let mut old = program(&session, INDEX_URI);
+        edit(&session, INDEX_URI, 2, (2, 25), (2, 26), "b");
+        let new = program(&session, INDEX_URI);
+        assert!(reused(&new, &old), "index.ts is not in the group");
+        old = new;
+        // The new type of `p` in the second copy has no effect.
+        for (copy, errors) in [(&copies[1], 0), (&copies[0], 1)] {
+            edit(&session, &format!("file://{copy}"), 2, (0, 24), (0, 30), "string");
+            let new = program(&session, INDEX_URI);
+            assert!(!reused(&new, &old), "{copy} is in the group");
+            let [first, second] = copies.each_ref().map(|copy| new.get_source_file(copy).expect("a copy").root);
+            assert_eq!(first, second, "one file for both copies");
+            assert_eq!(sem_diag_count(&new, INDEX_FILE), errors);
+            old = new;
+        }
     }
 }
