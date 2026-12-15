@@ -2470,11 +2470,7 @@ impl Checker {
         {
             // We're inferring from some source type S to a mapped type { [P in K]: X }, where K is a type
             // parameter. First infer from 'keyof S' to K.
-            let index_flags = if self
-                .pattern_for_type
-                .get(&source)
-                .is_some_and(|p| p.is_some())
-            {
+            let index_flags = if self.pattern_for_type.get(source).is_some() {
                 IndexFlags::NO_INDEX_SIGNATURES
             } else {
                 IndexFlags::NONE

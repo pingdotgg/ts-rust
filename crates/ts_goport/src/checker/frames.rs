@@ -33,6 +33,7 @@ use crate::checker::checker_p01::{
     PropertiesTypesKey, ReverseMappedTypeKey, UnionOfUnionKey,
 };
 use crate::checker::relater_p1::{CacheKeyMap, RelationKey, RelationKind, fold_mul};
+use crate::checker::tables::Table;
 use crate::prelude::*;
 use goport_cell::fact::{Fact, commit};
 use goport_cell::frames::{Ended, Group, Private, Statement};
@@ -47,6 +48,10 @@ pub trait Slot: Copy {
     fn load(self, c: &Checker) -> Option<Self::Value>;
     /// Writes the value into a slot that no other thread sees.
     fn store(self, c: &mut Checker, value: Self::Value);
+    /// The slot in the memory of all threads, when it is one word there.
+    fn fact(self, _: &Checker) -> Option<Fact> {
+        None
+    }
     /// The slot, as a value for the private list.
     fn place(self) -> Place;
     /// A number that no other slot has. It is exact for a slot in an object,
@@ -82,6 +87,10 @@ impl<T: Word> Slot for Fact<T> {
     #[inline(always)]
     fn store(self, _: &mut Checker, value: T) {
         self.init(value);
+    }
+    #[inline(always)]
+    fn fact(self, _: &Checker) -> Option<Fact> {
+        Some(self.untyped())
     }
     #[inline(always)]
     fn place(self) -> Place {
@@ -123,6 +132,14 @@ macro_rules! slot_kinds {
                 }
             }
 
+            /// `Slot::fact`.
+            fn fact(self, c: &Checker) -> Option<Fact> {
+                match self {
+                    Self::Field(fact) => Some(fact),
+                    $(Self::$kind(slot) => slot.fact(c),)*
+                }
+            }
+
             /// `Slot::store`.
             fn store(self, c: &mut Checker, value: u32) {
                 fn to<S: Slot>(slot: S, c: &mut Checker, value: u32) {
@@ -157,9 +174,20 @@ macro_rules! fact_maps {
     ($($(#[$doc:meta])* $kind:ident($key:ty) -> $value:ty, $map:ident: $type:ty,
         |$k:ident| $code:expr;)*) => {
         /// The maps whose values are facts. Only their slots reach them.
-        #[derive(Default)]
         struct Maps {
-            $($map: $type,)*
+            $($map: Table<$type>,)*
+        }
+
+        impl Maps {
+            /// `shared`: for all checkers of a store.
+            fn new(shared: bool) -> Self {
+                let mut maps = Self {
+                    $($map: Table::new(shared),)*
+                };
+                // It is for the loops that this checker walks now.
+                maps.flow_loop_types = Table::default();
+                maps
+            }
         }
 
         $(
@@ -171,11 +199,14 @@ macro_rules! fact_maps {
                 type Value = $value;
                 #[inline(always)]
                 fn load(self, c: &Checker) -> Option<$value> {
-                    c.frames.maps.$map.get(&self.0).copied()
+                    c.frames.maps.$map.get(self.0)
                 }
                 #[inline(always)]
                 fn store(self, c: &mut Checker, value: $value) {
-                    c.frames.maps.$map.insert(self.0, value);
+                    let _ = c.frames.maps.$map.insert(&c.heap, self.0, value);
+                }
+                fn fact(self, c: &Checker) -> Option<Fact> {
+                    c.frames.maps.$map.fact(&c.heap, self.0)
                 }
                 #[inline(always)]
                 fn place(self) -> Place {
@@ -626,7 +657,7 @@ impl Frames {
         Self {
             values: goport_cell::frames::Frames::new(on),
             contexts: Vec::new(),
-            maps: Maps::default(),
+            maps: Maps::new(on),
         }
     }
 
@@ -639,7 +670,9 @@ impl Frames {
     /// a test whether they grew.
     #[cfg(test)]
     pub(super) fn facts(&self) -> usize {
-        self.maps.flow_loop_types.len() + self.maps.union_of_union_types.len() + self.values.len()
+        self.maps.flow_loop_types.own().len()
+            + self.maps.union_of_union_types.own().len()
+            + self.values.len()
     }
 }
 
@@ -709,19 +742,19 @@ impl Checker {
     /// another thread was the first at one of the slots.
     fn publish(&mut self, values: &[Private<Place>]) -> bool {
         let mut facts = Vec::with_capacity(values.len());
+        // These are only for this checker.
+        let mut own = Vec::new();
         for private in values {
-            if let Place::Field(fact) = private.place {
-                facts.push(fact.with(private.value));
+            match private.place.fact(self) {
+                Some(fact) => facts.push(fact.with(private.value)),
+                None => own.push((private.place, private.value)),
             }
         }
         if !commit(&mut facts, || {}) {
             return false;
         }
-        // The tables of this checker.
-        for private in values {
-            if !matches!(private.place, Place::Field(_)) {
-                private.place.store(self, private.value);
-            }
+        for (place, value) in own {
+            place.store(self, value);
         }
         true
     }
@@ -920,7 +953,7 @@ impl Checker {
             "a private value hides behind a final one: {:?}",
             slot.place()
         );
-        if let Place::Field(fact) = slot.place() {
+        if let Some(fact) = slot.fact(self) {
             return S::Value::from_bits(fact.publish(value.to_bits()));
         }
         slot.store(self, value);

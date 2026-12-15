@@ -80,6 +80,7 @@ pub mod relater_p5;
 pub mod services;
 pub mod symbol_accessibility;
 pub mod symbol_tracker;
+pub mod tables;
 pub mod type_objects;
 pub mod types;
 pub(crate) mod union_runs;
