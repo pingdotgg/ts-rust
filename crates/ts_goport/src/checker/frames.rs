@@ -603,8 +603,8 @@ impl Slot for Related {
     }
     #[inline(always)]
     fn store(self, c: &mut Checker, value: RelationComparisonResult) -> RelationComparisonResult {
-        c.relation_of(self.0).borrow_mut().set(self.1, value);
-        value
+        let mut relation = c.relation_of(self.0).borrow_mut();
+        relation.set(&c.heap, self.1, value)
     }
     #[inline(always)]
     fn place(self) -> Place {
