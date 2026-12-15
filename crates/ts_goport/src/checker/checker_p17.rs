@@ -348,12 +348,16 @@ impl Checker {
         // second call would find the same module, and its errors are not
         // kept (`DiagnosticsCollection::add`). Only from the same place: the
         // resolution mode comes from `location` (`resolve_external_module`).
+        // Only until a merge gives the module another symbol. The kept symbol
+        // is a merged one: `get_merged_symbol` can go one step too far.
+        let merge_mark = self.merge_mark();
         if import_attributes_type.is_nil()
-            && let Some(&(from, module)) =
+            && let Some(&(from, module, kept_at)) =
                 self.resolved_specifiers.get(&module_reference_expression)
             && from == location
+            && kept_at == merge_mark
         {
-            return self.get_merged_symbol(module);
+            return module;
         }
         let mut error_message = self
             .get_cannot_resolve_module_name_error_for_specific_module(module_reference_expression);
@@ -370,12 +374,13 @@ impl Checker {
             import_attributes_type,
         );
         if module.is_some()
+            && merge_mark != 0
             && !ignore_errors
             && import_attributes_type.is_nil()
             && self.serialization_level < MAX_SERIALIZATION_LEVEL
         {
             self.resolved_specifiers
-                .insert(module_reference_expression, (location, module));
+                .insert(module_reference_expression, (location, module, merge_mark));
         }
         module
     }

@@ -929,7 +929,7 @@ pub struct Checker {
     pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
     /// By the specifier node: the last `location` and its module symbol
     /// (`resolve_external_module_name`).
-    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
+    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId, u32)>,
     /// Only in fast mode: the signature of the intrinsic JSX elements with
     /// this JSX namespace and attributes type.
     pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
@@ -1242,7 +1242,7 @@ pub struct Checker {
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
-    /// `global_spelling_suggestions`).
+    /// `global_spelling_suggestions`, `merge_mark`).
     pub(crate) merge_version: u64,
     /// PERF: not in Go. Set when `merge_symbol` adds
     /// `OPTIONAL` in place to a transient target. The test looks at any
