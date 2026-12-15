@@ -83,6 +83,7 @@ keys! {
     DiscriminatedContextualTypeKey: |k| [pair(k.node_id, k.type_id), 0];
     InstantiationExpressionKey: |k| [pair(k.node_id, k.type_id), 0];
     EnumRelationKey: |k| [pair(k.source_id, k.target_id), 0];
+    JsxIntrinsicKey: |k| [pair(k.namespace, k.attributes), 0];
     UnionProperty: |k| [pair(k.t, k.name), k.without_augment.into()];
     PlainRelationKey: |k| [pair(k.source, k.target), k.intersection_state.into()];
     UnionOfUnionKey: |k| {
@@ -574,6 +575,21 @@ pub(super) mod tests {
                 source,
                 target,
                 intersection_state: i % 4,
+            }
+        });
+        check::<FxHashMap<UnionProperty, SymbolId>>(|i| {
+            let (t, name) = types(i / 2);
+            UnionProperty {
+                t,
+                name: Name::from(name.bits().to_string().as_str()),
+                without_augment: i % 2 == 0,
+            }
+        });
+        check::<FxHashMap<JsxIntrinsicKey, SignatureId>>(|i| {
+            let (namespace, attributes) = types(i);
+            JsxIntrinsicKey {
+                namespace: SymbolId::of(namespace.bits()),
+                attributes,
             }
         });
         check::<FxHashMap<UnionOfUnionKey, TypeId>>(|i| {

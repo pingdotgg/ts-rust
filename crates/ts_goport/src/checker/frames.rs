@@ -159,6 +159,8 @@ macro_rules! fact_maps {
         /// The maps whose values are facts. Only their slots reach them.
         struct Maps {
             $($map: Table<$type>,)*
+            /// Only in a store. Else each union has its own caches.
+            union_properties: Table<FxHashMap<UnionProperty, SymbolId>>,
         }
 
         impl Maps {
@@ -166,6 +168,7 @@ macro_rules! fact_maps {
             fn new(shared: bool) -> Self {
                 let mut maps = Self {
                     $($map: Table::new(shared),)*
+                    union_properties: Table::new(shared),
                 };
                 // It is for the loops that this checker walks now.
                 maps.flow_loop_types = Table::default();
@@ -413,14 +416,14 @@ pub struct UnionProperty {
 impl Slot for UnionProperty {
     type Value = SymbolId;
     fn load(self, c: &Checker) -> Option<SymbolId> {
-        if c.frames.union_properties.is_shared() {
-            return c.frames.union_properties.get(self);
+        if c.frames.maps.union_properties.is_shared() {
+            return c.frames.maps.union_properties.get(self);
         }
         let cache = c.property_cache_table(self.t, self.without_augment);
         Some(cache.get(self.name))
     }
     fn store(self, c: &mut Checker, value: SymbolId) -> SymbolId {
-        let shared = &mut c.frames.union_properties;
+        let shared = &mut c.frames.maps.union_properties;
         if shared.is_shared() {
             return shared.insert(&c.heap, self, value);
         }
@@ -675,8 +678,6 @@ pub struct Frames {
     /// The inference contexts of the running computations and their starts.
     contexts: Vec<(Time, InferenceContextId)>,
     maps: Maps,
-    /// Only in a store. Else each union has its own caches.
-    union_properties: Table<FxHashMap<UnionProperty, SymbolId>>,
 }
 
 /// A computation between `begin` and `end`.
@@ -714,7 +715,6 @@ impl Frames {
             heads: vec![0; CHAINS].try_into().expect("the length is right"),
             contexts: Vec::new(),
             maps: Maps::new(on),
-            union_properties: Table::new(on),
         }
     }
 

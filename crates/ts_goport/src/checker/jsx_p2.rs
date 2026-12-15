@@ -394,8 +394,11 @@ impl Checker {
         // PERF: Go makes a signature, and so a new constructor type and a new
         // `LibraryManagedAttributes`, for each `<div>`. In fast mode all
         // share one.
-        let key = (namespace, result);
-        if let Some(&signature) = self.jsx_intrinsic_signatures.get(&key) {
+        let key = JsxIntrinsicKey {
+            namespace,
+            attributes: result,
+        };
+        if let Some(signature) = self.jsx_intrinsic_signatures.get(key) {
             return signature;
         }
         let reads = self.unfinished_reads();
@@ -424,7 +427,8 @@ impl Checker {
             1,
         );
         if crate::fast_mode::enabled() && reads == self.unfinished_reads() {
-            self.jsx_intrinsic_signatures.insert(key, signature);
+            let signatures = &mut self.jsx_intrinsic_signatures;
+            return signatures.insert(&self.heap, key, signature);
         }
         signature
     }

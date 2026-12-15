@@ -1128,13 +1128,13 @@ impl Checker {
             let type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.create_type_reference(t, &type_arguments);
         }
-        self.marker_types.insert(result);
+        let _ = self.marker_types.insert(&self.heap, result, result);
         result
     }
 
     // Go: checker/relater.go:1462 isMarkerType
     pub fn is_marker_type(&self, t: TypeId) -> bool {
-        self.marker_types.contains(&t)
+        self.marker_types.get(t).is_some()
     }
 
     // Go: checker/relater.go:1466 getTypeParameterModifiers

@@ -222,6 +222,13 @@ pub struct AssignmentReducedKey {
     pub id2: TypeId,
 }
 
+/// The key of `Checker::jsx_intrinsic_signatures`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct JsxIntrinsicKey {
+    pub namespace: SymbolId,
+    pub attributes: TypeId,
+}
+
 // DiscriminatedContextualTypeKey
 
 // Go: checker/checker.go:203 DiscriminatedContextualTypeKey
@@ -867,7 +874,7 @@ pub struct Checker {
     pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
     /// Only in fast mode: the signature of the intrinsic JSX elements with
     /// this JSX namespace and attributes type.
-    pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
+    pub jsx_intrinsic_signatures: Table<FxHashMap<JsxIntrinsicKey, SignatureId>>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
@@ -875,7 +882,8 @@ pub struct Checker {
     /// now. Such a type can have an incomplete member table.
     pub members_in_progress: u32,
     pub substitution_types: Table<FxHashMap<SubstitutionTypeKey, TypeId>>,
-    pub marker_types: FxHashSet<TypeId>,
+    /// A set: each type has itself as value.
+    pub marker_types: Table<FxHashMap<TypeId, TypeId>>,
     pub resolving_explicit_type_of_symbol: FxHashMap<SymbolId, Time>,
     pub unresolved_symbols: Table<FxHashMap<Name, SymbolId>>,
     pub error_types: Table<CacheKeyMap<TypeId>>,
@@ -1116,11 +1124,11 @@ impl Checker {
             this_expando_locations: FxHashMap::default(),
             undefined_properties: Table::new(store),
             resolved_specifiers: FxHashMap::default(),
-            jsx_intrinsic_signatures: FxHashMap::default(),
+            jsx_intrinsic_signatures: Table::new(store),
             applicable_index_infos: FxHashMap::default(),
             members_in_progress: 0,
             substitution_types: Table::new(store),
-            marker_types: FxHashSet::default(),
+            marker_types: Table::new(store),
             resolving_explicit_type_of_symbol: FxHashMap::default(),
             unresolved_symbols: Table::new(store),
             error_types: Table::new(store),
