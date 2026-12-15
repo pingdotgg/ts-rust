@@ -12,7 +12,9 @@
 //! - an error in another file is dropped. The job of that file finds it, too,
 //!   because a fact with an error is never final (`Checker::add_error`);
 //! - a computation can find work for the job of another file: a node to
-//!   check later (`ForeignNodes`).
+//!   check later (`ForeignNodes`);
+//! - a use of a private member in another file counts only when Go checks
+//!   that file first, with the same checker (`ForeignNodes::hidden_uses`).
 
 use crate::prelude::*;
 use goport_cell::index_map::Entry;
@@ -96,6 +98,11 @@ struct NodesOfFile {
     nodes: FxIndexSet<Node>,
     /// The job has ended, and `nodes` are all nodes that it has checked later.
     has_ended: bool,
+    /// The private members of the classes here that another file uses, with the
+    /// index of that file.
+    uses: FxHashSet<(SymbolId, usize)>,
+    /// The private members that are not used here. Each has an error.
+    unused: FxHashSet<SymbolId>,
 }
 
 impl ForeignNodes {
@@ -115,7 +122,7 @@ impl ForeignNodes {
             let found = found.map(|links| links.deferred_nodes.clone());
             nodes[index] = Some(Mutex::new(NodesOfFile {
                 nodes: found.unwrap_or_default(),
-                has_ended: false,
+                ..NodesOfFile::default()
             }));
         }
         Self(nodes)
@@ -124,6 +131,20 @@ impl ForeignNodes {
     fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
         let nodes = self.0.get(file.file_index())?.as_ref()?;
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The files with an unused private member that another file uses: the
+    /// index of the other file, then the one of the class.
+    pub fn hidden_uses(&self) -> Vec<(usize, usize)> {
+        let mut hidden = Vec::new();
+        for (file, found) in self.0.iter().enumerate() {
+            let Some(found) = found else { continue };
+            let found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            let uses = found.uses.iter();
+            let uses = uses.filter(|(member, _)| found.unused.contains(member));
+            hidden.extend(uses.map(|&(_, user)| (user, file)));
+        }
+        hidden
     }
 }
 
@@ -369,6 +390,37 @@ impl Checker {
         if !is_type_node(node) {
             debug_assert!(false, "a node came after the end of its file");
             self.stop_workers("a node came after the end of its file");
+        }
+    }
+
+    /// Leaves the use of the private `member` at `node` to the job of its class.
+    /// False when that is the file of `node`, or without a store.
+    pub(crate) fn leave_use(&self, member: SymbolId, node: Node) -> bool {
+        let Some(foreign) = &self.foreign_nodes else {
+            return false;
+        };
+        let user = if node.is_some() {
+            get_source_file_of_node(node)
+        } else {
+            self.checking_file
+        };
+        let file = get_source_file_of_node(member.value_declaration());
+        if user == file {
+            return false;
+        }
+        if let Some(mut found) = foreign.of(file) {
+            found.uses.insert((member, user.file_index()));
+        }
+        true
+    }
+
+    /// The job gives an error for the private `member`: its file does not use it.
+    pub(crate) fn note_unused(&self, member: SymbolId) {
+        if self.compiler_options.no_unused_locals.is_true()
+            && let Some(foreign) = &self.foreign_nodes
+            && let Some(mut found) = foreign.of(self.checking_file)
+        {
+            found.unused.insert(member);
         }
     }
 
