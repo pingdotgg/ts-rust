@@ -1568,14 +1568,17 @@ mod tests {
 
     /// Go `getStringLiteralType` (checker.go:25839) keys its map on the
     /// value: "a" and "b" give their own types, and "c" makes a new type
-    /// once.
+    /// once. A long text has one type for its node and for its name.
     #[test]
     fn string_literal_types_compare_values_in_a_hash_bucket() {
-        let aliases = [r#""a""#, r#""b""#];
-        let got = with_alias_types("strlit_bucket", &aliases, true, |checker, types| {
+        let long = "x".repeat(2000);
+        let aliases = [r#""a""#, r#""b""#, &format!("{long:?}")];
+        let got = with_alias_types("strlit_bucket", &aliases, true, move |checker, types| {
             let (a, b) = (types[0], types[1]);
             assert_eq!(checker.get_string_literal_type("a"), a);
             assert_eq!(checker.get_string_literal_type("b"), b);
+            assert_eq!(checker.get_string_literal_type(long.as_str()), types[2]);
+            assert_eq!(checker.get_string_literal_value(types[2]), long);
             let c = checker.get_string_literal_type("c");
             (
                 checker.get_string_literal_type("a") == a,

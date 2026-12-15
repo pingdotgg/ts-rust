@@ -17,7 +17,7 @@
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
 use goport_cell::heap::Bump;
-use goport_cell::list::{List, Span};
+use goport_cell::list::{List, Span, Str};
 use goport_cell::{heap_bits, heap_struct, scalar_enum};
 use smallvec::SmallVec;
 
@@ -80,8 +80,9 @@ kind_fields! {
     resolved_base_constraint, set_resolved_base_constraint: TypeId = 28, lazy;
 
     // Go: checker/types.go:1074 LiteralType
-    /// The value of a string literal, or the digits of a bigint literal.
-    literal_text, set_literal_text: Name = 24;
+    /// The value of a string literal, or the digits of a bigint literal. Read
+    /// it with `literal_text`.
+    literal_name, set_literal_name: Name = 24;
     /// Fresh version of type.
     fresh_type, set_fresh_type: TypeId = 28;
     /// Regular version of type. KINDS: Literal, Union.
@@ -89,6 +90,9 @@ kind_fields! {
     /// PORT: no Go field. The property name of a number literal, set
     /// on first use by `get_property_name_from_type_as_name`, or empty.
     property_name, set_property_name: Name = 36;
+    /// PORT: no Go field. The value of a long string literal
+    /// (`Checker::get_type_of_literal_text`), or nil.
+    long_text, set_long_text: Str = 36;
     /// The value of a number literal. No other literal has this field.
     literal_number, set_literal_number: Number = 40;
 
@@ -520,6 +524,26 @@ impl TypeId {
         t.set_literal_kind(LiteralKind::Number);
         <Number as goport_cell::list::Scalar>::store(t.bits(), 40, value);
         t
+    }
+
+    /// The value of a string literal, or the digits of a bigint literal.
+    #[inline]
+    #[must_use]
+    pub fn literal_text(self) -> Name {
+        if !self.unnamed_text().is_empty() {
+            self.set_literal_name(Name::from(&*self.long_text()));
+        }
+        self.literal_name()
+    }
+
+    /// The value of a long string literal that nothing read yet, or nil.
+    #[inline]
+    #[must_use]
+    pub(crate) fn unnamed_text(self) -> Str {
+        if self.literal_name().is_empty() && self.literal_kind() == LiteralKind::String {
+            return self.long_text();
+        }
+        Str::NIL
     }
 
     /// Go `d.value` of a literal type.

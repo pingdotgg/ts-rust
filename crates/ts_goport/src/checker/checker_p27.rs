@@ -1521,7 +1521,7 @@ impl Checker {
             self.new_type(flags, ObjectFlags::NONE, TypeKind::Literal)
         };
         t.set_literal_kind(kind);
-        t.set_literal_text(text);
+        t.set_literal_name(text);
         let regular = if regular_type.is_some() {
             regular_type
         } else {

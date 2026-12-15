@@ -867,6 +867,9 @@ pub struct Checker {
     pub globals: SymbolTable,
     pub evaluate: Evaluator,
     pub string_literal_types: FlatMap<Name, TypeId>,
+    /// The types of long texts (`get_type_of_literal_text`), by the text. It
+    /// is in the heap of the checker.
+    pub long_string_literal_types: FxHashMap<&'static str, TypeId>,
     pub number_literal_types: FxHashMap<NumberKey, TypeId>,
     pub nan_type: TypeId,
     pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
@@ -1349,6 +1352,7 @@ impl Checker {
             globals: SymbolTable::NIL,
             evaluate: nil_evaluator(),
             string_literal_types: FlatMap::default(),
+            long_string_literal_types: FxHashMap::default(),
             number_literal_types: FxHashMap::default(),
             nan_type: TypeId::NIL,
             bigint_literal_types: FxHashMap::default(),

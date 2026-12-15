@@ -6,8 +6,13 @@ use crate::checker::relater_p3::{TemplateLiteralEnds, text_ends};
 use crate::checker::union_runs::INCLUDES_FRESH_LITERAL;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
+use goport_cell::list::Str;
 use smallvec::SmallVec;
 use std::hash::Hasher;
+
+/// The bytes of the longest text that is a name at once
+/// (`Checker::get_type_of_literal_text`).
+const LONG_TEXT: usize = 1 << 10;
 
 impl Checker {
     // Go: checker/checker.go:25626 newUniqueESSymbolType
@@ -502,8 +507,13 @@ impl Checker {
         let flags = t.flags();
         if flags.intersects(TypeFlags::FRESHABLE) {
             if t.as_literal_type().fresh_type().is_nil() {
-                let value = t.as_literal_type().literal_value();
-                let f = self.new_literal_type(flags, value, t);
+                let text = t.as_literal_type().unnamed_text();
+                let f = if text.is_empty() {
+                    let value = t.as_literal_type().literal_value();
+                    self.new_literal_type(flags, value, t)
+                } else {
+                    self.new_long_string_literal_type(text, t)
+                };
                 f.set_symbol(t.symbol());
                 f.as_literal_type().set_fresh_type(f);
                 t.as_literal_type().set_fresh_type(f);
@@ -524,12 +534,41 @@ impl Checker {
         if let Some(&t) = self.string_literal_types.get(&value) {
             return t;
         }
-        let t = self.new_literal_type(
-            TypeFlags::STRING_LITERAL,
-            Some(LiteralValue::String(value)),
-            TypeId::NIL,
-        );
+        let t = if value.len() > LONG_TEXT {
+            self.get_type_of_literal_text(value.as_str())
+        } else {
+            self.new_literal_type(
+                TypeFlags::STRING_LITERAL,
+                Some(LiteralValue::String(value)),
+                TypeId::NIL,
+            )
+        };
         self.string_literal_types.insert(value, t);
+        t
+    }
+
+    /// `get_string_literal_type` for the text of a node.
+    ///
+    /// PORT: a long text becomes a name only when code reads the value of the
+    /// type (`TypeId::literal_text`). A name is never freed, and in an editor
+    /// each key gives another text.
+    pub fn get_type_of_literal_text(&mut self, text: &str) -> TypeId {
+        if text.len() <= LONG_TEXT {
+            return self.get_string_literal_type(text);
+        }
+        if let Some(&t) = self.long_string_literal_types.get(text) {
+            return t;
+        }
+        let text = self.heap.str(text);
+        let t = self.new_long_string_literal_type(text, TypeId::NIL);
+        self.long_string_literal_types.insert(text.as_str(), t);
+        t
+    }
+
+    fn new_long_string_literal_type(&mut self, text: Str, regular_type: TypeId) -> TypeId {
+        let value = Some(LiteralValue::String(Name::EMPTY));
+        let t = self.new_literal_type(TypeFlags::STRING_LITERAL, value, regular_type);
+        t.set_long_text(text);
         t
     }
 
