@@ -1198,9 +1198,7 @@ impl GlobMatchers<'_> {
                 Some(states) => self
                     .directories
                     .matches_directory_in(states, &abs_prefix, &name),
-                None => self
-                    .directories
-                    .matches_directory_parts(&abs_prefix, &name),
+                None => self.directories.matches_directory_parts(&abs_prefix, &name),
             };
             if matched {
                 directories.push(ListedDirectory {
