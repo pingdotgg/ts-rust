@@ -726,6 +726,11 @@ impl Checker {
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
             let related = self.related(kind, id);
             if related != RelationComparisonResult::NONE {
+                if self.has_frames() {
+                    // `get_variances_worker` asks here first, and another
+                    // thread that computes the same variances can be faster.
+                    self.reliability_flags |= related & RelationComparisonResult::REPORTS_MASK;
+                }
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
         }
