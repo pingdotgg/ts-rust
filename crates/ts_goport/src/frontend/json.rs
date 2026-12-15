@@ -299,9 +299,13 @@ impl<'a> JsonDecoder<'a> {
 
     // Go jsontext `stateMachine.needDelim`.
     fn need_delim(&self, next: u8) -> u8 {
-        if self.need_object_value() {
+        // There is no delimiter between top-level values.
+        let Some(last) = self.stack.last() else {
+            return 0;
+        };
+        if last.is_object && last.len % 2 == 1 {
             b':'
-        } else if self.last_len() > 0 && next != b'}' && next != b']' && !self.stack.is_empty() {
+        } else if last.len > 0 && next != b'}' && next != b']' {
             b','
         } else {
             0
@@ -320,6 +324,17 @@ impl<'a> JsonDecoder<'a> {
             p = self.skip_ws(p + 1);
         }
         let next = self.buf.get(p).map(|&c| normalize_kind(c));
+        match next {
+            Some(next) if self.need_delim(next) == delim => Ok((p, next)),
+            _ => Err(self.peek_error(p, delim, next)),
+        }
+    }
+
+    /// The error of `peek_pos` when `next` (`None`: the end of the input) at
+    /// `p` cannot come after the delimiter `delim`.
+    #[cold]
+    #[inline(never)]
+    fn peek_error(&self, p: usize, delim: u8, next: Option<u8>) -> JsonError {
         // Go `checkDelimBeforeIOError`: when the input ends after a delimiter,
         // it is checked against a string, which can always come next.
         let after = next.unwrap_or(b'"');
@@ -327,12 +342,11 @@ impl<'a> JsonDecoder<'a> {
             // Go: jsontext/decode.go:391 checkDelim. The error is at the
             // delimiter (or `next` when there is none).
             let pos = self.skip_ws(self.pos);
-            return Err(self.syntactic_error(SyntaxErr::Delim(delim, after), pos, 0));
+            return self.syntactic_error(SyntaxErr::Delim(delim, after), pos, 0);
         }
         // PORT: at the top level Go returns `io.EOF`, which `json.Unmarshal`
         // (`unmarshalFull`) turns into this error with no pointer.
-        next.map(|next| (p, next))
-            .ok_or_else(|| self.syntactic_error(SyntaxErr::UnexpectedEof, p, 0))
+        self.syntactic_error(SyntaxErr::UnexpectedEof, p, 0)
     }
 
     /// Go `jsontext.Decoder.PeekKind`. Returns 0 on error.
