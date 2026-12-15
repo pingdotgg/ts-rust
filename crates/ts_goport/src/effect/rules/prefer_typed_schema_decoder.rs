@@ -152,9 +152,8 @@ fn analyze_typed_schema_decoder_application(
     callee: Node,
     schema: Node,
     input_node: Node,
-    input_type: TypeId,
+    mut input_type: TypeId,
 ) -> Option<PreferTypedSchemaDecoderMatch> {
-    let mut input_type = input_type;
     let (unknown_name, typed_name) = match_unknown_schema_decoder(tp, callee);
     if unknown_name.is_empty() {
         return None;

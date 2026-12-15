@@ -9,10 +9,9 @@ impl Checker {
     pub fn get_binding_element_type_from_parent_type(
         &mut self,
         declaration: Node,
-        parent_type: TypeId,
+        mut parent_type: TypeId,
         no_tuple_bounds_check: bool,
     ) -> TypeId {
-        let mut parent_type = parent_type;
         // If an any type was inferred for parent, infer that for the binding element
         if self.is_type_any(parent_type) {
             return parent_type;
@@ -803,11 +802,10 @@ impl Checker {
     // Go: checker/checker.go:18674 widenTypeForVariableLikeDeclaration
     pub fn widen_type_for_variable_like_declaration(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         declaration: Node,
         report_errors: bool,
     ) -> TypeId {
-        let mut t = t;
         if t.is_some() {
             // This special case is required for backwards compatibility with libraries that merge a `symbol` property into `SymbolConstructor`.
             // See https://github.com/microsoft/typescript-go/issues/1212
@@ -878,9 +876,8 @@ impl Checker {
                 };
             }
             SyntaxKind::Parameter => {
-                let param = declaration;
-                if is_identifier(param.name()) {
-                    let name = param.name();
+                if is_identifier(declaration.name()) {
+                    let name = declaration.name();
                     let original_keyword_kind = identifier_to_keyword_kind(name);
                     let parent = declaration.parent();
                     if (is_call_signature_declaration(parent)
@@ -891,7 +888,7 @@ impl Checker {
                             || self
                                 .resolve_name(
                                     declaration,
-                                    name.text(),
+                                    name.text_name(),
                                     SymbolFlags::TYPE,
                                     None,  /*nameNotFoundMessage*/
                                     true,  /*isUse*/
@@ -906,8 +903,8 @@ impl Checker {
                             .position(|&p| p == declaration)
                             .map_or(-1, |i| i as i32);
                         let new_name = format!("arg{index}");
-                        let type_name = declaration_name_to_string(param.name())
-                            + if param.dot_dot_dot_token().is_some() {
+                        let type_name = declaration_name_to_string(declaration.name())
+                            + if declaration.dot_dot_dot_token().is_some() {
                                 "[]"
                             } else {
                                 ""
@@ -922,7 +919,7 @@ impl Checker {
                         return;
                     }
                 }
-                if param.dot_dot_dot_token().is_some() {
+                if declaration.dot_dot_dot_token().is_some() {
                     if self.no_implicit_any {
                         diagnostic = diag::Rest_parameter_0_implicitly_has_an_any_type;
                     } else {

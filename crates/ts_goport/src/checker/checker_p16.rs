@@ -690,7 +690,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14682 getLateBoundSymbol
-    // PERF: chkport1 item 7. Most calls take the early exit. It compares the
+    // PERF: Most calls take the early exit. It compares the
     // name by id (`COMPUTED_NAME`), and it is inlined: the rest is out of
     // line (`get_late_bound_symbol_slow`), so the exit saves and restores no
     // registers.
@@ -1520,7 +1520,8 @@ impl Checker {
                 // `c.program.GetProjectReferenceFromOutputDts(file.Path())` are
                 // Program methods, ported as free functions returning `Option`.
                 if get_redirect_for_resolution(file).is_some()
-                    || get_project_reference_from_output_dts(&source_file_info(file).path()).is_some()
+                    || get_project_reference_from_output_dts(&source_file_info(file).path())
+                        .is_some()
                 {
                     // This is a declaration file from a project reference, so we can determine
                     // its module format from the referenced project's options
@@ -1665,7 +1666,7 @@ impl Checker {
 // ported as a shared module (options.rs keeps a private copy), so this file
 // keeps its own private copy with the same logic.
 // Go: tspath/extension.go:121 GetDeclarationFileExtension
-// PERF: namekeys1. Returns a slice of `file_name` or a constant, as Go does,
+// PERF: Returns a slice of `file_name` or a constant, as Go does,
 // not a `String`. The ".d." search finds each '.' with `memchr`: `str::find`
 // built a `StrSearcher` on every call (about 70 M cycles of VS Code check,
 // one call per ES import through `is_only_importable_as_default`).

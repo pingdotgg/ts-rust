@@ -392,8 +392,7 @@ fn trim_suffix<'a>(s: &'a str, suffix: &str) -> &'a str {
 
 // Go: rules/stability_api_usage.go resolveStabilityAlias
 /// Synthetic default aliases have no alias declaration and cannot be resolved.
-pub fn resolve_stability_alias(c: &mut Checker, symbol: SymbolId) -> SymbolId {
-    let mut symbol = symbol;
+pub fn resolve_stability_alias(c: &mut Checker, mut symbol: SymbolId) -> SymbolId {
     let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
     while symbol.is_some() && symbol.flags().intersects(SymbolFlags::ALIAS) {
         if !seen.insert(symbol) {

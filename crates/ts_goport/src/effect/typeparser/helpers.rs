@@ -81,9 +81,8 @@ impl TypeParser<'_> {
         self.checker.get_symbol_at_location_exported(node)
     }
 
-    pub fn resolve_aliased_symbol(&mut self, sym: SymbolId) -> SymbolId {
+    pub fn resolve_aliased_symbol(&mut self, mut sym: SymbolId) -> SymbolId {
         let c = &mut *self.checker;
-        let mut sym = sym;
         while sym.is_some() && sym.flags().intersects(SymbolFlags::ALIAS) {
             sym = c.get_aliased_symbol(sym);
         }

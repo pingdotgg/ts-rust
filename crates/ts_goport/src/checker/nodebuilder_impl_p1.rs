@@ -327,7 +327,7 @@ fn is_default_binding_context(location: Node) -> bool {
 impl Checker {
     // Go: checker/nodebuilderimpl.go:135 saveRestoreFlags
     // PORT: the restore closure keeps its own handle to the context.
-    // PERF: printfast1. The closure is returned by value, not boxed: each
+    // PERF: The closure is returned by value, not boxed: each
     // caller calls it once in the same function.
     pub fn save_restore_flags(
         &mut self,

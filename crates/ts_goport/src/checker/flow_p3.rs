@@ -6,12 +6,10 @@ use crate::prelude::*;
 
 impl Checker {
     // Go: checker/flow.go:1876 getReferenceRoot
-    // PERF: chkA. The parent, its kind and its operator are read once
-    // (`node_parent_and_kind`).
     pub fn get_reference_root(&mut self, node: Node) -> Node {
-        let (parent, parent_kind) = node_parent_and_kind(node);
-        if parent_kind == SyntaxKind::ParenthesizedExpression
-            || parent_kind == SyntaxKind::BinaryExpression && {
+        let parent = node.parent();
+        if is_parenthesized_expression(parent)
+            || is_binary_expression(parent) && {
                 let operator = parent.operator_token().kind();
                 operator == SyntaxKind::EqualsToken && parent.left() == node
                     || operator == SyntaxKind::CommaToken && parent.right() == node
@@ -24,38 +22,9 @@ impl Checker {
 
     // Go: checker/flow.go:1886 hasMatchingArgument
     pub fn has_matching_argument(&mut self, expression: Node, reference: Node) -> bool {
-        // PERF: the argument list is program data (`NodeSlice` is `Copy`), so
-        // the loop reads it in place with no copy.
-        // PERF: portonly1 item 5. Go `isOrContainsMatchingReference(reference,
-        // argument)` (flow.go:1898) walks the access chain of `reference`
-        // again for each argument (`containsMatchingReference`, flow.go:1841;
-        // `optionalChainContainsReference`, flow.go:1851).
-        // Go reads `Kind` and `Expression()` as fields; here each is a store
-        // read, so the chain is read once, before the loop. The calls of
-        // `is_matching_reference` are the same and in the same order.
-        let mut reference_chain: smallvec::SmallVec<[Node; 4]> = smallvec::SmallVec::new();
-        let mut source = reference;
-        while is_access_expression(source) {
-            source = source.expression();
-            reference_chain.push(source);
-        }
         for argument in expression.arguments() {
-            // Go `isOrContainsMatchingReference(reference, argument)`.
-            let argument_kind = argument.kind();
-            if self.is_matching_reference_kind(reference, argument, argument_kind)
-                || reference_chain.iter().any(|&source| {
-                    self.is_matching_reference_kind(source, argument, argument_kind)
-                })
-                // `optionalChainContainsReference` is false at once unless the
-                // argument is an optional chain (`is_optional_chain` tests
-                // these kinds first).
-                || matches!(
-                    argument_kind,
-                    SyntaxKind::PropertyAccessExpression
-                        | SyntaxKind::ElementAccessExpression
-                        | SyntaxKind::CallExpression
-                        | SyntaxKind::NonNullExpression
-                ) && self.optional_chain_contains_reference(argument, reference)
+            if self.is_or_contains_matching_reference(reference, argument)
+                || self.optional_chain_contains_reference(argument, reference)
             {
                 return true;
             }
@@ -440,7 +409,7 @@ impl Checker {
                                 prop = self.get_property_of_type(t, &prop_name);
                             }
                         } else {
-                            // PERF: namekeys1. By the name's id, as
+                            // PERF: By the name's id, as
                             // `check_property_access_expression`.
                             prop = self.get_property_of_type(t, &name.text_name());
                         }
@@ -1042,11 +1011,9 @@ impl Checker {
     pub fn is_reachable_flow_node_worker(
         &mut self,
         f: &mut FlowState,
-        flow: FlowNodeId,
-        no_cache_check: bool,
+        mut flow: FlowNodeId,
+        mut no_cache_check: bool,
     ) -> bool {
-        let mut flow = flow;
-        let mut no_cache_check = no_cache_check;
         loop {
             if flow == self.last_flow_node {
                 return self.last_flow_node_reachable;
@@ -1164,11 +1131,9 @@ impl Checker {
     pub fn is_post_super_flow_node_worker(
         &mut self,
         f: &mut FlowState,
-        flow: FlowNodeId,
-        no_cache_check: bool,
+        mut flow: FlowNodeId,
+        mut no_cache_check: bool,
     ) -> bool {
-        let mut flow = flow;
-        let mut no_cache_check = no_cache_check;
         loop {
             let flags = flow.flags();
             if flags.intersects(FlowFlags::SHARED) {
@@ -1374,8 +1339,7 @@ impl Checker {
     // expression statement, compound statement, or class declaration occurring between the node and the given
     // declaration node.
     // Go: checker/flow.go:2749 extendAssignmentPosition
-    pub fn extend_assignment_position(&mut self, node: Node, declaration: Node) -> i32 {
-        let mut node = node;
+    pub fn extend_assignment_position(&mut self, mut node: Node, declaration: Node) -> i32 {
         let mut pos = node.pos();
         while node.is_some() && node.pos() > declaration.pos() {
             match node.kind() {

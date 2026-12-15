@@ -831,10 +831,9 @@ impl Checker {
     // Go: checker/checker.go:24327 getOuterTypeParameters
     pub fn get_outer_type_parameters(
         &mut self,
-        node: Node,
+        mut node: Node,
         include_this_types: bool,
     ) -> Vec<TypeId> {
-        let mut node = node;
         loop {
             node = node.parent();
             if node.is_nil() {
@@ -942,10 +941,9 @@ impl Checker {
     // Go: checker/checker.go:24382 appendLocalTypeParametersOfClassOrInterfaceOrTypeAlias
     pub fn append_local_type_parameters_of_class_or_interface_or_type_alias(
         &mut self,
-        types: Vec<TypeId>,
+        mut types: Vec<TypeId>,
         symbol: SymbolId,
     ) -> Vec<TypeId> {
-        let mut types = types;
         for node in symbol.declarations() {
             if node_kind_is(
                 node,
@@ -968,10 +966,9 @@ impl Checker {
     // Go: checker/checker.go:24394 appendTypeParameters
     pub fn append_type_parameters(
         &mut self,
-        type_parameters: Vec<TypeId>,
+        mut type_parameters: Vec<TypeId>,
         declarations: NodeSlice,
     ) -> Vec<TypeId> {
-        let mut type_parameters = type_parameters;
         for declaration in declarations {
             let symbol = self.get_symbol_of_declaration(declaration);
             let tp = self.get_declared_type_of_type_parameter(symbol);

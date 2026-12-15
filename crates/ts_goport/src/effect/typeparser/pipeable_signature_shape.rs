@@ -25,8 +25,7 @@ pub struct PipeableTypePair {
 }
 
 // Go: typeparser/pipeable_signature_shape.go rawSignature
-pub fn raw_signature(signature: SignatureId) -> SignatureId {
-    let mut signature = signature;
+pub fn raw_signature(mut signature: SignatureId) -> SignatureId {
     while signature.is_some() && signature.target().is_some() {
         signature = signature.target();
     }

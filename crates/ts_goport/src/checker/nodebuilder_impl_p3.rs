@@ -430,7 +430,7 @@ impl Checker {
         let first_identifier = get_first_identifier(access_expression);
         let name = self.resolve_name(
             enclosing_declaration,
-            first_identifier.text(),
+            first_identifier.text_name(),
             SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
             None, /*nameNotFoundMessage*/
             true, /*isUse*/
@@ -546,7 +546,7 @@ impl Checker {
 
         let mut name = symbol.name();
         // Go `const privateNamePrefix = ast.InternalSymbolNamePrefix + "#"`.
-        // PERF: printfast1. Two prefix tests, not a new String per call.
+        // PERF: Two prefix tests, not a new String per call.
         if let Some(rest) = name
             .strip_prefix(INTERNAL_SYMBOL_NAME_PREFIX)
             .and_then(|rest| rest.strip_prefix('#'))

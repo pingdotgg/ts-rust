@@ -463,8 +463,7 @@ fn single_result_dispatch_return(statements: &[Node]) -> Node {
 }
 
 /// Go `unwrapResultDispatchExpression`.
-pub fn unwrap_result_dispatch_expression(node: Node) -> Node {
-    let mut node = node;
+pub fn unwrap_result_dispatch_expression(mut node: Node) -> Node {
     while node.is_some() {
         match node.kind() {
             SyntaxKind::ParenthesizedExpression

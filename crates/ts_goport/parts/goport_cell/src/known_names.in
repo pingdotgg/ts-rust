@@ -20,4 +20,6 @@
     "this",
     "module.exports",
     "length",
+    "const",
+    "arguments",
 ]

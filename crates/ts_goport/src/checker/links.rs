@@ -192,7 +192,7 @@ mod tests {
                 let scope = crate::core::enter_program(Some(program));
                 let messages: Vec<String> = program
                     .source_files()
-                    .filter(|file| file.info.file_name.ends_with("/a.ts"))
+                    .filter(|file| file.info.file_name().ends_with("/a.ts"))
                     .flat_map(|file| crate::program::get_semantic_diagnostics(file.root))
                     .map(|d| crate::program::format_diagnostic(&d))
                     .collect();

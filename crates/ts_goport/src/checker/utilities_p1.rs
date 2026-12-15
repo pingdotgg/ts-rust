@@ -114,7 +114,7 @@ pub fn checker_is_empty_object_literal(expression: Node) -> bool {
 // `*ast.Node` alias, so it is `Node`.
 
 // Go: checker/utilities.go:90 getAssignmentTargetKind
-// PERF: deferbody1. Inline with the first step of `get_assignment_target`:
+// PERF: Inline with the first step of `get_assignment_target`:
 // most calls end there with no target, with no call. The kind of a target
 // is read out of line.
 #[inline(always)]
@@ -492,7 +492,7 @@ pub fn declaration_belongs_to_private_ambient_member(declaration: Node) -> bool 
 pub fn is_private_within_ambient(node: Node) -> bool {
     (has_modifier(node, ModifierFlags::PRIVATE)
         || is_private_identifier_class_element_declaration(node))
-        && !node.parser_flags(NodeFlags::AMBIENT).is_empty()
+        && node.flags().intersects(NodeFlags::AMBIENT)
 }
 
 // Go: checker/utilities.go:347 isTypeAssertion
@@ -1152,7 +1152,7 @@ impl Checker {
     }
 }
 
-// PERF: unionsort1. The union sort and the union searches decide most
+// PERF: The union sort and the union searches decide most
 // comparisons at the first steps of `compare_types`: the sort-order flags,
 // the name, or the first value that the type's arm compares.
 // `union_sort_key` packs those steps into one `u128` per type, read once per
@@ -1582,14 +1582,14 @@ pub fn get_sort_order_flags(t: TypeId) -> i64 {
 
 impl Checker {
     // Go: checker/utilities.go:636 compareTypeNames
-    // PERF: unionfn1. Inlined into `compare_types`, its one caller.
+    // PERF: Inlined into `compare_types`, its one caller.
     #[inline(always)]
     pub fn compare_type_names(&self, t1: TypeId, t2: TypeId) -> i32 {
         let s1 = get_type_name_symbol(t1);
         let s2 = get_type_name_symbol(t2);
         if s1 == s2 {
             let (a1, a2) = (t1.alias().type_arguments(), t2.alias().type_arguments());
-            // PERF: unionfn1. Two empty lists compare as 0 (`compare_type_lists`).
+            // PERF: Two empty lists compare as 0 (`compare_type_lists`).
             // Unnamed types (both symbols nil) take this branch, so skip the call.
             if a1.is_empty() && a2.is_empty() {
                 return 0;
@@ -1692,7 +1692,7 @@ impl Checker {
             return s1.len() as i32 - s2.len() as i32;
         }
         for (&t1, &t2) in s1.iter().zip(s2) {
-            // PERF: unionfn1. `compare_types` of a type and itself is 0.
+            // PERF: `compare_types` of a type and itself is 0.
             if t1 == t2 {
                 continue;
             }
@@ -2183,7 +2183,7 @@ pub(crate) mod union_sort_tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {

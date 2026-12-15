@@ -1435,7 +1435,7 @@ impl Checker {
             // find immediate value referenced by exported name (SymbolFlags.Alias is set so we don't chase down aliases)
             let symbol = self.resolve_name(
                 exported_name,
-                exported_name.text(),
+                exported_name.text_name(),
                 SymbolFlags::VALUE
                     | SymbolFlags::TYPE
                     | SymbolFlags::NAMESPACE

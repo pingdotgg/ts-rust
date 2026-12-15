@@ -139,8 +139,7 @@ impl TypeParser<'_> {
         sym
     }
 
-    pub fn resolve_constant_alias_symbol(&mut self, sym: SymbolId) -> SymbolId {
-        let mut sym = sym;
+    pub fn resolve_constant_alias_symbol(&mut self, mut sym: SymbolId) -> SymbolId {
         let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
         while sym.is_some() {
             if seen.contains(&sym) {

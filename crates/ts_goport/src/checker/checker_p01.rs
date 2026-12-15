@@ -655,7 +655,7 @@ pub type NodeTestFn = Rc<dyn Fn(&mut Checker, Node) -> bool>;
 /// Go `func(location, name, meaning, nameNotFoundMessage, isUse, excludeGlobals) *ast.Symbol`.
 /// A nil Go message is `None` (see `NameNotFound`).
 pub type ResolveNameFn =
-    Rc<dyn Fn(&mut Checker, Node, &str, SymbolFlags, Option<NameNotFound>, bool, bool) -> SymbolId>;
+    Rc<dyn Fn(&mut Checker, Node, Name, SymbolFlags, Option<NameNotFound>, bool, bool) -> SymbolId>;
 /// Go `func(*ast.Symbol, *ast.Symbol) int`.
 pub type CompareSymbolsFn = Rc<dyn Fn(&mut Checker, SymbolId, SymbolId) -> i32>;
 /// Go `func([]*ast.Symbol, []*ast.Symbol) int`.
@@ -683,7 +683,7 @@ fn nil_resolve_name_fn() -> ResolveNameFn {
     Rc::new(
         |_: &mut Checker,
          _: Node,
-         _: &str,
+         _: Name,
          _: SymbolFlags,
          _: Option<NameNotFound>,
          _: bool,
@@ -1134,9 +1134,6 @@ pub struct Checker {
     pub flow_analysis_disabled: bool,
     pub flow_invocation_count: i32,
     pub flow_type_cache: FxHashMap<Node, TypeId>,
-    /// PERF (cfcache1, not in Go): `get_control_flow_container`'s memo, a
-    /// direct-mapped table of (node, container). A nil key is an empty slot.
-    pub control_flow_containers: Box<[(Node, Node); CONTROL_FLOW_CONTAINER_SLOTS]>,
     pub last_flow_node: FlowNodeId,
     pub last_flow_node_reachable: bool,
     pub flow_node_reachable: FxHashMap<FlowNodeId, bool>,
@@ -1283,9 +1280,6 @@ pub struct Checker {
     pub deferred_mapper_targets: Vec<Vec<crate::checker::mapper::DeferredTypeFn>>,
     /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
     pub mapper_functions: Vec<crate::checker::mapper::TypeMapperFn>,
-    // PERF (infermem1): a `ChunkedArena`, not a `Vec`: a doubling `Vec` kept
-    // up to half its room unused and copied every context when it grew
-    // (typebox: buffers of 512 and 256 MiB).
     pub inference_contexts: ChunkedArena<InferenceContext>,
 
     /// Go `tracer *Tracer` (checker.go:897): optional tracer for trace
@@ -1595,9 +1589,6 @@ impl Checker {
             flow_analysis_disabled: false,
             flow_invocation_count: 0,
             flow_type_cache: FxHashMap::default(),
-            control_flow_containers: Box::new(
-                [(Node::NIL, Node::NIL); CONTROL_FLOW_CONTAINER_SLOTS],
-            ),
             last_flow_node: FlowNodeId::NIL,
             last_flow_node_reachable: false,
             flow_node_reachable: FxHashMap::default(),
@@ -1750,7 +1741,7 @@ impl Checker {
         c.resolve_name = Rc::new(
             move |c: &mut Checker,
                   location: Node,
-                  name: &str,
+                  name: Name,
                   meaning: SymbolFlags,
                   name_not_found_message: Option<NameNotFound>,
                   is_use: bool,
@@ -1771,7 +1762,7 @@ impl Checker {
         c.resolve_name_for_symbol_suggestion = Rc::new(
             move |c: &mut Checker,
                   location: Node,
-                  name: &str,
+                  name: Name,
                   meaning: SymbolFlags,
                   name_not_found_message: Option<NameNotFound>,
                   is_use: bool,

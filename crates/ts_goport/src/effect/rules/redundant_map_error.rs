@@ -486,8 +486,7 @@ fn is_hoist_sensitive_value_reference(node: Node) -> bool {
 }
 
 // Go: rules/redundant_map_error.go unwrapTransparentExpression
-pub fn unwrap_transparent_expression(node: Node) -> Node {
-    let mut node = node;
+pub fn unwrap_transparent_expression(mut node: Node) -> Node {
     while node.is_some() {
         match node.kind() {
             SyntaxKind::ParenthesizedExpression

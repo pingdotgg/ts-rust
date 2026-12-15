@@ -139,7 +139,7 @@ impl Checker {
     /// `Name` of Go's string, or `None` when Go's `ok` is false. Equal texts
     /// give equal names, so `a`, `"a"`, `["a"]` and a computed name whose
     /// type is the literal "a" give one key, as Go's string does.
-    // PERF: parentname1. An Identifier or PrivateIdentifier reads the name
+    // PERF: An Identifier or PrivateIdentifier reads the name
     // interned with its store slot (`text_name`): no text read and no
     // intern. The other names intern Go's string.
     pub fn get_effective_property_name_key(&mut self, node: Node) -> Option<Name> {
@@ -725,7 +725,7 @@ impl Checker {
 
     // Go: checker/checker.go:19387 getTypeOfPropertyOfType
     // Return the type of the given property in the given type, or nil if no such property exists
-    // PERF: intern1 fix 7. A `Name` key looks the property up by id.
+    // PERF: A `Name` key looks the property up by id.
     pub fn get_type_of_property_of_type<'a>(
         &mut self,
         t: TypeId,
@@ -1967,7 +1967,7 @@ type T9 = string;
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {

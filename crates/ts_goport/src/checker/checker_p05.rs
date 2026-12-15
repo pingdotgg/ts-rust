@@ -89,10 +89,9 @@ impl Checker {
     // Go: checker/checker.go:3943 isSymbolUsedInBinaryExpressionChain
     pub fn is_symbol_used_in_binary_expression_chain(
         &mut self,
-        node: Node,
+        mut node: Node,
         tested_symbol: SymbolId,
     ) -> bool {
-        let mut node = node;
         while is_binary_expression(node)
             && node.operator_token().kind() == SyntaxKind::AmpersandAmpersandToken
         {
@@ -194,11 +193,11 @@ impl Checker {
             // for (Var in Expr) Statement
             //   Var must be an expression classified as a reference of type Any or the String primitive type,
             //   and Expr must be an expression of type Any, an object type, or a type parameter type.
-            let var_expr = initializer;
-            let left_type = self.check_expression(var_expr);
-            if is_array_literal_expression(var_expr) || is_object_literal_expression(var_expr) {
+            let left_type = self.check_expression(initializer);
+            if is_array_literal_expression(initializer) || is_object_literal_expression(initializer)
+            {
                 self.error(
-                    var_expr,
+                    initializer,
                     diag::The_left_hand_side_of_a_for_in_statement_cannot_be_a_destructuring_pattern,
                     args![],
                 );
@@ -206,14 +205,14 @@ impl Checker {
                 let index_type = self.get_index_type_or_string(right_type);
                 if !self.is_type_assignable_to(index_type, left_type) {
                     self.error(
-                        var_expr,
+                        initializer,
                         diag::The_left_hand_side_of_a_for_in_statement_must_be_of_type_string_or_any,
                         args![],
                     );
                 } else {
                     // run check only former check succeeded to avoid cascading errors
                     self.check_reference_expression(
-                        var_expr,
+                        initializer,
                         diag::The_left_hand_side_of_a_for_in_statement_must_be_a_variable_or_a_property_access,
                         diag::The_left_hand_side_of_a_for_in_statement_may_not_be_an_optional_property_access,
                     );
@@ -287,24 +286,24 @@ impl Checker {
         if is_variable_declaration_list(initializer) {
             self.check_variable_declaration_list(initializer);
         } else {
-            let var_expr = initializer;
             let iterated_type = self.check_right_hand_side_of_for_of(node);
             // There may be a destructuring assignment on the left side
-            if is_array_literal_expression(var_expr) || is_object_literal_expression(var_expr) {
+            if is_array_literal_expression(initializer) || is_object_literal_expression(initializer)
+            {
                 // iteratedType may be undefined. In this case, we still want to check the structure of
                 // varExpr, in particular making sure it's a valid LeftHandSideExpression. But we'd like
                 // to short circuit the type relation checking as much as possible, so we pass the unknownType.
                 let source_type = or_else_type(iterated_type, self.error_type);
                 self.check_destructuring_assignment(
-                    var_expr,
+                    initializer,
                     source_type,
                     CheckMode::NORMAL,
                     false,
                 );
             } else {
-                let left_type = self.check_expression(var_expr);
+                let left_type = self.check_expression(initializer);
                 self.check_reference_expression(
-                    var_expr,
+                    initializer,
                     diag::The_left_hand_side_of_a_for_of_statement_must_be_a_variable_or_a_property_access,
                     diag::The_left_hand_side_of_a_for_of_statement_may_not_be_an_optional_property_access,
                 );
@@ -316,7 +315,7 @@ impl Checker {
                     self.check_type_assignable_to_and_optionally_elaborate(
                         iterated_type,
                         left_type,
-                        var_expr,
+                        initializer,
                         node.expression(),
                         None,
                         None,

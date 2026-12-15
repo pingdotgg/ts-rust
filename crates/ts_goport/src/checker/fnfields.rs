@@ -20,7 +20,7 @@ impl Checker {
     pub fn resolve_name(
         &mut self,
         location: Node,
-        name: &str,
+        name: impl Into<Name>,
         meaning: SymbolFlags,
         name_not_found_message: Option<&'static Message>,
         is_use: bool,
@@ -30,7 +30,7 @@ impl Checker {
         f(
             self,
             location,
-            name,
+            name.into(),
             meaning,
             name_not_found_message.map(NameNotFound::Message),
             is_use,
@@ -41,7 +41,7 @@ impl Checker {
     pub fn resolve_name_for_symbol_suggestion(
         &mut self,
         location: Node,
-        name: &str,
+        name: impl Into<Name>,
         meaning: SymbolFlags,
         name_not_found_message: Option<&'static Message>,
         is_use: bool,
@@ -51,7 +51,7 @@ impl Checker {
         f(
             self,
             location,
-            name,
+            name.into(),
             meaning,
             name_not_found_message.map(NameNotFound::Message),
             is_use,
@@ -338,15 +338,13 @@ impl Checker {
     /// first two worker tests run inline here, because they answer most calls.
     #[inline]
     pub fn could_contain_type_variables(&mut self, t: TypeId) -> bool {
-        let ty = t;
-        if !ty.flags().intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE) {
+        if !t.flags().intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE) {
             return false;
         }
-        if ty
-            .object_flags()
+        if t.object_flags()
             .intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED)
         {
-            return ty
+            return t
                 .object_flags()
                 .intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES);
         }

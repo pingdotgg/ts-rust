@@ -277,10 +277,9 @@ impl Checker {
     pub fn instantiate_signature_ex(
         &mut self,
         sig: SignatureId,
-        m: MapperId,
+        mut m: MapperId,
         erase_type_parameters: bool,
     ) -> SignatureId {
-        let mut m = m;
         let type_parameters = sig.type_parameters();
         let mut fresh_type_parameters = List::NIL;
         if !type_parameters.is_empty() && !erase_type_parameters {
@@ -492,12 +491,10 @@ impl Checker {
     }
 
     // Go: checker/checker.go:21198 instantiateSymbol
-    pub fn instantiate_symbol(&mut self, symbol: SymbolId, m: MapperId) -> SymbolId {
+    pub fn instantiate_symbol(&mut self, mut symbol: SymbolId, mut m: MapperId) -> SymbolId {
         if symbol.is_nil() {
             return SymbolId::NIL;
         }
-        let mut symbol = symbol;
-        let mut m = m;
         let (links_resolved_type, links_write_type, links_target, links_mapper, links_name_type) = {
             let links = self.value_symbol_links.get_by_id(symbol);
             (
@@ -1560,10 +1557,9 @@ impl Checker {
     // Go: checker/checker.go:21776 appendSignatures
     pub fn append_signatures(
         &mut self,
-        signatures: Vec<SignatureId>,
+        mut signatures: Vec<SignatureId>,
         new_signatures: &[SignatureId],
     ) -> Vec<SignatureId> {
-        let mut signatures = signatures;
         for &sig in new_signatures {
             let should_append = signatures.is_empty()
                 || signatures.iter().all(|&s| {
@@ -1588,11 +1584,10 @@ impl Checker {
     // Go: checker/checker.go:21787 appendIndexInfo
     pub fn append_index_info(
         &mut self,
-        index_infos: Vec<IndexInfoId>,
+        mut index_infos: Vec<IndexInfoId>,
         new_info: IndexInfoId,
         union: bool,
     ) -> Vec<IndexInfoId> {
-        let mut index_infos = index_infos;
         for i in 0..index_infos.len() {
             let info = index_infos[i];
             if info.key_type() == new_info.key_type() {

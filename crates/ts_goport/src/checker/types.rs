@@ -280,13 +280,6 @@ pub struct SymbolNodeLinks {
 pub struct TypeNodeLinks {
     pub resolved_type: TypeId, // Resolved type associated with node
     pub outer_type_parameters: List<TypeId>, // Outer type parameters of anonymous object type. Nil until computed.
-    /// PERF: memo of the `getConditionalFlowTypeOfType` parent walk from this
-    /// node (AST facts only, see `Checker::get_conditional_flow_type_of_type`).
-    /// False until `flow_steps` is computed.
-    pub flow_steps_known: bool,
-    /// The flow steps of the walk, in walk order. None is no step, so the
-    /// memo of most nodes does not allocate.
-    pub flow_steps: Option<Rc<[FlowStep]>>,
 }
 
 // Go: checker/types.go:463 ComputedNameNodeLinks
@@ -294,19 +287,6 @@ pub struct TypeNodeLinks {
 pub struct ComputedNameNodeLinks {
     pub has_name: Option<bool>, // If the node has a computable name. Go `*bool`; nil is `None`.
     pub name: String,           // Resolved name associated with the type of the node
-}
-
-/// One ancestor in the `getConditionalFlowTypeOfType` parent walk where a
-/// branch of the loop body can add a constraint. Only the tests on the
-/// type are left for each call.
-#[derive(Clone, Copy, Debug)]
-pub enum FlowStep {
-    /// The walk comes up from the true type of this `ConditionalType` node.
-    /// `covariant` is the walk variance at this step.
-    Conditional { parent: Node, covariant: bool },
-    /// The walk comes up from the type of this `MappedType` node, which has
-    /// no name type.
-    Mapped { parent: Node },
 }
 
 // Links for enum members
@@ -527,120 +507,45 @@ pub const LANGUAGE_FEATURE_MINIMUM_TARGET: LanguageFeatureMinimumTargetMap =
         regular_expression_flags_unicode_sets: ScriptTarget::ES_NEXT,
     };
 
-// PORT: no Go counterpart. Go allocates each `Type` and `TypeMapper` on its
-// own; the port keeps them in index arenas. A plain `Vec` arena doubles and
-// copies every entry when it grows, and keeps up to half its capacity unused.
-// `ChunkedArena` stores entries in chunks of `ARENA_CHUNK_LEN`, so growing it
-// never moves an entry of a later chunk. Index 0 is the nil dummy, like the
-// other arenas.
-//
-// PERF (rss2): the first chunk starts at `ARENA_FIRST_CAPACITY` entries. It
-// doubles up to `ARENA_CHUNK_STEP` entries, then grows in steps of as many
-// until it is full. A first chunk made at full size was mostly allocated but
-// never written in a small program (query: about 5,300 of 8,192 `Type` slots
-// in each checker), and jemalloc gives the heap huge pages, which make such
-// memory resident. Later chunks are made at full size: a program that fills
-// the first chunk is large, and growing each chunk too cost about 1.5% of
-// check time on hono, zod and effect (rss2 grid: copies and page faults).
+/// The inference contexts of a checker (Go allocates each on its own). It
+/// grows in chunks. Index 0 is the nil entry.
+// PERF: a `Vec` that doubles copies every entry and keeps up to half its room
+// unused (typebox: buffers of 512 and 256 MiB).
 pub struct ChunkedArena<T> {
     chunks: Vec<Vec<T>>,
-    len: usize,
 }
 
-// PERF: 8,192 entries a chunk. Every `ty(t)` reads the chunk table before the
-// entry, so a smaller table stays in L1 more (elysia: 720 chunks, 17 KB, was
-// 1,440). One chunk of each element type stays under 2 MiB, so a small project
-// does not get a 2 MiB huge page for each arena. `Type` is 128 bytes, so 13 is
-// the largest shift under that limit.
-const ARENA_CHUNK_SHIFT: usize = 13;
+const ARENA_CHUNK_SHIFT: usize = 10;
 const ARENA_CHUNK_LEN: usize = 1 << ARENA_CHUNK_SHIFT;
 const ARENA_CHUNK_MASK: usize = ARENA_CHUNK_LEN - 1;
-/// Each step of the first chunk after it has this many entries adds as many.
-const ARENA_CHUNK_STEP: usize = ARENA_CHUNK_LEN / 4;
-/// The room of the first chunk when the arena is made.
-const ARENA_FIRST_CAPACITY: usize = 64;
 
 impl<T> ChunkedArena<T> {
-    /// Creates an arena that holds only `nil`, the dummy entry at index 0.
+    /// An arena that holds only the nil entry.
     pub fn with_nil(nil: T) -> Self {
-        let mut arena = ChunkedArena {
-            chunks: vec![Vec::with_capacity(ARENA_FIRST_CAPACITY)],
-            len: 1,
-        };
-        arena.chunks[0].push(nil);
-        arena
+        ChunkedArena {
+            chunks: vec![vec![nil]],
+        }
     }
 
     pub fn len(&self) -> usize {
-        self.len
+        let full = self.chunks.len() - 1;
+        full * ARENA_CHUNK_LEN + self.chunks[full].len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.len() == 0
     }
 
-    // PERF: always inlined, so the caller builds `value` straight in its
-    // chunk slot. Out of line, the caller wrote the value to the stack with
-    // small stores and this function read it back at once with 16-byte
-    // loads (a store forwarding stall), or copied a `Type` with `memmove`.
-    // The rare new-chunk path stays out of line.
-    #[inline(always)]
     pub fn push(&mut self, value: T) {
-        self.push_with(move || value);
-    }
-
-    /// Pushes the value `make` returns. `make` runs after the chunk slot is
-    /// ready, so a large value (a `Type`) is built straight in its slot.
-    ///
-    /// PERF: with `push(make())` the value is built first, and the grow
-    /// branch of `Vec::push` then sits between building and storing, so the
-    /// value goes to the stack and is copied with `memcpy`. Here the room
-    /// tests come first. The second one never fails: a full first chunk gets
-    /// its next step (`grow_chunk`), a later chunk is made with room for
-    /// `ARENA_CHUNK_LEN` entries, and the entry after a full chunk gets a new
-    /// chunk. When `make` makes no call, LLVM knows the chunk did not change
-    /// after the second test and drops the grow branch of the `Vec::push`
-    /// below. When the first test fails (no step), the second one is known to
-    /// fail too, so the hot path makes one test, as before.
-    #[inline(always)]
-    pub fn push_with(&mut self, make: impl FnOnce() -> T) {
-        if self.len & ARENA_CHUNK_MASK == 0 {
-            self.add_chunk();
+        let last = self.chunks.len() - 1;
+        if self.chunks[last].len() < ARENA_CHUNK_LEN {
+            self.chunks[last].push(value);
+        } else {
+            let mut chunk = Vec::with_capacity(ARENA_CHUNK_LEN);
+            chunk.push(value);
+            self.chunks.push(chunk);
         }
-        let chunk = self.chunks.last_mut().expect("arena chunk");
-        if chunk.len() == chunk.capacity() {
-            grow_chunk(chunk);
-        }
-        if chunk.len() == chunk.capacity() {
-            arena_chunk_full();
-        }
-        chunk.push(make());
-        self.len += 1;
     }
-
-    /// Adds the empty chunk for the next `ARENA_CHUNK_LEN` entries.
-    #[cold]
-    #[inline(never)]
-    fn add_chunk(&mut self) {
-        self.chunks.push(Vec::with_capacity(ARENA_CHUNK_LEN));
-    }
-}
-
-/// Gives the full first chunk room for its next `ARENA_CHUNK_STEP` entries,
-/// or doubles it while it is smaller than that. Later chunks are made full
-/// size and never get here.
-#[cold]
-#[inline(never)]
-fn grow_chunk<T>(chunk: &mut Vec<T>) {
-    chunk.reserve_exact(chunk.len().min(ARENA_CHUNK_STEP));
-}
-
-/// The last arena chunk has no room after `grow_chunk`. `push_with` never
-/// gets here.
-#[cold]
-#[inline(never)]
-fn arena_chunk_full() -> ! {
-    panic!("arena chunk is full")
 }
 
 impl<T> std::ops::Index<usize> for ChunkedArena<T> {

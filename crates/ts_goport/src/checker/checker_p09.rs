@@ -107,7 +107,7 @@ impl Checker {
                 && self
                     .resolve_name(
                         node,
-                        get_first_identifier(node).text(),
+                        get_first_identifier(node).text_name(),
                         SymbolFlags::ALIAS,
                         None,
                         false,
@@ -381,9 +381,8 @@ impl Checker {
     pub fn get_unique_type_parameter_name(
         &self,
         type_parameters: &[TypeId],
-        base_name: &str,
+        mut base_name: &str,
     ) -> String {
-        let mut base_name = base_name;
         while base_name.len() > 1 && {
             let last = base_name.as_bytes()[base_name.len() - 1];
             last >= b'0' && last <= b'9'

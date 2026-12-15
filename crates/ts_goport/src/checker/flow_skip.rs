@@ -463,8 +463,7 @@ enum Ev {
 }
 
 /// Go `getReferenceCandidate` (flow.go:1861), which only reads the tree.
-fn reference_candidate(node: Node) -> Node {
-    let mut node = node;
+fn reference_candidate(mut node: Node) -> Node {
     loop {
         match node.kind() {
             SyntaxKind::ParenthesizedExpression => node = node.expression(),
@@ -483,8 +482,7 @@ fn reference_candidate(node: Node) -> Node {
 
 /// The target side of `isMatchingReference` (flow.go:1598-1604): Paren,
 /// NonNull, the left of any assignment and the right of a comma.
-fn unwrap_target(node: Node) -> Node {
-    let mut node = node;
+fn unwrap_target(mut node: Node) -> Node {
     loop {
         match node.kind() {
             SyntaxKind::ParenthesizedExpression | SyntaxKind::NonNullExpression => {
@@ -506,8 +504,7 @@ fn unwrap_target(node: Node) -> Node {
 
 /// The source side of `isMatchingReference` (flow.go:1620-1621, 1645-1646):
 /// Paren, NonNull, Satisfies and the right of a comma.
-fn unwrap_source(node: Node) -> Node {
-    let mut node = node;
+fn unwrap_source(mut node: Node) -> Node {
     loop {
         match node.kind() {
             SyntaxKind::ParenthesizedExpression
@@ -575,15 +572,15 @@ struct Scan {
 impl Scan {
     /// Go `narrowType` (flow.go:377) on `e` at alias depth `d`.
     fn n(&mut self, e: Node, at: bool, d: u8) {
-        if is_expression_of_optional_chain_root(e) || {
-            let (parent, parent_kind) = node_parent_and_kind(e);
-            parent_kind == SyntaxKind::BinaryExpression
+        let parent = e.parent();
+        if is_expression_of_optional_chain_root(e)
+            || is_binary_expression(parent)
                 && matches!(
                     parent.operator_token().kind(),
                     SyntaxKind::QuestionQuestionToken | SyntaxKind::QuestionQuestionEqualsToken
                 )
                 && parent.left() == e
-        } {
+        {
             // narrowTypeByOptionality (flow.go:415)
             self.out.push(Ev::M(e, false));
             self.d(e);
@@ -907,7 +904,7 @@ impl Out {
                 SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
                     // The port reads the name of an element access source
                     // before it looks at the target (flow_p2.rs
-                    // is_matching_reference_kind), for every kind.
+                    // is_matching_reference), for every kind.
                     if src.kind() == SyntaxKind::ElementAccessExpression
                         && is_entity_name_expression(src.argument_expression())
                     {
@@ -2310,7 +2307,7 @@ mod tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
@@ -2378,7 +2375,7 @@ mod tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with("/a.ts"))
+            .find(|file| file.info.file_name().ends_with("/a.ts"))
             .expect("a.ts is not in the program")
             .root;
         let (result, files) = crate::program::with_type_checker_for_file(file, move |checker| {

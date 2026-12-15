@@ -198,7 +198,8 @@ impl Checker {
         } else if flags.intersects(SymbolFlags::VALUE_MODULE)
             && value_declaration.is_some()
             && is_source_file(value_declaration)
-            && source_file(value_declaration).common_js_module_indicator()
+            && source_file(value_declaration)
+                .common_js_module_indicator()
                 .is_some()
         {
             let resolved_module =
@@ -1043,10 +1044,9 @@ fn xxh3_hash128_4to8(first: u64, last: u64, l: u64) -> (u64, u64) {
 /// The 9..=16 byte path of `xxh3_hash128`, from the first and last 8 bytes
 /// (little endian) and the length `l`. Returns `(hi, lo)`.
 #[inline(always)]
-fn xxh3_hash128_9to16(input_lo: u64, input_hi: u64, l: u64) -> (u64, u64) {
+fn xxh3_hash128_9to16(input_lo: u64, mut input_hi: u64, l: u64) -> (u64, u64) {
     let bitflipl = xxh_key64(32) ^ xxh_key64(40);
     let bitfliph = xxh_key64(48) ^ xxh_key64(56);
-    let mut input_hi = input_hi;
     let m = ((input_lo ^ input_hi ^ bitflipl) as u128).wrapping_mul(XXH_PRIME64_1 as u128);
     let mut m_h = (m >> 64) as u64;
     let mut m_l = m as u64;

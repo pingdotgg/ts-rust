@@ -177,7 +177,7 @@ impl EmitResolver {
         {
             export_symbol = c.resolve_name(
                 node,
-                node.text(),
+                node.text_name(),
                 SymbolFlags::VALUE
                     | SymbolFlags::TYPE
                     | SymbolFlags::NAMESPACE
@@ -219,7 +219,7 @@ impl EmitResolver {
                     let first_identifier = get_first_identifier(internal_module_reference);
                     let import_symbol = c.resolve_name(
                         declaration,
-                        first_identifier.text(),
+                        first_identifier.text_name(),
                         SymbolFlags::VALUE
                             | SymbolFlags::TYPE
                             | SymbolFlags::NAMESPACE
@@ -416,7 +416,7 @@ impl Checker {
 
         let symbol = self.resolve_name(
             enclosing_declaration,
-            first_identifier.text(),
+            first_identifier.text_name(),
             meaning,
             None,
             false,
@@ -624,8 +624,9 @@ pub(super) fn is_common_js_module_exports(node: Node) -> bool {
     if is_binary_expression(node)
         && is_expression_statement(node.parent())
         && is_source_file(node.parent().parent())
-        && source_file(node.parent().parent()).common_js_module_indicator()
-        .is_some()
+        && source_file(node.parent().parent())
+            .common_js_module_indicator()
+            .is_some()
     {
         let kind = get_assignment_declaration_kind(node);
         if kind == JSDeclarationKind::MODULE_EXPORTS || kind == JSDeclarationKind::EXPORTS_PROPERTY

@@ -329,10 +329,9 @@ impl Checker {
     // Go: checker/checker.go:9779 getTypeArgumentsFromNodes
     pub fn get_type_arguments_from_nodes(
         &mut self,
-        type_argument_nodes: &[Node],
+        mut type_argument_nodes: &[Node],
         type_parameters: &[TypeId],
     ) -> Vec<TypeId> {
-        let mut type_argument_nodes = type_argument_nodes;
         if type_argument_nodes.len() > type_parameters.len() {
             type_argument_nodes = &type_argument_nodes[..type_parameters.len()];
         }
@@ -859,7 +858,7 @@ impl Checker {
         }
         let symbol = self.resolve_name(
             node.expression(),
-            node.expression().text(),
+            node.expression().text_name(),
             SymbolFlags::VALUE,
             None,  /*nameNotFoundMessage*/
             false, /*isUse*/
@@ -887,8 +886,7 @@ impl Checker {
 }
 
 // Go: checker/checker.go:10065 getErrorNodeForCallNode
-pub fn get_error_node_for_call_node(node: Node) -> Node {
-    let mut node = node;
+pub fn get_error_node_for_call_node(mut node: Node) -> Node {
     if is_call_expression(node) {
         node = node.expression();
         if is_property_access_expression(node) {

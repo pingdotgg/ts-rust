@@ -703,13 +703,15 @@ impl Checker {
 
     // Go: newInstantiatedSymbol (#64475)
     // PORT: the second half of `instantiate_symbol`; keep the two in step.
-    pub(crate) fn new_instantiated_symbol(&mut self, symbol: SymbolId, m: MapperId) -> SymbolId {
+    pub(crate) fn new_instantiated_symbol(
+        &mut self,
+        mut symbol: SymbolId,
+        mut m: MapperId,
+    ) -> SymbolId {
         let (links_target, links_mapper, links_name_type) = {
             let links = self.value_symbol_links.get_by_id(symbol);
             (links.target, links.mapper, links.name_type)
         };
-        let mut symbol = symbol;
-        let mut m = m;
         if symbol.check_flags().intersects(CheckFlags::INSTANTIATED) {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
             // type mappers. This ensures that original type identities are properly preserved and that aliases
@@ -800,10 +802,9 @@ impl Checker {
     /// Copy of `add_inherited_members` (checker_p22.rs).
     fn add_inherited_members_lazy(
         &mut self,
-        symbols: SymbolTable,
+        mut symbols: SymbolTable,
         base_symbols: &[SymbolId],
     ) -> SymbolTable {
-        let mut symbols = symbols;
         for &base in base_symbols {
             if !self.is_static_private_identifier_property_lazy(base) {
                 if symbols.is_nil() {
@@ -1026,7 +1027,7 @@ mod tests {
         let scope = crate::core::enter_program(Some(program));
         let file = program
             .source_files()
-            .find(|file| file.info.file_name.ends_with(&format!("/{name}")))
+            .find(|file| file.info.file_name().ends_with(&format!("/{name}")))
             .expect("the test file is not in the program")
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {

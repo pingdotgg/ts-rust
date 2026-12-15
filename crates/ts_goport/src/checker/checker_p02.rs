@@ -288,7 +288,7 @@ impl Checker {
         resolve_name(
             self,
             Node::NIL,
-            name,
+            name.into(),
             meaning,
             diagnostic.map(NameNotFound::Message),
             false, /*isUse*/
@@ -756,11 +756,9 @@ impl Checker {
              -> Diagnostic { c.error(location, message, args) },
         );
         let lookup: NameResolverLookupFn = Rc::new(
-            |c: &mut Checker,
-             symbols: SymbolTable,
-             key: TableKey<'_>,
-             meaning: SymbolFlags|
-             -> SymbolId { c.get_symbol_key(symbols, key, meaning) },
+            |c: &mut Checker, symbols: SymbolTable, name: Name, meaning: SymbolFlags| -> SymbolId {
+                c.get_symbol(symbols, name, meaning)
+            },
         );
         let symbol_referenced: NameResolverSymbolReferencedFn =
             Rc::new(|c: &mut Checker, symbol: SymbolId, meaning: SymbolFlags| {
@@ -778,7 +776,7 @@ impl Checker {
             Rc::new(
                 |c: &mut Checker,
                  error_location: Node,
-                 name: &str,
+                 name: Name,
                  property_with_invalid_initializer: Node,
                  result: SymbolId|
                  -> bool {
@@ -793,7 +791,7 @@ impl Checker {
         let on_failed_to_resolve_symbol: NameResolverOnFailedToResolveSymbolFn = Rc::new(
             |c: &mut Checker,
              error_location: Node,
-             name: &str,
+             name: Name,
              meaning: SymbolFlags,
              name_not_found_message: &'static Message| {
                 c.on_failed_to_resolve_symbol(error_location, name, meaning, name_not_found_message)
@@ -848,12 +846,8 @@ impl Checker {
              -> Diagnostic { c.error(location, message, args) },
         );
         let lookup: NameResolverLookupFn = Rc::new(
-            |c: &mut Checker,
-             symbols: SymbolTable,
-             key: TableKey<'_>,
-             meaning: SymbolFlags|
-             -> SymbolId {
-                c.get_suggestion_for_symbol_name_lookup(symbols, key, meaning)
+            |c: &mut Checker, symbols: SymbolTable, name: Name, meaning: SymbolFlags| -> SymbolId {
+                c.get_suggestion_for_symbol_name_lookup(symbols, name, meaning)
             },
         );
         let symbol_referenced: NameResolverSymbolReferencedFn =
@@ -907,7 +901,7 @@ impl Checker {
     pub fn check_and_report_error_for_invalid_initializer(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         property_with_invalid_initializer: Node,
         result: SymbolId,
     ) -> bool {
@@ -945,10 +939,10 @@ impl Checker {
     pub fn check_and_report_error_for_missing_prefix(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
     ) -> bool {
         if !is_identifier(error_location)
-            || error_location.text() != name
+            || !error_location.text_is(&name)
             || is_type_reference_identifier(error_location)
             || is_in_type_query(error_location)
         {
@@ -1002,7 +996,7 @@ impl Checker {
     pub fn on_failed_to_resolve_symbol(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         meaning: SymbolFlags,
         name_not_found_message: &'static Message,
     ) {
@@ -1042,12 +1036,12 @@ impl Checker {
         let mut declaration_name = name.to_string();
         if error_location.is_some()
             && is_identifier(error_location)
-            && error_location.text() == name
+            && error_location.text_is(&name)
         {
             declaration_name = declaration_name_to_string(error_location); // use escape sequences from original file
         }
         // Report missing lib first
-        let suggested_lib = self.get_suggested_lib_for_non_existent_name(name);
+        let suggested_lib = self.get_suggested_lib_for_non_existent_name(&name);
         if !suggested_lib.is_empty() {
             self.error(
                 error_location,
@@ -1106,7 +1100,7 @@ impl Checker {
     pub fn check_and_report_error_for_using_type_as_namespace(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         meaning: SymbolFlags,
     ) -> bool {
         if meaning == SymbolFlags::NAMESPACE {
@@ -1155,9 +1149,9 @@ impl Checker {
     pub fn check_and_report_error_for_exporting_primitive_type(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
     ) -> bool {
-        if is_primitive_type_name(name)
+        if is_primitive_type_name(&name)
             && error_location.parent().kind() == SyntaxKind::ExportSpecifier
         {
             self.error(
@@ -1181,7 +1175,7 @@ impl Checker {
     pub fn check_and_report_error_for_using_namespace_as_type_or_value(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         meaning: SymbolFlags,
     ) -> bool {
         if meaning.intersects(SymbolFlags::VALUE.without(SymbolFlags::TYPE)) {
@@ -1236,11 +1230,11 @@ impl Checker {
     pub fn check_and_report_error_for_using_type_as_value(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         meaning: SymbolFlags,
     ) -> bool {
         if meaning.intersects(SymbolFlags::VALUE) {
-            if is_primitive_type_name(name) {
+            if is_primitive_type_name(&name) {
                 let grandparent = error_location.parent().parent();
                 if grandparent.is_some()
                     && grandparent.parent().is_some()
@@ -1301,7 +1295,7 @@ impl Checker {
                     if is_export_assignment_expression_name(error_location) {
                         return true;
                     }
-                    if is_es2015_or_later_constructor_name(name) {
+                    if is_es2015_or_later_constructor_name(&name) {
                         self.error(
                             error_location,
                             diag::X_0_only_refers_to_a_type_but_is_being_used_as_a_value_here_Do_you_need_to_change_your_target_library_Try_changing_the_lib_compiler_option_to_es2015_or_later,
@@ -1335,8 +1329,7 @@ pub fn is_es2015_or_later_constructor_name(s: &str) -> bool {
 
 impl Checker {
     // Go: checker/checker.go:1775 maybeMappedType
-    pub fn maybe_mapped_type(&mut self, node: Node, symbol: SymbolId) -> bool {
-        let mut node = node;
+    pub fn maybe_mapped_type(&mut self, mut node: Node, symbol: SymbolId) -> bool {
         loop {
             node = node.parent();
             if !(is_computed_property_name(node) || is_property_signature_declaration(node)) {
@@ -1359,7 +1352,7 @@ impl Checker {
     pub fn check_and_report_error_for_using_value_as_type(
         &mut self,
         error_location: Node,
-        name: &str,
+        name: Name,
         meaning: SymbolFlags,
     ) -> bool {
         if meaning.intersects(SymbolFlags::TYPE.without(SymbolFlags::NAMESPACE)) {
@@ -1399,7 +1392,7 @@ impl Checker {
     pub fn get_suggested_symbol_for_nonexistent_symbol(
         &mut self,
         location: Node,
-        outer_name: &str,
+        outer_name: Name,
         meaning: SymbolFlags,
     ) -> SymbolId {
         let resolve_name_for_symbol_suggestion = self.resolve_name_for_symbol_suggestion.clone();
@@ -1439,8 +1432,6 @@ impl Checker {
     }
 
     // Go: checker/checker.go:1842 getSuggestionForSymbolNameLookup
-    // PORT: the name is a `TableKey` because this is a `NameResolver` lookup
-    // callback (see `NameResolverLookupFn`).
     // PERF: the globals table gives the same suggestion for the same name and
     // meaning while its names and the flags and declarations of its symbols
     // stay the same, so the result is kept in `global_spelling_suggestions`
@@ -1478,19 +1469,15 @@ impl Checker {
     pub fn get_suggestion_for_symbol_name_lookup(
         &mut self,
         symbols: SymbolTable,
-        name: TableKey<'_>,
+        name: Name,
         meaning: SymbolFlags,
     ) -> SymbolId {
-        let symbol = self.get_symbol_key(symbols, name, meaning);
+        let symbol = self.get_symbol(symbols, name, meaning);
         if symbol.is_some() {
             return symbol;
         }
-        let memo_key = match name {
-            TableKey::Name(name) if symbols == self.globals && self.globals_complete => {
-                Some((name.id(), meaning))
-            }
-            _ => None,
-        };
+        let memo_key =
+            (symbols == self.globals && self.globals_complete).then(|| (name.id(), meaning));
         let merge_version = self.merge_version;
         let memo = memo_key.and_then(|key| match self.global_spelling_suggestions.get(&key) {
             Some(&(version, memo)) if version == merge_version => Some(memo),
@@ -1515,7 +1502,7 @@ impl Checker {
         }
         let mut alias_in_progress = false;
         let named = self.get_spelling_candidate_names(&candidates, meaning, &mut alias_in_progress);
-        let best = self.pick_spelling_suggestion(name.text(), named);
+        let best = self.pick_spelling_suggestion(&name, named);
         if let Some(key) = memo_key
             && !alias_in_progress
         {

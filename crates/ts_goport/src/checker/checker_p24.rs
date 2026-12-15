@@ -688,9 +688,8 @@ impl Checker {
      * type itself.
      */
     // Go: checker/checker.go:22191 getApparentType
-    pub fn get_apparent_type(&mut self, t: TypeId) -> TypeId {
+    pub fn get_apparent_type(&mut self, mut t: TypeId) -> TypeId {
         let original_type = t;
-        let mut t = t;
         if t.flags().intersects(TypeFlags::INSTANTIABLE) {
             t = self.get_base_constraint_of_type(t);
             if t.is_nil() {
@@ -2100,9 +2099,8 @@ impl Checker {
         &mut self,
         t: TypeId,
         m: MapperId,
-        alias: TypeAliasId,
+        mut alias: TypeAliasId,
     ) -> TypeId {
-        let mut alias = alias;
         let flags = t.flags();
         if flags.intersects(TypeFlags::TYPE_PARAMETER) {
             return self.get_mapped_type(t, m);
@@ -2651,8 +2649,7 @@ type I = A & M;
     }
 
     /// `DeclarationSet::add` gives the list of Go `core.AppendIfUnique`
-    /// (a scan per add), before and after the table takes over, for nodes
-    /// of several files.
+    /// (a scan per add), before and after the table takes over.
     #[test]
     fn declaration_set_keeps_the_append_if_unique_list() {
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
@@ -2669,13 +2666,13 @@ type I = A & M;
                 .map(|_| {
                     seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                     let k = (seed >> 33) % distinct;
-                    Node(((k % 3 + 1) << 32) | (k * 7 + 1))
+                    Node::of((k * 7 + 1) as u32)
                 })
                 .collect();
             cases.push(nodes);
         }
         // Every node distinct: the table is filled to its bound.
-        cases.push((1..=64).map(|k| Node((1 << 32) | k)).collect());
+        cases.push((1..=64).map(Node::of).collect());
         for nodes in cases {
             let mut want: Vec<Node> = Vec::new();
             for &node in &nodes {
@@ -2698,9 +2695,8 @@ type I = A & M;
     /// a free slot, takes the scan and is listed once.
     #[test]
     fn declaration_set_grows_past_its_hint() {
-        let node = |k: u64| Node(((k % 3 + 1) << 32) | k);
-        let mut nodes: Vec<Node> = (1..=300).map(node).collect();
-        nodes.extend((1..=300).step_by(7).map(node));
+        let mut nodes: Vec<Node> = (1..=300).map(Node::of).collect();
+        nodes.extend((1..=300).step_by(7).map(Node::of));
         nodes.insert(40, Node::NIL);
         nodes.push(Node::NIL);
         let mut want: Vec<Node> = Vec::new();
@@ -2732,12 +2728,11 @@ type I = A & M;
     /// nil element like any other.
     #[test]
     fn declaration_set_lists_nil_added_before_the_table() {
-        let node = |k: u64| Node(((k % 3 + 1) << 32) | k);
         for nil_at in [0, 3, DeclarationSet::SCAN - 1] {
-            let mut nodes: Vec<Node> = (1..=100).map(node).collect();
+            let mut nodes: Vec<Node> = (1..=100).map(Node::of).collect();
             nodes.insert(nil_at, Node::NIL);
-            nodes.extend([Node::NIL, node(50), Node::NIL, node(100)]);
-            nodes.extend((1..=20).map(node));
+            nodes.extend([Node::NIL, Node::of(50), Node::NIL, Node::of(100)]);
+            nodes.extend((1..=20).map(Node::of));
             let mut want: Vec<Node> = Vec::new();
             for &node in &nodes {
                 if !want.contains(&node) {

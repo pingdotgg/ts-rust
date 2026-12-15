@@ -27,12 +27,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4388bee8683e3d04af747c73422af53102d2bd24d9eadb6cbc100baef4b43f8"
 
 [[package]]
-name = "bumpalo"
-version = "3.20.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
-
-[[package]]
 name = "cc"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -147,7 +141,6 @@ dependencies = [
 name = "goport_core"
 version = "7.0.0-dev"
 dependencies = [
- "bumpalo",
  "flate2",
  "goport_cell",
  "goport_util",
@@ -700,7 +693,6 @@ dependencies = [
 name = "ts_goport"
 version = "7.0.0-dev"
 dependencies = [
- "bumpalo",
  "flate2",
  "goport_core",
  "goport_lsproto",

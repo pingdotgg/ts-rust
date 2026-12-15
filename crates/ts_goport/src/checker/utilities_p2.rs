@@ -74,7 +74,7 @@ pub fn is_variable_declaration_in_variable_statement(node: Node) -> bool {
 
 impl Checker {
     // Go: checker/utilities.go:1097 IsKnownSymbol
-    // PERF: intern1 fix 2. A name that is not internal is not late bound,
+    // PERF: A name that is not internal is not late bound,
     // with no text read.
     pub fn is_known_symbol(&self, symbol: SymbolId) -> bool {
         let name = &symbol.name();
@@ -134,8 +134,7 @@ pub fn get_containing_class_excluding_class_decorators(node: Node) -> Node {
 impl Checker {
     // Go: checker/utilities.go:1135 isThisTypeParameter
     pub fn is_this_type_parameter(&self, t: TypeId) -> bool {
-        let ty = t;
-        ty.flags().intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_this_type()
+        t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.as_type_parameter().is_this_type()
     }
 }
 
@@ -202,7 +201,7 @@ impl Checker {
     // Go: checker/utilities.go:1175 isMutableLocalVariableDeclaration
     pub fn is_mutable_local_variable_declaration(&self, declaration: Node) -> bool {
         // Return true if symbol is a non-exported and non-global `let` variable
-        !declaration.parent().parser_flags(NodeFlags::LET).is_empty()
+        declaration.parent().flags().intersects(NodeFlags::LET)
             && !(get_combined_modifier_flags(declaration).intersects(ModifierFlags::EXPORT)
                 || declaration.parent().parent().kind() == SyntaxKind::VariableStatement
                     && is_global_source_file(declaration.parent().parent().parent()))
@@ -210,12 +209,11 @@ impl Checker {
 }
 
 // Go: checker/utilities.go:1180 isInAmbientOrTypeNode
-// PERF: U4 (CH7), as `Checker::is_in_ambient_or_type_node`.
 pub fn is_in_ambient_or_type_node(node: Node) -> bool {
-    !node.parser_flags(NodeFlags::AMBIENT).is_empty()
-        || find_ancestor_with_kind(node, |_, kind| {
+    node.flags().intersects(NodeFlags::AMBIENT)
+        || find_ancestor(node, |n| {
             matches!(
-                kind,
+                n.kind(),
                 SyntaxKind::InterfaceDeclaration
                     | SyntaxKind::TypeAliasDeclaration
                     | SyntaxKind::JsTypeAliasDeclaration
@@ -317,7 +315,7 @@ pub fn get_binding_element_property_name(node: Node) -> Node {
 
 // Go: checker/utilities.go:1207 isCallChain
 pub fn is_call_chain(node: Node) -> bool {
-    is_call_expression(node) && !node.parser_flags(NodeFlags::OPTIONAL_CHAIN).is_empty()
+    is_call_expression(node) && node.flags().intersects(NodeFlags::OPTIONAL_CHAIN)
 }
 
 impl Checker {
@@ -340,20 +338,18 @@ fn is_super_call(n: Node) -> bool {
 }
 
 // Go: checker/utilities.go:1219 getMembersOfDeclaration
-pub fn get_members_of_declaration(node: Node) -> Vec<Node> {
+pub fn get_members_of_declaration(node: Node) -> NodeSlice {
     match node.kind() {
         SyntaxKind::InterfaceDeclaration
         | SyntaxKind::ClassDeclaration
         | SyntaxKind::ClassExpression
-        | SyntaxKind::TypeLiteral => node.members().to_vec(),
-        SyntaxKind::ObjectLiteralExpression => node.properties().to_vec(),
-        _ => Vec::new(),
+        | SyntaxKind::TypeLiteral => node.members(),
+        SyntaxKind::ObjectLiteralExpression => node.properties(),
+        _ => NodeSlice::NIL,
     }
 }
 
 // Go: checker/utilities.go:1229 isInRightSideOfImportOrExportAssignment
-// PERF: noderef1 G1. The parents are read through views (`NodeRef`): one
-// registry lookup for the node, none for a parent in its store.
 pub fn is_in_right_side_of_import_or_export_assignment(mut node: Node) -> bool {
     let mut parent = node.parent();
     while parent.kind() == SyntaxKind::QualifiedName {
@@ -398,10 +394,7 @@ pub fn is_import_type_qualifier_part(mut node: Node) -> Node {
         parent = parent.parent();
     }
 
-    if parent.is_some()
-        && parent.kind() == SyntaxKind::ImportType
-        && parent.qualifier() == node
-    {
+    if parent.is_some() && parent.kind() == SyntaxKind::ImportType && parent.qualifier() == node {
         return parent;
     }
 
@@ -525,15 +518,9 @@ fn get_super_container(mut node: Node, stop_on_functions: bool) -> Node {
 }
 
 // Go: checker/utilities.go:1343 forEachYieldExpression
-// PERF: deferbody1. Go reads `node.Kind` as a field in the switch, in
-// `IsFunctionLike` and in `IsPartOfTypeNode`. Here each read was a registry
-// lookup, so the walk reads the node's view and kind once and passes them on
-// (`is_part_of_type_node_of`). The walk and its order are Go's.
 pub fn for_each_yield_expression(body: Node, visitor: &mut dyn FnMut(Node) -> bool) -> bool {
     fn traverse(node: Node, visitor: &mut dyn FnMut(Node) -> bool) -> bool {
-        let view = node;
-        let kind = view.kind();
-        match kind {
+        match node.kind() {
             SyntaxKind::YieldExpression => {
                 if visitor(node) {
                     return true;
@@ -551,24 +538,17 @@ pub fn for_each_yield_expression(body: Node, visitor: &mut dyn FnMut(Node) -> bo
                 // These are not allowed inside a generator now, but eventually they may be allowed
                 // as local types. Regardless, skip them to avoid the work.
             }
-            // PERF: deferbody1. A token (identifiers, literals, keywords and
-            // punctuation) has no children: Go `ForEachChild` has no case for
-            // its kind (ast_generated.go:8693) and returns false, and a token
-            // is not function-like. Go gets false through `IsPartOfTypeNode`,
-            // which reads the parent of an identifier, and then the empty
-            // child walk; here the walk returns false at once. Those reads
-            // have no effect.
-            _ if kind.is_token() => {}
+            // PERF: a token has no children, so the walk ends here with no
+            // `is_part_of_type_node` test.
+            kind if kind.is_token() => {}
             _ => {
-                // PORT: Go `IsFunctionLike` also tests `node != nil`; the kind
-                // read above has already failed for nil, as Go's switch does.
-                if is_function_like_kind(kind) {
+                if is_function_like(node) {
                     if node.name().is_some() && is_computed_property_name(node.name()) {
                         // Note that we will not include methods/accessors of a class because they would require
                         // first descending into the class. This is by design.
                         return traverse(node.name().expression(), visitor);
                     }
-                } else if !is_part_of_type_node(view) {
+                } else if !is_part_of_type_node(node) {
                     // This is the general case, which should include mostly expressions and statements.
                     // Also includes NodeArrays.
                     return node.for_each_child(&mut |child: Node| traverse(child, visitor));
@@ -1489,7 +1469,7 @@ pub fn create_module_not_found_chain(
 
 /// `create_module_not_found_chain` that reads the packages map from
 /// `packages_map`, called only when the map is needed.
-// PERF: chkport1 item 3. The checker passes its own memo
+// PERF: The checker passes its own memo
 // (`Checker::get_packages_map`, Go `c.packagesMap`). Others pass the
 // program's map (`program::get_packages_map`, made once per program).
 pub fn create_module_not_found_chain_with<M: std::borrow::Borrow<FxHashMap<String, bool>>>(

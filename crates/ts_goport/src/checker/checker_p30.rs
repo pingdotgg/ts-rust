@@ -658,7 +658,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:27933 isThisPropertyAccessInConstructor
-    // PERF: chkA. Go compares `GetThisContainer(node)`, which is never nil,
+    // PERF: Go compares `GetThisContainer(node)`, which is never nil,
     // with the constructor. With no constructor the answer is false, so the
     // walk (it only reads the tree) is not made.
     pub fn is_this_property_access_in_constructor(&mut self, node: Node, prop: SymbolId) -> bool {
@@ -866,7 +866,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28041 getBaseConstraintOfType
-    // PERF: chkfacts1. Inline: a resolved constraint is read here, as Go
+    // PERF: Inline: a resolved constraint is read here, as Go
     // `getResolvedBaseConstraint` returns it first, with no call. The rest is
     // `get_base_constraint_of_type_slow`.
     #[inline]
@@ -1120,7 +1120,7 @@ impl Checker {
     // Return true if type might be of the given kind. A union or intersection type might be of a given
     // kind if at least one constituent type is of the given kind.
     // Go: checker/checker.go:28211 maybeTypeOfKind
-    // PERF: memberflags1. Go's walk over the members of a union or
+    // PERF: Go's walk over the members of a union or
     // intersection (and into nested ones) is a test of the member mask that
     // the constructor stored (`member_mask`): the walk is true exactly
     // when some member's flags, or a nested member's, intersect `kind`. The
@@ -1500,8 +1500,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28459 containsUndefinedType
-    pub fn contains_undefined_type(&self, t: TypeId) -> bool {
-        let mut t = t;
+    pub fn contains_undefined_type(&self, mut t: TypeId) -> bool {
         if t.flags().intersects(TypeFlags::UNION) {
             t = t.types()[0];
         }
@@ -1518,8 +1517,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:28470 getNormalizedType
-    pub fn get_normalized_type(&mut self, t: TypeId, writing: bool) -> TypeId {
-        let mut t = t;
+    pub fn get_normalized_type(&mut self, mut t: TypeId, writing: bool) -> TypeId {
         loop {
             let n: TypeId;
             let flags = t.flags();

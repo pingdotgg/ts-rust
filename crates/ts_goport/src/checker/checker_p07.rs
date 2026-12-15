@@ -517,10 +517,9 @@ impl Checker {
             if !is_identifier(name) {
                 panic!("Identifier expected");
             }
-            let local_declaration_symbol = (self.resolve_name.clone())(
-                self,
+            let local_declaration_symbol = self.resolve_name(
                 node,
-                name.text(),
+                name.text_name(),
                 SymbolFlags::VARIABLE,
                 None,  /*nameNotFoundMessage*/
                 false, /*isUse*/

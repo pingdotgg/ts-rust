@@ -440,11 +440,10 @@ impl Checker {
     }
 
     // Go: checker/exports.go:308 ResolveName
-    // PORT: the unexported twin is the Go function field `resolveName`
-    // (`fnfields.rs` `resolve_name`).
+    // PORT: `resolve_name` is the Go function field `resolveName` (`fnfields.rs`).
     pub fn resolve_name_exported(
         &mut self,
-        name: &str,
+        name: impl Into<Name>,
         location: Node,
         meaning: SymbolFlags,
         exclude_globals: bool,

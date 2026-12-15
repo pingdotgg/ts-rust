@@ -13,15 +13,11 @@ use smallvec::SmallVec;
 // PORT: a nullable Go `*diagnostics.Message` is `Option<&'static crate::diagnostics::Message>`.
 
 // Go: checker/checker.go:9044 CallState
-// PERF: callcopy1. `type_arguments` and `args` hold most lists inline, so a
-// call copies each list once and allocates only for a long one. Go shares
-// `node.TypeArguments()` and `node.Arguments()`; the port needs a `[Node]`
-// for the callees that take `&[Node]`.
 #[derive(Clone, Debug, Default)]
 pub struct CallState {
     pub node: Node,
-    pub type_arguments: SmallVec<[Node; 4]>,
-    pub args: SmallVec<[Node; 8]>,
+    pub type_arguments: NodeSlice,
+    pub args: NodeSlice,
     // PERF: the candidate lists live on the stack up to 4 signatures.
     pub candidates: SmallVec<[SignatureId; 4]>,
     pub arg_check_mode: CheckMode,
@@ -72,7 +68,7 @@ impl Checker {
                 if base_type_node.is_some() {
                     let base_constructors = self.get_instantiated_constructors_for_type_arguments(
                         super_type,
-                        &base_type_node.type_arguments().to_vec(),
+                        &base_type_node.type_arguments(),
                         base_type_node,
                     );
                     return self.resolve_call(
@@ -702,43 +698,23 @@ impl Checker {
         call_chain_flags: SignatureFlags,
         mut head_message: Option<&'static crate::diagnostics::Message>,
     ) -> SignatureId {
-        // PERF: portonly1 item 5. Go reads `node.Kind` as a field for each
-        // test; here the kind is read once.
-        let kind = node.kind();
-        let is_tagged_template = kind == SyntaxKind::TaggedTemplateExpression;
-        let is_decorator = kind == SyntaxKind::Decorator;
-        let is_jsx_opening_or_self_closing_element = matches!(
-            kind,
-            SyntaxKind::JsxOpeningElement | SyntaxKind::JsxSelfClosingElement
-        );
-        let is_instanceof = kind == SyntaxKind::BinaryExpression;
+        let is_tagged_template = is_tagged_template_expression(node);
+        let is_decorator = is_decorator(node);
+        let is_jsx_opening_or_self_closing_element = is_jsx_opening_like_element(node);
+        let is_instanceof = is_binary_expression(node);
         let has_candidates_out_array = candidates_out_array.is_some();
         let report_errors = !self.is_inference_partially_blocked && !has_candidates_out_array;
         let mut s = CallState::default();
         s.node = node;
-        // PORT: Go calls the checker package's `isSuperCall`, which has the same
-        // body as `ast.IsSuperCall` (utilities.go:2138): here it is inlined on
-        // the kind read above.
-        if !is_decorator
-            && !is_instanceof
-            && !(kind == SyntaxKind::CallExpression
-                && node.expression().kind() == SyntaxKind::SuperKeyword)
-            && kind != SyntaxKind::JsxOpeningFragment
+        if !is_decorator && !is_instanceof && !is_super_call(node) && !is_jsx_opening_fragment(node)
         {
-            // PERF: deferbody1. Go assigns the list and passes it on, with no
-            // copy. Here the copy and the check of an empty list are skipped:
-            // `check_source_elements` of no nodes does nothing, so the test of
-            // the callee's kind before it has no effect either.
-            let type_arguments = node.type_arguments();
-            if !type_arguments.is_empty() {
-                s.type_arguments = type_arguments.iter().collect();
-                // We already perform checking on the type arguments on the class declaration itself.
-                if is_tagged_template
-                    || is_jsx_opening_or_self_closing_element
-                    || node.expression().kind() != SyntaxKind::SuperKeyword
-                {
-                    self.check_source_elements(type_arguments);
-                }
+            s.type_arguments = node.type_arguments();
+            // We already perform checking on the type arguments on the class declaration itself.
+            if is_tagged_template
+                || is_jsx_opening_or_self_closing_element
+                || node.expression().kind() != SyntaxKind::SuperKeyword
+            {
+                self.check_source_elements(s.type_arguments);
             }
         }
         s.candidates = self.reorder_candidates(signatures, call_chain_flags);
@@ -754,10 +730,7 @@ impl Checker {
             return self.unknown_signature;
         }
 
-        s.args = match self.get_effective_call_arguments(node) {
-            EffectiveArgs::Slice(args) => args.iter().collect(),
-            EffectiveArgs::Owned(args) => SmallVec::from_vec(args),
-        };
+        s.args = self.get_effective_call_arguments(node);
         // The excludeArgument array contains true for each context sensitive argument (an argument
         // is context sensitive it is susceptible to a one-time permanent contextual typing).
         //
@@ -774,7 +747,7 @@ impl Checker {
             s.candidates.len() == 1 && s.candidates[0].type_parameters().is_empty();
         let mut any_context_sensitive = false;
         if !is_decorator && !s.is_single_non_generic_candidate {
-            for &arg in &s.args {
+            for arg in s.args {
                 if self.is_context_sensitive(arg) {
                     any_context_sensitive = true;
                     break;
@@ -1299,8 +1272,8 @@ impl Checker {
         // If the user supplied type arguments, but the number of type arguments does not match
         // the declared number of type parameters, the call has an incorrect arity.
         let len = type_arguments.len() as i32;
-        // PERF: callcopy1. Go reads the minimum count first; it only reads
-        // declarations, so a call with no type arguments skips it.
+        // PERF: Go reads the minimum count first. It has no effect, so a call
+        // with no type arguments skips it.
         if len == 0 {
             return true;
         }

@@ -1022,7 +1022,7 @@ impl Checker {
             }
             jsx_factory_symbol = self.resolve_name(
                 node,
-                &jsx_fragment_factory_name,
+                jsx_fragment_factory_name,
                 flags,
                 Some(diag::Using_JSX_fragments_requires_fragment_factory_0_to_be_in_scope_but_it_could_not_be_found),
                 true,  /*isUse*/

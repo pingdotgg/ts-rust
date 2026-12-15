@@ -353,10 +353,9 @@ impl Checker {
     pub fn add_types_to_intersection(
         &mut self,
         type_set: &mut TypeSet,
-        includes: TypeFlags,
+        mut includes: TypeFlags,
         types: &[TypeId],
     ) -> TypeFlags {
-        let mut includes = includes;
         for &t in types {
             let regular = self.get_regular_type_of_literal_type(t);
             includes = self.add_type_to_intersection(type_set, includes, regular);
@@ -368,11 +367,9 @@ impl Checker {
     pub fn add_type_to_intersection(
         &mut self,
         type_set: &mut TypeSet,
-        includes: TypeFlags,
-        t: TypeId,
+        mut includes: TypeFlags,
+        mut t: TypeId,
     ) -> TypeFlags {
-        let mut includes = includes;
-        let mut t = t;
         let flags = t.flags();
         if flags.intersects(TypeFlags::INTERSECTION) {
             return self.add_types_to_intersection(type_set, includes, &t.types());
@@ -1196,7 +1193,7 @@ impl Checker {
             let late_bound = self.get_late_bound_symbol(prop);
             let mut t = self.value_symbol_links.get_by_id(late_bound).name_type;
             if t.is_nil() {
-                // PERF: intern1 fix 2. An id compare, with no text read.
+                // PERF: An id compare, with no text read.
                 if prop.name().is_default_symbol_name() {
                     t = self.get_string_literal_type("default");
                 } else {
@@ -1495,13 +1492,11 @@ impl Checker {
     pub fn get_indexed_access_type_or_undefined(
         &mut self,
         object_type: TypeId,
-        index_type: TypeId,
-        access_flags: AccessFlags,
+        mut index_type: TypeId,
+        mut access_flags: AccessFlags,
         access_node: Node,
         alias: TypeAliasId,
     ) -> TypeId {
-        let mut index_type = index_type;
-        let mut access_flags = access_flags;
         if object_type == self.wildcard_type || index_type == self.wildcard_type {
             return self.wildcard_type;
         }

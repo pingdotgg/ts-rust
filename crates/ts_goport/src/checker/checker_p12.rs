@@ -31,7 +31,7 @@ impl Checker {
     // If the given type is an object or union type with a single signature, and if that signature has at
     // least as many parameters as the given function, return the signature. Otherwise return undefined.
     // Go: checker/checker.go:10533 getContextualCallSignature
-    // PERF: portonly1 item 6. Go `core.Filter` (checker.go:10535) returns
+    // PERF: Go `core.Filter` (checker.go:10535) returns
     // the input slice when every element passes and copies only otherwise.
     // The port collected the passing signatures into a new Vec each call.
     pub fn get_contextual_call_signature(&mut self, t: TypeId, node: Node) -> SignatureId {
@@ -1453,18 +1453,13 @@ impl Checker {
         let declaration_container = self.get_control_flow_container(declaration);
         let mut flow_container = self.get_control_flow_container(node);
         let is_outer_variable = flow_container != declaration_container;
-        // PERF: chkA. The parent and its kind are read once, for the tests
-        // below that read `node.Parent` in Go.
-        let (parent, parent_kind) = node_parent_and_kind(node);
-        let is_spread_destructuring_assignment_target = parent_kind == SyntaxKind::SpreadAssignment
-            && {
-                let grandparent = parent.parent();
-                grandparent.is_some() && self.is_destructuring_assignment_target(grandparent)
-            };
+        let parent = node.parent();
+        let is_spread_destructuring_assignment_target = is_spread_assignment(parent)
+            && parent.parent().is_some()
+            && self.is_destructuring_assignment_target(parent.parent());
         let is_module_exports = symbol.flags().intersects(SymbolFlags::MODULE_EXPORTS);
         let type_is_automatic = t == self.auto_type || t == self.auto_array_type;
-        let is_automatic_type_in_non_null =
-            type_is_automatic && parent_kind == SyntaxKind::NonNullExpression;
+        let is_automatic_type_in_non_null = type_is_automatic && is_non_null_expression(parent);
         // When the control flow originates in a function expression, arrow function, method, or accessor, and
         // we are referencing a closed-over const variable or parameter or mutable local variable past its last
         // assignment, we extend the origin of the control flow analysis to include the immediately enclosing
@@ -1501,8 +1496,8 @@ impl Checker {
                         .intersects(TypeFlags::ANY_OR_UNKNOWN | TypeFlags::VOID)
                     || is_in_type_query(node)
                     || self.is_in_ambient_or_type_node(node)
-                    || parent_kind == SyntaxKind::ExportSpecifier)
-            || parent_kind == SyntaxKind::NonNullExpression
+                    || is_export_specifier(node.parent()))
+            || is_non_null_expression(node.parent())
             || is_variable_declaration(declaration) && declaration.exclamation_token().is_some()
             || declaration.flags().intersects(NodeFlags::AMBIENT);
         let initial_type;
@@ -1539,7 +1534,7 @@ impl Checker {
         // A variable is considered uninitialized when it is possible to analyze the entire control flow graph
         // from declaration to use, and when the variable's declared type doesn't include undefined but the
         // control flow based type does include undefined.
-        // PERF: chkA. Go calls `isEvolvingArrayOperationTarget(node)` first,
+        // PERF: Go calls `isEvolvingArrayOperationTarget(node)` first,
         // but its answer matters only for an automatic type. For any other
         // type only its element assignment part runs, at the same point,
         // because that part can make types. The length, push and unshift part
@@ -1592,15 +1587,4 @@ impl Checker {
         }
         flow_type
     }
-}
-
-/// The parent of `node` and the parent's kind: one store lookup for a node of
-/// a published store whose parent is in the same store (`NodeRef`). The
-/// kind of a nil parent is `SyntaxKind::Unknown`.
-// PERF: noderef1 G1. Through the view, so it is the same inline code as a
-// parent step of a `NodeRef` walk.
-#[inline]
-pub fn node_parent_and_kind(node: Node) -> (Node, SyntaxKind) {
-    let parent = node.parent();
-    (parent, parent.kind())
 }

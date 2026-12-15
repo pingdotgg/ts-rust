@@ -756,10 +756,7 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
 
         if sym.is_some() {
             // If a parameter is resolvable in the current context it is also visible, so no need to go to symbol accesibility
-            let (sym_flags, value_declaration) = {
-                let s = sym;
-                (s.flags(), s.value_declaration())
-            };
+            let (sym_flags, value_declaration) = (sym.flags(), sym.value_declaration());
             if sym_flags.intersects(SymbolFlags::FUNCTION_SCOPED_VARIABLE)
                 && value_declaration.is_some()
             {
@@ -1455,11 +1452,7 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
             // PORT: Go clones the list when unchanged and then sets Loc in
             // place. NodeList Loc is fixed at creation, so always build a new
             // list with the (-1, -1) range.
-            res = self
-                .ctx
-                .e
-                .factory()
-                .new_node_list(&res.nodes());
+            res = self.ctx.e.factory().new_node_list(&res.nodes());
         }
         res
     }

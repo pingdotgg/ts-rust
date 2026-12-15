@@ -30,7 +30,11 @@ impl Checker {
     // PORT: Go ranges over Go maps (`for _, symbol := range source`), so the
     // Go result order is random. The symbol tables keep insertion order, so
     // this order is stable. Compare results with Go only after sorting.
-    pub fn get_symbols_in_scope(&mut self, location: Node, meaning: SymbolFlags) -> Vec<SymbolId> {
+    pub fn get_symbols_in_scope(
+        &mut self,
+        mut location: Node,
+        meaning: SymbolFlags,
+    ) -> Vec<SymbolId> {
         if location.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return Vec::new();
@@ -79,7 +83,6 @@ impl Checker {
                 }
             };
 
-        let mut location = location;
         let mut populate_symbols = |c: &mut Checker| {
             let mut last_location = Node::NIL;
             while location.is_some() {

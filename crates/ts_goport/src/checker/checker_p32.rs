@@ -653,12 +653,8 @@ impl Checker {
      * @param node the expression whose contextual type will be returned.
      * @returns the contextual type of an expression.
      */
-    // PERF: deferbody1. Go reads `node.Flags`, `node.Parent` and
-    // `parent.Kind` as fields. Here each read was a registry lookup, so they
-    // are read through the node's view (`NodeRef`): one lookup.
     pub fn get_contextual_type(&mut self, node: Node, context_flags: ContextFlags) -> TypeId {
-        let view = node;
-        if view.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
+        if node.flags().intersects(NodeFlags::IN_WITH_STATEMENT) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return TypeId::NIL;
         }
@@ -671,9 +667,8 @@ impl Checker {
         if index >= 0 {
             return self.contextual_infos[index as usize].t;
         }
-        let parent_view = view.parent();
-        let parent = parent_view;
-        match parent_view.kind() {
+        let parent = node.parent();
+        match parent.kind() {
             SyntaxKind::VariableDeclaration
             | SyntaxKind::Parameter
             | SyntaxKind::PropertyDeclaration
@@ -850,7 +845,6 @@ impl Checker {
                 .map_or(-1, |i| i as i32);
             if has_dot_dot_dot_token(parameter) {
                 let any_type = self.any_type;
-                let args: Vec<Node> = args.iter().collect();
                 return self.get_spread_argument_type(
                     &args,
                     index_of_parameter,

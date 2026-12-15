@@ -620,11 +620,9 @@ impl Checker {
                 self.get_jsx_namespace_container_for_implicit_import(location);
             if resolved_namespace.is_nil() || resolved_namespace == unknown_symbol {
                 let namespace_name = self.get_jsx_namespace(location);
-                let resolve_name = self.resolve_name.clone();
-                resolved_namespace = resolve_name(
-                    self,
+                resolved_namespace = self.resolve_name(
                     location,
-                    &namespace_name,
+                    namespace_name,
                     SymbolFlags::NAMESPACE,
                     None,  /*nameNotFoundMessage*/
                     false, /*isUse*/

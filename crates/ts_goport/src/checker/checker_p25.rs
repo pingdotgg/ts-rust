@@ -251,11 +251,9 @@ impl Checker {
     pub fn instantiate_anonymous_type(
         &mut self,
         t: TypeId,
-        m: MapperId,
-        alias: TypeAliasId,
+        mut m: MapperId,
+        mut alias: TypeAliasId,
     ) -> TypeId {
-        let mut m = m;
-        let mut alias = alias;
         let t_object_flags = t.object_flags();
         let t_symbol = t.symbol();
         let result = self.new_object_type(

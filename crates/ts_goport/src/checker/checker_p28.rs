@@ -112,9 +112,8 @@ impl Checker {
         target: TypeId,
         node: Node,
         mapper: MapperId,
-        alias: TypeAliasId,
+        mut alias: TypeAliasId,
     ) -> TypeId {
-        let mut alias = alias;
         if alias.is_nil() {
             alias = self.get_alias_for_type_node(node);
             if alias.is_some() && mapper.is_some() {
@@ -816,10 +815,9 @@ impl Checker {
     // Go: checker/checker.go:26103 getWidenedLiteralLikeTypeForContextualType
     pub fn get_widened_literal_like_type_for_contextual_type(
         &mut self,
-        t: TypeId,
+        mut t: TypeId,
         contextual_type: TypeId,
     ) -> TypeId {
-        let mut t = t;
         if !self.is_literal_of_contextual_type(t, contextual_type) {
             let widened = self.get_widened_literal_type(t);
             t = self.get_widened_unique_es_symbol_type(widened);
@@ -1085,9 +1083,8 @@ impl Checker {
         types: &[TypeId],
         union_reduction: UnionReduction,
         alias: TypeAliasId,
-        origin: TypeId,
+        mut origin: TypeId,
     ) -> TypeId {
-        let mut origin = origin;
         // PORT: the set is built in a stack `TypeSet` and reduced in place.
         // `get_union_type_from_sorted_list` copies it only when it creates
         // the union.
@@ -1163,7 +1160,7 @@ impl Checker {
             let mut reduced_types: Vec<TypeId> = Vec::new();
             // Go: checker/checker.go:26311 `containsType(u.Types(), t)` for
             // each `t` and named union `u`, until one contains `t`.
-            // PERF: unionsort1. The keys of each named union's types are read
+            // PERF: The keys of each named union's types are read
             // once, when it is first searched, and the key of each `t` once.
             // The keyed searches make Go's comparisons (`search_keyed_types`).
             // Before, these searches made most of the union comparisons.
@@ -1315,8 +1312,7 @@ impl Checker {
     }
 
     // Go: checker/checker.go:26424 addNamedUnions
-    pub fn add_named_unions(&self, named_unions: Vec<TypeId>, types: &[TypeId]) -> Vec<TypeId> {
-        let mut named_unions = named_unions;
+    pub fn add_named_unions(&self, mut named_unions: Vec<TypeId>, types: &[TypeId]) -> Vec<TypeId> {
         for &t in types {
             if t.flags().intersects(TypeFlags::UNION) {
                 let origin = t.as_union_type().origin();
