@@ -88,9 +88,9 @@ impl<T: Word> Fact<T> {
         T::from_bits(self.untyped().publish_first(value.to_bits()))
     }
 
-    /// Sets the value with a plain store, also to nil or when there is one,
-    /// but not to `u32::MAX`. Only while no other thread can reach the object:
-    /// in a new object, and in each object when the threads share none.
+    /// Sets the value with one store, also to nil or when there is one, but
+    /// not to `u32::MAX`. Only while no other thread can reach the object: in
+    /// a new object, and in each object when the threads share none.
     #[inline(always)]
     pub fn set(self, value: T) {
         debug_assert!(value.to_bits() != BUSY, "the value of a fact is wrong");
