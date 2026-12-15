@@ -101,6 +101,13 @@ impl ObjectFlags {
     const IS_COUNTED: ObjectFlags = ObjectFlags(1 << 31);
 }
 
+/// `T extends I<..> ? X : never`. PERF: most conditional types end here.
+fn has_tag_shape(node: Node) -> bool {
+    skip_type_parentheses(node.false_type()).kind() == SyntaxKind::NeverKeyword
+        && is_type_reference_node(node.extends_type())
+        && !node.extends_type().type_arguments().is_empty()
+}
+
 fn is_tag(t: TypeId) -> bool {
     t.flags() & (TypeFlags::STRING_LITERAL | TypeFlags::ENUM_LITERAL) == TypeFlags::STRING_LITERAL
 }
@@ -126,17 +133,13 @@ impl Checker {
         if for_constraint
             || !union.flags().intersects(TypeFlags::UNION)
             || union.types().len() < MIN_MEMBERS
+            || !has_tag_shape(root.node())
         {
             return None;
         }
         let test = self.tag_memo.tests.get(&root).copied();
-        let has_use = match test {
-            Some(test) => test.is_some_and(|test| is_tag(type_arguments[test.parameter])),
-            None => {
-                let false_type = skip_type_parentheses(root.node().false_type());
-                false_type.kind() == SyntaxKind::NeverKeyword
-            }
-        };
+        let has_use =
+            test.is_none_or(|test| test.is_some_and(|test| is_tag(type_arguments[test.parameter])));
         if !has_use
             || self.tracer.is_some()
             || !self.skip_direct_inference_nodes.is_empty()
