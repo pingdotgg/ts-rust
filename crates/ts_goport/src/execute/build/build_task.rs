@@ -1091,7 +1091,6 @@ impl BuildTask {
         // build published are freeable file versions (watchfree1,
         // `ast::set_watch_process`).
         let np = crate::execute::execute_tsc::new_frontend_program(compiler_host, resolved);
-        crate::program::mark_freeable_parses(&np);
         let program = crate::program::new_program_version(&np, None);
         drop(np);
         compile_times.borrow_mut().parse_time = elapsed(&*sys, parse_start);

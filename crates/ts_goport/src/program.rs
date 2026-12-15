@@ -22,6 +22,7 @@ use crate::frontend::tspath;
 use crate::gostd::{Context, context};
 use crate::prelude::*;
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -166,8 +167,8 @@ struct CheckerPool {
     /// and each job runs when it is sent (`send_thread_job`).
     #[cfg(target_family = "wasm")]
     checkers: Vec<InlineChecker>,
-    /// The program's emit pool, made on its first job
-    /// (`send_emit_pool_jobs`). It stops with the checkers. wasm has none.
+    /// The program's emit pool (`emit_pool_sender`). It stops with the
+    /// checkers. wasm has none.
     #[cfg(not(target_family = "wasm"))]
     emit: Option<EmitPool>,
 }
@@ -224,15 +225,15 @@ impl CheckerPool {
         // a released program frees them here.
         for worker in &workers {
             let _ = worker.send(Box::new(|| {
-                stop_dts_twin();
                 drop(WORKER_CHECKER.with(|slot| slot.borrow_mut().take()));
                 free_synthetic_nodes();
                 WORKER_RELEASED.with(|released| released.set(true));
             }));
         }
         drop(workers);
-        if let Some(emit) = emit {
-            threads.extend(emit.stop());
+        if let Some(EmitPool { sender, threads: emit }) = emit {
+            drop(sender);
+            threads.extend(emit);
         }
         threads
     }
@@ -247,46 +248,74 @@ impl CheckerPool {
     }
 }
 
-/// PORT: not in Go. The emit pool of a program: threads with no checker
-/// that run the JS part of each file whose JS transforms make no checker
-/// call (`emitter::emitter::js_emit_needs_checker`). Go runs every file's
-/// emit on its own goroutine (`Program.Emit` queues one task per file on a
-/// `core.WorkGroup`) and locks the checker only for each resolver call. A
-/// Rust checker stays on its thread, so the rest of the emit stays there.
+/// PORT: not in Go. The emit pool of a program: threads with no checker that
+/// run the JS parts that make no checker call
+/// (`emitter::js_emit_needs_checker`), and print the files that the checker
+/// threads transform (`program_emit`). Go runs every file's emit on its own
+/// goroutine (`Program.Emit` queues one task per file on a `core.WorkGroup`)
+/// and locks the checker only for each resolver call. A Rust checker stays on
+/// its thread, so the transforms that call it stay there.
 ///
-/// The threads take jobs from one shared queue, in the order they are
-/// sent. Each thread starts from a `WorkerSeed`, like a checker worker.
+/// Each thread starts from a `WorkerSeed`, like a checker worker.
 #[cfg(not(target_family = "wasm"))]
 struct EmitPool {
-    queue: std::sync::mpsc::Sender<Job>,
+    sender: EmitPoolSender,
     threads: Vec<std::thread::JoinHandle<()>>,
-    /// Set by `stop`: when the queue closes, the threads free their
-    /// synthetic nodes. Else they end with the process and leak them, as
-    /// the checker workers do.
-    released: Arc<std::sync::atomic::AtomicBool>,
-    /// The jobs sent so far (`emit_pool_job_count`).
-    jobs: usize,
-    /// Each job holds a clone of this token until it ends.
-    /// `send_checker_barrier` puts a value in it and takes a new token, so
-    /// the value drops when the jobs sent before have ended.
+}
+
+/// Sends jobs to the emit pool of a program, from any thread. The threads of
+/// the pool end when every sender is gone and no job is left.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone)]
+pub struct EmitPoolSender {
+    jobs: Arc<Mutex<VecDeque<Job>>>,
+    /// One message for each job in `jobs`.
+    ready: std::sync::mpsc::Sender<()>,
+    /// Each sender and each job holds the token. `send_checker_barrier` puts
+    /// a value in it and gives the pool a new one, so the value drops when
+    /// the emits that started before have ended.
     token: Arc<PoolToken>,
 }
 
-/// The values that `send_checker_barrier` keeps until the emit pool jobs
-/// that hold this token have ended (`EmitPool::token`).
+/// The values that drop with the last holder of a token
+/// (`EmitPoolSender::token`).
 #[cfg(not(target_family = "wasm"))]
 #[derive(Default)]
 struct PoolToken(Mutex<Vec<Box<dyn Send>>>);
 
 #[cfg(not(target_family = "wasm"))]
-impl EmitPool {
-    /// Closes the queue and returns the threads. Each thread ends after the
-    /// jobs already sent and frees its synthetic nodes.
-    fn stop(self) -> Vec<std::thread::JoinHandle<()>> {
-        self.released
-            .store(true, std::sync::atomic::Ordering::Release);
-        drop(self.queue);
-        self.threads
+impl EmitPoolSender {
+    /// Sends `f`, behind the jobs that wait. It must not use a checker.
+    pub fn send<R: Send + 'static>(
+        &self,
+        f: impl FnOnce() -> R + Send + 'static,
+    ) -> EmitPoolJob<R> {
+        self.send_job(f, VecDeque::push_back)
+    }
+
+    /// `send`, in front of the jobs that wait.
+    pub fn send_first<R: Send + 'static>(
+        &self,
+        f: impl FnOnce() -> R + Send + 'static,
+    ) -> EmitPoolJob<R> {
+        self.send_job(f, VecDeque::push_front)
+    }
+
+    fn send_job<R: Send + 'static>(
+        &self,
+        f: impl FnOnce() -> R + Send + 'static,
+        push: fn(&mut VecDeque<Job>, Job),
+    ) -> EmitPoolJob<R> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let token = Arc::clone(&self.token);
+        let job: Job = Box::new(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            let _ = sender.send(result);
+            drop(token);
+        });
+        push(&mut self.jobs.lock().unwrap_or_else(PoisonError::into_inner), job);
+        self.ready.send(()).expect("emit thread stopped");
+        EmitPoolJob(receiver)
     }
 }
 
@@ -303,7 +332,7 @@ const MAX_EMIT_THREADS: usize = 32;
 /// cores than CPUs), the pool gets the physical cores that the checkers do
 /// not use. `GOPORT_EMIT_THREADS` sets the count at any core count (same
 /// maximum); 0 turns the pool off, so every emit runs on the checker
-/// threads as before the pool.
+/// threads. `set_emit_threads` goes before it.
 // PERF (perf11 effecttail E9, dbook, effect emit, perf10 release tsgo, 30
 // paired rounds): at 32 threads (16 cores) a pool of 12 took 0.95% and
 // 1.25% less wall time than 32 (-7 to -9 ms, peak RSS -29 MiB); the 32
@@ -315,12 +344,15 @@ fn emit_thread_count() -> usize {
     if cfg!(target_family = "wasm") {
         return 0;
     }
-    static SET: OnceLock<Option<usize>> = OnceLock::new();
-    let set = *SET.get_or_init(|| {
-        std::env::var("GOPORT_EMIT_THREADS")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
-    });
+    static ENV: OnceLock<Option<usize>> = OnceLock::new();
+    let set = match TEST_EMIT_THREADS.load(Ordering::Relaxed) {
+        usize::MAX => *ENV.get_or_init(|| {
+            std::env::var("GOPORT_EMIT_THREADS")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+        }),
+        count => Some(count),
+    };
     set.unwrap_or_else(|| {
         let cores = available_cores();
         let checkers = checker_count();
@@ -338,52 +370,60 @@ fn emit_thread_count() -> usize {
     .min(MAX_EMIT_THREADS)
 }
 
+/// What `set_emit_threads` set. `usize::MAX`: nothing.
+static TEST_EMIT_THREADS: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+/// For tests: sets the thread count of the emit pools that this process
+/// makes from now on, as `GOPORT_EMIT_THREADS` does. `None`: the default.
+pub fn set_emit_threads(count: Option<usize>) {
+    TEST_EMIT_THREADS.store(count.unwrap_or(usize::MAX), Ordering::Relaxed);
+}
+
 /// Makes the emit pool of the current program with `count` threads.
 #[cfg(not(target_family = "wasm"))]
 fn create_emit_pool(count: usize) -> EmitPool {
-    let (queue, receiver) = std::sync::mpsc::channel::<Job>();
+    let jobs: Arc<Mutex<VecDeque<Job>>> = Arc::default();
+    let (ready, receiver) = std::sync::mpsc::channel();
     let receiver = Arc::new(Mutex::new(receiver));
-    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let threads = (0..count)
         .map(|index| {
             let seed = WorkerSeed::take();
             let receiver = Arc::clone(&receiver);
-            let released = Arc::clone(&released);
+            let jobs = Arc::clone(&jobs);
             crate::core::GoThread::new()
                 .name(format!("emit-{index}"))
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
                     loop {
-                        // Hold the lock only to take a job.
-                        let job = receiver
+                        // Hold the lock only to wait for a job.
+                        let ready = receiver
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
                             .recv();
-                        let Ok(job) = job else { break };
-                        job();
-                    }
-                    // Like a checker worker (see `create_checkers`): a
-                    // released program frees the synthetic nodes, the end of
-                    // the process leaks them.
-                    if released.load(std::sync::atomic::Ordering::Acquire) {
-                        free_synthetic_nodes();
-                    } else {
-                        forget_synthetic_nodes();
+                        if ready.is_err() {
+                            break;
+                        }
+                        let job = jobs
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .pop_front();
+                        job.expect("a message comes with a job")();
                     }
                 })
         })
         .collect();
     EmitPool {
-        queue,
+        sender: EmitPoolSender {
+            jobs,
+            ready,
+            token: Arc::default(),
+        },
         threads,
-        released,
-        jobs: 0,
-        token: Arc::default(),
     }
 }
 
-/// True when this emit can send JS parts to the emit pool: the pool is on
+/// True when this emit can use the emit pool: the pool is on
 /// (`emit_thread_count`), the program is not `--singleThreaded` (Go's
 /// single-threaded work group runs the emits last-queued-first on one
 /// goroutine), no trace is written (a trace keeps each file's emit events
@@ -397,8 +437,7 @@ pub fn emit_pool_enabled() -> bool {
         && worker_index().is_none()
 }
 
-/// The result of a job on the emit pool (`send_emit_pool_jobs`) or on a
-/// d.ts twin (`send_dts_twin_job`).
+/// Where the result of a job on the emit pool arrives (`EmitPoolSender`).
 pub struct EmitPoolJob<R>(JobReceiver<R>);
 
 impl<R> EmitPoolJob<R> {
@@ -411,184 +450,39 @@ impl<R> EmitPoolJob<R> {
     }
 }
 
-/// PORT: not in Go (perf). The twin of a checker worker: a thread that
-/// prints the JS and d.ts parts whose transforms ran on the checker
-/// (`program_emit`), so the checker can go on with its next file. The
-/// transforms call the emit resolver, so they stay on the checker, and each
-/// checker's d.ts text depends on its own check. The prints need no checker:
-/// Go `emitJSFile` gives its printer no handlers, and the only print handler
-/// of Go `emitDeclarationFile` maps declaration map positions through the
-/// span map of a content-mapped source file. Go runs each file's emit on its
-/// own goroutine and locks the checker only for each resolver call.
-///
-/// The twin shares the checker's synthetic chunk numbers
-/// (`share_synthetic_chunks`), so a handle names the same node on both
-/// threads, and each job brings the nodes that its print reads
-/// (`PrintPack`). The pool threads cannot print these trees: their chunk
-/// numbers and their thread-local maps keyed by node are their own. The
-/// twin runs its jobs in the order they are sent. It is made on the first
-/// job of its checker, and it stops with the checker pool
-/// (`CheckerPool::stop`).
+/// The sender of the emit pool of the current program. The first call makes
+/// the pool (and the checker pool, which binds the program) with one thread
+/// for each of `files` files, up to `emit_thread_count`. Loading thread only.
 #[cfg(not(target_family = "wasm"))]
-struct DtsTwin {
-    queue: std::sync::mpsc::Sender<Job>,
-    thread: std::thread::JoinHandle<()>,
-    /// Set by `stop_dts_twin`: the twin frees its synthetic nodes when its
-    /// queue closes. Else it ends with the process and leaks them, like its
-    /// checker.
-    released: Arc<std::sync::atomic::AtomicBool>,
-}
-
-/// The jobs sent to d.ts twins in this process (`dts_twin_job_count`).
-static DTS_TWIN_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Makes the d.ts twin of this checker worker. It starts from the current
-/// program and its tables, and from an empty synthetic arena that shares
-/// the chunk counters of this thread.
-#[cfg(not(target_family = "wasm"))]
-fn create_dts_twin() -> DtsTwin {
-    let index = worker_index().expect("a d.ts twin belongs to a checker thread");
-    let chunks = share_synthetic_chunks();
-    let program = prog();
-    let tables = current_tables();
-    let (queue, receiver) = std::sync::mpsc::channel::<Job>();
-    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let thread_released = Arc::clone(&released);
-    let thread = crate::core::GoThread::new()
-        .name(format!("dts-twin-{index}"))
-        .stack_size(crate::gostd::stack::max_stack_size())
-        .spawn(move || {
-            crate::core::set_thread_program(Some(program));
-            if let Some(tables) = tables {
-                TABLES.with(|cache| *cache.borrow_mut() = Some(tables));
-            }
-            install_twin_synthetic_arena(chunks);
-            for job in receiver {
-                job();
-            }
-            if thread_released.load(std::sync::atomic::Ordering::Acquire) {
-                free_synthetic_nodes();
-            } else {
-                forget_synthetic_nodes();
-            }
-        });
-    DtsTwin {
-        queue,
-        thread,
-        released,
-    }
-}
-
-/// Sends `f` to the d.ts twin of this checker worker, which is made on the
-/// first call, and returns where its result arrives. Checker threads only.
-#[cfg(not(target_family = "wasm"))]
-pub fn send_dts_twin_job<R: Send + 'static>(
-    f: impl FnOnce() -> R + Send + 'static,
-) -> EmitPoolJob<R> {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let job: Job = Box::new(move || {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-        let _ = sender.send(result);
-    });
-    DTS_TWIN.with(|twin| {
-        twin.borrow_mut()
-            .get_or_insert_with(create_dts_twin)
-            .queue
-            .send(job)
-            .expect("d.ts twin stopped");
-    });
-    DTS_TWIN_JOBS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    EmitPoolJob(receiver)
-}
-
-/// wasm has no d.ts twins: with no emit pool (`emit_thread_count`), no
-/// file's emit is split.
-#[cfg(target_family = "wasm")]
-pub fn send_dts_twin_job<R: Send + 'static>(
-    _f: impl FnOnce() -> R + Send + 'static,
-) -> EmitPoolJob<R> {
-    unreachable!("d.ts twin job on wasm")
-}
-
-/// Stops the d.ts twin of this checker worker, if it has one: the twin ends
-/// after the jobs already sent and frees its synthetic nodes, and this
-/// waits for it.
-#[cfg(not(target_family = "wasm"))]
-fn stop_dts_twin() {
-    let Some(twin) = DTS_TWIN.with(|twin| twin.borrow_mut().take()) else {
-        return;
-    };
-    twin.released
-        .store(true, std::sync::atomic::Ordering::Release);
-    drop(twin.queue);
-    let _ = twin.thread.join();
-}
-
-/// The number of jobs sent to d.ts twins in this process so far. Tests use
-/// it to see that the twins ran.
-pub fn dts_twin_job_count() -> usize {
-    DTS_TWIN_JOBS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Sends `jobs` to the emit pool of the current program, in order, and
-/// returns where each result arrives. The first call makes the pool (and
-/// the checker pool, which binds the program) with one thread per job, up
-/// to `emit_thread_count`. A job must not use a checker. Loading thread
-/// only.
-#[cfg(not(target_family = "wasm"))]
-pub fn send_emit_pool_jobs<R: Send + 'static>(
-    jobs: Vec<impl FnOnce() -> R + Send + 'static>,
-) -> Vec<EmitPoolJob<R>> {
-    if jobs.is_empty() {
-        return Vec::new();
-    }
+pub fn emit_pool_sender(files: usize) -> EmitPoolSender {
     with_pool(|pool| {
         let emit = pool
             .emit
-            .get_or_insert_with(|| create_emit_pool(emit_thread_count().clamp(1, jobs.len())));
-        emit.jobs += jobs.len();
-        jobs.into_iter()
-            .map(|f| {
-                let (sender, receiver) = std::sync::mpsc::channel();
-                let token = Arc::clone(&emit.token);
-                let job: Job = Box::new(move || {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-                    let _ = sender.send(result);
-                    drop(token);
-                });
-                emit.queue.send(job).expect("emit thread stopped");
-                EmitPoolJob(receiver)
-            })
-            .collect()
+            .get_or_insert_with(|| create_emit_pool(emit_thread_count().min(files).max(1)));
+        emit.sender.clone()
     })
 }
 
 /// wasm has no emit pool (`emit_thread_count`, `emit_pool_enabled`).
 #[cfg(target_family = "wasm")]
-pub fn send_emit_pool_jobs<R: Send + 'static>(
-    _jobs: Vec<impl FnOnce() -> R + Send + 'static>,
-) -> Vec<EmitPoolJob<R>> {
-    unreachable!("emit pool job on wasm")
+pub fn emit_pool_sender(_files: usize) -> EmitPoolSender {
+    unreachable!("emit pool on wasm")
 }
 
-/// The number of jobs sent to the emit pool of the current program so far.
-/// Tests use it to see that the pool ran.
-#[cfg(not(target_family = "wasm"))]
-pub fn emit_pool_job_count() -> usize {
-    let id = prog().id;
-    POOLS.with(|pools| {
-        pools
-            .borrow()
-            .get(&id)
-            .and_then(|pool| pool.emit.as_ref())
-            .map_or(0, |emit| emit.jobs)
-    })
-}
-
-/// wasm has no emit pool.
+/// wasm has no emit pool, so no value of this type.
 #[cfg(target_family = "wasm")]
-pub fn emit_pool_job_count() -> usize {
-    0
+#[derive(Clone)]
+pub enum EmitPoolSender {}
+
+#[cfg(target_family = "wasm")]
+impl EmitPoolSender {
+    pub fn send<R>(&self, _f: impl FnOnce() -> R) -> EmitPoolJob<R> {
+        match *self {}
+    }
+
+    pub fn send_first<R>(&self, _f: impl FnOnce() -> R) -> EmitPoolJob<R> {
+        match *self {}
+    }
 }
 
 /// Work for one checker worker. It runs on the worker thread, where
@@ -638,26 +532,12 @@ pub(crate) struct ProgramState {
 // PORT: Go frees them with the program. `GoProgram` and `ProgramState`
 // stay leaked (checker code holds `&'static` borrows of them), so the
 // tables are behind an `Arc` that `release_program` drops.
-// PERF: a version that replaces files of the version it was updated from
-// in place (Go `ReuseProgram`) starts from that version's tables and
-// changes only the entries of the replaced files (`build_program` in
-// `go_frontend`). So the tables that hold paths are by slot, and the slot
-// of a replaced file does not change (editfast1).
 pub(crate) struct VersionTables {
-    /// File ids in Go `Program.SourceFiles()` order
-    /// (`GoProgram::source_file_order`). The slot of a program file is its
-    /// position here.
-    source_file_order: Vec<usize>,
-    /// The ids of the files that `file_by_path` names and that are not
-    /// program files: slot `source_file_order.len() + i` is file
-    /// `other_files[i]`.
-    other_files: Vec<usize>,
-    /// The slot of the file at each path (`file_at_path`). Versions with
-    /// the same paths in the same slots share it.
-    file_by_path: Arc<FxHashMap<String, usize>>,
-    /// The Go `SourceFile` fields that the program sets, for each program
-    /// file, by slot. Versions share it while it is equal.
-    file_meta: Arc<Vec<FileProgramMeta>>,
+    /// Go `Program.SourceFiles()`.
+    source_files: Vec<Node>,
+    /// Keeps the freeable files of an alias resolver program alive. The files
+    /// of a frontend program are in `go`.
+    _kept_files: Vec<Arc<SourceFile>>,
     /// Checker index for each file index (Go `fileAssociations`). Set when
     /// the checker pool is made. Only the work-stealing check pass of fast
     /// mode changes an entry (`StealQueues`); Go never does.
@@ -677,21 +557,18 @@ pub(crate) struct VersionTables {
     /// specifier generation reads and fills on any thread
     /// (`with_host_fs_cache`). Only its package.json part is used. A version
     /// that keeps the frontend resolver of the version it was updated from
-    /// shares it (`go_frontend::build_program`): Go `ReuseProgram` keeps
+    /// shares it (`go_frontend::tables_of`): Go `ReuseProgram` keeps
     /// `processedFiles` (compiler/program.go:408), so the new program keeps
     /// the resolver and its cache (compiler/program.go:147-169).
     // PORT: two `HostFsCache`s, so a version can share the package.json
     // entries without the `file_exists` answers.
     package_json_cache: Arc<crate::modulespecifiers::host::HostFsCache>,
-    /// The thread-safe copy of the Go frontend data that the checker reads.
-    /// None for an alias resolver program. The frontend program itself is
-    /// in `FRONTENDS`, on the loading thread only.
+    /// The parts of the frontend program that every thread reads. A thread
+    /// that holds the tables keeps the program files alive with it, so it can
+    /// read them after the frontend program is freed. None for an alias
+    /// resolver program. The frontend program itself is in `FRONTENDS`, on
+    /// the loading thread only.
     go: Option<go_frontend::GoSharedState>,
-    /// The freeable file versions of the program files (lsshells M3a), in
-    /// no order. A thread that holds the tables keeps them alive, so a
-    /// worker thread can read its program files after the frontend program
-    /// is freed.
-    file_versions: Vec<Arc<crate::ast::FileVersion>>,
     /// Set when the files of the program are bound (`bind_all`). A bind that
     /// panics leaves it unset.
     bound: OnceLock<()>,
@@ -700,110 +577,26 @@ pub(crate) struct VersionTables {
 }
 
 impl VersionTables {
-    /// Tables with only the file order and the files by path set.
-    /// `file_by_path` gives the file id at each path; a later entry for a
-    /// path replaces an earlier one.
-    fn new(
-        source_file_order: Vec<usize>,
-        file_by_path: impl IntoIterator<Item = (String, usize)>,
-    ) -> Self {
-        let mut slots = SlotsBuilder::new(&source_file_order);
-        let file_by_path = file_by_path
-            .into_iter()
-            .map(|(path, file)| (path, slots.slot_of(file)))
-            .collect();
-        let other_files = slots.other_files;
-        Self::from_parts(
-            source_file_order,
-            other_files,
-            Arc::new(file_by_path),
-            Arc::default(),
-        )
-    }
-
-    /// Tables with the file order, the files by path and the program-set
-    /// fields set (see the fields).
-    fn from_parts(
-        source_file_order: Vec<usize>,
-        other_files: Vec<usize>,
-        file_by_path: Arc<FxHashMap<String, usize>>,
-        file_meta: Arc<Vec<FileProgramMeta>>,
-    ) -> Self {
+    /// Tables with only the program files set.
+    fn new(source_files: Vec<Node>) -> Self {
         VersionTables {
-            source_file_order,
-            other_files,
-            file_by_path,
-            file_meta,
+            source_files,
+            _kept_files: Vec::new(),
             file_associations: OnceLock::new(),
             steal_pass_done: AtomicBool::new(false),
             declaration_diagnostic_cache: Mutex::new(FxHashMap::default()),
             host_fs_cache: Default::default(),
             package_json_cache: Arc::default(),
             go: None,
-            file_versions: Vec::new(),
             bound: OnceLock::new(),
             packages_map: OnceLock::new(),
         }
     }
 
-    /// The id of the file in `slot` of `file_by_path`.
-    fn file_at_slot(&self, slot: usize) -> usize {
-        match self.source_file_order.get(slot) {
-            Some(&file) => file,
-            None => self.other_files[slot - self.source_file_order.len()],
-        }
-    }
-
-    /// The id of the file at `path` (Go `filesByPath`), or None.
-    fn file_at_path(&self, path: &str) -> Option<usize> {
-        self.file_by_path
-            .get(path)
-            .map(|&slot| self.file_at_slot(slot))
-    }
-
-    /// The program-set fields of the file at `path`, or None when `path` is
-    /// not a program file.
-    fn file_meta_by_path(&self, path: &str) -> Option<&FileProgramMeta> {
-        self.file_by_path
-            .get(path)
-            .and_then(|&slot| self.file_meta.get(slot))
-    }
-}
-
-/// Gives the files of `VersionTables::file_by_path` their slots: a program
-/// file its position in the file order, and any other file the next slot
-/// after the program files.
-struct SlotsBuilder<'a> {
-    source_file_order: &'a [usize],
-    /// The slot of each file id, made on first use.
-    slots: Option<FxHashMap<usize, usize>>,
-    /// `VersionTables::other_files`.
-    other_files: Vec<usize>,
-}
-
-impl<'a> SlotsBuilder<'a> {
-    fn new(source_file_order: &'a [usize]) -> Self {
-        SlotsBuilder {
-            source_file_order,
-            slots: None,
-            other_files: Vec::new(),
-        }
-    }
-
-    /// The slot of file `file`.
-    fn slot_of(&mut self, file: usize) -> usize {
-        let order = self.source_file_order;
-        let slots = self.slots.get_or_insert_with(|| {
-            order
-                .iter()
-                .enumerate()
-                .map(|(slot, &file)| (file, slot))
-                .collect()
-        });
-        *slots.entry(file).or_insert_with(|| {
-            self.other_files.push(file);
-            order.len() + self.other_files.len() - 1
-        })
+    /// The length of a table with an entry for each id of a program file.
+    fn file_id_limit(&self) -> usize {
+        let ids = self.source_files.iter().map(|file| file.file_index());
+        ids.max().map_or(0, |last| last + 1)
     }
 }
 
@@ -930,20 +723,19 @@ fn held_tables(program: &'static GoProgram) -> HeldTables {
 
 impl GoProgram {
     /// Go `Program.SourceFiles()`: the program files in Go order. Each guard
-    /// pins a freeable file version while it lives (see `ast::go_file`).
-    /// The iterator holds the program tables (`source_file_order`).
-    pub fn source_files(&'static self) -> impl Iterator<Item = crate::ast::FileRef<GoFile>> {
-        let order = self.source_file_order();
-        (0..order.len()).map(move |i| crate::ast::go_file(order[i]))
+    /// pins a freeable file while it lives (`ast::source_file`). The iterator
+    /// holds the program tables. Panics when the program is released and this
+    /// thread holds no copy of its tables, as `with_tables`.
+    pub fn source_files(&'static self) -> impl Iterator<Item = crate::ast::FileRef<SourceFile>> {
+        let tables = held_tables(self);
+        (0..tables.source_files.len()).map(move |i| source_file(tables.source_files[i]))
     }
 
-    /// The file ids of the program in Go `Program.SourceFiles()` order. They
-    /// are in the program tables, which a release frees (lsshells M2c), so
-    /// this panics when the program is released and this thread holds no
-    /// copy of its tables, as `with_tables`.
+    /// The file ids of `source_files`, in the same order.
     #[must_use]
-    pub fn source_file_order(&'static self) -> SourceFileOrder {
-        SourceFileOrder(held_tables(self))
+    pub fn source_file_order(&'static self) -> Vec<usize> {
+        let tables = held_tables(self);
+        tables.source_files.iter().map(|f| f.file_index()).collect()
     }
 
     // Go: compiler/program.go:596 (*Program).SingleThreaded
@@ -954,19 +746,6 @@ impl GoProgram {
     #[inline]
     pub fn single_threaded(&self) -> bool {
         self.options.single_threaded.is_true()
-    }
-}
-
-/// The file ids of a program in Go order (`GoProgram::source_file_order`).
-/// The guard holds the program tables while it lives.
-pub struct SourceFileOrder(HeldTables);
-
-impl Deref for SourceFileOrder {
-    type Target = [usize];
-
-    #[inline]
-    fn deref(&self) -> &[usize] {
-        &self.0.source_file_order
     }
 }
 
@@ -994,13 +773,10 @@ fn intern_program_str(text: &str) -> &'static str {
     crate::core::Name::from(text).as_str()
 }
 
-/// Frees the tables of program `id` when no other thread holds them: takes
-/// them from the slot and from this thread's copy. With
-/// `keep_version_tables` they stay, and only the declaration diagnostic
-/// cache is emptied, as before.
 /// Takes the tables of program `id` out of its slot and out of this
 /// thread's cache. The caller frees them when it drops the result (other
-/// threads can still hold them).
+/// threads can still hold them). With `keep_version_tables` they stay, and
+/// only the declaration diagnostic cache is emptied.
 fn release_tables(id: u32, state: &ProgramState) -> Option<Arc<VersionTables>> {
     let slot = match &state.tables {
         TablesSlot::Version(slot) if !keep_version_tables() => slot,
@@ -1057,14 +833,6 @@ pub fn version_tables_probe(program: &'static GoProgram) -> Option<VersionTables
     };
     let tables = slot.lock().unwrap_or_else(PoisonError::into_inner);
     Some(VersionTablesProbe(Arc::downgrade(tables.as_ref()?)))
-}
-
-/// Go `SourceFile.IsDefaultLibrary` (read through the program) and
-/// `SourceFile.Metadata` of one program file.
-#[derive(Clone, Debug, PartialEq)]
-struct FileProgramMeta {
-    meta_data: SourceFileMetaData,
-    is_default_library: bool,
 }
 
 thread_local! {
@@ -1194,8 +962,8 @@ impl Drop for AliasResolverProgramScope {
 /// Go `checker.NewChecker(aliasResolver, nil)` (ls/autoimport): makes the
 /// program that the checker reads and makes it current until the scope
 /// drops. `root_files` are Go `aliasResolver.SourceFiles()`. `files` are
-/// the files that the program keeps live (the root files too); they must be
-/// published, and they are bound here if they are not yet. `options` are Go
+/// the files that the program keeps live (the root files too); they are
+/// bound here if they are not yet. `options` are Go
 /// `aliasResolver.Options()`, `current_directory` and
 /// `use_case_sensitive_file_names` come from the resolver's host, and
 /// `resolver` answers the lazy methods (`AliasResolverProgram`).
@@ -1212,10 +980,6 @@ pub fn new_alias_resolver_program(
     use_case_sensitive_file_names: bool,
     resolver: Rc<dyn AliasResolverProgram>,
 ) -> AliasResolverProgramScope {
-    let file_by_path = files
-        .iter()
-        .map(|&file| (source_file_info(file).path().clone(), file.file_index()));
-    let source_file_order = root_files.iter().map(|file| file.file_index()).collect();
     let program: &'static GoProgram = Box::leak(Box::new(GoProgram {
         id: next_program_id(),
         options: intern_compiler_options(&options),
@@ -1226,13 +990,12 @@ pub fn new_alias_resolver_program(
         use_case_sensitive_file_names,
         common_source_directory: None,
         alias_resolver: true,
-        // The files stay alive while the alias resolver program reads them.
         tables: TablesSlot::new(
             VersionTables {
-                file_versions: crate::ast::live_file_versions(
+                _kept_files: crate::ast::live_file_versions(
                     files.iter().map(|file| file.file_index()),
                 ),
-                ..VersionTables::new(source_file_order, file_by_path)
+                ..VersionTables::new(root_files.to_vec())
             },
             false,
         ),
@@ -1254,8 +1017,8 @@ pub fn new_alias_resolver_program(
 // Loading
 // ---------------------------------------------------------------------------
 
-/// Loads the config graph at `config_path`, builds the Go files and
-/// installs the program for the process. Panics on a load error.
+/// Loads the config graph at `config_path` and installs the program for the
+/// process. Panics on a load error.
 pub fn load(config_path: &str) -> &'static GoProgram {
     match try_load(config_path) {
         Ok(program) => program,
@@ -1269,8 +1032,8 @@ pub fn try_load(config_path: &str) -> Result<&'static GoProgram, String> {
     try_load_with(config_path, |_| {})
 }
 
-/// `try_load` with a hook that edits the compiler options before the files
-/// are built. Use it for command line overrides, for example `--noEmit`.
+/// `try_load` with a hook that edits the compiler options before the load.
+/// Use it for command line overrides, for example `--noEmit`.
 pub fn try_load_with(
     config_path: &str,
     edit_options: impl FnOnce(&mut CompilerOptions),
@@ -1293,8 +1056,8 @@ pub fn try_load_timed(
 // files bind on any thread in any order. Go gives symbol ids in the bind of
 // a class with private names; here they come after the binds
 // (`give_private_name_class_ids`). In a one-program `tsc` process the bind
-// threads start when the files are published (`start_early_bind`), and
-// this waits for them. The first `Checker::new` of a program calls it.
+// threads start when the load ends (`start_early_bind`), and this waits for
+// them. The first `Checker::new` of a program calls it.
 pub fn bind_all() {
     let program = prog();
     let tables = held_tables(program);
@@ -1346,8 +1109,8 @@ pub fn bind_all() {
 /// order changes from run to run (R227 reviewer).
 fn give_private_name_class_ids(files: &[Node]) {
     for file in files.iter().rev() {
-        let go_file = crate::ast::go_file(file.file_index());
-        for class in go_file
+        let file = source_file(*file);
+        for class in file
             .file_bind
             .get()
             .map_or(&[][..], |bind| &bind.private_name_classes)
@@ -1363,17 +1126,17 @@ fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
         tr.push(
             crate::tracing::Phase::Bind,
             "bindSourceFile",
-            vec![("path", source_file_info(file).path().clone().into())],
+            vec![("path", source_file_info(file).path().to_string().into())],
             true,
         )
     })
 }
 
-/// The state of this thread that a new emit pool copies: synthetic nodes
-/// and lazy JSDoc. The early emit
+/// The state of this thread that a new emit pool copies: the number of lazy
+/// JSDoc entries. The early emit
 /// (`execute::incremental::Program::start_emit`) reads it.
-pub(crate) fn thread_state_fingerprint() -> (usize, usize) {
-    (synthetic_slot_count(), go_frontend::lazy_jsdoc_count())
+pub(crate) fn thread_state_fingerprint() -> usize {
+    go_frontend::lazy_jsdoc_count()
 }
 
 /// Number of bind threads for `files` files to bind:
@@ -1764,13 +1527,10 @@ struct BindQueue {
 
 impl BindQueue {
     fn new(files: &[Node]) -> Self {
-        let mut files: Vec<(usize, Node)> = files
-            .iter()
-            .map(|&file| (file.go_file().parser_flags.len(), file))
-            .collect();
-        crate::gostd::slices::stable_sort_by(&mut files, |a, b| b.0.cmp(&a.0));
+        let mut files = files.to_vec();
+        files.sort_by_cached_key(|&file| std::cmp::Reverse(source_file(file).node_count));
         BindQueue {
-            files: files.into_iter().map(|(_, file)| file).collect(),
+            files,
             next: AtomicUsize::new(0),
         }
     }
@@ -1850,30 +1610,28 @@ impl BindThreads {
     }
 }
 
-/// Starts the parallel bind of the program files of a one-program `tsc`
-/// process when they are published (`go_frontend::build_program`, after
-/// `set_prog`). `parsed` are the program files in file order. `bind_all`
-/// waits for it and installs the files. Off with `--singleThreaded`, with
-/// tracing, with fewer than 2 bind threads, with `GOPORT_EARLY_BIND=0` and
-/// when a file has a syntactic diagnostic.
+/// Starts the parallel bind of `program_files`, the files of a one-program
+/// `tsc` process, when they are loaded (`go_frontend::build_program`, after
+/// `set_prog`). `bind_all` waits for it and installs the files. Off with
+/// `--singleThreaded`, with tracing, with fewer than 2 bind threads, with
+/// `GOPORT_EARLY_BIND=0` and when a file has a syntactic diagnostic.
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
 // made (program.go:600 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
-// output when nothing sees it before `bind_all`: `file_bind` and the other
-// `GoFile` cells stay empty until then, so the "Symbols" sum and the file
-// format lines read no bind. A bind writes the node records and the binder
-// bits of their flags (`BINDER_ADDED_FLAGS`) while it runs; no code from the
-// publish to `bind_all` reads them (bindgap1 report section 2).
+// output when nothing sees it before `bind_all`: `file_bind` stays empty
+// until then, so the "Symbols" sum and the file format lines read no bind. A
+// bind writes the binder fields of the nodes and the binder bits of their
+// flags (`BINDER_ADDED_FLAGS`) while it runs; no code from the load to
+// `bind_all` reads them (bindgap1 report section 2).
 // Go binds a program with a syntactic diagnostic only to emit it or for
 // `--diagnostics` (program.go:2066-2080), so such a program starts no
 // early bind: an early bind could crash a program that Go never binds (a
 // deep file overflows the bind thread stack; R235 reviewer B2). A program
 // that does not reach `bind_all` (the `program_created` hook of
 // `goport_emit` can stop it) keeps the binds until the process ends.
-// PERF: the binds run while this thread builds the program tables and the
-// syntactic diagnostics (loadstamp1: 5.8 ms on Sentry, 2.7 ms on VS Code,
-// dbook-lan).
-pub(crate) fn start_early_bind(parsed: &[Arc<SourceFile>]) {
+// PERF: the binds run while this thread makes the program state and the
+// syntactic diagnostics.
+pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
     if single_threaded()
         || crate::tracing::get().is_some()
         || std::env::var_os("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
@@ -1881,12 +1639,12 @@ pub(crate) fn start_early_bind(parsed: &[Arc<SourceFile>]) {
         return;
     }
     let options = &prog().options;
-    let mut files: Vec<Node> = Vec::with_capacity(parsed.len());
-    for file in parsed {
+    let mut files: Vec<Node> = Vec::with_capacity(program_files.len());
+    for file in program_files {
         if has_syntactic_diagnostics(file, options) {
             return;
         }
-        if file.root.go_file().file_bind.get().is_none() {
+        if file.file_bind.get().is_none() {
             files.push(file.root);
         }
     }
@@ -2073,33 +1831,30 @@ pub fn get_project_reference_from_output_dts(
 pub fn get_redirect_for_resolution(file: Node) -> Option<Arc<ResolvedProjectReference>> {
     // Go: ls/autoimport/aliasresolver.go:214 GetRedirectForResolution (unimplemented)
     alias_resolver_unimplemented();
-    with_go(|go| go.get_redirect_for_resolution(file).cloned())
+    let info = source_file_info(file);
+    with_go(|go| go.get_redirect_for_resolution(info.path()).cloned())
 }
 
 // Go: compiler/projectreferencefilemapper.go:90 getCompilerOptionsForFile
 // Go: module/resolver.go:325 GetCompilerOptionsWithRedirect
 // Go: compiler/program.go:1776 GetSourceFileMetaData
-// Runs `f` with the options of the project reference that owns the file
-// (else the root options) and the metadata of the file (the default
-// metadata when it is not a program file). The per-file mode queries below
-// use it for each import, so neither value is copied.
+// Runs `f` with the file name, the options of the project reference that owns
+// the file (else the root options) and the metadata of the file. The per-file
+// mode queries below use it for each import, so no value is copied.
 fn with_file_options_and_meta<R>(
     file: Node,
-    f: impl FnOnce(&CompilerOptions, &SourceFileMetaData) -> R,
+    f: impl FnOnce(&str, &CompilerOptions, &SourceFileMetaData) -> R,
 ) -> R {
-    static MISSING: std::sync::LazyLock<SourceFileMetaData> =
-        std::sync::LazyLock::new(SourceFileMetaData::default);
-    let path = &source_file_info(file).path();
-    with_tables(|tables| {
-        let options = tables
-            .go
-            .as_ref()
-            .and_then(|go| go.get_redirect_for_resolution(file))
+    let info = source_file_info(file);
+    with_go(|go| {
+        let options = go
+            .get_redirect_for_resolution(info.path())
             .map_or(prog().options, |redirect| redirect.compiler_options());
-        let meta = tables
-            .file_meta_by_path(path)
-            .map_or(&*MISSING, |meta| &meta.meta_data);
-        f(options, meta)
+        f(
+            info.file_name(),
+            options,
+            go.get_source_file_meta_data(info.path()),
+        )
     })
 }
 
@@ -2131,16 +1886,17 @@ pub fn get_source_of_project_reference_if_output_included(file: Node) -> String 
     alias_resolver_unimplemented();
     let info = source_file_info(file);
     with_go(|go| {
-        go.get_source_of_project_reference_if_output_included(&info.path())
-            .map_or_else(|| info.file_name().clone(), str::to_string)
+        go.get_source_of_project_reference_if_output_included(info.path())
+            .unwrap_or_else(|| info.file_name())
+            .to_string()
     })
 }
 
 /// Go `compiler.NewProgram` for a config that is already parsed, in a
 /// one-program process (`tsc`, `goport`). It installs the program for the
 /// process, so call it once. `opts.host` carries the trace writer. The
-/// files start to bind when they are published (`start_early_bind`): the
-/// caller must not read their bind data before `bind_all`.
+/// files start to bind when the load ends (`start_early_bind`): the caller
+/// must not read their bind data before `bind_all`.
 pub fn install_new_program(
     opts: crate::frontend::compiler::ProgramOptions,
 ) -> Result<&'static GoProgram, String> {
@@ -2166,9 +1922,9 @@ pub fn try_load_version(
 /// the imports and references, the new version shares every other file
 /// version with `old` and the second value is true. Else every file is
 /// parsed again. `old` stays usable. Loading thread only. With
-/// `GOPORT_FREE_FILE_VERSIONS=1`, each new parse of a path that was
-/// published before is a freeable file version (lsshells M3b), as in the
-/// language server and `tsc --watch`.
+/// `GOPORT_FREE_FILE_VERSIONS=1`, each new parse of a path that an older
+/// version had is a freeable file (`ast::freeable_path`), as in the language
+/// server and `tsc --watch`.
 pub fn update_program_version(
     old: &'static GoProgram,
     changed_file: &str,
@@ -2178,12 +1934,10 @@ pub fn update_program_version(
 
 /// Go `compiler.NewProgram` and `Program.UpdateProgram` for a
 /// multi-program process whose caller builds the frontend program `np`
-/// itself (the language server, watch mode). It builds the Go files of the
-/// stores that `np` parsed, publishes them and makes the program version of
+/// itself (the language server, watch mode). It makes the program version of
 /// `np`. It does not make it current: read it inside `core::enter_program`.
 /// `previous` is the version that `np` was updated from, if it is still
-/// loaded; the new version shares its copies of unchanged frontend data.
-/// Call it on the loading thread, after `np` is built with no current
+/// loaded. Call it on the loading thread, after `np` is built with no current
 /// program.
 pub fn new_program_version(
     np: &Rc<crate::frontend::compiler::NewProgram>,
@@ -2192,38 +1946,10 @@ pub fn new_program_version(
     go_frontend::new_program_version(np, previous)
 }
 
-/// Gives each new parse of `np` of a path that this thread published
-/// before a `FileVersion` (`ast::freeable_path`), so the publish of its
-/// program version makes it a freeable file version, freed with its last
-/// holder (`ast/file_version.rs`). Call it on the loading thread before
-/// `new_program_version(np, ..)`. Does nothing while
-/// `ast::free_file_versions` is off. `tsc --watch` calls it for each build.
-pub(crate) fn mark_freeable_parses(np: &crate::frontend::compiler::NewProgram) {
-    go_frontend::mark_freeable_parses(np);
-}
-
-/// Records a source file that this thread parsed outside a program load
-/// (the language server parse cache). When a program version publishes
-/// the file's store but does not include the file, the store still gets
-/// the file's Go file (parser fields), so a later version can share it.
-pub fn note_parsed_source_file(file: &Arc<SourceFile>) {
-    go_frontend::note_parsed_source_file(file);
-}
-
-/// Publishes this thread's unpublished stores with no program: the files
-/// that `note_parsed_source_file` recorded get their Go files, and other
-/// stores (config files) the name only. Then their nodes can be bound
-/// (`bind_file_outside_program`). `cwd` is the current directory of the
-/// caller's host.
-pub fn publish_parsed_files(cwd: &str) {
-    go_frontend::publish_parsed_files(cwd);
-}
-
-/// Go `binder.BindSourceFile` for a published file that no program
-/// includes (Go `BindOnce`: a program that includes it later does not bind
-/// it again).
+/// Go `binder.BindSourceFile` for a file that no program includes (Go
+/// `BindOnce`: a program that includes it later does not bind it again).
 pub fn bind_file_outside_program(file: Node) {
-    let unbound = file.go_file().file_bind.get().is_none();
+    let unbound = !source_file_is_bound(file);
     bind_source_file(file);
     if unbound {
         give_private_name_class_ids(&[file]);
@@ -2236,9 +1962,9 @@ pub fn bind_file_outside_program(file: Node) {
 /// program tables (`VersionTables`), which are freed when no other thread
 /// holds them. Do not use `program` after this: a read of its tables
 /// panics. The frontend program is freed with its last `Rc` holder. The
-/// `GoProgram` and the static file versions stay leaked; a freeable file
-/// version is freed with its last holder (`ast/file_version.rs`). Panics
-/// when `program` is current on this thread.
+/// `GoProgram` and the static files stay leaked; a freeable file is freed
+/// with its last holder (`ast/file_version.rs`). Panics when `program` is
+/// current on this thread.
 pub fn release_program(program: &'static GoProgram) {
     drop(release_program_with(program, CheckerPool::shut_down));
 }
@@ -2264,11 +1990,10 @@ pub struct ReleasedProgram {
 }
 
 impl Drop for ReleasedProgram {
-    // lsshells M3b: this thread drops its file version pins, and the other
-    // threads drop theirs at their next pinned read, so a freeable file
-    // version of the released program dies with its other holders (the
-    // fields below, the parse cache entry). The live versions are pinned
-    // again when they are read.
+    // This thread drops its file pins, and the other threads drop theirs at
+    // their next pinned read, so a freeable file of the released program
+    // dies with its other holders (the fields below, the parse cache entry).
+    // The live files are pinned again when they are read.
     fn drop(&mut self) {
         crate::ast::release_file_version_pins();
     }
@@ -2354,7 +2079,7 @@ pub fn explain_files_relative_to(
 
 // Go: compiler/program.go:533 SourceFiles
 pub fn source_files() -> Vec<Node> {
-    prog().source_files().map(|file| file.root).collect()
+    held_tables(prog()).source_files.clone()
 }
 
 // Go: compiler/program.go:535 Options
@@ -2515,12 +2240,7 @@ pub fn get_resolved_modules()
 pub fn get_source_file_meta_data(path: &str) -> SourceFileMetaData {
     // Go: ls/autoimport/aliasresolver.go:155 GetSourceFileMetaData (unimplemented)
     alias_resolver_unimplemented();
-    with_tables(|tables| {
-        tables
-            .file_meta_by_path(path)
-            .map(|meta| meta.meta_data.clone())
-            .unwrap_or_default()
-    })
+    with_go(|go| go.get_source_file_meta_data(path).clone())
 }
 
 // Go: compiler/program.go:1780 GetEmitModuleFormatOfFile
@@ -2539,10 +2259,7 @@ pub fn get_emit_module_format_of_file(source_file: Node) -> ModuleKind {
         // 0x50) first: addr=0x50 (ast.go:2629).
         crate::core::go_nil_dereference_at(0x50);
     }
-    let info = source_file_info(source_file);
-    with_file_options_and_meta(source_file, |options, meta| {
-        get_emit_module_format_of_file_worker(&info.file_name(), options, meta)
-    })
+    with_file_options_and_meta(source_file, get_emit_module_format_of_file_worker)
 }
 
 // Go: compiler/program.go:1784 GetEmitSyntaxForUsageLocation
@@ -2551,9 +2268,8 @@ pub fn get_emit_syntax_for_usage_location(source_file: Node, location: Node) -> 
     if state().alias_resolver {
         return ModuleKind::ES_NEXT;
     }
-    let info = source_file_info(source_file);
-    with_file_options_and_meta(source_file, |options, meta| {
-        get_emit_syntax_for_usage_location_worker(&info.file_name(), meta, location, options)
+    with_file_options_and_meta(source_file, |file_name, options, meta| {
+        get_emit_syntax_for_usage_location_worker(file_name, meta, location, options)
     })
 }
 
@@ -2563,13 +2279,8 @@ pub fn get_implied_node_format_for_emit(source_file: Node) -> ResolutionMode {
     if state().alias_resolver {
         return ModuleKind::ES_NEXT;
     }
-    let info = source_file_info(source_file);
-    with_file_options_and_meta(source_file, |options, meta| {
-        get_implied_node_format_for_emit_worker(
-            &info.file_name(),
-            options.get_emit_module_kind(),
-            meta,
-        )
+    with_file_options_and_meta(source_file, |file_name, options, meta| {
+        get_implied_node_format_for_emit_worker(file_name, options.get_emit_module_kind(), meta)
     })
 }
 
@@ -2579,9 +2290,8 @@ pub fn get_mode_for_usage_location(source_file: Node, location: Node) -> Resolut
     if state().alias_resolver {
         return ModuleKind::ES_NEXT;
     }
-    let info = source_file_info(source_file);
-    with_file_options_and_meta(source_file, |options, meta| {
-        get_mode_for_usage_location_worker(&info.file_name(), meta, location, options)
+    with_file_options_and_meta(source_file, |file_name, options, meta| {
+        get_mode_for_usage_location_worker(file_name, meta, location, options)
     })
 }
 
@@ -2591,18 +2301,17 @@ pub fn get_default_resolution_mode_for_file(source_file: Node) -> ResolutionMode
     if state().alias_resolver {
         return ModuleKind::ES_NEXT;
     }
-    let info = source_file_info(source_file);
-    with_file_options_and_meta(source_file, |options, meta| {
-        get_default_resolution_mode_for_file_worker(&info.file_name(), meta, options)
+    with_file_options_and_meta(source_file, |file_name, options, meta| {
+        get_default_resolution_mode_for_file_worker(file_name, meta, options)
     })
 }
 
 // Go: compiler/program.go:1817 IsSourceFileDefaultLibrary
+// Go: ls/autoimport/aliasresolver.go:234 IsSourceFileDefaultLibrary (false)
 pub fn is_source_file_default_library(path: &str) -> bool {
     with_tables(|tables| {
-        tables
-            .file_meta_by_path(path)
-            .is_some_and(|meta| meta.is_default_library)
+        let go = tables.go.as_ref();
+        go.is_some_and(|go| go.is_source_file_default_library(path))
     })
 }
 
@@ -2619,8 +2328,8 @@ pub fn common_source_directory() -> &'static str {
 
 // Go: compiler/program.go:2237 IsSourceFileFromExternalLibrary
 pub fn is_source_file_from_external_library(file: Node) -> bool {
-    let path = &source_file_info(file).path();
-    with_go(|go| go.is_source_file_from_external_library(path))
+    let info = source_file_info(file);
+    with_go(|go| go.is_source_file_from_external_library(info.path()))
 }
 
 // Go: compiler/program.go:1427 IsEmitBlocked
@@ -2669,7 +2378,7 @@ fn source_file_may_be_emitted_worker(
         return true;
     }
     // Source files from referenced projects are not emitted
-    if get_project_reference_from_source(&info.path()).is_some() {
+    if get_project_reference_from_source(info.path()).is_some() {
         return false;
     }
     // Any non json file should be emitted
@@ -2677,7 +2386,7 @@ fn source_file_may_be_emitted_worker(
         return true;
     }
     json_file_may_be_emitted(
-        &info.file_name(),
+        info.file_name(),
         options,
         get_current_directory(),
         use_case_sensitive_file_names(),
@@ -2759,64 +2468,19 @@ pub fn get_source_file(file_name: &str) -> Node {
 
 // Go: compiler/program.go:2130 GetSourceFileByPath
 pub fn get_source_file_by_path(path: &str) -> Node {
-    with_tables(|tables| tables.file_at_path(path))
-        .map_or(Node::NIL, |index| crate::ast::go_file(index).root)
-}
-
-/// A memo of `get_source_file_for_resolved_module` by file name, for the
-/// program with id `program`.
-struct ResolvedModuleFiles {
-    program: u32,
-    files: FxHashMap<String, Node>,
-}
-
-thread_local! {
-    /// Memo of `get_source_file_for_resolved_module` for the current program
-    /// of this thread. Program ids start at 1, so 0 is no program.
-    static RESOLVED_MODULE_FILES: RefCell<ResolvedModuleFiles> = const {
-        RefCell::new(ResolvedModuleFiles {
-            program: 0,
-            files: FxHashMap::with_hasher(rustc_hash::FxBuildHasher),
-        })
-    };
+    with_go(|go| go.get_source_file_by_path(path))
 }
 
 // Go: compiler/program.go:2111 GetSourceFileForResolvedModule
 // ts#64159: a lookup by the resolution's path (`resolved_path`).
-// PORT: the answer is memoized per thread and program by file name. The
-// files, their paths and the redirects of a program do not change after
-// load, and one program's resolvers give one path for a name, so a name
-// always gives the same file. The checker asks again on each alias and
-// default-import check. Another program version can give another file (an
-// edited file has a new id), so the memo is emptied when the current
-// program changes.
 pub fn get_source_file_for_resolved_module(resolved: &ResolvedModule) -> Node {
     // Go: ls/autoimport/aliasresolver.go:137 GetSourceFileForResolvedModule
     if let Some(resolver) = alias_resolver() {
         return resolver.source_file_for_resolved_module(resolved);
     }
-    let file_name = resolved.resolved_file_name.as_str();
-    let program = prog().id;
-    let hit = RESOLVED_MODULE_FILES.with_borrow_mut(|memo| {
-        if memo.program != program {
-            memo.program = program;
-            memo.files.clear();
-            return None;
-        }
-        memo.files.get(file_name).copied()
-    });
-    if let Some(file) = hit {
-        return file;
-    }
-    let mut file = get_source_file_by_path(resolved.resolved_path.as_str());
-    if file.is_nil()
-        && let Some(redirect) =
-            with_go(|go| go.get_parse_file_redirect(file_name).map(str::to_string))
-    {
-        file = get_source_file(&redirect);
-    }
-    RESOLVED_MODULE_FILES.with_borrow_mut(|memo| memo.files.insert(file_name.to_string(), file));
-    file
+    with_go(|go| {
+        go.get_source_file_with_redirect(&resolved.resolved_file_name, &resolved.resolved_path)
+    })
 }
 
 // Go: compiler/program.go:199 GetRedirectTargets
@@ -2827,9 +2491,7 @@ pub fn get_redirect_targets(path: &crate::frontend::tspath::Path) -> Vec<String>
 }
 
 // Go: compiler/program.go:276 GetSourceFileFromReference
-// PORT: the Go frontend program has the port, and its answers for the
-// preserved references are copied. Go has no such method on the alias
-// resolver.
+// PORT: Go has no such method on the alias resolver.
 pub fn get_source_file_from_reference(origin: Node, r: &FileReference) -> Node {
     alias_resolver_unimplemented();
     with_go(|go| go.get_source_file_from_reference(origin, r))
@@ -2848,7 +2510,7 @@ pub fn get_output_paths_for_source_file(
 ) -> crate::frontend::outputpaths::OutputPaths {
     let info = source_file_info(file);
     crate::frontend::outputpaths::get_output_paths_for_file(
-        &info.file_name(),
+        info.file_name(),
         info.script_kind,
         source_file_content_mapper(file),
         options(),
@@ -2943,25 +2605,18 @@ thread_local! {
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
     /// synthetic nodes.
     static WORKER_RELEASED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The d.ts twin of a worker thread (`send_dts_twin_job`).
-    #[cfg(not(target_family = "wasm"))]
-    static DTS_TWIN: RefCell<Option<DtsTwin>> = const { RefCell::new(None) };
 }
 
 /// The thread-local state that a checker worker starts from: the current
-/// program and its tables, and the synthetic nodes and lazy JSDoc of
-/// the loading thread when the pool is made. The language server's
-/// cross-project search threads start from it too (`ls/search_thread.rs`).
-/// The thread keeps its copy of the program tables until it ends, so it can
-/// finish its work after the program is released, as a Go goroutine that
-/// holds the program does. The tables hold the freeable file versions of
-/// the program files (`VersionTables::file_versions`), so the thread keeps
-/// those alive too.
+/// program and its tables, and the lazy JSDoc of the loading thread when the
+/// pool is made. The language server's cross-project search threads start
+/// from it too (`ls/search_thread.rs`). The thread keeps its copy of the
+/// program tables until it ends, so it can finish its work after the program
+/// is released, as a Go goroutine that holds the program does.
 pub struct WorkerSeed {
     program: &'static GoProgram,
     tables: Option<(u32, Arc<VersionTables>)>,
-    synthetic: SyntheticSeed,
-    lazy_jsdoc: PerFileMap<&'static [Node]>,
+    lazy_jsdoc: PerFileMap<NodeSlice>,
 }
 
 impl WorkerSeed {
@@ -2979,7 +2634,6 @@ impl WorkerSeed {
         Self {
             program: prog(),
             tables: current_tables(),
-            synthetic: synthetic_seed(),
             lazy_jsdoc: go_frontend::lazy_jsdoc_seed(),
         }
     }
@@ -2989,7 +2643,6 @@ impl WorkerSeed {
         if let Some(tables) = self.tables {
             TABLES.with(|cache| *cache.borrow_mut() = Some(tables));
         }
-        install_synthetic_seed(self.synthetic);
         go_frontend::install_lazy_jsdoc_seed(self.lazy_jsdoc);
     }
 }
@@ -3012,7 +2665,7 @@ pub fn spawn_seeded_thread<R: Send + 'static>(
 // Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
 fn checker_count() -> usize {
     let program = prog();
-    let files = program.source_file_order().len();
+    let files = held_tables(program).source_files.len();
     let mut checker_count: i64 = 4;
     if program.single_threaded() {
         checker_count = 1;
@@ -3037,8 +2690,8 @@ fn checker_count() -> usize {
 // worker starts from the same bound program and thread-local state.
 // The file associations (#4313) come from the Go frontend program
 // (`ls_program::take_checker_associations`, which a thread may have made
-// ahead), whose files are in `source_file_order` order. An alias resolver program has no frontend, so
-// it keeps the round-robin order; Go gives it no checker pool.
+// ahead). An alias resolver program has no frontend, so it keeps the
+// round-robin order; Go gives it no checker pool.
 // Go makes the checkers (checkerpool.go:370), then the associations
 // (:383). PERF: the checker threads make their checkers while this thread
 // makes the associations. A checker reads them only in a job, and the jobs
@@ -3055,62 +2708,49 @@ fn create_checkers() -> CheckerPool {
     }
     let count = checker_count();
     let pool = start_checkers(count);
-    let program = prog();
-    let source_file_order = program.source_file_order();
+    let tables = held_tables(prog());
     let associations = match go_frontend_program() {
         // PORT: not in Go (fastmode2 experiment, `GOPORT_FAST_SPLIT=cost`).
         Some(np) if count > 1 && crate::fast_mode::cost_split_enabled() => {
-            fast_cost_split(&np, &source_file_order, count)
+            fast_cost_split(&np, count)
         }
         Some(np) => ls_program::take_checker_associations(&np, count),
-        None => (0..source_file_order.len()).map(|i| i % count).collect(),
+        None => (0..tables.source_files.len()).map(|i| i % count).collect(),
     };
-    // One entry per file id up to the last program file.
-    let len = source_file_order.iter().max().map_or(0, |&last| last + 1);
-    let mut file_associations: Vec<AtomicUsize> = (0..len).map(|_| AtomicUsize::new(0)).collect();
-    for (i, &file_index) in source_file_order.iter().enumerate() {
-        file_associations[file_index] = AtomicUsize::new(associations[i]);
+    let mut file_associations: Vec<AtomicUsize> = Vec::new();
+    file_associations.resize_with(tables.file_id_limit(), AtomicUsize::default);
+    for (file, checker) in tables.source_files.iter().zip(associations) {
+        file_associations[file.file_index()] = AtomicUsize::new(checker);
     }
-    drop(source_file_order);
     assert!(
-        with_tables(|tables| tables.file_associations.set(file_associations).is_ok()),
+        tables.file_associations.set(file_associations).is_ok(),
         "checker pool made twice"
     );
     pool
 }
 
-/// fastmode2: `crate::fast_mode::cost_split` for the files of `np` (file ids
-/// `source_file_order`, in the same order), in that order. A file's cost is
-/// Go's base weight of the split, 0 when the check skips it; its imports
-/// are its resolved imports that are program files. Not in Go.
-fn fast_cost_split(
-    np: &crate::frontend::compiler::NewProgram,
-    source_file_order: &[usize],
-    count: usize,
-) -> Vec<usize> {
-    let nodes: FxHashMap<usize, Node> = source_files()
-        .into_iter()
-        .map(|file| (file.file_index(), file))
-        .collect();
+/// fastmode2: `crate::fast_mode::cost_split` for the files of `np`, in file
+/// order. A file's cost is Go's base weight of the split, 0 when the check
+/// skips it; its imports are its resolved imports that are program files. Not
+/// in Go.
+fn fast_cost_split(np: &crate::frontend::compiler::NewProgram, count: usize) -> Vec<usize> {
     let positions: FxHashMap<usize, usize> = np
         .files
         .iter()
         .enumerate()
-        .map(|(i, file)| (file.store, i))
+        .map(|(i, file)| (file.id(), i))
         .collect();
     let mut weights = Vec::with_capacity(np.files.len());
     let mut costs = Vec::with_capacity(np.files.len());
     let mut imports = Vec::with_capacity(np.files.len());
-    for (position, (file, file_index)) in np.files.iter().zip(source_file_order).enumerate() {
-        let weight = ls_program::get_checker_association_base_weight(
-            file.node_count as i64,
-            file.text.len() as i64,
-        ) as u64;
-        let checked = nodes
-            .get(file_index)
-            .is_some_and(|&node| !skip_type_checking(node, false));
+    for (position, file) in np.files.iter().enumerate() {
+        let weight = steal_file_weight(file.root);
         weights.push(weight);
-        costs.push(if checked { weight } else { 0 });
+        costs.push(if skip_type_checking(file.root, false) {
+            0
+        } else {
+            weight
+        });
         let mut targets: Vec<usize> = np
             .processed_files
             .resolved_modules
@@ -3121,7 +2761,7 @@ fn fast_cost_split(
             .filter_map(|resolved| {
                 let target = np.get_source_file_for_resolved_module(resolved)?;
                 positions
-                    .get(&target.store)
+                    .get(&target.id())
                     .copied()
                     .filter(|&target| target != position)
             })
@@ -3259,16 +2899,13 @@ pub fn release_checker(index: usize) {
 /// PORT: not in Go (perf). Sends each checker thread of the current
 /// program a job that borrows no checker and drops a value that `signal`
 /// makes. It runs after the jobs sent to that thread before. When the
-/// thread has a d.ts twin, the job sends the value on to the twin, which
-/// drops it after its own jobs (the prints of the emit parts, which wait for
-/// their JS parts on the emit pool). When the program has an emit pool, one
-/// more value drops when the pool jobs sent before have ended
-/// (`EmitPool::token`). So when every value has dropped, the check and emit
-/// jobs sent before are done; a value also drops when its job can no longer
-/// run (the thread ended). Returns how many values it made: 0 when the
-/// program has no checker pool on this thread. `tsc -b` learns this way
-/// that the check and emit that a task started are done
-/// (build/orchestrator.rs `build_all_tasks`).
+/// program has an emit pool, one more value drops when the emits that
+/// started before have ended (`EmitPoolSender::token`). So when every value
+/// has dropped, the check and emit jobs sent before are done; a value also
+/// drops when its job can no longer run (the thread ended). Returns how many
+/// values it made: 0 when the program has no checker pool on this thread.
+/// `tsc -b` learns this way that the check and emit that a task started are
+/// done (build/orchestrator.rs `build_all_tasks`).
 #[cfg(not(target_family = "wasm"))]
 pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize {
     let id = prog().id;
@@ -3280,13 +2917,13 @@ pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize 
         for worker in &pool.workers {
             let value = signal();
             worker
-                .send(Box::new(move || drop_after_dts_twin(value)))
+                .send(Box::new(move || drop(value)))
                 .expect("checker thread stopped");
         }
         let Some(emit) = &mut pool.emit else {
             return pool.workers.len();
         };
-        let token = std::mem::take(&mut emit.token);
+        let token = std::mem::take(&mut emit.sender.token);
         token
             .0
             .lock()
@@ -3294,18 +2931,6 @@ pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize 
             .push(Box::new(signal()));
         pool.workers.len() + 1
     })
-}
-
-/// Drops `value` on the d.ts twin of this checker worker after the jobs
-/// sent to the twin before, or at once when the worker has no twin or its
-/// twin stopped.
-#[cfg(not(target_family = "wasm"))]
-fn drop_after_dts_twin<T: Send + 'static>(value: T) {
-    DTS_TWIN.with(|twin| match twin.borrow().as_ref() {
-        // A failed send drops the job, and the value with it.
-        Some(twin) => drop(twin.queue.send(Box::new(move || drop(value)))),
-        None => drop(value),
-    });
 }
 
 /// wasm: every job already ran when it was sent (`send_thread_job`), so
@@ -3672,7 +3297,6 @@ impl StealQueues {
         if with_tables(|tables| tables.steal_pass_done.swap(true, Ordering::Relaxed)) {
             return None;
         }
-        let file_weight = steal_file_weights();
         let mut queues = vec![std::collections::VecDeque::new(); count];
         let mut left = vec![0; count];
         let mut weights = Vec::with_capacity(files.len());
@@ -3681,7 +3305,7 @@ impl StealQueues {
             let weight = if skip_type_checking(file, false) {
                 0
             } else {
-                file_weight(file)
+                steal_file_weight(file)
             };
             queues[checker].push_back(i);
             left[checker] += weight;
@@ -3720,23 +3344,12 @@ impl StealQueues {
     }
 }
 
-/// fastmode1: the weight of each file for `StealQueues`, Go's base weight of
-/// the split (`ls_program::get_checker_association_base_weight`): its node
-/// count plus a part of its text length. 1 without a frontend program.
-fn steal_file_weights() -> impl Fn(Node) -> u64 {
-    let program = prog();
-    let source_file_order = program.source_file_order();
-    let len = source_file_order.iter().max().map_or(0, |&last| last + 1);
-    let mut weights = vec![1u64; len];
-    if let Some(np) = go_frontend_program() {
-        for (file, &file_index) in np.files.iter().zip(source_file_order.iter()) {
-            weights[file_index] = ls_program::get_checker_association_base_weight(
-                file.node_count as i64,
-                file.text.len() as i64,
-            ) as u64;
-        }
-    }
-    move |file: Node| weights.get(file.file_index()).copied().unwrap_or(1)
+/// The weight of `file` in fast mode (`StealQueues`, `fast_cost_split`): Go's
+/// base weight of the split, its node count plus a part of its text length.
+fn steal_file_weight(file: Node) -> u64 {
+    let file = source_file(file);
+    ls_program::get_checker_association_base_weight(file.node_count as i64, file.text.len() as i64)
+        as u64
 }
 
 /// `start_checker_group_do` with `StealQueues`: each checker takes files
@@ -4034,8 +3647,8 @@ pub fn skip_type_checking(source_file: Node, ignore_no_check: bool) -> bool {
     let info = source_file_info(source_file);
     (!ignore_no_check && options.no_check.is_true())
         || options.skip_lib_check.is_true() && info.is_declaration_file
-        || options.skip_default_lib_check.is_true() && is_source_file_default_library(&info.path())
-        || is_source_from_project_reference(&info.path())
+        || options.skip_default_lib_check.is_true() && is_source_file_default_library(info.path())
+        || is_source_from_project_reference(info.path())
         || !can_include_bind_and_check_diagnostics(source_file)
 }
 
@@ -4065,7 +3678,7 @@ fn can_include_bind_and_check_diagnostics(source_file: Node) -> bool {
 /// Each checker runs it after the jobs sent to it before, so the read sees
 /// what those jobs added. Loading thread only.
 pub fn get_global_diagnostics() -> Vec<Diagnostic> {
-    if prog().source_file_order().is_empty() {
+    if with_tables(|tables| tables.source_files.is_empty()) {
         return Vec::new();
     }
     pool_get_global_diagnostics()
@@ -4207,7 +3820,8 @@ fn get_declaration_diagnostics_worker(host: Rc<EmitHost>, file: Node) -> Vec<Dia
     // needs `&'static`, so read the program options directly.
     let options = options();
     // ts#64649 (emitter.go:558): a new emit resolver for a new emit context.
-    let emit_resolver = host.new_emit_resolver(crate::printer::emit_context::new_emit_context());
+    let emit_context = new_emit_context_with_memory(NodeMemory::default());
+    let emit_resolver = host.new_emit_resolver(emit_context);
     let mut transform =
         crate::declarations::new_declaration_transformer(host, emit_resolver, options, "", "");
     transform.transform_source_file_root(file);
@@ -4238,9 +3852,9 @@ pub fn new_emit_host(file: Node) -> Rc<EmitHost> {
     }))
 }
 
-/// PORT: not in Go. The emit host of a JS part on the emit pool
-/// (`send_emit_pool_jobs`), which has no checker. Its emit resolvers panic
-/// on every call except `emit_context` (`emitter::no_checker`).
+/// PORT: not in Go. The emit host of a thread of the emit pool, which has no
+/// checker. Its emit resolvers panic on every call except `emit_context`
+/// (`emitter::no_checker`).
 pub fn new_emit_host_without_checker() -> Rc<EmitHost> {
     new_emit_host_with(Rc::new(|emit_context| {
         let resolver: Rc<dyn crate::printer::EmitResolver> =
@@ -5075,14 +4689,14 @@ pub fn format_diagnostic(diagnostic: &Diagnostic) -> String {
         } else {
             get_ecma_line_and_utf16_character_of_position(diagnostic.file, resolved.loc.pos())
         };
-        let file_name = &source_file_info(diagnostic.file).file_name();
+        let info = source_file_info(diagnostic.file);
         let compare_options = tspath::ComparePathsOptions {
             use_case_sensitive_file_names: use_case_sensitive_file_names(),
             current_directory: get_current_directory().to_string(),
         };
         output.push_str(&format!(
             "{}({},{}): ",
-            tspath::convert_to_relative_path(file_name, &compare_options),
+            tspath::convert_to_relative_path(info.file_name(), &compare_options),
             line + 1,
             character + 1
         ));

@@ -65,14 +65,15 @@ impl WatchCompilerHost {
     /// PORT: not in Go. The parse that the source file cache had before a
     /// config change, when a parse now gives the same file: the same text
     /// (a bundled lib never changes), and the same parse options or options
-    /// that the parse did not read (`parse_with_options`). Go parses every
-    /// file again after a
-    /// config change (`doBuild` empties `sourceFileCache`, watcher.go:409),
-    /// and so did the port, on one thread in watchfree1: a query-core build
-    /// after a tsconfig edit took 1.8 times as long as Go, and an effect
-    /// build after a `moduleDetection` edit 2.7 times. The parse and the
-    /// bind of a file read only its text and its parse options, so the
-    /// output does not change. The Go language server parse cache keys a
+    /// that the parse did not read (`is_parse_with`). Go parses every file
+    /// again after a config change (`doBuild` empties `sourceFileCache`,
+    /// watcher.go:409), and so did the port, on one thread in watchfree1: a
+    /// query-core build after a tsconfig edit took 1.8 times as long as Go,
+    /// and an effect build after a `moduleDetection` edit 2.7 times. The
+    /// parse and the bind of a file read only its text and its parse
+    /// options, so the output does not change. The kept file has its old
+    /// `parse_options`; the options of a file of a program are
+    /// `NewProgram::parse_options_of`. The Go language server parse cache keys a
     /// parse by the same fields (project/parsecache.go:16 `ParseCacheKey`).
     /// The text is read as Go reads it for its parse. A file with
     /// diagnostics in the old snapshot is not in `config_parses` (see
@@ -80,14 +81,16 @@ impl WatchCompilerHost {
     /// does not give (`prefetch_parses`).
     fn reuse_parse(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let old = self.config_parses.borrow_mut().remove(&opts.path)?;
-        let file = crate::frontend::parser::parse_with_options(&old.file, opts)?;
+        if !old.file.is_parse_with(opts) {
+            return None;
+        }
         if !crate::frontend::bundled::is_bundled(&opts.file_name) {
             let (text, ok) = self.compiler_host.fs().read_file(&opts.file_name);
             if !ok || text != old.file.text() {
                 return None;
             }
         }
-        Some(file)
+        Some(old.file.clone())
     }
 }
 
@@ -912,7 +915,6 @@ impl Watcher {
         // The old parses that the program did not take go now, as Go's GC
         // frees them after the new program is made.
         drop(watch_host.config_parses.take());
-        crate::program::mark_freeable_parses(&np);
         let version = crate::program::new_program_version(&np, None);
         drop(np);
         let _program = crate::core::enter_program(Some(version));
@@ -1083,7 +1085,7 @@ impl Watcher {
         };
 
         if let Some(old_file) = old_program.files_by_path().get(changed_path) {
-            if let Some(new_file) = host.get_source_file(old_file.parse_options()) {
+            if let Some(new_file) = host.get_source_file(&old_program.parse_options_of(old_file)) {
                 if !equal_jsx_implicit_import(old_program.options(), old_file, &new_file) {
                     return false;
                 }
@@ -1098,9 +1100,6 @@ impl Watcher {
         let (new_program, _, reused) = old_program.reuse_program(changed_path, host.clone(), None);
         if reused {
             let np = Rc::new(new_program.expect("ReuseProgram returns the reused program"));
-            // The new parse of the changed file is a freeable file version
-            // (see `start`).
-            crate::program::mark_freeable_parses(&np);
             let version = crate::program::new_program_version(&np, Some(old_version));
             let _program = crate::core::enter_program(Some(version));
             let mut program = incremental::program::new_program(

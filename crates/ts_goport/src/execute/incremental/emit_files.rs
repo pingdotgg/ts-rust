@@ -1348,7 +1348,7 @@ pub(crate) struct StartedEmit {
     /// `None` with `buffer_early_emit_writes`: `tsc -b` makes other
     /// programs on this thread meanwhile, and their state is not the
     /// state of this program.
-    fingerprint: Option<(usize, usize)>,
+    fingerprint: Option<usize>,
 }
 
 /// PORT: not in Go (perf). The first half of `emit_files(program, options,
@@ -1428,7 +1428,7 @@ pub(crate) fn finish_emit_files(
         debug_assert_eq!(
             crate::program::thread_state_fingerprint(),
             fingerprint,
-            "the loading thread changed its synthetic nodes or lazy JSDoc during the early emit"
+            "the loading thread changed its lazy JSDoc during the early emit"
         );
     }
     let mut handler = EmitFilesHandler {

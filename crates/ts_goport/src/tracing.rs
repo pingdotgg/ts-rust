@@ -220,7 +220,7 @@ impl From<Vec<String>> for Arg {
 /// Go `ast.Kind` values are ints.
 impl From<SyntaxKind> for Arg {
     fn from(value: SyntaxKind) -> Self {
-        Arg::Int(value as i64)
+        Arg::Int(i64::from(value.0))
     }
 }
 

@@ -406,71 +406,77 @@ impl NewProgram {
     }
 
     // Go: program.go:276 (*Program).GetSourceFileFromReference
-    /** This should have similar behavior to 'processSourceFile' without diagnostics or mutation. */
     pub fn get_source_file_from_reference(
         &self,
         origin: &SourceFile,
         r: &FileReference,
     ) -> Option<Arc<SourceFile>> {
-        // TODO: The module loader in corsa is fairly different than strada, it should probably be able to expose this functionality at some point,
-        // rather than redoing the logic approximately here, since most of the related logic now lives in module.Resolver
-        // Still, without the failed lookup reporting that only the loader does, this isn't terribly complicated
-
-        // ts#64159 (program.go:280): Go `ResolveFile` drops a trailing
-        // separator (N: `ResolvePath` kept it).
-        let file_name = resolve_path_without_trailing_directory_separator(
-            &get_directory_path(origin.file_name()),
-            &[&r.file_name],
-        );
-        let supported_extensions_base = get_supported_extensions(
+        find_source_file_from_reference(
+            origin.file_name(),
+            r,
             self.options(),
             &self.command_line().content_mapper_extensions(),
-        );
-        let supported_extensions = get_supported_extensions_with_json_if_resolve_json_module(
-            Some(self.options()),
-            supported_extensions_base,
-        );
-        let allow_non_ts_extensions = self.options().allow_non_ts_extensions.is_true();
-        if has_extension(&file_name) {
-            if !allow_non_ts_extensions {
-                let canonical_file_name =
-                    get_canonical_file_name(&file_name, self.use_case_sensitive_file_names());
-                let mut supported = false;
-                for group in &supported_extensions {
-                    let group: Vec<&str> = group.iter().map(|ext| &**ext).collect();
-                    if file_extension_is_one_of(&canonical_file_name, &group) {
-                        supported = true;
-                        break;
-                    }
-                }
-                if !supported {
-                    return None; // unsupported extensions are forced to fail
-                }
-            }
-
-            return self.get_source_file_with_redirect(&file_name, &self.to_path(&file_name));
-        }
-        if allow_non_ts_extensions {
-            let extensionless =
-                self.get_source_file_with_redirect(&file_name, &self.to_path(&file_name));
-            if extensionless.is_some() {
-                return extensionless;
-            }
-        }
-
-        // Only try adding extensions from the first supported group (which should be .ts/.tsx/.d.ts)
-        for ext in &supported_extensions[0] {
-            let file_name_with_extension = format!("{file_name}{ext}");
-            let result = self.get_source_file_with_redirect(
-                &file_name_with_extension,
-                &self.to_path(&file_name_with_extension),
-            );
-            if result.is_some() {
-                return result;
-            }
-        }
-        None
+            self.use_case_sensitive_file_names(),
+            |file_name| self.get_source_file_with_redirect(file_name, &self.to_path(file_name)),
+        )
     }
+}
+
+// Go: program.go:276 (*Program).GetSourceFileFromReference
+// PORT: a function of the inputs, for this program and for its shared state
+// on the checker threads (`program/go_frontend.rs`). `get_source_file` is Go
+// `getSourceFileWithRedirect`.
+/** This should have similar behavior to 'processSourceFile' without diagnostics or mutation. */
+pub(crate) fn find_source_file_from_reference<T>(
+    origin_file_name: &str,
+    r: &FileReference,
+    options: &CompilerOptions,
+    content_mapper_extensions: &[String],
+    use_case_sensitive_file_names: bool,
+    get_source_file: impl Fn(&str) -> Option<T>,
+) -> Option<T> {
+    // TODO: The module loader in corsa is fairly different than strada, it should probably be able to expose this functionality at some point,
+    // rather than redoing the logic approximately here, since most of the related logic now lives in module.Resolver
+    // Still, without the failed lookup reporting that only the loader does, this isn't terribly complicated
+
+    // ts#64159 (program.go:280): Go `ResolveFile` drops a trailing
+    // separator (N: `ResolvePath` kept it).
+    let file_name = resolve_path_without_trailing_directory_separator(
+        &get_directory_path(origin_file_name),
+        &[&r.file_name],
+    );
+    let supported_extensions_base = get_supported_extensions(options, content_mapper_extensions);
+    let supported_extensions = get_supported_extensions_with_json_if_resolve_json_module(
+        Some(options),
+        supported_extensions_base,
+    );
+    let allow_non_ts_extensions = options.allow_non_ts_extensions.is_true();
+    if has_extension(&file_name) {
+        if !allow_non_ts_extensions {
+            let canonical_file_name =
+                get_canonical_file_name(&file_name, use_case_sensitive_file_names);
+            let supported = supported_extensions.iter().any(|group| {
+                let group: Vec<&str> = group.iter().map(|ext| &**ext).collect();
+                file_extension_is_one_of(&canonical_file_name, &group)
+            });
+            if !supported {
+                return None; // unsupported extensions are forced to fail
+            }
+        }
+
+        return get_source_file(&file_name);
+    }
+    if allow_non_ts_extensions {
+        let extensionless = get_source_file(&file_name);
+        if extensionless.is_some() {
+            return extensionless;
+        }
+    }
+
+    // Only try adding extensions from the first supported group (which should be .ts/.tsx/.d.ts)
+    supported_extensions[0]
+        .iter()
+        .find_map(|ext| get_source_file(&format!("{file_name}{ext}")))
 }
 
 // Go: program.go:314 NewProgram
@@ -619,7 +625,7 @@ impl NewProgram {
                 Err(_) => return (None, None, false),
             }
         } else {
-            new_file = new_host.get_source_file(old_file.parse_options());
+            new_file = new_host.get_source_file(&self.parse_options_of(&old_file));
         }
 
         // If this file is part of a package redirect group (same package installed in multiple
@@ -746,6 +752,23 @@ impl NewProgram {
         }
     }
 
+    /// Go `file.ParseOptions()` of a file of this program: the options that
+    /// `FileLoader::parse_source_file` gave the host. A watch build can keep
+    /// a parse with older module indicator options that it did not read
+    /// (`SourceFileInfo::is_parse_with`).
+    #[must_use]
+    pub fn parse_options_of(&self, file: &SourceFile) -> SourceFileParseOptions {
+        let mut options = file.parse_options().clone();
+        if file.content_mapper().is_empty() {
+            options.external_module_indicator_options = get_external_module_indicator_options(
+                file.file_name(),
+                &self.mapper().get_compiler_options_for_file(file),
+                &self.get_source_file_meta_data(file.path()),
+            );
+        }
+        options
+    }
+
     // Go: program.go:475 (*Program).canReplaceFileInProgram
     // #4792: a method, so each import also compares its resolution mode.
     pub fn can_replace_file_in_program(
@@ -756,7 +779,7 @@ impl NewProgram {
         let Some(file2) = file2 else {
             return false;
         };
-        file1.parse_options() == file2.parse_options()
+        self.parse_options_of(file1) == *file2.parse_options()
             // tsgo#4712
             && file1.script_kind == file2.script_kind
             && is_external_or_common_js_module(file1.root)

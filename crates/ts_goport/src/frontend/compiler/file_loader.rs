@@ -17,7 +17,7 @@ use crate::gostd::{GoError, errors};
 use crate::spanmap::{MappingError, MappingErrorKind};
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 // Go: fileloader.go:36 maxContentMapperFailures (tsgo#4712)
 // maxContentMapperFailures is the number of transform failures a single content mapper may accumulate
@@ -75,9 +75,8 @@ pub struct FileLoader {
     pub total_file_count: Cell<i32>,
     pub lib_file_count: Cell<i32>,
 
+    /// Makes the synthetic imports, in a memory of its own.
     pub factory: NodeFactory,
-    /// The memory of the nodes of `factory`.
-    pub synthetic_owner: NodeHeap,
 
     pub project_reference_file_mapper: Rc<RefCell<ProjectReferenceFileMapper>>,
     pub dts_directories: FxHashSet<Path>,
@@ -200,9 +199,8 @@ pub struct ProcessedFiles {
     pub source_file_meta_datas: Arc<FxHashMap<Path, SourceFileMetaData>>,
     pub jsx_runtime_import_specifiers: Option<Arc<FxHashMap<Path, JsxRuntimeImportSpecifier>>>,
     pub import_helpers_import_specifiers: Option<Arc<FxHashMap<Path, Node>>>,
-    /// Keeps the nodes of jsx_runtime_import_specifiers and import_helpers_import_specifiers alive.
-    /// A clone (update_program, program_new.rs:706; Go program.go:336 shares processedFiles) shares it.
-    pub synthetic_owner: Option<NodeHeap>,
+    /// Keeps the nodes of the two maps above alive. Whoever shares the maps shares it too.
+    pub synthetic_imports: Arc<Mutex<NodeMemory>>,
     pub lib_files: Arc<FxHashMap<Path, Arc<LibFile>>>,
     // List of present unsupported extensions
     pub source_files_found_searching_node_modules: Arc<FxHashSet<Path>>,
@@ -291,8 +289,7 @@ pub fn process_all_program_files(
         total_file_count: Cell::new(0),
         lib_file_count: Cell::new(0),
         // PORT: Go uses the zero `ast.NodeFactory`, which makes synthetic nodes.
-        factory: NodeFactory::new(),
-        synthetic_owner: NodeHeap::new(),
+        factory: NodeFactory::with_memory(NodeFactoryHooks::default(), NodeMemory::default()),
         project_reference_file_mapper: Rc::new(RefCell::new(ProjectReferenceFileMapper::new(
             &opts,
             host.clone(),
@@ -2171,7 +2168,6 @@ impl FileLoader {
 
     // Go: fileloader.go:960 (*fileLoader).createSyntheticImport
     pub fn create_synthetic_import(&self, text: &str, file: &SourceFile) -> Node {
-        let _owner = self.synthetic_owner.enter();
         let external_helpers_module_reference =
             self.factory.new_string_literal(text, TokenFlags::NONE);
         let import_decl = self.factory.new_import_declaration(

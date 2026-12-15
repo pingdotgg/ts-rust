@@ -1561,7 +1561,9 @@ impl FilesParser {
         }
 
         ProcessedFiles {
-            synthetic_owner: Some(loader.synthetic_owner.clone()),
+            synthetic_imports: Arc::new(Mutex::new(
+                loader.factory.memory().map(NodeMemory::take).unwrap_or_default(),
+            )),
             finished_processing: true,
             load_stats: LoadStatCache(Cell::new(self.load_stats.take())),
             resolver: loader.resolver.clone(),
@@ -3903,7 +3905,8 @@ impl FileRefs {
     /// `of_file` for a parse that a watch host keeps across a config change
     /// (`tsc --watch` and `tsc -b --watch`): the host gives it only for the
     /// module indicator options that it read, if it read them
-    /// (`parse_with_options`), so a job with other options parses the file.
+    /// (`SourceFileInfo::is_parse_with`), so a job with other options parses
+    /// the file.
     pub fn of_kept_parse(file: &SourceFileInfo) -> Self {
         FileRefs {
             module_indicator_options: file
