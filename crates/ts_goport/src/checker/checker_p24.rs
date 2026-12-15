@@ -2648,6 +2648,92 @@ type I<T extends A<string> | A<number>> = A<string> & T & { kind: "b" };
         assert_eq!(got, ((true, true), true, 2, true, true, true, true));
     }
 
+    /// The lookups with and without the `Object` and `Function` members share
+    /// one entry for a complete property (ts#64789
+    /// `TestUnionIntersectionPropertyCacheSharing`).
+    #[test]
+    fn property_cache_shares_complete_entries() {
+        let got = with_alias_types("type T = {};", |c, _| {
+            let mut symbols: Vec<SymbolId> = (0..300)
+                .map(|i| c.new_symbol(SymbolFlags::PROPERTY, i.to_string().as_str()))
+                .collect();
+            symbols.push(c.new_symbol(SymbolFlags::PROPERTY, ""));
+            let members = c.create_symbol_table(&symbols);
+            let object = c.new_anonymous_type(SymbolId::NIL, members, &[], &[], &[]);
+            let mut results = Vec::new();
+            for (intersection, augmented_first) in
+                [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let t = if intersection {
+                    c.new_intersection_type(ObjectFlags::NONE, &[object, object])
+                } else {
+                    c.new_union_type(ObjectFlags::NONE, &[object, object])
+                };
+                let mut found = true;
+                for skip in [!augmented_first, augmented_first, true, false] {
+                    found &= symbols
+                        .iter()
+                        .all(|&s| c.get_union_or_intersection_property(t, s.name(), skip) == s);
+                }
+                let u = t.as_union_or_intersection_type();
+                results.push((
+                    found,
+                    u.property_cache_without_function_property_augment().len(),
+                    u.property_cache().is_nil(),
+                ));
+            }
+            results
+        });
+        let (shared, two) = ((true, 301, true), (true, 301, false));
+        assert_eq!(got, [shared, two, shared, two]);
+    }
+
+    /// A lookup with the `Object` and `Function` members does not take a
+    /// partial entry of the other table, and different entries of the two
+    /// tables stay different (ts#64789
+    /// `TestUnionIntersectionPropertyCacheModes`).
+    #[test]
+    fn property_cache_keeps_partial_entries_apart() {
+        with_alias_types("type T = {};", |c, _| {
+            for t in [
+                c.new_union_type(ObjectFlags::NONE, &[]),
+                c.new_intersection_type(ObjectFlags::NONE, &[]),
+            ] {
+                let nil = SymbolId::NIL;
+                let u = t.as_union_or_intersection_type();
+                for skip in [true, false] {
+                    let missing = c.get_union_or_intersection_property(t, "missing", skip);
+                    assert_eq!(missing, nil);
+                }
+                assert!(u.property_cache().is_nil());
+                assert!(
+                    u.property_cache_without_function_property_augment()
+                        .is_nil()
+                );
+                for (name, flags) in [
+                    ("read", CheckFlags::READ_PARTIAL),
+                    ("write", CheckFlags::WRITE_PARTIAL),
+                    ("other", CheckFlags::NONE),
+                ] {
+                    let first = c.new_symbol_ex(SymbolFlags::PROPERTY, name, flags);
+                    let second = c.new_symbol(SymbolFlags::PROPERTY, name);
+                    let cache = c.property_cache_table(t, true);
+                    cache.set(&c.heap, name, first);
+                    let mut get = |skip| c.get_union_or_intersection_property(t, name, skip);
+                    let is_partial = flags != CheckFlags::NONE;
+                    assert_eq!(get(true), first);
+                    assert_eq!(get(false), if is_partial { nil } else { first });
+                    let read = c.get_property_of_union_or_intersection_type(t, name, true);
+                    assert_eq!(read.is_nil(), flags == CheckFlags::READ_PARTIAL);
+                    let cache = c.property_cache_table(t, false);
+                    cache.set(&c.heap, name, second);
+                    let mut get = |skip| c.get_union_or_intersection_property(t, name, skip);
+                    assert_eq!((get(true), get(false)), (first, second));
+                }
+            }
+        });
+    }
+
     /// `get_reduced_apparent_type` returns early for object types (plain,
     /// mapped, homomorphic mapped over an array) with the type that Go's
     /// `getReducedType(getApparentType(getReducedType(t)))` gives
