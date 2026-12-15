@@ -9,8 +9,8 @@
 //!   that asks for the links of a symbol takes them (`SymbolId::links_state`
 //!   has its number). Another checker keeps a record of its own, as a Go
 //!   checker has no links for a symbol of another checker;
-//! - the symbol, type and signature of a node are entries of three tables,
-//!   by the id of the node (`Node::id`);
+//! - the symbol, type and signature of a node, and the type of a literal, are
+//!   entries of four tables, by the id of the node (`Node::id`);
 //! - each other struct is a `LinkRecord` in the chain of its symbol
 //!   (`ValueSymbolLinks::extra`) or node (`Links::node_records`). A chain
 //!   has one or two records.
@@ -248,9 +248,10 @@ pub struct Links {
     node_symbols: IndexTable,
     /// Go `typeNodeLinks`: `TypeNodeLinks.resolvedType`.
     node_types: IndexTable,
-    /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`. For a literal,
-    /// its type (`Checker::linked_literal_type`).
+    /// Go `signatureLinks`: `SignatureLinks.resolvedSignature`.
     node_signatures: IndexTable,
+    /// The types of literals (`Checker::linked_literal_type`).
+    node_literals: IndexTable,
     /// The `LinkChain` of each node.
     node_records: IndexTable,
     /// Links with data that Rust owns. A record of the symbol or node has
@@ -279,6 +280,7 @@ impl Default for Links {
             node_symbols: IndexTable::default(),
             node_types: IndexTable::default(),
             node_signatures: IndexTable::default(),
+            node_literals: IndexTable::default(),
             node_records: IndexTable::default(),
             source_files: Vec::new(),
             enum_members: Vec::new(),
@@ -613,15 +615,15 @@ impl Checker {
 
     /// The type of a string or numeric literal expression, or nil.
     // PERF: a literal is checked about 4 times, and Go looks up its text each
-    // time. A literal has no signature, so it uses the table of these.
+    // time.
     #[inline]
     pub fn linked_literal_type(&self, node: Node) -> TypeId {
-        TypeId::of(self.links.node_signatures.get(node.known_id()))
+        TypeId::of(self.links.node_literals.get(node.known_id()))
     }
 
     pub fn link_literal_type(&mut self, node: Node, t: TypeId) {
         self.links
-            .node_signatures
+            .node_literals
             .set(&self.heap, node.id(), t.bits());
     }
 
