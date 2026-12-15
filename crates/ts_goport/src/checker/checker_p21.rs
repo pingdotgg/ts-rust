@@ -915,13 +915,16 @@ impl Checker {
         if ends.is_none() {
             return self.find_applicable_index_info_worker(index_infos, key_type, None);
         }
+        // `is_type_assignable_to` does the same with a fresh literal.
+        let key_type = if self.is_fresh_literal_type(key_type) {
+            key_type.as_literal_type().regular_type()
+        } else {
+            key_type
+        };
         let key = (index_infos.bits(), key_type);
         if let Some(&info) = self.applicable_index_infos.get(&key) {
             return info;
         }
-        // Fast mode does not keep the counts of `template_literal_rejects`,
-        // so it tests the text ends here.
-        let ends = ends.filter(|_| crate::fast_mode::enabled());
         let info = self.find_applicable_index_info_worker(index_infos, key_type, ends);
         if info.is_nil() || info.key_type() != self.unknown_type {
             self.applicable_index_infos.insert(key, info);
@@ -946,9 +949,11 @@ impl Checker {
             let info_key_type = info.key_type();
             if info_key_type == self.string_type {
                 string_index_info = info;
-            } else if !ends.is_some_and(|ends| misses_text_ends(ends, info_key_type))
-                && self.is_applicable_index_type(key_type, info_key_type)
-            {
+                continue;
+            }
+            let is_rejected = ends.is_some_and(|ends| misses_text_ends(ends, info_key_type))
+                && self.count_template_failure(key_type, info_key_type, RelationKind::Assignable);
+            if !is_rejected && self.is_applicable_index_type(key_type, info_key_type) {
                 applicable_infos.push(info);
             }
         }

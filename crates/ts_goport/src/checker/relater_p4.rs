@@ -638,6 +638,15 @@ impl Checker {
             is_identity,
             false, /*ignoreConstraints*/
         );
+        if target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+            && source
+                .flags()
+                .intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL)
+            && !is_identity
+        {
+            let mut relation = self.relation_of(kind).borrow_mut();
+            relation.compare_template(source, target);
+        }
         let entry = self.relation_of(kind).borrow().get(id);
         if entry != RelationComparisonResult::NONE {
             if report_errors
