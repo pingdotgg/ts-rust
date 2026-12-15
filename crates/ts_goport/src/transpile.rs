@@ -60,6 +60,10 @@ pub struct Output {
     pub output_text: String,
     pub diagnostics: Vec<Diagnostic>,
     pub source_map_text: String,
+    /// The files that `diagnostics` point at, when the last holder frees them.
+    // PORT: in Go the diagnostics keep them. The program is released when the
+    // caller reads the diagnostics.
+    _files: Vec<Arc<SourceFile>>,
 }
 
 // Go: transpile/transpile.go:46 inputDirectory
@@ -292,6 +296,7 @@ fn transpile_worker(
 
             Some(Output {
                 output_text: written.output_text.unwrap_or_default(),
+                _files: crate::ast::diagnostic_file_versions(&all_diagnostics),
                 diagnostics: all_diagnostics,
                 source_map_text: written.source_map_text.unwrap_or_default(),
             })
