@@ -96,60 +96,16 @@ pub struct MemStats {
 }
 
 /// Go `runtime.GC(); runtime.GC(); runtime.ReadMemStats(&memStats)`.
-// PORT: Rust has no garbage collector. With jemalloc as the allocator (the
-// default `jemalloc` feature: every release build but Windows), `alloc` is
-// jemalloc's `stats.allocated`, the bytes that the process allocated and
-// did not free (Go `Alloc`), and `mallocs` the allocation requests of all
-// arenas (Go `Mallocs`; jemalloc adds the requests of a thread cache when
-// it flushes the cache). Elsewhere `alloc` is the resident set size
-// (`VmRSS` in /proc/self/status, 0 where that file does not exist), and
-// `mallocs` is 0: the crate forbids the `unsafe` of a counting global
-// allocator. These are process values that never match Go anyway.
+// PORT: Rust has no garbage collector. `alloc` is the bytes that the process
+// allocated and did not free, and `mallocs` its allocation requests
+// (`alloc::stats`). These are process values that never match Go anyway.
 #[must_use]
 pub fn read_mem_stats() -> MemStats {
-    jemalloc_mem_stats().unwrap_or_else(|| MemStats {
-        alloc: resident_bytes(),
-        mallocs: 0,
-    })
-}
-
-/// jemalloc's statistics (see `read_mem_stats`), through the safe `Access`
-/// API of tikv-jemalloc-ctl. None when jemalloc keeps no statistics (built
-/// without `stats`) or is not the allocator (nothing allocated).
-#[cfg(all(feature = "jemalloc", not(windows)))]
-fn jemalloc_mem_stats() -> Option<MemStats> {
-    use tikv_jemalloc_ctl::{Access, AsName, epoch};
-    // The statistics are a snapshot that a new epoch takes.
-    epoch::advance().ok()?;
-    let alloc: usize = b"stats.allocated\0".name().read().ok()?;
-    // Arena 4096 (`MALLCTL_ARENAS_ALL`) sums all arenas.
-    let requests = |name: &[u8]| Access::<u64>::read(name.name()).ok();
-    let mallocs = requests(b"stats.arenas.4096.small.nrequests\0")?
-        + requests(b"stats.arenas.4096.large.nrequests\0")?;
-    Some(MemStats {
-        alloc: u64::try_from(alloc).ok()?,
-        mallocs,
-    })
-    .filter(|stats| stats.alloc != 0)
-}
-
-#[cfg(not(all(feature = "jemalloc", not(windows))))]
-fn jemalloc_mem_stats() -> Option<MemStats> {
-    None
-}
-
-/// The resident set size of this process in bytes (`VmRSS` in
-/// /proc/self/status), 0 where that file does not exist.
-fn resident_bytes() -> u64 {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|status| {
-            status.lines().find_map(|line| {
-                let kib = line.strip_prefix("VmRSS:")?.trim().strip_suffix("kB")?;
-                kib.trim().parse::<u64>().ok()
-            })
-        })
-        .map_or(0, |kib| kib * 1024)
+    let stats = crate::alloc::stats();
+    MemStats {
+        alloc: stats.bytes,
+        mallocs: stats.requests,
+    }
 }
 
 // Go: execute/tsc/statistics.go:72 statisticsFromProgram

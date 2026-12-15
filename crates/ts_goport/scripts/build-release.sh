@@ -2,17 +2,14 @@
 # Builds the release goport binaries: PGO, then BOLT. Only build options
 # change, not the source.
 #
-# Default (the shipped build): dynamic glibc with jemalloc as the allocator
-# (default cargo feature `jemalloc`; jemalloc has
-# narenas:4,thp:always,metadata_thp:disabled,cache_oblivious:false built in: this script sets
-# JEMALLOC_SYS_WITH_MALLOC_CONF to the JEMALLOC_CONF line of bin/tsgo.rs, see bin/goport.rs
-# `set_malloc_tunables`; step 4 checks it). The bins link against glibc 2.28, so
-# they start on any x86-64 Linux with glibc 2.28 or later (Debian 10, RHEL 8,
-# Ubuntu 20.04 and later).
-# RELEASE_STATIC=1: static glibc with glibc malloc, for comparison.
-# RELEASE_LIBC=musl: static musl with jemalloc (no shared libraries, like Go's
-# tsgo). RELEASE_PIE=0: a non-PIE bin (like Go's tsgo). See the static1 note
-# below for what each one costs.
+# Default (the shipped build): dynamic glibc. The bins link against glibc
+# 2.28, so they start on any x86-64 Linux with glibc 2.28 or later (Debian 10,
+# RHEL 8, Ubuntu 20.04 and later). The allocator is our own in each build
+# (goport_cell, alloc.rs).
+# RELEASE_STATIC=1: static glibc, for comparison.
+# RELEASE_LIBC=musl: static musl (no shared libraries, like Go's tsgo).
+# RELEASE_PIE=0: a non-PIE bin (like Go's tsgo). See the static1 note below
+# for what each one costs.
 #
 # Lib files: a shipped release (RELEASE_VERSION set) is Go's noembed build, as
 # Go's release builds and npm packages are. The lib files are not in the bins;
@@ -46,19 +43,10 @@
 #   - zbook (glibc 2.44), paired perf stat: 14 to 15% fewer cycles than plain
 #     and 1.3 to 2.6% fewer than PGO (BOLT; svelte, not trained: 1.7%).
 #     Static glibc changes nothing on zbook.
-#   - cup2 (glibc 2.41), wall time: 24 to 36% less than the PGO build. A
-#     dynamic glibc malloc build uses the host glibc malloc, which is slow in
-#     glibc 2.41 with the tunables that tsgo sets.
-# Measured on R122 source (target/continuation-r97-goport/release2/measure.md),
-# geometric mean against the static glibc build: the dynamic jemalloc build
-# with narenas:4 only was 12 to 14% slower on dbook (THP madvise: jemalloc got
-# no huge pages) and 3 to 7% slower on cup2 (THP always). With
-# thp:always,metadata_thp:always set by hand it was 0.5 to 6% faster on dbook
-# and 2 to 4% slower on cup2. So the bins now set thp:always (rss1 then set
-# metadata_thp:disabled and cache_oblivious:false for less RSS, see
-# bin/goport.rs `set_malloc_tunables`). A dynamic build has
-# no LGPL relink duties (glibc stays a shared library). Linked against the
-# host glibc it needed glibc 2.39 (pidfd_spawnp in Rust std), hence the floor.
+#   - cup2 (glibc 2.41), wall time: 24 to 36% less than the PGO build.
+# A dynamic build has no LGPL relink duties (glibc stays a shared library).
+# Linked against the host glibc it needed glibc 2.39 (pidfd_spawnp in Rust
+# std), hence the floor.
 # Not used: -C target-cpu=x86-64-v3 (no measurable gain, and no AVX2 means
 # SIGILL), and panic=abort (the port catches panics for Go recover parity).
 # Measured on R145 source (static1 lane, target/continuation-r97-goport/static1):
@@ -73,7 +61,7 @@
 #     memcpy, memcmp and memset take 5 to 7% of the time, glibc's about 3.5%.
 #     Without PGO and BOLT, a musl static-pie bin is 4% slower than the
 #     default.
-#   - RELEASE_STATIC=1 RELEASE_JEMALLOC=1 with the plain x86-64 Arch glibc 2.44
+#   - RELEASE_STATIC=1 with the plain x86-64 Arch glibc 2.44
 #     (RELEASE_SYSROOT): starts on any x86-64 Linux with kernel 4.4 or later,
 #     Alpine too; 0.8 to 1.3% faster, 0 to 7 MiB less RSS. The best of these,
 #     but static glibc brings the LGPL duties (see RELEASE_STATIC), which need
@@ -143,18 +131,14 @@
 #                     must support the oldest kernel we ship to.
 #   RELEASE_LIBC      gnu (default): glibc, as RELEASE_STATIC says. musl: the
 #                     target x86_64-unknown-linux-musl, fully static. rustc
-#                     links its own musl (1.2.5) and libunwind; the jemalloc C
-#                     code builds with musl-gcc (package musl). Needs
+#                     links its own musl (1.2.5) and libunwind. Needs
 #                     `rustup target add x86_64-unknown-linux-musl` for
 #                     RUSTUP_TOOLCHAIN. musl is MIT licensed (no LGPL duties).
 #   RELEASE_PIE       1 (default): a position-independent bin (PIE or
 #                     static-pie). 0: -C relocation-model=static, a bin at a
 #                     fixed address with no relative relocations, as Go's.
-#   RELEASE_JEMALLOC  1: jemalloc (default, except with static glibc). 0:
-#                     glibc malloc (default with static glibc; the build
-#                     passes --no-default-features).
 #   RELEASE_FEATURES  more cargo features of ts_goport for both builds
-#                     (default none). "jemalloc" there sets RELEASE_JEMALLOC=1.
+#                     (default none).
 #                     "noembed" builds Go's noembed mode, as Go's release builds
 #                     and npm packages: the lib files are not in the bins, which
 #                     read them from their own dir and print their real paths.
@@ -230,12 +214,6 @@
 #     build without --target (build-pgo.sh) does not match. Train here.
 #   - Each run trains PGO and BOLT again. Do not reuse a profile after a
 #     source change: a stale profile only makes rustc or BOLT warn.
-#   - The BOLT runs of a jemalloc build set _RJEM_MALLOC_CONF to the
-#     JEMALLOC_CONF line of the bin source, so the bin does not exec itself
-#     even when its jemalloc lacks the built-in value.
-#     The glibc tunables depend on the core count (ThreadBudget in
-#     program.rs), so glibc bins exec themselves under perf. The perf2bolt
-#     check below fails when the samples do not map to the bin.
 #   - The stack stays non-executable. Without a PT_GNU_STACK header, or with
 #     one that has E, glibc maps every thread stack PROT_EXEC, and glibc 2.41
 #     and later with glibc.rtld.execstack=0 refuses to start the bin. So BOLT
@@ -246,13 +224,11 @@
 #     disk; they compress to nothing). Kernels before 5.18 find the table
 #     only there, so do not strip or objcopy the BOLT output (that moves the
 #     table). check_headers fails when it moved.
-#   - The bins must run on any x86-64 CPU. Step 4 scans the libc and jemalloc
-#     code for AVX and BMI, and step 6 runs tsgo in qemu-x86_64 with a CPU
-#     model without AVX (package qemu-user).
+#   - The bins must run on any x86-64 CPU. Step 4 scans a static libc for AVX
+#     and BMI, and step 6 runs tsgo in qemu-x86_64 with a CPU model without
+#     AVX (package qemu-user).
 #   - A dynamic build links against glibc 2.28 (the sysroot), not the host
-#     glibc: a symbol version binds to the glibc it is linked against. The C
-#     code of jemalloc builds against the same sysroot (CFLAGS_<target>), so
-#     its headers do not ask for newer symbols.
+#     glibc: a symbol version binds to the glibc it is linked against.
 #
 # The training runs only read project inputs: emit writes to a temp --outDir,
 # the editor sessions send the edits as overlays (didOpen, didChange),
@@ -276,8 +252,8 @@ libc="${RELEASE_LIBC:-gnu}"
 pie="${RELEASE_PIE:-1}"
 static="${RELEASE_STATIC:-0}"
 case $libc in
-  gnu) jemalloc="${RELEASE_JEMALLOC:-$((static == 1 ? 0 : 1))}" ;;
-  musl) static=1 jemalloc="${RELEASE_JEMALLOC:-1}" ;;
+  gnu) ;;
+  musl) static=1 ;;
   *) echo "error: RELEASE_LIBC is gnu or musl, not $libc" >&2; exit 1 ;;
 esac
 features="${RELEASE_FEATURES:-}"
@@ -285,7 +261,6 @@ features="${RELEASE_FEATURES:-}"
 if [[ -n ${RELEASE_VERSION:-} && ",${features// /,}," != *,noembed,* ]]; then
   features="${features:+$features,}noembed"
 fi
-[[ ",${features// /,}," == *,jemalloc,* ]] && jemalloc=1
 noembed=0
 [[ ",${features// /,}," == *,noembed,* ]] && noembed=1
 version="${RELEASE_VERSION:-${GOPORT_BUILD_VERSION:-}}"
@@ -318,7 +293,6 @@ if [[ $libc == musl ]]; then
   # -Cprofile-generate needs the profiler runtime of the target's std.
   compgen -G "$sysroot/lib/rustlib/$target/lib/libprofiler_builtins-*.rlib" > /dev/null \
     || { echo "error: no std for $target in $sysroot (rustup target add $target)" >&2; exit 1; }
-  command -v musl-gcc > /dev/null || { echo "error: musl-gcc not found (package musl); jemalloc needs it" >&2; exit 1; }
 fi
 rustc_llvm="$(rustc -vV | sed -n 's/^LLVM version: \([0-9]*\).*/\1/p')"
 profdata="${LLVM_PROFDATA:-}"
@@ -361,8 +335,7 @@ command -v python3 > /dev/null || { echo "error: python3 not found; check_np_con
 
 # floor_sysroot <dir>: makes the glibc 2.28 sysroot of the dynamic build in
 # <dir>, from Arch Linux packages of April 2019 (built for plain x86-64):
-# glibc 2.28 (headers, libc.so.6, crt files), linux-api-headers 5.0.7 (kernel
-# headers for the jemalloc C code) and gcc-libs 8.3.0 (libgcc_s, which rustc
+# glibc 2.28 (libc.so.6, crt files) and gcc-libs 8.3.0 (libgcc_s, which rustc
 # links). The sha256 pins fix the files. Their signatures were checked with
 # pacman-key when the pins were written (2026-09-27). lib and lib64 point at
 # usr/lib, so `qemu-x86_64 -L <dir>` loads this glibc (step 6).
@@ -377,11 +350,9 @@ floor_sysroot() {
     echo "$sum  $dir/pkgs/${pkg##*/}" | sha256sum -c --quiet - || { echo "error: $pkg does not match its sha256" >&2; exit 1; }
   done << 'PKGS'
 34fa06bac690f62f7167ef68c04978cad90d0fcf505abbac2bd563f20ee0803b g/glibc/glibc-2.28-6-x86_64.pkg.tar.xz
-5c891731216b2752ddd15cd5851216d85e9a17dd5807ba02b88ff6597909e805 l/linux-api-headers/linux-api-headers-5.0.7-1-any.pkg.tar.xz
 400e2ecb1b2dfb40e09cdb6805f0075cbc88e6fcef9b73f23c64a6e709dcd61b g/gcc-libs/gcc-libs-8.3.0-1-x86_64.pkg.tar.xz
 PKGS
-  tar -C "$dir" -xf "$dir/pkgs/glibc-2.28-6-x86_64.pkg.tar.xz" --exclude=usr/lib/getconf usr/include usr/lib
-  tar -C "$dir" -xf "$dir/pkgs/linux-api-headers-5.0.7-1-any.pkg.tar.xz" usr/include
+  tar -C "$dir" -xf "$dir/pkgs/glibc-2.28-6-x86_64.pkg.tar.xz" --exclude=usr/lib/getconf usr/lib
   tar -C "$dir" -xf "$dir/pkgs/gcc-libs-8.3.0-1-x86_64.pkg.tar.xz" --wildcards 'usr/lib/libgcc_s.so*'
   ln -s usr/lib "$dir/lib"
   ln -s usr/lib "$dir/lib64"
@@ -389,14 +360,10 @@ PKGS
 }
 
 link_flags=""
-# CFLAGS_<target> for the C code (jemalloc), in both builds.
-c_env=()
 glibc_root=""
-if [[ $libc == musl ]]; then
-  # Static by default. rustc links its own musl libc.a, crt files and
-  # libunwind (self-contained), so only the jemalloc C code needs musl-gcc.
-  c_env=("CC_${target//-/_}=musl-gcc")
-elif [[ $static == 1 ]]; then
+# musl is static by default: rustc links its own libc.a, crt files and
+# libunwind (self-contained).
+if [[ $static == 1 && $libc == gnu ]]; then
   link_flags="-C target-feature=+crt-static"
   if [[ -n ${RELEASE_SYSROOT:-} ]]; then
     RELEASE_SYSROOT="$(cd -- "$RELEASE_SYSROOT" && pwd)"
@@ -412,19 +379,18 @@ elif [[ $static == 1 ]]; then
       link_flags+=" -C link-arg=-B$d -C link-arg=-L$d"
     done
   fi
-else
+elif [[ $libc == gnu ]]; then
   glibc_root="${RELEASE_SYSROOT:-$data_root/target/goport-release-sysroot/glibc-2.28}"
   [[ -n ${RELEASE_SYSROOT:-} ]] || floor_sysroot "$glibc_root"
   glibc_root="$(cd -- "$glibc_root" && pwd)"
-  [[ -f $glibc_root/usr/lib/libc.so.6 && -f $glibc_root/usr/include/stdio.h && -e $glibc_root/lib64/ld-linux-x86-64.so.2 ]] \
-    || { echo "error: $glibc_root needs usr/lib/libc.so.6, usr/include/stdio.h and lib64/ld-linux-x86-64.so.2" >&2; exit 1; }
+  [[ -f $glibc_root/usr/lib/libc.so.6 && -e $glibc_root/lib64/ld-linux-x86-64.so.2 ]] \
+    || { echo "error: $glibc_root needs usr/lib/libc.so.6 and lib64/ld-linux-x86-64.so.2" >&2; exit 1; }
   # -B and -L come before gcc's own paths (gcc otherwise also searches the
   # host /usr/lib), so crt files, libc.so, libgcc_s.so come from here.
-  # --sysroot sends the absolute paths in libc.so (a linker script) and the
-  # C headers here too.
-  floor_flags="--sysroot=$glibc_root -B$glibc_root/usr/lib -L$glibc_root/usr/lib"
-  for f in $floor_flags; do link_flags+=" -C link-arg=$f"; done
-  c_env=("CFLAGS_${host//-/_}=$floor_flags")
+  # --sysroot sends the absolute paths in libc.so (a linker script) here too.
+  for f in "--sysroot=$glibc_root" "-B$glibc_root/usr/lib" "-L$glibc_root/usr/lib"; do
+    link_flags+=" -C link-arg=$f"
+  done
 fi
 # No PIE: the code uses fixed addresses, so the bin has almost no relocations
 # to apply at start and no .data.rel.ro pages to write.
@@ -434,27 +400,7 @@ cargo_cmd=(cargo)
 [[ -x "$repo/scripts/run-cargo-capped.sh" ]] && cargo_cmd=("$repo/scripts/run-cargo-capped.sh")
 # Both builds need the same features, or the profile does not match the code.
 feature_args=()
-[[ $jemalloc == 1 ]] || feature_args+=(--no-default-features)
 [[ -n $features ]] && feature_args+=(--features "$features")
-
-# malloc_env <bin>: with jemalloc, the _RJEM_MALLOC_CONF=value that <bin>
-# sets before it execs itself (its JEMALLOC_CONF line), or nothing for a bin
-# that does not exec itself. With glibc malloc, nothing (see the rules above).
-malloc_env() {
-  local src="$repo/crates/ts_goport/src/bin/$1.rs"
-  if [[ $jemalloc == 1 ]]; then
-    sed -n 's/^const JEMALLOC_CONF: &str = "\([^"]*\)";$/_RJEM_MALLOC_CONF=\1/p' "$src" 2> /dev/null | head -1 || true
-  fi
-}
-
-# jemalloc: build JEMALLOC_CONF into jemalloc (tikv-jemalloc-sys --with-malloc-conf) for the
-# shipped bins only, so they do not exec themselves at start. Dev and evidence builds leave it
-# unset and keep the exec (the same allocator settings, one more execve).
-if [[ $jemalloc == 1 ]]; then
-  JEMALLOC_SYS_WITH_MALLOC_CONF="$(malloc_env tsgo)"
-  export JEMALLOC_SYS_WITH_MALLOC_CONF="${JEMALLOC_SYS_WITH_MALLOC_CONF#_RJEM_MALLOC_CONF=}"
-  [[ -n $JEMALLOC_SYS_WITH_MALLOC_CONF ]] || { echo "error: no JEMALLOC_CONF line in bin/tsgo.rs" >&2; exit 1; }
-fi
 
 # libs_to <dir>: a noembed bin reads the lib files next to it, so each dir
 # that runs one gets them.
@@ -469,7 +415,7 @@ build() {
   shift 2
   for b in "$@"; do bin_args+=(--bin "$b"); done
   echo "== build $name ($flags) ${feature_args[*]}"
-  env "${c_env[@]}" CARGO_TARGET_DIR="$out/$name" TS_CARGO_SEPARATE_TARGET=1 TS_CARGO_SCCACHE=0 RUSTFLAGS="$flags" \
+  env CARGO_TARGET_DIR="$out/$name" TS_CARGO_SEPARATE_TARGET=1 TS_CARGO_SCCACHE=0 RUSTFLAGS="$flags" \
     "${cargo_cmd[@]}" build --profile goport --offline --locked -p ts_goport --target "$target" "${feature_args[@]}" "${bin_args[@]}" \
     > "$out/build-$name.log" 2>&1 || { tail -20 "$out/build-$name.log" >&2; exit 1; }
 }
@@ -620,18 +566,6 @@ if [[ -n $version && $("$use/tsgo" -v) != "Version $version" ]]; then
   echo "error: $use/tsgo reports $("$use/tsgo" -v), not Version $version (RELEASE_VERSION)" >&2
   exit 1
 fi
-# jemalloc: the bins do not exec themselves at start when jemalloc has their
-# JEMALLOC_CONF built in (set above). jemalloc prints the built-in
-# value (config.malloc_conf) with its exit stats.
-if [[ $jemalloc == 1 ]]; then
-  conf="$(malloc_env tsgo)"
-  conf="${conf#_RJEM_MALLOC_CONF=}"
-  stats="$(_RJEM_MALLOC_CONF=stats_print:true,stats_print_opts:mdablxe "$use/tsgo" --version 2>&1 || true)"
-  if [[ -z $conf || $stats != *"config.malloc_conf: \"$conf\""* ]]; then
-    echo "error: the jemalloc of $use/tsgo does not have \"$conf\" built in; JEMALLOC_SYS_WITH_MALLOC_CONF (set from bin/tsgo.rs above) did not reach tikv-jemalloc-sys" >&2
-    exit 1
-  fi
-fi
 if [[ $static == 1 ]] && readelf -d "$use/tsgo" | grep -q NEEDED; then
   echo "error: $use/tsgo still loads shared libraries" >&2
   exit 1
@@ -655,12 +589,12 @@ if [[ $static != 1 ]]; then
     echo "glibc floor: $b needs $need at most"
   done
 fi
-# CPU check, part a: a static bin carries its own libc code, and a jemalloc
-# bin its own C allocator. That code must run on any x86-64 CPU. No AVX or BMI
-# instruction may appear in non-Rust code, except in the variants that glibc
-# picks at run time (names with avx, evex, fma or xsave). Rust code is built
-# for plain x86-64 and checks the CPU itself.
-if [[ $static == 1 || $jemalloc == 1 ]]; then
+# CPU check, part a: a static bin carries its own libc code. That code must
+# run on any x86-64 CPU. No AVX or BMI instruction may appear in non-Rust
+# code, except in the variants that glibc picks at run time (names with avx,
+# evex, fma or xsave). Rust code is built for plain x86-64 and checks the CPU
+# itself.
+if [[ $static == 1 ]]; then
   for b in "${shipped[@]}"; do
     objdump -d --no-show-raw-insn "$use/$b" | awk '
       /^[0-9a-f]+ <.*>:$/ { fn = substr($2, 2, length($2) - 3); next }
@@ -669,7 +603,7 @@ if [[ $static == 1 || $jemalloc == 1 ]]; then
       END { for (f in bad) print f }' > "$out/cpu-check-$b.txt"
     if [[ -s $out/cpu-check-$b.txt ]]; then
       echo "error: $b has AVX or BMI code in $(wc -l < "$out/cpu-check-$b.txt") non-Rust functions, for example $(sort "$out/cpu-check-$b.txt" | head -3 | xargs)." >&2
-      echo "The static libc or libgcc (see RELEASE_SYSROOT) or jemalloc (see CFLAGS) is not built for plain x86-64." >&2
+      echo "The static libc or libgcc (see RELEASE_SYSROOT) is not built for plain x86-64." >&2
       exit 1
     fi
   done
@@ -785,15 +719,6 @@ bolt_train() {
   esac
 }
 
-# bin_env <bin>: exports the malloc variable that <bin> sets before it execs
-# itself, so its training runs do not exec.
-bin_env() {
-  local v
-  unset GLIBC_TUNABLES _RJEM_MALLOC_CONF
-  v="$(malloc_env "$1")"
-  [[ -z $v ]] || export "${v?}"
-}
-
 if [[ $bolt == 1 ]]; then
   rm -rf "$bolt_dir"
   mkdir -p "$bolt_dir/input" "$bolt_dir/data" "$bolt_dir/instr" "$bolt_dir/counts"
@@ -815,7 +740,6 @@ if [[ $bolt == 1 ]]; then
   done
   if [[ $bolt_profile == lbr ]]; then
     for b in "${shipped[@]}"; do
-      bin_env "$b"
       bolt_train "$b" "$bolt_dir/input/$b"
       for d in "$bolt_dir/data/$b"-*.data; do
         perf2bolt "${p2b_opts[@]}" -p "$d" -o "${d%.data}.fdata" "$bolt_dir/input/$b" > "${d%.data}.p2b.log" 2>&1 \
@@ -826,7 +750,6 @@ if [[ $bolt == 1 ]]; then
         [[ -n $pct ]] && ((pct < 50)) || { echo "error: the samples in $d do not map to $b" >&2; exit 1; }
       done
     done
-    unset GLIBC_TUNABLES _RJEM_MALLOC_CONF
   else
     # The counting copies train at the same time, each in its own work dir:
     # counts do not depend on timing, as samples do. The copies run 6 to 8
@@ -834,7 +757,6 @@ if [[ $bolt == 1 ]]; then
     pids=()
     for b in "${shipped[@]}"; do
       (
-        bin_env "$b"
         counts="$bolt_dir/counts/$b" work="$tmp/train-$b"
         mkdir -p "$work"
         bolt_train "$b" "$bolt_dir/instr/$b"
@@ -886,15 +808,12 @@ echo "headers: all bins have a RW PT_GNU_STACK and a program header table that o
 # there (qemu -L; its libs are built for plain x86-64), so this also checks
 # that it starts on the floor glibc. The run must give the same output and
 # exit code as a native run: a loader error ("version `GLIBC_2.xx' not
-# found") exits 1, which is also a tsgo exit code. The malloc variable is set
-# so the run stays in qemu: an exec would run the new image on the host CPU.
-# Any GLIBC_TUNABLES value stops the glibc re-exec.
+# found") exits 1, which is also a tsgo exit code. GOPORT_LAUNCH=0 (set above)
+# keeps the run in qemu: a worker process would run on the host CPU.
 # LD_LIBRARY_PATH=/usr/lib (the sysroot's, through -L) comes before the
 # host's ld.so.cache, which can name other dirs that -L does not map: on
 # Ubuntu (a testbox) the 2.28 loader read /lib/x86_64-linux-gnu from it and
 # loaded the host's libc 2.39 (exit 127).
-tunables="$(malloc_env tsgo)"
-[[ $jemalloc == 1 ]] || tunables="GLIBC_TUNABLES=glibc.malloc.hugetlb=1"
 qemu=(qemu-x86_64 -cpu qemu64)
 [[ $static == 1 ]] || qemu+=(-L "$glibc_root" -E LD_LIBRARY_PATH=/usr/lib)
 # check_run <name> <log> <cmd...>: runs tsgo on project <name>, prints the
@@ -904,7 +823,7 @@ check_run() {
   shift 2
   rm -f "$tmp/cpu-check.tsbuildinfo"
   # No core file: qemu would write it to the current dir on a crash.
-  (ulimit -c 0 && exec env ${tunables:+"$tunables"} "$@" -p "${projects[$name]}" \
+  (ulimit -c 0 && exec "$@" -p "${projects[$name]}" \
     --noEmit --pretty false --tsBuildInfoFile "$tmp/cpu-check.tsbuildinfo") > "$log" 2>&1 || code=$?
   echo "$code"
 }
@@ -918,12 +837,6 @@ for name in query hono; do
   fi
   if [[ $emulated != "$native" ]] || ! cmp -s "$log-native.log" "$log-qemu64.log"; then
     echo "error: tsgo on $name in qemu64${glibc_root:+ on glibc $glibc_floor} exits $emulated (native $native), or its output differs; see $log-*.log" >&2
-    exit 1
-  fi
-  # jemalloc prints "<jemalloc>: ..." to stderr for a setting that it does not
-  # support (thp:always needs madvise(MADV_HUGEPAGE) at build time).
-  if grep -q '<jemalloc>' "$log-native.log"; then
-    echo "error: jemalloc warns on $name: $(grep -m1 '<jemalloc>' "$log-native.log")" >&2
     exit 1
   fi
   echo "cpu check: tsgo on $name in qemu64${glibc_root:+ on glibc $glibc_floor} exit $emulated, same output as native"
@@ -941,7 +854,6 @@ done
   else
     echo "static glibc: 0, glibc floor $glibc_floor, sysroot $glibc_root"
   fi
-  echo "allocator: $([[ $jemalloc == 1 ]] && echo "jemalloc, built-in $(malloc_env tsgo)" || echo "glibc malloc")"
   echo "cargo feature args: ${feature_args[*]:-none}"
   echo "version: $("$out/bin/tsgo" -v) (RELEASE_VERSION ${version:-unset})"
   echo "lib files: $([[ $noembed == 1 ]] && echo "next to the bins (noembed)" || echo "embedded")"

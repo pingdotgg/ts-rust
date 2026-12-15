@@ -30,6 +30,7 @@
 #[cfg(target_pointer_width = "64")]
 use crate::atom::KNOWN_DATA;
 use std::cell::Cell;
+#[cfg(target_pointer_width = "64")]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
@@ -139,13 +140,13 @@ mod region {
 // from the start of one block).
 #[cfg(any(not(target_pointer_width = "64"), miri))]
 mod region {
+    #[cfg(miri)]
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    #[cfg(miri)]
     static BLOCK: AtomicUsize = AtomicUsize::new(0);
     #[cfg(miri)]
     pub const PAGES: u32 = 4096;
-    #[cfg(not(miri))]
-    pub const PAGES: u32 = u32::MAX;
 
     #[cfg(miri)]
     #[inline(always)]
@@ -158,18 +159,14 @@ mod region {
         0
     }
 
+    #[cfg(miri)]
     pub fn reserve() {
-        #[cfg(miri)]
-        {
-            let layout =
-                std::alloc::Layout::from_size_align(PAGES as usize * super::PAGE, super::PAGE)
-                    .expect("layout");
-            // SAFETY: the layout has a nonzero size.
-            #[allow(unsafe_code)]
-            let block = unsafe { std::alloc::alloc_zeroed(layout) };
-            BLOCK.store(block.expose_provenance(), Ordering::Relaxed);
-        }
-        let _ = &BLOCK;
+        let layout = std::alloc::Layout::from_size_align(PAGES as usize * super::PAGE, super::PAGE)
+            .expect("layout");
+        // SAFETY: the layout has a nonzero size.
+        #[allow(unsafe_code)]
+        let block = unsafe { std::alloc::alloc_zeroed(layout) };
+        BLOCK.store(block.expose_provenance(), Ordering::Relaxed);
     }
 
     #[cfg(miri)]
@@ -553,7 +550,31 @@ fn region_pages(n: u32) -> u32 {
         fail("the program needs more than 32 GiB of compiler heap");
     }
     region::commit(page_address(page), n as usize * PAGE);
+    let steps = page.div_ceil(STEP)..(page + n).div_ceil(STEP);
+    if !steps.is_empty() {
+        ask_huge_pages(steps);
+    }
     page
+}
+
+/// The region asks for huge pages in steps of this many pages (32 MiB).
+#[cfg(target_pointer_width = "64")]
+const STEP: u32 = 16 * RUN;
+
+#[cfg(target_pointer_width = "64")]
+fn ask_huge_pages(steps: std::ops::Range<u32>) {
+    let first = page_address(steps.start * STEP);
+    crate::thp::grow(
+        std::ptr::with_exposed_provenance_mut(first),
+        steps.len() * STEP as usize * PAGE,
+    );
+}
+
+/// `thp::start` made its choice: asks for the part that is in use already.
+#[cfg(target_os = "linux")]
+pub(crate) fn started() {
+    #[cfg(target_pointer_width = "64")]
+    ask_huge_pages(0..NEXT_PAGE.load(Ordering::Relaxed).div_ceil(STEP));
 }
 
 /// `n` pages of zeros. Returns the handle of the first unit.

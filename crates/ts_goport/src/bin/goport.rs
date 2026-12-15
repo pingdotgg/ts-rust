@@ -47,32 +47,13 @@ use ts_goport::prelude::*;
 
 const UNPORTED_PREFIX: &str = "unported Go code";
 
-/// jemalloc is the global allocator (default feature `jemalloc`). A build
-/// without the feature uses glibc malloc. See `set_malloc_tunables`.
-#[cfg(all(feature = "jemalloc", not(windows)))]
 #[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-
-/// The jemalloc settings that `set_malloc_tunables` sets. `tsgo.rs` and
-/// `goport_build.rs` have the same value, and `scripts/build-release.sh`
-/// reads it from this line for its BOLT runs. `scripts/build-release.sh` builds
-/// the same value into jemalloc (`JEMALLOC_SYS_WITH_MALLOC_CONF`); with
-/// another value there, the bins exec themselves to set it.
-#[cfg(all(target_os = "linux", target_env = "gnu", feature = "jemalloc"))]
-const JEMALLOC_CONF: &str = "narenas:4,thp:always,metadata_thp:disabled,cache_oblivious:false";
+static GLOBAL: ts_goport::alloc::Alloc = ts_goport::alloc::Alloc;
 
 fn main() {
-    // First: it must run before the first heap allocation.
-    ts_goport::thp_guard::thp_guard();
-    // One budget sets the parse and bind threads and the malloc arenas.
-    let budget = ThreadBudget::one_program(0);
-    set_malloc_tunables(&budget);
-    budget.install();
-    // After the exec in `set_malloc_tunables` and before the work thread.
-    #[cfg(all(feature = "jemalloc", target_os = "linux"))]
-    ts_goport::jemalloc_layout::jemalloc_layout();
-    // Go: `System.SinceStart` counts from the process start. The tunables
-    // step above may exec the binary again, so the clock starts after it.
+    let _ = ts_goport::alloc::start();
+    ThreadBudget::ONE_PROGRAM.install();
+    // Go: `System.SinceStart` counts from the process start.
     let start = Instant::now();
     // #4734: Go `osutil.Args()[1:]`.
     let args: Vec<String> = ts_goport::frontend::osutil::args()[1..].to_vec();
@@ -108,113 +89,6 @@ fn main() {
     let _ = worker.map(std::thread::JoinHandle::join);
     eprintln!("goport: worker thread failed");
     std::process::exit(EXIT_UNPORTED);
-}
-
-/// Sets the malloc tunables for this process.
-///
-/// jemalloc (default feature `jemalloc`): `_RJEM_MALLOC_CONF` is
-/// `JEMALLOC_CONF`.
-/// - `narenas:4` has the same speed as the default (4 arenas per CPU), with
-///   less RSS (query: 140 MB against 160 MB).
-/// - `thp:always` makes jemalloc ask for huge pages (`madvise`) for its
-///   data. Without it, a kernel in THP `madvise` mode gives jemalloc none
-///   (dbook: query 26k minor faults, effect 286k, against 1k and 6k for a
-///   static glibc build with the tunables below). release2 measurement,
-///   geometric mean against that static build: without it 12 to 14% slower
-///   on dbook (THP `madvise`) and 3 to 7% slower on cup2 (THP `always`); with
-///   it 0.5 to 6% faster on dbook and 2 to 4% slower on cup2. On cup2
-///   jemalloc peak RSS is 2 to 11% above the static build. When little
-///   memory is free in 2 MiB blocks, huge page faults wait in compaction;
-///   `thp_guard` (called first in `main`) then turns THP off. rss1 (dbook,
-///   check): with 4 KiB pages (`thp:default` there) query has 18 MiB less
-///   peak RSS (130 to 112 MiB), but check is 4% slower on query, 17% on
-///   hono and 11% to 13% on zod and effect.
-/// - `metadata_thp:disabled` (the jemalloc default) and
-///   `cache_oblivious:false` cut the RSS that huge pages add, at the same
-///   speed (rss1, dbook, THP `madvise`, peak RSS of check: query 145 to
-///   130 MiB, hono 325 to 300, zod 1007 to 940, effect 1106 to 1039; wall
-///   time -0.6% to +0.7%). `metadata_thp:always` puts the jemalloc metadata
-///   (7 MiB on query, 22 MiB on effect) in huge pages that it fills only in
-///   part: 13 to 20 MiB more RSS. `cache_oblivious` (the jemalloc default)
-///   gives each allocation of 16 KiB or more one more 4 KiB page for a
-///   random start offset. Effect has about 12,000 of them live (47 MiB), and
-///   huge pages make those pages resident. In THP `always` mode (cup2) the
-///   kernel gives huge pages to the metadata anyway, and the change saves
-///   4 to 50 MiB.
-///
-/// glibc malloc (a build without the `jemalloc` feature):
-/// - `top_pad=67108864` (64 MiB) makes each thread heap read-write in full
-///   when glibc makes it (malloc.c `new_heap` adds `top_pad`, up to the
-///   64 MiB heap size). With THP `always` the kernel then maps the heaps with
-///   2 MiB pages, as it does for the Go 64 MiB heap arenas. Without it, glibc
-///   grows each heap by the bytes that it needs, and the first touch of each
-///   4 KiB page faults (cup2, glibc 2.41: query 24k faults, effect 245k; with
-///   the top pad 1k and 7k, and 27% to 38% less wall time).
-/// - `hugetlb=1` grows the heaps in huge page steps. Before glibc 2.44 it
-///   works only in THP `madvise` mode, so the top pad is necessary for THP
-///   `always`.
-/// - `arena_max` comes from `budget` (`ThreadBudget::one_program`), which
-///   also caps the parse and bind threads. Here it has one arena for each
-///   thread that is alive while the checkers run (main, the worker and the
-///   4 checkers: 6), plus one for each parse worker that a large program
-///   adds on these cores (3 at 8 or more cores: 9). With fewer arenas, two
-///   checkers share one arena lock. With more threads than arenas, parse
-///   threads share arena locks. Each arena in use raises peak RSS (query at
-///   16 cores with 8 parse threads, with the top pad: 133 MB at 6 arenas,
-///   137 MB at 7, 142 MB at 8; tsgo 119 MB), so a program that is not large
-///   binds on fewer threads when there are spare arenas, and makes no more
-///   arenas than with 6.
-/// - Setting `top_pad` turns off the dynamic mmap threshold of glibc. A
-///   fixed `mmap_threshold=33554432` had mixed results on query, so it is
-///   not set.
-///
-/// Under an address space or data limit (`ulimit -v`, `ulimit -d`),
-/// `GLIBC_TUNABLES` sets `arena_max=1`, with jemalloc too
-/// (`ThreadBudget::glibc_tunables`).
-///
-/// The allocator reads these settings only at process start, so this runs
-/// the same binary again once with them set. It leaves out each variable
-/// that the caller already set (`_RJEM_MALLOC_CONF` or `GLIBC_TUNABLES`), so
-/// the caller can override the values, and does nothing when none is left.
-/// The run continues without the settings when the exec fails. A jemalloc
-/// build with `JEMALLOC_CONF` built in (see there) has the jemalloc settings
-/// from its start and execs only under a limit.
-// PERF (perf11 qprof, dbook, perf10 release tsgo with `_RJEM_MALLOC_CONF`
-// set by the caller): without the exec, `--version` takes 0.46 to 0.53 ms
-// less and the time to `main` drops from 4.06 to 3.21 ms.
-fn set_malloc_tunables(budget: &ThreadBudget) {
-    // Unused off Linux.
-    let _ = budget;
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        use std::os::unix::process::CommandExt;
-        let mut vars = Vec::new();
-        // A build with `JEMALLOC_CONF` built into jemalloc
-        // (`JEMALLOC_SYS_WITH_MALLOC_CONF`, set by `scripts/build-release.sh`)
-        // needs no exec for it: jemalloc reads it at its start, and
-        // `_RJEM_MALLOC_CONF` still overrides it.
-        #[cfg(feature = "jemalloc")]
-        if option_env!("JEMALLOC_SYS_WITH_MALLOC_CONF") != Some(JEMALLOC_CONF) {
-            vars.push(("_RJEM_MALLOC_CONF", String::from(JEMALLOC_CONF)));
-        }
-        if let Some(value) = budget.glibc_tunables() {
-            vars.push(("GLIBC_TUNABLES", value));
-        }
-        vars.retain(|(name, _)| std::env::var_os(name).is_none());
-        if vars.is_empty() {
-            return;
-        }
-        let Ok(exe) = std::env::current_exe() else {
-            return;
-        };
-        let mut args = std::env::args_os();
-        let mut command = std::process::Command::new(exe);
-        if let Some(arg0) = args.next() {
-            command.arg0(arg0);
-        }
-        // `exec` returns only when it fails.
-        let _ = command.args(args).envs(vars).exec();
-    }
 }
 
 /// Keeps panics from unported code quiet (they are counted instead) and

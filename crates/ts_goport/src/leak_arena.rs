@@ -5,9 +5,8 @@
 //! first chunk. A `Bump` doubles its chunk size each time it grows, so the
 //! last chunk of a thread was up to half empty: 1 MiB at the start, then 2,
 //! 4 and 8 MiB. Memory that is allocated but never written costs no RSS on
-//! 4 KiB pages, but jemalloc gives the heap huge pages (`JEMALLOC_CONF` in
-//! `bin/tsgo.rs`), and a huge page is resident as soon as one byte of it is
-//! written. That empty tail was 6 MiB of query's peak RSS and 20 MiB of zod's.
+//! 4 KiB pages, but the heap can have huge pages (`goport_cell::thp`), and a
+//! huge page is resident as soon as one byte of it is written. That empty tail was 6 MiB of query's peak RSS and 20 MiB of zod's.
 //!
 //! A `LeakArena` holds one `Bump` of `CHUNK` bytes at a time. Its allocation
 //! limit stops it from growing: an allocation that does not fit fails in the
