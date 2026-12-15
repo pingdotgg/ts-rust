@@ -85,6 +85,23 @@ impl<T: Word> Fact<T> {
         T::from_bits(self.place.publish(value.to_bits()))
     }
 
+    /// Sets the value with a plain store, also to nil or when there is one.
+    /// Only while no other thread can reach the object: in a new object, and
+    /// in each object when the threads share none.
+    #[inline(always)]
+    pub fn set(self, value: T) {
+        debug_assert!(value.to_bits() != BUSY, "the value of a fact is wrong");
+        self.place.store(value.to_bits());
+    }
+
+    /// A number that no other fact has, as a key for a `PairMap` of values
+    /// that a thread keeps for itself.
+    #[inline]
+    #[must_use]
+    pub fn key(self) -> u64 {
+        self.place.address()
+    }
+
     /// This fact and a value for it, for `commit`.
     #[inline]
     #[must_use]
@@ -140,12 +157,13 @@ impl Place {
         assert!(is_value(value), "the value of a fact is nil");
     }
 
-    /// Ends the `BUSY` state that this thread set.
+    #[inline(always)]
     fn store(self, value: u32) {
         raw::store32_release(self.object, usize::from(self.offset), value);
     }
 
-    /// A number for each field of the heap.
+    /// The byte address of the field.
+    #[inline]
     fn address(self) -> u64 {
         // `after` adds 8 bytes to a handle at each `units(8)`.
         u64::from(self.object) * (8 / u64::from(crate::heap::units(8))) + u64::from(self.offset)

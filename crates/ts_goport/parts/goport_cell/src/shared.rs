@@ -219,6 +219,8 @@ impl Shards {
 
     /// Changes a word of a slot from `old` to `new`. Returns the value before:
     /// `old`, or the value of another thread, and then the word keeps that.
+    /// Both forms have release order, so that two threads in a private table
+    /// do not see parts of an object.
     #[inline(always)]
     fn put(&self, at: u32, offset: usize, old: u64, new: u64) -> u64 {
         if self.shared {
@@ -230,24 +232,25 @@ impl Shards {
 
     /// Counts the new entry in slot `at` of `array`, and makes a larger array
     /// when this one is 3/4 full.
-    // PERF: in an array of 4096 home slots or more, only the entries in each
-    // 16th slot count, for 16 each. So the threads do not wait for each other
-    // at the counter.
     #[inline(always)]
     fn count<const WIDE: bool>(&self, s: usize, array: Array, at: u32) {
-        let step = if array.shift() > 20 { 1 } else { 16 };
-        let i = (at - array.slots()) / units(width::<WIDE>());
-        if !i.is_multiple_of(step) {
-            return;
-        }
+        let limit = (3 << 30) >> array.shift();
         let used = if self.shared {
-            self.used[s].fetch_add(step, Relaxed)
+            // PERF: from 4096 home slots on, only the entries in each 16th
+            // slot count, for 16 each. So the threads do not wait for each
+            // other at the counter.
+            let step = if limit < 3072 { 1 } else { 16 };
+            let i = (at - array.slots()) / units(width::<WIDE>());
+            if !i.is_multiple_of(step) {
+                return;
+            }
+            self.used[s].fetch_add(step, Relaxed) + step
         } else {
-            let used = self.used[s].load(Relaxed);
-            self.used[s].store(used + step, Relaxed);
+            let used = self.used[s].load(Relaxed) + 1;
+            self.used[s].store(used, Relaxed);
             used
         };
-        if used + step > (3 << 30) >> array.shift() {
+        if used > limit {
             self.grow::<WIDE>(s, array);
         }
     }
@@ -261,7 +264,7 @@ impl Shards {
             return;
         }
         let mut turn = 0;
-        while Array(self.arrays[s].load(Acquire)).slots() == array.slots() {
+        while Array(self.arrays[s].load(Relaxed)).slots() == array.slots() {
             pause(&mut turn);
         }
     }
@@ -387,7 +390,7 @@ fn freeze_entry(at: u32, shared: bool) -> u64 {
 /// The cell of a `PairMap` slot, which then never changes.
 #[inline(always)]
 fn freeze_cell(at: u32, shared: bool) -> u64 {
-    let mut cell = raw::load64_acquire(at, 8);
+    let mut cell = raw::load64(at, 8);
     if shared {
         loop {
             let before = raw::swap64(at, 8, cell, cell | CELL_FROZEN);
@@ -678,6 +681,47 @@ impl Shards {
                 return Some(new as u32);
             }
             cell = before;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keys with a home near the end of an array fill its tail up to the end
+    /// slot, long before the array is 3/4 full.
+    #[test]
+    fn many_keys_at_the_end_of_an_array() {
+        let n = if cfg!(miri) { 24 } else { 1000 };
+        let near_end = |m: u32| m << SHARD_BITS >= 0xF800_0000;
+        let keys: Vec<u64> = (1..)
+            .filter(|&key| near_end(mix_pair(key)))
+            .take(n)
+            .collect();
+        let hashes: Vec<u32> = (1..).filter(|&hash| near_end(mix(hash))).take(n).collect();
+        for (threads, map, set) in [
+            (1, PairMap::<u32>::private(), HandleSet::<u32>::private()),
+            (3, PairMap::shared(), HandleSet::shared()),
+        ] {
+            let fill = || {
+                for (&key, &hash) in keys.iter().zip(&hashes) {
+                    let value = key as u32 | 1;
+                    assert_eq!(map.insert(key, value), value);
+                    assert_eq!(set.insert(hash, |other| other == value, value), value);
+                    assert_eq!(map.get(key), Some(value));
+                }
+            };
+            std::thread::scope(|scope| {
+                for _ in 0..threads {
+                    scope.spawn(fill);
+                }
+            });
+            for (&key, &hash) in keys.iter().zip(&hashes) {
+                let value = key as u32 | 1;
+                assert_eq!(map.get(key), Some(value));
+                assert_eq!(set.find(hash, |other| other == value), value);
+            }
         }
     }
 }

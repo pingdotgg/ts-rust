@@ -255,6 +255,9 @@ fn table_round(threads: u32, n: u32, seed: u64, spread: u32) {
         let heap = Bump::new();
         let mut winners = vec![Thing::NIL; n as usize];
         for number in random.order(n) {
+            // The next memory of the table is often what another thread gave
+            // back.
+            make(&Bump::new(), number, t);
             let mut thing = table.get(index(number));
             if thing.is_nil() {
                 thing = table.publish(index(number), make(&heap, number, t));
@@ -262,8 +265,6 @@ fn table_round(threads: u32, n: u32, seed: u64, spread: u32) {
             check(thing, number);
             winners[number as usize] = thing;
             assert_eq!(table.get(index(number)), thing);
-            // A new page is often memory that another thread gave back.
-            make(&Bump::new(), number, t);
         }
         (heap, winners)
     };
@@ -420,7 +421,7 @@ fn two_threads_in_a_private_table_do_no_harm() {
         for number in random.order(size(30_000, 40)) {
             let same = |thing: Thing| thing.number() == number;
             let thing = set.insert(hash_words([number]), same, make(&heap, number, t));
-            assert_eq!(thing.number(), number);
+            check(thing, number);
             let _ = set.find(hash_words([number]), same);
             map.or(pair(number, 1u32), 1 << t);
             let _ = map.get(pair(number, 1u32));
