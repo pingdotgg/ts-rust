@@ -240,12 +240,16 @@ fn same_output_on_every_run() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Names and texts.
-type Files = &'static [(&'static str, &'static str)];
+/// The name of a program, its files and the output of Go.
+type Program = (
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+);
 
 /// Programs for which a shortcut of a property or module lookup gave another
-/// answer than Go: the name, the files and the output of Go.
-const LOOKUPS: &[(&str, Files, &str)] = &[
+/// answer than Go.
+const LOOKUPS: &[Program] = &[
     // The property list of an intersection did not keep a property with the
     // name of a member of `Object`. With 10 other object types in the union,
     // the check of `u` then found `Function & string` for `constructor`.
