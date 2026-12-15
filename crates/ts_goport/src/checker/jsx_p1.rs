@@ -958,14 +958,21 @@ impl Checker {
             if !should_module_ref_err {
                 flags = flags.without(SymbolFlags::ENUM);
             }
+            // Go reports this one time for each file, at the fragment that
+            // asks first. In fast mode only the check of the file does.
+            let error = diag::Using_JSX_fragments_requires_fragment_factory_0_to_be_in_scope_but_it_could_not_be_found;
+            let is_foreign = self.is_foreign_file_node(node);
             jsx_factory_symbol = self.resolve_name(
                 node,
                 jsx_fragment_factory_name,
                 flags,
-                Some(diag::Using_JSX_fragments_requires_fragment_factory_0_to_be_in_scope_but_it_could_not_be_found),
+                (!is_foreign).then_some(error),
                 true,  /*isUse*/
                 false, /*excludeGlobals*/
             );
+            if jsx_factory_symbol.is_nil() && is_foreign {
+                return self.error_type;
+            }
         }
         if jsx_factory_symbol.is_nil() {
             let error_type = self.error_type;

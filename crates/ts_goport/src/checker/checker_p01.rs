@@ -827,6 +827,9 @@ pub struct Checker {
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: bool,
+    /// As `limit_decides`: a value needed itself, so its type depends on
+    /// where the cycle started (`Checker::cycle_decides`).
+    pub cycle_decides: bool,
     /// Not in Go. Set once at creation.
     pub shared_rules: SharedRules,
     /// PERF (identmatch1, not in Go): the count of member resolves of
@@ -1325,6 +1328,7 @@ impl Checker {
             total_instantiation_count: 0,
             limit_decides: false,
             first_file_decides: false,
+            cycle_decides: false,
             shared_rules: SharedRules::of_mode(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,

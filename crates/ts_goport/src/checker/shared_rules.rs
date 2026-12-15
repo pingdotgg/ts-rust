@@ -265,6 +265,17 @@ impl Checker {
         lazy::touch();
     }
 
+    /// A value needs itself. It gets another type or an error where the cycle
+    /// started, so the first file that asks for one of its values decides
+    /// all of them.
+    #[cold]
+    #[inline(never)]
+    pub fn cycle_decides(&mut self) {
+        self.cycle_decides = true;
+        // As in `reach_limit`.
+        lazy::touch();
+    }
+
     /// The file of `specifier` asks for the type of `import()`. `t` is the
     /// type of the module. Whether it gets a synthetic default depends on the
     /// module kind of the file, but in Go all files get what the first one

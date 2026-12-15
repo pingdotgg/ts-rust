@@ -173,6 +173,12 @@ pub fn random_split() -> Option<u64> {
     split.strip_prefix("random:")?.parse().ok()
 }
 
+/// `GOPORT_FAST_SPLIT=alone`: each file has a checker of its own. Its answers
+/// are those that each split must give.
+pub fn splits_alone() -> bool {
+    crate::switch::var("GOPORT_FAST_SPLIT").is_some_and(|split| split == "alone")
+}
+
 /// The checker count of fast mode without an explicit `--checkers`: at most
 /// one per core (`available_parallelism`, which reads the CPU affinity and
 /// the cgroup quota), at least Go's 4. Go's 4 in `tsc -b`.

@@ -960,6 +960,11 @@ impl Checker {
         {
             return;
         }
+        // Go reports a helper one time for each file, at the place that asks
+        // first. In fast mode only the check of the file asks.
+        if self.is_foreign_file_node(location) {
+            return;
+        }
         let helpers_module = self.resolve_helpers_module(source_file, location);
         if helpers_module == self.unknown_symbol {
             return;

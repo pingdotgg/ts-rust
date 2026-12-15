@@ -243,6 +243,7 @@ impl CheckerPool {
         for worker in &workers {
             let _ = worker.send(Box::new(|| {
                 drop(WORKER_CHECKER.with(|slot| slot.borrow_mut().take()));
+                drop(OLD_CHECKERS.with(RefCell::take));
                 free_synthetic_nodes();
                 WORKER_RELEASED.with(|released| released.set(true));
             }));
@@ -2566,6 +2567,9 @@ thread_local! {
     /// holds the first value of each thread local and every thread copies it
     /// (9 KB for a `Checker`).
     static WORKER_CHECKER: RefCell<Option<Box<Checker>>> = const { RefCell::new(None) };
+    /// Fast mode: the checkers that a worker thread had before
+    /// (`renew_checker`).
+    static OLD_CHECKERS: RefCell<Vec<Box<Checker>>> = const { RefCell::new(Vec::new()) };
     /// The pool index of the checker of a worker thread.
     static WORKER_INDEX: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
     /// Set on a worker thread when `CheckerPool::stop` freed its checker and
@@ -2734,12 +2738,33 @@ fn restart_checkers() {
     with_declaration_diagnostic_cache(FxHashMap::clear);
 }
 
-/// PORT: not in Go. Gives this worker thread a new checker
-/// (`fast_check::Pass::next`). The old one stays in memory, as all checkers of
-/// a one-program process do.
-fn renew_checker(index: usize) {
-    let checker = Box::new(Checker::new(index));
-    std::mem::forget(WORKER_CHECKER.with(|slot| slot.borrow_mut().replace(checker)));
+/// The most checkers of a program (Go `newCheckerPoolWithTracing`).
+const MAX_CHECKERS: usize = 256;
+
+/// PORT: not in Go. Gives worker thread `index` a new checker
+/// (`fast_check::Pass::run`). The old one has checked `files`, so the later
+/// work on them still goes to it. Its index is now `index` plus `MAX_CHECKERS`
+/// times its place in `OLD_CHECKERS`, from 1.
+fn renew_checker(index: usize, files: &[Node]) {
+    let new = Box::new(Checker::new(index));
+    let old = WORKER_CHECKER.with(|slot| slot.borrow_mut().replace(new));
+    let mut old = old.expect("worker checker");
+    let index = OLD_CHECKERS.with(|slot| {
+        let mut checkers = slot.borrow_mut();
+        let index = index + (checkers.len() + 1) * MAX_CHECKERS;
+        // `EmitResolver` finds its checker with the id.
+        old.id = index as u32 + 1;
+        old.emit_resolver = None;
+        checkers.push(old);
+        index
+    });
+    with_tables(|tables| {
+        let associations = tables.file_associations.get();
+        let associations = associations.expect("checker pool not made");
+        for file in files {
+            associations[file.file_index()].store(index, Ordering::Relaxed);
+        }
+    });
 }
 
 /// Starts `count` checker workers, each on its own thread with its own
@@ -2771,6 +2796,7 @@ fn start_checkers(count: usize) -> CheckerPool {
                     // not leak them.
                     if !WORKER_RELEASED.with(std::cell::Cell::get) {
                         std::mem::forget(WORKER_CHECKER.with(|slot| slot.borrow_mut().take()));
+                        std::mem::forget(OLD_CHECKERS.with(RefCell::take));
                         forget_synthetic_nodes();
                     }
                 });
@@ -2938,7 +2964,7 @@ fn send_thread_job<R: Send + 'static>(
             let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
         });
         pool.worked |= pool.split.is_some();
-        pool.workers[index]
+        pool.workers[index % MAX_CHECKERS]
             .send(job)
             .expect("checker thread stopped");
     });
@@ -3021,7 +3047,8 @@ fn worker_index() -> Option<usize> {
     WORKER_INDEX.with(std::cell::Cell::get)
 }
 
-/// The checker index of `file` (Go `fileAssociations[file]`).
+/// The checker index of `file` (Go `fileAssociations[file]`). An old checker
+/// of a thread has an index above `MAX_CHECKERS` (`renew_checker`).
 fn checker_index_for_file(file: Node) -> usize {
     let index = |tables: &VersionTables| {
         Some(tables.file_associations.get()?[file.file_index()].load(Ordering::Relaxed))
@@ -3086,10 +3113,15 @@ pub fn with_checker_at<R>(index: usize, f: impl FnOnce(&mut Checker) -> R) -> R 
     let Some(worker) = worker_index() else {
         panic!("checker {index} used off its worker thread");
     };
+    let old = index / MAX_CHECKERS;
+    let index = index % MAX_CHECKERS;
     assert!(
         worker == index,
         "checker {index} used on the thread of checker {worker}"
     );
+    if old > 0 {
+        return OLD_CHECKERS.with(|slot| f(&mut slot.borrow_mut()[old - 1]));
+    }
     WORKER_CHECKER.with(|slot| f(slot.borrow_mut().as_deref_mut().expect("worker checker")))
 }
 
@@ -3150,7 +3182,7 @@ impl PendingCheckerGroup {
     /// position (see `for_each_checker_group_do`).
     fn wait(self) -> Vec<Vec<Diagnostic>> {
         if let Some((pass, cb)) = self.pass {
-            return pass.wait().unwrap_or_else(|| {
+            return pass.wait(cb).unwrap_or_else(|| {
                 restart_checkers();
                 for_each_checker_group_do(&self.files, cb)
             });

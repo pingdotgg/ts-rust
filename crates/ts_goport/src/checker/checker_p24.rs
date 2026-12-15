@@ -1545,6 +1545,7 @@ impl Checker {
                 }
             }
         } else if d.resolved_default_type() == self.resolving_default_type {
+            self.cycle_decides();
             // If we are called recursively for this type parameter, mark the default as circular.
             d.set_resolved_default_type(self.circular_constraint_type);
         }

@@ -1014,6 +1014,10 @@ impl Checker {
                         diag::Type_parameter_0_has_a_circular_constraint,
                         args![type_string],
                     );
+                    if add_related {
+                        // The text names the place that asked first.
+                        self.first_decides();
+                    }
                     if let Some(diagnostic) = self.add_diagnostic(diagnostic)
                         && add_related
                     {
