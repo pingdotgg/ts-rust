@@ -1099,7 +1099,7 @@ impl Checker {
                 result = self.create_type_reference(t.target(), &widened_arguments);
             }
             if result.is_some() && context.is_none() {
-                self.set(slot, result);
+                return self.finish(frame, slot, result);
             }
             self.end(frame);
             return if result.is_some() { result } else { t };
@@ -1287,8 +1287,7 @@ impl Checker {
         if t.is_nil() {
             let frame = self.begin();
             t = self.get_declared_type_of_enum_member(symbol);
-            self.set(links.resolved_type(), t);
-            self.end(frame);
+            t = self.finish(frame, links.resolved_type(), t);
         }
         t
     }
@@ -1396,7 +1395,7 @@ impl Checker {
                 t = self.any_type;
             }
             if self.get(links.resolved_type()).is_nil() {
-                self.set(links.resolved_type(), t);
+                return self.finish(frame, links.resolved_type(), t);
             }
             self.end(frame);
         }
@@ -1442,7 +1441,7 @@ impl Checker {
                 if write_type.is_nil() {
                     write_type = self.get_type_of_accessors(symbol);
                 }
-                self.set(links.new_write_type(&self.heap), write_type);
+                return self.finish(frame, links.new_write_type(&self.heap), write_type);
             }
             self.end(frame);
         }
@@ -1470,15 +1469,15 @@ impl Checker {
             // This check is important because without it, a call to getTypeOfSymbol could end
             // up recursively calling getTypeOfAlias, causing a stack overflow.
             if self.get(links.resolved_type()).is_nil() {
-                if self
+                let t = if self
                     .get_symbol_flags(target_symbol)
                     .intersects(SymbolFlags::VALUE)
                 {
-                    let t = self.get_type_of_symbol(target_symbol);
-                    self.set(links.resolved_type(), t);
+                    self.get_type_of_symbol(target_symbol)
                 } else {
-                    self.set(links.resolved_type(), self.error_type);
-                }
+                    self.error_type
+                };
+                let _ = self.set(links.resolved_type(), t);
             }
             if !self.pop_type_resolution() {
                 self.report_circularity_error(if export_symbol.is_some() {
@@ -1487,7 +1486,7 @@ impl Checker {
                     symbol
                 });
                 if self.get(links.resolved_type()).is_nil() {
-                    self.set(links.resolved_type(), self.error_type);
+                    let _ = self.set(links.resolved_type(), self.error_type);
                 }
             }
             self.end(frame);

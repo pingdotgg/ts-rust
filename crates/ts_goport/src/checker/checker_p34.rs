@@ -738,8 +738,7 @@ impl Checker {
             let frame = self.begin();
             awaited_type =
                 self.compute_awaited_type_no_alias(t, error_node, diagnostic_message, args);
-            self.set(slot, awaited_type);
-            self.end(frame);
+            awaited_type = self.finish(frame, slot, awaited_type);
         }
         awaited_type
     }

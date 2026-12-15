@@ -127,7 +127,7 @@ impl Checker {
                 panic!("Unexpected nil in getImmediateAliasedSymbol");
             }
             target = self.get_target_of_alias_declaration(node);
-            self.set(links.immediate_target(), target);
+            target = self.set(links.immediate_target(), target);
         }
         target
     }

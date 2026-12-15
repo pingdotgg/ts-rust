@@ -245,15 +245,14 @@ impl Checker {
             && declaration.initializer().is_nil()
             && is_optional_declaration(declaration);
         let resolved_type = self.add_optionality_ex(t, false, is_optional);
-        self.set(links.resolved_type(), resolved_type);
+        let mut resolved_type = self.set(links.resolved_type(), resolved_type);
         if declaration.is_some() && !is_identifier(declaration.name()) {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
-            if self.get(links.resolved_type()) == self.unknown_type {
+            if resolved_type == self.unknown_type {
                 let binding_pattern_type =
                     self.get_type_from_binding_pattern(declaration.name(), false, false);
-                self.set(links.resolved_type(), binding_pattern_type);
+                resolved_type = self.set(links.resolved_type(), binding_pattern_type);
             }
-            let resolved_type = self.get(links.resolved_type());
             self.assign_binding_element_types(declaration.name(), resolved_type);
         }
     }
@@ -272,7 +271,7 @@ impl Checker {
                 );
                 if is_identifier(name) {
                     let symbol = self.get_symbol_of_declaration(element);
-                    self.set(self.value_symbol_links(symbol).resolved_type(), t);
+                    let _ = self.set(self.value_symbol_links(symbol).resolved_type(), t);
                 } else {
                     self.assign_binding_element_types(name, t);
                 }

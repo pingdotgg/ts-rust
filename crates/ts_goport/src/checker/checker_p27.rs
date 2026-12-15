@@ -55,8 +55,7 @@ impl Checker {
                 )
             };
             linked = resolved;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -122,8 +121,7 @@ impl Checker {
                 TypeId::NIL, /*origin*/
             );
             linked = resolved;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -162,8 +160,7 @@ impl Checker {
             };
             let resolved = self.get_intersection_type_ex(&types, flags, alias);
             linked = resolved;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -183,8 +180,7 @@ impl Checker {
             }
             let resolved = self.get_template_literal_type(&as_strs(&texts), &types);
             linked = resolved;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -198,11 +194,12 @@ impl Checker {
             t.as_mapped_type().set_declaration(node);
             let alias = self.get_alias_for_type_node(node);
             t.set_alias(alias);
-            self.link_type(node, t);
+            t = self.link_type(node, t);
             // Eagerly resolve the constraint type which forces an error if the constraint type circularly
             // references itself through one or more type aliases.
             self.get_constraint_type_from_mapped_type(t);
             self.end(frame);
+            t = self.linked_type(node);
         }
         t
     }
@@ -238,7 +235,6 @@ impl Checker {
                 false,         /*forConstraint*/
                 TypeAliasId::NIL,
             );
-            self.link_type(node, resolved);
             // PORT: Go tests `outerTypeParameters != nil`. A non-nil empty list only
             // creates a map that is never read (instantiations are only used when
             // there are outer type parameters), so testing for non-empty is equivalent.
@@ -249,9 +245,9 @@ impl Checker {
                     false,            /*forConstraint*/
                 );
                 let key = instantiation_key(root.bits(), key);
-                self.set(Instantiation(key), resolved);
+                let _ = self.set(Instantiation(key), resolved);
             }
-            self.end(frame);
+            resolved = self.finish(frame, NodeType(node), resolved);
         }
         resolved
     }
@@ -569,9 +565,7 @@ impl Checker {
         let frame = self.begin();
         let permissive_mapper = self.permissive_mapper;
         let result = self.instantiate_type(t, permissive_mapper);
-        self.set(slot, result);
-        self.end(frame);
-        result
+        self.finish(frame, slot, result)
     }
 
     // Go: checker/checker.go:25064 getRestrictiveInstantiation
@@ -592,7 +586,6 @@ impl Checker {
         let frame = self.begin();
         let restrictive_mapper = self.restrictive_mapper;
         let result = self.instantiate_type(t, restrictive_mapper);
-        self.set(slot, result);
         // We set the following so we don't attempt to set the restrictive instance of a restrictive instance
         // which is redundant - we'll produce new type identities, but all type params have already been mapped.
         // This also gives us a way to detect restrictive instances upon comparisons and _disable_ the "distributeive constraint"
@@ -602,9 +595,8 @@ impl Checker {
             kind: CachedTypeKind::RESTRICTIVE_INSTANTIATION,
             type_id: result,
         };
-        self.set(CachedType(own), result);
-        self.end(frame);
-        result
+        let _ = self.set(CachedType(own), result);
+        self.finish(frame, slot, result)
     }
 
     // Go: checker/checker.go:25083 getRestrictiveTypeParameter
@@ -630,8 +622,7 @@ impl Checker {
             .as_type_parameter()
             .type_parameter_constraint()
             .init(no_constraint_type);
-        self.set(slot, result);
-        result
+        self.set(slot, result)
     }
 
     // Go: checker/checker.go:25097 restrictiveMapperWorker
@@ -658,8 +649,7 @@ impl Checker {
             let frame = self.begin();
             let true_type = self.get_type_from_type_node(d.root().node().true_type());
             resolved = self.instantiate_type(true_type, d.mapper());
-            self.set(d.resolved_true_type(), resolved);
-            self.end(frame);
+            resolved = self.finish(frame, d.resolved_true_type(), resolved);
         }
         resolved
     }
@@ -672,8 +662,7 @@ impl Checker {
             let frame = self.begin();
             let false_type = self.get_type_from_type_node(d.root().node().false_type());
             resolved = self.instantiate_type(false_type, d.mapper());
-            self.set(d.resolved_false_type(), resolved);
-            self.end(frame);
+            resolved = self.finish(frame, d.resolved_false_type(), resolved);
         }
         resolved
     }
@@ -690,8 +679,7 @@ impl Checker {
             } else {
                 self.get_true_type_from_conditional_type(t)
             };
-            self.set(d.resolved_inferred_true_type(), resolved);
-            self.end(frame);
+            resolved = self.finish(frame, d.resolved_inferred_true_type(), resolved);
         }
         resolved
     }
@@ -704,8 +692,7 @@ impl Checker {
             let symbol = self.get_symbol_of_declaration(node.type_parameter());
             let resolved = self.get_declared_type_of_type_parameter(symbol);
             linked = resolved;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -716,8 +703,7 @@ impl Checker {
         if linked.is_nil() {
             let frame = self.begin();
             linked = self.get_type_from_import_type_node_worker(node);
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -1101,7 +1087,7 @@ impl Checker {
         // TypeParameters() is allTypeParameters without the trailing this type.
         let resolved_type_arguments = self.list(&type_parameters);
         let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
-        self.set_final(Instantiation(key), t);
+        let _ = self.set_final(Instantiation(key), t);
         type_parameters.push(this_type);
         t.set_this_type(this_type);
         t.set_all_type_parameters(self.list(&type_parameters));
@@ -1319,8 +1305,7 @@ impl Checker {
         if filled.is_nil() {
             let frame = self.begin();
             filled = self.instantiate_type(t, self.unique_literal_mapper);
-            self.set(d.unique_literal_filled_instantiation(), filled);
-            self.end(frame);
+            filled = self.finish(frame, d.unique_literal_filled_instantiation(), filled);
         }
         self.get_reduced_type(filled) != filled
     }

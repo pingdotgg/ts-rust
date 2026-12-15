@@ -107,8 +107,7 @@ impl Checker {
         );
         t.set_target(target);
         t.resolved_type_arguments().init(self.list(type_arguments));
-        self.set(slot, t);
-        t
+        self.set(slot, t)
     }
 
     // Go: checker/checker.go:25701 createDeferredTypeReference
@@ -793,9 +792,7 @@ impl Checker {
         let result = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
             c.get_base_type_of_literal_type(t)
         });
-        self.set(slot, result);
-        self.end(frame);
-        result
+        self.finish(frame, slot, result)
     }
 
     // Go: checker/checker.go:26075 getWidenedLiteralType
@@ -1531,12 +1528,17 @@ impl Checker {
         }
         let frame = self.begin();
         let done = self.remove_subtypes_worker(types, has_object_types);
-        if done {
-            let reduced = self.list(types);
-            self.set(slot, reduced);
+        if !done {
+            self.end(frame);
+            return false;
         }
-        self.end(frame);
-        done
+        let list = self.list(types);
+        let reduced = self.finish(frame, slot, list);
+        if !reduced.same(list) {
+            types.clear();
+            types.extend_from_slice(&reduced);
+        }
+        true
     }
 
     /// The part of Go `removeSubtypes` after the read of the cache.

@@ -279,8 +279,7 @@ impl Checker {
                 result = self.new_intersection_type(object_flags | propagating, &type_set);
                 result.set_alias(alias);
             }
-            self.set(slot, result);
-            self.end(frame);
+            result = self.finish(frame, slot, result);
         }
         result
     }
@@ -1313,12 +1312,10 @@ impl Checker {
             self.set_unfinished(NodeType(node), self.circular_constraint_type);
             if is_invalid_computed_property_name(node) {
                 resolved_type = self.error_type;
-                self.link_type(node, resolved_type);
-                self.end(frame);
-                return resolved_type;
+                return self.finish(frame, NodeType(node), resolved_type);
             }
             resolved_type = self.check_expression(node.expression());
-            self.link_type(node, resolved_type);
+            resolved_type = self.link_type(node, resolved_type);
             // This will allow types number, string, symbol or any. It will also allow enums, the unknown
             // type, and any union of these types (like string | number).
             if resolved_type.flags().intersects(TypeFlags::NULLABLE)
@@ -1337,6 +1334,7 @@ impl Checker {
                 );
             }
             self.end(frame);
+            resolved_type = self.linked_type(node);
         }
         resolved_type
     }
@@ -1409,8 +1407,7 @@ impl Checker {
             return index_type;
         }
         let index_type = self.new_index_type(t, index_flags & IndexFlags::STRINGS_ONLY);
-        self.set(slot, index_type);
-        index_type
+        self.set(slot, index_type)
     }
 
     // This roughly mirrors `resolveMappedTypeMembers` in the nongeneric case, except only reports a union of the keys calculated,

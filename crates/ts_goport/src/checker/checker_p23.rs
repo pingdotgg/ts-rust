@@ -953,12 +953,12 @@ impl Checker {
             }
             if self.pop_type_resolution() {
                 if self.get(links.resolved_type()).is_nil() {
-                    self.set(links.resolved_type(), prop_type);
+                    return self.finish(frame, links.resolved_type(), prop_type);
                 }
             } else {
                 let error_type = self.error_type;
                 if self.get(links.resolved_type()).is_nil() {
-                    self.set(links.resolved_type(), error_type);
+                    let _ = self.set(links.resolved_type(), error_type);
                 }
                 let current_node = self.current_node;
                 let symbol_string = self.symbol_to_string(symbol);

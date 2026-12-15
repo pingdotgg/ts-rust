@@ -1472,8 +1472,7 @@ impl Checker {
         if narrowed_type.is_nil() {
             let frame = self.begin();
             narrowed_type = self.get_narrowed_type_worker(t, candidate, assume_true, check_derived);
-            self.set(slot, narrowed_type);
-            self.end(frame);
+            narrowed_type = self.finish(frame, slot, narrowed_type);
         }
         narrowed_type
     }

@@ -328,11 +328,11 @@ impl Checker {
             return true;
         }
         if is_type_only_import_or_export_declaration(alias_declaration) {
-            self.set(type_only_declaration, alias_declaration);
+            let _ = self.set(type_only_declaration, alias_declaration);
             return true;
         }
         if export_star_declaration.is_some() {
-            self.set(type_only_declaration, export_star_declaration);
+            let _ = self.set(type_only_declaration, export_star_declaration);
             return true;
         }
         false
@@ -1513,9 +1513,7 @@ impl Checker {
                 original_symbol,
                 SymbolId::NIL,
             );
-            self.set(slot, result);
-            self.end(frame);
-            return result;
+            return self.finish(frame, slot, result);
         }
         TypeId::NIL
     }
@@ -1578,9 +1576,7 @@ impl Checker {
             } else {
                 synthetic_type = t;
             }
-            self.set(slot, synthetic_type);
-            self.end(frame);
-            return synthetic_type;
+            return self.finish(frame, slot, synthetic_type);
         }
         t
     }

@@ -982,13 +982,13 @@ impl Checker {
         if constraint.is_nil() {
             constraint = self.no_constraint_type;
         }
-        if self.get(t.resolved_base_constraint()).is_nil() {
-            self.set(t.resolved_base_constraint(), constraint);
-        }
         if self.order_signs.cut_constraint && crate::fast_mode::shares_files() {
             self.cut_constraints.insert(t);
         }
         self.order_signs.cut_constraint |= save_cut_constraint;
+        if self.get(t.resolved_base_constraint()).is_nil() {
+            return self.finish(frame, t.resolved_base_constraint(), constraint);
+        }
         self.end(frame);
         constraint
     }
@@ -1578,9 +1578,7 @@ impl Checker {
             // If the simplification is a union type that includes t, remove t from the type.
             result = self.remove_type(result, t);
         }
-        self.set(slot, result);
-        self.end(frame);
-        result
+        self.finish(frame, slot, result)
     }
 
     // Go: checker/checker.go:28545 getSimplifiedIndexedAccessTypeWorker

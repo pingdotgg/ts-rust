@@ -293,8 +293,7 @@ impl Checker {
             if resolved.is_nil() {
                 resolved = self.no_type_predicate;
             }
-            self.set(sig.resolved_type_predicate(), resolved);
-            self.end(frame);
+            resolved = self.finish(frame, sig.resolved_type_predicate(), resolved);
         }
         if resolved == self.no_type_predicate {
             return TypePredicateId::NIL;

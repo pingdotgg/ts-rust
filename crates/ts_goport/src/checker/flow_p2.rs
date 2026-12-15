@@ -706,9 +706,8 @@ impl Checker {
         if first_antecedent_type.incomplete {
             return self.new_flow_type(result, true /*incomplete*/);
         }
-        self.set(FlowLoopType(key), result);
         FlowType {
-            t: result,
+            t: self.set(FlowLoopType(key), result),
             incomplete: false,
         }
     }
@@ -884,7 +883,7 @@ impl Checker {
             result
                 .as_evolving_array_type()
                 .set_element_type(element_type);
-            self.set(slot, result);
+            result = self.set(slot, result);
         }
         result
     }

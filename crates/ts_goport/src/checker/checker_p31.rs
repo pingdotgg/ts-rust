@@ -79,9 +79,7 @@ impl Checker {
         }
         let frame = self.begin();
         let result = self.get_simplified_conditional_type_worker(t, writing);
-        self.set(slot, result);
-        self.end(frame);
-        result
+        self.finish(frame, slot, result)
     }
 
     // Go: checker/checker.go:28631 getSimplifiedConditionalTypeWorker
@@ -231,8 +229,7 @@ impl Checker {
             if base.is_nil() {
                 base = t;
             }
-            self.set(slot, base);
-            self.end(frame);
+            base = self.finish(frame, slot, base);
         }
         if base == t { TypeId::NIL } else { base }
     }
@@ -316,8 +313,8 @@ impl Checker {
                     modifiers_type = self.unknown_type;
                 }
             }
-            self.set(t.as_mapped_type().modifiers_type(), modifiers_type);
-            self.end(frame);
+            modifiers_type =
+                self.finish(frame, t.as_mapped_type().modifiers_type(), modifiers_type);
         }
         modifiers_type
     }
@@ -360,9 +357,7 @@ impl Checker {
         regular.set_object_flags(
             regular.object_flags() | resolved.object_flags().without(ObjectFlags::FRESH_LITERAL),
         );
-        self.set(slot, regular);
-        self.end(frame);
-        regular
+        self.finish(frame, slot, regular)
     }
 
     // Go: checker/checker.go:28801 transformTypeOfMembers
@@ -1453,8 +1448,7 @@ impl Checker {
             let frame = self.begin();
             promised_type =
                 self.compute_promised_type_of_promise(t, error_node, this_type_for_error_out);
-            self.set(slot, promised_type);
-            self.end(frame);
+            promised_type = self.finish(frame, slot, promised_type);
         }
         promised_type
     }

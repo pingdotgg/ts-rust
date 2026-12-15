@@ -782,6 +782,12 @@ impl Checker {
         value
     }
 
+    /// The fact has no value again, as when Go sets the slot to nil.
+    #[inline]
+    pub(crate) fn clear<S: Slot>(&mut self, slot: S) {
+        let _ = self.set(slot, S::Value::from_bits(0));
+    }
+
     /// The fact is computed again.
     pub(crate) fn forget_private<S: Slot>(&mut self, slot: S) {
         if self.frames.on {

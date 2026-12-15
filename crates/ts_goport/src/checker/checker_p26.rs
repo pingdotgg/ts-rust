@@ -683,8 +683,7 @@ impl Checker {
             );
             let mapper = self.new_type_mapper(&type_parameters, &filled);
             instantiation = self.instantiate_type_with_alias(t, mapper, alias);
-            self.set(slot, instantiation);
-            self.end(frame);
+            instantiation = self.finish(frame, slot, instantiation);
         }
         instantiation
     }
@@ -993,7 +992,7 @@ impl Checker {
         let mut t = self.get(declared_type);
         if t.is_nil() {
             t = self.new_type_parameter(symbol);
-            self.set(declared_type, t);
+            t = self.set(declared_type, t);
         }
         t
     }
@@ -1027,9 +1026,9 @@ impl Checker {
                     // Initialize the instantiation cache for generic type aliases. The declared type corresponds to
                     // an instantiation of the type alias with the type parameters supplied as type arguments.
                     let key = instantiation_key(symbol.bits(), get_type_list_key(&type_parameters));
-                    self.set(Instantiation(key), t);
+                    t = self.set(Instantiation(key), t);
                     let type_parameters = self.list(&type_parameters);
-                    self.set(links.type_parameters(), type_parameters);
+                    let _ = self.set(links.type_parameters(), type_parameters);
                 }
                 if t == self.intrinsic_marker_type && symbol.name() == "BuiltinIteratorReturn" {
                     t = self.get_builtin_iterator_return_type();
@@ -1048,7 +1047,7 @@ impl Checker {
                 t = self.error_type;
             }
             if self.get(links.declared_type()).is_nil() {
-                self.set(links.declared_type(), t);
+                return self.finish(frame, links.declared_type(), t);
             }
             self.end(frame);
         }
@@ -1075,8 +1074,8 @@ impl Checker {
                             };
                             let fresh = self.get_fresh_type_of_literal_type(member_type);
                             let declared_member = self.declared_type_links(member_symbol);
-                            self.set(declared_member.declared_type(), fresh);
-                            member_type_list.push(member_type);
+                            let fresh = self.set(declared_member.declared_type(), fresh);
+                            member_type_list.push(self.get_regular_type_of_literal_type(fresh));
                         }
                     }
                 }
@@ -1095,8 +1094,7 @@ impl Checker {
                 enum_type.set_flags(enum_type.flags() | TypeFlags::ENUM_LITERAL);
                 enum_type.set_symbol(symbol);
             }
-            self.set(declared_type, enum_type);
-            self.end(frame);
+            enum_type = self.finish(frame, declared_type, enum_type);
         }
         enum_type
     }
@@ -1126,7 +1124,7 @@ impl Checker {
             let parent = self.get_parent_of_symbol(symbol);
             let enum_type = self.get_declared_type_of_enum(parent);
             if self.get(declared_type).is_nil() {
-                self.set(declared_type, enum_type);
+                return self.finish(frame, declared_type, enum_type);
             }
             self.end(frame);
         }
@@ -1439,8 +1437,7 @@ impl Checker {
             let frame = self.begin();
             let resolved = self.resolve_alias(symbol);
             t = self.get_declared_type_of_symbol(resolved);
-            self.set(declared_type, t);
-            self.end(frame);
+            t = self.finish(frame, declared_type, t);
         }
         t
     }
@@ -1458,8 +1455,7 @@ impl Checker {
             let widened = self.get_widened_type(t);
             let resolved = self.get_regular_type_of_literal_type(widened);
             linked = resolved;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -1519,8 +1515,7 @@ impl Checker {
                 }
             }
             linked = resolved_type;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }

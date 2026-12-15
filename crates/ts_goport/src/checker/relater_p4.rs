@@ -816,7 +816,7 @@ impl Checker {
         } else {
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
-            self.set(
+            let _ = self.set(
                 slot,
                 RelationComparisonResult::FAILED | propagating_variance_flags,
             );
@@ -841,7 +841,7 @@ impl Checker {
         let maybe_start = maybe_start as usize;
         if mark_all_as_succeeded {
             for &(key, _) in &rb.maybe_keys[maybe_start..] {
-                self.set(
+                let _ = self.set(
                     Related(rb.kind, key),
                     RelationComparisonResult::SUCCEEDED | propagating_variance_flags,
                 );

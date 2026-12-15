@@ -179,8 +179,7 @@ impl Checker {
         if t.is_nil() {
             let frame = self.begin();
             t = self.get_type_of_func_class_enum_module_worker(symbol);
-            self.set(links.resolved_type(), t);
-            self.end(frame);
+            t = self.finish(frame, links.resolved_type(), t);
         }
         t
     }
@@ -253,7 +252,7 @@ impl Checker {
             let resolved = self.get_base_constructor_type_of_class_worker(t);
             // The worker can set it.
             if resolved.is_some() && self.get(base_constructor_type).is_nil() {
-                self.set(base_constructor_type, resolved);
+                return self.finish(frame, base_constructor_type, resolved);
             }
             self.end(frame);
             if resolved.is_nil() {
@@ -483,8 +482,7 @@ impl Checker {
             if constraint.is_nil() {
                 constraint = self.no_constraint_type;
             }
-            self.set(slot, constraint);
-            self.end(frame);
+            constraint = self.finish(frame, slot, constraint);
         }
         if constraint != self.no_constraint_type {
             return constraint;
@@ -735,8 +733,7 @@ impl Checker {
             let old = self.get(d.resolved_default_constraint());
             self.const_type_variable_memo
                 .overwrite(old.is_some() && old != resolved);
-            self.set(d.resolved_default_constraint(), resolved);
-            self.end(frame);
+            resolved = self.finish(frame, d.resolved_default_constraint(), resolved);
         }
         resolved
     }
@@ -754,8 +751,7 @@ impl Checker {
             let old = self.get(slot);
             self.const_type_variable_memo
                 .overwrite(old.is_some() && old != constraint);
-            self.set(slot, constraint);
-            self.end(frame);
+            constraint = self.finish(frame, slot, constraint);
         }
         if constraint == self.no_constraint_type {
             return TypeId::NIL;
@@ -819,7 +815,7 @@ impl Checker {
                 ObjectFlags::INTERFACE
             };
             t = self.new_object_type(kind, symbol);
-            self.set(declared_type, t);
+            t = self.set(declared_type, t);
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
             let outer_type_parameter_count = outer_type_parameters.len();
@@ -852,7 +848,7 @@ impl Checker {
                 t.resolved_type_arguments()
                     .init(self.list(&type_parameters));
                 let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
-                self.set_final(Instantiation(key), t);
+                let _ = self.set_final(Instantiation(key), t);
                 t.set_target(t);
             }
         }

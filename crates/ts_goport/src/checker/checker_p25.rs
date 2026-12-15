@@ -80,7 +80,7 @@ impl Checker {
             target.bits(),
             get_type_instantiation_key(&outer_type_parameters, target.alias(), false),
         );
-        self.set_final(Instantiation(own_key), target);
+        let _ = self.set_final(Instantiation(own_key), target);
         if key == own_key {
             return target;
         }
@@ -98,8 +98,7 @@ impl Checker {
         if target_object_flags.intersects(ObjectFlags::MAPPED) {
             let frame = self.begin();
             result = self.instantiate_mapped_type(target, new_mapper, new_alias);
-            self.set(Instantiation(key), result);
-            self.end(frame);
+            result = self.finish(frame, Instantiation(key), result);
         } else {
             // No frame: the new type depends on its key only.
             result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
@@ -107,7 +106,7 @@ impl Checker {
             } else {
                 self.instantiate_anonymous_type(target, new_mapper, new_alias)
             };
-            self.set(Instantiation(key), result);
+            result = self.set(Instantiation(key), result);
         }
         if result.flags().intersects(TypeFlags::OBJECT_FLAGS_TYPE)
             && !result
@@ -185,7 +184,7 @@ impl Checker {
             }
             // An empty list is not nil, so the walk runs once per declaration.
             outer_type_parameters = self.list_non_nil(&type_parameters);
-            self.set(slot, outer_type_parameters);
+            outer_type_parameters = self.set(slot, outer_type_parameters);
         }
         outer_type_parameters
     }
@@ -413,8 +412,7 @@ impl Checker {
                 } else {
                     result = self.get_conditional_type(root, new_mapper, for_constraint, alias);
                 }
-                self.set(slot, result);
-                self.end(frame);
+                result = self.finish(frame, slot, result);
             }
             return result;
         }
@@ -762,7 +760,7 @@ impl Checker {
             let declaration = t.as_mapped_type().declaration();
             let symbol = self.get_symbol_of_declaration(declaration.type_parameter());
             type_parameter = self.get_declared_type_of_type_parameter(symbol);
-            self.set(t.as_mapped_type().mapped_type_parameter(), type_parameter);
+            type_parameter = self.set(t.as_mapped_type().mapped_type_parameter(), type_parameter);
         }
         type_parameter
     }
@@ -786,9 +784,7 @@ impl Checker {
         let old = self.get(slot);
         self.const_type_variable_memo
             .overwrite(old.is_some() && old != constraint_type);
-        self.set(slot, constraint_type);
-        self.end(frame);
-        constraint_type
+        self.finish(frame, slot, constraint_type)
     }
 
     // Go: checker/checker.go:23212 getNameTypeFromMappedType
@@ -803,8 +799,7 @@ impl Checker {
             let frame = self.begin();
             let type_from_node = self.get_type_from_type_node(name_type_node);
             name_type = self.instantiate_type(type_from_node, m.mapper());
-            self.set(m.mapped_name_type(), name_type);
-            self.end(frame);
+            name_type = self.finish(frame, m.mapped_name_type(), name_type);
         }
         name_type
     }
@@ -826,8 +821,7 @@ impl Checker {
             } else {
                 self.error_type
             };
-            self.set(t.as_mapped_type().template_type(), template_type);
-            self.end(frame);
+            template_type = self.finish(frame, t.as_mapped_type().template_type(), template_type);
         }
         template_type
     }
@@ -1115,8 +1109,7 @@ impl Checker {
             let frame = self.begin();
             let t = self.get_this_type(node);
             linked = t;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -1165,8 +1158,7 @@ impl Checker {
             let t = self.check_expression(node.literal());
             let resolved = self.get_regular_type_of_literal_type(t);
             linked = resolved;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -1191,8 +1183,7 @@ impl Checker {
                     t
                 };
             linked = resolved;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -1213,8 +1204,7 @@ impl Checker {
                 potential_alias,
             );
             linked = resolved;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -1243,8 +1233,7 @@ impl Checker {
                 _ => panic!("Unhandled case in getTypeFromTypeOperatorNode"),
             };
             linked = resolved;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }
@@ -1298,9 +1287,7 @@ impl Checker {
                         self.get_distributed_type_parameter(node, t)
                     }
                 };
-            self.link_type(node, resolved);
-            self.end(frame);
-            return resolved;
+            return self.finish(frame, NodeType(node), resolved);
         }
         cached
     }
@@ -1336,7 +1323,7 @@ impl Checker {
             let tp = distributed_type.as_type_parameter();
             tp.set_is_distributed(true);
             tp.type_parameter_constraint().init(t);
-            self.set(t.as_type_parameter().distributed_type(), distributed_type);
+            distributed_type = self.set(t.as_type_parameter().distributed_type(), distributed_type);
         }
         distributed_type
     }

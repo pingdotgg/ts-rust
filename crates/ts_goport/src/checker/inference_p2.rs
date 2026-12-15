@@ -48,8 +48,7 @@ impl Checker {
         if t.is_nil() {
             let frame = self.begin();
             t = self.create_reverse_mapped_type(source, target, constraint);
-            self.set(slot, t);
-            self.end(frame);
+            t = self.finish(frame, slot, t);
         }
         t
     }
@@ -202,9 +201,9 @@ impl Checker {
         self.reverse_mapped_target_stack.pop();
         self.reverse_expanding_flags = save_expanding_flags;
         // Go stores nil, and a later call returns the unknown type for it.
-        self.set(slot, if t.is_nil() { self.unknown_type } else { t });
-        self.end(frame);
-        t
+        let kept = if t.is_nil() { self.unknown_type } else { t };
+        let kept = self.finish(frame, slot, kept);
+        if t.is_nil() { t } else { kept }
     }
 
     // Go: checker/inference.go:1102 inferReverseMappedTypeWorker
@@ -357,8 +356,7 @@ impl Checker {
             } else {
                 self.unknown_type
             };
-            self.set(links.resolved_type(), resolved_type);
-            self.end(frame);
+            resolved_type = self.finish(frame, links.resolved_type(), resolved_type);
         }
         resolved_type
     }
@@ -711,7 +709,7 @@ impl Checker {
                 true,  /*isIdentity*/
                 false, /*ignoreConstraints*/
             );
-            self.set(
+            let _ = self.set(
                 Related(RelationKind::Identity, id),
                 RelationComparisonResult::FAILED | RelationComparisonResult::COMPLEXITY_OVERFLOW,
             );

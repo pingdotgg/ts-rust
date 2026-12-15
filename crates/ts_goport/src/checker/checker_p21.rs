@@ -442,8 +442,7 @@ impl Checker {
                 }
             }
             properties = self.list_non_nil(&props);
-            self.set(d.resolved_properties(), properties);
-            self.end(frame);
+            properties = self.finish(frame, d.resolved_properties(), properties);
         }
         properties
     }
@@ -1081,8 +1080,7 @@ impl Checker {
         {
             self.empty_anonymous_resolves += 1;
         }
-        self.set(Members(t), t);
-        self.end(frame);
+        let _ = self.finish(frame, Members(t), t);
     }
 
     // Go: checker/checker.go:19530 resolveClassOrInterfaceMembers
@@ -1283,12 +1281,11 @@ impl Checker {
             // for resolution of type parameter defaults to cause circularity errors, possibly leaving
             // members partially resolved. Here we ensure any such partial resolution is reset.
             // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
-            self.set(Members(t), TypeId::NIL);
+            self.clear(Members(t));
             t.clear_weak_bits();
             self.drop_augment_filter_of(t);
-            self.set(BaseTypes(t), t);
             self.infer_memo.partial -= 1;
-            self.end(frame);
+            let _ = self.finish(frame, BaseTypes(t), t);
         }
         data.resolved_base_types()
     }
@@ -1522,7 +1519,7 @@ impl Checker {
         let mut instantiation = self.get(slot);
         if instantiation.is_nil() {
             instantiation = self.create_signature_instantiation(sig, type_arguments);
-            self.set(slot, instantiation);
+            instantiation = self.set(slot, instantiation);
         }
         instantiation
     }
@@ -1635,7 +1632,7 @@ impl Checker {
             } else {
                 self.set_structured_type_members(t, SymbolTable::NIL, &[sig], &[], &[]);
             }
-            self.set(sig.isolated_signature_type(), t);
+            t = self.set(sig.isolated_signature_type(), t);
         }
         t
     }
@@ -1656,7 +1653,7 @@ impl Checker {
             let mapper = self.new_array_to_single_type_mapper(&type_parameters, any_type);
             erased =
                 self.instantiate_signature_ex(signature, mapper, true /*eraseTypeParameters*/);
-            self.set(slot, erased);
+            erased = self.set(slot, erased);
         }
         erased
     }
@@ -1674,8 +1671,7 @@ impl Checker {
         if canonical.is_nil() {
             let frame = self.begin();
             canonical = self.create_canonical_signature(signature);
-            self.set(slot, canonical);
-            self.end(frame);
+            canonical = self.finish(frame, slot, canonical);
         }
         canonical
     }
@@ -1756,9 +1752,7 @@ impl Checker {
         let mapper = self.new_type_mapper(&type_parameters, &base_constraints);
         let result =
             self.instantiate_signature_ex(signature, mapper, true /*eraseTypeParameters*/);
-        self.set(slot, result);
-        self.end(frame);
-        result
+        self.finish(frame, slot, result)
     }
 
     // Go: checker/checker.go:19902 instantiateSignatureInContextOf

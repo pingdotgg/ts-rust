@@ -828,8 +828,7 @@ impl Checker {
         if result.is_nil() {
             let frame = self.begin();
             result = self.get_assignment_reduced_type_worker(declared_type, assigned_type);
-            self.set(slot, result);
-            self.end(frame);
+            result = self.finish(frame, slot, result);
         }
         result
     }

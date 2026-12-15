@@ -508,7 +508,7 @@ impl Checker {
             while ancestor_node.is_some() {
                 cached_resolved_signatures
                     .insert(ancestor_node, self.linked_signature(ancestor_node));
-                self.link_signature(ancestor_node, SignatureId::NIL);
+                self.clear(NodeSignature(ancestor_node));
                 if is_function_expression_or_arrow_function(ancestor_node) {
                     let symbol = self.get_symbol_of_declaration(ancestor_node);
                     let symbol_links = self.value_symbol_links(symbol);
@@ -523,7 +523,7 @@ impl Checker {
             }
             let result = f(self);
             for (links_node, resolved_signature) in cached_resolved_signatures {
-                self.link_signature(links_node, resolved_signature);
+                let _ = self.link_signature(links_node, resolved_signature);
             }
             for (symbol, resolved_type) in cached_types {
                 self.value_symbol_links(symbol)

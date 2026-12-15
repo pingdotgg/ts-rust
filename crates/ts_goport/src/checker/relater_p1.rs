@@ -1037,7 +1037,7 @@ impl Checker {
                 is_identity,
                 false, /*ignoreConstraints*/
             );
-            self.set(
+            let _ = self.set(
                 Related(self.relation_kind(relation), id),
                 RelationComparisonResult::FAILED | RelationComparisonResult::COMPLEXITY_OVERFLOW,
             );

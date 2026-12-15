@@ -164,8 +164,7 @@ impl Checker {
             d.set_declared_construct_signatures(self.list(&construct_signatures));
             let index_infos = self.get_index_infos_of_symbol(symbol);
             d.set_declared_index_infos(self.list(&index_infos));
-            self.set(DeclaredMembers(t), t);
-            self.end(frame);
+            let _ = self.finish(frame, DeclaredMembers(t), t);
         }
         d
     }
@@ -595,9 +594,7 @@ impl Checker {
             TypePredicateId::NIL, /*resolvedTypePredicate*/
             min_argument_count,
         );
-        self.link_signature(declaration, sig);
-        self.end(frame);
-        sig
+        self.finish(frame, NodeSignature(declaration), sig)
     }
 
     // Go: checker/checker.go:20348 getTypeParametersFromDeclaration
@@ -790,13 +787,11 @@ impl Checker {
             t = self.any_type;
         }
         let resolved = self.get(sig.resolved_return_type());
-        if resolved.is_some() {
-            t = resolved;
-        } else {
-            self.set(sig.resolved_return_type(), t);
+        if resolved.is_nil() {
+            return self.finish(frame, sig.resolved_return_type(), t);
         }
         self.end(frame);
-        t
+        resolved
     }
 
     // Go: checker/checker.go:20487 getNonCircularReturnTypeOfSignature

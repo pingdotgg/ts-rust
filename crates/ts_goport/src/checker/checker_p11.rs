@@ -1419,9 +1419,7 @@ impl Checker {
                         return_only_type.set_object_flags(
                             return_only_type.object_flags() | ObjectFlags::NON_INFERRABLE_TYPE,
                         );
-                        self.set(slot, return_only_type);
-                        self.end(frame);
-                        return return_only_type;
+                        return self.finish(frame, slot, return_only_type);
                     }
                 }
             }
@@ -1467,7 +1465,7 @@ impl Checker {
         if self.get(ContextChecked(node)) == 0 {
             self.set_unfinished(ContextChecked(node), 1);
             self.assign_contextual_types(node, contextual_signature, check_mode);
-            self.set(ContextChecked(node), 1);
+            let _ = self.set(ContextChecked(node), 1);
         }
         self.end(frame);
     }
@@ -1552,7 +1550,7 @@ impl Checker {
                 check_mode.without(CheckMode::SKIP_CONTEXT_SENSITIVE),
             );
             if self.get(signature.resolved_return_type()).is_nil() {
-                self.set(signature.resolved_return_type(), return_type);
+                let _ = self.set(signature.resolved_return_type(), return_type);
             }
         }
         if self.is_foreign_file_node(node) {

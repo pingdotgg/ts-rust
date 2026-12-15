@@ -986,12 +986,15 @@ impl Checker {
         // If we are reporting errors and encounter a cached `noIterationTypes`, we should ignore the cached value and continue as if nothing was cached.
         // In addition, we should not cache any new results for this call.
         let mut no_cache = false;
-        if let [yield_type, return_type, next_type] = *self.get(slot) {
-            let cached = IterationTypes {
+        let of = |types: List<TypeId>| match *types {
+            [yield_type, return_type, next_type] => Some(IterationTypes {
                 yield_type,
                 return_type,
                 next_type,
-            };
+            }),
+            _ => None,
+        };
+        if let Some(cached) = of(self.get(slot)) {
             if error_node.is_nil() || cached.has_types() {
                 return cached;
             }
@@ -999,13 +1002,13 @@ impl Checker {
         }
         let frame = self.begin();
         let result = self.get_iteration_types_of_iterable_worker(t, use_, error_node, no_cache);
-        if !no_cache {
-            let types = [result.yield_type, result.return_type, result.next_type];
-            let types = self.list(&types);
-            self.set(slot, types);
+        if no_cache {
+            self.end(frame);
+            return result;
         }
-        self.end(frame);
-        result
+        let types = [result.yield_type, result.return_type, result.next_type];
+        let types = self.list(&types);
+        of(self.finish(frame, slot, types)).expect("a list of three types")
     }
 
     // Go: checker/checker.go:6484 getIterationTypesOfIterableWorker

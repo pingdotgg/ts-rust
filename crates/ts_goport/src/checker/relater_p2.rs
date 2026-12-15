@@ -512,8 +512,7 @@ impl Checker {
                 Some(map) => self.constituent_maps.insert(t, map),
                 None => self.constituent_maps.remove(&t),
             };
-            self.set(KeyProperty(t), t);
-            self.end(frame);
+            let _ = self.finish(frame, KeyProperty(t), t);
         }
         u.key_property_name()
     }
@@ -844,7 +843,7 @@ impl Checker {
             let variances =
                 crate::program::with_shared_variances(|all| all.get(&declaration).cloned());
             if let Some(variances) = variances {
-                self.set_final(slot, self.list_non_nil(&variances));
+                let _ = self.set_final(slot, self.list_non_nil(&variances));
             }
         }
         if self.get(slot).is_nil() {
@@ -885,7 +884,7 @@ impl Checker {
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
                 if self.get(slot).is_nil() {
-                    self.set(slot, self.list_non_nil(&[]));
+                    let _ = self.set(slot, self.list_non_nil(&[]));
                 }
             } else {
                 let save_resolution_start = self.resolution_start;
@@ -966,7 +965,7 @@ impl Checker {
                 }
                 // Store the results unless a restarted computation has already stored them.
                 if self.get(slot).is_empty() {
-                    self.set(slot, self.list_non_nil(&variances));
+                    let _ = self.set(slot, self.list_non_nil(&variances));
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {

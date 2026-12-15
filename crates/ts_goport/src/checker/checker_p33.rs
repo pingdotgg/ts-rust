@@ -790,8 +790,7 @@ impl Checker {
         let static_prop = self.new_property("static", static_type);
         members.set(&self.heap, "static", static_prop);
         let override_type = self.new_anonymous_type(SymbolId::NIL, members, &[], &[], &[]);
-        self.set(slot, override_type);
-        override_type
+        self.set(slot, override_type)
     }
 
     // Go: checker/checker.go:31096 newClassMemberDecoratorContextTypeForNode

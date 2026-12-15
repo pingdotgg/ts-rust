@@ -966,8 +966,7 @@ impl Checker {
                 | ObjectFlags::ARRAY_LITERAL
                 | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
         );
-        self.set(slot, literal_type);
-        literal_type
+        self.set(slot, literal_type)
     }
 }
 
@@ -1550,9 +1549,10 @@ impl Checker {
             // assigned type in a flow assignment) we don't cache the result as it may be based on temporary
             // types from the control flow analysis.
             if self.flow_loop_stack.is_empty() {
-                self.set(slot, result);
-            } else if cached.is_nil() {
-                self.set(slot, cached);
+                return self.finish(frame, slot, result);
+            }
+            if cached.is_nil() {
+                self.clear(slot);
             } else {
                 self.set_unfinished(slot, cached);
             }

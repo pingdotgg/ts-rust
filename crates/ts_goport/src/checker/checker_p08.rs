@@ -1593,10 +1593,9 @@ impl Checker {
             let save_flow_loop_stack = std::mem::take(&mut self.flow_loop_stack);
             let save_flow_type_cache = std::mem::take(&mut self.flow_type_cache);
             t = self.check_expression_ex(node, check_mode);
-            self.link_type(node, t);
             self.flow_type_cache = save_flow_type_cache;
             self.flow_loop_stack = save_flow_loop_stack;
-            self.end(frame);
+            t = self.finish(frame, NodeType(node), t);
         }
         t
     }
@@ -1617,9 +1616,7 @@ impl Checker {
         let any_type = self.any_type;
         self.push_contextual_type(node, any_type, false /*isCache*/);
         let t = self.check_expression_ex(node, CheckMode::SKIP_CONTEXT_SENSITIVE);
-        self.set(slot, t);
         self.pop_contextual_type();
-        self.end(frame);
-        t
+        self.finish(frame, slot, t)
     }
 }

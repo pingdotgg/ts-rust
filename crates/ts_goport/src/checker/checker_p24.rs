@@ -256,10 +256,14 @@ impl Checker {
                 && !nested.check_flags().intersects(CheckFlags::PARTIAL)
                 && self.get(slot(name, false)).is_nil()
             {
-                self.set(slot(name, false), nested);
+                let _ = self.set(slot(name, false), nested);
             }
         }
-        self.finish(frame, slot(name, skip_object_function_property_augment), prop)
+        self.finish(
+            frame,
+            slot(name, skip_object_function_property_augment),
+            prop,
+        )
     }
 
     /// Go `ast.GetSymbolTable(&t.AsUnionOrIntersectionType().propertyCache)`,
@@ -800,8 +804,7 @@ impl Checker {
         if resolved.is_nil() {
             let frame = self.begin();
             resolved = self.get_resolved_apparent_type_of_mapped_type(t);
-            self.set(slot, resolved);
-            self.end(frame);
+            resolved = self.finish(frame, slot, resolved);
         }
         resolved
     }
@@ -857,8 +860,7 @@ impl Checker {
                     this_argument,
                     true, /*needApparentType*/
                 );
-                self.set(slot, resolved);
-                self.end(frame);
+                resolved = self.finish(frame, slot, resolved);
             }
             return resolved;
         }
@@ -871,8 +873,7 @@ impl Checker {
             let frame = self.begin();
             result =
                 self.get_type_with_this_argument(t, this_argument, true /*needApparentType*/);
-            self.set(slot, result);
-            self.end(frame);
+            result = self.finish(frame, slot, result);
         }
         result
     }
@@ -1156,9 +1157,9 @@ impl Checker {
         else {
             return union_type;
         };
-        let reduced = self.get_union_type(&reduced_types);
+        let mut reduced = self.get_union_type(&reduced_types);
         if reduced.flags().intersects(TypeFlags::UNION) {
-            self.set(reduced.as_union_type().resolved_reduced_type(), reduced);
+            reduced = self.set(reduced.as_union_type().resolved_reduced_type(), reduced);
         }
         reduced
     }
@@ -1382,12 +1383,12 @@ impl Checker {
                 let old = self.get(slot);
                 let changed = old.is_some() && old[..] != resolved[..];
                 self.const_type_variable_memo.overwrite(changed);
-                self.set(slot, self.list_non_nil(&resolved));
+                return self.finish(frame, slot, self.list_non_nil(&resolved));
             }
         } else {
             if self.get(slot).is_nil() {
                 let errors = List::build(&self.heap, type_parameter_count, |_| self.error_type);
-                self.set(slot, errors);
+                let _ = self.set(slot, errors);
             }
             let error_node = if node.is_some() {
                 node
@@ -1544,7 +1545,7 @@ impl Checker {
                 } else {
                     self.no_constraint_type
                 };
-                self.set(slot, instantiated);
+                return self.finish(frame, slot, instantiated);
             } else {
                 // To block recursion, set the initial value to the resolvingDefaultType.
                 self.set_unfinished(slot, self.resolving_default_type);
@@ -1561,13 +1562,13 @@ impl Checker {
                 }
                 if self.get(slot) == self.resolving_default_type {
                     // If we have not been called recursively, set the correct default type.
-                    self.set(slot, default_type);
+                    return self.finish(frame, slot, default_type);
                 }
             }
             self.end(frame);
         } else if default_type == self.resolving_default_type {
             // If we are called recursively for this type parameter, mark the default as circular.
-            self.set(slot, self.circular_constraint_type);
+            return self.set(slot, self.circular_constraint_type);
         }
         self.get(slot)
     }

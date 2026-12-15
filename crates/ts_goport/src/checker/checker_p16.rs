@@ -914,7 +914,7 @@ impl Checker {
                 let links = self.value_symbol_links(symbol);
                 let resolved_type = self.get_global_abstract_module_source_type();
                 links.resolved_type().init(resolved_type);
-                self.set(alias_links.immediate_target(), symbol);
+                symbol = self.set(alias_links.immediate_target(), symbol);
             }
             return symbol;
         }

@@ -301,9 +301,8 @@ impl Checker {
                 }
             }
             resolved = self.combine_symbol_tables(early_symbols, late_symbols);
-            self.set(table, resolved);
             self.infer_memo.partial -= 1;
-            self.end(frame);
+            resolved = self.finish(frame, table, resolved);
         }
         resolved
     }
@@ -537,9 +536,8 @@ impl Checker {
             let frame = self.begin();
             let type_only_export_star_map;
             (exports, type_only_export_star_map) = self.get_exports_of_module_worker(module_symbol);
-            self.set(links.type_only_export_star_map(), type_only_export_star_map);
-            self.set(links.resolved_exports(), exports);
-            self.end(frame);
+            let _ = self.set(links.type_only_export_star_map(), type_only_export_star_map);
+            exports = self.finish(frame, links.resolved_exports(), exports);
         }
         exports
     }
@@ -796,18 +794,19 @@ impl Checker {
             } else {
                 self.unknown_symbol
             };
-            self.set(links.alias_target(), alias_target);
-            if !self.pop_type_resolution() {
+            if self.pop_type_resolution() {
+                alias_target = self.finish(frame, links.alias_target(), alias_target);
+            } else {
+                // The text of the error can ask for the target.
+                let _ = self.set(links.alias_target(), alias_target);
                 let symbol_text = self.symbol_to_string(symbol);
                 self.error(
                     node,
                     diag::Circular_definition_of_import_alias_0,
                     args![symbol_text],
                 );
-                alias_target = self.unknown_symbol;
-                self.set(links.alias_target(), alias_target);
+                alias_target = self.finish(frame, links.alias_target(), self.unknown_symbol);
             }
-            self.end(frame);
         }
         alias_target
     }
@@ -821,7 +820,7 @@ impl Checker {
         if target_type_only_declaration.is_some() {
             let source_declaration = self.alias_symbol_links(source).type_only_declaration();
             if self.get(source_declaration).is_nil() {
-                self.set(source_declaration, target_type_only_declaration);
+                let _ = self.set(source_declaration, target_type_only_declaration);
             }
         }
         result
@@ -982,9 +981,7 @@ impl Checker {
         } else {
             self.get_intersection_type(&constituents)
         };
-        self.set(links.resolved_type(), resolved_type);
-        self.end(frame);
-        resolved_type
+        self.finish(frame, links.resolved_type(), resolved_type)
     }
 
     // Go: checker/checker.go:16822 getWriteTypeOfSymbolWithDeferredType
@@ -1005,8 +1002,7 @@ impl Checker {
             } else {
                 self.get_type_of_symbol_with_deferred_type(symbol)
             };
-            self.set(links.new_write_type(&self.heap), write_type);
-            self.end(frame);
+            write_type = self.finish(frame, links.new_write_type(&self.heap), write_type);
         }
         write_type
     }
@@ -1187,9 +1183,7 @@ impl Checker {
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_type_of_symbol(target);
         let resolved_type = self.instantiate_type(t, mapper);
-        self.set(links.resolved_type(), resolved_type);
-        self.end(frame);
-        resolved_type
+        self.finish(frame, links.resolved_type(), resolved_type)
     }
 
     // Go: checker/checker.go:16944 getWriteTypeOfInstantiatedSymbol
@@ -1203,9 +1197,7 @@ impl Checker {
         let (target, mapper) = (links.target(), links.mapper());
         let t = self.get_write_type_of_symbol(target);
         let write_type = self.instantiate_type(t, mapper);
-        self.set(links.new_write_type(&self.heap), write_type);
-        self.end(frame);
-        write_type
+        self.finish(frame, links.new_write_type(&self.heap), write_type)
     }
 
     // Go: checker/checker.go:16952 getTypeOfVariableOrParameterOrProperty
@@ -1229,7 +1221,7 @@ impl Checker {
         if self.get(links.resolved_type()).is_nil()
             && !self.is_parameter_of_context_sensitive_signature(symbol)
         {
-            self.set(links.resolved_type(), t);
+            return self.finish(frame, links.resolved_type(), t);
         }
         self.end(frame);
         t

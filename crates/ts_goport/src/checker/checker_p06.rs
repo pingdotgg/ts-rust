@@ -1207,8 +1207,7 @@ impl Checker {
                 t.object_flags() | ObjectFlags::OBJECT_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE,
             );
             linked = t;
-            self.link_type(node, linked);
-            self.end(frame);
+            linked = self.finish(frame, NodeType(node), linked);
         }
         linked
     }

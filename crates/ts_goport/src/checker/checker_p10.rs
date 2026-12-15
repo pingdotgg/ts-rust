@@ -830,7 +830,7 @@ impl Checker {
         // don't hit this issue because they only observe this result after it's had a chance to
         // be cached, but the error reporting code below executes before getResolvedSignature sets
         // resolvedSignature.
-        self.link_signature(node, result);
+        let _ = self.link_signature(node, result);
         // No signatures were applicable. Now report errors based on the last applicable signature with
         // no arguments excluded from assignability checks.
         // If candidate is undefined, it means that no candidates had a suitable arity. In that case,
@@ -935,8 +935,7 @@ impl Checker {
         }
         let result = self.clone_signature(signature);
         result.set_flags(result.flags() | call_chain_flags);
-        self.set(slot, result);
-        result
+        self.set(slot, result)
     }
 
     // Go: checker/checker.go:9243 chooseOverload
