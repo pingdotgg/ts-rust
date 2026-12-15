@@ -58,6 +58,7 @@ use goport_cell::fact::{Fact, Write, commit, wait_for};
 use goport_cell::frames::{Ended, Group, Private, Statement};
 pub use goport_cell::frames::{FINAL, Time};
 use goport_cell::list::{List, Word};
+use goport_cell::store_only::HAS_STORE;
 use goport_cell::stress::{Place as Pause, pause_at};
 
 /// The slot of a fact: a field of an object, or a key of a map. Nil means
@@ -518,7 +519,8 @@ impl Slot for Members {
 
 /// Go `ObjectType.instantiations`, `TypeAliasLinks.instantiations` and
 /// `ConditionalRoot.instantiations` of each target, by `instantiation_key`.
-/// A write needs the depth of the evaluation too (`Checker::end_instantiation`).
+/// A write needs the depth of the evaluation too, with the bit that says that
+/// it has reported flags (`Checker::end_instantiation`).
 #[derive(Clone, Copy, Debug)]
 pub struct Instantiation(pub CacheHashKey, pub u8);
 
@@ -948,7 +950,7 @@ impl Kinds {
 fn own_kinds() -> &'static Kinds {
     static KINDS: std::sync::LazyLock<Kinds> = std::sync::LazyLock::new(|| {
         let mut kinds = Kinds::default();
-        let more = std::env::var("GOPORT_STORE_PRIVATE").unwrap_or_default();
+        let more = crate::switch::var("GOPORT_STORE_PRIVATE").unwrap_or_default();
         let more = more.split(',').filter(|name| !name.is_empty());
         PRIVATE_KINDS
             .iter()
@@ -1013,7 +1015,7 @@ impl Frames {
         Self {
             values: goport_cell::frames::Frames::new(on),
             contexts: Vec::new(),
-            has_own_kinds: on && (own_kinds().kinds | own_kinds().fields) != 0,
+            has_own_kinds: HAS_STORE && on && (own_kinds().kinds | own_kinds().fields) != 0,
             maps: Maps::new(on),
             instantiations: Instantiations::new(on),
         }
