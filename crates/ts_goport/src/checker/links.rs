@@ -125,15 +125,22 @@ fn find_or_add<T: LinkRecord>(heap: &Bump, first: Fact<LinkChain>, shared: bool)
 fn add(heap: &Bump, first: Fact<LinkChain>, kind: u8, size: usize, shared: bool) -> LinkChain {
     let record = LinkChain::of(heap.alloc_bytes(size));
     record.set_kind(kind);
-    let mut next = first.plain();
-    if !shared {
-        record.set_next(next);
-        first.init(record);
-        return record;
+    if shared {
+        return add_shared(first, record);
     }
+    record.set_next(first.plain());
+    first.init(record);
+    record
+}
+
+/// Puts `record` at the front, or gives back the one of its kind that another
+/// thread put there.
+#[inline(never)]
+fn add_shared(first: Fact<LinkChain>, record: LinkChain) -> LinkChain {
+    let mut next = first.plain();
     loop {
-        // Another thread can have made it after the caller looked.
-        let found = find_next(next, kind);
+        // The caller looked for it, but before the read of `next`.
+        let found = find_next(next, record.kind());
         if found.is_some() {
             return found;
         }
