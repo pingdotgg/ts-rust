@@ -619,6 +619,8 @@ impl Checker {
                     let bit = 1 << i;
                     if answers.known & bit == 0 {
                         let (shared, known) = self.shares_member(symbol, mapper);
+                        // The last answer can be of a file that has ended.
+                        answers.shared &= !bit;
                         answers.shared |= bit * u32::from(shared);
                         answers.known |= bit * u32::from(known);
                     }
