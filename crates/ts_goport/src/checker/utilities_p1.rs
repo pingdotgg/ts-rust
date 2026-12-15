@@ -546,31 +546,21 @@ impl Checker {
 
     // Go: checker/utilities.go:366 compareSymbolsWorker
     pub fn compare_symbols_worker(&self, s1: SymbolId, s2: SymbolId) -> i32 {
-        let r = self.compare_symbols_by_declaration(s1, s2);
-        if r != 0 || s1 == s2 {
-            return r;
-        }
-        // Fall back to symbol IDs. This is a last resort that should happen only when symbols have
-        // no declaration and duplicate names.
-        if self.shared_rules.symbol_order {
-            // Such symbols have one text, so their order cannot be seen.
-            let place = |s: SymbolId| self.shared_rules.place(s.bits());
-            return place(s1).cmp(&place(s2)) as i32;
-        }
-        // PERF: a run merge must not give an id (see `union_runs`).
-        if self.type_order.merging.get() && (s1.go_id() == 0 || s2.go_id() == 0) {
-            self.type_order.needs_id.set(true);
-            return 1;
-        }
-        let id1 = get_symbol_id(s1);
-        let id2 = get_symbol_id(s2);
-        id1.cmp(&id2) as i32
+        self.compare_symbols_ex::<false>(s1, s2)
     }
 
-    /// `compare_symbols_worker` without its last step: 0 also for two
-    /// symbols that have one declaration, or none, and one name.
-    #[inline(always)]
-    fn compare_symbols_by_declaration(&self, s1: SymbolId, s2: SymbolId) -> i32 {
+    /// `compare_symbols_worker` of two symbols that are parts of what the
+    /// caller compares. With `SharedRules::symbol_order` it is 0 for two
+    /// symbols that have one declaration, or none, and one name: the caller
+    /// goes on with the other parts, before an arbitrary answer.
+    fn compare_symbol_parts(&self, s1: SymbolId, s2: SymbolId) -> i32 {
+        self.compare_symbols_ex::<true>(s1, s2)
+    }
+
+    // PERF: two copies, because one more test in each call shows in the cost
+    // of the union sorts.
+    #[inline]
+    fn compare_symbols_ex<const IS_PART: bool>(&self, s1: SymbolId, s2: SymbolId) -> i32 {
         if s1 == s2 {
             return 0;
         }
@@ -590,11 +580,31 @@ impl Checker {
         } else if !s2.declarations().is_empty() {
             return 1;
         }
-        let (name1, name2) = (s1.name(), s2.name());
-        if self.shared_rules.symbol_order && name1 != name2 && name1.is_internal() {
-            return self.compare_internal_names(s1, s2);
+        let r = compare_strings(&s1.name(), &s2.name());
+        if r != 0 {
+            if self.shared_rules.symbol_order && s1.name().is_internal() {
+                return self.compare_internal_names(s1, s2);
+            }
+            return r;
         }
-        compare_strings(&name1, &name2)
+        // Fall back to symbol IDs. This is a last resort that should happen only when symbols have
+        // no declaration and duplicate names.
+        if self.shared_rules.symbol_order {
+            if IS_PART {
+                return 0;
+            }
+            // Such symbols have one text, so their order cannot be seen.
+            let place = |s: SymbolId| self.shared_rules.place(s.bits());
+            return place(s1).cmp(&place(s2)) as i32;
+        }
+        // PERF: a run merge must not give an id (see `union_runs`).
+        if self.type_order.merging.get() && (s1.go_id() == 0 || s2.go_id() == 0) {
+            self.type_order.needs_id.set(true);
+            return 1;
+        }
+        let id1 = get_symbol_id(s1);
+        let id2 = get_symbol_id(s2);
+        id1.cmp(&id2) as i32
     }
 
     /// Go `strings.Compare` of two names (utilities.go:385), without the
@@ -624,7 +634,7 @@ impl Checker {
         if r != 0 {
             return r;
         }
-        self.compare_symbols_by_declaration(unique1, unique2)
+        self.compare_symbol_parts(unique1, unique2)
     }
 
     // Go: checker/utilities.go:393 compareNodes
@@ -735,14 +745,7 @@ impl Checker {
     // PERF: split in two, because the flags tell most answers.
     #[inline]
     pub fn compare_types(&self, t1: TypeId, t2: TypeId) -> i32 {
-        let c = self.compare_type_parts(t1, t2);
-        if c != 0 || t1 == t2 {
-            return c;
-        }
-        // Only with `SharedRules::type_order`: all that the constructors of
-        // the two types set is equal, so their order is arbitrary.
-        let place = |t: TypeId| self.shared_rules.place(t.bits());
-        place(t1).cmp(&place(t2)) as i32
+        self.compare_types_ex::<false>(t1, t2)
     }
 
     /// `compare_types` of two types that are parts of others. With
@@ -750,6 +753,12 @@ impl Checker {
     /// caller still compares the other parts, before an arbitrary answer.
     #[inline]
     fn compare_type_parts(&self, t1: TypeId, t2: TypeId) -> i32 {
+        self.compare_types_ex::<true>(t1, t2)
+    }
+
+    // PERF: two copies, as for `compare_symbols_ex`.
+    #[inline]
+    fn compare_types_ex<const IS_PART: bool>(&self, t1: TypeId, t2: TypeId) -> i32 {
         if t1 == t2 {
             return 0;
         }
@@ -759,11 +768,11 @@ impl Checker {
         if f1 != f2 {
             return if f1 < f2 { -1 } else { 1 };
         }
-        self.compare_types_with_equal_flags(t1, t2)
+        self.compare_types_with_equal_flags::<IS_PART>(t1, t2)
     }
 
     /// The rest of `compare_types`.
-    fn compare_types_with_equal_flags(&self, t1: TypeId, t2: TypeId) -> i32 {
+    fn compare_types_with_equal_flags<const IS_PART: bool>(&self, t1: TypeId, t2: TypeId) -> i32 {
         // Order named types by name and, in the case of aliased types, by alias type arguments.
         let c = self.compare_type_names(t1, t2);
         if c != 0 {
@@ -830,7 +839,7 @@ impl Checker {
                         self.type_order.not_transitive.set(true);
                     }
                 }
-                let c = self.compare_symbols_of_types(t1.symbol(), t2.symbol());
+                let c = self.compare_symbol_parts(t1.symbol(), t2.symbol());
                 if c != 0 {
                     return c;
                 }
@@ -962,7 +971,7 @@ impl Checker {
             .intersects(TypeFlags::ENUM | TypeFlags::ENUM_LITERAL | TypeFlags::UNIQUE_ES_SYMBOL)
         {
             // Enum members are ordered by their symbol (and thus their declaration order).
-            let c = self.compare_symbols_of_types(t1.symbol(), t2.symbol());
+            let c = self.compare_symbol_parts(t1.symbol(), t2.symbol());
             if c != 0 {
                 return c;
             }
@@ -995,7 +1004,7 @@ impl Checker {
                 return -1;
             }
         } else if t1.flags().intersects(TypeFlags::TYPE_PARAMETER) {
-            let c = self.compare_symbols_of_types(t1.symbol(), t2.symbol());
+            let c = self.compare_symbol_parts(t1.symbol(), t2.symbol());
             if c != 0 {
                 return c;
             }
@@ -1082,20 +1091,16 @@ impl Checker {
         }
         // Fall back to type IDs. This results in type creation order for built-in types.
         if self.shared_rules.type_order {
-            return self.compare_type_structure(t1, t2);
+            let c = self.compare_type_structure(t1, t2);
+            if c != 0 || IS_PART {
+                return c;
+            }
+            // All that the constructors of the two types set is equal, so
+            // their order is arbitrary.
+            let place = |t: TypeId| self.shared_rules.place(t.bits());
+            return place(t1).cmp(&place(t2)) as i32;
         }
         clamp_compare(i64::from(t1.number()) - i64::from(t2.number()))
-    }
-
-    /// Go `t1.checker.compareSymbols` in `CompareTypes`. Under
-    /// `SharedRules::type_order` two symbols with one declaration and one
-    /// name are equal here, so that the structure of the types decides.
-    fn compare_symbols_of_types(&self, s1: SymbolId, s2: SymbolId) -> i32 {
-        if self.shared_rules.type_order {
-            self.compare_symbols_by_declaration(s1, s2)
-        } else {
-            self.compare_symbols_worker(s1, s2)
-        }
     }
 
     /// The last step of `CompareTypes` when types have no creation numbers.
@@ -1358,7 +1363,7 @@ impl Checker {
         if s1 == s2 {
             return 0;
         }
-        let c = self.compare_symbols_by_declaration(s1, s2);
+        let c = self.compare_symbol_parts(s1, s2);
         if c != 0 {
             return c;
         }
@@ -1576,7 +1581,7 @@ impl Checker {
         }
         // Keep distinct same-named declarations together before comparing alias arguments or structure.
         // PORT: Go `t1.checker.compareSymbols` is always the worker (see `compare_types`).
-        let c = self.compare_symbols_of_types(s1, s2);
+        let c = self.compare_symbol_parts(s1, s2);
         if c != 0 {
             return c;
         }
