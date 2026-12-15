@@ -515,9 +515,9 @@ fn create_emit_pool(count: usize) -> EmitPool {
     let (queue, receiver) = std::sync::mpsc::channel::<Job>();
     let receiver = Arc::new(Mutex::new(receiver));
     let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let threads = (0..count)
-        .map(|index| {
-            let seed = WorkerSeed::take();
+    let threads = std::iter::repeat_n(WorkerSeed::take(), count)
+        .enumerate()
+        .map(|(index, seed)| {
             let receiver = Arc::clone(&receiver);
             let released = Arc::clone(&released);
             crate::core::GoThread::new()
@@ -1975,10 +1975,9 @@ impl BindThreads {
     fn start(files: &[Node]) -> Self {
         let queue = Arc::new(BindQueue::new(files));
         let count = bind_thread_count(files.len()).min(files.len());
-        let threads = (1..count)
-            .map(|_| {
+        let threads = std::iter::repeat_n(WorkerSeed::take_for_bind(), count - 1)
+            .map(|seed| {
                 let queue = Arc::clone(&queue);
-                let seed = WorkerSeed::take_unbuilt();
                 crate::core::GoThread::new()
                     .stack_size(crate::gostd::stack::max_stack_size())
                     .spawn(move || {
@@ -3141,11 +3140,13 @@ thread_local! {
 /// finish its work after the program is released, as a Go goroutine that
 /// holds the program does. The tables hold the freeable file versions of
 /// the program files (`VersionTables::file_versions`), so the thread keeps
-/// those alive too.
+/// those alive too. Clones share the state: each thread copies the synthetic
+/// nodes for itself when it starts.
+#[derive(Clone)]
 pub struct WorkerSeed {
     program: &'static GoProgram,
     tables: Option<(u32, Arc<VersionTables>)>,
-    synthetic: SyntheticSeed,
+    synthetic: Arc<SyntheticSeed>,
     lazy_jsdoc: PerFileMap<&'static [Node]>,
 }
 
@@ -3153,18 +3154,22 @@ impl WorkerSeed {
     pub fn take() -> Self {
         // The new thread cannot build them: it has no frontend program.
         go_frontend::build_lazy_shared_state();
-        Self::take_unbuilt()
+        Self::of(synthetic_seed())
     }
 
-    /// `take` without building the shared state values that the program
-    /// makes on first use (`go_frontend::build_lazy_shared_state`), for a
-    /// thread that does not read them (a bind thread). The caller builds them
-    /// before it seeds any other thread.
-    fn take_unbuilt() -> Self {
+    /// `take` for a bind thread: without building the shared state values
+    /// that the program makes on first use
+    /// (`go_frontend::build_lazy_shared_state`), which it does not read. The
+    /// caller builds them before it seeds any other thread.
+    fn take_for_bind() -> Self {
+        Self::of(crate::ast::tree_synthetic_seed())
+    }
+
+    fn of(synthetic: SyntheticSeed) -> Self {
         Self {
             program: prog(),
             tables: current_tables(),
-            synthetic: synthetic_seed(),
+            synthetic: Arc::new(synthetic),
             lazy_jsdoc: go_frontend::lazy_jsdoc_seed(),
         }
     }
@@ -3174,7 +3179,7 @@ impl WorkerSeed {
         if let Some(tables) = self.tables {
             TABLES.with(|cache| *cache.borrow_mut() = Some(tables));
         }
-        install_synthetic_seed(self.synthetic);
+        install_synthetic_seed(Arc::unwrap_or_clone(self.synthetic));
         go_frontend::install_lazy_jsdoc_seed(self.lazy_jsdoc);
     }
 }
@@ -3341,10 +3346,10 @@ fn start_checkers(count: usize) -> CheckerPool {
     let claims = arena
         .is_none()
         .then(Arc::<crate::jemalloc_layout::ArenaClaims>::default);
-    let (workers, threads): (Vec<_>, Vec<_>) = (0..count)
-        .map(|index| {
+    let (workers, threads): (Vec<_>, Vec<_>) = std::iter::repeat_n(WorkerSeed::take(), count)
+        .enumerate()
+        .map(|(index, seed)| {
             let (sender, receiver) = std::sync::mpsc::channel::<Job>();
-            let seed = WorkerSeed::take();
             #[cfg(all(feature = "jemalloc", target_os = "linux"))]
             let claims = claims.clone();
             let thread = crate::core::GoThread::new()

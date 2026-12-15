@@ -307,6 +307,12 @@ struct ChunkTable<T> {
 /// entries, and they are at least 3/4 of it.
 const COMPACT_MIN_EMPTY: usize = 1024;
 
+impl<T> Default for ChunkTable<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T> ChunkTable<T> {
     const fn new() -> Self {
         Self {
@@ -1618,6 +1624,7 @@ impl Drop for SyntheticOwnerScope {
 
 /// A copy of the synthetic nodes of one thread (see `synthetic_seed`). It
 /// owns deep copies of the node data, so it can move to another thread.
+#[derive(Clone, Default)]
 pub struct SyntheticSeed {
     slots: ChunkTable<SlotChunk>,
     aliases: FxHashMap<Node, u32>,
@@ -1660,6 +1667,34 @@ pub fn synthetic_seed() -> SyntheticSeed {
             slots_made: a.slots_made,
         }
     })
+}
+
+thread_local! {
+    /// The slots of the synthetic imports of loads (`FileLoader::create_synthetic_import`).
+    static IMPORT_SLOTS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Runs `f`, which makes synthetic nodes that are in the tree of no file.
+pub fn make_synthetic_import<R>(f: impl FnOnce() -> R) -> R {
+    let before = synthetic_slot_count();
+    let made = f();
+    IMPORT_SLOTS.with(|slots| slots.set(slots.get() + synthetic_slot_count() - before));
+    made
+}
+
+/// `synthetic_seed` for a thread that reads only the trees of files (a bind
+/// thread).
+// PERF: a tree has synthetic nodes only when the parse was on the loading
+// thread and made some. Sentry has 6,000 synthetic imports: 15 copies of
+// them cost 14 ms, and their frees at the thread ends 200 ms.
+#[must_use]
+pub fn tree_synthetic_seed() -> SyntheticSeed {
+    // The nil slot is always there.
+    if synthetic_slot_count() <= 1 + IMPORT_SLOTS.with(Cell::get) {
+        SyntheticSeed::default()
+    } else {
+        synthetic_seed()
+    }
 }
 
 /// The number of synthetic slots made on this thread, freed or not. Work

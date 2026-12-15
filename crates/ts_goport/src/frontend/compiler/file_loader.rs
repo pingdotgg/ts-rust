@@ -2246,6 +2246,10 @@ impl FileLoader {
 
     // Go: fileloader.go:960 (*fileLoader).createSyntheticImport
     pub fn create_synthetic_import(&self, text: &str, file: &ParsedSourceFile) -> Node {
+        crate::ast::make_synthetic_import(|| self.new_synthetic_import(text, file))
+    }
+
+    fn new_synthetic_import(&self, text: &str, file: &ParsedSourceFile) -> Node {
         let _owner = self.synthetic_owner.enter();
         let external_helpers_module_reference =
             self.factory.new_string_literal(text, TokenFlags::NONE);
