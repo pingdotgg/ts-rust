@@ -134,6 +134,7 @@ dependencies = [
 name = "goport_cell"
 version = "7.0.0-dev"
 dependencies = [
+ "hashbrown",
  "libc",
  "rustc-hash",
 ]

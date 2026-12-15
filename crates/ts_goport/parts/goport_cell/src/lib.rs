@@ -24,6 +24,9 @@ pub mod once;
 pub mod sorted_map;
 pub mod table;
 
+#[cfg(test)]
+mod shared_map_test;
+
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicI32, Ordering};
