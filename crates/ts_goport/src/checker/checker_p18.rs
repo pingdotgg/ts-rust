@@ -805,6 +805,7 @@ impl Checker {
                 self.end(frame);
                 return self.unknown_symbol;
             }
+            let start = self.now();
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!(
@@ -838,6 +839,12 @@ impl Checker {
                 if repeats && immediate_target.is_some() && self.names_are_final() {
                     let kept = links.kept_target();
                     let _ = kept.put(immediate_target, self.has_frames());
+                }
+                if self.waits_for_older(start) {
+                    // The members of a module are computed now, and they ask
+                    // for this alias. For who starts here the alias is in a
+                    // circle, and Go reports that.
+                    self.reach_limit();
                 }
                 alias_target = self.finish(frame, links.alias_target(), alias_target);
             } else {

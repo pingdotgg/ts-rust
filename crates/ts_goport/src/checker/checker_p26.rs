@@ -1075,6 +1075,12 @@ impl Checker {
         if enum_type.is_nil() {
             let frame = self.begin_fact(declared_type);
             let mut member_type_list = Vec::new();
+            // Go has one type for all members with one value, and it has the
+            // name of the first one. In a circle of modules another job can see
+            // another value, and all jobs share the table of these types. So a
+            // store takes the first member for the enum in the key.
+            let is_shared = self.has_frames();
+            let mut first_members = FxHashMap::default();
             for declaration in symbol.declarations() {
                 if declaration.kind() == SyntaxKind::EnumDeclaration {
                     for member in declaration.members() {
@@ -1082,7 +1088,14 @@ impl Checker {
                             let member_symbol = self.get_symbol_of_declaration(member);
                             let value = self.get_enum_member_value(member).value;
                             let member_type = if let Some(value) = value {
-                                self.get_enum_literal_type(value, symbol, member_symbol)
+                                let owner = if is_shared {
+                                    *first_members
+                                        .entry(LiteralValueKey::from(&value))
+                                        .or_insert(member_symbol)
+                                } else {
+                                    symbol
+                                };
+                                self.get_enum_literal_type(value, owner, member_symbol)
                             } else {
                                 self.create_computed_enum_type(member_symbol)
                             };
@@ -1118,8 +1131,8 @@ impl Checker {
         self.compute_enum_member_values(node.parent());
         let value = self.find_enum_member_links(node).value();
         if self.get_optional(value).is_nil() {
-            // A circle of enums: the running computation of the parent did not
-            // come to `node`. Who enters the circle here gets a value.
+            // The running computation of the parent did not come to `node`.
+            // Who asks for the type of the enum first gets a value.
             self.reach_limit();
         }
         self.enum_member_value(node)
@@ -1435,8 +1448,14 @@ impl Checker {
                 false,
             );
         }
+        let is_other_enum = location.parent() != declaration.parent();
+        if is_other_enum && self.is_unfinished(EnumValues(declaration.parent())) {
+            // A circle of enums. A member that has a value here has none for
+            // who enters the circle at the other enum.
+            self.reach_limit();
+        }
         let value = self.get_enum_member_value(declaration);
-        if location.parent() != declaration.parent() {
+        if is_other_enum {
             return new_result(
                 value.value,
                 value.is_syntactically_string,
