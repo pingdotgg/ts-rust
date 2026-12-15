@@ -881,12 +881,13 @@ impl Checker {
         let apparent_type = self.get_apparent_type(containing_type);
         let container = apparent_type.symbol();
         if container.is_some() {
-            let feature_map = get_feature_map();
-            if let Some(type_features) = feature_map.get(container.name().as_str()) {
-                for entry in type_features.iter() {
-                    if entry.props.iter().any(|p| *p == missing_property) {
-                        return entry.lib.to_string();
-                    }
+            for entry in get_feature_map_entries(container.name().as_str()) {
+                if entry
+                    .props
+                    .split_whitespace()
+                    .any(|p| p == missing_property)
+                {
+                    return entry.lib.to_string();
                 }
             }
         }
