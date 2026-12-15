@@ -22,14 +22,14 @@ const LEN: usize = 0;
 /// A power of two. With `FULL`, the entries have no room after `LEN`.
 const CAP: usize = 4;
 const ENTRIES: usize = 8;
-/// Nil while the map has at most `SCAN` entries. Then a table of twice the
-/// room, a power of two, of entry numbers from 1 on, or 0.
+/// For a map with room for at most `SCAN` entries, the `filter_bit` of each
+/// name. Else a table of twice the room of entry numbers from 1 on, or 0.
 const INDEX: usize = 12;
 /// The size of the object. Zeros are an empty map (`fill`).
 pub const BYTES: usize = 16;
 
-/// A map with this many entries or fewer has no index: a lookup compares
-/// each name.
+/// A map with room for this many entries or fewer has no index: a lookup
+/// compares each name.
 const SCAN: u32 = 8;
 
 /// The bit of `CAP` of a map that `fill` made. It has no effect on the size
@@ -291,6 +291,13 @@ fn first_slot(name: Atom) -> u32 {
     (name.bits().wrapping_mul(0x9E37_79B1)) >> 7
 }
 
+/// PERF: most lookups in a small map are of a scope that does not have the
+/// name. One of 32 bits answers most of them without a read of the entries.
+#[inline(always)]
+fn filter_bit(name: Atom) -> u32 {
+    1 << (first_slot(name) >> 20)
+}
+
 /// The number of slots of the index, less one.
 #[inline(always)]
 fn index_mask(map: u32) -> u32 {
@@ -300,12 +307,15 @@ fn index_mask(map: u32) -> u32 {
 /// The number of the entry with this name.
 #[inline(never)]
 fn find(map: u32, name: Atom) -> Option<u32> {
-    let len = raw::load32(map, LEN);
-    let entries = raw::load32(map, ENTRIES);
-    if len <= SCAN {
-        return (0..len).find(|&i| raw::load32(entries, i as usize * 8) == name.bits());
-    }
     let index = raw::load32(map, INDEX);
+    let entries = raw::load32(map, ENTRIES);
+    if raw::load32(map, CAP) & !FULL <= SCAN {
+        if index & filter_bit(name) == 0 {
+            return None;
+        }
+        return (0..raw::load32(map, LEN))
+            .find(|&i| raw::load32(entries, i as usize * 8) == name.bits());
+    }
     let mask = index_mask(map);
     let mut slot = first_slot(name);
     loop {
@@ -335,11 +345,18 @@ fn set(map: u32, heap: &Bump, name: Atom, value: u32) {
     let entries = raw::load32(map, ENTRIES);
     raw::store32(entries, len as usize * 8, name.bits());
     raw::store32(entries, len as usize * 8 + 4, value);
-    let index = raw::load32(map, INDEX);
-    if index != NIL {
-        put(index, index_mask(map), name, len + 1);
-    }
     raw::store32(map, LEN, len + 1);
+    add_to_index(map, name, len + 1);
+}
+
+/// `name` is the name of entry `i`, from 1.
+fn add_to_index(map: u32, name: Atom, i: u32) {
+    let index = raw::load32(map, INDEX);
+    if raw::load32(map, CAP) <= SCAN {
+        raw::store32(map, INDEX, index | filter_bit(name));
+    } else {
+        put(index, index_mask(map), name, i);
+    }
 }
 
 fn put(index: u32, mask: u32, name: Atom, i: u32) {
@@ -367,14 +384,15 @@ fn grow(map: u32, heap: &Bump, room: u32) {
 /// Sets the room of the map to `cap`, a power of two, and makes its index.
 fn make_index(map: u32, heap: &Bump, cap: u32) {
     raw::store32(map, CAP, cap);
-    if cap > SCAN {
-        let index = heap.alloc_bytes(cap as usize * 8);
-        let entries = raw::load32(map, ENTRIES);
-        for i in 0..raw::load32(map, LEN) {
-            let name = Atom::of(raw::load32(entries, i as usize * 8));
-            put(index, cap * 2 - 1, name, i + 1);
-        }
-        raw::store32(map, INDEX, index);
+    let index = if cap > SCAN {
+        heap.alloc_bytes(cap as usize * 8)
+    } else {
+        0
+    };
+    raw::store32(map, INDEX, index);
+    let entries = raw::load32(map, ENTRIES);
+    for i in 0..raw::load32(map, LEN) {
+        add_to_index(map, Atom::of(raw::load32(entries, i as usize * 8)), i + 1);
     }
 }
 

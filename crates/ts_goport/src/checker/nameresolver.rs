@@ -273,10 +273,20 @@ impl NameResolver for Checker {
 const NAME_CONST: Known = Known::new("const");
 const NAME_ARGUMENTS: Known = Known::new("arguments");
 
-/// The kinds that most steps of `resolve` pass: nodes with no locals and with
-/// no case in the loop.
-static PASSED: [bool; 512] = {
-    let kinds = [
+/// What `resolve` does at a node: `ALL` tests, only the lookup in the locals
+/// (`SCOPE`), or nothing (`PASS`).
+// PERF: most steps pass, and most of the others are blocks.
+static STEPS: [u8; 512] = {
+    let scopes = [
+        SyntaxKind::Block,
+        SyntaxKind::CaseBlock,
+        SyntaxKind::CatchClause,
+        SyntaxKind::ForStatement,
+        SyntaxKind::ForInStatement,
+        SyntaxKind::ForOfStatement,
+        SyntaxKind::MappedType,
+    ];
+    let passed = [
         SyntaxKind::Identifier,
         SyntaxKind::QualifiedName,
         SyntaxKind::PropertySignature,
@@ -329,14 +339,22 @@ static PASSED: [bool; 512] = {
         SyntaxKind::JsxAttribute,
         SyntaxKind::JsxExpression,
     ];
-    let mut table = [false; 512];
+    let mut steps = [ALL; 512];
     let mut i = 0;
-    while i < kinds.len() {
-        table[kinds[i].0 as usize] = true;
+    while i < passed.len() {
+        steps[passed[i].0 as usize] = PASS;
         i += 1;
     }
-    table
+    i = 0;
+    while i < scopes.len() {
+        steps[scopes[i].0 as usize] = SCOPE;
+        i += 1;
+    }
+    steps
 };
+const ALL: u8 = 0;
+const SCOPE: u8 = 1;
+const PASS: u8 = 2;
 
 impl Checker {
     /// Go `c.resolveName`: `Resolve` of the resolver of createNameResolver.
@@ -406,7 +424,14 @@ pub fn resolve<R: NameResolver>(
     let original_location = location; // needed for did-you-mean error reporting, which gathers candidates starting from the original location
     let name_is_const = name == NAME_CONST;
     'loop_: while location.is_some() {
-        if PASSED[location.kind().0 as usize] {
+        let step = STEPS[location.kind().0 as usize];
+        if step != ALL {
+            if step == SCOPE && location.locals().is_some() {
+                result = c.lookup(location.locals(), name, meaning, lookup);
+                if result.is_some() {
+                    break;
+                }
+            }
             last_location = location;
             location = location.parent();
             continue;

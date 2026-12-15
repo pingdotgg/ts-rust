@@ -664,6 +664,17 @@ pub mod raw {
         }
     }
 
+    /// `publish32` for two fields that are neighbors, the first in the low
+    /// half of `value`. False when one of them is not 0: then nothing changes.
+    #[inline]
+    #[must_use]
+    pub fn publish64(h: u32, offset: usize, value: u64) -> bool {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at64(h, offset)
+            .compare_exchange(0, value, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
+    }
+
     /// Sets `bits` in a word that other threads can change too.
     #[inline(always)]
     pub fn or32(h: u32, offset: usize, bits: u32) {
