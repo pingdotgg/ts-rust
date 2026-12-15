@@ -17,15 +17,18 @@
 //! - It read no lazy field without a value and wrote none (`lazy::touches`).
 //!   This is also the note of code that reads another value that can still
 //!   change: the type of an inference that is not fixed, the cache of an
-//!   active mapper, a circular answer, an empty variance list.
+//!   active mapper, a circular answer, an empty variance list. A reported
+//!   error counts too (`Checker::keeps_errors`).
 //! - No computation was open that shows a part of its result before its end
 //!   (`open`): the members of an anonymous or mapped type, a flag before its
-//!   answer, a field with a first value that is replaced.
+//!   answer, a field with a first value that is replaced. When such a
+//!   computation does much other work, only the work that reads the part is
+//!   not kept (`open_record`, `read`).
 //! - It made nothing in the heap, instantiated nothing, checked no
-//!   expression, reported nothing and set no reliability flag. All types,
-//!   symbols, signatures, mappers and their lists live in the heap. It took
-//!   no type id either: a kept union call takes one for the origin type that
-//!   Go makes (`UnionCalls`).
+//!   expression and set no reliability flag. All types, symbols, signatures,
+//!   mappers and their lists live in the heap. It took no type id either: a
+//!   kept union call takes one for the origin type that Go makes
+//!   (`UnionCalls`).
 //! - Since then no value was replaced (`lazy::changes`). Go writes many
 //!   lazy fields again when the computation of the value asked for the same
 //!   field, and the last write stays.
@@ -271,6 +274,9 @@ impl Checker {
         self.infer_memo.forget_changed();
         if let Some(&(start, end)) = self.infer_memo.actions.get(&call) {
             self.infer_memo.replays += 1;
+            // What the kept action read does not change before the last call:
+            // only a computation that was open then can replace it, and that
+            // one goes on after these calls.
             for i in start..end {
                 let (call, action) = self.infer_memo.calls[i as usize];
                 (n.priority, n.contravariant, n.bivariant) =
