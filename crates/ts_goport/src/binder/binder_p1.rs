@@ -351,13 +351,8 @@ impl NodeBindRecords {
         } else if nil {
             return;
         } else {
-            let flow_node = if word == 0 {
-                FlowNodeId::NIL
-            } else {
-                FlowNodeId::of(word)
-            };
             self.extras.push(NodeBindExtra {
-                flow_node,
+                flow_node: crate::ast::flow_of_bind_word(word),
                 ..NodeBindExtra::NONE
             });
             let extra = u32::try_from(self.extras.len()).expect("binder extras");
@@ -376,9 +371,8 @@ impl NodeBindRecords {
         if word & crate::ast::BIND_EXTRA != 0 {
             self.extras[(word & !crate::ast::BIND_EXTRA) as usize - 1].flow_node = flow;
         } else {
-            // The heap of a process stays under 2^31 units (16 GiB).
-            assert_eq!(flow.bits() & crate::ast::BIND_EXTRA, 0, "heap too large");
-            self.records.set_bind_word(index, flow.bits());
+            self.records
+                .set_bind_word(index, crate::ast::bind_word_of_flow(flow));
         }
     }
 
@@ -2394,7 +2388,8 @@ mod tests {
             .map(|index| {
                 let (symbol, flags, word) = records.node_fields(index)?;
                 let word = if word & crate::ast::BIND_EXTRA == 0 {
-                    place(word).map_or(0, |flow| flow as u32 + 1)
+                    let flow = crate::ast::flow_of_bind_word(word);
+                    place(flow.bits()).map_or(0, |flow| flow as u32 + 1)
                 } else {
                     word
                 };

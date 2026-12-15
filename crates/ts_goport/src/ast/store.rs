@@ -613,14 +613,13 @@ impl SlotChildren {
 /// - `up` of a node slot: the parent code in the low half (`ParentCode`),
 ///   and the Go symbol (`SymbolId`) in the high half, 0 before the bind.
 ///   `up` of the nil slot or an alias slot: the whole target `Node`.
-/// - `bind` without `BIND_EXTRA`: the low half of the Go
-///   `FlowNodeData().FlowNode` (the flow node is in the same file; 0 is
-///   nil). With `BIND_EXTRA`: the other bits are the index + 1 of the
-///   binder fields of the node in `FileNodeBind` (`NodeBindExtra`), which
-///   hold its flow node too. AST node records, step 4: `bind` of the nil
-///   slot (slot 0) is the owner, the file id of the block
-///   (`block_is_owned`). The publish writes it; the bind never writes the
-///   nil slot.
+/// - `bind` without `BIND_EXTRA`: the Go `FlowNodeData().FlowNode`
+///   (`flow_of_bind_word`; 0 is nil). With `BIND_EXTRA`: the other bits are
+///   the index + 1 of the binder fields of the node in `FileNodeBind`
+///   (`NodeBindExtra`), which hold its flow node too. AST node records,
+///   step 4: `bind` of the nil slot (slot 0) is the owner, the file id of
+///   the block (`block_is_owned`). The publish writes it; the bind never
+///   writes the nil slot.
 ///
 /// Only the parse and the bind write a record. The bind writes after the
 /// publish, and changes only `flags` (it ORs in the bits it adds, so the
@@ -670,6 +669,30 @@ const _: () = assert!(super::node::BINDER_ADDED_FLAGS.0 & NodeRecord::RECORD_BIT
 /// The bit of a `NodeRecord::bind` word that holds an extras index
 /// (`NodeBindExtra`), not a flow node.
 pub const BIND_EXTRA: u32 = 1 << 31;
+
+/// A handle of a 32-bit target counts bytes, so its low 3 bits are 0. The
+/// `bind` word has no room for them: with them, a heap of 2 GiB sets
+/// `BIND_EXTRA`.
+const FLOW_SHIFT: u32 = if cfg!(target_pointer_width = "64") {
+    0
+} else {
+    3
+};
+
+/// The `bind` word that holds `flow`.
+#[inline]
+pub fn bind_word_of_flow(flow: FlowNodeId) -> u32 {
+    let word = flow.bits() >> FLOW_SHIFT;
+    // The heap of a process stays under 2^31 units (16 GiB).
+    assert_eq!(word & BIND_EXTRA, 0, "heap too large");
+    word
+}
+
+/// The flow node in a `bind` word without `BIND_EXTRA`.
+#[inline]
+pub fn flow_of_bind_word(word: u32) -> FlowNodeId {
+    FlowNodeId::of(word << FLOW_SHIFT)
+}
 
 // The owner word (`NodeRecord::owner_word`) is a file id.
 const _: () = assert!(FILE_ID_LIMIT <= 1 << 31);
@@ -5828,8 +5851,8 @@ impl BindRecords {
             .then(|| (record.symbol(), record.flags(), record.bind_word()))
     }
 
-    /// Writes the `bind` word of slot `index`: a flow node of the file (its
-    /// low half) or an extras index with `BIND_EXTRA`. Never the nil slot,
+    /// Writes the `bind` word of slot `index`: a flow node of the file
+    /// (`bind_word_of_flow`) or an extras index with `BIND_EXTRA`. Never the nil slot,
     /// whose `bind` is the owner word (checked in release builds too).
     #[inline]
     pub fn set_bind_word(self, index: usize, word: u32) {

@@ -2664,7 +2664,7 @@ impl Node {
     #[must_use]
     pub fn flow_node(self) -> FlowNodeId {
         match frozen_store_bind_word(self) {
-            Some(word) if word & BIND_EXTRA == 0 => FlowNodeId::of(word),
+            Some(word) if word & BIND_EXTRA == 0 => flow_of_bind_word(word),
             Some(_) => self.bind_extra(|e| e.flow_node),
             None => self.bind_miss().flow_node,
         }
