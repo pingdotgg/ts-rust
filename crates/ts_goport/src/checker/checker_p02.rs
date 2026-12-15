@@ -310,8 +310,6 @@ impl Checker {
         self.is_string_index_signature_only_type = Rc::new(|c: &mut Checker, t: TypeId| -> bool {
             c.is_string_index_signature_only_type_worker(t)
         });
-        self.mark_node_assignments =
-            Rc::new(|c: &mut Checker, node: Node| -> bool { c.mark_node_assignments_worker(node) });
         self.compare_types_assignable = Rc::new(
             |c: &mut Checker, s: TypeId, t: TypeId, report_errors: bool| -> Ternary {
                 c.compare_types_assignable_worker(s, t, report_errors)

@@ -283,6 +283,11 @@ impl Default for Links {
 }
 
 impl Links {
+    /// The number of the checker, from 1.
+    pub(crate) fn number(&self) -> u32 {
+        self.state / CHECKER
+    }
+
     /// The links of `symbol`. Gives no id: Go's other stores have the
     /// pointer of the symbol as the key.
     #[inline]
