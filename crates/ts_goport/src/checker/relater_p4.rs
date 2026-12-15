@@ -718,7 +718,7 @@ impl Checker {
                 // We stop relating if we reach 100 levels of nesting. This is a backstop to catch infinite recursion
                 // that wasn't caught by isDeeplyNestedType. It will also stop relating types that truly are over 100
                 // levels deep, but those are exceedingly rare.
-                self.depends_on(rb.maybe_times[0]);
+                self.depends_on(rb.maybe_keys[0].1);
                 self.end(frame);
                 return Ternary::MAYBE;
             }
@@ -775,7 +775,7 @@ impl Checker {
                     ],
                 );
             }
-            self.depends_on(r.borrow().maybe_times[0]);
+            self.depends_on(r.borrow().maybe_keys[0].1);
             Ternary::MAYBE
         } else {
             _trace = self.tracer.map(|tr| {
@@ -844,7 +844,7 @@ impl Checker {
         let rb = &mut *guard;
         let maybe_start = maybe_start as usize;
         if mark_all_as_succeeded {
-            for &key in &rb.maybe_keys[maybe_start..] {
+            for &(key, _) in &rb.maybe_keys[maybe_start..] {
                 self.set(
                     Related(rb.kind, key),
                     RelationComparisonResult::SUCCEEDED | propagating_variance_flags,
@@ -1536,7 +1536,7 @@ impl Checker {
                 self.is_deeply_nested_relater_type(target, &rb.target_stack, &mut rb.target_ids, 10)
             };
             if nested {
-                self.depends_on(r.borrow().maybe_times[0]);
+                self.depends_on(r.borrow().maybe_keys[0].1);
                 return Ternary::MAYBE;
             }
             let c = target.as_conditional_type();
@@ -1859,7 +1859,7 @@ impl Checker {
                 self.is_deeply_nested_relater_type(source, &rb.source_stack, &mut rb.source_ids, 10)
             };
             if nested {
-                self.depends_on(r.borrow().maybe_times[0]);
+                self.depends_on(r.borrow().maybe_keys[0].1);
                 return Ternary::MAYBE;
             }
             if target_flags.intersects(TypeFlags::CONDITIONAL) {

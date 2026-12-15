@@ -1290,9 +1290,8 @@ pub struct Relater {
     pub error_node: Node,
     pub error_chain: Option<Rc<ErrorChain>>,
     pub related_info: RelatedInfo,
-    pub maybe_keys: Vec<RelationKey>,
-    /// The start of the comparison of each key.
-    pub maybe_times: Vec<Time>,
+    /// The keys, and when the comparison of each one began.
+    pub maybe_keys: Vec<(RelationKey, Time)>,
     // PORT: perf. Go keeps the set in sync with `maybeKeys` at all times.
     // Here it is empty while `maybe_keys.len() <= MAYBE_KEYS_SCAN_LIMIT` and
     // holds exactly the stack keys above that. Use `maybe_key_time`,
@@ -1349,8 +1348,8 @@ impl Relater {
         if self.maybe_keys.len() > MAYBE_KEYS_SCAN_LIMIT && !self.maybe_keys_set.contains(key) {
             return None;
         }
-        let at = self.maybe_keys.iter().position(|maybe| maybe == key)?;
-        Some(self.maybe_times[at])
+        let found = self.maybe_keys.iter().find(|maybe| maybe.0 == *key)?;
+        Some(found.1)
     }
 
     // PORT: perf. Replaces the Go `maybeKeys` append and `maybeKeysSet.Add`
@@ -1358,11 +1357,11 @@ impl Relater {
     // push that crosses the limit fills it with every stack key.
     #[inline]
     pub fn push_maybe_key(&mut self, key: RelationKey, time: Time) {
-        self.maybe_times.push(time);
-        self.maybe_keys.push(key);
+        self.maybe_keys.push((key, time));
         let len = self.maybe_keys.len();
         if len == MAYBE_KEYS_SCAN_LIMIT + 1 {
-            self.maybe_keys_set.extend(self.maybe_keys.iter().copied());
+            let keys = self.maybe_keys.iter().map(|maybe| maybe.0);
+            self.maybe_keys_set.extend(keys);
         } else if len > MAYBE_KEYS_SCAN_LIMIT {
             self.maybe_keys_set.insert(key);
         }
@@ -1376,12 +1375,11 @@ impl Relater {
         if maybe_start <= MAYBE_KEYS_SCAN_LIMIT {
             clear_maybe_keys_set(&mut self.maybe_keys_set);
         } else {
-            for key in &self.maybe_keys[maybe_start..] {
+            for (key, _) in &self.maybe_keys[maybe_start..] {
                 self.maybe_keys_set.remove(key);
             }
         }
         self.maybe_keys.truncate(maybe_start);
-        self.maybe_times.truncate(maybe_start);
         self.debug_check_maybe_keys();
     }
 
@@ -1394,7 +1392,7 @@ impl Relater {
                 debug_assert!(
                     self.maybe_keys
                         .iter()
-                        .all(|key| self.maybe_keys_set.contains(key))
+                        .all(|(key, _)| self.maybe_keys_set.contains(key))
                 );
             }
         }
@@ -1434,7 +1432,6 @@ impl Checker {
                 error_chain,
                 related_info,
                 maybe_keys,
-                maybe_times,
                 maybe_keys_set,
                 source_stack,
                 target_stack,
@@ -1452,7 +1449,6 @@ impl Checker {
             *error_chain = None;
             related_info.clear();
             maybe_keys.clear();
-            maybe_times.clear();
             // PORT: resetMaybeStack usually removed every key already.
             clear_maybe_keys_set(maybe_keys_set);
             source_stack.clear();

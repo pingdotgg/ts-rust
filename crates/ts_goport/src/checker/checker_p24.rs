@@ -202,7 +202,7 @@ impl Checker {
             name,
             without_augment: skip_object_function_property_augment,
         };
-        let mut prop = self.get(slot);
+        let mut prop = self.get_private(slot);
         if prop.is_some() {
             return prop;
         }
@@ -704,8 +704,7 @@ impl Checker {
         if object_flags.intersects(ObjectFlags::MAPPED) {
             // PERF: the cached apparent type of a mapped type returns here,
             // without the call that would read it.
-            let cached = self.get(t.as_mapped_type().resolved_apparent_type());
-            if cached.is_some() {
+            if let Some(cached) = t.as_mapped_type().resolved_apparent_type().ready() {
                 return cached;
             }
             return self.get_apparent_type_of_mapped_type(t);
@@ -1122,8 +1121,7 @@ impl Checker {
             if !t.object_flags().intersects(ObjectFlags::MAPPED) {
                 return t;
             }
-            let cached = self.get(t.as_mapped_type().resolved_apparent_type());
-            if cached.is_some() {
+            if let Some(cached) = t.as_mapped_type().resolved_apparent_type().ready() {
                 return self.get_reduced_type(cached);
             }
         }
@@ -1134,16 +1132,17 @@ impl Checker {
         // this returns without the calls (property lookups in the
         // intersection constituents of large unions).
         if t.flags().intersects(TypeFlags::INTERSECTION)
-            && !t.object_flags().intersects(ObjectFlags::MAPPED)
-            && self.get(ReducedIntersection(t)) == t
+            && (t.object_flags()
+                & (ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED
+                    | ObjectFlags::IS_NEVER_INTERSECTION
+                    | ObjectFlags::MAPPED))
+                == ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED
+            && let Some(cached) = t.as_intersection_type().resolved_apparent_type().ready()
         {
-            let cached = self.get(t.as_intersection_type().resolved_apparent_type());
             if cached == t {
                 return t;
             }
-            if cached.is_some() {
-                return self.get_reduced_type(cached);
-            }
+            return self.get_reduced_type(cached);
         }
         // Since getApparentType may return a non-reduced union or intersection type, we need to perform
         // type reduction both before and after obtaining the apparent type. For example, given a type parameter
@@ -1733,7 +1732,9 @@ impl Checker {
                 Some(key) => cache.aliased.get(key),
             };
             if let Some(&cached_type) = cached {
-                self.depends_on(cache.low);
+                if cache.low != FINAL {
+                    self.depends_on(cache.low);
+                }
                 return cached_type;
             }
             cache_key = Some((cache_index, alias_key));
@@ -1754,7 +1755,9 @@ impl Checker {
             Some((cache_index, alias_key)) => {
                 let low = self.low();
                 let cache = &mut self.active_type_mappers_caches[cache_index];
-                cache.low = cache.low.min(low);
+                if low != FINAL {
+                    cache.low = cache.low.min(low);
+                }
                 match alias_key {
                     None => cache.insert_plain(t, result),
                     Some(key) => {

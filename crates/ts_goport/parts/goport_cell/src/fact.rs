@@ -77,6 +77,17 @@ impl<T: Word> Fact<T> {
         })
     }
 
+    /// The value that all threads see, without a wait: `None` when it is nil
+    /// or when a thread commits it now. A fast path reads it, and `published`
+    /// after it.
+    #[inline(always)]
+    #[must_use]
+    pub fn ready(self) -> Option<T> {
+        let value = self.load();
+        // One test for both: `NIL` is 0 and `BUSY` is the largest number.
+        (value.wrapping_add(1) > 1).then(|| T::from_bits(value))
+    }
+
     /// Sets the value when it is still nil. Returns the value that the fact
     /// then has: all threads get the first one.
     ///

@@ -1126,8 +1126,7 @@ impl Checker {
         );
         if flags.intersects(TYPED) {
             // On a miss, that read also finds a private value.
-            let t = self.value_symbol_links(symbol).resolved_type().published();
-            if t.is_some() {
+            if let Some(t) = self.value_symbol_links(symbol).resolved_type().ready() {
                 return t;
             }
         }

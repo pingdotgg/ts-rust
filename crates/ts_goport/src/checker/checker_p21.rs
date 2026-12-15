@@ -251,14 +251,15 @@ impl Checker {
             }
             i -= 1;
         }
-        self.depends_on_hidden_resolution(target, property_name, i);
+        if self.has_frames() {
+            self.depends_on_hidden_resolution(target, property_name, i);
+        }
         -1
     }
 
     /// The search above did not reach the entries up to `last`. When one of
     /// them is the one that it looked for, a computation that starts now
     /// would find another answer than one that starts later.
-    #[inline]
     fn depends_on_hidden_resolution(
         &self,
         target: TypeSystemEntity,
@@ -903,7 +904,7 @@ impl Checker {
     // dispatch below is out of line.
     #[inline]
     pub fn resolve_structured_type_members(&mut self, t: TypeId) -> TypeId {
-        if Members(t).load(self).is_nil() {
+        if Members(t).load(self).is_none() {
             self.resolve_structured_type_members_slow(t);
         }
         t.as_structured_type()
