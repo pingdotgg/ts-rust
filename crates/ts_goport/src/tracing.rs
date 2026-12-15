@@ -206,6 +206,12 @@ impl From<&'static str> for Arg {
     }
 }
 
+impl From<&crate::frontend::tspath::Path> for Arg {
+    fn from(value: &crate::frontend::tspath::Path) -> Self {
+        Arg::Str(Cow::Borrowed(value.as_str()))
+    }
+}
+
 impl From<String> for Arg {
     fn from(value: String) -> Self {
         Arg::Str(Cow::Owned(value))
@@ -704,9 +710,10 @@ impl Tracing {
 /// A trace event that has begun. It ends when it drops (Go calls the
 /// function that `Push` returns).
 ///
-/// PORT: the state is boxed so an `Option<Pop>` is one word on the stack of
-/// the recursive checker functions that hold one.
+/// PORT: the state is boxed so a `Pop` is one word on the stack of the
+/// recursive checker functions that hold one. The default is no event.
 #[must_use = "the trace event ends when this value drops; bind it to a named variable"]
+#[derive(Default)]
 pub struct Pop(Option<Box<PopState>>);
 
 struct PopState {
@@ -1392,7 +1399,8 @@ fn get_location(node: Node) -> Option<Location> {
     let (end_line, end_char) = get_ecma_line_and_utf16_character_of_position(file, node.end());
 
     Some(Location {
-        path: crate::frontend::tspath::to_path(source_file_file_name(file), "", false).0,
+        path: crate::frontend::tspath::to_path(source_file_file_name(file), "", false)
+            .into_string(),
         start: Some(LineAndChar {
             line: start_line + 1,
             character: start_char + 1,

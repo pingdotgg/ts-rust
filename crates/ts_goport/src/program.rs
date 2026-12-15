@@ -17,7 +17,7 @@
 
 use crate::execute::tsc::compile::CompileTimes;
 use crate::frontend::parser::ExternalModuleIndicatorOptions;
-use crate::frontend::tspath;
+use crate::frontend::tspath::{self, Path};
 use crate::gostd::{Context, context};
 use crate::prelude::*;
 use std::borrow::Cow;
@@ -163,10 +163,14 @@ pub fn wait_for_background_releases() {
 /// queue of each worker. Only the loading thread has pools, one for each
 /// program version (`POOLS`).
 struct CheckerPool {
-    #[cfg(not(target_family = "wasm"))]
-    workers: Vec<crate::gostd::chan::Sender<Job>>,
+    /// Before `workers`, because the process exit drops the pool: it must
+    /// detach the threads while they wait for a job. The end of `workers`
+    /// ends them, and glibc `pthread_detach` reads the memory of a thread
+    /// that frees its stack at that moment (SIGSEGV).
     #[cfg(not(target_family = "wasm"))]
     threads: Vec<std::thread::JoinHandle<()>>,
+    #[cfg(not(target_family = "wasm"))]
+    workers: Vec<crate::gostd::chan::Sender<Job>>,
     /// wasm has one thread: the checkers stay on the loading thread, and
     /// each job runs when it is sent (`send_thread_job`).
     #[cfg(target_family = "wasm")]
@@ -179,6 +183,9 @@ struct CheckerPool {
     split: Option<fast_check::Split>,
     /// Fast mode: the first check pass.
     pass: Option<Arc<fast_check::Pass>>,
+    /// Fast mode: a checker had a job before the first check pass (the
+    /// signatures of an incremental build), so the checkers are not equal.
+    worked: bool,
 }
 
 impl CheckerPool {
@@ -272,8 +279,9 @@ impl CheckerPool {
 /// Each thread starts from a `WorkerSeed`, like a checker worker.
 #[cfg(not(target_family = "wasm"))]
 struct EmitPool {
-    sender: EmitPoolSender,
+    /// Before `sender`, as in `CheckerPool`.
     threads: Vec<std::thread::JoinHandle<()>>,
+    sender: EmitPoolSender,
 }
 
 /// The jobs that wait for a thread of an emit pool.
@@ -610,6 +618,12 @@ impl VersionTables {
         }
     }
 
+    fn go(&self) -> &go_frontend::GoSharedState {
+        self.go
+            .as_ref()
+            .expect("Go frontend data of an alias resolver program")
+    }
+
     /// The length of a table with an entry for each id of a program file.
     fn file_id_limit(&self) -> usize {
         let ids = self.source_files.iter().map(|file| file.file_index());
@@ -901,12 +915,7 @@ fn go_frontend() -> Option<Rc<crate::frontend::compiler::NewProgram>> {
 /// (`VersionTables::go`). Panics for an alias resolver program, which has
 /// none.
 fn with_go<R>(f: impl FnOnce(&go_frontend::GoSharedState) -> R) -> R {
-    with_tables(|tables| {
-        f(tables
-            .go
-            .as_ref()
-            .expect("Go frontend data of an alias resolver program"))
-    })
+    with_tables(|tables| f(tables.go()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1090,28 +1099,33 @@ pub fn bind_all() {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let unbound: Vec<Node> = program
+        let mut files: Vec<Node> = program
             .source_files()
             .filter(|file| file.file_bind.get().is_none())
             .map(|file| file.root)
             .collect();
+        for file in std::mem::take(&mut *bound_after_parse()) {
+            file.install();
+        }
+        let new_files = files.clone();
+        files.retain(|&file| !source_file_is_bound(file));
         if program.single_threaded() {
             // Go `core.singleThreadedWorkGroup` runs the queued binds
             // last-queued-first (core/workgroup.go:67).
-            for &file in unbound.iter().rev() {
+            for &file in files.iter().rev() {
                 let _trace = trace_bind_source_file(file);
                 bind_source_file(file);
             }
         } else {
             early
-                .get_or_insert_with(|| BindThreads::start(&unbound))
+                .get_or_insert_with(|| BindThreads::start(&files))
                 .finish();
             // The files that an early bind did not have.
-            for &file in &unbound {
+            for &file in &files {
                 bind_source_file(file);
             }
         }
-        give_private_name_class_ids(&unbound);
+        give_private_name_class_ids(&new_files);
         // Every program file is bound now, by this program or an earlier
         // one (a kept parse): mark the program bound, so its include
         // processor reads the bound CommonJS indicator from here on
@@ -1150,14 +1164,14 @@ fn trace_bind_source_file(file: Node) -> Option<crate::tracing::Pop> {
         tr.push(
             crate::tracing::Phase::Bind,
             "bindSourceFile",
-            vec![("path", source_file_info(file).path().to_string().into())],
+            vec![("path", source_file_info(file).path().into())],
             true,
         )
     })
 }
 
 /// Number of bind threads for `files` files to bind:
-/// `ThreadBudget::threads` of the last program load on this thread
+/// `ThreadBudget::bind_threads` of the last program load on this thread
 /// (`note_program_load`). On `WIDE_CORES` physical cores (`wide_cores`), a
 /// load with at least `WIDE_BIND_FILES` files to bind binds as a large load.
 /// `GOPORT_BIND_THREADS` sets it (below 2 binds serially).
@@ -1180,7 +1194,7 @@ fn bind_thread_count(files: usize) -> usize {
         return count;
     }
     let large = LARGE_LOAD.get() || files >= WIDE_BIND_FILES && wide_cores();
-    ThreadBudget::current().threads(large)
+    ThreadBudget::current().bind_threads(large)
 }
 
 #[cfg(test)]
@@ -1203,8 +1217,8 @@ const WIDE_BIND_FILES: usize = 300;
 // PERF (perf9 round 3, effect R3-E1): root tasks are query 27, hono 190,
 // elysia 241, zod 324 and effect 459. At 16 threads, 7 parse workers
 // parsed effect 12 ms and zod 9 ms faster than 4, and hono in the same
-// time. A load that is not large parses on up to 8 threads too
-// (`ThreadBudget::threads`).
+// time. A load that is not large parses on up to 12 threads
+// (`ThreadBudget::ONE_PROGRAM`).
 const LARGE_LOAD_ROOT_TASKS: usize = 128;
 
 thread_local! {
@@ -1215,7 +1229,7 @@ thread_local! {
 
 /// Records whether a program load on this thread with `root_tasks` root
 /// tasks is large, and returns it. A large load can get more parse and bind
-/// threads (`ThreadBudget::threads`). Call it when the load starts.
+/// threads (`ThreadBudget`). Call it when the load starts.
 pub(crate) fn note_program_load(root_tasks: usize) -> bool {
     let large = root_tasks >= LARGE_LOAD_ROOT_TASKS;
     LARGE_LOAD.set(large);
@@ -1352,21 +1366,26 @@ fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
 /// a program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThreadBudget {
+    /// The parse threads of a load on enough cores.
+    parse: usize,
     /// When the process may run on `WIDE_CORES` physical cores
     /// (`wide_cores`), a large load (`note_program_load`) parses and binds
-    /// on `WIDE_CORES` threads instead of `LOAD_THREADS`.
+    /// on `WIDE_CORES` threads instead of `parse` and `BIND_THREADS`.
     widen: bool,
 }
 
 static THREAD_BUDGET: OnceLock<ThreadBudget> = OnceLock::new();
 
-/// The parse and bind threads of a load on enough cores.
-const LOAD_THREADS: usize = 8;
+/// The bind threads of a program on enough cores.
+const BIND_THREADS: usize = 8;
 
 impl ThreadBudget {
     /// A process that loads several programs at once (`goport_build`: about
     /// 20 threads per program), and a process that installs no budget.
-    pub const WIDE: ThreadBudget = ThreadBudget { widen: false };
+    pub const WIDE: ThreadBudget = ThreadBudget {
+        parse: 8,
+        widen: false,
+    };
 
     /// A process that loads one program (`tsgo`, `goport`).
     // PERF (perf10 fix #4, effect-highcore.md section 8, env runs on dbook,
@@ -1381,19 +1400,35 @@ impl ThreadBudget {
     // [-3.21, -2.07] and emit -2.47 [-2.94, -2.08], at 16 and 32 threads
     // -2.4 to -2.7 ms, peak RSS -1.5 MiB. 15 workers and 16 bind threads
     // were slower there than 7 and 8 (-1.6 against -2.6 ms).
+    // PERF (load): since then the loading thread only joins the files that
+    // the workers loaded (`FilesParser`), so 11 workers parse. On 16 cores
+    // this is 3 ms faster than 7 for packages/server of tRPC, and as fast
+    // for its smaller packages.
     // PERF (progstart1): the physical cores are read at the first large
-    // load (`threads`), not here at process start: on 16 CPUs or more that
+    // load (`limit`), not here at process start: on 16 CPUs or more that
     // is one sysfs file per core, which `tsgo --version` and small projects
     // do not need.
-    pub const ONE_PROGRAM: ThreadBudget = ThreadBudget { widen: true };
+    pub const ONE_PROGRAM: ThreadBudget = ThreadBudget {
+        parse: 12,
+        widen: true,
+    };
 
-    /// The threads that parse a program (the loading thread included), or
-    /// bind it: one per core, up to the limit.
+    /// The threads that load a program, the loading thread included: one
+    /// per core, up to the limit.
     pub fn threads(self, large: bool) -> usize {
+        self.limit(large, self.parse)
+    }
+
+    /// The threads that bind a program: one per core, up to the limit.
+    fn bind_threads(self, large: bool) -> usize {
+        self.limit(large, BIND_THREADS)
+    }
+
+    fn limit(self, large: bool, count: usize) -> usize {
         available_cores().min(if large && self.widen && wide_cores() {
             WIDE_CORES
         } else {
-            LOAD_THREADS
+            count
         })
     }
 
@@ -1414,6 +1449,12 @@ struct BindQueue {
     /// The files, largest first, so a large file does not end the bind late.
     files: Vec<Node>,
     next: AtomicUsize,
+    /// True when `bind_all` waits: from then on each thread installs the
+    /// files that it bound.
+    // PERF: the install touches several cache lines of each file. With the
+    // old AST, one thread needed 7 ms for the 11,000 files of VS Code, after
+    // the bind.
+    install: AtomicBool,
 }
 
 impl BindQueue {
@@ -1423,15 +1464,20 @@ impl BindQueue {
         BindQueue {
             files,
             next: AtomicUsize::new(0),
+            install: AtomicBool::new(false),
         }
     }
 
-    /// Binds files until none is left. The caller installs them.
+    /// Binds files until none is left. The caller installs those that it
+    /// gets.
     fn run(&self) -> Vec<BoundFile> {
         let mut bound = Vec::new();
         while let Some(&file) = self.files.get(self.next.fetch_add(1, Ordering::Relaxed)) {
             let _trace = trace_bind_source_file(file);
             bound.push(bind_source_file_detached(file));
+        }
+        if self.install.load(Ordering::Acquire) {
+            bound.drain(..).for_each(BoundFile::install);
         }
         bound
     }
@@ -1468,10 +1514,11 @@ impl BindThreads {
         BindThreads { queue, threads }
     }
 
-    /// Binds the files that are left on this thread too, waits for the
-    /// threads and installs every file. Raises a panic of a bind thread on
-    /// this thread.
+    /// Binds the files that are left on this thread too, and waits until every
+    /// file is bound and installed. Raises a panic of a bind thread on this
+    /// thread.
     fn finish(&mut self) {
+        self.queue.install.store(true, Ordering::Release);
         // The bind threads do not read the shared state that the program
         // makes on first use (the symlink cache), so this thread builds it
         // while they bind. A later seed (the checker pool) finds it built.
@@ -1501,11 +1548,66 @@ impl BindThreads {
     }
 }
 
+/// True for the load of a one-program `tsc` process: a file is bound right
+/// after its parse (`bind_after_parse`).
+static BIND_AFTER_PARSE: AtomicBool = AtomicBool::new(false);
+
+/// The files that `bind_after_parse` bound. `bind_all` installs them.
+static BOUND_AFTER_PARSE: Mutex<Vec<BoundFile>> = Mutex::new(Vec::new());
+
+fn bound_after_parse() -> std::sync::MutexGuard<'static, Vec<BoundFile>> {
+    BOUND_AFTER_PARSE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// True when this process has no early bind: `GOPORT_EARLY_BIND=0`.
+fn early_bind_is_off() -> bool {
+    std::env::var_os("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
+}
+
+/// Turns `bind_after_parse` on. Call it before the one load of a `tsc`
+/// process with `options`.
+pub(crate) fn start_bind_after_parse(options: &CompilerOptions) {
+    // A trace has the binds that `bind_all` makes. On wasm the stack is
+    // smaller, and `bind_after_parse` cannot catch a panic.
+    let on =
+        !cfg!(target_family = "wasm") && options.generate_trace.is_empty() && !early_bind_is_off();
+    BIND_AFTER_PARSE.store(on, Ordering::Relaxed);
+}
+
+pub(crate) fn binds_after_parse() -> bool {
+    BIND_AFTER_PARSE.load(Ordering::Relaxed)
+}
+
+/// Binds `file`, which this thread just parsed and no other code has seen,
+/// when `binds_after_parse`. False: it has a part of the binder output, so
+/// the caller must parse it again. `bind_all` binds that parse.
+// PERF: the nodes are still in the cache of this core. At the end of the
+// load each one is a cache miss (VS Code, one thread: 4% of all cycles).
+// PORT: not in Go. `start_early_bind` says why the output is the same. Go
+// binds no file when one has a syntax error, so the first one ends this.
+#[must_use]
+pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
+    if !binds_after_parse() {
+        return true;
+    }
+    if !file.diagnostics.is_empty() || !file.js_diagnostics.is_empty() {
+        BIND_AFTER_PARSE.store(false, Ordering::Relaxed);
+        return true;
+    }
+    let bound = bind_new_source_file(file.root);
+    let done = bound.is_some();
+    bound_after_parse().extend(bound);
+    done
+}
+
 /// Starts the parallel bind of `program_files`, the files of a one-program
 /// `tsc` process, when they are loaded (`go_frontend::build_program`, after
-/// `set_prog`). `bind_all` waits for it and installs the files. Off with
-/// `--singleThreaded`, with tracing, with fewer than 2 bind threads, with
-/// `GOPORT_EARLY_BIND=0` and when a file has a syntactic diagnostic.
+/// `set_prog`), less those of `bind_after_parse`. `bind_all` waits for it, and
+/// only then the files get their output. Off with `--singleThreaded`, with
+/// tracing, with fewer than 2 bind threads, with `GOPORT_EARLY_BIND=0` and
+/// when a file has a syntactic diagnostic.
 // PORT: not in Go (bindgap1, go-note 5.2 B1). Go binds when the program is
 // made (program.go:600 BindSourceFiles), and the bind reads only its file
 // (binder.go:120 to :130, `file.BindOnce`), so an early bind gives the same
@@ -1523,19 +1625,17 @@ impl BindThreads {
 // PERF: the binds run while this thread makes the program state and the
 // syntactic diagnostics.
 pub(crate) fn start_early_bind(program_files: &[Arc<SourceFile>]) {
-    if single_threaded()
-        || crate::tracing::get().is_some()
-        || std::env::var_os("GOPORT_EARLY_BIND").is_some_and(|value| value == "0")
-    {
+    if single_threaded() || crate::tracing::get().is_some() || early_bind_is_off() {
         return;
     }
     let options = &prog().options;
+    let bound: FxHashSet<Node> = bound_after_parse().iter().map(BoundFile::root).collect();
     let mut files: Vec<Node> = Vec::with_capacity(program_files.len());
     for file in program_files {
         if has_syntactic_diagnostics(file, options) {
             return;
         }
-        if file.file_bind.get().is_none() {
+        if file.file_bind.get().is_none() && !bound.contains(&file.root) {
             files.push(file.root);
         }
     }
@@ -1697,7 +1797,7 @@ pub fn uses_uri_style_node_core_modules() -> Tristate {
 // Go: compiler/program.go:215 GetProjectReferenceFromSource
 // PORT: the Go frontend program has the port.
 pub fn get_project_reference_from_source(
-    path: &str,
+    path: &Path,
 ) -> Option<Arc<SourceOutputAndProjectReference>> {
     // Go: ls/autoimport/aliasresolver.go:209 GetProjectReferenceFromSource (unimplemented)
     alias_resolver_unimplemented();
@@ -1705,7 +1805,7 @@ pub fn get_project_reference_from_source(
 }
 
 // Go: compiler/program.go:220 IsSourceFromProjectReference
-pub fn is_source_from_project_reference(path: &str) -> bool {
+pub fn is_source_from_project_reference(path: &Path) -> bool {
     // Go: ls/autoimport/aliasresolver.go:239 IsSourceFromProjectReference (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.is_source_from_project_reference(path))
@@ -1714,7 +1814,7 @@ pub fn is_source_from_project_reference(path: &str) -> bool {
 // Go: compiler/program.go:224 GetProjectReferenceFromOutputDts
 // PORT: see `get_project_reference_from_source`.
 pub fn get_project_reference_from_output_dts(
-    path: &str,
+    path: &Path,
 ) -> Option<Arc<SourceOutputAndProjectReference>> {
     // Go: ls/autoimport/aliasresolver.go:204 GetProjectReferenceFromOutputDts (unimplemented)
     alias_resolver_unimplemented();
@@ -2084,11 +2184,8 @@ pub fn get_resolved_module(
         )));
     }
     if let TablesSlot::Leaked(tables) = &state().tables {
-        let go = tables
-            .go
-            .as_ref()
-            .expect("Go frontend data of an alias resolver program");
-        return go
+        return tables
+            .go()
             .get_resolved_module(file, module_reference, mode)
             .map(|module| ResolvedModuleRef::Static(module));
     }
@@ -2114,7 +2211,7 @@ pub fn get_resolved_module_from_module_specifier(
 }
 
 // Go: compiler/program.go:1776 GetSourceFileMetaData
-pub fn get_source_file_meta_data(path: &str) -> SourceFileMetaData {
+pub fn get_source_file_meta_data(path: &Path) -> SourceFileMetaData {
     // Go: ls/autoimport/aliasresolver.go:155 GetSourceFileMetaData (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_source_file_meta_data(path).clone())
@@ -2185,7 +2282,7 @@ pub fn get_default_resolution_mode_for_file(source_file: Node) -> ResolutionMode
 
 // Go: compiler/program.go:1817 IsSourceFileDefaultLibrary
 // Go: ls/autoimport/aliasresolver.go:234 IsSourceFileDefaultLibrary (false)
-pub fn is_source_file_default_library(path: &str) -> bool {
+pub fn is_source_file_default_library(path: &Path) -> bool {
     with_tables(|tables| {
         let go = tables.go.as_ref();
         go.is_some_and(|go| go.is_source_file_default_library(path))
@@ -2340,11 +2437,11 @@ pub fn get_source_file(file_name: &str) -> Node {
         get_current_directory(),
         use_case_sensitive_file_names(),
     );
-    get_source_file_by_path(path.as_str())
+    get_source_file_by_path(&path)
 }
 
 // Go: compiler/program.go:2130 GetSourceFileByPath
-pub fn get_source_file_by_path(path: &str) -> Node {
+pub fn get_source_file_by_path(path: &Path) -> Node {
     with_go(|go| go.get_source_file_by_path(path))
 }
 
@@ -2361,10 +2458,10 @@ pub fn get_source_file_for_resolved_module(resolved: &ResolvedModule) -> Node {
 }
 
 // Go: compiler/program.go:199 GetRedirectTargets
-pub fn get_redirect_targets(path: &crate::frontend::tspath::Path) -> Vec<String> {
+pub fn get_redirect_targets(path: &Path) -> Vec<String> {
     // Go: ls/autoimport/aliasresolver.go:219 GetRedirectTargets (unimplemented)
     alias_resolver_unimplemented();
-    with_go(|go| go.get_redirect_targets(&path.0))
+    with_go(|go| go.get_redirect_targets(path))
 }
 
 // Go: compiler/program.go:276 GetSourceFileFromReference
@@ -2400,7 +2497,7 @@ pub fn get_output_paths_for_source_file(
 // Go: compiler/fileloader.go:853 jsxRuntimeImportSpecifier (the value the loader records)
 // PORT: the Go frontend loader records the value and its synthetic import
 // (Go `createSyntheticImport`).
-pub fn get_jsx_runtime_import_specifier(path: &str) -> (String, Node) {
+pub fn get_jsx_runtime_import_specifier(path: &Path) -> (String, Node) {
     // Go: ls/autoimport/aliasresolver.go:189 GetJSXRuntimeImportSpecifier
     // (no specifier, ts#64417)
     if state().alias_resolver {
@@ -2411,7 +2508,7 @@ pub fn get_jsx_runtime_import_specifier(path: &str) -> (String, Node) {
 
 // Go: compiler/program.go:2248 GetImportHelpersImportSpecifier
 // PORT: the Go frontend loader records the synthetic imports.
-pub fn get_import_helpers_import_specifier(path: &str) -> Node {
+pub fn get_import_helpers_import_specifier(path: &Path) -> Node {
     // Go: ls/autoimport/aliasresolver.go:184 GetImportHelpersImportSpecifier (unimplemented)
     alias_resolver_unimplemented();
     with_go(|go| go.get_import_helpers_import_specifier(path))
@@ -2531,14 +2628,25 @@ fn checker_count() -> usize {
         program.single_threaded(),
         program.options.checkers,
         files,
-        || np.map_or(files, |np| source_file_count(&np)),
+        || {
+            np.as_deref()
+                .map_or_else(crate::fast_mode::Size::default, program_size)
+        },
     )
 }
 
-/// The files of `np` that are not declaration files.
-fn source_file_count(np: &crate::frontend::compiler::NewProgram) -> usize {
-    let source_files = np.files.iter().filter(|file| !file.is_declaration_file);
-    source_files.count()
+/// What the checker count of fast mode depends on.
+fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode::Size {
+    let mut size = crate::fast_mode::Size::default();
+    for file in np.files.iter() {
+        if file.is_declaration_file {
+            size.declaration_nodes += file.node_count;
+        } else {
+            size.source_files += 1;
+            size.source_nodes += file.node_count;
+        }
+    }
+    size
 }
 
 // Go: compiler/checkerpool.go:309 newCheckerPoolWithTracing (the count)
@@ -2546,7 +2654,7 @@ fn checker_count_of(
     single_threaded: bool,
     checkers: Option<i64>,
     files: usize,
-    source_files: impl FnOnce() -> usize,
+    size: impl FnOnce() -> crate::fast_mode::Size,
 ) -> usize {
     let mut checker_count: i64 = 4;
     if single_threaded {
@@ -2555,7 +2663,7 @@ fn checker_count_of(
         checker_count = count;
     } else if crate::fast_mode::enabled() {
         // PORT: not in Go (fastmode1): fast mode's count.
-        checker_count = crate::fast_mode::checker_count(source_files()) as i64;
+        checker_count = crate::fast_mode::checker_count(size()) as i64;
     }
     checker_count.min(files as i64).min(256).max(1) as usize
 }
@@ -2656,6 +2764,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         emit: None,
         split: None,
         pass: None,
+        worked: false,
     }
 }
 
@@ -2667,6 +2776,7 @@ fn start_checkers(count: usize) -> CheckerPool {
         checkers: (0..count).map(|_| InlineChecker::Unmade).collect(),
         split: None,
         pass: None,
+        worked: false,
     }
 }
 
@@ -2808,6 +2918,7 @@ fn send_thread_job<R: Send + 'static>(
         let job: Job = Box::new(move || {
             let _ = sender.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)));
         });
+        pool.worked |= pool.split.is_some();
         pool.workers[index]
             .send(job)
             .expect("checker thread stopped");
@@ -2976,13 +3087,20 @@ pub fn for_each_checker_parallel<R: Send + 'static>(cb: fn(usize, &mut Checker) 
 fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
     // PORT: fast mode. The checkers of a new pool are all equal, so one
     // answers for all, and the check starts before the others are ready.
-    let (is_new, pass) = with_pool(|pool| (pool.split.is_some(), pool.pass.clone()));
+    let (is_new, pass) = with_pool(|pool| {
+        let pass = pool.pass.clone().filter(|_| !pool.worked);
+        (pool.split.is_some() && !pool.worked, pass)
+    });
     if let Some(pass) = pass {
         return sort_and_deduplicate_diagnostics(pass.globals());
     }
     let receivers = (0..if is_new { 1 } else { checker_count() })
         .map(|index| send_job(index, |checker| checker.get_global_diagnostics()))
         .collect();
+    if is_new {
+        // The question changes no checker.
+        with_pool(|pool| pool.worked = false);
+    }
     sort_and_deduplicate_diagnostics(wait_jobs(receivers).into_iter().flatten().collect())
 }
 
@@ -3958,6 +4076,8 @@ fn get_suggestion_diagnostics_with_checker(
     file_checker: &mut Checker,
     source_file: Node,
 ) -> Vec<Diagnostic> {
+    // `Checker::check_unmatched_js_doc_parameters` makes no suggestions there.
+    assert!(is_multi_program(), "suggestions in a one-program process");
     if skip_type_checking(source_file, false) {
         return Vec::new();
     }
@@ -4847,12 +4967,14 @@ mod tests {
     }
 
     // followups61 round 2 (R211 reviewer item b, skeptic): more failed binds
-    // of one program, one after the other. Each `bind_all` keeps what the
-    // threads bound before, and the last one binds the rest.
+    // of one program, one after the other, and a last one that binds the rest.
+    // With two threads, a failed `bind_all` can keep the files that the other
+    // thread bound, so the same file fails each time.
     #[test]
     fn a_bind_chain_link_whose_bind_failed_leaves_the_binders_once() {
         let _guard = crate::binder::TEST_PANIC_BINDS.lock().unwrap();
-        assert_eq!(failed_binds("goport-bind-chain-failed", 2, &[3, 2, 1]), 3);
+        assert_eq!(failed_binds("goport-bind-chain-failed", 1, &[3, 2, 1]), 3);
+        assert_eq!(failed_binds("goport-bind-chain-failed", 2, &[3, 3, 3]), 3);
     }
 
     // bindgap1: the threads of an early bind (`start_early_bind`) bind every

@@ -323,11 +323,15 @@ fn content_hash(source_file: Node) -> u128 {
     let Some(&hash) = file.hash.get() else {
         return 0;
     };
-    let text = file.text();
-    if contains_go_string_marker(text) && hash == xxh3_128(text.as_bytes()) {
-        return xxh3_128(&go_string_bytes(text));
-    }
-    hash
+    // PERF: the search reads the whole text, and an answer can ask for the
+    // hash of the same file for each of its symbols.
+    file.content_hash(|| {
+        let text = file.text();
+        if contains_go_string_marker(text) && hash == xxh3_128(text.as_bytes()) {
+            return xxh3_128(&go_string_bytes(text));
+        }
+        hash
+    })
 }
 
 /// Go `%v` of an `ast.Kind` (the generated stringer): "KindX", or "Kind(N)"
@@ -700,8 +704,8 @@ impl TreeEncoder<'_> {
     fn visit(&mut self, node: Node) {
         let kind = node.kind();
         let data = self.node_data(node, kind);
-        let current_index =
-            self.add_entry(node, u32::from(kind.0), node.loc(), data, node.flags().0);
+        let flags = node.flags().without(NodeFlags::NOT_IN_GO);
+        let current_index = self.add_entry(node, u32::from(kind.0), node.loc(), data, flags.0);
         if let Some(index) = self.node_index_map.get_mut(&node) {
             *index = current_index;
         }
@@ -827,7 +831,7 @@ impl TreeEncoder<'_> {
             original_text_index = strs.add(original_text, unknown, 0, 0);
         }
         let file_name_index = strs.add(file.file_name(), unknown, 0, 0);
-        let path_index = strs.add(&file.path().0, unknown, 0, 0);
+        let path_index = strs.add(file.path(), unknown, 0, 0);
         let referenced_files_offset =
             encode_file_references(&file.referenced_files, positions, structured_data);
         let type_ref_directives_offset =

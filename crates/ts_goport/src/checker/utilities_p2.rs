@@ -211,16 +211,31 @@ impl Checker {
 // Go: checker/utilities.go:1180 isInAmbientOrTypeNode
 pub fn is_in_ambient_or_type_node(node: Node) -> bool {
     node.flags().intersects(NodeFlags::AMBIENT)
-        || find_ancestor(node, |n| {
-            matches!(
-                n.kind(),
-                SyntaxKind::InterfaceDeclaration
-                    | SyntaxKind::TypeAliasDeclaration
-                    | SyntaxKind::JsTypeAliasDeclaration
-                    | SyntaxKind::TypeLiteral
-            )
-        })
-        .is_some()
+        || may_be_in(node, NodeFlags::IN_TYPE_OR_PROPERTY)
+            && find_ancestor(node, |n| {
+                matches!(
+                    n.kind(),
+                    SyntaxKind::InterfaceDeclaration
+                        | SyntaxKind::TypeAliasDeclaration
+                        | SyntaxKind::JsTypeAliasDeclaration
+                        | SyntaxKind::TypeLiteral
+                )
+            })
+            .is_some()
+}
+
+/// PERF (not in Go): false when `node` is not in one of the nodes that
+/// `context` names (`IN_TYPE_OR_PROPERTY`, `IN_TRUE_OR_MAPPED_TYPE`). The
+/// parser marks the nodes in these, so most nodes need no walk to the root.
+/// JSDoc nodes and nodes that the parser did not make have no mark.
+pub fn may_be_in(node: Node, context: NodeFlags) -> bool {
+    node.flags().intersects(
+        context
+            | NodeFlags::JAVA_SCRIPT_FILE
+            | NodeFlags::JS_DOC
+            | NodeFlags::REPARSED
+            | NodeFlags::SYNTHESIZED,
+    ) || node.pos() < 0
 }
 
 // Go: checker/utilities.go:1186 isLiteralExpressionOfObject
@@ -538,7 +553,8 @@ pub struct FeatureMapEntry {
 // Only the diagnostic for a missing name reads it: a linear search is enough.
 pub fn get_feature_map_entries(name: &str) -> impl Iterator<Item = FeatureMapEntry> {
     FEATURE_MAP.lines().filter_map(move |line| {
-        let entry = line.strip_prefix(name)?.strip_prefix(' ')?;
+        // The whole first word: a name can have a space (`"Array es2015"()`).
+        let (_, entry) = line.split_once(' ').filter(|(word, _)| *word == name)?;
         let (lib, props) = entry.split_once(' ').unwrap_or((entry, ""));
         Some(FeatureMapEntry { lib, props })
     })

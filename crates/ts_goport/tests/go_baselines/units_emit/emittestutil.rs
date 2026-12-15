@@ -15,7 +15,7 @@ pub(crate) fn new_source_file(
 ) -> Node {
     let options = SourceFileParseOptions {
         file_name: "/file.ts".to_string(),
-        path: Path("/file.ts".to_string()),
+        path: Path::from("/file.ts"),
         ..Default::default()
     };
     f.new_source_file(&options, "", statements, end_of_file_token)

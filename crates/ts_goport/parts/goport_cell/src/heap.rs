@@ -1,5 +1,5 @@
-//! The object heap: one reserved region of address space that holds the AST
-//! nodes, symbols, types, signatures, lists and names of the process.
+//! The object heap: one region of addresses with a fixed start. It holds the
+//! AST nodes, symbols, types, signatures, lists and names of the process.
 //!
 //! A handle is a `u32`: the distance from `BASE` in units of 8 bytes. `BASE`
 //! is a constant, so a field read of a handle is one machine instruction on
@@ -16,7 +16,9 @@
 //!   16 GiB after its end (`GUARD`), so the process stops;
 //! - memory of the region is never unmapped. A freed chunk (`Bump::drop`)
 //!   reads as zeros and is then used again, so a stale handle reads zeros or
-//!   the data of another object: a logic error, not undefined behavior;
+//!   the data of another object. That is a logic error. But a write through
+//!   it can change the text of a `&str`, which is undefined behavior, and the
+//!   compiler does not find it: an owner must live longer than its handles;
 //! - each field access is one atomic operation of the field's size, so two
 //!   threads never race. `Relaxed` is a plain `mov` or `ldr`.
 //!
@@ -104,17 +106,28 @@ mod region {
     /// The bytes that a `u32` handle can reach.
     pub const SIZE: usize = 1 << (32 + super::UNIT_SHIFT);
     /// Nothing is mapped here after the region: a list of 2^32 words that
-    /// starts at the last handle ends in it.
-    const GUARD: usize = 16 << 30;
+    /// starts at the last handle ends in it. macOS on arm64 keeps the last
+    /// GiB before 64 GiB for its commpage, which nothing can write.
+    const GUARD: usize = if cfg!(target_vendor = "apple") {
+        15 << 30
+    } else {
+        16 << 30
+    };
 
     /// Linux: 1.75 GiB. The static, non-PIE tsc is below it, and its `brk`
     /// heap starts at most 1 GiB after it (32 MiB before Linux 6.9). A signed
     /// 32-bit displacement holds it, so it costs no instruction on x86-64.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub const BASE: usize = 7 << 28;
-    /// macOS keeps the low 4 GiB for `__PAGEZERO` and the dyld shared cache
-    /// from 6 GiB on; Windows has its shared user data below 2 GiB.
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    /// Windows: 16 TiB and 16 GiB. High-entropy ASLR puts stacks, heaps and
+    /// mapped files at a random place in the first TiB, and images near 128
+    /// TiB. Without a bit that a handle also has, the compiler takes more
+    /// instructions for a field on arm64.
+    #[cfg(windows)]
+    pub const BASE: usize = (16 << 40) + (16 << 30);
+    /// macOS: 16 GiB. The low 4 GiB are `__PAGEZERO`, and on arm64 the dyld
+    /// shared cache has 6 to 12 GiB.
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     pub const BASE: usize = 16 << 30;
 
     #[inline(always)]
@@ -152,10 +165,11 @@ mod region {
         let _ = (at, len);
     }
 
-    /// Gives the memory of `len` bytes at `at` back. It then reads as zeros.
-    pub fn release(at: usize, len: usize) {
+    /// Makes `len` bytes at `at` zeros. Without `keep`, the system gets the
+    /// memory.
+    pub fn release(at: usize, len: usize, keep: bool) {
         // On macOS, a new mapping for each chunk costs more than the zeros.
-        let zeros = if cfg!(target_vendor = "apple") {
+        let zeros = if keep || cfg!(target_vendor = "apple") {
             at..at
         } else {
             // SAFETY: the range is one chunk inside the region, and the
@@ -225,7 +239,7 @@ mod region {
     }
     pub fn fill(_at: usize, _len: usize) {}
 
-    pub fn release(at: usize, len: usize) {
+    pub fn release(at: usize, len: usize, _keep: bool) {
         // SAFETY: `at..at + len` is a chunk that `take_pages` gave out, so it
         // is live memory, and its `Bump` is being dropped.
         #[allow(unsafe_code)]
@@ -237,7 +251,7 @@ mod region {
 
 #[cold]
 #[inline(never)]
-fn fail(message: &dyn std::fmt::Display) -> ! {
+pub(crate) fn fail(message: &dyn std::fmt::Display) -> ! {
     eprintln!("error: {message}");
     std::process::abort()
 }
@@ -247,6 +261,12 @@ fn fail(message: &dyn std::fmt::Display) -> ! {
 #[cold]
 #[inline(never)]
 pub(crate) fn out_of_memory() -> ! {
+    // Many threads can come here at the same time. The first one tells it.
+    static TOLD: AtomicU32 = AtomicU32::new(0);
+    if TOLD.swap(1, Ordering::Relaxed) != 0 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::process::abort();
+    }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
         use std::io::Read;
@@ -284,6 +304,8 @@ pub(crate) fn out_of_memory() -> ! {
 /// nil page is a static.
 #[cfg(target_pointer_width = "64")]
 extern "C" fn init() {
+    #[cfg(target_os = "linux")]
+    crate::thp::before_main();
     region::reserve();
     if region_pages(1 + OWNER_PAGES + KNOWN_PAGES) != 0 {
         fail(&format_args!(
@@ -399,6 +421,16 @@ fn add_range(free: &mut Vec<(u32, u32)>, page: u32, pages: u32) {
     }
 }
 
+/// The pages of `FREE` that kept their memory (`free_chunk`).
+#[cfg(target_pointer_width = "64")]
+static KEPT: AtomicU32 = AtomicU32::new(0);
+/// At most so many pages (32 MiB). The system gets the rest.
+// PERF: `tsc -b` drops a program and its checkers for each project. A page
+// that goes to the system and comes back costs more than its zeros, and all
+// threads stop for it. 40 small projects: half the page faults.
+#[cfg(target_pointer_width = "64")]
+const KEEP: u32 = (32 << 20) / PAGE as u32;
+
 /// The pages that this thread took from the region and that no `Bump` has.
 #[cfg(target_pointer_width = "64")]
 struct Run {
@@ -496,7 +528,24 @@ fn free_pages(n: u32) -> Option<u32> {
     } else {
         free[i] = (page + n, pages - n);
     }
+    // They can be pages without memory. So `KEPT` can be too small, by as
+    // much as the living owners have. Only this makes it smaller, and only
+    // one thread has the lock.
+    let kept = KEPT.load(Ordering::Relaxed);
+    KEPT.fetch_sub(kept.min(n), Ordering::Relaxed);
     Some(page)
+}
+
+/// The pages of a chunk that nothing uses go to `FREE`, as zeros.
+#[cfg(target_pointer_width = "64")]
+fn free_chunk(page: u32, n: u32) {
+    // Threads that do this at the same time can keep a bit more.
+    let keep = KEPT.load(Ordering::Relaxed) + n <= KEEP;
+    if keep {
+        KEPT.fetch_add(n, Ordering::Relaxed);
+    }
+    region::release(page_address(page), n as usize * PAGE, keep);
+    give_pages(page, n);
 }
 
 /// The region grows by this many pages (32 MiB). Windows counts them as
@@ -599,6 +648,36 @@ fn take_pages(n: u32) -> u32 {
     }
 }
 
+/// The first use of these bytes comes soon. Only for objects of many pages:
+/// the pages of small ones are ready (`FILL`).
+#[cfg_attr(not(target_pointer_width = "64"), allow(unused_variables))]
+pub(crate) fn fill(h: u32, bytes: usize) {
+    #[cfg(target_pointer_width = "64")]
+    {
+        let at = address(h) & !(PAGE - 1);
+        let end = (address(h) + bytes).next_multiple_of(PAGE);
+        region::fill(at, end - at);
+    }
+}
+
+/// No more use of these bytes comes, but their `Bump` lives on. Linux takes
+/// the memory back, and they then read as zeros. The address range is still
+/// theirs, so a late write harms no other object.
+#[cfg_attr(
+    any(miri, not(any(target_os = "linux", target_os = "android"))),
+    allow(unused_variables)
+)]
+pub(crate) fn discard(h: u32, bytes: usize) {
+    #[cfg(all(any(target_os = "linux", target_os = "android"), not(miri)))]
+    {
+        let at = address(h).next_multiple_of(PAGE);
+        let end = (address(h) + bytes) & !(PAGE - 1);
+        if at < end {
+            region::release(at, end - at, false);
+        }
+    }
+}
+
 // ── Field access ──────────────────────────────────────────────────────
 
 /// Field access by handle and byte offset. Use it only through the types
@@ -646,6 +725,12 @@ pub mod raw {
     }
 
     #[inline(always)]
+    pub(crate) fn store32_release(h: u32, offset: usize, value: u32) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at32(h, offset).store(value, Ordering::Release);
+    }
+
+    #[inline(always)]
     pub(crate) fn load64_acquire(h: u32, offset: usize) -> u64 {
         at64(h, offset).load(Ordering::Acquire)
     }
@@ -668,11 +753,32 @@ pub mod raw {
         }
     }
 
-    /// Sets `bits` in a word that other threads can change too.
+    /// Changes a field from `old` to `new`. Returns the value before: `old`,
+    /// or the value of another thread, and then the field keeps that. It
+    /// publishes and sees objects as `publish32`.
+    #[inline(always)]
+    pub(crate) fn swap32(h: u32, offset: usize, old: u32, new: u32) -> u32 {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at32(h, offset)
+            .compare_exchange(old, new, Ordering::AcqRel, Ordering::Acquire)
+            .unwrap_or_else(|now| now)
+    }
+
+    #[inline(always)]
+    pub(crate) fn swap64(h: u32, offset: usize, old: u64, new: u64) -> u64 {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at64(h, offset)
+            .compare_exchange(old, new, Ordering::AcqRel, Ordering::Acquire)
+            .unwrap_or_else(|now| now)
+    }
+
+    /// Sets `bits` in a word that other threads can change too. A thread that
+    /// sees them with `load32_acquire` sees all that was written before. No
+    /// `store32` may write the word: it could drop bits of another thread.
     #[inline(always)]
     pub fn or32(h: u32, offset: usize, bits: u32) {
         debug_assert!(h > EMPTY, "write to a nil object");
-        at32(h, offset).fetch_or(bits, Ordering::Relaxed);
+        at32(h, offset).fetch_or(bits, Ordering::Release);
     }
 
     /// The bytes of a string object. Its writer (`Bump::str`) returned the
@@ -715,6 +821,19 @@ pub mod raw {
                 std::ptr::with_exposed_provenance::<T>(address(h) + offset),
                 n,
             )
+        }
+    }
+
+    /// Makes the first `len` bytes of an object zero, before its handle is
+    /// known.
+    #[inline]
+    pub(crate) fn clear(h: u32, len: usize) {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        // SAFETY: the caller has `len` bytes at `h`, and no other code has
+        // the handle.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::ptr::with_exposed_provenance_mut::<u8>(address(h)).write_bytes(0, len);
         }
     }
 
@@ -770,8 +889,13 @@ pub struct Bump {
     spare: Cell<u32>,
     /// The pages of all chunks.
     pages: Cell<u32>,
+    /// The blocks that maps left when they grew: for each size, `8 << i`
+    /// bytes, the first of a chain (`block`).
+    old_blocks: [Cell<u32>; BLOCK_SIZES],
     owner: u32,
 }
+
+const BLOCK_SIZES: usize = 16;
 
 /// A point in the allocation of a `Bump` (`Bump::mark`).
 #[derive(Clone, Copy)]
@@ -802,6 +926,7 @@ impl Bump {
             chunks: Cell::new(NIL),
             spare: Cell::new(NIL),
             pages: Cell::new(0),
+            old_blocks: [const { Cell::new(NIL) }; BLOCK_SIZES],
             owner,
         }
     }
@@ -945,6 +1070,35 @@ impl Bump {
         zero(mark.next, used_end(mark.end));
         self.next.set(mark.next);
         self.end.set(mark.end);
+        // They can be in the freed memory.
+        for first in &self.old_blocks {
+            first.set(NIL);
+        }
+    }
+
+    /// A block of `8 << size` bytes for a map. It is not zero: it can be the
+    /// old block of another map.
+    pub(crate) fn block(&self, size: u32) -> u32 {
+        if let Some(first) = self.old_blocks.get(size as usize)
+            && first.get() != NIL
+        {
+            let block = first.get();
+            first.set(raw::load32(block, 0));
+            return block;
+        }
+        self.alloc_bytes(8 << size)
+    }
+
+    /// Takes a block of `8 << size` bytes back that no map uses. A block of
+    /// another owner stays with it: other threads can read it.
+    pub(crate) fn leave_block(&self, block: u32, size: u32) {
+        if let Some(first) = self.old_blocks.get(size as usize)
+            && block > EMPTY
+            && owner(block) == self.owner
+        {
+            raw::store32(block, 0, first.get());
+            first.set(block);
+        }
     }
 
     /// `rewind` of all objects.
@@ -967,6 +1121,7 @@ impl Bump {
             chunks: Cell::new(self.chunks.replace(NIL)),
             spare: Cell::new(self.spare.replace(NIL)),
             pages: Cell::new(self.pages.take()),
+            old_blocks: std::array::from_fn(|i| Cell::new(self.old_blocks[i].replace(NIL))),
             owner: self.owner,
         }
     }
@@ -1059,13 +1214,13 @@ impl Drop for Pages {
         let mut chunk = self.chunks;
         while chunk != NIL {
             let (before, pages) = (raw::load32(chunk, 0), raw::load32(chunk, 4));
-            let at = address(chunk);
             if self.owner != 0 {
                 set_owner(chunk / PAGE_UNITS, pages, 0);
             }
             LIVE_PAGES.fetch_sub(pages, Ordering::Relaxed);
             #[cfg(not(target_pointer_width = "64"))]
             {
+                let at = address(chunk);
                 let layout = std::alloc::Layout::from_size_align(pages as usize * PAGE, PAGE)
                     .expect("chunk layout");
                 let block = std::ptr::with_exposed_provenance_mut::<u8>(at);
@@ -1079,8 +1234,21 @@ impl Drop for Pages {
             }
             #[cfg(target_pointer_width = "64")]
             {
-                region::release(at, pages as usize * PAGE);
-                give_pages(chunk / PAGE_UNITS, pages);
+                let page = chunk / PAGE_UNITS;
+                // PERF: a release interrupts all threads of the process, and
+                // the next use of the pages costs faults. The small memory of
+                // one step (the nodes that the emit of a file makes) is
+                // cleared by hand, and the next step takes it again. With 16
+                // checkers the releases were a third of the CPU time of
+                // TypeORM.
+                if self.owner == 0 && pages <= FILL {
+                    zero(chunk, chunk + pages * PAGE_UNITS);
+                    if THREAD_RUN.try_with(|run| run.take_back(page, pages)) != Ok(true) {
+                        give_pages(page, pages);
+                    }
+                } else {
+                    free_chunk(page, pages);
+                }
             }
             chunk = before;
         }
@@ -1207,13 +1375,14 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_pointer_width = "64", not(miri)))]
+#[cfg(all(test, target_os = "linux", target_pointer_width = "64", not(miri)))]
 mod region_tests {
     use super::*;
     use crate::list::List;
 
     /// Something else is where the region grows to. The region uses the
-    /// space before it, goes on after it, and does not change it.
+    /// space before it, goes on after it, and does not change it. (macOS and
+    /// Windows reserve the region, so nothing else can be in it.)
     #[test]
     fn the_region_goes_on_after_other_memory() {
         let _one = ONE_TEST.lock();

@@ -13,6 +13,9 @@ struct ObjectLiteralBuildState {
     in_destructuring_pattern: bool,
     properties_table: SymbolTable,
     properties_array: Vec<SymbolId>,
+    /// A name in `properties_table` is reserved: the name of a member is
+    /// missing, or an accessor has a computed one.
+    has_reserved_name: bool,
     object_flags: ObjectFlags,
     pattern_with_computed_properties: bool,
     has_computed_string_property: bool,
@@ -166,8 +169,9 @@ impl Checker {
         let in_destructuring_pattern = is_assignment_target(node);
         // Grammar checking
         self.check_grammar_object_literal_expression(node, in_destructuring_pattern);
+        // PERF: only a spread reads this table. Go fills it for every literal.
         let mut all_properties_table = SymbolTable::NIL;
-        if self.strict_null_checks {
+        if self.strict_null_checks && node.properties().iter().any(is_spread_assignment) {
             all_properties_table = SymbolTable::new(&self.heap);
         }
         let properties_table = SymbolTable::new(&self.heap);
@@ -199,6 +203,7 @@ impl Checker {
             in_destructuring_pattern,
             properties_table,
             properties_array: Vec::new(),
+            has_reserved_name: false,
             object_flags: ObjectFlags::FRESH_LITERAL,
             pattern_with_computed_properties: false,
             has_computed_string_property: false,
@@ -296,7 +301,7 @@ impl Checker {
                 }
                 prop.set_declarations(member.declarations());
                 prop.set_parent(member.parent());
-                prop.set_value_declaration(member.value_declaration());
+                prop.set_value_declaration(&self.heap, member.value_declaration());
                 links.set_resolved_type(t);
                 links.set_target(member);
                 member = prop;
@@ -401,7 +406,10 @@ impl Checker {
                     }
                 }
             } else {
-                st.properties_table.set(&self.heap, member.name(), member);
+                let name = member.name();
+                st.has_reserved_name |=
+                    name == INTERNAL_SYMBOL_NAME_MISSING || name == INTERNAL_SYMBOL_NAME_COMPUTED;
+                st.properties_table.set(&self.heap, name, member);
             }
             st.properties_array.push(member);
         }
@@ -471,8 +479,19 @@ impl Checker {
             );
             index_infos.push(info);
         }
-        let result =
-            self.new_anonymous_type(node.symbol(), st.properties_table, &[], &[], &index_infos);
+        // Each member has its own entry, in the order of the literal. In a JS
+        // file a member can have another declaration.
+        let in_order = st.properties_table.slots() == st.properties_array.len()
+            && !st.has_reserved_name
+            && !is_in_js_file(node);
+        let result = self.new_anonymous_type_ex(
+            node.symbol(),
+            st.properties_table,
+            in_order,
+            &[],
+            &[],
+            &index_infos,
+        );
         result.set_object_flags(
             result.object_flags()
                 | st.object_flags
@@ -646,6 +665,8 @@ impl Checker {
         } else {
             self.get_union_index_infos(&[left, right])
         };
+        // The members of one side only stay in their order.
+        let mut in_order = true;
         for right_prop in self.get_properties_of_type(right) {
             if self
                 .get_declaration_modifier_flags_from_symbol(right_prop)
@@ -658,6 +679,10 @@ impl Checker {
             }
         }
 
+        let of_right = members.slots();
+        if of_right != 0 {
+            in_order = self.has_plain_property_order(right);
+        }
         for left_prop in self.get_properties_of_type(left) {
             let left_name = left_prop.name();
             if skipped_private_members.contains(&left_name)
@@ -701,6 +726,7 @@ impl Checker {
                     let name_type = self.value_symbol_links(left_prop).name_type();
                     links.set_name_type(&self.heap, name_type);
                     members.set(&self.heap, left_name, result);
+                    in_order = false;
                 }
             } else {
                 let spread_symbol = self.get_spread_symbol(left_prop, readonly);
@@ -712,7 +738,11 @@ impl Checker {
             let info = self.get_index_info_with_readonly(info, readonly);
             spread_index_infos.push(info);
         }
-        let spread = self.new_anonymous_type(symbol, members, &[], &[], &spread_index_infos);
+        if members.slots() != of_right {
+            in_order = of_right == 0 && self.has_plain_property_order(left);
+        }
+        let spread =
+            self.new_anonymous_type_ex(symbol, members, in_order, &[], &[], &spread_index_infos);
         spread.set_object_flags(
             spread.object_flags()
                 | ObjectFlags::OBJECT_LITERAL
@@ -979,13 +1009,48 @@ impl Checker {
 
     // Go: checker/checker.go:13866 isConstContext
     pub fn is_const_context(&mut self, node: Node) -> bool {
+        self.is_const_context_ex(node, &mut None)
+    }
+
+    // PERF: Go walks up again from each child of an object or array literal.
+    // Here the entry of the literal keeps the answer.
+    fn is_const_context_ex(&mut self, node: Node, contextual_type: &mut Option<TypeId>) -> bool {
+        let popped = &self.popped_contextual_info;
+        if popped.node == node && popped.is_settled && popped.is_const_context.is_some() {
+            return popped.is_const_context == Some(true);
+        }
+        let Some(index) = self.cached_contextual_info(node) else {
+            return self.is_const_context_worker(node, contextual_type);
+        };
+        if let Some(answer) = self.contextual_infos[index].is_const_context {
+            return answer;
+        }
+        let effects = self.effects();
+        let answer = self.is_const_context_worker(node, contextual_type);
+        if self.effects() == effects {
+            self.contextual_infos[index].is_const_context = Some(answer);
+        }
+        answer
+    }
+
+    /// Sets `contextual_type` when it gets the contextual type of `node`, and
+    /// the next request would give the same (see `effects`).
+    fn is_const_context_worker(
+        &mut self,
+        node: Node,
+        contextual_type: &mut Option<TypeId>,
+    ) -> bool {
         let parent = node.parent();
         if is_const_assertion(parent) || is_inline_import_attributes(node) {
             return true;
         }
         if self.is_valid_const_assertion_argument(node) {
-            let contextual_type = self.get_contextual_type(node, ContextFlags::NONE);
-            if self.is_const_type_variable(contextual_type, 0) {
+            let effects = self.effects();
+            let t = self.get_contextual_type(node, ContextFlags::NONE);
+            // In the flow analysis of a loop no resolved signature is kept.
+            *contextual_type =
+                (self.effects() == effects && self.flow_loop_stack.is_empty()).then_some(t);
+            if self.is_const_type_variable(t, 0) {
                 return true;
             }
         }
@@ -1025,8 +1090,17 @@ impl Checker {
             }
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
                 let expr = skip_parentheses(node.expression());
-                let mut symbol = SymbolId::NIL;
-                if is_entity_name_expression(expr) {
+                // PERF: a name that was resolved as a value resolves to the same symbol here.
+                let mut symbol = if is_identifier(expr) {
+                    self.linked_symbol(expr)
+                } else {
+                    SymbolId::NIL
+                };
+                if symbol.flags().intersects(SymbolFlags::VALUE)
+                    && !symbol.flags().intersects(SymbolFlags::ALIAS)
+                {
+                    symbol = self.get_merged_symbol(symbol);
+                } else if is_entity_name_expression(expr) {
                     symbol = self.resolve_entity_name(
                         expr,
                         SymbolFlags::VALUE,
@@ -1170,6 +1244,9 @@ impl Checker {
         node: Node,
         ignore_arrow_functions: bool,
     ) -> bool {
+        if !may_be_in(node, NodeFlags::IN_TYPE_OR_PROPERTY) {
+            return false;
+        }
         find_ancestor_or_quit(node, |node| match node.kind() {
             SyntaxKind::PropertyDeclaration | SyntaxKind::ClassStaticBlockDeclaration => {
                 FindAncestorResult::FIND_ANCESTOR_TRUE
@@ -1246,11 +1323,13 @@ impl Checker {
                             .intersects(NodeFlags::CONSTANT)
                         || is_parameter_declaration(root_declaration)
                     {
-                        if !self
+                        let is_in_check = self
                             .find_node_links(parent)
                             .flags()
-                            .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER)
-                        {
+                            .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER);
+                        // Another check can narrow here.
+                        self.infer_memo.unsettled += u32::from(is_in_check);
+                        if !is_in_check {
                             self.add_node_check_flags(parent, NodeCheckFlags::IN_CHECK_IDENTIFIER);
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
@@ -1466,12 +1545,15 @@ impl Checker {
         check_mode: CheckMode,
     ) -> TypeId {
         let t = self.check_expression_ex(node, check_mode);
-        if self.is_const_context(node) {
+        let mut contextual_type = None;
+        if self.is_const_context_ex(node, &mut contextual_type) {
             self.get_regular_type_of_literal_type(t)
         } else if checker_is_type_assertion(node) {
             t
         } else {
-            let contextual_type = self.get_contextual_type(node, ContextFlags::NONE);
+            // PERF: the test above mostly made the same call.
+            let contextual_type = contextual_type
+                .unwrap_or_else(|| self.get_contextual_type(node, ContextFlags::NONE));
             let instantiated =
                 self.instantiate_contextual_type(contextual_type, node, ContextFlags::NONE);
             self.get_widened_literal_like_type_for_contextual_type(t, instantiated)
@@ -1486,14 +1568,18 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
+        self.get_resolved_symbol_slow(node)
+    }
+
+    // PERF: out of line, so the cached hit needs no stack frame.
+    #[inline(never)]
+    fn get_resolved_symbol_slow(&mut self, node: Node) -> SymbolId {
         let mut symbol = SymbolId::NIL;
         if !node_is_missing(node) {
             // PERF: the resolver builds the Go
             // `getCannotFindNameDiagnosticForName(node)` message only when
             // the name is not found (see `NameNotFound`).
-            let resolve_name = self.resolve_name.clone();
-            symbol = resolve_name(
-                self,
+            symbol = self.resolve_name_or(
                 node,
                 node.text_name(),
                 SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE,
@@ -1705,10 +1791,11 @@ impl Checker {
 /// filled. Of those fields, the base constraint of a conditional type keeps
 /// its first value; the conditions below keep the others:
 /// - `mark` did not move during the first walk. It moves when
-///   `push_type_resolution` fails (a field read gave a value that is not
-///   cached), when `get_actual_type_variable` makes an indexed access again
-///   (that call can read lazy state that has no guard), and at the
-///   instantiation limits. An answer is stored only when `mark` did not move.
+///   `find_resolution_cycle_start_index` finds a cycle (a field read can give
+///   a value that is not cached), when `get_actual_type_variable` makes an
+///   indexed access again (that call can read lazy state that has no guard),
+///   and at the instantiation limits. An answer is stored only when `mark`
+///   did not move.
 /// - No later write replaced a non-nil value of a field that a walk reads:
 ///   `resolved_default_constraint` and `resolved_constraint_of_distributive`
 ///   of a conditional type, `constraint_type` of a mapped type and

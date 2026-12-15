@@ -143,7 +143,7 @@ fn assert_extended_owner_counts_match_registry(session: &Session, snapshot: &Sna
     let expected = expected_extended_owner_counts(session, snapshot);
     for (path, want) in expected {
         let got = owner_count(session, &path);
-        assert_eq!(got, want, "extended config {} owner count mismatch", path.0);
+        assert_eq!(got, want, "extended config {} owner count mismatch", path);
     }
 }
 

@@ -2142,11 +2142,17 @@ mod binary_chain_tests {
     /// References as operands, as in the issue. The flow analysis of each
     /// `v` walks back through the condition of each `v` before it, by
     /// recursion as in Go, up to Go's limit of 2000 (TS2563). That walk is
-    /// not in the binary frames: natively it needs about 650 B for each
-    /// level, about 1.3 MB at the limit. On 4 MiB the old bind (about 8.5
-    /// MB) overflowed.
+    /// not in the binary frames: a release build needs about 560 B for each
+    /// level, about 1.1 MB at the limit. On 4 MiB the old bind (about 8.5
+    /// MB) overflowed. A debug build needs about 3.6 KB for each level,
+    /// because each inlined copy of a node accessor has its own stack slots.
     #[test]
     fn logical_chains_of_references_reach_the_flow_limit() {
+        let stack = if cfg!(debug_assertions) {
+            16 << 20
+        } else {
+            4 << 20
+        };
         for (name, op) in [
             ("and.ts", " && "),
             ("or.ts", " || "),
@@ -2154,7 +2160,7 @@ mod binary_chain_tests {
         ] {
             let text = total(chain(20_000, op, &[]));
             assert_eq!(
-                check_on_a_stack(4 << 20, name, text),
+                check_on_a_stack(stack, name, text),
                 [format!("{name}(1,1): {TS2563}")],
                 "{name}"
             );

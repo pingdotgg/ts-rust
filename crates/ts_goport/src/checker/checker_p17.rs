@@ -343,20 +343,41 @@ impl Checker {
         ignore_errors: bool,
         import_attributes_type: TypeId,
     ) -> SymbolId {
+        // PERF: each name of `import { a, b } from "m"` asks for the module
+        // of `"m"`. After a call that found it and reported its errors, a
+        // second call would find the same module, and its errors are not
+        // kept (`DiagnosticsCollection::add`). Only from the same place: the
+        // resolution mode comes from `location` (`resolve_external_module`).
+        if import_attributes_type.is_nil()
+            && let Some(&(from, module)) =
+                self.resolved_specifiers.get(&module_reference_expression)
+            && from == location
+        {
+            return self.get_merged_symbol(module);
+        }
         let mut error_message = self
             .get_cannot_resolve_module_name_error_for_specific_module(module_reference_expression);
         if error_message.is_none() {
             error_message = Some(diag::Cannot_find_module_0_or_its_corresponding_type_declarations);
         }
         let ignore_errors = ignore_errors || self.compiler_options.no_check.is_true();
-        self.resolve_external_module_name_worker(
+        let module = self.resolve_external_module_name_worker(
             location,
             module_reference_expression,
             if ignore_errors { None } else { error_message },
             ignore_errors,
             false, /*isForAugmentation*/
             import_attributes_type,
-        )
+        );
+        if module.is_some()
+            && !ignore_errors
+            && import_attributes_type.is_nil()
+            && self.serialization_level < MAX_SERIALIZATION_LEVEL
+        {
+            self.resolved_specifiers
+                .insert(module_reference_expression, (location, module));
+        }
+        module
     }
 
     // Go: checker/checker.go:15409 getCannotResolveModuleNameErrorForSpecificModule
@@ -905,7 +926,7 @@ impl Checker {
             if is_resolved_p17(resolved_module) {
                 let rm = resolved_module.unwrap();
                 // ts#64159 (checker.go:15713): Go reads `ResolvedModule.ResolvedPath`.
-                let redirect = get_project_reference_from_source(rm.resolved_path.as_str());
+                let redirect = get_project_reference_from_source(&rm.resolved_path);
                 if let Some(redirect) = redirect.filter(|r| !r.output_dts.is_empty()) {
                     self.error(
                         error_node,
@@ -1643,9 +1664,9 @@ impl Checker {
     ) -> SymbolId {
         let result = self.new_symbol(symbol.flags(), symbol.name());
         result.set_declarations(symbol.declarations());
-        result.set_value_declaration(symbol.value_declaration());
-        result.set_members(symbol.members().copy(&self.heap));
-        result.set_exports(symbol.exports().copy(&self.heap));
+        result.set_value_declaration(&self.heap, symbol.value_declaration());
+        result.set_members(&self.heap, symbol.members().copy(&self.heap));
+        result.set_exports(&self.heap, symbol.exports().copy(&self.heap));
         result.set_parent(symbol.parent());
         let links = self.export_type_links(result);
         links.set_target(symbol);
@@ -1766,9 +1787,7 @@ impl Checker {
                         }
                     }
                     if symbol.is_nil() && message.is_some() {
-                        let resolve_name = self.resolve_name.clone();
-                        resolve_name(
-                            self,
+                        self.resolve_name_or(
                             resolve_location,
                             name.text_name(),
                             meaning,
@@ -1778,9 +1797,7 @@ impl Checker {
                         );
                     }
                 } else {
-                    let resolve_name = self.resolve_name.clone();
-                    let resolved = resolve_name(
-                        self,
+                    let resolved = self.resolve_name_or(
                         resolve_location,
                         name.text_name(),
                         meaning,

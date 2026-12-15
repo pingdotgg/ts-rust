@@ -265,7 +265,8 @@ impl Checker {
                     || !self.is_generic_object_type(left_type)
                     || self.is_this_type_parameter(left_type))
             {
-                index_info = self.get_applicable_index_info_for_name(apparent_type, right.text());
+                index_info = self
+                    .get_applicable_index_info_for_name(apparent_type, right.text_name().into());
             }
             if index_info.is_nil() {
                 let left_symbol = left_type.symbol();
@@ -363,10 +364,13 @@ impl Checker {
             let is_self_type_access = self.is_self_type_access(left, parent_symbol);
             self.mark_property_as_referenced(prop, node, is_self_type_access);
             self.link_symbol(node, prop);
+            // PERF: a write access to a property is always an assignment
+            // target, so most reads need no walk for their access kind.
+            let is_target = assignment_kind != AssignmentKind::NONE;
             self.check_property_accessibility(
                 node,
                 left.kind() == SyntaxKind::SuperKeyword,
-                is_write_access(node),
+                is_target && is_write_access(node),
                 apparent_type,
                 prop,
             );
@@ -380,7 +384,7 @@ impl Checker {
             }
             prop_type = if self.is_this_property_access_in_constructor(node, prop) {
                 self.auto_type
-            } else if write_only || is_write_only_access(node) {
+            } else if write_only || is_target && is_write_only_access(node) {
                 self.get_write_type_of_symbol(prop)
             } else {
                 self.get_type_of_symbol(prop)
@@ -701,7 +705,7 @@ impl Checker {
                     .get_property_of_type(subtype, prop_node.text())
                     .is_nil()
                     && self
-                        .get_applicable_index_info_for_name(subtype, prop_node.text())
+                        .get_applicable_index_info_for_name(subtype, prop_node.text().into())
                         .is_nil()
                 {
                     let prop_name = declaration_name_to_string(prop_node);
@@ -1028,17 +1032,21 @@ impl Checker {
         right: Node,
     ) {
         let value_declaration = prop.value_declaration();
-        if value_declaration.is_nil()
-            || with_source_file_info(get_source_file_of_node(node), |info| {
-                info.is_declaration_file
-            })
-        {
+        if value_declaration.is_nil() {
             return;
         }
+        // PERF: Go tests this first. It is a lookup in the program, and most nodes do not pass the
+        // test before it.
+        let in_declaration_file = || {
+            with_source_file_info(get_source_file_of_node(node), |info| {
+                info.is_declaration_file
+            })
+        };
         let mut diagnostic: Option<Diagnostic> = None;
         if self.is_in_property_initializer_or_class_static_block(
             node, false, /*ignoreArrowFunctions*/
-        ) && !self.is_optional_property_declaration(value_declaration)
+        ) && !in_declaration_file()
+            && !self.is_optional_property_declaration(value_declaration)
             && !(is_access_expression(node) && is_access_expression(node.expression()))
             && !self.is_block_scoped_name_declared_before_use(value_declaration, right)
             && !(is_method_declaration(value_declaration)
@@ -1056,6 +1064,7 @@ impl Checker {
         } else if is_class_declaration(value_declaration)
             && !is_type_reference_node(node.parent())
             && !value_declaration.flags().intersects(NodeFlags::AMBIENT)
+            && !in_declaration_file()
             && !self.is_block_scoped_name_declared_before_use(value_declaration, right)
         {
             diagnostic = Some(new_diagnostic_for_node(

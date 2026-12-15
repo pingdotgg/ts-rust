@@ -71,15 +71,53 @@ impl Checker {
         construct_signatures: &[SignatureId],
         index_infos: &[IndexInfoId],
     ) -> TypeId {
-        let t = self.new_object_type(ObjectFlags::ANONYMOUS, symbol);
-        self.set_structured_type_members(
-            t,
+        self.new_anonymous_type_ex(
+            symbol,
             members,
+            false, /*in_order*/
             call_signatures,
             construct_signatures,
             index_infos,
+        )
+    }
+
+    /// `new_anonymous_type`. `in_order` is as in
+    /// `set_structured_type_members_ex`.
+    pub fn new_anonymous_type_ex(
+        &mut self,
+        symbol: SymbolId,
+        members: SymbolTable,
+        in_order: bool,
+        call_signatures: &[SignatureId],
+        construct_signatures: &[SignatureId],
+        index_infos: &[IndexInfoId],
+    ) -> TypeId {
+        let t = self.new_object_type(ObjectFlags::ANONYMOUS, symbol);
+        let signatures = self.join_signatures(call_signatures, construct_signatures);
+        self.set_structured_type_members_ex(
+            t,
+            members,
+            in_order,
+            signatures,
+            call_signatures.len(),
+            self.list(index_infos),
         );
         t
+    }
+
+    /// Go `core.Concatenate(callSignatures, constructSignatures)`.
+    pub(crate) fn join_signatures(
+        &self,
+        call_signatures: &[SignatureId],
+        construct_signatures: &[SignatureId],
+    ) -> List<SignatureId> {
+        if construct_signatures.is_empty() {
+            self.list(call_signatures)
+        } else if call_signatures.is_empty() {
+            self.list(construct_signatures)
+        } else {
+            self.list(&[call_signatures, construct_signatures].concat())
+        }
     }
 
     // Go: checker/checker.go:25676 tryCreateTypeReference
@@ -170,16 +208,11 @@ impl Checker {
         construct_signatures: &[SignatureId],
         index_infos: &[IndexInfoId],
     ) {
-        let signatures = if construct_signatures.is_empty() {
-            self.list(call_signatures)
-        } else if call_signatures.is_empty() {
-            self.list(construct_signatures)
-        } else {
-            self.list(&[call_signatures, construct_signatures].concat())
-        };
+        let signatures = self.join_signatures(call_signatures, construct_signatures);
         self.set_structured_type_members_ex(
             t,
             members,
+            false, /*in_order*/
             signatures,
             call_signatures.len(),
             self.list(index_infos),
@@ -194,10 +227,17 @@ impl Checker {
     /// PERF: `resolve_object_type_members` passes the declared lists of a
     /// type without instantiation, so the type shares them, as Go shares
     /// its slices.
+    ///
+    /// `in_order`: `members` has only named members, in the order of
+    /// `get_named_members`.
+    // PERF: a sort key reads the first declaration of a member and its file.
+    // Most tables are made from the members of a literal or of another type,
+    // in their order, so these need no keys.
     pub(crate) fn set_structured_type_members_ex(
         &mut self,
         t: TypeId,
         members: SymbolTable,
+        in_order: bool,
         signatures: List<SignatureId>,
         call_signature_count: usize,
         index_infos: List<IndexInfoId>,
@@ -207,7 +247,16 @@ impl Checker {
         let t_symbol = t.symbol();
         // `get_named_members` returns the final list (one exact-size
         // allocation), so it is stored without a copy.
-        let properties = self.get_named_members(members, t_symbol);
+        let properties = if in_order && !members.is_empty() {
+            let column = members.column();
+            List::build(&self.heap, column.len(), |i| column.get(i))
+        } else {
+            self.get_named_members(members, t_symbol)
+        };
+        debug_assert!(
+            !in_order || *properties == *self.get_named_members(members, t_symbol),
+            "the members of a type are not in the order of its properties"
+        );
         t.set_properties(properties);
         t.set_signatures(signatures, call_signature_count as i32, index_infos);
         // After the last write. `get_named_members` above can resolve aliases
@@ -1568,7 +1617,9 @@ impl Checker {
                         | TypeFlags::INTERSECTION
                         | TypeFlags::INSTANTIABLE_NON_PRIMITIVE,
                 ) {
-                    for p in self.get_properties_of_type(source) {
+                    let properties = self.lazy_properties_of_type(source);
+                    for (i, declared) in properties.declared().enumerate() {
+                        let p = self.property_at(properties, i, declared);
                         let prop_type = self.get_type_of_symbol(p);
                         if self.is_unit_type(prop_type) {
                             key_property = p;

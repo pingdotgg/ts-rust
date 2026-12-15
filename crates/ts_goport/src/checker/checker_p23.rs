@@ -347,12 +347,14 @@ impl Checker {
             let construct_signatures = self.instantiate_signatures(&constructs, d.mapper());
             let target_index_infos = self.get_index_infos_of_type(d.target());
             let index_infos = self.instantiate_index_infos(&target_index_infos, d.mapper());
-            self.set_structured_type_members(
+            let signatures = self.join_signatures(&call_signatures, &construct_signatures);
+            self.set_structured_type_members_ex(
                 t,
                 members,
-                &call_signatures,
-                &construct_signatures,
-                &index_infos,
+                true, /*in_order*/
+                signatures,
+                call_signatures.len(),
+                self.list(&index_infos),
             );
             return;
         }
@@ -572,7 +574,7 @@ impl Checker {
     /// declarations, value declaration, parent, members, exports and export
     /// symbol.
     /// PORT: Go shares one `symbolData`, so a later set on either symbol writes
-    /// both. Here the instance gets a copy (both hold the same tables). The copy
+    /// both. Here the instance has a part of it (`share_data`). It
     /// reads the same as the shared data because no Go setter writes these
     /// fields of a symbol after it can be instantiated: every setter writes a
     /// symbol that its own function made, or a merge or late-bind target before
@@ -581,18 +583,14 @@ impl Checker {
         let kept = CheckFlags::READONLY
             | CheckFlags::LATE
             | CheckFlags::OPTIONAL_PARAMETER
-            | CheckFlags::REST_PARAMETER;
+            | CheckFlags::REST_PARAMETER
+            | CheckFlags::PLAIN_DECLARATIONS;
         let result = self.new_symbol_ex(
             s.flags(),
             s.name(),
             CheckFlags::INSTANTIATED | s.check_flags() & kept,
         );
-        result.set_declarations(s.declarations());
-        result.set_value_declaration(s.value_declaration());
-        result.set_members(s.members());
-        result.set_exports(s.exports());
-        result.set_parent(s.parent());
-        result.set_export_symbol(s.export_symbol());
+        result.share_data(s);
         result
     }
 }
@@ -766,6 +764,10 @@ impl Checker {
         // The 'T' in 'keyof T'
         let template_modifiers = self.get_mapped_type_modifiers(t);
         let include = TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE;
+        let keyof = self.is_mapped_type_with_keyof_constraint_declaration(t);
+        // False when a member has not the declarations of the property that it
+        // is made for.
+        let mut in_order = keyof && self.has_plain_property_order(modifiers_type);
         {
             // PORT: Go closure `addMemberForKeyTypeWorker`. It writes `members` (a
             // table handle) and `indexInfos` (captured by `&mut`).
@@ -842,6 +844,8 @@ impl Checker {
                             links.set_synthetic_origin(modifiers_prop);
                             if modifiers_prop.is_some() && should_link_prop_declarations {
                                 prop.set_declarations(modifiers_prop.declarations());
+                            } else {
+                                in_order = false;
                             }
                             members.set(&c.heap, prop_name, prop);
                         }
@@ -890,7 +894,7 @@ impl Checker {
                     add_member_for_key_type_worker(c, key_type, u);
                 });
             };
-            if self.is_mapped_type_with_keyof_constraint_declaration(t) {
+            if keyof {
                 // We have a { [P in keyof T]: X }
                 self.for_each_mapped_type_property_key_type_and_index_signature_key_type(
                     modifiers_type,
@@ -903,7 +907,8 @@ impl Checker {
                 self.for_each_type(lower_bound, &mut add_member_for_key_type);
             }
         }
-        self.set_structured_type_members(t, members, &[], &[], &index_infos);
+        let index_infos = self.list(&index_infos);
+        self.set_structured_type_members_ex(t, members, in_order, List::NIL, 0, index_infos);
     }
 
     // Go: checker/checker.go:21425 getTypeOfMappedSymbol

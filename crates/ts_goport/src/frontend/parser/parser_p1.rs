@@ -177,6 +177,9 @@ pub struct Parser<'a> {
     pub jsdoc_tag_comments_space: Vec<std::borrow::Cow<'a, str>>,
     pub jsdoc_tag_comments_parts_space: Vec<Node>,
     pub reparse_list: Vec<Node>,
+    /// The start of the last token that began a declaration
+    /// (`is_start_of_declaration`), and the context flags of that answer.
+    pub declaration_start: (i32, NodeFlags),
 
     pub current_parent: Node,
     pub reparsed_clones: Vec<Node>,
@@ -185,6 +188,10 @@ pub struct Parser<'a> {
     pub has_decorated_parameter: bool,
     /// `SourceFileInfo::has_enum_declaration`
     pub has_enum_declaration: bool,
+    /// `SourceFileInfo::export_statements`
+    pub export_statements: usize,
+    /// `SourceFileInfo::has_arguments_identifier`
+    pub has_arguments_identifier: bool,
 
     /// The owner of a JSDoc text whose cut splits a char, given by the
     /// caller of the parse (see `parse_js_doc_comment`).
@@ -230,10 +237,13 @@ pub fn new_parser<'a>() -> Parser<'a> {
         jsdoc_tag_comments_space: Vec::new(),
         jsdoc_tag_comments_parts_space: Vec::new(),
         reparse_list: Vec::new(),
+        declaration_start: (-1, NodeFlags::NONE),
         current_parent: Node::NIL,
         reparsed_clones: Vec::new(),
         has_decorated_parameter: false,
         has_enum_declaration: false,
+        export_statements: 0,
+        has_arguments_identifier: false,
         jsdoc_cut_text: None,
         jsdoc_tail_first: i32::MAX,
         jsdoc_discards: FxHashMap::default(),
@@ -409,7 +419,8 @@ impl<'a> Parser<'a> {
         if let Some(first) = statements.nodes().first() {
             self.validate_json_value(first.expression());
         }
-        let info = self.finish_source_file(node, false);
+        let mut info = self.finish_source_file(node, false);
+        self.move_diagnostics(node, &mut info);
         (node, info)
     }
 
@@ -740,11 +751,24 @@ impl<'a> Parser<'a> {
             }
         }
         collect_external_module_references(&self.factory, self.source_text, root, &mut info);
-        if is_in_js_file(node) {
-            info.js_diagnostics =
-                attach_file_to_diagnostics(self.js_diagnostics.clone(), root, &self.opts.file_name);
-        }
+        self.move_diagnostics(root, &mut info);
         (root, info)
+    }
+
+    /// The last step of a parse: gives `info` the vectors that a second
+    /// `finish_source_file` still needs. Go does it in `finishSourceFile`,
+    /// which shares the slices.
+    fn move_diagnostics(&mut self, root: Node, info: &mut SourceFileInfo) {
+        use std::mem::take;
+        let attach = |diagnostics: Vec<Diagnostic>| {
+            attach_file_to_diagnostics(diagnostics, root, &self.opts.file_name)
+        };
+        info.diagnostics = attach(self.diagnostics.diagnostics.take());
+        info.jsdoc_diagnostics = attach(take(&mut self.jsdoc_diagnostics));
+        if self.is_javascript() {
+            info.js_diagnostics = attach(take(&mut self.js_diagnostics));
+        }
+        info.reparsed_clones = take(&mut self.reparsed_clones);
     }
 
     // Go: parser.go:466 finishSourceFile
@@ -758,6 +782,8 @@ impl<'a> Parser<'a> {
             script_kind: self.script_kind,
             has_decorated_parameter: self.has_decorated_parameter,
             has_enum_declaration: self.has_enum_declaration,
+            export_statements: self.export_statements,
+            has_arguments_identifier: self.has_arguments_identifier,
             node_count: self.factory.node_count(),
             text_count: self.factory.text_count(),
             identifier_count: self.identifier_count,
@@ -767,17 +793,11 @@ impl<'a> Parser<'a> {
             ..SourceFileInfo::default()
         };
         self.process_pragmas_into_fields(&mut info);
-        let diagnostics = self.diagnostics.diagnostics.borrow().clone();
-        let file_name = &self.opts.file_name;
-        info.diagnostics = attach_file_to_diagnostics(diagnostics, root, file_name);
-        info.jsdoc_diagnostics =
-            attach_file_to_diagnostics(self.jsdoc_diagnostics.clone(), root, file_name);
         set_node_flags(root, root.flags() | self.source_flags);
         // Go: parser/parser.go:484 slices.SortFunc(p.reparsedClones, ast.CompareNodePositions)
         crate::gostd::slices::sort_func(&mut self.reparsed_clones, |a, b| {
             compare_node_positions(*a, *b)
         });
-        info.reparsed_clones = self.reparsed_clones.clone();
         set_external_module_indicator(root, &mut info, self.opts.external_module_indicator_options);
         info
     }
@@ -924,6 +944,17 @@ impl<'a> Parser<'a> {
         result
     }
 
+    /// `is_list_element(kind, false)`.
+    #[inline(always)]
+    fn starts_element(&mut self, kind: ParsingContext) -> bool {
+        // PERF: a name starts an element of each of these lists.
+        const NAME: u32 = !(1 << ParsingContext::SwitchClauses as u32
+            | 1 << ParsingContext::TypeMembers as u32
+            | 1 << ParsingContext::HeritageClauses as u32);
+        self.token == SyntaxKind::Identifier && NAME >> kind as u32 & 1 != 0
+            || self.is_list_element(kind, false /*inErrorRecovery*/)
+    }
+
     // Go: parser.go:613 parseListIndex
     // PORT: Go's `make([]*ast.Node, 0, 16)` stays on the stack, as the
     // `SmallVec` does.
@@ -937,7 +968,7 @@ impl<'a> Parser<'a> {
         let mut outer_reparse_list = std::mem::take(&mut self.reparse_list);
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         while !self.is_list_terminator(kind) {
-            if self.is_list_element(kind, false /*inErrorRecovery*/) {
+            if self.starts_element(kind) {
                 let elt = parse_element(self, list.len() as i32);
                 if !self.reparse_list.is_empty() {
                     for e in std::mem::take(&mut self.reparse_list) {
@@ -988,7 +1019,7 @@ impl<'a> Parser<'a> {
         self.parsing_contexts |= 1 << (kind as i32);
         let mut list: SmallVec<[Node; 16]> = SmallVec::new();
         loop {
-            if self.is_list_element(kind, false /*inErrorRecovery*/) {
+            if self.starts_element(kind) {
                 let start_pos = self.node_pos();
                 let element = parse_element(self);
                 if element.is_nil() {
@@ -1246,13 +1277,16 @@ impl<'a> Parser<'a> {
             PC::SwitchClauses => {
                 self.token == SyntaxKind::CaseKeyword || self.token == SyntaxKind::DefaultKeyword
             }
-            PC::TypeMembers => self.look_ahead(Parser::scan_type_member_start),
+            PC::TypeMembers => {
+                self.is_plain_type_member() || self.look_ahead(Parser::scan_type_member_start)
+            }
             PC::ClassMembers => {
                 // We allow semicolons as class elements (as specified by ES6) as long as we're
                 // not in error recovery.  If we're in error recovery, we don't want an errant
                 // semicolon to be treated as a class member (since they're almost always used
                 // for statements.
-                self.look_ahead(Parser::scan_class_member_start)
+                self.is_plain_class_member()
+                    || self.look_ahead(Parser::scan_class_member_start)
                     || self.token == SyntaxKind::SemicolonToken && !in_error_recovery
             }
             PC::EnumMembers => {

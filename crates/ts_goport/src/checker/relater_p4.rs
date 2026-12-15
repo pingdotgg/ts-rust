@@ -130,7 +130,7 @@ impl Checker {
         if prop.is_some() {
             return self.get_type_of_symbol(prop);
         }
-        let index_info = self.get_applicable_index_info_for_name(t, &name);
+        let index_info = self.get_applicable_index_info_for_name(t, name.into());
         if index_info.is_some() {
             return index_info.value_type();
         }
@@ -638,6 +638,15 @@ impl Checker {
             is_identity,
             false, /*ignoreConstraints*/
         );
+        if target.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+            && source
+                .flags()
+                .intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL)
+            && !is_identity
+        {
+            let mut relation = self.relation_of(kind).borrow_mut();
+            relation.compare_template(source, target);
+        }
         let entry = self.relation_of(kind).borrow().get(id);
         if entry != RelationComparisonResult::NONE {
             if report_errors
@@ -722,7 +731,6 @@ impl Checker {
                     )
                 {
                     rb.expanding_flags |= ExpandingFlags::SOURCE;
-                    self.order_signs.nested_error |= report_errors;
                 } else {
                     rb.expanding_flags |=
                         self.unsure_source(rb.expanding_flags, &rb.source_stack, 3);
@@ -739,11 +747,14 @@ impl Checker {
                     )
                 {
                     rb.expanding_flags |= ExpandingFlags::TARGET;
-                    self.order_signs.nested_error |= report_errors;
                 } else {
                     rb.expanding_flags |=
                         self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
                 }
+            }
+            if report_errors && !self.order_signs.nested_error && crate::fast_mode::shares_files() {
+                self.order_signs.nested_error = self.nests_in_some_order(&rb.source_stack)
+                    && self.nests_in_some_order(&rb.target_stack);
             }
             (maybe_start, save_expanding_flags, rb.expanding_flags)
         };
@@ -827,6 +838,28 @@ impl Checker {
             self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, false);
         }
         result
+    }
+
+    /// Fast mode: true when `is_deeply_nested_type` is true at this depth of
+    /// `stack` for some order of the type ids: three types have the same
+    /// recursion identity.
+    fn nests_in_some_order(&mut self, stack: &[TypeId]) -> bool {
+        if stack.len() < 3 {
+            return false;
+        }
+        let mut types = stack.to_vec();
+        let mut identities = Vec::new();
+        while let Some(t) = types.pop() {
+            let target = self.get_recursion_identity_target(t);
+            if target.flags().intersects(TypeFlags::INTERSECTION) {
+                types.extend(target.types());
+            } else {
+                identities.push(self.get_recursion_identity_from_target(target));
+            }
+        }
+        identities
+            .iter()
+            .any(|identity| identities.iter().filter(|&other| other == identity).count() >= 3)
     }
 
     // Go: checker/relater.go:3202 resetMaybeStack

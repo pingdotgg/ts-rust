@@ -1097,7 +1097,7 @@ impl Checker {
     // Go: checker/checker.go:24484 getEnumMemberValue
     pub fn get_enum_member_value(&mut self, node: Node) -> EvaluatorResult {
         self.compute_enum_member_values(node.parent());
-        self.enum_member_links(node).value.clone()
+        self.enum_member_value(node)
     }
 
     // Go: checker/checker.go:24489 createComputedEnumType
@@ -1140,7 +1140,7 @@ impl Checker {
                     Some(LiteralValue::Number(value)) => Some(*value),
                     _ => None,
                 };
-                self.enum_member_links(member).value = result;
+                self.set_enum_member_value(member, result);
                 if let Some(value) = number_value {
                     let next_value = value + Number::new(1.0);
                     auto_value = Some(next_value);

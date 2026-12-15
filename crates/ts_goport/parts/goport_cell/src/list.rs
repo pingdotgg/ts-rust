@@ -178,11 +178,13 @@ macro_rules! scalar_newtype {
 /// false, no flags). Fields in brackets before the braces
 /// (`[ name, publish_name: Type = 16; ]`) are filled while other threads
 /// read them: `name()` sees all that the value refers to, and
-/// `publish_name` keeps the first value.
+/// `publish_name` keeps the first value. A third name
+/// (`[ name, publish_name, name_fact: Type = 16; ]`) gives the field as a
+/// `Fact`, which can be in a group (`fact::commit`).
 #[macro_export]
 macro_rules! heap_struct {
     ($($(#[$meta:meta])* $vis:vis struct $name:ident : ($size:expr)
-        $([ $($(#[$lmeta:meta])* $lget:ident, $publish:ident : $lty:ty = $loffset:expr;)* ])?
+        $([ $($(#[$lmeta:meta])* $lget:ident, $publish:ident $(, $fact:ident)? : $lty:ty = $loffset:expr;)* ])?
         { $($(#[$fmeta:meta])* $get:ident, $set:ident : $ty:ty = $offset:expr;)* }
     )*) => {$(
         $(#[$meta])*
@@ -246,18 +248,8 @@ macro_rules! heap_struct {
                 }
             )*
             $($(
-                $(#[$lmeta])*
-                #[inline(always)]
-                pub fn $lget(self) -> $lty {
-                    const { $crate::list::check_field::<$lty>($loffset, $size) };
-                    $crate::list::Word::from_bits($crate::heap::raw::load32_acquire(self.0, $loffset))
-                }
-                /// Sets the field when it is still nil, and returns its value.
-                #[inline]
-                pub fn $publish(self, value: $lty) -> $lty {
-                    $crate::list::Word::from_bits($crate::heap::raw::publish32(
-                        self.0, $loffset, $crate::list::Word::to_bits(value),
-                    ))
+                $crate::fact_field! {
+                    $size; $(#[$lmeta])* $lget, $publish $(, $fact)? : $lty = $loffset
                 }
             )*)?
         }
@@ -268,6 +260,45 @@ macro_rules! heap_struct {
             }
         }
     )*};
+}
+
+/// The methods of a field in brackets of `heap_struct!`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! fact_field {
+    ($size:expr; $(#[$meta:meta])* $get:ident, $publish:ident : $ty:ty = $offset:expr) => {
+        $(#[$meta])*
+        #[inline(always)]
+        pub fn $get(self) -> $ty {
+            const { $crate::list::check_field::<$ty>($offset, $size) };
+            $crate::list::Word::from_bits($crate::heap::raw::load32_acquire(self.0, $offset))
+        }
+        /// Sets the field when it is still nil, and returns its value.
+        #[inline]
+        pub fn $publish(self, value: $ty) -> $ty {
+            $crate::list::Word::from_bits($crate::heap::raw::publish32(
+                self.0, $offset, $crate::list::Word::to_bits(value),
+            ))
+        }
+    };
+    ($size:expr; $(#[$meta:meta])* $get:ident, $publish:ident, $fact:ident : $ty:ty = $offset:expr) => {
+        $(#[$meta])*
+        #[inline(always)]
+        pub fn $get(self) -> $ty {
+            self.$fact().published()
+        }
+        /// Sets the field when it is still nil, and returns its value.
+        #[inline]
+        pub fn $publish(self, value: $ty) -> $ty {
+            self.$fact().publish(value)
+        }
+        /// The field as a fact, for `commit`.
+        #[inline(always)]
+        pub fn $fact(self) -> $crate::fact::Fact<$ty> {
+            const { $crate::list::check_field::<$ty>($offset, $size) };
+            $crate::fact::Fact::at(self.0, $offset)
+        }
+    };
 }
 
 /// Defines `bool` fields that share one `u16` of a `heap_struct!` type:
@@ -322,6 +353,73 @@ pub const fn check_field<T: Scalar>(offset: usize, size: usize) {
 #[inline(never)]
 pub fn debug_handle(name: &str, bits: u32, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     write!(f, "{name}#{bits}")
+}
+
+// ── Column ────────────────────────────────────────────────────────────
+
+/// The elements of a `List`, or the values of a `NameMap` from which nothing
+/// is removed, in order.
+// PERF: a loop over it reads one word for each value, for both.
+#[derive(Clone, Copy)]
+pub struct Column<T> {
+    object: u32,
+    len: u32,
+    /// The bytes before the first value, and from one value to the next.
+    // PERF: with `u16` a column and a handle are 16 bytes, so a function
+    // returns the two in registers.
+    first: u16,
+    step: u16,
+    value: PhantomData<fn() -> T>,
+}
+
+impl<T: Word> Column<T> {
+    #[inline(always)]
+    pub(crate) fn new(object: u32, first: usize, step: usize, len: usize) -> Self {
+        Self {
+            object,
+            len: len as u32,
+            first: first as u16,
+            step: step as u16,
+            value: PhantomData,
+        }
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn len(self) -> usize {
+        self.len as usize
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    /// The handle of the memory of the values.
+    #[inline(always)]
+    #[must_use]
+    pub fn object(self) -> u32 {
+        self.object
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn get(self, i: usize) -> T {
+        assert!(i < self.len(), "no value {i} in a column of {}", self.len);
+        self.load(i)
+    }
+
+    #[inline(always)]
+    fn load(self, i: usize) -> T {
+        let offset = self.first as usize + i * self.step as usize;
+        T::from_bits(raw::load32(self.object, offset))
+    }
+
+    #[inline(always)]
+    pub fn iter(self) -> impl Iterator<Item = T> + Clone {
+        (0..self.len()).map(move |i| self.load(i))
+    }
 }
 
 // ── List ──────────────────────────────────────────────────────────────
@@ -427,7 +525,7 @@ impl<T> List<T> {
 
 impl<T: Scalar> List<T> {
     /// The offset of element 0.
-    const FIRST: usize = if T::SIZE > 4 { T::SIZE } else { 4 };
+    pub const FIRST: usize = if T::SIZE > 4 { T::SIZE } else { 4 };
 
     /// A list of the elements of `items`; `EMPTY` when there are none.
     pub fn new(heap: &Bump, items: &[T]) -> Self {
@@ -446,6 +544,15 @@ impl<T: Scalar> List<T> {
         }
         raw::store32(h, 0, n as u32);
         Self(h, PhantomData)
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn column(self) -> Column<T>
+    where
+        T: Word,
+    {
+        Column::new(self.0, Self::FIRST, T::SIZE, self.len())
     }
 
     /// The elements. Private, as the slice must not outlive the owner of the
@@ -822,19 +929,26 @@ mod tests {
         let _ = List::new(&heap, &[1u32, 2, 3])[3];
     }
 
+    /// Of 64 MiB, one half keeps its memory (`KEEP` in `heap.rs`), and the
+    /// system gets the other half. Both read as zeros.
     #[test]
     fn a_dropped_owner_gives_its_chunks_back_as_zeros() {
+        const N: u32 = if cfg!(miri) { 10_000 } else { 2_000_000 };
         let _one = crate::heap::ONE_TEST.lock();
         let heap = Bump::new();
-        for i in 0..10_000 {
-            let pair = Pair::alloc(&heap);
-            assert_eq!((pair.flags(), pair.other()), (0, Pair::NIL));
-            pair.set_flags(i + 1);
+        let first = Pair::alloc(&heap);
+        let mut last = first;
+        for i in 0..N {
+            last.set_flags(i + 1);
+            last = Pair::alloc(&heap);
+            assert_eq!((last.flags(), last.other()), (0, Pair::NIL));
         }
-        assert!(heap.bytes() >= 320_000);
+        last.set_flags(1);
+        assert!(heap.bytes() >= 32 * N as usize);
         drop(heap);
+        assert_eq!((first.flags(), last.flags()), (0, 0));
         let again = Bump::new();
-        for _ in 0..10_000 {
+        for _ in 0..N {
             assert_eq!(Pair::alloc(&again).flags(), 0);
         }
     }

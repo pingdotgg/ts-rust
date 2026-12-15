@@ -1110,6 +1110,42 @@ impl<'a> Scanner<'a> {
         Step::Token(kind)
     }
 
+    /// The first two bytes of the next token, for a look-ahead that they
+    /// answer. The first one is 0 when only a scan can tell the token: at a
+    /// comment, an escape, a byte that is not ASCII, two bytes that can start
+    /// a conflict marker, a `*` in JSDoc (no token at the start of a line) or
+    /// the end.
+    // PERF: no token is read two times and no state is saved.
+    #[inline]
+    pub(crate) fn peek(&self) -> [u8; 2] {
+        self.peek_at(self.scanner_state.pos as usize)
+    }
+
+    /// `peek` for the token after the next one, when that is a name.
+    pub(crate) fn peek_after_name(&self) -> [u8; 2] {
+        let bytes = self.text.as_bytes();
+        let start = window::skip_blanks(bytes, self.scanner_state.pos as usize);
+        match window::read(bytes, start) {
+            Some(word) if FIRST[usize::from(word as u8)] == first::NAME => {
+                self.peek_at(start + window::name_len(word))
+            }
+            _ => [0; 2],
+        }
+    }
+
+    #[inline]
+    fn peek_at(&self, pos: usize) -> [u8; 2] {
+        let bytes = self.text.as_bytes();
+        let pos = window::skip_blanks(bytes, pos);
+        let byte = |pos| bytes.get(pos).map_or(0, |&byte| byte);
+        match byte(pos) {
+            b'/' | b'\\' | 0x80.. => [0; 2],
+            b'*' if self.scanner_state.skip_js_doc_leading_asterisks != 0 => [0; 2],
+            first @ (b'<' | b'=' | b'>' | b'|') if byte(pos + 1) == first => [0; 2],
+            first => [first, byte(pos + 1)],
+        }
+    }
+
     /// `scan` after a comment. `None`: `scan_any` reads the token.
     #[inline(never)]
     fn scan_after_comment(&mut self) -> Option<SyntaxKind> {

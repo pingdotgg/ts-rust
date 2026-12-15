@@ -2215,8 +2215,11 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) {
-        for target_prop in self.get_properties_of_object_type(target) {
-            let source_prop = self.get_property_of_type(source, target_prop.name());
+        let target_props = self.lazy_properties_of_object_type(target);
+        let mut next = 0;
+        for (i, declared) in target_props.declared().enumerate() {
+            let source_prop =
+                self.get_property_of_type_in_order(source, declared.name(), &mut next);
             // PERF: the skip set is empty outside the language service, and
             // then no declaration is in it, so the scan is skipped.
             if source_prop.is_some()
@@ -2229,6 +2232,7 @@ impl Checker {
                 let source_type = self.get_type_of_symbol(source_prop);
                 let source_optional = source_prop.flags().intersects(SymbolFlags::OPTIONAL);
                 let s = self.remove_missing_type(source_type, source_optional);
+                let target_prop = self.property_at(target_props, i, declared);
                 let target_type = self.get_type_of_symbol(target_prop);
                 let target_optional = target_prop.flags().intersects(SymbolFlags::OPTIONAL);
                 let t = self.remove_missing_type(target_type, target_optional);

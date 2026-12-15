@@ -338,7 +338,7 @@ impl CompilerHost for CompilerHostImpl {
     // until the process ends.
     fn get_source_file(&self, opts: &SourceFileParseOptions) -> Option<Arc<SourceFile>> {
         let script_kind = ensure_script_kind_from_file_name(&opts.file_name);
-        let freeable = crate::ast::freeable_path(&opts.path.0);
+        let freeable = crate::ast::freeable_path(&opts.path);
         let text: FileText = if self.plain_os_fs {
             // PERF: on the plain OS file system a worker read the same
             // bytes, so the file is read once, as in Go. A bundled lib is
@@ -373,6 +373,12 @@ impl CompilerHost for CompilerHostImpl {
             }
         };
         let _freeable = freeable.then(crate::ast::enter_freeable_parse);
+        let file = parse_source_file(opts, text.clone(), script_kind);
+        // With parse workers, the bind threads do it: the workers wait for
+        // what this thread finds next.
+        if super::files_parser::has_parse_workers() || crate::program::bind_after_parse(&file) {
+            return Some(file);
+        }
         Some(parse_source_file(opts, text, script_kind))
     }
 

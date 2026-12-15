@@ -518,16 +518,22 @@ impl NewProgram {
 
         // Check other dependencies for symlinks
         let mut seen_package_jsons: FxHashSet<Path> = FxHashSet::default();
+        // PERF: most files have the directory of a file before them. Go asks
+        // this last, after the lookup of the file.
+        let mut seen_directories: FxHashSet<&str> = FxHashSet::default();
         let mut packages = Vec::new();
         for (file_path, meta) in self.processed_files.source_file_meta_datas.iter() {
-            if meta.package_json_directory.is_empty() {
+            let directory = meta.package_json_directory.as_str();
+            if directory.is_empty() || seen_directories.contains(directory) {
                 continue;
             }
             // PORT: Go passes a possibly nil file to `SourceFileMayBeEmitted`.
             let source_file = self.get_source_file_by_path(file_path);
-            if !source_file.is_some_and(|f| self.source_file_may_be_emitted(&f, false))
-                || !seen_package_jsons.insert(self.to_path(&meta.package_json_directory))
-            {
+            if !source_file.is_some_and(|f| self.source_file_may_be_emitted(&f, false)) {
+                continue;
+            }
+            seen_directories.insert(directory);
+            if !seen_package_jsons.insert(self.to_path(directory)) {
                 continue;
             }
             let package_json_name = combine_paths(&meta.package_json_directory, &["package.json"]);
@@ -733,11 +739,20 @@ impl KnownSymlinks {
             Option<&SourceFile>,
         ),
     ) {
+        // PERF: files of one directory share their resolutions, and the first
+        // call for a resolution makes all of its entries. The map keeps each
+        // one alive, so no other resolution can get its address.
+        let mut seen: FxHashMap<*const ResolvedModule, Arc<ResolvedModule>> = FxHashMap::default();
         for_each_resolved_module(
             &mut |resolution: &Arc<ResolvedModule>,
                   _module_name: &str,
                   _mode: ResolutionMode,
                   _file_path: &Path| {
+                let address = Arc::as_ptr(resolution);
+                if resolution.original_path.is_empty() || seen.contains_key(&address) {
+                    return;
+                }
+                seen.insert(address, resolution.clone());
                 self.process_resolution(&resolution.original_path, &resolution.resolved_file_name);
             },
             None,
@@ -895,9 +910,12 @@ impl NewProgram {
         self.common_source_directory
             .get_or_init(|| {
                 let files = || -> Vec<String> {
+                    // `check` only reads the files outside of the root.
+                    // Without a root, this list has every source file.
                     self.processed_files
-                        .files
+                        .outside_root
                         .iter()
+                        .filter_map(|path| self.processed_files.files_by_path.get(path))
                         .filter(|file| {
                             // #4699: Go `sourceFileMayBeEmitted(file, p, false
                             // /*forceDtsEmit*/, false /*forceJsEmit*/)`.
@@ -1114,7 +1132,7 @@ impl NewProgram {
                 self.include_processor.late_processing_diagnostics.borrow_mut().push(Rc::new(ProcessingDiagnostic {
                     kind: ProcessingDiagnosticKind::EXPLAINING_FILE_INCLUDE,
                     data: ProcessingDiagnosticData::IncludeExplaining(IncludeExplainingDiagnostic {
-                        file: Path(absolute_source_file_path),
+                        file: Path::from(absolute_source_file_path),
                         diagnostic_reason: None,
                         message: diag::File_0_is_not_under_rootDir_1_rootDir_is_expected_to_contain_all_source_files,
                         args: vec![file.clone(), root_directory.to_string()],

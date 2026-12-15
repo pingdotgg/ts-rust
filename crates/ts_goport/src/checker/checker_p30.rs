@@ -740,7 +740,7 @@ impl Checker {
         let flags = t.flags();
         (flags.intersects(TypeFlags::OBJECT)
             && !self.is_generic_mapped_type(t)
-            && self.get_properties_of_type(t).is_empty()
+            && self.lazy_properties_of_type(t).is_empty()
             && self.get_index_infos_of_type(t).len() == 1
             && {
                 let string_type = self.string_type;
@@ -1258,11 +1258,9 @@ impl Checker {
         if source_prop == target_prop {
             return Ternary::TRUE;
         }
-        let source_prop_accessibility = self
-            .get_declaration_modifier_flags_from_symbol(source_prop)
+        let source_prop_accessibility = self.get_accessibility_from_symbol(source_prop)
             & ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER;
-        let target_prop_accessibility = self
-            .get_declaration_modifier_flags_from_symbol(target_prop)
+        let target_prop_accessibility = self.get_accessibility_from_symbol(target_prop)
             & ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER;
         if source_prop_accessibility != target_prop_accessibility {
             return Ternary::FALSE;
@@ -1303,6 +1301,10 @@ impl Checker {
         node_for_check_write_only: Node,
         is_self_type_access: bool,
     ) {
+        // PERF: the binder looked for a private modifier or name.
+        if prop.check_flags().intersects(CheckFlags::NO_MODIFIERS) {
+            return;
+        }
         let value_declaration = prop.value_declaration();
         if !prop.flags().intersects(SymbolFlags::CLASS_MEMBER) || value_declaration.is_nil() {
             return;

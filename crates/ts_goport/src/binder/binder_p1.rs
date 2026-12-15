@@ -47,7 +47,6 @@ pub struct Binder<'a> {
     pub(super) has_explicit_return: bool,
     pub(super) has_flow_effects: bool,
     pub(super) in_assignment_pattern: bool,
-    pub(super) seen_parse_error: bool,
     pub(super) not_const_enum_only_modules: FxHashSet<SymbolId>,
     /// The memory of the symbols, tables and flow nodes of `file`.
     pub(super) heap: Bump,
@@ -60,6 +59,11 @@ pub struct Binder<'a> {
     pub(super) file_bind: FileBindData,
     /// The stack of `bind_binary_expression_flow`.
     pub(super) binary_frames: Vec<super::binder_p3::BinaryFrame>,
+    /// For `get_module_instance_state_in`.
+    searched_blocks: SearchedBlocks,
+    /// `bind_new_source_file` gives up below this stack address. 0: it is
+    /// another bind.
+    stack_end: usize,
 }
 
 // Go: binder/binder.go:84 ActiveLabel
@@ -92,6 +96,11 @@ pub struct BoundFile {
 }
 
 impl BoundFile {
+    /// The SourceFile node.
+    pub fn root(&self) -> Node {
+        self.file.as_ref().map_or(Node::NIL, |file| file.root)
+    }
+
     /// Gives the output to the file. Panics when the file is bound.
     pub fn install(self) {
         let file = self.file.clone().expect("the output is not taken");
@@ -130,6 +139,30 @@ pub(crate) static TEST_PANIC_BINDS: std::sync::Mutex<()> = std::sync::Mutex::new
 /// Binds `file`, which no other thread binds. `program::bind_all` binds the
 /// files this way before anything must see their binder output.
 pub fn bind_source_file_detached(file: Node) -> BoundFile {
+    bind_source_file_above(file, 0)
+}
+
+/// The stack of `bind_new_source_file`: about 1,000 levels of nodes.
+const NEW_FILE_STACK: usize = 256 << 10;
+
+/// `bind_source_file_detached` for a file that no other code has seen.
+/// `None`: the file is deep, or the bind panicked. Then its nodes have a part
+/// of the binder output, and the caller must parse it again.
+// PORT: not in Go. A bind of a deep file can overflow the stack, and it can
+// take quadratic time (`is_narrowing_expression` of each `?.` in a chain).
+pub fn bind_new_source_file(file: Node) -> Option<BoundFile> {
+    let stack_end = stack_address().saturating_sub(NEW_FILE_STACK);
+    crate::core::go_recover(|| bind_source_file_above(file, stack_end)).ok()
+}
+
+/// An address in the current stack frame.
+#[inline(always)]
+fn stack_address() -> usize {
+    let here = 0u8;
+    std::ptr::from_ref(&here).addr()
+}
+
+fn bind_source_file_above(file: Node, stack_end: usize) -> BoundFile {
     let source = source_file(file);
     assert!(source.file_bind.get().is_none(), "file already bound");
     let mut bound = BoundFile {
@@ -137,9 +170,13 @@ pub fn bind_source_file_detached(file: Node) -> BoundFile {
         data: FileBindData::default(),
     };
     let mut b = Binder::new(&source);
+    b.stack_end = stack_end;
     b.unreachable_flow = b.new_flow_node(FlowFlags::UNREACHABLE);
     b.bind(file);
     b.bind_deferred_expando_assignments();
+    // The binder does not go in the order of the positions. It adds an
+    // assignment before the ones in it.
+    b.file_bind.assignments.sort_by_key(|&(pos, _)| pos);
     bound.data = FileBindData {
         heap: b.heap.freeze(),
         flow_count: b.flow_count.get(),
@@ -148,7 +185,22 @@ pub fn bind_source_file_detached(file: Node) -> BoundFile {
     bound
 }
 
+/// Ends the bind of `bind_new_source_file` without a message.
+#[cold]
+#[inline(never)]
+fn give_up() -> ! {
+    std::panic::resume_unwind(Box::new("a deep file"))
+}
+
 impl<'a> Binder<'a> {
+    /// Notes that `levels` nodes wait in a list and not on the stack.
+    #[inline]
+    pub(super) fn check_depth(&self, levels: usize) {
+        if levels > 1_000 && self.stack_end != 0 {
+            give_up();
+        }
+    }
+
     fn new(source: &'a SourceFile) -> Self {
         Binder {
             file: source.root,
@@ -172,7 +224,6 @@ impl<'a> Binder<'a> {
             has_explicit_return: false,
             has_flow_effects: false,
             in_assignment_pattern: false,
-            seen_parse_error: false,
             not_const_enum_only_modules: FxHashSet::default(),
             // `FlowNodeId::file` reads the owner.
             heap: Bump::with_owner(source.root.file_index() as u32 + 1),
@@ -181,6 +232,8 @@ impl<'a> Binder<'a> {
             expando_assignments: Vec::new(),
             file_bind: FileBindData::default(),
             binary_frames: Vec::new(),
+            searched_blocks: SearchedBlocks::default(),
+            stack_end: 0,
         }
     }
 
@@ -212,7 +265,7 @@ impl<'a> Binder<'a> {
                 _ => 0,
             };
             members = SymbolTable::with_capacity(&self.heap, count);
-            symbol.set_members(members);
+            symbol.set_members(&self.heap, members);
         }
         members
     }
@@ -229,7 +282,7 @@ impl<'a> Binder<'a> {
                 statement_count(container)
             };
             exports = SymbolTable::with_capacity(&self.heap, count);
-            symbol.set_exports(exports);
+            symbol.set_exports(&self.heap, exports);
         }
         exports
     }
@@ -354,7 +407,7 @@ impl Binder<'_> {
             symbol = symbol_table.get(name);
             if symbol.is_nil() {
                 symbol = self.new_symbol(SymbolFlags::NONE, name);
-                symbol_table.set(&self.heap, name, symbol);
+                symbol_table.add(&self.heap, name, symbol);
                 if is_replaceable_by_method {
                     symbol.add_flags(SymbolFlags::REPLACEABLE_BY_METHOD);
                 }
@@ -765,7 +818,7 @@ impl Binder<'_> {
                 symbol_flags,
                 symbol_excludes,
             );
-            local.set_export_symbol(export_symbol);
+            local.set_export_symbol(&self.heap, export_symbol);
             node.set_local_symbol(local);
             return local;
         }
@@ -1035,11 +1088,79 @@ fn set_flow_node_referenced(flow: FlowNodeId) {
     );
 }
 
+/// The end of Go `bind` (binder.go:745) for a node: with a parse error, it and
+/// the nodes around it get a flag.
+// PORT: Go keeps `seenParseError` while it binds the children of a node.
+pub(super) fn note_parse_error(mut node: Node) {
+    const FLAG: NodeFlags = NodeFlags::THIS_NODE_OR_ANY_SUB_NODES_HAS_ERROR;
+    if !node.flags().intersects(NodeFlags::THIS_NODE_HAS_ERROR) {
+        return;
+    }
+    // The nodes around a node with the flag have it.
+    while node.is_some() && !node.flags().intersects(FLAG) {
+        add_node_flags(node, FLAG);
+        node = node.parent();
+    }
+}
+
 impl Binder<'_> {
     // Go: binder/binder.go:577 bind
+    //
+    // PERF: half of all nodes are tokens. Every call here is a tail call, so
+    // the function saves no register for them.
     pub(super) fn bind(&mut self, node: Node) {
         if node.is_nil() {
             return;
+        }
+        if node.flags().intersects(NodeFlags::THIS_NODE_HAS_ERROR) {
+            return self.bind_node_with_error(node);
+        }
+        self.bind_node(node);
+    }
+
+    #[cold]
+    fn bind_node_with_error(&mut self, node: Node) {
+        note_parse_error(node);
+        self.bind_node(node);
+    }
+
+    #[inline(always)]
+    fn bind_node(&mut self, node: Node) {
+        let kind = node.kind();
+        if kind > SyntaxKind::LAST_TOKEN {
+            return self.bind_inner_node(node, kind);
+        }
+        match kind {
+            SyntaxKind::Identifier => {
+                node.set_identifier_flow_node(self.current_flow);
+                // Go asks for the keyword last. Most names are none, so this asks first.
+                if node.text_is_keyword() {
+                    self.check_contextual_identifier(node);
+                }
+            }
+            SyntaxKind::ThisKeyword | SyntaxKind::SuperKeyword => {
+                self.bind_this_or_super(node, kind);
+            }
+            SyntaxKind::PrivateIdentifier => {
+                self.check_private_identifier(node);
+            }
+            _ => {}
+        }
+    }
+
+    #[inline(never)]
+    fn bind_this_or_super(&mut self, node: Node, kind: SyntaxKind) {
+        if kind == SyntaxKind::ThisKeyword {
+            self.seen_this_keyword = true;
+        }
+        node.set_flow_node(self.current_flow);
+    }
+
+    /// Go `bind` for a node that can have children.
+    #[inline(never)]
+    fn bind_inner_node(&mut self, node: Node, kind: SyntaxKind) {
+        if stack_address() < self.stack_end {
+            give_up();
         }
         // Even though in the AST the jsdoc @typedef node belongs to the current node,
         // its symbol might be in the same scope with the current node's symbol. Consider:
@@ -1061,18 +1182,7 @@ impl Binder<'_> {
         //
         // However, not all symbols will end up in any of these tables. 'Anonymous' symbols
         // (like TypeLiterals for example) will not be put in any table.
-        let kind = node.kind();
         match kind {
-            SyntaxKind::Identifier => {
-                node.set_flow_node(self.current_flow);
-                self.check_contextual_identifier(node);
-            }
-            SyntaxKind::ThisKeyword | SyntaxKind::SuperKeyword => {
-                if kind == SyntaxKind::ThisKeyword {
-                    self.seen_this_keyword = true;
-                }
-                node.set_flow_node(self.current_flow);
-            }
             SyntaxKind::QualifiedName => {
                 if self.current_flow.is_some() && is_part_of_type_query(node) {
                     node.set_flow_node(self.current_flow);
@@ -1081,11 +1191,8 @@ impl Binder<'_> {
             SyntaxKind::MetaProperty => {
                 node.set_flow_node(self.current_flow);
             }
-            SyntaxKind::PrivateIdentifier => {
-                self.check_private_identifier(node);
-            }
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
-                if self.current_flow.is_some() && is_narrowable_reference(node) {
+                if self.current_flow.is_some() && is_narrowable_access(node) {
                     node.set_flow_node(self.current_flow);
                 }
             }
@@ -1099,10 +1206,16 @@ impl Binder<'_> {
                 self.check_strict_mode_delete_expression(node);
             }
             SyntaxKind::PostfixUnaryExpression => {
+                self.add_assignment(node);
                 self.check_strict_mode_postfix_unary_expression(node);
             }
             SyntaxKind::PrefixUnaryExpression => {
                 self.check_strict_mode_prefix_unary_expression(node);
+            }
+            SyntaxKind::ForInStatement | SyntaxKind::ForOfStatement => {
+                if node.initializer().kind() != SyntaxKind::VariableDeclarationList {
+                    self.add_assignment(node);
+                }
             }
             SyntaxKind::WithStatement => {
                 self.check_strict_mode_with_statement(node);
@@ -1259,6 +1372,9 @@ impl Binder<'_> {
             | SyntaxKind::NamespaceImport
             | SyntaxKind::ImportSpecifier
             | SyntaxKind::ExportSpecifier => {
+                if kind == SyntaxKind::ExportSpecifier {
+                    self.add_assignment(node);
+                }
                 self.declare_symbol_and_add_to_symbol_table(
                     node,
                     SymbolFlags::ALIAS,
@@ -1297,33 +1413,26 @@ impl Binder<'_> {
         // the current 'container' node when it changes. This helps us know which symbol table
         // a local should go into for example. Since terminal nodes are known not to have
         // children, as an optimization we don't process those.
-        if kind > SyntaxKind::LAST_TOKEN {
-            let save_seen_parse_error = std::mem::take(&mut self.seen_parse_error);
-            let container_flags = get_container_flags(node);
-            if container_flags == ContainerFlags::NONE {
-                self.bind_children(node);
-            } else {
-                self.bind_container(node, container_flags);
-            }
-            self.end_bind(node, save_seen_parse_error);
-        } else if node.flags().intersects(NodeFlags::THIS_NODE_HAS_ERROR) {
-            self.end_bind(node, false);
+        let container_flags = get_container_flags(node);
+        if container_flags == ContainerFlags::NONE {
+            self.bind_children(node);
+        } else {
+            self.bind_container(node, container_flags);
         }
     }
 
-    /// The end of Go `bind`: the parse error flags. `save_seen_parse_error` is
-    /// the value from before the children of `node`.
-    pub(super) fn end_bind(&mut self, node: Node, save_seen_parse_error: bool) {
-        if self.seen_parse_error || node.flags().intersects(NodeFlags::THIS_NODE_HAS_ERROR) {
-            add_node_flags(node, NodeFlags::THIS_NODE_OR_ANY_SUB_NODES_HAS_ERROR);
-            self.seen_parse_error = true;
-        } else {
-            self.seen_parse_error = save_seen_parse_error;
-        }
+    /// See `FileBindData::assignments`.
+    pub(super) fn add_assignment(&mut self, node: Node) {
+        self.file_bind.assignments.push((node.pos(), node));
     }
 
     /// The BinaryExpression case of Go `bind` (binder.go:622).
     pub(super) fn bind_binary_expression(&mut self, node: Node) {
+        // PERF: what Go does here needs an assignment.
+        if !is_assignment_operator(node.operator_token().kind()) {
+            return;
+        }
+        self.add_assignment(node);
         match get_assignment_declaration_kind(node) {
             JSDeclarationKind::MODULE_EXPORTS => self.bind_module_exports_assignment(node),
             JSDeclarationKind::EXPORTS_PROPERTY => {
@@ -1449,7 +1558,7 @@ impl Binder<'_> {
 
     // Go: binder/binder.go:821 declareModuleSymbol
     pub(super) fn declare_module_symbol(&mut self, node: Node) -> ModuleInstanceState {
-        let state = get_module_instance_state(node);
+        let state = get_module_instance_state_in(node, &mut self.searched_blocks);
         let (flags, excludes) = if state != ModuleInstanceState::NON_INSTANTIATED {
             (
                 SymbolFlags::VALUE_MODULE,
@@ -1563,7 +1672,7 @@ impl Binder<'_> {
             );
             if node.is_export_equals() {
                 // Ensure export assignments have a ValueDeclaration set.
-                set_value_declaration(symbol, node);
+                set_value_declaration(&self.heap, symbol, node);
             }
         }
     }

@@ -104,6 +104,7 @@ heap_struct! {
     // Go: checker/types.go:264 AliasSymbolLinks
     pub struct AliasSymbolLinks: (20) {
         referenced, set_referenced: bool = 5; // True if alias symbol has been referenced as a value that can be emitted
+        search_repeats, set_search_repeats: bool = 6; // PERF (not in Go): see `resolve_alias`
         immediate_target, set_immediate_target: SymbolId = 8; // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
         alias_target, set_alias_target: SymbolId = 12; // Resolved (non-alias) target of an alias
         type_only_declaration, set_type_only_declaration: Node = 16; // First resolved alias declaration that makes the symbol only usable in type constructs
@@ -298,7 +299,9 @@ heap_struct! {
         decorator_signature, set_decorator_signature: SignatureId = 12; // Signature for decorator as if invoked by the runtime
     }
 
-    /// The place of `EnumMemberLinks` in its list (`links.rs`).
+    // Go: checker/types.go:470 EnumMemberLinks
+    /// The place of the constant value of an enum member in its list
+    /// (`Checker::enum_member_value`).
     pub struct EnumMemberPlace: (12) {
         place, set_place: u32 = 8;
     }
@@ -307,14 +310,6 @@ heap_struct! {
     pub struct SourceFilePlace: (12) {
         place, set_place: u32 = 8;
     }
-}
-
-// Links for enum members
-
-// Go: checker/types.go:470 EnumMemberLinks
-#[derive(Clone, Default)]
-pub struct EnumMemberLinks {
-    pub value: EvaluatorResult, // Constant value of enum member
 }
 
 // SourceFile links
@@ -331,7 +326,7 @@ pub struct SourceFileLinks {
     pub aliases_marked: bool, // if file has had alias visibility marked
     pub external_helpers_module: SymbolId,
     pub requested_external_emit_helpers: ExternalEmitHelpers,
-    pub deferred_nodes: IndexSet<Node>,
+    pub deferred_nodes: crate::core::FxIndexSet<Node>,
     pub identifier_check_nodes: Vec<Node>,
     pub local_jsx_namespace: Name,
     pub local_jsx_fragment_namespace: Name,

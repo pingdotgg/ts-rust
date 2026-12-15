@@ -42,7 +42,7 @@ impl ReferenceMap {
 
     /// `get_references` that shares the stored set.
     #[must_use]
-    pub fn get_references_arc(&self, path: &str) -> Option<Arc<FxIndexSet<Path>>> {
+    pub fn get_references_arc(&self, path: &Path) -> Option<Arc<FxIndexSet<Path>>> {
         self.references.get(path).cloned()
     }
 

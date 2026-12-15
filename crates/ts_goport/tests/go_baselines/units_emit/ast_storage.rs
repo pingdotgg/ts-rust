@@ -29,7 +29,7 @@ const TEXT: &str = "/** @param {number} a The \u{e9}t\u{e9}. */\n\
 fn parse(name: &str, text: impl Into<FileText>) -> Arc<SourceFile> {
     let opts = SourceFileParseOptions {
         file_name: name.to_string(),
-        path: Path(name.to_string()),
+        path: Path::from(name),
         ..Default::default()
     };
     parse_source_file(&opts, text, ScriptKind::JSX)

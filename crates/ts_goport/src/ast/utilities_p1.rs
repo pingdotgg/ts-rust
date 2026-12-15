@@ -88,6 +88,18 @@ impl SymbolIdGenerator {
         self.next.set(next + 1);
         BLOCK_ID | next
     }
+
+    /// The next `n` block ids: `add` gets the first one and the number of
+    /// each run of ids that follow each other.
+    pub(crate) fn next_ids(&self, mut n: u32, mut add: impl FnMut(u32, u32)) {
+        while n != 0 {
+            let first = self.next_id();
+            let more = (n - 1).min(self.end.get() - self.next.get());
+            self.next.set(self.next.get() + more);
+            add(first, more + 1);
+            n -= more + 1;
+        }
+    }
 }
 
 // Go: ast/utilities.go:95 GetSymbolTable
@@ -102,7 +114,7 @@ pub fn get_symbol_table(heap: &Bump, data: &mut SymbolTable) -> SymbolTable {
 pub fn get_members(heap: &Bump, symbol: SymbolId) -> SymbolTable {
     let mut members = symbol.members();
     let table = get_symbol_table(heap, &mut members);
-    symbol.set_members(members);
+    symbol.set_members(heap, members);
     table
 }
 
@@ -110,7 +122,7 @@ pub fn get_members(heap: &Bump, symbol: SymbolId) -> SymbolTable {
 pub fn get_exports(heap: &Bump, symbol: SymbolId) -> SymbolTable {
     let mut exports = symbol.exports();
     let table = get_symbol_table(heap, &mut exports);
-    symbol.set_exports(exports);
+    symbol.set_exports(heap, exports);
     table
 }
 

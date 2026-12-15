@@ -1,0 +1,4 @@
+circularDeclaredPropertyAccess.ts(10,27): error TS5115: Instantiations of the following types appear infinitely circular: 'Internals', 'RecordInput', 'Record'.
+circularDeclaredPropertyAccess.ts(21,11): error TS2589: Type instantiation is excessively deep and possibly infinite.
+circularDeclaredPropertyAccess.ts(23,11): error TS2589: Type instantiation is excessively deep and possibly infinite.
+circularDeclaredPropertyAccess.ts(41,31): error TS5115: Instantiations of the following types appear infinitely circular: 'Internals', 'RecordInput'.
