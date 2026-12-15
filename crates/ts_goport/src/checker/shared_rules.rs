@@ -340,8 +340,9 @@ impl Checker {
         let mut last_type_id = 0;
         for &t in stack {
             if self.has_origin(t, origin) {
-                count += usize::from(t.id() >= last_type_id);
-                last_type_id = t.id();
+                let id = self.type_height(t);
+                count += usize::from(id >= last_type_id);
+                last_type_id = id;
             }
         }
         count >= max_depth

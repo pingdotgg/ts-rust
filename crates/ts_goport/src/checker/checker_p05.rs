@@ -1169,6 +1169,8 @@ impl Checker {
                 let result = self.new_object_type(ObjectFlags::ANONYMOUS, t.symbol());
                 result.set_object_flags(result.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
                 result.share_members(t);
+                result.set_has_given_members(true);
+                self.keep_sources(result, t, TypeId::NIL, 0);
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::INTERSECTION) {
