@@ -1775,7 +1775,12 @@ impl Checker {
     pub(crate) fn keeps_errors(&self) -> bool {
         lazy::touch();
         self.managed_memo.note_other();
-        self.serialization_level < MAX_SERIALIZATION_LEVEL
+        let keeps = self.serialization_level < MAX_SERIALIZATION_LEVEL;
+        if !keeps {
+            // Each job must have the chance to report it.
+            self.only_for_job();
+        }
+        keeps
     }
 
     // Go: checker/checker.go:14254 addDiagnostic
