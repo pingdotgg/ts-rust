@@ -880,10 +880,10 @@ impl Printer {
                 && self.has_comments_at_position(node.pos())
         {
             // preserve empty expressions if they contain comments!
-            let indented = self.current_source_file != Node::NIL
-                && !node_is_synthesized(node)
-                && get_lines_between_positions(self.current_source_file, node.pos(), node.end())
-                    != 0;
+            let indented = self.current_source_file.as_ref().is_some_and(|file| {
+                !node_is_synthesized(node)
+                    && get_lines_between_positions(file, node.pos(), node.end()) != 0
+            });
             self.increase_indent_if(indented);
             let end = self.emit_token(
                 SyntaxKind::OpenBraceToken,
@@ -970,14 +970,12 @@ impl Printer {
         let statements = node.statement_list();
         let emit_as_single_statement = statements.nodes().len() == 1
             // treat synthesized nodes as located on the same line for emit purposes
-            && (self.current_source_file == Node::NIL
-                || node_is_synthesized(node)
-                || node_is_synthesized(statements.nodes().get(0))
-                || range_start_positions_are_on_same_line(
-                    node.loc(),
-                    statements.nodes().get(0).loc(),
-                    self.current_source_file,
-                ));
+            && self.current_source_file.as_ref().is_none_or(|file| {
+                let statement = statements.nodes().get(0);
+                node_is_synthesized(node)
+                    || node_is_synthesized(statement)
+                    || range_start_positions_are_on_same_line(node.loc(), statement.loc(), file)
+            });
 
         let mut format = ListFormat::CASE_OR_DEFAULT_CLAUSE_STATEMENTS;
         if emit_as_single_statement {
@@ -1228,11 +1226,12 @@ impl Printer {
     // Go: printer.go:4635 emitHelpers
     pub(crate) fn emit_helpers(&mut self, node: Node) -> bool {
         let mut helpers_emitted = false;
-        let source_file = self.current_source_file;
         let should_skip = self.options.no_emit_helpers
-            || (source_file != Node::NIL
-                && self.emit_context.has_recorded_external_helpers(source_file));
-        let mut helpers = self.emit_context.get_emit_helpers(node).to_vec();
+            || self
+                .current_source_file
+                .as_ref()
+                .is_some_and(|file| self.emit_context.has_recorded_external_helpers(file.root));
+        let mut helpers = self.emit_context.get_emit_helpers(node);
         if !helpers.is_empty() {
             // Go: printer/printer.go:4634 slices.SortStableFunc(helpers, compareEmitHelpers)
             crate::gostd::slices::sort_stable_func(&mut helpers, |x, y| compare_emit_helpers(x, y));
@@ -1276,7 +1275,14 @@ impl Printer {
         let mut index = 0;
         // PORT: Go `var state *commentState` starts nil; both branches assign it.
         let state;
-        if self.current_file.script_kind != ScriptKind::JSON {
+        let (is_json, is_declaration_file) = {
+            let file = self.current_source_file.as_ref().expect("entered above");
+            (
+                file.script_kind == ScriptKind::JSON,
+                file.is_declaration_file,
+            )
+        };
+        if !is_json {
             self.emit_shebang_if_needed(node);
             index = self.emit_prologue_directives(statements);
             if !self.writer().is_at_start_of_line() {
@@ -1284,7 +1290,7 @@ impl Printer {
             }
             state = self.emit_detached_comments_before_statement_list(node, statements.loc());
             self.emit_helpers(node);
-            if self.current_file.is_declaration_file {
+            if is_declaration_file {
                 self.emit_triple_slash_directives(node);
             }
         } else {

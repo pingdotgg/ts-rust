@@ -1,6 +1,7 @@
 //! Port of `printer/utilities.go`.
 
 use crate::prelude::*;
+use std::borrow::Cow;
 
 use crate::flags_macros::go_flags;
 use crate::printer::emit_context::EmitContext;
@@ -311,17 +312,15 @@ fn can_use_original_text(node: Node, flags: GetLiteralTextFlags) -> bool {
 // Go: printer/utilities.go:227 getLiteralText
 pub(crate) fn get_literal_text(
     node: Node,
-    source_file: Node,
+    source_file: Option<&CurrentFile>,
     flags: GetLiteralTextFlags,
-) -> String {
+) -> Cow<'static, str> {
     // If we don't need to downlevel and we can reach the original source text using
     // the node's parent reference, then simply get the text as it was originally written.
-    if source_file.is_some() && can_use_original_text(node, flags) {
-        return get_source_text_of_node_from_source_file(
-            source_file,
-            node,
-            false, /*includeTrivia*/
-        );
+    if let Some(file) = source_file
+        && can_use_original_text(node, flags)
+    {
+        return source_text_of_node(file, node, false /*includeTrivia*/);
     }
 
     // If we can't reach the original source text, use the canonical form if it's a number,
@@ -345,7 +344,7 @@ pub(crate) fn get_literal_text(
 
             // Write trailing quote character
             b.push(quote_char.0);
-            b
+            Cow::Owned(b)
         }
 
         SyntaxKind::NoSubstitutionTemplateLiteral
@@ -398,10 +397,10 @@ pub(crate) fn get_literal_text(
                 SyntaxKind::TemplateTail => b.push('`'),
                 _ => {}
             }
-            b
+            Cow::Owned(b)
         }
 
-        SyntaxKind::NumericLiteral | SyntaxKind::BigIntLiteral => node.text().to_string(),
+        SyntaxKind::NumericLiteral | SyntaxKind::BigIntLiteral => Cow::Borrowed(node.text()),
 
         SyntaxKind::RegularExpressionLiteral => {
             if flags.intersects(GetLiteralTextFlags::TERMINATE_UNTERMINATED_LITERALS)
@@ -418,9 +417,9 @@ pub(crate) fn get_literal_text(
                     b.push_str(text);
                     b.push('/');
                 }
-                return b;
+                return Cow::Owned(b);
             }
-            node.text().to_string()
+            Cow::Borrowed(node.text())
         }
 
         _ => panic!("Unsupported LiteralLikeNode"),
@@ -433,7 +432,7 @@ pub(crate) fn is_not_prologue_directive(node: Node) -> bool {
 }
 
 // Go: printer/utilities.go:345 RangeIsOnSingleLine
-pub fn range_is_on_single_line(r: TextRange, source_file: Node) -> bool {
+pub fn range_is_on_single_line(r: TextRange, source_file: &SourceFile) -> bool {
     range_start_is_on_same_line_as_range_end(r, r, source_file)
 }
 
@@ -441,7 +440,7 @@ pub fn range_is_on_single_line(r: TextRange, source_file: Node) -> bool {
 pub fn range_start_positions_are_on_same_line(
     range1: TextRange,
     range2: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
 ) -> bool {
     positions_are_on_same_line(
         get_start_position_of_range(range1, source_file, false /*includeComments*/),
@@ -454,7 +453,7 @@ pub fn range_start_positions_are_on_same_line(
 pub(crate) fn range_end_positions_are_on_same_line(
     range1: TextRange,
     range2: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
 ) -> bool {
     positions_are_on_same_line(range1.end(), range2.end(), source_file)
 }
@@ -463,7 +462,7 @@ pub(crate) fn range_end_positions_are_on_same_line(
 pub(crate) fn range_start_is_on_same_line_as_range_end(
     range1: TextRange,
     range2: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
 ) -> bool {
     positions_are_on_same_line(
         get_start_position_of_range(range1, source_file, false /*includeComments*/),
@@ -476,7 +475,7 @@ pub(crate) fn range_start_is_on_same_line_as_range_end(
 pub(crate) fn range_end_is_on_same_line_as_range_start(
     range1: TextRange,
     range2: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
 ) -> bool {
     positions_are_on_same_line(
         range1.end(),
@@ -488,14 +487,14 @@ pub(crate) fn range_end_is_on_same_line_as_range_start(
 // Go: printer/utilities.go:369 getStartPositionOfRange
 pub(crate) fn get_start_position_of_range(
     r: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
     include_comments: bool,
 ) -> i32 {
     if position_is_synthesized(r.pos()) {
         return -1;
     }
     skip_trivia_ex(
-        &source_file_text(source_file),
+        &source_file.text,
         r.pos(),
         Some(&SkipTriviaOptions {
             stop_at_comments: include_comments,
@@ -505,16 +504,16 @@ pub(crate) fn get_start_position_of_range(
 }
 
 // Go: printer/utilities.go:376 PositionsAreOnSameLine
-pub fn positions_are_on_same_line(pos1: i32, pos2: i32, source_file: Node) -> bool {
+pub fn positions_are_on_same_line(pos1: i32, pos2: i32, source_file: &SourceFile) -> bool {
     get_lines_between_positions(source_file, pos1, pos2) == 0
 }
 
 // Go: printer/utilities.go:380 GetLinesBetweenPositions
-pub fn get_lines_between_positions(source_file: Node, pos1: i32, pos2: i32) -> i32 {
+pub fn get_lines_between_positions(source_file: &SourceFile, pos1: i32, pos2: i32) -> i32 {
     if pos1 == pos2 {
         return 0;
     }
-    let line_starts = &*get_ecma_line_starts(source_file);
+    let line_starts = source_file.ecma_line_map();
     let lower = if pos1 < pos2 { pos1 } else { pos2 };
     let is_negative = lower == pos2;
     let upper = if is_negative { pos1 } else { pos2 };
@@ -532,7 +531,7 @@ pub fn get_lines_between_positions(source_file: Node, pos1: i32, pos2: i32) -> i
 pub(crate) fn get_lines_between_range_end_and_range_start(
     range1: TextRange,
     range2: TextRange,
-    source_file: Node,
+    source_file: &SourceFile,
     include_second_range_comments: bool,
 ) -> i32 {
     let range2_start =
@@ -544,11 +543,11 @@ pub(crate) fn get_lines_between_range_end_and_range_start(
 pub(crate) fn get_lines_between_position_and_preceding_non_whitespace_character(
     pos: i32,
     stop_pos: i32,
-    source_file: Node,
+    source_file: &SourceFile,
     include_comments: bool,
 ) -> i32 {
     let start_pos = skip_trivia_ex(
-        &source_file_text(source_file),
+        &source_file.text,
         pos,
         Some(&SkipTriviaOptions {
             stop_at_comments: include_comments,
@@ -567,11 +566,11 @@ pub(crate) fn get_lines_between_position_and_preceding_non_whitespace_character(
 pub(crate) fn get_lines_between_position_and_next_non_whitespace_character(
     pos: i32,
     stop_pos: i32,
-    source_file: Node,
+    source_file: &SourceFile,
     include_comments: bool,
 ) -> i32 {
     let next_pos = skip_trivia_ex(
-        &source_file_text(source_file),
+        &source_file.text,
         pos,
         Some(&SkipTriviaOptions {
             stop_at_comments: include_comments,
@@ -590,9 +589,12 @@ pub(crate) fn get_lines_between_position_and_next_non_whitespace_character(
 }
 
 // Go: printer/utilities.go:413 getPreviousNonWhitespacePosition
-fn get_previous_non_whitespace_position(mut pos: i32, stop_pos: i32, source_file: Node) -> i32 {
-    let text_text = source_file_text(source_file);
-    let text = text_text.as_bytes();
+fn get_previous_non_whitespace_position(
+    mut pos: i32,
+    stop_pos: i32,
+    source_file: &SourceFile,
+) -> i32 {
+    let text = source_file.text.as_bytes();
     while pos >= stop_pos {
         // PORT: Go `rune(text[pos])` converts one byte, like `char::from(u8)`.
         if !is_white_space_like(char::from(text[pos as usize])) {
@@ -1207,35 +1209,15 @@ pub(crate) fn calculate_indent(text: &str, mut pos: i32, end: i32) -> i32 {
 //
 // Character offsets are measured in UTF-16 code units per the source map specification.
 pub(crate) struct LineCharacterCache {
-    source: LineCharacterSource,
+    source: SourceMapSource,
     cached_line: i32,
     cached_pos: i32,
     cached_char: i32,
     has_cached: bool,
 }
 
-/// Go `source.ECMALineMap()` and `source.Text()` of a `lineCharacterCache`.
-// PORT: a source file node keeps its frozen line map and text. Another
-// `sourcemap.Source` (ts#63936) keeps the source and reads both from it.
-enum LineCharacterSource {
-    File {
-        line_map: FileRef<[i32]>,
-        text: FileText,
-    },
-    Other(Rc<dyn crate::sourcemap::source::Source>),
-}
-
 // Go: printer/utilities.go:903 newLineCharacterCache
-// PORT: a node source must be a parsed source file; the printer passes the
-// original file of a transformed one (see `set_source_map_source`).
-pub(crate) fn new_line_character_cache(source: &SourceMapSource) -> LineCharacterCache {
-    let source = match source {
-        SourceMapSource::Node(node) => LineCharacterSource::File {
-            line_map: get_ecma_line_starts(*node),
-            text: source_file_text(*node),
-        },
-        SourceMapSource::Other(source) => LineCharacterSource::Other(source.clone()),
-    };
+pub(crate) fn new_line_character_cache(source: SourceMapSource) -> LineCharacterCache {
     LineCharacterCache {
         source,
         cached_line: 0,
@@ -1257,10 +1239,7 @@ impl LineCharacterCache {
     // cache split, as in Go: a char cut at the cached position counts its
     // bytes on both sides.
     pub(crate) fn get_line_and_character(&mut self, pos: i32) -> (i32, i32) {
-        let (line_map, text): (&[i32], &str) = match &self.source {
-            LineCharacterSource::File { line_map, text } => (&**line_map, &**text),
-            LineCharacterSource::Other(source) => (source.ecma_line_map(), source.text()),
-        };
+        let (line_map, text) = (self.source.ecma_line_map(), self.source.text());
         let line = Self::line_of_position(line_map, self.cached_line, pos);
         let line_start = line_map[line as usize];
         // When pos is beyond the source text (e.g., for error-recovery tokens like
@@ -1453,7 +1432,7 @@ mod tests {
             line_map: compute_ecma_line_starts(text),
             text: text.to_string(),
         }));
-        let mut cache = new_line_character_cache(&source);
+        let mut cache = new_line_character_cache(source.clone());
         // Each call starts after the cached position: [57:58] counts 1 and
         // [58:61] counts 3 (the cut byte and 2 spaces).
         assert_eq!(cache.get_line_and_character(57), (2, 21));
@@ -1466,7 +1445,7 @@ mod tests {
         // counts 1.
         assert_eq!(cache.get_line_and_character(56), (2, 20));
         assert_eq!(cache.get_line_and_character(61), (2, 24));
-        let mut fresh = new_line_character_cache(&source);
+        let mut fresh = new_line_character_cache(source);
         assert_eq!(fresh.get_line_and_character(58), (2, 22));
     }
 }
