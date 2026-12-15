@@ -193,6 +193,13 @@ pub(crate) fn set_store_pauses() {
     }
 }
 
+/// Tests of the store: with `GOPORT_STORE_REDO=1` each check of a store is
+/// followed by a second one, as when a limit decides.
+#[cfg(feature = "stress")]
+pub(crate) fn store_checks_again() -> bool {
+    std::env::var("GOPORT_STORE_REDO").as_deref() == Ok("1")
+}
+
 /// Tests of the store: how many workers a thread has. They take its files in
 /// turn, so a value that depends on the worker shows without threads.
 pub fn store_workers() -> usize {

@@ -1278,7 +1278,15 @@ impl Checker {
         self.open_part();
     }
 
-    /// The end of `show_part`, as `finish`.
+    /// As `show_part`, when who reads the value now gets another answer than
+    /// who reads it later: a cycle (`set_unfinished_cycle`).
+    #[inline]
+    pub(crate) fn show_cycle<S: Slot>(&mut self, slot: S, value: S::Value) {
+        self.set_unfinished_cycle(slot, value);
+        self.open_part();
+    }
+
+    /// The end of `show_part` and `show_cycle`, as `finish`.
     #[inline]
     #[must_use = "the slot can have another value"]
     pub(crate) fn settle_part<S: Slot>(
@@ -1339,6 +1347,23 @@ impl Checker {
         } else {
             self.end(frame);
         }
+    }
+
+    /// As `finish`, where Go keeps the value that a computation inside of this
+    /// one gave to the slot (`if links.x == nil { links.x = t }`).
+    #[inline(always)]
+    #[must_use = "the slot can have another value"]
+    pub(crate) fn finish_first<S: Slot>(
+        &mut self,
+        frame: Frame,
+        slot: S,
+        value: S::Value,
+    ) -> S::Value {
+        if self.get(slot).to_bits() == 0 {
+            return self.finish(frame, slot, value);
+        }
+        self.end_known(frame, slot);
+        self.get(slot)
     }
 
     #[inline(never)]
