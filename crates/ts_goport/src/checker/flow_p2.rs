@@ -882,7 +882,7 @@ impl Checker {
             result
                 .as_evolving_array_type()
                 .set_element_type(element_type);
-            result = self.set(slot, result);
+            result = self.set_final(slot, result);
         }
         result
     }

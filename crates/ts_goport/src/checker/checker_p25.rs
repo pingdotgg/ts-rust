@@ -2,6 +2,7 @@
 use crate::checker::recheck::Call;
 use crate::prelude::*;
 use goport_cell::fact::Fact;
+use goport_cell::list::Word;
 use smallvec::SmallVec;
 
 // PORT: cross-file decisions for this range.
@@ -35,10 +36,12 @@ impl Checker {
         } else {
             target.instantiation_parameters().plain()
         };
+        let mut is_final = true;
         if outer_type_parameters.is_nil() {
             let slot;
             (slot, outer_type_parameters) = self.outer_type_parameters_of_declaration(t, target);
-            if !is_reference && self.get_final(slot).is_some() {
+            is_final = self.get_final(slot).to_bits() == outer_type_parameters.to_bits();
+            if !is_reference && is_final {
                 let field = target.instantiation_parameters();
                 outer_type_parameters = field.put(outer_type_parameters, self.has_frames());
             }
@@ -109,18 +112,26 @@ impl Checker {
                 Call::ObjectType(target, new_mapper, new_alias),
             );
             let frame = self.begin_fact(Instantiation(key));
+            if !is_final {
+                // So this computation depends on the list, too.
+                let _ = self.outer_type_parameters_of_declaration(t, target);
+            }
             result = self.instantiate_mapped_type(target, new_mapper, new_alias);
             self.carry_type_variable_flags(result, &type_arguments);
             self.finish(frame, Instantiation(key), result)
         } else {
-            // No frame: the new type depends on its key only.
+            // No frame: the new type depends on its key and the list only.
             result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.create_deferred_type_reference(t.target(), t.node(), new_mapper, new_alias)
             } else {
                 self.instantiate_anonymous_type(target, new_mapper, new_alias)
             };
             self.carry_type_variable_flags(result, &type_arguments);
-            self.set(Instantiation(key), result)
+            if is_final {
+                self.set_final(Instantiation(key), result)
+            } else {
+                self.set(Instantiation(key), result)
+            }
         }
     }
 
@@ -179,6 +190,7 @@ impl Checker {
         let slot = self.type_node_links(declaration).outer_type_parameters();
         let mut outer_type_parameters = self.get(slot);
         if outer_type_parameters.is_nil() {
+            let frame = self.begin();
             // The first time an anonymous type is instantiated we compute and store a list of the type
             // parameters that are in scope (and therefore potentially referenced). For type literals that
             // aren't the right hand side of a generic type alias declaration we optimize by reducing the
@@ -206,7 +218,7 @@ impl Checker {
             }
             // An empty list is not nil, so the walk runs once per declaration.
             outer_type_parameters = self.list_non_nil(&type_parameters);
-            outer_type_parameters = self.set(slot, outer_type_parameters);
+            outer_type_parameters = self.finish(frame, slot, outer_type_parameters);
         }
         (slot, outer_type_parameters)
     }
@@ -787,7 +799,8 @@ impl Checker {
             let declaration = t.as_mapped_type().declaration();
             let symbol = self.get_symbol_of_declaration(declaration.type_parameter());
             type_parameter = self.get_declared_type_of_type_parameter(symbol);
-            type_parameter = self.set(t.as_mapped_type().mapped_type_parameter(), type_parameter);
+            let slot = t.as_mapped_type().mapped_type_parameter();
+            type_parameter = self.set_final(slot, type_parameter);
         }
         type_parameter
     }
@@ -1348,7 +1361,8 @@ impl Checker {
             let tp = distributed_type.as_type_parameter();
             tp.set_is_distributed(true);
             tp.type_parameter_constraint().init(t);
-            distributed_type = self.set(t.as_type_parameter().distributed_type(), distributed_type);
+            let slot = t.as_type_parameter().distributed_type();
+            distributed_type = self.set_final(slot, distributed_type);
         }
         distributed_type
     }

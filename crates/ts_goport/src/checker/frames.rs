@@ -959,7 +959,7 @@ impl Checker {
             }
         }
         // Else the caller goes on with the value of the other thread.
-        if head.is_none_or(|head| head.load(self) == 0) {
+        if head.is_none_or(|head| head.settled(self) == 0) {
             let known = (group.values.iter()).map(|private| private.place.load(self) != 0);
             let known: Vec<bool> = known.collect();
             self.frames.values.lose(group, &known);
@@ -1156,7 +1156,8 @@ impl Checker {
     }
 
     /// As `set`, for a value that does not depend on what the running
-    /// computation has read.
+    /// computation has read: a new object that is made from the key of the
+    /// slot alone. It must hold no value that another slot has given.
     #[inline(always)]
     #[must_use = "the slot can have another value"]
     pub(crate) fn set_final<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {

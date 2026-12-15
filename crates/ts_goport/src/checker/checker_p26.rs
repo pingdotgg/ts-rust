@@ -668,7 +668,6 @@ impl Checker {
                 }
             }
         }
-        let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
         let slot = Instantiation(instantiation_key(
             symbol.bits(),
             get_type_alias_instantiation_key(type_arguments, alias),
@@ -681,6 +680,10 @@ impl Checker {
                 Call::TypeAlias(symbol, type_arguments.to_vec(), alias),
             );
             let frame = self.begin_fact(slot);
+            // Again, because this computation depends on it: it can be a type
+            // that only this thread has.
+            let t = self.get_declared_type_of_symbol(symbol);
+            let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
             let filled = self.fill_missing_type_arguments(
                 type_arguments,
@@ -994,12 +997,13 @@ impl Checker {
 
     // Go: checker/checker.go:24401 getDeclaredTypeOfTypeParameter
     pub fn get_declared_type_of_type_parameter(&mut self, symbol: SymbolId) -> TypeId {
-        // No frame: the new type depends on nothing.
+        // Final at once: the new type depends on nothing. So all threads have
+        // the same type parameters, also where other types are private.
         let declared_type = self.declared_type_links(symbol).declared_type();
         let mut t = self.get(declared_type);
         if t.is_nil() {
             t = self.new_type_parameter(symbol);
-            t = self.set(declared_type, t);
+            t = self.set_final(declared_type, t);
         }
         t
     }

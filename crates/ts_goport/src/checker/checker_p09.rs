@@ -956,13 +956,14 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
+        let frame = self.begin();
         let literal_type = self.clone_type_reference(t);
         literal_type.set_object_flags(
             literal_type.object_flags()
                 | ObjectFlags::ARRAY_LITERAL
                 | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
         );
-        self.set(slot, literal_type)
+        self.finish(frame, slot, literal_type)
     }
 }
 

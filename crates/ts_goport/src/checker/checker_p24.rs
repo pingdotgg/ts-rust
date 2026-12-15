@@ -892,7 +892,11 @@ impl Checker {
         });
         let mut result = self.get(slot);
         if result.is_nil() {
+            // `t` is not in the key, so the result depends on what the caller
+            // has read to find it.
+            let low = self.low();
             let frame = self.begin();
+            self.depends_on(low);
             result =
                 self.get_type_with_this_argument(t, this_argument, true /*needApparentType*/);
             result = self.finish(frame, slot, result);
