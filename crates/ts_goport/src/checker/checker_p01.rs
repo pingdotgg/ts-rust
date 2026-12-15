@@ -929,6 +929,13 @@ pub struct Checker {
     pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
     pub assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>,
     pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
+    /// Not in Go: for a union type and a property name, whether `undefined`
+    /// matches that property in each of the first 32 constituents, 2 bits
+    /// each (`discriminate_type_by_discriminable_items`).
+    pub undefined_answers: FxHashMap<(TypeId, Name), u64>,
+    /// Not in Go: the `resolve_structured_type_members_slow` calls that run
+    /// now. Such a type can have an incomplete member table.
+    pub members_in_progress: u32,
     pub instantiation_expression_types: FxHashMap<InstantiationExpressionKey, TypeId>,
     pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
     pub reverse_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
@@ -1422,6 +1429,8 @@ impl Checker {
             narrowed_types: FxHashMap::default(),
             assignment_reduced_types: FxHashMap::default(),
             discriminated_contextual_types: FxHashMap::default(),
+            undefined_answers: FxHashMap::default(),
+            members_in_progress: 0,
             instantiation_expression_types: FxHashMap::default(),
             substitution_types: FxHashMap::default(),
             reverse_mapped_cache: FxHashMap::default(),

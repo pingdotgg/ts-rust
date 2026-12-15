@@ -3,6 +3,7 @@
 
 use crate::prelude::*;
 use goport_cell::map::HMap;
+use smallvec::{SmallVec, smallvec};
 
 impl Checker {
     // Go: checker/relater.go:909 findBestTypeForInvokable
@@ -231,6 +232,22 @@ impl Checker {
     }
 }
 
+/// True when `is_discriminant_property_key` is known to be false for the
+/// property `prop` of a union type. Not in Go.
+// PERF: a component type has hundreds of optional properties, and only some
+// are discriminants. The flags answer with no name lookup.
+pub fn is_known_non_discriminant(prop: SymbolId) -> bool {
+    let flags = prop.check_flags();
+    !flags.intersects(CheckFlags::SYNTHETIC_PROPERTY)
+        || flags.intersects(CheckFlags::IS_DISCRIMINANT_COMPUTED)
+            && !flags.intersects(CheckFlags::IS_DISCRIMINANT)
+}
+
+// The answers in `Checker::undefined_answers`; 0 is not known.
+const NO_PROPERTY: u64 = 1;
+const MATCH: u64 = 2;
+const MISMATCH: u64 = 3;
+
 // PORT: Go interface `Discriminator`. The Go implementations hold a
 // `*Checker`; here the checker is passed to `matches` instead. Go `int`
 // indexes are `i32`.
@@ -244,6 +261,11 @@ pub trait Discriminator {
     fn name(&self, c: &Checker, index: i32) -> Name;
     /// True if index-th discriminator matches the given type
     fn matches(&mut self, c: &mut Checker, index: i32, t: TypeId) -> bool;
+    /// Not in Go: true if `matches` tests `undefined` for this index, so the
+    /// answer depends only on the type (`Checker::undefined_answers`).
+    fn is_undefined(&self, _index: i32) -> bool {
+        false
+    }
 }
 
 // PORT: Go `TypeDiscriminator{c, props, isRelatedTo}`. The `c` field is
@@ -525,7 +547,7 @@ impl Checker {
         discriminator: &mut dyn Discriminator,
     ) -> TypeId {
         let types = target.types();
-        let mut include: Vec<Ternary> = vec![Ternary::FALSE; types.len()];
+        let mut include: SmallVec<[Ternary; 16]> = smallvec![Ternary::FALSE; types.len()];
         for (i, &t) in types.iter().enumerate() {
             if !t.flags().intersects(TypeFlags::PRIMITIVE) && {
                 let reduced = self.get_reduced_type(t);
@@ -543,18 +565,51 @@ impl Checker {
             // constituent. The name does not change in this loop, so it is
             // read once.
             let name = discriminator.name(self, n);
+            // PERF: most items are optional properties that a JSX element
+            // does not give, and each element of a component asks the same
+            // for them (Sentry: 11.2 M answers, 10,000 distinct). A repeat
+            // of Go's calls finds the property type and the relation result
+            // that the first call stored, so the answer can be kept, except
+            // when the first call saw a circularity (`mark`) or a member
+            // table that is not complete.
+            let keep = discriminator.is_undefined(n);
+            let known = match keep {
+                true => self.undefined_answers.get(&(target, name)).copied(),
+                false => None,
+            }
+            .unwrap_or(0);
+            let mut answers = known;
             for i in 0..types.len() {
-                if include[i] != Ternary::FALSE {
+                if include[i] == Ternary::FALSE {
+                    continue;
+                }
+                let mut answer = if i < 32 { answers >> (2 * i) & 3 } else { 0 };
+                if answer == 0 {
+                    let mark = self.const_type_variable_memo.mark;
                     let target_type =
                         self.get_type_of_property_or_index_signature_of_type(types[i], &name);
-                    if target_type.is_some() {
-                        if discriminator.matches(self, n, target_type) {
-                            matched = true;
-                        } else {
-                            include[i] = Ternary::MAYBE;
-                        }
+                    answer = if target_type.is_nil() {
+                        NO_PROPERTY
+                    } else if discriminator.matches(self, n, target_type) {
+                        MATCH
+                    } else {
+                        MISMATCH
+                    };
+                    if i < 32
+                        && self.members_in_progress == 0
+                        && self.const_type_variable_memo.mark == mark
+                    {
+                        answers |= answer << (2 * i);
                     }
                 }
+                match answer {
+                    MATCH => matched = true,
+                    MISMATCH => include[i] = Ternary::MAYBE,
+                    _ => {}
+                }
+            }
+            if keep && answers != known {
+                self.undefined_answers.insert((target, name), answers);
             }
             // Turn each Ternary.Maybe into Ternary.False if there was a match. Otherwise, revert to Ternary.True.
             for i in 0..types.len() {
