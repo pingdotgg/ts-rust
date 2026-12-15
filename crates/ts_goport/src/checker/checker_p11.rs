@@ -1469,6 +1469,7 @@ impl Checker {
                 self.add_node_check_flags(node, NodeCheckFlags::CONTEXT_CHECKED);
                 let symbol = self.get_symbol_of_declaration(node);
                 let symbol_type = self.get_type_of_symbol(symbol);
+                let is_new = self.linked_signature(node).is_nil();
                 let signature = self
                     .get_signatures_of_type(symbol_type, SignatureKind::CALL)
                     .first()
@@ -1478,6 +1479,14 @@ impl Checker {
                     return;
                 }
                 if self.is_context_sensitive(node) {
+                    // The signature gets these from the context. Until then it
+                    // can be seen without them.
+                    let gets_more = contextual_signature.is_some()
+                        && (contextual_signature.this_parameter().is_some()
+                            || !contextual_signature.type_parameters().is_empty());
+                    if gets_more {
+                        self.infer_memo.open();
+                    }
                     if contextual_signature.is_some() {
                         let inference_context = self.get_inference_context(node);
                         let mut instantiated_contextual_signature = SignatureId::NIL;
@@ -1513,6 +1522,12 @@ impl Checker {
                     } else {
                         // Force resolution of all parameter types such that the absence of a contextual type is consistently reflected.
                         self.assign_non_contextual_parameter_types(signature);
+                    }
+                    if gets_more {
+                        self.infer_memo.close();
+                        if !is_new {
+                            lazy::change();
+                        }
                     }
                 } else if contextual_signature.is_some()
                     && node.type_parameter_list().is_nil()

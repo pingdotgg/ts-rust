@@ -149,7 +149,6 @@ impl Checker {
                 // This signature has already has a contextual inference performed and cached on it
                 return;
             }
-            lazy::change();
             sig.set_type_parameters(context.type_parameters());
         }
         let context_this_parameter = context.this_parameter();
@@ -167,7 +166,6 @@ impl Checker {
                 if parameter.is_nil() {
                     let this_parameter = self
                         .create_symbol_with_type(context_this_parameter, TypeId::NIL /*type*/);
-                    lazy::change();
                     sig.set_this_parameter(this_parameter);
                 }
                 let this_parameter = sig.this_parameter();

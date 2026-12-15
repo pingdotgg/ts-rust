@@ -322,7 +322,9 @@ impl Checker {
                     {
                         let no_type_predicate = self.no_type_predicate;
                         sig.set_resolved_type_predicate(no_type_predicate); // avoid infinite loop
-                        let p = self.show_partly(|c| c.get_type_predicate_from_body(declaration));
+                        self.infer_memo.open_predicates.push(sig);
+                        let p = self.get_type_predicate_from_body(declaration);
+                        self.infer_memo.open_predicates.pop();
                         lazy::settle(|| sig.set_resolved_type_predicate(p));
                     }
                 }
@@ -331,6 +333,9 @@ impl Checker {
                 let no_type_predicate = self.no_type_predicate;
                 sig.set_resolved_type_predicate(no_type_predicate);
             }
+        }
+        if self.infer_memo.open_predicates.contains(&sig) {
+            lazy::touch();
         }
         let resolved = sig.resolved_type_predicate();
         if resolved == self.no_type_predicate {

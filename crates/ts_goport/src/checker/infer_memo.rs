@@ -75,6 +75,9 @@ pub struct InferMemo {
     pub checked_expressions: u32,
     /// The computations that are open (`open`).
     pub partial: u32,
+    /// The signatures that show no type predicate while their body is asked
+    /// for one. Such a body can have much work, so this is not `partial`.
+    pub open_predicates: Vec<SignatureId>,
     asked: std::cell::Cell<u32>,
 }
 
