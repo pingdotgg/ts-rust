@@ -946,7 +946,7 @@ impl Checker {
         }
         let result = self.clone_signature(signature);
         result.set_flags(result.flags() | call_chain_flags);
-        self.set(slot, result)
+        self.set_final(slot, result)
     }
 
     // Go: checker/checker.go:9243 chooseOverload
