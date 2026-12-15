@@ -1330,7 +1330,8 @@ impl Checker {
                     attribute_symbol.set_declarations(member.declarations());
                     attribute_symbol.set_parent(member.parent());
                     if member.value_declaration().is_some() {
-                        attribute_symbol.set_value_declaration(member.value_declaration());
+                        attribute_symbol
+                            .set_value_declaration(&self.heap, member.value_declaration());
                     }
                     let links = self.value_symbol_links(attribute_symbol);
                     links.set_resolved_type(expr_type);
@@ -1514,7 +1515,7 @@ impl Checker {
                     Node::NIL, /*type*/
                     Node::NIL, /*initializer*/
                 );
-                children_prop_symbol.set_value_declaration(value_declaration);
+                children_prop_symbol.set_value_declaration(&self.heap, value_declaration);
                 set_node_parent(value_declaration, attribute_parent);
                 value_declaration.set_symbol(children_prop_symbol);
                 let child_prop_map = SymbolTable::new(&self.heap);
