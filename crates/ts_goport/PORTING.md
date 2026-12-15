@@ -331,9 +331,9 @@ methods reach the AST through it.
   in the serialized type cache under an enclosing declaration pins the
   call: its nodes go to the current owner. `GOPORT_N1=0` turns print
   scopes off. Go N' also releases the arenas of the emitter's per-file
-  emit context and of the hover and signature help display builders; the
-  port keeps those nodes with their thread or program version (PORT notes
-  at each site).
+  emit context (here `program_emit::SpareMemory`) and of the hover and
+  signature help display builders; the port keeps those nodes with their
+  thread or program version (PORT notes at each site).
 - Store columns and the other registry tables of a published file are read
   through one file lookup, `file_block` in `ast/store.rs` (AST node records
   step 3). Each published file id has one block (`FileBlock`: kinds,
@@ -634,8 +634,7 @@ it is not accepted until Theo approves.
   codes). A task finishes
   when its check and its early emit (when it has one) have ended (the
   barrier jobs behind them also
-  wait for the d.ts twins and the emit pool,
-  `program::send_checker_barrier`), in the order they end, or in build
+  wait for the emit pool, `program::send_checker_barrier`), in the order they end, or in build
   order when the outputs of the tasks overlap. A project's emit
   runs on its own checker threads and its own emit pool (see Threads):
   the emit resolver needs the file's checker, which lives on its worker
@@ -686,8 +685,8 @@ it is not accepted until Theo approves.
     then runs one task at a time (execute/build/orchestrator.go:919
     `rangeTasks`).
   - C1 rate shift (int56; state note `int56-decision-2026-10-09`). C1
-    makes a task with early emit finish when its emit pool jobs and d.ts
-    twins end (`program::send_checker_barrier`), as Go's task finishes
+    makes a task with early emit finish when its emit pool jobs end
+    (`program::send_checker_barrier`), as Go's task finishes
     when its emit ends. In probes `c1_fan_imp_b2` and `c1_fan_nc_k600_b2x`
     a small project k (one big file) and a big emit project w build
     together, and readers read w's output without a reference. On loaded
@@ -1240,53 +1239,43 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   it (one frontend per program version); checker code reads the maps that
   it shares with `program::go_frontend::GoSharedState`.
 - Emit (`emitter/`, `transformers/`, `printer/`, `bin/goport_emit.rs`)
-  runs each file on its checker's thread with no checker borrowed
+  transforms each file on its checker's thread with no checker borrowed
   (`program::run_on_checker_threads_for_files`); the emit resolver borrows
-  the checker itself.
-- Each program also has an emit pool (not in Go; `program::send_emit_pool_jobs`):
+  the checker itself. The files of one checker go in file order, JS
+  transforms first, so each checker gets the same calls in the same order
+  with and without the emit pool. Each file has one emit context, which
+  owns the memory of its nodes (`ast::heaps::NodeMemory`). A file that is
+  done clears its memory and gives it to the next file
+  (`program_emit::SpareMemory`).
+- Each program also has an emit pool (not in Go; `program::emit_pool_sender`):
   up to 32 threads with no checker, one per core, made on the first emit
   that uses it. There is no pool when the cores are not more than the
   checkers: then it has no spare core and only slows the checker threads.
-  The JS part of a file goes there when its transforms make no checker
-  call (`emitter::emitter::js_emit_needs_checker`: Go's binder
+  The pool prints and writes each file after its transforms
+  (`program_emit::FilePrint`), so the checker goes on with its next file.
+  Any thread can read the nodes, so a print job takes the tree as it is.
+  The outputs of a file are written in Go's order (map, JS, declaration
+  map, d.ts).
+- The whole JS part of a file runs on the pool when its transforms make no
+  checker call (`emitter::emitter::js_emit_needs_checker`: Go's binder
   reference resolver case of `getScriptTransformers`, and no enum in the
-  file). The d.ts part, and a JS part that needs the checker, stay on the
-  checker thread, so each checker gets the same calls in the same order.
-  The pool's emit resolver panics on every call
+  file). The emit host and the emit resolver of the pool have no checker
   (`emitter::no_checker`), so a wrong rule ends the run (exit 70) and
   cannot change an output. The binder reference resolver reads the
   program's binder symbols (`transformers::reference_resolver::BinderSymbols`),
-  on every thread. A d.ts part waits for its file's JS part before it
-  writes, so a file's outputs are written in Go's order. It also waits for
-  the JS transforms before its own transforms, and imports what they wrote
-  on parse-tree nodes (ts#64649: Go runs both parts of a file in one emit
-  context; `printer::emit_context::ParseEmitNodes`). A file whose two
-  parts run on its checker (the twins below) does the same. The pool is off
-  with `--singleThreaded`, `--generateTrace`, an emit called on a checker
-  thread and `GOPORT_EMIT_THREADS=0` (the variable sets the thread count,
-  also when no core is spare).
-  With `noEmit` or `emitDeclarationOnly` no JS part moves. An emit that
-  moves no JS part runs as with the pool off and makes no pool. The
-  language server does not emit through `program_emit`.
-- While the emit pool is on, each checker thread also has a twin (not in
-  Go; `program::send_dts_twin_job`): a thread with no checker that prints
-  and writes the parts whose transforms ran on the checker, so the
-  checker goes on with its next file. The d.ts part of a split file prints
-  there. So do both parts of a file whose JS transforms call the checker
-  (jstwin1, `program_emit::emit_on_twin`): the checker runs the JS
-  transforms, then the declaration transforms, as before, and the twin
-  prints and writes the JS part, then the d.ts part, in Go's order (map,
-  JS, declaration map, d.ts). Each job brings the transformed tree, a copy
-  of the synthetic nodes that it reaches (`PrintPack`) and the side
-  tables of its emit context. The twin's emit host has no checker, so a
-  checker call in a print ends the run (exit 70). A panic in the
-  declaration transforms goes on after the twin wrote the JS part, as in
-  Go. A panic in the JS print on the twin comes after the checker ran the
-  declaration transforms, which Go does not run then (`emit_on_twin` says
-  what differs). A forced emit and a builder signature emit stay on the
-  checker. `GOPORT_DTS_TWIN=0` turns the twins off.
-  `GOPORT_DTS_TWIN_CHECK=1` also prints each part on the checker, and the
-  twin panics when its writes differ.
+  on every thread. The d.ts transforms of such a file wait for its JS
+  transforms, and import what they wrote on parse-tree nodes (ts#64649: Go
+  runs both parts of a file in one emit context;
+  `printer::emit_context::ParseEmitNodes`). Its d.ts print waits for the
+  JS part.
+- A panic in the declaration transforms goes on after the JS part is
+  written, as in Go. A panic in the JS print comes after the checker ran
+  the declaration transforms, which Go does not run then
+  (`program_emit::start_emit_files_with_pool` says what differs).
+- The pool is off with `--singleThreaded`, `--generateTrace`, an emit
+  called on a checker thread and `GOPORT_EMIT_THREADS=0` (the variable
+  sets the thread count, also when no core is spare). The language server
+  does not emit through `program_emit`.
 - The content mapper host is dispatch-thread state (`contentmapper`
   module docs). Each mapper connection (`contentmapper::muxconn::MuxConn`)
   reads on its own thread, as Go's `AsyncConn.Run` goroutine does, and
