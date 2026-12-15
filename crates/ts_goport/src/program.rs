@@ -4742,15 +4742,15 @@ fn apply_content_mapper_diagnostic_directives(
 
 // Go: compiler/program.go:1616 getDiagnosticsWithPrecedingDirectives
 // PORT: Go returns a map by line; its iteration order is random and the
-// caller sorts the result later. A BTreeMap gives a fixed order.
+// caller sorts the result later. A `SortedMap` gives a fixed order.
 fn get_diagnostics_with_preceding_directives(
     source_file: Node,
     diags: Vec<Diagnostic>,
 ) -> (
     Vec<Diagnostic>,
-    std::collections::BTreeMap<i32, CommentDirective>,
+    goport_cell::sorted_map::SortedMap<i32, CommentDirective>,
 ) {
-    let mut directives_by_line = std::collections::BTreeMap::new();
+    let mut directives_by_line = goport_cell::sorted_map::SortedMap::new();
     let info = source_file_info(source_file);
     if info.comment_directives.is_empty() {
         return (diags, directives_by_line);

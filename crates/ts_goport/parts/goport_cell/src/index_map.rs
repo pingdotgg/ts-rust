@@ -681,16 +681,6 @@ impl<K: Hash + Eq, V> IndexMap<K, V> {
         (index < self.len()).then(|| self.take_at(index))
     }
 
-    /// Sorts the entries by their keys.
-    pub fn sort_keys(&mut self)
-    where
-        K: Ord,
-    {
-        let mut entries = std::mem::take(self).into_entries();
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-        self.extend(entries);
-    }
-
     pub fn shift_remove_entry<Q>(&mut self, query: &Q) -> Option<(K, V)>
     where
         K: Borrow<Q>,
@@ -1264,7 +1254,7 @@ mod tests {
 
     /// Random operations give what a vector of pairs gives, in the same order.
     /// Each value is dropped once.
-    fn compare<K: Clone + Hash + Ord + fmt::Debug>(range: u32, key: fn(u32) -> K) {
+    fn compare<K: Clone + Hash + Eq + fmt::Debug>(range: u32, key: fn(u32) -> K) {
         type V = (Rc<()>, u32);
         let mut state = 0x1234_5678_9abc_def0u64;
         let mut random = move |n: u32| {
@@ -1306,10 +1296,6 @@ mod tests {
                 17 if random(9) == 0 => {
                     map.clear();
                     list.clear();
-                }
-                18 if random(9) == 0 => {
-                    map.sort_keys();
-                    list.sort_by(|a, b| a.0.cmp(&b.0));
                 }
                 _ => map = map.into_iter().collect(),
             }

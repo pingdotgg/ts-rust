@@ -2,7 +2,7 @@
 //! graph data structure for modeling typed relationships between nodes.
 //!
 //! PORT: Go keeps nodes and edges in maps and sorts the keys before every
-//! ordered walk. The port keeps them in `BTreeMap`s, whose iteration order
+//! ordered walk. The port keeps them in `SortedMap`s, whose iteration order
 //! is the sorted key order. Go walks of the unsorted maps (`Reverse`,
 //! `FilterNodes`, `FilterEdges`, `MapNodes`, `MapEdges`) have no defined
 //! order; the port walks them in index order, which is one of Go's orders.
@@ -11,7 +11,7 @@
 //! have no side effects, so a caller that stops early sees the same items.
 
 use crate::prelude::*;
-use std::collections::BTreeMap;
+use goport_cell::sorted_map::SortedMap;
 
 /// Go `NodeIndex`: identifies a node in the graph. Indices are
 /// auto-incremented and never reused.
@@ -92,8 +92,8 @@ pub struct IsAcyclicStackEntry {
 /// Go `Graph`: a generic directed graph with typed node and edge data.
 /// It uses adjacency lists backed by maps for O(1) lookups.
 pub struct Graph<N, E> {
-    pub nodes: BTreeMap<NodeIndex, N>,
-    pub edges: BTreeMap<EdgeIndex, Edge<E>>,
+    pub nodes: SortedMap<NodeIndex, N>,
+    pub edges: SortedMap<EdgeIndex, Edge<E>>,
     pub adjacency: FxHashMap<NodeIndex, Vec<EdgeIndex>>,
     pub reverse_adjacency: FxHashMap<NodeIndex, Vec<EdgeIndex>>,
     pub next_node_index: NodeIndex,
@@ -123,8 +123,8 @@ impl<N, E> Graph<N, E> {
     #[must_use]
     pub fn new() -> Self {
         Graph {
-            nodes: BTreeMap::new(),
-            edges: BTreeMap::new(),
+            nodes: SortedMap::new(),
+            edges: SortedMap::new(),
             adjacency: FxHashMap::default(),
             reverse_adjacency: FxHashMap::default(),
             next_node_index: 0,
@@ -546,7 +546,7 @@ impl<N, E> Graph<N, E> {
     /// PORT: Go `g.nodes[node]` gives the zero `N` for a start index that is
     /// not in the graph; the port panics there.
     fn node_data(&self, node: NodeIndex) -> &N {
-        &self.nodes[&node]
+        self.nodes.get(&node).expect("the node is in the graph")
     }
 
     /// Go `DFS`: an iterative pre-order depth-first search, yielding
@@ -829,8 +829,8 @@ impl<N, E> Graph<N, E> {
 impl<N: Clone, E: Clone> Clone for Graph<N, E> {
     fn clone(&self) -> Self {
         let mut c = Graph {
-            nodes: BTreeMap::new(),
-            edges: BTreeMap::new(),
+            nodes: self.nodes.clone(),
+            edges: self.edges.clone(),
             adjacency: FxHashMap::with_capacity_and_hasher(
                 self.adjacency.len(),
                 Default::default(),
@@ -842,10 +842,6 @@ impl<N: Clone, E: Clone> Clone for Graph<N, E> {
             next_node_index: self.next_node_index,
             next_edge_index: self.next_edge_index,
         };
-        c.nodes
-            .extend(self.nodes.iter().map(|(k, v)| (*k, v.clone())));
-        c.edges
-            .extend(self.edges.iter().map(|(k, v)| (*k, v.clone())));
         for (k, v) in &self.adjacency {
             c.adjacency.insert(*k, v.clone());
         }

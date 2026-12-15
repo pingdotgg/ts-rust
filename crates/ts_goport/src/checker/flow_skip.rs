@@ -51,6 +51,7 @@
 //! `GOPORT_FLOWSKIP_SAMPLE_EVERY` and `GOPORT_FLOWSKIP_CONFIRM_STEPS` (`0`
 //! turns the look off) set the tuning values for A/B runs.
 
+use crate::gostd::slices::stable_sort_by;
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::cell::Cell;
@@ -1227,7 +1228,7 @@ impl FileIndex {
                 out.event(ev);
             }
             cand.blocked = out.blocked;
-            out.resolves.sort_unstable_by_key(|r| r.0);
+            stable_sort_by(&mut out.resolves, |a, b| a.0.cmp(&b.0));
             cand.res_start = res_pool.len() as u32;
             for &(x, bits) in &out.resolves {
                 let merge = res_pool.len() as u32 > cand.res_start;
@@ -1240,20 +1241,20 @@ impl FileIndex {
             cand.alias_start = alias_pool.len() as u32;
             alias_pool.extend_from_slice(&out.aliases);
             cand.alias_end = alias_pool.len() as u32;
-            out.mentions.sort_unstable();
+            stable_sort_by(&mut out.mentions, Ord::cmp);
             out.mentions.dedup();
             for &key in &out.mentions {
                 mention_in.push((key, tin[i]));
                 mention_out.push((key, tout[i]));
             }
-            out.chains.sort_unstable();
+            stable_sort_by(&mut out.chains, Ord::cmp);
             out.chains.dedup();
             for &(key, root) in &out.chains {
                 chain_sites.push((key, tin[i], tout[i], root));
             }
         }
-        mention_in.sort_unstable();
-        mention_out.sort_unstable();
+        stable_sort_by(&mut mention_in, Ord::cmp);
+        stable_sort_by(&mut mention_out, Ord::cmp);
         let mut mention_range = FxHashMap::default();
         let mut start = 0;
         while start < mention_in.len() {
@@ -1267,7 +1268,7 @@ impl FileIndex {
         }
         let mention_in = mention_in.into_iter().map(|e| e.1).collect();
         let mention_out = mention_out.into_iter().map(|e| e.1).collect();
-        chain_sites.sort_unstable_by_key(|s| (s.0, s.1));
+        stable_sort_by(&mut chain_sites, |a, b| (a.0, a.1).cmp(&(b.0, b.1)));
         FileIndex {
             flows,
             file,

@@ -1499,7 +1499,7 @@ fn assert_same_tables(tables: &VersionTables, full: &VersionTables) {
     let versions = |tables: &VersionTables| {
         let mut versions: Vec<*const crate::ast::FileVersion> =
             tables.file_versions.iter().map(Arc::as_ptr).collect();
-        versions.sort_unstable();
+        crate::gostd::slices::stable_sort_by(&mut versions, Ord::cmp);
         versions
     };
     assert_eq!(versions(tables), versions(full), "file versions");
@@ -2189,8 +2189,8 @@ impl GoSharedState {
         assert_eq!(self.references, full.references, "preserved references");
         let mut redirects: Vec<_> = self.redirects_for_resolution.keys().collect();
         let mut full_redirects: Vec<_> = full.redirects_for_resolution.keys().collect();
-        redirects.sort_unstable();
-        full_redirects.sort_unstable();
+        crate::gostd::slices::stable_sort_by(&mut redirects, Ord::cmp);
+        crate::gostd::slices::stable_sort_by(&mut full_redirects, Ord::cmp);
         assert_eq!(redirects, full_redirects, "files with a redirect");
         for (store, redirect) in &self.redirects_for_resolution {
             let full = &full.redirects_for_resolution[store];
@@ -2258,7 +2258,7 @@ fn assert_same_include_diagnostics(
             .iter()
             .map(|(store, list)| (*store, format!("{list:?}")))
             .collect();
-        entries.sort_unstable();
+        crate::gostd::slices::stable_sort_by(&mut entries, Ord::cmp);
         entries
     };
     assert_eq!(

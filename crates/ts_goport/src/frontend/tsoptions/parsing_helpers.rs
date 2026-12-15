@@ -196,14 +196,14 @@ pub fn parse_content_mapper(value: &CompilerOptionsValue) -> (Option<Mapper>, Ve
 
 // Go: tsoptions/parsinghelpers.go:183 parseStringStringMapStrict (ts#64581)
 // PORT: Go `(map[string]string, bool)` is an `Option`; the Go map is a
-// `BTreeMap` (see `contentmapper::Definition`).
+// `SortedMap` (see `contentmapper::Definition`).
 pub fn parse_string_string_map_strict(
     value: &CompilerOptionsValue,
-) -> Option<std::collections::BTreeMap<String, String>> {
+) -> Option<goport_cell::sorted_map::SortedMap<String, String>> {
     let CompilerOptionsValue::Map(object) = value else {
         return None;
     };
-    let mut result = std::collections::BTreeMap::new();
+    let mut result = goport_cell::sorted_map::SortedMap::new();
     for (key, value) in object {
         let CompilerOptionsValue::String(str) = value else {
             return None;

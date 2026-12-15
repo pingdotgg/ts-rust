@@ -5,8 +5,8 @@
 //! re-exports them.
 
 /// Unported hits of every thread, by Go name.
-static UNPORTED_NAMES: std::sync::Mutex<std::collections::BTreeMap<&'static str, u64>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
+static UNPORTED_NAMES: std::sync::Mutex<goport_cell::sorted_map::SortedMap<&'static str, u64>> =
+    std::sync::Mutex::new(goport_cell::sorted_map::SortedMap::new());
 
 /// Records one hit of unported Go code. The runner reports every name.
 /// A run with any hit is not a match.
@@ -14,7 +14,7 @@ pub fn record_unported(go_name: &'static str) {
     let mut names = UNPORTED_NAMES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *names.entry(go_name).or_default() += 1;
+    *names.or_default(go_name) += 1;
 }
 
 /// All unported names hit so far on any thread, with hit counts.

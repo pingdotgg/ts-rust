@@ -2,7 +2,7 @@
 
 use crate::contentmapper::{Manifest, is_valid_extension};
 use crate::frontend::prelude::*;
-use std::collections::BTreeMap;
+use goport_cell::sorted_map::SortedMap;
 
 // Go: tsoptions/contentmappers.go:35 resolveContentMapperManifest (ts#64581)
 // resolveContentMapperManifest locates packageName in node_modules (walking up from the directory of
@@ -121,8 +121,8 @@ pub fn resolve_content_mapper_manifest(
         );
     }
     // PORT: Go reads the keys in sorted order (`slices.Sorted(maps.Keys(...))`),
-    // which is the `BTreeMap` order. A valid value is a non-nil Go map.
-    let output_extensions: Option<BTreeMap<String, String>> =
+    // which is the `SortedMap` order. A valid value is a non-nil Go map.
+    let output_extensions: Option<SortedMap<String, String>> =
         valid.then(|| output_extensions.into_iter().collect());
     for (source, output) in output_extensions.iter().flatten() {
         for extension in [source, output] {

@@ -20,7 +20,7 @@ use crate::frontend::json_ext::{
 use crate::options_json::{CompilerOptionsJSON, marshal_field_omitempty};
 // PORT: the package's `Result` (host.go) comes with the glob import; this
 // file uses only `std::result::Result`, so the explicit import picks it.
-use std::collections::BTreeMap;
+use goport_cell::sorted_map::SortedMap;
 use std::result::Result;
 use std::sync::LazyLock;
 
@@ -31,7 +31,7 @@ pub static ERR_PROJECT_UNAVAILABLE: LazyLock<GoError> =
 // Go: contentmapper/contentmapper.go:33 Definition
 // Definition is a content mapper as declared in a tsconfig's "contentMappers": the npm package that
 // implements the mapper and the otherwise unsupported file extensions it registers.
-// PORT: a Go `map[string]string` is a `BTreeMap`, so its keys iterate in the
+// PORT: a Go `map[string]string` is a `SortedMap`, so its keys iterate in the
 // order of Go's `slices.Sorted(maps.Keys(...))`. A nil Go map is `None`: an
 // empty `outputExtensions` object is not the same as no object (ts#64581).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -39,7 +39,7 @@ pub struct Definition {
     pub package: String,
     pub extensions: Vec<String>,
     // OutputExtensions contains the resolved mapping after applying manifest defaults and project overrides.
-    pub output_extensions: Option<BTreeMap<String, String>>,
+    pub output_extensions: Option<SortedMap<String, String>>,
     pub options: JsonValue,
 }
 
@@ -103,7 +103,7 @@ impl Definition {
 
 /// Go v2 marshal of a `map[string]string`, keys in sorted order (Go
 /// `json.Deterministic(true)`; without it Go's order is unspecified).
-fn marshal_string_map(enc: &mut String, map: &BTreeMap<String, String>) -> Result<(), JsonError> {
+fn marshal_string_map(enc: &mut String, map: &SortedMap<String, String>) -> Result<(), JsonError> {
     enc.push('{');
     for (i, (key, value)) in map.iter().enumerate() {
         if i > 0 {
@@ -142,7 +142,7 @@ pub struct Manifest {
     pub exec: Vec<String>,
     pub compiler_options: Vec<String>,
     pub dynamic_config: bool,
-    pub default_output_extensions: Option<BTreeMap<String, String>>,
+    pub default_output_extensions: Option<SortedMap<String, String>>,
 }
 
 // Go: contentmapper/contentmapper.go:55 Mapper
@@ -412,7 +412,7 @@ mod tests {
         let definition = Definition {
             package: "mapper".to_string(),
             extensions: vec![".vue".to_string()],
-            output_extensions: Some(BTreeMap::new()),
+            output_extensions: Some(SortedMap::new()),
             ..Default::default()
         };
         let data = json_marshal(&definition, &[]).expect("marshal");
@@ -424,13 +424,13 @@ mod tests {
             ..Default::default()
         };
         mapper.manifest.default_output_extensions =
-            Some(BTreeMap::from([(".vue".to_string(), ".js".to_string())]));
+            Some(SortedMap::from_iter([(".vue".to_string(), ".js".to_string())]));
         assert_eq!(
             mapper
                 .definition
                 .output_extensions
                 .as_ref()
-                .map_or(0, BTreeMap::len),
+                .map_or(0, SortedMap::len),
             0
         );
     }

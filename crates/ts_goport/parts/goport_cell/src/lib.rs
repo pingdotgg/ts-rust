@@ -20,6 +20,7 @@ pub mod heap;
 pub mod index_map;
 pub mod list;
 pub mod map;
+pub mod sorted_map;
 pub mod table;
 
 use std::cell::UnsafeCell;

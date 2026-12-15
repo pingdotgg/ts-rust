@@ -1868,7 +1868,9 @@ impl MarshalerTo for UserPreferences {
 // PORT: the Go `json.Deterministic(true)` map key order, applied to every
 // nested object. `String` `Ord` is the bytewise Go `slices.Sort` order.
 fn sort_keys_deterministic(m: &mut IndexMap<String, LspAny>) {
-    m.sort_keys();
+    let mut entries: Vec<_> = std::mem::take(m).into_iter().collect();
+    crate::gostd::slices::stable_sort_by(&mut entries, |a, b| a.0.cmp(&b.0));
+    m.extend(entries);
     for v in m.values_mut() {
         sort_any_keys_deterministic(v);
     }
