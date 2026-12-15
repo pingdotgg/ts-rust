@@ -636,6 +636,13 @@ impl Checker {
         } else {
             compare_strings(&name1, &name2)
         };
+        if r != 0 {
+            return r;
+        }
+        // A member and the late bound member that Go makes from it and from
+        // others with its name (checker.go:16438).
+        let count = |s: SymbolId| s.declarations().len();
+        let r = count(s1).cmp(&count(s2)) as i32;
         if r != 0 || is_part {
             return r;
         }
