@@ -332,12 +332,21 @@ impl Checker {
             {
                 self.weak_bits_off = true;
             }
-            target.set_flags(target.flags() | merged_flags);
+            // The target can be a symbol of the start, which the other workers
+            // of a store read, and merge in the same way.
+            let shared = in_place && self.globals_complete && self.has_frames();
+            if shared {
+                target.add_shared_declarations(&self.heap, merged_flags, source.declarations());
+            } else {
+                target.set_flags(target.flags() | merged_flags);
+            }
             if source.value_declaration().is_some() {
                 set_value_declaration(&self.heap, target, source.value_declaration());
             }
-            target
-                .set_declarations(self.concat_lists(target.declarations(), source.declarations()));
+            if !shared {
+                let all = self.concat_lists(target.declarations(), source.declarations());
+                target.set_declarations(all);
+            }
             if source.members().is_some() {
                 let table = get_members(&self.heap, target);
                 self.merge_symbol_table(table, source.members(), unidirectional, SymbolId::NIL);
@@ -632,7 +641,7 @@ impl Checker {
             .tables
             .merged_symbols
             .insert(&self.heap, source, target);
-        source.mark_merged();
+        source.mark(CheckFlags::MAYBE_MERGED);
     }
 
     // Go: checker/checker.go:14646 getResolvedTarget (ts#64469)

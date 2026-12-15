@@ -2064,14 +2064,14 @@ impl Checker {
                 && t.types()
                     .into_iter()
                     .any(|u| self.could_contain_type_variables(u));
-        t.set_object_flags(
-            t.object_flags()
-                | (ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED
-                    | if result {
-                        ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES
-                    } else {
-                        ObjectFlags::NONE
-                    }),
+        let answer = if result {
+            ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES
+        } else {
+            ObjectFlags::NONE
+        };
+        t.add_object_flags(
+            ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED | answer,
+            self.has_frames(),
         );
         result
     }
