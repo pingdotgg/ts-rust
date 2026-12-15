@@ -31,8 +31,7 @@ impl OptionalCatchTransformer<'_> {
         if node.variable_declaration().is_nil() {
             let ec = self.emit_context;
             let f = ec.factory();
-            let declaration =
-                f.new_variable_declaration(f.new_temp_variable(), Node::NIL, Node::NIL, Node::NIL);
+            let declaration = f.new_plain_variable(f.new_temp_variable(), Node::NIL);
             // PORT: Go calls `ch.Visitor().Visit(node.Block)`, the raw callback.
             let block = self.visit(node.block());
             return f.new_catch_clause(declaration, block);

@@ -60,11 +60,14 @@ impl LegacyDecoratorsTransformer<'_> {
             // Decorators are elided. They will be emitted as part of `visitClassDeclaration`.
             SyntaxKind::Decorator => Node::NIL,
             SyntaxKind::ClassDeclaration => self.visit_class_declaration(node),
-            SyntaxKind::ClassExpression => self.visit_class_expression(node),
-            SyntaxKind::Constructor => self.visit_constructor_declaration(node),
-            SyntaxKind::MethodDeclaration => self.visit_method_declaration(node),
-            SyntaxKind::SetAccessor => self.visit_set_accessor_declaration(node),
-            SyntaxKind::GetAccessor => self.visit_get_accessor_declaration(node),
+            // Legacy decorators were not supported on class expressions
+            // Go: transformers/tstransforms/legacydecorators.go:250 LegacyDecoratorsTransformer.visitClassExpression
+            SyntaxKind::ClassExpression => self.visit_fields(node, None, Some(node.name()), false),
+            // Go: transformers/tstransforms/legacydecorators.go:238 LegacyDecoratorsTransformer.visitConstructorDeclaration
+            SyntaxKind::Constructor => self.visit_fields(node, None, None, false),
+            SyntaxKind::MethodDeclaration | SyntaxKind::SetAccessor | SyntaxKind::GetAccessor => {
+                self.visit_named_class_element(node)
+            }
             SyntaxKind::PropertyDeclaration => self.visit_property_declaration(node),
             SyntaxKind::Parameter => self.visit_paramer_declaration(node),
             SyntaxKind::SourceFile => {
@@ -200,110 +203,18 @@ impl LegacyDecoratorsTransformer<'_> {
         if has_syntactic_modifier(node, ModifierFlags::AMBIENT | ModifierFlags::ABSTRACT) {
             return Node::NIL;
         }
-
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let name = self.visit_property_name_of_class_element(node);
-        let initializer = self.visit_node(node.initializer());
-        let updated = self.emit_context.factory().update_property_declaration(
-            node,
-            modifiers,
-            name,
-            Node::NIL,
-            Node::NIL,
-            initializer,
-        );
-        self.finish_class_element(updated, node)
+        self.visit_named_class_element(node)
     }
 
     // Go: transformers/tstransforms/legacydecorators.go:188 LegacyDecoratorsTransformer.visitGetAccessorDeclaration
-    fn visit_get_accessor_declaration(&mut self, node: Node) -> Node {
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let name = self.visit_property_name_of_class_element(node);
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
-        let updated = self.emit_context.factory().update_get_accessor_declaration(
-            node,
-            modifiers,
-            name,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.finish_class_element(updated, node)
-    }
-
     // Go: transformers/tstransforms/legacydecorators.go:204 LegacyDecoratorsTransformer.visitSetAccessorDeclaration
-    fn visit_set_accessor_declaration(&mut self, node: Node) -> Node {
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let name = self.visit_property_name_of_class_element(node);
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
-        let updated = self.emit_context.factory().update_set_accessor_declaration(
-            node,
-            modifiers,
-            name,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.finish_class_element(updated, node)
-    }
-
     // Go: transformers/tstransforms/legacydecorators.go:220 LegacyDecoratorsTransformer.visitMethodDeclaration
-    fn visit_method_declaration(&mut self, node: Node) -> Node {
+    // Go: the end of visitPropertyDeclaration
+    fn visit_named_class_element(&mut self, node: Node) -> Node {
         let modifiers = self.visit_modifiers(node.modifiers());
         let name = self.visit_property_name_of_class_element(node);
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
-        let updated = self.emit_context.factory().update_method_declaration(
-            node,
-            modifiers,
-            node.asterisk_token(),
-            name,
-            Node::NIL,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
+        let updated = self.visit_fields(node, Some(modifiers), Some(name), false);
         self.finish_class_element(updated, node)
-    }
-
-    // Go: transformers/tstransforms/legacydecorators.go:238 LegacyDecoratorsTransformer.visitConstructorDeclaration
-    fn visit_constructor_declaration(&mut self, node: Node) -> Node {
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
-        self.emit_context.factory().update_constructor_declaration(
-            node,
-            modifiers,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        )
-    }
-
-    // Go: transformers/tstransforms/legacydecorators.go:250 LegacyDecoratorsTransformer.visitClassExpression
-    fn visit_class_expression(&mut self, node: Node) -> Node {
-        // Legacy decorators were not supported on class expressions
-        let modifiers = self.visit_modifiers(node.modifiers());
-        let heritage_clauses = self.visit_nodes(node.heritage_clauses());
-        let members = self.visit_nodes(node.member_list());
-        self.emit_context.factory().update_class_expression(
-            node,
-            modifiers,
-            node.name(),
-            NodeList::NIL,
-            heritage_clauses,
-            members,
-        )
     }
 
     // Go: transformers/tstransforms/legacydecorators.go:262 LegacyDecoratorsTransformer.visitClassDeclaration
@@ -563,13 +474,11 @@ impl LegacyDecoratorsTransformer<'_> {
                 f,
                 f.new_class_static_block_declaration(
                     ModifierList::NIL,
-                    f.new_block(
-                        f.new_node_list(&[f.new_expression_statement(
-                            f.new_assignment_expression(
-                                class_alias,
-                                f.new_keyword_expression(SyntaxKind::ThisKeyword),
-                            ),
-                        )]),
+                    f.new_block_of(
+                        &[f.new_expression_statement(f.new_assignment_expression(
+                            class_alias,
+                            f.new_keyword_expression(SyntaxKind::ThisKeyword),
+                        ))],
                         false,
                     ),
                 ),
@@ -599,7 +508,7 @@ impl LegacyDecoratorsTransformer<'_> {
         if class_alias.is_some() && !assign_class_alias_in_static_block {
             var_initializer = f.new_assignment_expression(class_alias, class_expression);
         }
-        let var_decl = f.new_variable_declaration(decl_name, Node::NIL, Node::NIL, var_initializer);
+        let var_decl = f.new_plain_variable(decl_name, var_initializer);
         ec.set_original(var_decl, node);
 
         let var_decl_list =
@@ -754,7 +663,7 @@ impl LegacyDecoratorsTransformer<'_> {
                 f,
                 f.new_class_static_block_declaration(
                     ModifierList::NIL,
-                    f.new_block(f.new_node_list(&decoration_statements), true),
+                    f.new_block_of(&decoration_statements, true),
                 ),
             );
             members = f.new_node_list(&member_nodes);
@@ -948,12 +857,7 @@ impl LegacyDecoratorsTransformer<'_> {
     // Go: transformers/tstransforms/legacydecorators.go:1015 LegacyDecoratorsTransformer.getClassPrototype
     fn get_class_prototype(&self, node: Node) -> Node {
         let f = self.emit_context.factory();
-        f.new_property_access_expression(
-            f.get_declaration_name(node),
-            Node::NIL,
-            f.new_identifier("prototype"),
-            NodeFlags::NONE,
-        )
+        f.new_property_access(f.get_declaration_name(node), "prototype")
     }
 
     // Go: transformers/tstransforms/legacydecorators.go:1024 LegacyDecoratorsTransformer.getExpressionForPropertyName

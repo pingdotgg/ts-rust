@@ -96,11 +96,9 @@ impl LogicalAssignmentTransformer<'_> {
             }
         }
 
-        f.new_binary_expression(
-            ModifierList::NIL,
+        f.new_operation(
             left,
-            Node::NIL,
-            f.new_token(non_assignment_operator),
+            non_assignment_operator,
             f.new_parenthesized_expression(f.new_assignment_expression(assignment_target, right)),
         )
     }

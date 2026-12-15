@@ -102,15 +102,13 @@ impl JsxTransformer<'_> {
         }
         let ec = self.emit_context;
         let f = ec.factory();
-        let d = f.new_variable_declaration(
+        let d = f.new_plain_variable(
             f.new_unique_name_ex(
                 "_jsxFileName",
                 AutoGenerateOptions::of(
                     GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
                 ),
             ),
-            Node::NIL,
-            Node::NIL,
             f.new_string_literal(
                 source_file_file_name(self.current_source_file),
                 TokenFlags::NONE,
@@ -224,13 +222,8 @@ impl JsxTransformer<'_> {
         let mut statements = Nodes::of(f, &visited.statements());
         let mut statements_updated = false;
         if self.filename_declaration.is_some() {
-            let statement = f.new_variable_statement(
-                ModifierList::NIL,
-                f.new_variable_declaration_list(
-                    f.new_node_list(&[self.filename_declaration]),
-                    NodeFlags::CONST,
-                ),
-            );
+            let statement =
+                f.new_plain_variable_statement(&[self.filename_declaration], NodeFlags::CONST);
             statements = self.insert_statement_after_custom_prologue(statements, statement);
             statements_updated = true;
         }
@@ -279,29 +272,18 @@ impl JsxTransformer<'_> {
                             ),
                         );
                     }
-                    let s = f.new_variable_statement(
-                        ModifierList::NIL,
-                        f.new_variable_declaration_list(
-                            f.new_node_list(&[f.new_variable_declaration(
-                                f.new_binding_pattern(
-                                    SyntaxKind::ObjectBindingPattern,
-                                    f.new_node_list(&as_binding_elems),
-                                ),
-                                Node::NIL,
-                                Node::NIL,
-                                f.new_call_expression(
-                                    f.new_identifier("require"),
-                                    Node::NIL,
-                                    NodeList::NIL,
-                                    f.new_node_list(&[f.new_string_literal(
-                                        import_source.as_str(),
-                                        TokenFlags::NONE,
-                                    )]),
-                                    NodeFlags::NONE,
-                                ),
-                            )]),
-                            NodeFlags::CONST,
-                        ),
+                    let s = f.new_plain_variable_statement(
+                        &[f.new_plain_variable(
+                            f.new_binding_pattern(
+                                SyntaxKind::ObjectBindingPattern,
+                                f.new_node_list(&as_binding_elems),
+                            ),
+                            f.new_call(
+                                f.new_identifier("require"),
+                                &[f.new_string_literal(import_source.as_str(), TokenFlags::NONE)],
+                            ),
+                        )],
+                        NodeFlags::CONST,
                     );
                     set_parent_in_children(s);
                     new_statements.push(f, s);
@@ -403,7 +385,7 @@ impl JsxTransformer<'_> {
         }
         let ec = self.emit_context;
         let f = ec.factory();
-        f.new_object_literal_expression(f.new_node_list(&[prop]), false)
+        f.new_object_of(&[prop], false)
     }
 
     // Go: transformers/jsxtransforms/jsx.go:315 JSXTransformer.transformJsxChildToExpression
@@ -428,13 +410,7 @@ impl JsxTransformer<'_> {
             if result.is_nil() {
                 return Node::NIL;
             }
-            return f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier("children"),
-                Node::NIL,
-                Node::NIL,
-                result,
-            );
+            return f.new_named_property("children", result);
         }
         // For multiple children in the children property array, don't set StartOnNewLine
         // on child elements — the array literal is single-line.
@@ -453,13 +429,7 @@ impl JsxTransformer<'_> {
         if results.is_empty() {
             return Node::NIL;
         }
-        f.new_property_assignment(
-            ModifierList::NIL,
-            f.new_identifier("children"),
-            Node::NIL,
-            Node::NIL,
-            f.new_array_literal_expression(f.new_node_list(&results), false),
-        )
+        f.new_named_property("children", f.new_array_of(&results, false))
     }
 
     // Go: transformers/jsxtransforms/jsx.go:348 JSXTransformer.getTagName
@@ -524,7 +494,7 @@ impl JsxTransformer<'_> {
             if children_prop.is_some() {
                 object_children.push(f, children_prop);
             }
-            object = f.new_object_literal_expression(f.new_node_list(&object_children), false); // When there are no attributes, React wants {}
+            object = f.new_object_of(&object_children, false); // When there are no attributes, React wants {}
         }
         self.visit_jsx_opening_like_element_or_fragment_jsx(
             tag_name, object, key_attr, children, location,
@@ -543,7 +513,7 @@ impl JsxTransformer<'_> {
             let props = self.transform_jsx_attributes_to_props(attrs, children_prop);
             let ec = self.emit_context;
             let f = ec.factory();
-            return f.new_object_literal_expression(f.new_node_list(&props), false);
+            return f.new_object_of(&props, false);
         }
         self.transform_jsx_attributes_to_expression(attrs, children_prop)
     }
@@ -599,10 +569,7 @@ impl JsxTransformer<'_> {
             // We must always emit at least one object literal before a spread attribute
             // as the JSX always factory expects a fresh object, so we need to make a copy here
             // we also avoid mutating an external reference by doing this (first expression is used as assign's target)
-            expressions.push_front(
-                f,
-                f.new_object_literal_expression(f.new_node_list(&[]), false),
-            );
+            expressions.push_front(f, f.new_object_of(&[], false));
         }
 
         if expressions.len() == 1 {
@@ -623,7 +590,7 @@ impl JsxTransformer<'_> {
         }
         let ec = self.emit_context;
         let f = ec.factory();
-        let new_obj = f.new_object_literal_expression(f.new_node_list(props), false);
+        let new_obj = f.new_object_of(props, false);
         expressions.push(f, new_obj);
         props.clear();
     }
@@ -770,36 +737,24 @@ impl JsxTransformer<'_> {
                 let file_name = self.get_current_file_name_expression();
                 args.push(
                     f,
-                    f.new_object_literal_expression(
-                        f.new_node_list(&[
-                            f.new_property_assignment(
-                                ModifierList::NIL,
-                                f.new_identifier("fileName"),
-                                Node::NIL,
-                                Node::NIL,
-                                file_name,
-                            ),
-                            f.new_property_assignment(
-                                ModifierList::NIL,
-                                f.new_identifier("lineNumber"),
-                                Node::NIL,
-                                Node::NIL,
+                    f.new_object_of(
+                        &[
+                            f.new_named_property("fileName", file_name),
+                            f.new_named_property(
+                                "lineNumber",
                                 f.new_numeric_literal(
                                     (i64::from(line) + 1).to_string(),
                                     TokenFlags::NONE,
                                 ),
                             ),
-                            f.new_property_assignment(
-                                ModifierList::NIL,
-                                f.new_identifier("columnNumber"),
-                                Node::NIL,
-                                Node::NIL,
+                            f.new_named_property(
+                                "columnNumber",
                                 f.new_numeric_literal(
                                     (i64::from(col) + 1).to_string(),
                                     TokenFlags::NONE,
                                 ),
                             ),
-                        ]),
+                        ],
                         false,
                     ),
                 );
@@ -809,13 +764,7 @@ impl JsxTransformer<'_> {
         }
 
         let callee = self.get_jsx_factory_callee(is_static_children);
-        let element = f.new_call_expression(
-            callee,
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&args),
-            NodeFlags::NONE,
-        );
+        let element = f.new_call(callee, &args);
         set_node_loc(element, location);
 
         if self.in_jsx_child {
@@ -841,7 +790,7 @@ impl JsxTransformer<'_> {
         }
         if children_props.is_nil() {
             let f = self.emit_context.factory();
-            children_props = f.new_object_literal_expression(f.new_node_list(&[]), false);
+            children_props = f.new_object_of(&[], false);
         }
         let tag_name = self.get_implicit_jsx_fragment_reference();
         self.visit_jsx_opening_like_element_or_fragment_jsx(
@@ -996,13 +945,7 @@ impl JsxTransformer<'_> {
         args.extend(f, &new_children);
 
         let ec = self.emit_context;
-        let result = f.new_call_expression(
-            callee,
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&args),
-            NodeFlags::NONE,
-        );
+        let result = f.new_call(callee, &args);
         set_node_loc(result, location);
 
         if self.in_jsx_child {
@@ -1030,13 +973,7 @@ impl JsxTransformer<'_> {
         args.push(f, f.new_keyword_expression(SyntaxKind::NullKeyword));
         args.extend(f, &new_children);
 
-        let result = f.new_call_expression(
-            callee,
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&args),
-            NodeFlags::NONE,
-        );
+        let result = f.new_call(callee, &args);
         set_node_loc(result, location);
 
         if self.in_jsx_child {

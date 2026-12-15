@@ -10,8 +10,9 @@
 //! for each of them, so Go `tx.Visitor().VisitNode(n)` is
 //! `self.visit_node(n)`.
 
+use super::ast_generated::NAME;
 use super::factory::NodeSlots;
-use super::node::hook;
+use super::node::{HEADER, hook};
 use crate::prelude::*;
 use crate::printer::EmitContext;
 
@@ -97,6 +98,19 @@ pub trait NodeVisitor<'a> {
         Self: Sized,
     {
         visit_each_child(self, node)
+    }
+    /// The function `visit_fields`.
+    fn visit_fields(
+        &mut self,
+        node: Node,
+        modifiers: Option<ModifierList>,
+        name: Option<Node>,
+        types: bool,
+    ) -> Node
+    where
+        Self: Sized,
+    {
+        visit_fields(self, node, modifiers, name, types)
     }
     /// Go `v.visitFunctionBody(node)`, for a transformer
     /// `tx.EmitContext().VisitFunctionBody(node, tx.Visitor())`.
@@ -358,6 +372,38 @@ fn visit_child(v: &mut dyn NodeVisitor<'_>, hook: u32, word: u32) -> u32 {
         }
         _ => visit_child_nodes(v, list).bits(),
     }
+}
+
+/// `node` with its fields visited, as Go `f.UpdateX(node,
+/// v.VisitModifiers(node.Modifiers()), v.VisitNode(node.Name()), ..)`. With
+/// `Some`, the modifiers or the name are the new ones, and are not visited.
+/// Without `types`, these fields go away: the type parameters, the type
+/// arguments, the type, the full signature and the `?` or `!` after a name.
+// PORT: the visits are the exported methods of Go: no hook and no variable
+// environment.
+pub fn visit_fields(
+    v: &mut dyn NodeVisitor<'_>,
+    node: Node,
+    modifiers: Option<ModifierList>,
+    name: Option<Node>,
+    types: bool,
+) -> Node {
+    let mut slots = NodeSlots::of(node);
+    if !types {
+        slots.remove_types(node);
+    }
+    let name_offset = usize::from(NAME[node.class()]);
+    for (i, (hook, _)) in node.visit_slots() {
+        let word = slots.words()[i];
+        slots.words()[i] = match (hook, modifiers, name) {
+            (hook::MODIFIERS, Some(modifiers), _) => modifiers.bits(),
+            (hook::MODIFIERS, None, _) => visit_modifiers(v, ModifierList::of(word)).bits(),
+            (hook::LIST.., ..) => visit_nodes(v, NodeList::of(word)).bits(),
+            (_, _, Some(name)) if HEADER + 4 * i == name_offset => name.bits(),
+            _ => visit_node(v, Node::of(word)).bits(),
+        };
+    }
+    v.factory().update(node, slots.words())
 }
 
 // Go: ast/visitor.go:186 VisitEachChild, ast/ast_generated.go:9114 (n *Node) VisitEachChild

@@ -402,7 +402,7 @@ impl RuntimeSyntaxTransformer<'_> {
                 ..Default::default()
             },
         );
-        let var_decl = f.new_variable_declaration(name, Node::NIL, Node::NIL, Node::NIL);
+        let var_decl = f.new_plain_variable(name, Node::NIL);
         let var_flags = if self.current_scope == self.current_source_file {
             NodeFlags::NONE
         } else {
@@ -481,7 +481,7 @@ impl RuntimeSyntaxTransformer<'_> {
             self.get_export_qualified_reference_to_declaration(node),
             f.new_assignment_expression(
                 self.get_export_qualified_reference_to_declaration(node),
-                f.new_object_literal_expression(f.new_node_list(&[]), false),
+                f.new_object_of(&[], false),
             ),
         );
 
@@ -503,14 +503,7 @@ impl RuntimeSyntaxTransformer<'_> {
         let enum_param_name = f.new_generated_name_for_node(node);
         ec.set_source_map_range(enum_param_name, node.name().loc());
 
-        let enum_param = f.new_parameter_declaration(
-            ModifierList::NIL,
-            Node::NIL,
-            enum_param_name,
-            Node::NIL,
-            Node::NIL,
-            Node::NIL,
-        );
+        let enum_param = f.new_plain_parameter(enum_param_name);
         let enum_body = self.transform_enum_body(node);
         let enum_func = f.new_function_expression(
             ModifierList::NIL,
@@ -522,13 +515,7 @@ impl RuntimeSyntaxTransformer<'_> {
             Node::NIL,
             enum_body,
         );
-        let enum_call = f.new_call_expression(
-            f.new_parenthesized_expression(enum_func),
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&[enum_arg]),
-            NodeFlags::NONE,
-        );
+        let enum_call = f.new_call(f.new_parenthesized_expression(enum_func), &[enum_arg]);
         let enum_statement = f.new_expression_statement(enum_call);
         ec.set_original(enum_statement, node);
         ec.assign_comment_and_source_map_ranges(enum_statement, node);
@@ -655,7 +642,7 @@ impl RuntimeSyntaxTransformer<'_> {
             self.get_export_qualified_reference_to_declaration(node),
             f.new_assignment_expression(
                 self.get_export_qualified_reference_to_declaration(node),
-                f.new_object_literal_expression(f.new_node_list(&[]), false),
+                f.new_object_of(&[], false),
             ),
         );
 
@@ -677,14 +664,7 @@ impl RuntimeSyntaxTransformer<'_> {
         let module_param_name = f.new_generated_name_for_node(node);
         ec.set_source_map_range(module_param_name, node.name().loc());
 
-        let module_param = f.new_parameter_declaration(
-            ModifierList::NIL,
-            Node::NIL,
-            module_param_name,
-            Node::NIL,
-            Node::NIL,
-            Node::NIL,
-        );
+        let module_param = f.new_plain_parameter(module_param_name);
         let namespace_local_name = self.get_namespace_container_name(node);
         let module_body = self.transform_module_body(node, namespace_local_name);
         let module_func = f.new_function_expression(
@@ -697,13 +677,7 @@ impl RuntimeSyntaxTransformer<'_> {
             Node::NIL,
             module_body,
         );
-        let module_call = f.new_call_expression(
-            f.new_parenthesized_expression(module_func),
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&[module_arg]),
-            NodeFlags::NONE,
-        );
+        let module_call = f.new_call(f.new_parenthesized_expression(module_func), &[module_arg]);
         let module_statement = f.new_expression_statement(module_call);
         ec.set_original(module_statement, node);
         ec.assign_comment_and_source_map_ranges(module_statement, node);
@@ -809,12 +783,7 @@ impl RuntimeSyntaxTransformer<'_> {
         if !self.is_export_of_namespace(node) {
             //  export var ${name} = ${moduleReference};
             //  var ${name} = ${moduleReference};
-            let var_decl = f.new_variable_declaration(
-                node.name(),
-                Node::NIL, /*exclamationToken*/
-                Node::NIL, /*type*/
-                module_reference,
-            );
+            let var_decl = f.new_plain_variable(node.name() /*type*/, module_reference);
             ec.set_original(var_decl, node);
             let var_list =
                 f.new_variable_declaration_list(f.new_node_list(&[var_decl]), NodeFlags::NONE);

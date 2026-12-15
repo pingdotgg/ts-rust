@@ -184,17 +184,9 @@ impl ESModuleTransformer<'_> {
         let ec = self.emit_context;
         let f = ec.factory();
         let require_call = self.create_require_call(node);
-        let var_statement = f.new_variable_statement(
-            ModifierList::NIL, /*modifiers*/
-            f.new_variable_declaration_list(
-                f.new_node_list(&[f.new_variable_declaration(
-                    f.clone_node(node.name()),
-                    Node::NIL, /*exclamationToken*/
-                    Node::NIL, /*type*/
-                    require_call,
-                )]),
-                NodeFlags::CONST,
-            ),
+        let var_statement = f.new_plain_variable_statement(
+            &[f.new_plain_variable(f.clone_node(node.name()), require_call)],
+            NodeFlags::CONST,
         );
         ec.set_original(var_statement, node);
         ec.assign_comment_and_source_map_ranges(var_statement, node);
@@ -243,12 +235,7 @@ impl ESModuleTransformer<'_> {
         let f = ec.factory();
         let expression = self.visit_node(node.expression());
         let statement = f.new_expression_statement(f.new_assignment_expression(
-            f.new_property_access_expression(
-                f.new_identifier("module"),
-                Node::NIL, /*questionDotToken*/
-                f.new_identifier("exports"),
-                NodeFlags::NONE,
-            ),
+            f.new_property_access(f.new_identifier("module"), "exports"),
             expression,
         ));
         ec.set_original(statement, node);
@@ -399,13 +386,7 @@ impl ESModuleTransformer<'_> {
         }
 
         if self.compiler_options.get_emit_module_kind() == ModuleKind::PRESERVE {
-            return f.new_call_expression(
-                f.new_identifier("require"),
-                Node::NIL,     /*questionDotToken*/
-                NodeList::NIL, /*typeArguments*/
-                f.new_node_list(&args),
-                NodeFlags::NONE,
-            );
+            return f.new_call(f.new_identifier("require"), &args);
         }
 
         if self.import_require_statements.is_none() {
@@ -437,31 +418,21 @@ impl ESModuleTransformer<'_> {
                     GeneratedIdentifierFlags::OPTIMISTIC | GeneratedIdentifierFlags::FILE_LEVEL,
                 ),
             );
-            let require_statement = f.new_variable_statement(
-                ModifierList::NIL, /*modifiers*/
-                f.new_variable_declaration_list(
-                    f.new_node_list(&[f.new_variable_declaration(
-                        require_helper_name,
-                        Node::NIL, /*exclamationToken*/
-                        Node::NIL, /*type*/
-                        f.new_call_expression(
-                            f.clone_node(create_require_name),
-                            Node::NIL,     /*questionDotToken*/
-                            NodeList::NIL, /*typeArguments*/
-                            f.new_node_list(&[f.new_property_access_expression(
-                                f.new_meta_property(
-                                    SyntaxKind::ImportKeyword,
-                                    f.new_identifier("meta"),
-                                ),
-                                Node::NIL, /*questionDotToken*/
-                                f.new_identifier("url"),
-                                NodeFlags::NONE,
-                            )]),
-                            NodeFlags::NONE,
-                        ),
-                    )]),
-                    NodeFlags::CONST,
-                ),
+            let require_statement = f.new_plain_variable_statement(
+                &[f.new_plain_variable(
+                    require_helper_name,
+                    f.new_call(
+                        f.clone_node(create_require_name),
+                        &[f.new_property_access(
+                            f.new_meta_property(
+                                SyntaxKind::ImportKeyword,
+                                f.new_identifier("meta"),
+                            ),
+                            "url",
+                        )],
+                    ),
+                )],
+                NodeFlags::CONST,
             );
             ec.add_emit_flags(require_statement, EmitFlags::CUSTOM_PROLOGUE);
             self.import_require_statements = Some(ImportRequireStatements {
@@ -475,12 +446,6 @@ impl ESModuleTransformer<'_> {
             .as_ref()
             .map(|irs| irs.require_helper_name)
             .unwrap_or(Node::NIL);
-        f.new_call_expression(
-            f.clone_node(require_helper_name),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            f.new_node_list(&args),
-            NodeFlags::NONE,
-        )
+        f.new_call(f.clone_node(require_helper_name), &args)
     }
 }

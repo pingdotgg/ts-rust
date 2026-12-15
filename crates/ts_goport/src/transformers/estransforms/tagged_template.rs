@@ -59,12 +59,9 @@ impl TaggedTemplateTransformer<'_> {
             let mut statements = Nodes::of(f, &visited.statements());
             statements.push(
                 f,
-                f.new_variable_statement(
-                    ModifierList::NIL, /*modifiers*/
-                    f.new_variable_declaration_list(
-                        f.new_node_list(&self.tagged_template_string_declarations),
-                        NodeFlags::NONE,
-                    ),
+                f.new_plain_variable_statement(
+                    &self.tagged_template_string_declarations,
+                    NodeFlags::NONE,
                 ),
             );
             let stmt_list = f.new_node_list_with_loc(&statements, node.statement_list().loc());
@@ -112,8 +109,8 @@ impl TaggedTemplateTransformer<'_> {
         }
 
         let helper_call = f.new_template_object_helper(
-            f.new_array_literal_expression(f.new_node_list(&cooked_strings), false),
-            f.new_array_literal_expression(f.new_node_list(&raw_strings), false),
+            f.new_array_of(&cooked_strings, false),
+            f.new_array_of(&raw_strings, false),
         );
 
         let mut template_object = helper_call;
@@ -122,10 +119,8 @@ impl TaggedTemplateTransformer<'_> {
         // variables from outside of the current compilation. In the future, we can revisit this behavior.
         if is_external_module(self.current_source_file) {
             let temp_var = f.new_unique_name("templateObject");
-            self.tagged_template_string_declarations.push(
-                f,
-                f.new_variable_declaration(temp_var, Node::NIL, Node::NIL, Node::NIL),
-            );
+            self.tagged_template_string_declarations
+                .push(f, f.new_plain_variable(temp_var, Node::NIL));
             template_object = f.new_logical_or_expression(
                 temp_var,
                 f.new_assignment_expression(temp_var, helper_call),
@@ -133,13 +128,7 @@ impl TaggedTemplateTransformer<'_> {
         }
         template_arguments.push_front(f, template_object);
 
-        let call = f.new_call_expression(
-            tag,
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            f.new_node_list(&template_arguments),
-            NodeFlags::NONE,
-        );
+        let call = f.new_call(tag, &template_arguments);
         set_node_loc(call, node.loc());
         call
     }

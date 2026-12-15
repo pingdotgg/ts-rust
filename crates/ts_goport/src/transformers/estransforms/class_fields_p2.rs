@@ -52,13 +52,9 @@ impl ClassFieldsTransformer<'_> {
             } else {
                 read_expression
             };
-            right = f.new_binary_expression(
-                ModifierList::NIL,
+            right = f.new_operation(
                 self.create_private_identifier_access_helper(info, read_expression),
-                Node::NIL,
-                f.new_token(get_non_assignment_operator_for_compound_assignment(
-                    operator,
-                )),
+                get_non_assignment_operator_for_compound_assignment(operator),
                 right,
             );
         }
@@ -915,26 +911,12 @@ impl ClassFieldsTransformer<'_> {
                 // properly captured.
                 let temp = f.new_temp_variable();
                 ec.add_variable_declaration(temp);
-                let arrow = f.new_arrow_function(
-                    ModifierList::NIL,                               /*modifiers*/
-                    NodeList::NIL,                                   /*typeParameters*/
-                    f.new_node_list(&[]),                            /*parameters*/
-                    Node::NIL,                                       /*returnType*/
-                    Node::NIL,                                       /*fullSignature*/
-                    f.new_token(SyntaxKind::EqualsGreaterThanToken), /*equalsGreaterThanToken*/
-                    f.new_block(f.new_node_list(&[statement]), false /*multiline*/),
-                );
+                let arrow = f.new_plain_arrow_function(&[], f.new_block_of(&[statement], false));
                 prologue = f.new_assignment_expression(temp, arrow);
-                statement = f.new_expression_statement(f.new_call_expression(
-                    temp,
-                    Node::NIL,     /*questionDotToken*/
-                    NodeList::NIL, /*typeArguments*/
-                    f.new_node_list(&[]),
-                    NodeFlags::NONE,
-                ));
+                statement = f.new_expression_statement(f.new_call(temp, &[]));
             }
 
-            let block = f.new_block(f.new_node_list(&[statement]), false /*multiline*/);
+            let block = f.new_block_of(&[statement], false);
             synthetic_static_block =
                 f.new_class_static_block_declaration(ModifierList::NIL /*modifiers*/, block);
             self.pending_expressions = Nodes::new();
@@ -1269,12 +1251,9 @@ impl ClassFieldsTransformer<'_> {
                 //
                 //  super(...arguments);
                 //
-                let super_call = f.new_expression_statement(f.new_call_expression(
+                let super_call = f.new_expression_statement(f.new_call(
                     f.new_keyword_expression(SyntaxKind::SuperKeyword),
-                    Node::NIL,     /*typeArguments*/
-                    NodeList::NIL, /*questionDotToken*/
-                    f.new_node_list(&[f.new_spread_element(f.new_identifier("arguments"))]),
-                    NodeFlags::NONE,
+                    &[f.new_spread_element(f.new_identifier("arguments"))],
                 ));
                 statements.push(f, super_call);
             }
@@ -1567,37 +1546,13 @@ impl ClassFieldsTransformer<'_> {
         } else {
             property_name
         };
-        let descriptor = f.new_object_literal_expression(
-            f.new_node_list(&[
-                f.new_property_assignment(
-                    ModifierList::NIL,
-                    f.new_identifier("enumerable"),
-                    Node::NIL,
-                    Node::NIL,
-                    f.new_boolean_expression(true),
-                ),
-                f.new_property_assignment(
-                    ModifierList::NIL,
-                    f.new_identifier("configurable"),
-                    Node::NIL,
-                    Node::NIL,
-                    f.new_boolean_expression(true),
-                ),
-                f.new_property_assignment(
-                    ModifierList::NIL,
-                    f.new_identifier("writable"),
-                    Node::NIL,
-                    Node::NIL,
-                    f.new_boolean_expression(true),
-                ),
-                f.new_property_assignment(
-                    ModifierList::NIL,
-                    f.new_identifier("value"),
-                    Node::NIL,
-                    Node::NIL,
-                    initializer,
-                ),
-            ]),
+        let descriptor = f.new_object_of(
+            &[
+                f.new_named_property("enumerable", f.new_boolean_expression(true)),
+                f.new_named_property("configurable", f.new_boolean_expression(true)),
+                f.new_named_property("writable", f.new_boolean_expression(true)),
+                f.new_named_property("value", initializer),
+            ],
             true,
         );
         f.new_object_define_property_call(receiver, name, descriptor)
@@ -2436,7 +2391,7 @@ impl ClassFieldsTransformer<'_> {
             NodeFlags::NONE,
         );
         let return_stmt = f.new_return_statement(return_expr);
-        let body = f.new_block(f.new_node_list(&[return_stmt]), false);
+        let body = f.new_block_of(&[return_stmt], false);
         f.new_get_accessor_declaration(
             modifiers,
             name,
@@ -2482,7 +2437,7 @@ impl ClassFieldsTransformer<'_> {
             f.new_identifier("value"),
         );
         let expr_stmt = f.new_expression_statement(assign_expr);
-        let body = f.new_block(f.new_node_list(&[expr_stmt]), false);
+        let body = f.new_block_of(&[expr_stmt], false);
         f.new_set_accessor_declaration(
             modifiers,
             name,
@@ -2506,16 +2461,7 @@ fn create_private_static_field_initializer(
     }
     factory.new_assignment_expression(
         variable_name,
-        factory.new_object_literal_expression(
-            factory.new_node_list(&[factory.new_property_assignment(
-                ModifierList::NIL,
-                factory.new_identifier("value"),
-                Node::NIL,
-                Node::NIL,
-                initializer,
-            )]),
-            false,
-        ),
+        factory.new_object_of(&[factory.new_named_property("value", initializer)], false),
     )
 }
 

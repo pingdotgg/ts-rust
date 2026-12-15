@@ -67,13 +67,13 @@ impl ObjectRestSpreadTransformer<'_> {
             SyntaxKind::VariableDeclaration => self.visit_variable_declaration(node),
             SyntaxKind::CatchClause => self.visit_catch_clause(node),
             SyntaxKind::Parameter => self.visit_parameter(node),
-            SyntaxKind::Constructor => self.visit_contructor_declaration(node),
-            SyntaxKind::GetAccessor => self.visit_get_accessor_declaration(node),
-            SyntaxKind::SetAccessor => self.visit_set_accessor_declaration(node),
-            SyntaxKind::MethodDeclaration => self.visit_method_declaration(node),
-            SyntaxKind::FunctionDeclaration => self.visit_function_declaration(node),
-            SyntaxKind::ArrowFunction => self.visit_arrow_function(node),
-            SyntaxKind::FunctionExpression => self.visit_function_expression(node),
+            SyntaxKind::Constructor
+            | SyntaxKind::GetAccessor
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::MethodDeclaration
+            | SyntaxKind::FunctionDeclaration
+            | SyntaxKind::ArrowFunction
+            | SyntaxKind::FunctionExpression => self.visit_function_like(node),
             _ => self.visit_each_child(node),
         }
     }
@@ -161,140 +161,23 @@ impl ObjectRestSpreadTransformer<'_> {
     }
 
     // Go: transformers/estransforms/objectrestspread.go:135 objectRestSpreadTransformer.visitContructorDeclaration
-    fn visit_contructor_declaration(&mut self, node: Node) -> Node {
-        let old = self.enter_parameter_list_context(node);
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.transform_function_body(node);
-        let result = self.emit_context.factory().update_constructor_declaration(
-            node,
-            node.modifiers(),
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.exit_parameter_list_context(old);
-        result
-    }
-
     // Go: transformers/estransforms/objectrestspread.go:149 objectRestSpreadTransformer.visitGetAccessorDeclaration
-    fn visit_get_accessor_declaration(&mut self, node: Node) -> Node {
-        let old = self.enter_parameter_list_context(node);
-        let name = self.visit_node(node.name());
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.transform_function_body(node);
-        let result = self.emit_context.factory().update_get_accessor_declaration(
-            node,
-            node.modifiers(),
-            name,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.exit_parameter_list_context(old);
-        result
-    }
-
     // Go: transformers/estransforms/objectrestspread.go:164 objectRestSpreadTransformer.visitSetAccessorDeclaration
-    fn visit_set_accessor_declaration(&mut self, node: Node) -> Node {
-        let old = self.enter_parameter_list_context(node);
-        let name = self.visit_node(node.name());
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.transform_function_body(node);
-        let result = self.emit_context.factory().update_set_accessor_declaration(
-            node,
-            node.modifiers(),
-            name,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.exit_parameter_list_context(old);
-        result
-    }
-
     // Go: transformers/estransforms/objectrestspread.go:179 objectRestSpreadTransformer.visitMethodDeclaration
-    fn visit_method_declaration(&mut self, node: Node) -> Node {
-        let old = self.enter_parameter_list_context(node);
-        let name = self.visit_node(node.name());
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.transform_function_body(node);
-        let result = self.emit_context.factory().update_method_declaration(
-            node,
-            node.modifiers(),
-            node.asterisk_token(),
-            name,
-            node.postfix_token(),
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.exit_parameter_list_context(old);
-        result
-    }
-
     // Go: transformers/estransforms/objectrestspread.go:196 objectRestSpreadTransformer.visitFunctionDeclaration
-    fn visit_function_declaration(&mut self, node: Node) -> Node {
-        let old = self.enter_parameter_list_context(node);
-        let name = self.visit_node(node.name());
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.transform_function_body(node);
-        let result = self.emit_context.factory().update_function_declaration(
-            node,
-            node.modifiers(),
-            node.asterisk_token(),
-            name,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.exit_parameter_list_context(old);
-        result
-    }
-
     // Go: transformers/estransforms/objectrestspread.go:212 objectRestSpreadTransformer.visitArrowFunction
-    fn visit_arrow_function(&mut self, node: Node) -> Node {
-        let old = self.enter_parameter_list_context(node);
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.transform_function_body(node);
-        let result = self.emit_context.factory().update_arrow_function(
-            node,
-            node.modifiers(),
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            node.equals_greater_than_token(),
-            body,
-        );
-        self.exit_parameter_list_context(old);
-        result
-    }
-
     // Go: transformers/estransforms/objectrestspread.go:227 objectRestSpreadTransformer.visitFunctionExpression
-    fn visit_function_expression(&mut self, node: Node) -> Node {
+    fn visit_function_like(&mut self, node: Node) -> Node {
         let old = self.enter_parameter_list_context(node);
         let name = self.visit_node(node.name());
         let parameters = self.visit_nodes(node.parameter_list());
         let body = self.transform_function_body(node);
-        let result = self.emit_context.factory().update_function_expression(
+        let result = self.emit_context.factory().update_function_like(
             node,
             node.modifiers(),
             node.asterisk_token(),
             name,
-            NodeList::NIL,
             parameters,
-            Node::NIL,
-            Node::NIL,
             body,
         );
         self.exit_parameter_list_context(old);
@@ -318,7 +201,7 @@ impl ObjectRestSpreadTransformer<'_> {
         }
 
         if body.is_nil() {
-            body = f.new_block(f.new_node_list(&[]), true);
+            body = f.new_block_of(&[], true);
         }
         let mut prefix = Nodes::new();
         let mut suffix = Nodes::new();
@@ -371,10 +254,7 @@ impl ObjectRestSpreadTransformer<'_> {
         let f = self.emit_context.factory();
         let mut nodes = Nodes::new();
         nodes.push_visited(f, declarations);
-        f.new_variable_statement(
-            ModifierList::NIL,
-            f.new_variable_declaration_list(f.new_node_list(&nodes), NodeFlags::NONE),
-        )
+        f.new_plain_variable_statement(&nodes, NodeFlags::NONE)
     }
 
     // Go: transformers/estransforms/objectrestspread.go:288 objectRestSpreadTransformer.collectObjectRestAssignments
@@ -433,10 +313,7 @@ impl ObjectRestSpreadTransformer<'_> {
                     set_node_loc(assignment, parameter.loc());
                     ec.add_emit_flags(assignment, EmitFlags::NO_COMMENTS);
 
-                    let block = f.new_block(
-                        f.new_node_list(&[f.new_expression_statement(assignment)]),
-                        false,
-                    );
+                    let block = f.new_block_of(&[f.new_expression_statement(assignment)], false);
                     set_node_loc(block, parameter.loc());
                     ec.add_emit_flags(
                         block,
@@ -616,12 +493,7 @@ impl ObjectRestSpreadTransformer<'_> {
                 }
 
                 let list = f.new_variable_declaration_list(
-                    f.new_node_list(&[f.new_variable_declaration(
-                        temp,
-                        Node::NIL,
-                        Node::NIL,
-                        Node::NIL,
-                    )]),
+                    f.new_node_list(&[f.new_plain_variable(temp, Node::NIL)]),
                     NodeFlags::LET,
                 );
                 set_node_loc(list, initializer.loc());
@@ -707,10 +579,7 @@ impl ObjectRestSpreadTransformer<'_> {
         let f = ec.factory();
         let mut objects = self.chunk_object_literal_elements(node.property_list());
         if !objects.is_empty() && objects[0].kind() != SyntaxKind::ObjectLiteralExpression {
-            objects.push_front(
-                f,
-                f.new_object_literal_expression(f.new_node_list(&[]), false),
-            );
+            objects.push_front(f, f.new_object_of(&[], false));
         }
         let target = self.compiler_options.get_emit_script_target();
         let mut expression = objects[0];
@@ -735,10 +604,7 @@ impl ObjectRestSpreadTransformer<'_> {
         for e in list.nodes() {
             if e.kind() == SyntaxKind::SpreadAssignment {
                 if !chunk_object.is_empty() {
-                    objects.push(
-                        f,
-                        f.new_object_literal_expression(f.new_node_list(&chunk_object), false),
-                    );
+                    objects.push(f, f.new_object_of(&chunk_object, false));
                     chunk_object = Nodes::new();
                 }
                 let target = e.expression();
@@ -760,10 +626,7 @@ impl ObjectRestSpreadTransformer<'_> {
             }
         }
         if !chunk_object.is_empty() {
-            objects.push(
-                f,
-                f.new_object_literal_expression(f.new_node_list(&chunk_object), false),
-            );
+            objects.push(f, f.new_object_of(&chunk_object, false));
         }
         objects
     }

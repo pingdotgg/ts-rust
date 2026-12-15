@@ -202,44 +202,19 @@ impl ForawaitTransformer<'_> {
                 FOR_AWAIT_HIERARCHY_FACTS_ITERATION_STATEMENT_EXCLUDES,
                 FOR_AWAIT_HIERARCHY_FACTS_ITERATION_STATEMENT_INCLUDES,
             ),
-            SyntaxKind::Constructor => self.do_with_hierarchy_facts(
-                Self::visit_constructor_declaration,
-                node,
-                FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_EXCLUDES,
-                FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_INCLUDES,
-            ),
-            SyntaxKind::MethodDeclaration => self.do_with_hierarchy_facts(
-                Self::visit_method_declaration,
-                node,
-                FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_EXCLUDES,
-                FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_INCLUDES,
-            ),
-            SyntaxKind::GetAccessor => self.do_with_hierarchy_facts(
-                Self::visit_get_accessor_declaration,
-                node,
-                FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_EXCLUDES,
-                FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_INCLUDES,
-            ),
-            SyntaxKind::SetAccessor => self.do_with_hierarchy_facts(
-                Self::visit_set_accessor_declaration,
-                node,
-                FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_EXCLUDES,
-                FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_INCLUDES,
-            ),
-            SyntaxKind::FunctionDeclaration => self.do_with_hierarchy_facts(
-                Self::visit_function_declaration,
-                node,
-                FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_EXCLUDES,
-                FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_INCLUDES,
-            ),
-            SyntaxKind::FunctionExpression => self.do_with_hierarchy_facts(
-                Self::visit_function_expression,
+            SyntaxKind::Constructor
+            | SyntaxKind::MethodDeclaration
+            | SyntaxKind::GetAccessor
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::FunctionDeclaration
+            | SyntaxKind::FunctionExpression => self.do_with_hierarchy_facts(
+                Self::visit_function_like,
                 node,
                 FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_EXCLUDES,
                 FOR_AWAIT_HIERARCHY_FACTS_CLASS_OR_FUNCTION_INCLUDES,
             ),
             SyntaxKind::ArrowFunction => self.do_with_hierarchy_facts(
-                Self::visit_arrow_function,
+                Self::visit_function_like,
                 node,
                 FOR_AWAIT_HIERARCHY_FACTS_ARROW_FUNCTION_EXCLUDES,
                 FOR_AWAIT_HIERARCHY_FACTS_ARROW_FUNCTION_INCLUDES,
@@ -473,30 +448,9 @@ impl ForawaitTransformer<'_> {
         let return_method = f.new_temp_variable();
         let call_values = f.new_async_values_helper(expression);
         set_node_loc(call_values, node.expression().loc());
-        let call_next = f.new_call_expression(
-            f.new_property_access_expression(
-                iterator,
-                Node::NIL,
-                f.new_identifier("next"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&[]),
-            NodeFlags::NONE,
-        );
-        let get_done = f.new_property_access_expression(
-            result,
-            Node::NIL,
-            f.new_identifier("done"),
-            NodeFlags::NONE,
-        );
-        let get_value = f.new_property_access_expression(
-            result,
-            Node::NIL,
-            f.new_identifier("value"),
-            NodeFlags::NONE,
-        );
+        let call_next = f.new_call(f.new_property_access(iterator, "next"), &[]);
+        let get_done = f.new_property_access(result, "done");
+        let get_value = f.new_property_access(result, "value");
         let call_return = f.new_function_call_call(return_method, iterator, &[]);
 
         ec.add_variable_declaration(error_record);
@@ -513,18 +467,16 @@ impl ForawaitTransformer<'_> {
         };
 
         // Build the for statement
-        let iterator_decl = f.new_variable_declaration(iterator, Node::NIL, Node::NIL, initializer);
+        let iterator_decl = f.new_plain_variable(iterator, initializer);
         set_node_loc(iterator_decl, node.expression().loc());
         let var_decl_list = f.new_variable_declaration_list(
             f.new_node_list(&[
-                f.new_variable_declaration(
+                f.new_plain_variable(
                     non_user_code,
-                    Node::NIL,
-                    Node::NIL,
                     f.new_keyword_expression(SyntaxKind::TrueKeyword),
                 ),
                 iterator_decl,
-                f.new_variable_declaration(result, Node::NIL, Node::NIL, Node::NIL),
+                f.new_plain_variable(result, Node::NIL),
             ]),
             NodeFlags::NONE,
         );
@@ -548,58 +500,33 @@ impl ForawaitTransformer<'_> {
         ec.set_original(for_statement, node);
 
         // Build the try/catch/finally
-        let try_block = f.new_block(
-            f.new_node_list(&[
-                f.restore_enclosing_label(for_statement, outermost_labeled_statement)
-            ]),
+        let try_block = f.new_block_of(
+            &[f.restore_enclosing_label(for_statement, outermost_labeled_statement)],
             true,
         );
 
         // catch clause: { e_1 = { error: e_2 }; }
-        let catch_body = f.new_block(
-            f.new_node_list(&[f.new_expression_statement(f.new_assignment_expression(
+        let catch_body = f.new_block_of(
+            &[f.new_expression_statement(f.new_assignment_expression(
                 error_record,
-                f.new_object_literal_expression(
-                    f.new_node_list(&[f.new_property_assignment(
-                        ModifierList::NIL,
-                        f.new_identifier("error"),
-                        Node::NIL,
-                        Node::NIL,
-                        catch_variable,
-                    )]),
-                    false,
-                ),
-            ))]),
+                f.new_object_of(&[f.new_named_property("error", catch_variable)], false),
+            ))],
             false,
         );
         ec.add_emit_flags(catch_body, EmitFlags::SINGLE_LINE);
-        let catch_clause = f.new_catch_clause(
-            f.new_variable_declaration(catch_variable, Node::NIL, Node::NIL, Node::NIL),
-            catch_body,
-        );
+        let catch_clause =
+            f.new_catch_clause(f.new_plain_variable(catch_variable, Node::NIL), catch_body);
 
         // finally block
         // inner try: if (!nonUserCode && !done && (returnMethod = iterator.return)) await returnMethod.call(iterator);
-        let inner_if_condition = f.new_binary_expression(
-            ModifierList::NIL,
-            f.new_binary_expression(
-                ModifierList::NIL,
+        let inner_if_condition = f.new_operation(
+            f.new_operation(
                 f.new_prefix_unary_expression(SyntaxKind::ExclamationToken, non_user_code),
-                Node::NIL,
-                f.new_token(SyntaxKind::AmpersandAmpersandToken),
+                SyntaxKind::AmpersandAmpersandToken,
                 f.new_prefix_unary_expression(SyntaxKind::ExclamationToken, done),
             ),
-            Node::NIL,
-            f.new_token(SyntaxKind::AmpersandAmpersandToken),
-            f.new_assignment_expression(
-                return_method,
-                f.new_property_access_expression(
-                    iterator,
-                    Node::NIL,
-                    f.new_identifier("return"),
-                    NodeFlags::NONE,
-                ),
-            ),
+            SyntaxKind::AmpersandAmpersandToken,
+            f.new_assignment_expression(return_method, f.new_property_access(iterator, "return")),
         );
         let inner_if_statement = f.new_if_statement(
             inner_if_condition,
@@ -608,97 +535,41 @@ impl ForawaitTransformer<'_> {
         );
         ec.add_emit_flags(inner_if_statement, EmitFlags::SINGLE_LINE);
 
-        let inner_try_block = f.new_block(f.new_node_list(&[inner_if_statement]), false);
+        let inner_try_block = f.new_block_of(&[inner_if_statement], false);
 
         // inner finally: if (errorRecord) throw errorRecord.error;
         let inner_finally_if = f.new_if_statement(
             error_record,
-            f.new_throw_statement(f.new_property_access_expression(
-                error_record,
-                Node::NIL,
-                f.new_identifier("error"),
-                NodeFlags::NONE,
-            )),
+            f.new_throw_statement(f.new_property_access(error_record, "error")),
             Node::NIL,
         );
         ec.add_emit_flags(inner_finally_if, EmitFlags::SINGLE_LINE);
-        let inner_finally_block = f.new_block(f.new_node_list(&[inner_finally_if]), false);
+        let inner_finally_block = f.new_block_of(&[inner_finally_if], false);
         ec.add_emit_flags(inner_finally_block, EmitFlags::SINGLE_LINE);
 
         let inner_try_statement =
             f.new_try_statement(inner_try_block, Node::NIL, inner_finally_block);
-        let finally_block = f.new_block(f.new_node_list(&[inner_try_statement]), true);
+        let finally_block = f.new_block_of(&[inner_try_statement], true);
 
         f.new_try_statement(try_block, catch_clause, finally_block)
     }
 
     // Go: transformers/estransforms/forawait.go:531 forawaitTransformer.visitConstructorDeclaration
-    fn visit_constructor_declaration(&mut self, node: Node) -> Node {
-        let saved_enclosing_function_flags = self.enclosing_function_flags;
-        self.enclosing_function_flags = get_function_flags(node);
-        let parameters = self.visit_parameters(node.parameter_list());
-        let body = self.visit_function_body(node.body());
-        let updated = self.emit_context.factory().update_constructor_declaration(
-            node,
-            node.modifiers(),
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            body,
-        );
-        self.enclosing_function_flags = saved_enclosing_function_flags;
-        updated
-    }
-
     // Go: transformers/estransforms/forawait.go:548 forawaitTransformer.visitGetAccessorDeclaration
-    fn visit_get_accessor_declaration(&mut self, node: Node) -> Node {
-        let saved_enclosing_function_flags = self.enclosing_function_flags;
-        self.enclosing_function_flags = get_function_flags(node);
-        let name = self.visit_node(node.name());
-        let parameters = self.visit_parameters(node.parameter_list());
-        let body = self.visit_function_body(node.body());
-        let updated = self.emit_context.factory().update_get_accessor_declaration(
-            node,
-            node.modifiers(),
-            name,
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            body,
-        );
-        self.enclosing_function_flags = saved_enclosing_function_flags;
-        updated
-    }
-
     // Go: transformers/estransforms/forawait.go:566 forawaitTransformer.visitSetAccessorDeclaration
-    fn visit_set_accessor_declaration(&mut self, node: Node) -> Node {
+    // Go: transformers/estransforms/forawait.go:584 forawaitTransformer.visitMethodDeclaration
+    // Go: transformers/estransforms/forawait.go:629 forawaitTransformer.visitFunctionDeclaration
+    // Go: transformers/estransforms/forawait.go:673 forawaitTransformer.visitArrowFunction
+    // Go: transformers/estransforms/forawait.go:691 forawaitTransformer.visitFunctionExpression
+    fn visit_function_like(&mut self, node: Node) -> Node {
         let saved_enclosing_function_flags = self.enclosing_function_flags;
         self.enclosing_function_flags = get_function_flags(node);
-        let name = self.visit_node(node.name());
-        let parameters = self.visit_parameters(node.parameter_list());
-        let body = self.visit_function_body(node.body());
-        let updated = self.emit_context.factory().update_set_accessor_declaration(
-            node,
-            node.modifiers(),
-            name,
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            body,
-        );
-        self.enclosing_function_flags = saved_enclosing_function_flags;
-        updated
-    }
 
-    /// The shared head of Go `visitMethodDeclaration`, `visitFunctionDeclaration` and
-    /// `visitFunctionExpression`: `(modifiers, asteriskToken, parameters, body)`.
-    fn transform_function_like_parts(
-        &mut self,
-        node: Node,
-    ) -> (ModifierList, Node, NodeList, Node) {
+        let mut name = node.name();
+        if is_accessor(node) {
+            name = self.visit_node(name);
+        }
+
         let modifiers = if self.is_generator() {
             self.visit_modifiers_no_async(node.modifiers())
         } else {
@@ -720,94 +591,16 @@ impl ForawaitTransformer<'_> {
             parameters = self.visit_parameters(node.parameter_list());
             body = self.visit_function_body(node.body());
         }
-        (modifiers, asterisk_token, parameters, body)
-    }
 
-    // Go: transformers/estransforms/forawait.go:584 forawaitTransformer.visitMethodDeclaration
-    fn visit_method_declaration(&mut self, node: Node) -> Node {
-        let saved_enclosing_function_flags = self.enclosing_function_flags;
-        self.enclosing_function_flags = get_function_flags(node);
-
-        let (modifiers, asterisk_token, parameters, body) =
-            self.transform_function_like_parts(node);
-
-        let name = self.visit_node(node.name());
-        let updated = self.emit_context.factory().update_method_declaration(
+        if is_method_declaration(node) {
+            name = self.visit_node(name);
+        }
+        let updated = self.emit_context.factory().update_function_like(
             node,
             modifiers,
             asterisk_token,
             name,
-            Node::NIL,     /*postfixToken*/
-            NodeList::NIL, /*typeParameters*/
             parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            body,
-        );
-        self.enclosing_function_flags = saved_enclosing_function_flags;
-        updated
-    }
-
-    // Go: transformers/estransforms/forawait.go:629 forawaitTransformer.visitFunctionDeclaration
-    fn visit_function_declaration(&mut self, node: Node) -> Node {
-        let saved_enclosing_function_flags = self.enclosing_function_flags;
-        self.enclosing_function_flags = get_function_flags(node);
-
-        let (modifiers, asterisk_token, parameters, body) =
-            self.transform_function_like_parts(node);
-
-        let updated = self.emit_context.factory().update_function_declaration(
-            node,
-            modifiers,
-            asterisk_token,
-            node.name(),
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            body,
-        );
-        self.enclosing_function_flags = saved_enclosing_function_flags;
-        updated
-    }
-
-    // Go: transformers/estransforms/forawait.go:673 forawaitTransformer.visitArrowFunction
-    fn visit_arrow_function(&mut self, node: Node) -> Node {
-        let saved_enclosing_function_flags = self.enclosing_function_flags;
-        self.enclosing_function_flags = get_function_flags(node);
-        let parameters = self.visit_parameters(node.parameter_list());
-        let body = self.visit_function_body(node.body());
-        let updated = self.emit_context.factory().update_arrow_function(
-            node,
-            node.modifiers(),
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
-            node.equals_greater_than_token(),
-            body,
-        );
-        self.enclosing_function_flags = saved_enclosing_function_flags;
-        updated
-    }
-
-    // Go: transformers/estransforms/forawait.go:691 forawaitTransformer.visitFunctionExpression
-    fn visit_function_expression(&mut self, node: Node) -> Node {
-        let saved_enclosing_function_flags = self.enclosing_function_flags;
-        self.enclosing_function_flags = get_function_flags(node);
-
-        let (modifiers, asterisk_token, parameters, body) =
-            self.transform_function_like_parts(node);
-
-        let updated = self.emit_context.factory().update_function_expression(
-            node,
-            modifiers,
-            asterisk_token,
-            node.name(),
-            NodeList::NIL, /*typeParameters*/
-            parameters,
-            Node::NIL, /*returnType*/
-            Node::NIL, /*fullSignature*/
             body,
         );
         self.enclosing_function_flags = saved_enclosing_function_flags;
@@ -826,13 +619,8 @@ impl ForawaitTransformer<'_> {
             if param.initializer().is_some() || param.dot_dot_dot_token().is_some() {
                 break;
             }
-            let new_parameter = f.new_parameter_declaration(
-                ModifierList::NIL,
-                Node::NIL,
+            let new_parameter = f.new_plain_parameter(
                 f.new_generated_name_for_node_ex(param.name(), reserved_in_nested_scopes()),
-                Node::NIL,
-                Node::NIL,
-                Node::NIL,
             );
             new_parameters.push(f, new_parameter);
         }

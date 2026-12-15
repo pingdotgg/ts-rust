@@ -56,24 +56,14 @@ pub(crate) fn create_not_null_condition(
     }
 
     let f = emit_context.factory();
-    f.new_binary_expression(
-        ModifierList::NIL,
-        f.new_binary_expression(
-            ModifierList::NIL,
+    f.new_operation(
+        f.new_operation(
             left,
-            Node::NIL,
-            f.new_token(token),
+            token,
             f.new_keyword_expression(SyntaxKind::NullKeyword),
         ),
-        Node::NIL,
-        f.new_token(op),
-        f.new_binary_expression(
-            ModifierList::NIL,
-            right,
-            Node::NIL,
-            f.new_token(token),
-            f.new_void_zero_expression(),
-        ),
+        op,
+        f.new_operation(right, token, f.new_void_zero_expression()),
     )
 }
 
@@ -185,12 +175,7 @@ impl<'a> SuperAccessState<'a> {
 
         let ec = self.emit_context;
         let f = ec.factory();
-        let call_target = f.new_property_access_expression(
-            target,
-            Node::NIL,
-            f.new_identifier("call"),
-            NodeFlags::NONE,
-        );
+        let call_target = f.new_property_access(target, "call");
 
         let mut all_args = Nodes::of(f, &[f.new_this_expression()]);
         if call.argument_list().is_some() {
@@ -200,13 +185,7 @@ impl<'a> SuperAccessState<'a> {
             }
         }
 
-        let result = f.new_call_expression(
-            call_target,
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&all_args),
-            NodeFlags::NONE,
-        );
+        let result = f.new_call(call_target, &all_args);
         set_node_loc(result, call.loc());
         result
     }
@@ -218,20 +197,9 @@ impl<'a> SuperAccessState<'a> {
         argument_expression: Node,
     ) -> Node {
         let f = self.emit_context.factory();
-        let super_index_call = f.new_call_expression(
-            self.super_index_binding,
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&[argument_expression]),
-            NodeFlags::NONE,
-        );
+        let super_index_call = f.new_call(self.super_index_binding, &[argument_expression]);
         if self.has_super_property_assignment {
-            return f.new_property_access_expression(
-                super_index_call,
-                Node::NIL,
-                f.new_identifier("value"),
-                NodeFlags::NONE,
-            );
+            return f.new_property_access(super_index_call, "value");
         }
         super_index_call
     }
@@ -267,34 +235,13 @@ impl<'a> SuperAccessState<'a> {
                 f.new_identifier(name.as_str()),
                 NodeFlags::NONE,
             );
-            let getter_arrow = f.new_arrow_function(
-                ModifierList::NIL,
-                NodeList::NIL,
-                f.new_node_list(&[]),
-                Node::NIL,
-                Node::NIL,
-                f.new_token(SyntaxKind::EqualsGreaterThanToken),
-                getter_body,
-            );
-            let getter = f.new_property_assignment(
-                ModifierList::NIL,
-                f.new_identifier("get"),
-                Node::NIL,
-                Node::NIL,
-                getter_arrow,
-            );
+            let getter_arrow = f.new_plain_arrow_function(&[], getter_body);
+            let getter = f.new_named_property("get", getter_arrow);
             descriptor_properties.push(f, getter);
 
             if self.has_super_property_assignment {
                 // setter: set: v => super.name = v
-                let v_param = f.new_parameter_declaration(
-                    ModifierList::NIL,
-                    Node::NIL,
-                    f.new_identifier("v"),
-                    Node::NIL,
-                    Node::NIL,
-                    Node::NIL,
-                );
+                let v_param = f.new_plain_parameter(f.new_identifier("v"));
                 let super_prop = f.new_property_access_expression(
                     f.new_keyword_expression(SyntaxKind::SuperKeyword),
                     Node::NIL,
@@ -302,27 +249,12 @@ impl<'a> SuperAccessState<'a> {
                     NodeFlags::NONE,
                 );
                 let assign_expr = f.new_assignment_expression(super_prop, f.new_identifier("v"));
-                let setter_arrow = f.new_arrow_function(
-                    ModifierList::NIL,
-                    NodeList::NIL,
-                    f.new_node_list(&[v_param]),
-                    Node::NIL,
-                    Node::NIL,
-                    f.new_token(SyntaxKind::EqualsGreaterThanToken),
-                    assign_expr,
-                );
-                let setter = f.new_property_assignment(
-                    ModifierList::NIL,
-                    f.new_identifier("set"),
-                    Node::NIL,
-                    Node::NIL,
-                    setter_arrow,
-                );
+                let setter_arrow = f.new_plain_arrow_function(&[v_param], assign_expr);
+                let setter = f.new_named_property("set", setter_arrow);
                 descriptor_properties.push(f, setter);
             }
 
-            let descriptor =
-                f.new_object_literal_expression(f.new_node_list(&descriptor_properties), false);
+            let descriptor = f.new_object_of(&descriptor_properties, false);
             let accessor = f.new_property_assignment(
                 ModifierList::NIL,
                 f.new_identifier(name.as_str()),
@@ -333,30 +265,17 @@ impl<'a> SuperAccessState<'a> {
             accessors.push(f, accessor);
         }
 
-        let descriptors_object = f.new_object_literal_expression(f.new_node_list(&accessors), true);
+        let descriptors_object = f.new_object_of(&accessors, true);
 
-        let object_create_call = f.new_call_expression(
-            f.new_property_access_expression(
-                f.new_identifier("Object"),
-                Node::NIL,
-                f.new_identifier("create"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,
-            NodeList::NIL,
-            f.new_node_list(&[
+        let object_create_call = f.new_call(
+            f.new_property_access(f.new_identifier("Object"), "create"),
+            &[
                 f.new_keyword_expression(SyntaxKind::NullKeyword),
                 descriptors_object,
-            ]),
-            NodeFlags::NONE,
+            ],
         );
 
-        let decl = f.new_variable_declaration(
-            self.super_binding,
-            Node::NIL,
-            Node::NIL,
-            object_create_call,
-        );
+        let decl = f.new_plain_variable(self.super_binding, object_create_call);
         let decl_list = f.new_variable_declaration_list(f.new_node_list(&[decl]), NodeFlags::CONST);
         f.new_variable_statement(ModifierList::NIL, decl_list)
     }

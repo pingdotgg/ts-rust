@@ -293,30 +293,16 @@ impl CommonJSModuleTransformer<'_> {
     fn create_underscore_underscore_es_module(&self) -> Node {
         let ec = self.emit_context;
         let f = ec.factory();
-        let statement = f.new_expression_statement(f.new_call_expression(
-            f.new_property_access_expression(
-                f.new_identifier("Object"),
-                Node::NIL, /*questionDotToken*/
-                f.new_identifier("defineProperty"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            f.new_node_list(&[
+        let statement = f.new_expression_statement(f.new_call(
+            f.new_property_access(f.new_identifier("Object"), "defineProperty"),
+            &[
                 f.new_identifier("exports"),
                 f.new_string_literal("__esModule", TokenFlags::NONE),
-                f.new_object_literal_expression(
-                    f.new_node_list(&[f.new_property_assignment(
-                        ModifierList::NIL, /*modifiers*/
-                        f.new_identifier("value"),
-                        Node::NIL, /*postfixToken*/
-                        Node::NIL, /*typeNode*/
-                        f.new_boolean_expression(true),
-                    )]),
-                    false, /*multiLine*/
+                f.new_object_of(
+                    &[f.new_named_property("value", f.new_boolean_expression(true))],
+                    false,
                 ),
-            ]),
-            NodeFlags::NONE,
+            ],
         ));
         ec.set_emit_flags(statement, EmitFlags::CUSTOM_PROLOGUE);
         statement
@@ -447,12 +433,7 @@ impl CommonJSModuleTransformer<'_> {
                 let ec = self.emit_context;
                 let f = ec.factory();
                 let statement = f.new_expression_statement(f.new_assignment_expression(
-                    f.new_property_access_expression(
-                        f.new_identifier("module"),
-                        Node::NIL, /*questionDotToken*/
-                        f.new_identifier("exports"),
-                        NodeFlags::NONE,
-                    ),
+                    f.new_property_access(f.new_identifier("module"), "exports"),
                     expression_result,
                 ));
 
@@ -792,51 +773,31 @@ impl CommonJSModuleTransformer<'_> {
         let expression = if live_binding {
             // For a live binding we emit a getter on `exports` that returns the value:
             //  Object.defineProperty(exports, "<name>", { enumerable: true, get: function () { return <value>; } });
-            f.new_call_expression(
-                f.new_property_access_expression(
-                    f.new_identifier("Object"),
-                    Node::NIL, /*questionDotToken*/
-                    f.new_identifier("defineProperty"),
-                    NodeFlags::NONE,
-                ),
-                Node::NIL,     /*questionDotToken*/
-                NodeList::NIL, /*typeArguments*/
-                f.new_node_list(&[
+            f.new_call(
+                f.new_property_access(f.new_identifier("Object"), "defineProperty"),
+                &[
                     f.new_identifier("exports"),
                     f.new_string_literal_from_node(name),
-                    f.new_object_literal_expression(
-                        f.new_node_list(&[
-                            f.new_property_assignment(
-                                ModifierList::NIL, /*modifiers*/
-                                f.new_identifier("enumerable"),
-                                Node::NIL, /*postfixToken*/
-                                Node::NIL, /*typeNode*/
-                                f.new_boolean_expression(true),
-                            ),
-                            f.new_property_assignment(
-                                ModifierList::NIL, /*modifiers*/
-                                f.new_identifier("get"),
-                                Node::NIL, /*postfixToken*/
-                                Node::NIL, /*typeNode*/
+                    f.new_object_of(
+                        &[
+                            f.new_named_property("enumerable", f.new_boolean_expression(true)),
+                            f.new_named_property(
+                                "get",
                                 f.new_function_expression(
-                                    ModifierList::NIL, /*modifiers*/
-                                    Node::NIL,         /*asteriskToken*/
-                                    Node::NIL,         /*name*/
-                                    NodeList::NIL,     /*typeParameters*/
+                                    ModifierList::NIL,
+                                    Node::NIL,
+                                    Node::NIL,
+                                    NodeList::NIL,
                                     f.new_node_list(&[]),
-                                    Node::NIL, /*type*/
-                                    Node::NIL, /*fullSignature*/
-                                    f.new_block(
-                                        f.new_node_list(&[f.new_return_statement(value)]),
-                                        false, /*multiLine*/
-                                    ),
+                                    Node::NIL,
+                                    Node::NIL,
+                                    f.new_block_of(&[f.new_return_statement(value)], false),
                                 ),
                             ),
-                        ]),
-                        false, /*multiLine*/
+                        ],
+                        false,
                     ),
-                ]),
-                NodeFlags::NONE,
+                ],
             )
         } else {
             // Otherwise, we emit a simple property assignment.
@@ -895,13 +856,7 @@ impl CommonJSModuleTransformer<'_> {
                 ),
             );
         }
-        f.new_call_expression(
-            f.new_identifier("require"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            f.new_node_list(&args),
-            NodeFlags::NONE,
-        )
+        f.new_call(f.new_identifier("require"), &args)
     }
 
     // Go: transformers/moduletransforms/commonjsmodule.go:696 CommonJSModuleTransformer.getHelperExpressionForExport
@@ -955,15 +910,7 @@ impl CommonJSModuleTransformer<'_> {
             let name = f.clone_node(namespace_declaration.name());
             let require_call = self.create_require_call(node);
             let initializer = self.get_helper_expression_for_import(node, require_call);
-            variables.push(
-                f,
-                f.new_variable_declaration(
-                    name,
-                    Node::NIL, /*exclamationToken*/
-                    Node::NIL, /*type*/
-                    initializer,
-                ),
-            );
+            variables.push(f, f.new_plain_variable(name /*type*/, initializer));
         } else {
             // import d from "mod";
             // import { x, y } from "mod";
@@ -972,33 +919,20 @@ impl CommonJSModuleTransformer<'_> {
             let name = f.new_generated_name_for_node(node);
             let require_call = self.create_require_call(node);
             let initializer = self.get_helper_expression_for_import(node, require_call);
-            variables.push(
-                f,
-                f.new_variable_declaration(
-                    name,
-                    Node::NIL, /*exclamationToken*/
-                    Node::NIL, /*type*/
-                    initializer,
-                ),
-            );
+            variables.push(f, f.new_plain_variable(name /*type*/, initializer));
 
             if namespace_declaration.is_some() && is_default_import(node) {
                 variables.push(
                     f,
-                    f.new_variable_declaration(
-                        f.clone_node(namespace_declaration.name()),
-                        Node::NIL, /*exclamationToken*/
-                        Node::NIL, /*type*/
+                    f.new_plain_variable(
+                        f.clone_node(namespace_declaration.name()), /*type*/
                         f.new_generated_name_for_node(node),
                     ),
                 );
             }
         }
 
-        let var_statement = f.new_variable_statement(
-            ModifierList::NIL, /*modifiers*/
-            f.new_variable_declaration_list(f.new_node_list(&variables), NodeFlags::CONST),
-        );
+        let var_statement = f.new_plain_variable_statement(&variables, NodeFlags::CONST);
 
         ec.set_original(var_statement, node);
         ec.assign_comment_and_source_map_ranges(var_statement, node);
@@ -1033,17 +967,9 @@ impl CommonJSModuleTransformer<'_> {
             statements.push(f, statement);
         } else {
             // import m = require("mod");
-            let statement = f.new_variable_statement(
-                ModifierList::NIL, /*modifiers*/
-                f.new_variable_declaration_list(
-                    f.new_node_list(&[f.new_variable_declaration(
-                        f.clone_node(node.name()),
-                        Node::NIL, /*exclamationToken*/
-                        Node::NIL, /*typeNode*/
-                        self.create_require_call(node),
-                    )]),
-                    NodeFlags::CONST,
-                ),
+            let statement = f.new_plain_variable_statement(
+                &[f.new_plain_variable(f.clone_node(node.name()), self.create_require_call(node))],
+                NodeFlags::CONST,
             );
             ec.set_original(statement, node);
             ec.assign_comment_and_source_map_ranges(statement, node);
@@ -1071,17 +997,9 @@ impl CommonJSModuleTransformer<'_> {
         if node.export_clause().is_some() && is_named_exports(node.export_clause()) {
             // export { x, y } from "mod";
             let mut statements = Nodes::new();
-            let var_statement = f.new_variable_statement(
-                ModifierList::NIL, /*modifiers*/
-                f.new_variable_declaration_list(
-                    f.new_node_list(&[f.new_variable_declaration(
-                        generated_name,
-                        Node::NIL, /*exclamationToken*/
-                        Node::NIL, /*type*/
-                        self.create_require_call(node),
-                    )]),
-                    NodeFlags::NONE,
-                ),
+            let var_statement = f.new_plain_variable_statement(
+                &[f.new_plain_variable(generated_name, self.create_require_call(node))],
+                NodeFlags::NONE,
             );
             ec.set_original(var_statement, node);
             ec.assign_comment_and_source_map_ranges(var_statement, node);

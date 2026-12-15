@@ -865,6 +865,39 @@ impl NodeFactory {
         )
     }
 
+    /// Go `NewVariableDeclaration(name, nil, nil, initializer)`.
+    pub fn new_plain_variable(&self, name: Node, initializer: Node) -> Node {
+        self.new_variable_declaration(
+            name,
+            Node::NIL, /*exclamationToken*/
+            Node::NIL, /*typeNode*/
+            initializer,
+        )
+    }
+
+    /// Go `NewVariableStatement(nil, NewVariableDeclarationList(NewNodeList(declarations), flags))`.
+    pub fn new_plain_variable_statement(&self, declarations: &[Node], flags: NodeFlags) -> Node {
+        self.new_variable_statement(
+            ModifierList::NIL,
+            self.new_variable_declaration_list(self.new_node_list(declarations), flags),
+        )
+    }
+
+    /// Go `NewBlock(NewNodeList(statements), multiLine)`.
+    pub fn new_block_of(&self, statements: &[Node], multi_line: bool) -> Node {
+        self.new_block(self.new_node_list(statements), multi_line)
+    }
+
+    /// Go `NewArrayLiteralExpression(NewNodeList(elements), multiLine)`.
+    pub fn new_array_of(&self, elements: &[Node], multi_line: bool) -> Node {
+        self.new_array_literal_expression(self.new_node_list(elements), multi_line)
+    }
+
+    /// Go `NewObjectLiteralExpression(NewNodeList(properties), multiLine)`.
+    pub fn new_object_of(&self, properties: &[Node], multi_line: bool) -> Node {
+        self.new_object_literal_expression(self.new_node_list(properties), multi_line)
+    }
+
     /// `this`, or `void 0` in a function without a lexical `this`.
     fn new_this_or_void_zero(&self, has_lexical_this: bool) -> Node {
         if has_lexical_this {
@@ -884,8 +917,7 @@ impl NodeFactory {
         member_name: Node,
         descriptor: Node,
     ) -> Node {
-        let decorators =
-            self.new_array_literal_expression(self.new_node_list(decorator_expressions), true);
+        let decorators = self.new_array_of(decorator_expressions, true);
         let descriptor = if member_name.is_some() {
             descriptor
         } else {
@@ -1039,22 +1071,8 @@ impl NodeFactory {
     // Go: printer/factory.go:789 NewImmediatelyInvokedArrowFunction
     /// Creates `(() => { ...statements })()` — an immediately invoked arrow function.
     pub fn new_immediately_invoked_arrow_function(&self, statements: &[Node]) -> Node {
-        let arrow = self.new_arrow_function(
-            ModifierList::NIL,                                  /*modifiers*/
-            NodeList::NIL,                                      /*typeParameters*/
-            self.new_node_list(&[]),                            /*parameters*/
-            Node::NIL,                                          /*returnType*/
-            Node::NIL,                                          /*fullSignature*/
-            self.new_token(SyntaxKind::EqualsGreaterThanToken), /*equalsGreaterThanToken*/
-            self.new_block(self.new_node_list(statements), true),
-        );
-        self.new_call_expression(
-            self.new_parenthesized_expression(arrow),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            self.new_node_list(&[]),
-            NodeFlags::NONE,
-        )
+        let arrow = self.new_plain_arrow_function(&[], self.new_block_of(statements, true));
+        self.new_call(self.new_parenthesized_expression(arrow), &[])
     }
 
     // Go: printer/factory.go:809 NewExportDefault
@@ -1135,8 +1153,7 @@ impl NodeFactory {
                 ),
             );
         }
-        let prop_names =
-            self.new_array_literal_expression(self.new_node_list(&property_names), false);
+        let prop_names = self.new_array_of(&property_names, false);
         set_node_loc(prop_names, location);
         self.new_helper_call(&REST_HELPER, &[value, prop_names])
     }
@@ -1278,7 +1295,7 @@ impl NodeFactory {
         for &(name, value) in properties {
             nodes.push(self, self.new_named_property(name, value));
         }
-        self.new_object_literal_expression(self.new_node_list(&nodes), false)
+        self.new_object_of(&nodes, false)
     }
 
     // Go: printer/factory.go:1001 NewESDecorateClassContextObject
@@ -1320,7 +1337,7 @@ impl NodeFactory {
         let accessor = self.new_es_decorate_class_element_access(name_computed, name_expr);
         let assignment = self.new_assignment_expression(accessor, self.new_identifier("value"));
         let stmt = self.new_expression_statement(assignment);
-        let body = self.new_block(self.new_node_list(&[stmt]), false);
+        let body = self.new_block_of(&[stmt], false);
         let parameters = ["obj", "value"].map(|p| self.new_plain_parameter(self.new_identifier(p)));
         self.new_named_property("set", self.new_plain_arrow_function(&parameters, body))
     }
@@ -1388,7 +1405,7 @@ impl NodeFactory {
             );
         }
 
-        self.new_object_literal_expression(self.new_node_list(&access_props), false)
+        self.new_object_of(&access_props, false)
     }
 
     // Go: printer/factory.go:1123 NewESDecorateClassElementContextObject
@@ -1516,7 +1533,7 @@ impl NodeFactory {
 
     // Go: printer/factory.go:1276 NewAssignmentTargetWrapper
     pub fn new_assignment_target_wrapper(&self, param_name: Node, expression: Node) -> Node {
-        let body = self.new_node_list(&[self.new_expression_statement(expression)]);
+        let body = self.new_block_of(&[self.new_expression_statement(expression)], false);
         let set_accessor = self.new_set_accessor_declaration(
             ModifierList::NIL, /*modifiers*/
             self.new_identifier("value"),
@@ -1524,10 +1541,9 @@ impl NodeFactory {
             self.new_node_list(&[self.new_plain_parameter(param_name)]),
             Node::NIL, /*returnType*/
             Node::NIL, /*fullSignature*/
-            self.new_block(body, false),
+            body,
         );
-        let obj_literal =
-            self.new_object_literal_expression(self.new_node_list(&[set_accessor]), false);
+        let obj_literal = self.new_object_of(&[set_accessor], false);
         // Explicit parens required because of v8 regression (https://bugs.chromium.org/p/v8/issues/detail?id=9560)
         self.new_property_access(self.new_parenthesized_expression(obj_literal), "value")
     }

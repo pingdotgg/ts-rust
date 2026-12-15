@@ -1204,7 +1204,7 @@ impl ClassFieldsTransformer<'_> {
                 if statement.is_some() {
                     return f.new_class_static_block_declaration(
                         ModifierList::NIL, /*modifiers*/
-                        f.new_block(f.new_node_list(&[statement]), true /*multiLine*/),
+                        f.new_block_of(&[statement], true),
                     );
                 }
             }
@@ -1273,7 +1273,7 @@ impl ClassFieldsTransformer<'_> {
                 if initializer_statement.is_some() {
                     let static_block = f.new_class_static_block_declaration(
                         ModifierList::NIL, /*modifiers*/
-                        f.new_block(f.new_node_list(&[initializer_statement]), false),
+                        f.new_block_of(&[initializer_statement], false),
                     );
 
                     ec.set_original(static_block, node);
@@ -1722,12 +1722,7 @@ impl ClassFieldsTransformer<'_> {
             }
             return f.update_call_expression(
                 node,
-                f.new_property_access_expression(
-                    visited_target,
-                    Node::NIL,
-                    f.new_identifier("call"),
-                    NodeFlags::NONE,
-                ),
+                f.new_property_access(visited_target, "call"),
                 Node::NIL,     /*questionDotToken*/
                 NodeList::NIL, /*typeArguments*/
                 f.new_node_list(&all_args),
@@ -1770,17 +1765,9 @@ impl ClassFieldsTransformer<'_> {
             let (this_arg, target) = self.create_call_binding(node.tag());
             let visited_target = self.visit_node(target);
             let visited_this_arg = self.visit_node(this_arg);
-            let bind_expr = f.new_call_expression(
-                f.new_property_access_expression(
-                    visited_target,
-                    Node::NIL,
-                    f.new_identifier("bind"),
-                    NodeFlags::NONE,
-                ),
-                Node::NIL,     /*questionDotToken*/
-                NodeList::NIL, /*typeArguments*/
-                f.new_node_list(&[visited_this_arg]),
-                NodeFlags::NONE,
+            let bind_expr = f.new_call(
+                f.new_property_access(visited_target, "bind"),
+                &[visited_this_arg],
             );
             let template = self.visit_node(node.template());
             return f.update_tagged_template_expression(
@@ -1850,22 +1837,9 @@ impl ClassFieldsTransformer<'_> {
             // IIFE is built here with the same factory calls and the list gets that `Loc` up front.
             let statements_list =
                 f.new_node_list_with_loc(&statements, node.body().statement_list().loc());
-            let arrow_function = f.new_arrow_function(
-                ModifierList::NIL,
-                NodeList::NIL,
-                f.new_node_list(&[]),
-                Node::NIL,
-                Node::NIL,
-                f.new_token(SyntaxKind::EqualsGreaterThanToken),
-                f.new_block(statements_list, true),
-            );
-            let iife = f.new_call_expression(
-                f.new_parenthesized_expression(arrow_function),
-                Node::NIL,
-                NodeList::NIL,
-                f.new_node_list(&[]),
-                NodeFlags::NONE,
-            );
+            let arrow_function =
+                f.new_plain_arrow_function(&[], f.new_block(statements_list, true));
+            let iife = f.new_call(f.new_parenthesized_expression(arrow_function), &[]);
             ec.set_original(arrow_function, node);
             ec.add_emit_flags(arrow_function, EmitFlags::NO_LEXICAL_ARGUMENTS);
             // Preserve the statement list source range so the printer can emit detached comments
@@ -2045,13 +2019,11 @@ impl ClassFieldsTransformer<'_> {
                             );
                             ec.set_original(super_property_get, node.left());
                             set_node_loc(super_property_get, node.left().loc());
-                            expression = f.new_binary_expression(
-                                ModifierList::NIL,
+                            expression = f.new_operation(
                                 super_property_get,
-                                Node::NIL,
-                                f.new_token(get_non_assignment_operator_for_compound_assignment(
+                                get_non_assignment_operator_for_compound_assignment(
                                     node.operator_token().kind(),
-                                )),
+                                ),
                                 expression,
                             );
                             set_node_loc(expression, node.loc());

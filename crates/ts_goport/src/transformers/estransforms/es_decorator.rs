@@ -538,9 +538,9 @@ impl<'a> EsDecoratorTransformer<'a> {
     pub(super) fn class_element_visitor_visit(&mut self, node: Node) -> Node {
         match node.kind() {
             SyntaxKind::Constructor => self.visit_constructor_declaration(node),
-            SyntaxKind::MethodDeclaration => self.visit_method_declaration(node),
-            SyntaxKind::GetAccessor => self.visit_get_accessor_declaration(node),
-            SyntaxKind::SetAccessor => self.visit_set_accessor_declaration(node),
+            SyntaxKind::MethodDeclaration | SyntaxKind::GetAccessor | SyntaxKind::SetAccessor => {
+                self.visit_method_or_accessor(node)
+            }
             SyntaxKind::PropertyDeclaration => self.visit_property_declaration(node),
             SyntaxKind::ClassStaticBlockDeclaration => {
                 self.visit_class_static_block_declaration(node)
@@ -636,18 +636,7 @@ impl<'a> EsDecoratorTransformer<'a> {
     // Go: transformers/estransforms/esdecorator.go:471 esDecoratorTransformer.createLet
     pub(super) fn create_let(&self, name: Node, initializer: Node) -> Node {
         let f = self.emit_context.factory();
-        f.new_variable_statement(
-            ModifierList::NIL,
-            f.new_variable_declaration_list(
-                f.new_node_list(&[f.new_variable_declaration(
-                    name,
-                    Node::NIL,
-                    Node::NIL,
-                    initializer,
-                )]),
-                NodeFlags::LET,
-            ),
-        )
+        f.new_plain_variable_statement(&[f.new_plain_variable(name, initializer)], NodeFlags::LET)
     }
 
     // Go: transformers/estransforms/esdecorator.go:483 esDecoratorTransformer.createClassInfo
@@ -811,8 +800,7 @@ impl<'a> EsDecoratorTransformer<'a> {
             c.class_extra_initializers_name =
                 f.new_unique_name_ex("_classExtraInitializers", optimistic_file_level());
 
-            let decorators_array =
-                f.new_array_literal_expression(f.new_node_list(&class_decorators), false);
+            let decorators_array = f.new_array_of(&class_decorators, false);
             class_definition_statements.push(
                 f,
                 self.create_let(c.class_decorators_name, decorators_array),
@@ -821,10 +809,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                 .push(f, self.create_let(c.class_descriptor_name, Node::NIL));
             class_definition_statements.push(
                 f,
-                self.create_let(
-                    c.class_extra_initializers_name,
-                    f.new_array_literal_expression(f.new_node_list(&[]), false),
-                ),
+                self.create_let(c.class_extra_initializers_name, f.new_array_of(&[], false)),
             );
             class_definition_statements.push(f, self.create_let(c.class_this, Node::NIL));
 
@@ -962,17 +947,14 @@ impl<'a> EsDecoratorTransformer<'a> {
                 let mut constructor_statements = Nodes::new();
                 if is_derived_class {
                     let spread_arguments = f.new_spread_element(f.new_identifier("arguments"));
-                    let super_call = f.new_call_expression(
+                    let super_call = f.new_call(
                         f.new_keyword_expression(SyntaxKind::SuperKeyword),
-                        Node::NIL,
-                        NodeList::NIL,
-                        f.new_node_list(&[spread_arguments]),
-                        NodeFlags::NONE,
+                        &[spread_arguments],
                     );
                     constructor_statements.push(f, f.new_expression_statement(super_call));
                 }
                 constructor_statements.extend(f, &initializer_statements);
-                let constructor_body = f.new_block(f.new_node_list(&constructor_statements), true);
+                let constructor_body = f.new_block_of(&constructor_statements, true);
                 synthetic_constructor = f.new_constructor_declaration(
                     ModifierList::NIL,
                     NodeList::NIL,
@@ -992,7 +974,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                     f,
                     self.create_let(
                         c.static_method_extra_initializers_name,
-                        f.new_array_literal_expression(f.new_node_list(&[]), false),
+                        f.new_array_of(&[], false),
                     ),
                 );
             }
@@ -1003,7 +985,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                     f,
                     self.create_let(
                         c.instance_method_extra_initializers_name,
-                        f.new_array_literal_expression(f.new_node_list(&[]), false),
+                        f.new_array_of(&[], false),
                     ),
                 );
             }
@@ -1043,23 +1025,11 @@ impl<'a> EsDecoratorTransformer<'a> {
                 && c.class_extra_initializers_name.is_some()
                 && c.class_this.is_some()
             {
-                let value_property = f.new_property_assignment(
-                    ModifierList::NIL,
-                    f.new_identifier("value"),
-                    Node::NIL,
-                    Node::NIL,
-                    renamed_class_this,
-                );
-                let class_descriptor =
-                    f.new_object_literal_expression(f.new_node_list(&[value_property]), false);
+                let value_property = f.new_named_property("value", renamed_class_this);
+                let class_descriptor = f.new_object_of(&[value_property], false);
                 let class_descriptor_assignment =
                     f.new_assignment_expression(c.class_descriptor_name, class_descriptor);
-                let class_name_reference = f.new_property_access_expression(
-                    renamed_class_this,
-                    Node::NIL,
-                    f.new_identifier("name"),
-                    NodeFlags::NONE,
-                );
+                let class_name_reference = f.new_property_access(renamed_class_this, "name");
 
                 let context_obj = f.new_es_decorate_class_context_object(
                     class_name_reference,
@@ -1080,12 +1050,8 @@ impl<'a> EsDecoratorTransformer<'a> {
 
                 // produces:
                 //   C = _classThis = _classDescriptor.value;
-                let class_descriptor_value_ref = f.new_property_access_expression(
-                    c.class_descriptor_name,
-                    Node::NIL,
-                    f.new_identifier("value"),
-                    NodeFlags::NONE,
-                );
+                let class_descriptor_value_ref =
+                    f.new_property_access(c.class_descriptor_name, "value");
                 let class_this_assignment =
                     f.new_assignment_expression(c.class_this, class_descriptor_value_ref);
                 let class_reference_assignment =
@@ -1155,7 +1121,7 @@ impl<'a> EsDecoratorTransformer<'a> {
         if !leading_block_statements.is_empty() {
             leading_static_block = f.new_class_static_block_declaration(
                 ModifierList::NIL,
-                f.new_block(f.new_node_list(&leading_block_statements), true),
+                f.new_block_of(&leading_block_statements, true),
             );
         }
 
@@ -1180,7 +1146,7 @@ impl<'a> EsDecoratorTransformer<'a> {
         if !trailing_block_statements.is_empty() {
             trailing_static_block = f.new_class_static_block_declaration(
                 ModifierList::NIL,
-                f.new_block(f.new_node_list(&trailing_block_statements), true),
+                f.new_block_of(&trailing_block_statements, true),
             );
         }
 
@@ -1262,7 +1228,7 @@ impl<'a> EsDecoratorTransformer<'a> {
             //   })();
 
             let class_reference_declaration =
-                f.new_variable_declaration(class_reference, Node::NIL, Node::NIL, class_expression);
+                f.new_plain_variable(class_reference, class_expression);
             let class_reference_var_decl_list = f.new_variable_declaration_list(
                 f.new_node_list(&[class_reference_declaration]),
                 NodeFlags::NONE,
@@ -1324,10 +1290,7 @@ impl<'a> EsDecoratorTransformer<'a> {
             if mi.member_initializers_name.is_some() {
                 stmts.push(
                     f,
-                    self.create_let(
-                        mi.member_initializers_name,
-                        f.new_array_literal_expression(f.new_node_list(&[]), false),
-                    ),
+                    self.create_let(mi.member_initializers_name, f.new_array_of(&[], false)),
                 );
             }
             if mi.member_extra_initializers_name.is_some() {
@@ -1335,7 +1298,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                     f,
                     self.create_let(
                         mi.member_extra_initializers_name,
-                        f.new_array_literal_expression(f.new_node_list(&[]), false),
+                        f.new_array_of(&[], false),
                     ),
                 );
             }
@@ -1382,12 +1345,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                     // produces:
                     //   let C = (() => { ... })();
                     //   export default C;
-                    let var_decl = f.new_variable_declaration(
-                        f.get_local_name(class_node),
-                        Node::NIL,
-                        Node::NIL,
-                        iife,
-                    );
+                    let var_decl = f.new_plain_variable(f.get_local_name(class_node), iife);
                     ec.set_original(var_decl, class_node);
                     let var_decls = f.new_variable_declaration_list(
                         f.new_node_list(&[var_decl]),
@@ -1435,7 +1393,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                         ..Default::default()
                     },
                 );
-                let var_decl = f.new_variable_declaration(decl_name, Node::NIL, Node::NIL, iife);
+                let var_decl = f.new_plain_variable(decl_name, iife);
                 ec.set_original(var_decl, class_node);
                 let var_decls =
                     f.new_variable_declaration_list(f.new_node_list(&[var_decl]), NodeFlags::LET);
@@ -1456,7 +1414,12 @@ impl<'a> EsDecoratorTransformer<'a> {
             return single_or_many(Some(&statements), f);
         }
 
-        // Non-decorated class
+        self.visit_undecorated_class(node)
+    }
+
+    /// The end of `visit_class_declaration` and `visit_class_expression`: a
+    /// class without decorators.
+    fn visit_undecorated_class(&mut self, node: Node) -> Node {
         let modifiers = self.modifier_visitor_visit_modifiers(node.modifiers());
         let heritage_clauses = self.visit_nodes(node.heritage_clauses());
         self.enter_class(None);
@@ -1464,7 +1427,7 @@ impl<'a> EsDecoratorTransformer<'a> {
             .with(Self::class_element_visitor_visit)
             .visit_nodes(node.member_list());
         self.exit_class();
-        self.emit_context.factory().update_class_declaration(
+        self.emit_context.factory().update_class_like(
             node,
             modifiers,
             node.name(),
@@ -1481,22 +1444,7 @@ impl<'a> EsDecoratorTransformer<'a> {
             self.emit_context.set_original(iife, node);
             return iife;
         }
-
-        let modifiers = self.modifier_visitor_visit_modifiers(node.modifiers());
-        let heritage_clauses = self.visit_nodes(node.heritage_clauses());
-        self.enter_class(None);
-        let members = self
-            .with(Self::class_element_visitor_visit)
-            .visit_nodes(node.member_list());
-        self.exit_class();
-        self.emit_context.factory().update_class_expression(
-            node,
-            modifiers,
-            node.name(),
-            NodeList::NIL,
-            heritage_clauses,
-            members,
-        )
+        self.visit_undecorated_class(node)
     }
 
     // Go: transformers/estransforms/esdecorator.go:1122 esDecoratorTransformer.prepareConstructor
@@ -1549,7 +1497,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                 initializer_statements,
             );
 
-            let new_try_block = f.new_block(f.new_node_list(&try_block_statements), true);
+            let new_try_block = f.new_block_of(&try_block_statements, true);
             // Use the original try block's range even though the statements may differ due to
             // injected initializer statements. This preserves source map fidelity for the enclosing
             // try statement.
@@ -1618,7 +1566,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                     stmts.extend(f, &visited);
                 }
 
-                body = f.new_block(f.new_node_list(&stmts), true);
+                body = f.new_block_of(&stmts, true);
                 ec.set_original(body, ctor_body);
                 set_node_loc(body, ctor_body.loc());
             }
@@ -1692,8 +1640,7 @@ impl<'a> EsDecoratorTransformer<'a> {
 
         if !member_decorators.is_empty() {
             let member_decorators_name = self.create_helper_variable(member, "decorators");
-            let member_decorators_array =
-                f.new_array_literal_expression(f.new_node_list(&member_decorators), false);
+            let member_decorators_array = f.new_array_of(&member_decorators, false);
             let member_decorators_assignment =
                 f.new_assignment_expression(member_decorators_name, member_decorators_array);
             ci.borrow_mut().member_infos.insert(
@@ -1921,103 +1868,26 @@ impl<'a> EsDecoratorTransformer<'a> {
     }
 
     // Go: transformers/estransforms/esdecorator.go:1465 esDecoratorTransformer.visitMethodDeclaration
-    pub(super) fn visit_method_declaration(&mut self, node: Node) -> Node {
-        self.enter_class_element(node);
-        let result = self.partial_transform_class_element(
-            node,
-            self.class_info_stack.clone(),
-            Some(Self::create_method_descriptor_object),
-        );
-        if result.descriptor_name.is_some() {
-            self.exit_class_element();
-            let forwarder = self.create_method_descriptor_forwarder(
-                result.modifiers,
-                result.name,
-                result.descriptor_name,
-            );
-            return self.finish_class_element(forwarder, node);
-        }
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
-        self.exit_class_element();
-        let updated = self.emit_context.factory().update_method_declaration(
-            node,
-            result.modifiers,
-            node.asterisk_token(),
-            result.name,
-            Node::NIL,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.finish_class_element(updated, node)
-    }
-
     // Go: transformers/estransforms/esdecorator.go:1482 esDecoratorTransformer.visitGetAccessorDeclaration
-    pub(super) fn visit_get_accessor_declaration(&mut self, node: Node) -> Node {
-        self.enter_class_element(node);
-        let result = self.partial_transform_class_element(
-            node,
-            self.class_info_stack.clone(),
-            Some(Self::create_get_accessor_descriptor_object),
-        );
-        if result.descriptor_name.is_some() {
-            self.exit_class_element();
-            let forwarder = self.create_get_accessor_descriptor_forwarder(
-                result.modifiers,
-                result.name,
-                result.descriptor_name,
-            );
-            return self.finish_class_element(forwarder, node);
-        }
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
-        self.exit_class_element();
-        let updated = self.emit_context.factory().update_get_accessor_declaration(
-            node,
-            result.modifiers,
-            result.name,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
-        self.finish_class_element(updated, node)
-    }
-
     // Go: transformers/estransforms/esdecorator.go:1499 esDecoratorTransformer.visitSetAccessorDeclaration
-    pub(super) fn visit_set_accessor_declaration(&mut self, node: Node) -> Node {
+    pub(super) fn visit_method_or_accessor(&mut self, node: Node) -> Node {
         self.enter_class_element(node);
         let result = self.partial_transform_class_element(
             node,
             self.class_info_stack.clone(),
-            Some(Self::create_set_accessor_descriptor_object),
+            Some(Self::create_descriptor_object),
         );
-        if result.descriptor_name.is_some() {
-            self.exit_class_element();
-            let forwarder = self.create_set_accessor_descriptor_forwarder(
-                result.modifiers,
-                result.name,
-                result.descriptor_name,
-            );
-            return self.finish_class_element(forwarder, node);
-        }
-        let parameters = self.visit_nodes(node.parameter_list());
-        let body = self.visit_node(node.body());
+        let updated = if result.descriptor_name.is_some() {
+            let forward = match node.kind() {
+                SyntaxKind::GetAccessor => Self::create_get_accessor_descriptor_forwarder,
+                SyntaxKind::SetAccessor => Self::create_set_accessor_descriptor_forwarder,
+                _ => Self::create_method_descriptor_forwarder,
+            };
+            forward(self, result.modifiers, result.name, result.descriptor_name)
+        } else {
+            self.visit_fields(node, Some(result.modifiers), Some(result.name), false)
+        };
         self.exit_class_element();
-        let updated = self.emit_context.factory().update_set_accessor_declaration(
-            node,
-            result.modifiers,
-            result.name,
-            NodeList::NIL,
-            parameters,
-            Node::NIL,
-            Node::NIL,
-            body,
-        );
         self.finish_class_element(updated, node)
     }
 
@@ -2055,7 +1925,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                 new_stmts.extend(f, &block_body.statements());
                 result = f.new_class_static_block_declaration(
                     ModifierList::NIL,
-                    f.new_block(f.new_node_list(&new_stmts), block_body.multi_line()),
+                    f.new_block_of(&new_stmts, block_body.multi_line()),
                 );
             }
             if let Some(ci) = self.class_info_stack.clone() {
@@ -2071,7 +1941,7 @@ impl<'a> EsDecoratorTransformer<'a> {
                         ec.set_source_map_range(init_stmt, ec.source_map_range(init));
                         stmts.push(f, init_stmt);
                     }
-                    let body = f.new_block(f.new_node_list(&stmts), true);
+                    let body = f.new_block_of(&stmts, true);
                     let static_block =
                         f.new_class_static_block_declaration(ModifierList::NIL, body);
                     // Return both the new static block and the original
@@ -2367,7 +2237,7 @@ pub(super) fn inject_class_this_assignment_if_missing(
     // Create: static { _classThis = this; }
     let expression = f.new_assignment_expression(class_this, f.new_this_expression());
     let statement = f.new_expression_statement(expression);
-    let body = f.new_block(f.new_node_list(&[statement]), false);
+    let body = f.new_block_of(&[statement], false);
     let static_block = f.new_class_static_block_declaration(ModifierList::NIL, body);
     ec.set_class_this(static_block, class_this);
 
@@ -2380,25 +2250,14 @@ pub(super) fn inject_class_this_assignment_if_missing(
     new_members.extend(ec.factory(), &node.members());
     let members_list = f.new_node_list_with_loc(&new_members, node.member_list().loc());
 
-    let updated_node = if is_class_declaration(node) {
-        f.update_class_declaration(
-            node,
-            node.modifiers(),
-            node.name(),
-            NodeList::NIL,
-            node.heritage_clauses(),
-            members_list,
-        )
-    } else {
-        f.update_class_expression(
-            node,
-            node.modifiers(),
-            node.name(),
-            NodeList::NIL,
-            node.heritage_clauses(),
-            members_list,
-        )
-    };
+    let updated_node = f.update_class_like(
+        node,
+        node.modifiers(),
+        node.name(),
+        NodeList::NIL,
+        node.heritage_clauses(),
+        members_list,
+    );
     ec.set_class_this(updated_node, class_this);
     updated_node
 }

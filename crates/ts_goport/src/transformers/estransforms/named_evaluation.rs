@@ -269,25 +269,14 @@ pub(crate) fn inject_class_named_evaluation_helper_block_if_missing(
     let members_list = factory.new_node_list_with_loc(&members, node.member_list().loc());
 
     let old_node = node;
-    if is_class_declaration(node) {
-        node = factory.update_class_declaration(
-            node,
-            node.modifiers(),
-            node.name(),
-            node.type_parameter_list(),
-            node.heritage_clauses(),
-            members_list,
-        );
-    } else {
-        node = factory.update_class_expression(
-            node,
-            node.modifiers(),
-            node.name(),
-            node.type_parameter_list(),
-            node.heritage_clauses(),
-            members_list,
-        );
-    }
+    node = factory.update_class_like(
+        node,
+        node.modifiers(),
+        node.name(),
+        node.type_parameter_list(),
+        node.heritage_clauses(),
+        members_list,
+    );
 
     emit_context.set_assigned_name(node, assigned_name);
 

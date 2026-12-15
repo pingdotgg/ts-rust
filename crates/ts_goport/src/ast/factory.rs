@@ -6,7 +6,7 @@
 //! of an emit (`NodeFactory::with_memory`), else to the memory of the thread
 //! (`heaps.rs`).
 
-use super::ast_generated::{CLASS, LITERAL_TEXT, NAME_FIRST, PARAMS, SLOTS, TYPE_FIRST, WALK};
+use super::ast_generated::*;
 use super::heaps;
 use super::node::{HEADER, LIST_NODES, NodeBits};
 use super::source_file::set_factory_file;
@@ -462,6 +462,83 @@ impl NodeSlots {
 
     pub(super) fn words(&mut self) -> &mut [u32] {
         &mut self.words[..self.len]
+    }
+
+    /// Sets a field, when the kind of `node` has it. `field` is its table in
+    /// `ast_generated.rs`.
+    fn set(&mut self, node: Node, field: &[u8; CLASSES], word: u32) {
+        if let Some(offset) = usize::from(field[node.class()]).checked_sub(HEADER) {
+            self.words[offset / 4] = word;
+        }
+    }
+
+    /// No type parameters, type arguments, type and full signature, and no
+    /// `?` or `!` after the name.
+    pub(super) fn remove_types(&mut self, node: Node) {
+        for field in [
+            &POSTFIX_TOKEN,
+            &TYPE_PARAMETER_LIST,
+            &TYPE_ARGUMENT_LIST,
+            &TYPE,
+            &FULL_SIGNATURE,
+        ] {
+            self.set(node, field, 0);
+        }
+    }
+}
+
+impl NodeFactory {
+    // Go: ast/ast_generated.go UpdateFunctionDeclaration, UpdateFunctionExpression,
+    // UpdateArrowFunction, UpdateMethodDeclaration, UpdateConstructorDeclaration,
+    // UpdateGetAccessorDeclaration, UpdateSetAccessorDeclaration
+    /// The update of a function-like node after its types are erased: no type
+    /// parameters, no type, no full signature and no postfix token. The
+    /// asterisk or the name is not used for a kind that has none.
+    pub fn update_function_like(
+        &self,
+        node: Node,
+        modifiers: ModifierList,
+        asterisk_token: Node,
+        name: Node,
+        parameters: NodeList,
+        body: Node,
+    ) -> Node {
+        let mut slots = NodeSlots::of(node);
+        slots.remove_types(node);
+        slots.set(node, &MODIFIERS, modifiers.bits());
+        slots.set(node, &ASTERISK_TOKEN, asterisk_token.bits());
+        slots.set(node, &NAME, name.bits());
+        slots.set(node, &PARAMETER_LIST, parameters.bits());
+        slots.set(node, &BODY, body.bits());
+        self.update(node, slots.words())
+    }
+
+    // Go: ast/ast_generated.go UpdateClassDeclaration, UpdateClassExpression
+    /// The update of a class. The two kinds have the same fields.
+    pub fn update_class_like(
+        &self,
+        node: Node,
+        modifiers: ModifierList,
+        name: Node,
+        type_parameters: NodeList,
+        heritage_clauses: NodeList,
+        members: NodeList,
+    ) -> Node {
+        self.update_class_declaration(
+            node,
+            modifiers,
+            name,
+            type_parameters,
+            heritage_clauses,
+            members,
+        )
+    }
+
+    /// `node` with other modifiers.
+    pub(super) fn update_modifiers(&self, node: Node, modifiers: ModifierList) -> Node {
+        let mut slots = NodeSlots::of(node);
+        slots.set(node, &MODIFIERS, modifiers.bits());
+        self.update(node, slots.words())
     }
 }
 

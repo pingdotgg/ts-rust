@@ -177,13 +177,13 @@ impl<'a> Flattener<'_, 'a> {
     // Go: transformers/destructuring.go:105 flattener.createArrayAssignmentPattern
     fn create_array_assignment_pattern(&self, elements: &[Node]) -> Node {
         let f = self.factory();
-        f.new_array_literal_expression(f.new_node_list(elements), false)
+        f.new_array_of(elements, false)
     }
 
     // Go: transformers/destructuring.go:109 flattener.createObjectAssignmentPattern
     fn create_object_assignment_pattern(&self, elements: &[Node]) -> Node {
         let f = self.factory();
-        f.new_object_literal_expression(f.new_node_list(elements), false)
+        f.new_object_of(elements, false)
     }
 
     // Go: transformers/destructuring.go:113 flattener.createArrayAssignmentElement
@@ -430,7 +430,7 @@ impl<'a> Flattener<'_, 'a> {
             let mut expressions = pending.pending_expressions;
             expressions.push(f, pending.value);
             let expr = f.inline_expressions(&expressions);
-            let decl = f.new_variable_declaration(pending.name, Node::NIL, Node::NIL, expr);
+            let decl = f.new_plain_variable(pending.name, expr);
             set_node_loc(decl, pending.location);
             if pending.original.is_some() {
                 self.emit_context.set_original(decl, pending.original);

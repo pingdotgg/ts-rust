@@ -121,7 +121,7 @@ impl MetadataSerializer<'_> {
 
         if value_declaration.is_nil() {
             let f = self.f();
-            return f.new_array_literal_expression(f.new_node_list(&[]), false);
+            return f.new_array_of(&[], false);
         }
 
         let f = self.ec.factory();
@@ -140,7 +140,7 @@ impl MetadataSerializer<'_> {
                 expressions.push(f, self.serialize_type_of_node(parameter, container));
             }
         }
-        f.new_array_literal_expression(f.new_node_list(&expressions), false)
+        f.new_array_of(&expressions, false)
     }
 
     // Go: transformers/tstransforms/typeserializer.go:151 metadataSerializer.serializeReturnTypeOfNode

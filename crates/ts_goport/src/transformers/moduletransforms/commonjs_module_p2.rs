@@ -373,7 +373,7 @@ impl CommonJSModuleTransformer<'_> {
                 } else {
                     let mut body_statements = export_statements;
                     body_statements.push(f, body);
-                    body = f.new_block(f.new_node_list(&body_statements), true /*multiLine*/);
+                    body = f.new_block_of(&body_statements, true);
                 }
                 return f.update_for_in_or_of_statement(
                     node,
@@ -463,7 +463,7 @@ impl CommonJSModuleTransformer<'_> {
             .with(Self::visit_top_level_nested)
             .visit_embedded_statement(node.then_statement());
         if then_statement.is_nil() {
-            then_statement = f.new_block(f.new_node_list(&[]), false /*multiLine*/);
+            then_statement = f.new_block_of(&[], false);
         }
         let else_statement = self
             .with(Self::visit_top_level_nested)
@@ -933,12 +933,7 @@ impl CommonJSModuleTransformer<'_> {
                 let property_list = f.new_node_list(&[value_setter]);
                 expression =
                     f.new_object_literal_expression(property_list, false /*multiLine*/);
-                expression = f.new_property_access_expression(
-                    expression,
-                    Node::NIL, /*questionDotToken*/
-                    f.new_identifier("value"),
-                    NodeFlags::NONE,
-                );
+                expression = f.new_property_access(expression, "value");
             }
             return expression;
         }
@@ -1245,17 +1240,9 @@ impl CommonJSModuleTransformer<'_> {
                 )],
             );
         }
-        let promise_resolve_call = f.new_call_expression(
-            f.new_property_access_expression(
-                f.new_identifier("Promise"),
-                Node::NIL, /*questionDotToken*/
-                f.new_identifier("resolve"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            f.new_node_list(&promise_resolve_arguments),
-            NodeFlags::NONE,
+        let promise_resolve_call = f.new_call(
+            f.new_property_access(f.new_identifier("Promise"), "resolve"),
+            &promise_resolve_arguments,
         );
 
         let mut require_arguments = Nodes::new();
@@ -1265,13 +1252,8 @@ impl CommonJSModuleTransformer<'_> {
             require_arguments = Nodes::of(f, &[arg]);
         }
 
-        let require_call = f.new_import_star_helper(f.new_call_expression(
-            f.new_identifier("require"),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            f.new_node_list(&require_arguments),
-            NodeFlags::NONE,
-        ));
+        let require_call =
+            f.new_import_star_helper(f.new_call(f.new_identifier("require"), &require_arguments));
 
         let mut parameters = Nodes::new();
         if need_sync_eval {
@@ -1288,27 +1270,11 @@ impl CommonJSModuleTransformer<'_> {
             );
         }
 
-        let function = f.new_arrow_function(
-            ModifierList::NIL, /*modifiers*/
-            NodeList::NIL,     /*typeParameters*/
-            f.new_node_list(&parameters),
-            Node::NIL,                                       /*type*/
-            Node::NIL,                                       /*fullSignature*/
-            f.new_token(SyntaxKind::EqualsGreaterThanToken), /*equalsGreaterThanToken*/
-            require_call,
-        );
+        let function = f.new_plain_arrow_function(&parameters, require_call);
 
-        f.new_call_expression(
-            f.new_property_access_expression(
-                promise_resolve_call,
-                Node::NIL, /*questionDotToken*/
-                f.new_identifier("then"),
-                NodeFlags::NONE,
-            ),
-            Node::NIL,     /*questionDotToken*/
-            NodeList::NIL, /*typeArguments*/
-            f.new_node_list(&[function]),
-            NodeFlags::NONE,
+        f.new_call(
+            f.new_property_access(promise_resolve_call, "then"),
+            &[function],
         )
     }
 
@@ -1472,11 +1438,9 @@ impl CommonJSModuleTransformer<'_> {
                 .get_referenced_import_declaration(ec.most_original(node));
             if import_declaration.is_some() {
                 if is_import_clause(import_declaration) {
-                    let reference = f.new_property_access_expression(
+                    let reference = f.new_property_access(
                         f.new_generated_name_for_node(import_declaration.parent()),
-                        Node::NIL, /*questionDotToken*/
-                        f.new_identifier("default"),
-                        NodeFlags::NONE,
+                        "default",
                     );
                     ec.assign_comment_and_source_map_ranges(reference, node);
                     set_node_loc(reference, node.loc());

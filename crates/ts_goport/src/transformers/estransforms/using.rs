@@ -326,12 +326,7 @@ impl UsingDeclarationTransformer<'_> {
                 .first()
                 .unwrap_or(Node::NIL);
             if for_decl.is_nil() {
-                for_decl = f.new_variable_declaration(
-                    f.new_temp_variable(),
-                    Node::NIL,
-                    Node::NIL,
-                    Node::NIL,
-                );
+                for_decl = f.new_plain_variable(f.new_temp_variable(), Node::NIL);
             }
 
             let is_await_using =
@@ -373,12 +368,7 @@ impl UsingDeclarationTransformer<'_> {
                 node,
                 node.await_modifier(),
                 f.new_variable_declaration_list(
-                    f.new_node_list(&[f.new_variable_declaration(
-                        temp,
-                        Node::NIL, /*exclamationToken*/
-                        Node::NIL, /*type*/
-                        Node::NIL,
-                    )]),
+                    f.new_node_list(&[f.new_plain_variable(temp /*type*/, Node::NIL)]),
                     NodeFlags::CONST,
                 ),
                 node.expression(),
@@ -878,36 +868,19 @@ impl UsingDeclarationTransformer<'_> {
         //
         let env_object = f.new_object_literal_expression(
             f.new_node_list(&[
-                f.new_property_assignment(
-                    ModifierList::NIL, /*modifiers*/
-                    f.new_identifier("stack"),
-                    Node::NIL, /*postfixToken*/
-                    Node::NIL, /*typeNode*/
+                f.new_named_property(
+                    "stack", /*typeNode*/
                     f.new_array_literal_expression(NodeList::NIL, false /*multiLine*/),
                 ),
-                f.new_property_assignment(
-                    ModifierList::NIL, /*modifiers*/
-                    f.new_identifier("error"),
-                    Node::NIL, /*postfixToken*/
-                    Node::NIL, /*typeNode*/
-                    f.new_void_zero_expression(),
-                ),
-                f.new_property_assignment(
-                    ModifierList::NIL, /*modifiers*/
-                    f.new_identifier("hasError"),
-                    Node::NIL, /*postfixToken*/
-                    Node::NIL, /*typeNode*/
+                f.new_named_property("error" /*typeNode*/, f.new_void_zero_expression()),
+                f.new_named_property(
+                    "hasError", /*typeNode*/
                     f.new_boolean_expression(false),
                 ),
             ]),
             false, /*multiLine*/
         );
-        let env_var = f.new_variable_declaration(
-            env_binding,
-            Node::NIL, /*exclamationToken*/
-            Node::NIL, /*typeNode*/
-            env_object,
-        );
+        let env_var = f.new_plain_variable(env_binding /*typeNode*/, env_object);
         let env_var_list =
             f.new_variable_declaration_list(f.new_node_list(&[env_var]), NodeFlags::CONST);
         let env_var_statement =
@@ -945,7 +918,7 @@ impl UsingDeclarationTransformer<'_> {
 
         // Unfortunately, it is necessary to use two properties to indicate an error because `throw undefined` is legal
         // JavaScript.
-        let try_block = f.new_block(f.new_node_list(body_statements), true /*multiLine*/);
+        let try_block = f.new_block_of(body_statements, true);
         let body_catch_binding = f.new_unique_name("e");
         let catch_clause = f.new_catch_clause(
             f.new_variable_declaration(
@@ -957,21 +930,11 @@ impl UsingDeclarationTransformer<'_> {
             f.new_block(
                 f.new_node_list(&[
                     f.new_expression_statement(f.new_assignment_expression(
-                        f.new_property_access_expression(
-                            env_binding,
-                            Node::NIL,
-                            f.new_identifier("error"),
-                            NodeFlags::NONE,
-                        ),
+                        f.new_property_access(env_binding, "error"),
                         body_catch_binding,
                     )),
                     f.new_expression_statement(f.new_assignment_expression(
-                        f.new_property_access_expression(
-                            env_binding,
-                            Node::NIL,
-                            f.new_identifier("hasError"),
-                            NodeFlags::NONE,
-                        ),
+                        f.new_property_access(env_binding, "hasError"),
                         f.new_boolean_expression(true),
                     )),
                 ]),
@@ -983,17 +946,12 @@ impl UsingDeclarationTransformer<'_> {
             let result = f.new_unique_name("result");
             f.new_block(
                 f.new_node_list(&[
-                    f.new_variable_statement(
-                        ModifierList::NIL, /*modifiers*/
-                        f.new_variable_declaration_list(
-                            f.new_node_list(&[f.new_variable_declaration(
-                                result,
-                                Node::NIL, /*exclamationToken*/
-                                Node::NIL, /*type*/
-                                f.new_dispose_resources_helper(env_binding),
-                            )]),
-                            NodeFlags::CONST,
-                        ),
+                    f.new_plain_variable_statement(
+                        &[f.new_plain_variable(
+                            result,
+                            f.new_dispose_resources_helper(env_binding),
+                        )],
+                        NodeFlags::CONST,
                     ),
                     f.new_if_statement(
                         result,
