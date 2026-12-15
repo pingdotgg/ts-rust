@@ -1277,10 +1277,6 @@ pub struct Checker {
     pub heap: Bump,
     /// Which facts are final, and the maps of facts.
     pub(crate) frames: Frames,
-    /// Go `DeferredTypeMapper.targets`, by `MapperData::Deferred`.
-    pub deferred_mapper_targets: Vec<Vec<crate::checker::mapper::DeferredTypeFn>>,
-    /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
-    pub mapper_functions: Vec<crate::checker::mapper::TypeMapperFn>,
     pub inference_contexts: ChunkedArena<InferenceContext>,
 
     /// Go `tracer *Tracer` (checker.go:897): optional tracer for trace
@@ -1663,8 +1659,6 @@ impl Checker {
             frames: Frames::new(crate::fast_mode::store()),
             free_property_counts: Vec::new(),
             heap: Bump::new(),
-            deferred_mapper_targets: Vec::new(),
-            mapper_functions: Vec::new(),
             inference_contexts: ChunkedArena::with_nil(InferenceContext::default()),
             // Go: compiler/checkerpool.go:375 makes the tracer when the pool
             // has a tracing session; NewChecker stores it (checker.go:941).
@@ -1831,26 +1825,11 @@ impl Checker {
         ]);
         // Special `never` flagged by union reduction to behave as a literal
         c.unique_literal_type = c.new_intrinsic_type(TypeFlags::NEVER, "never");
-        c.unique_literal_mapper =
-            c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
-                c.get_unique_literal_type_for_type_parameter(t)
-            }));
-        c.report_unreliable_mapper =
-            c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
-                c.report_unreliable_worker(t)
-            }));
-        c.report_unmeasurable_mapper =
-            c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
-                c.report_unmeasurable_worker(t)
-            }));
-        c.restrictive_mapper =
-            c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
-                c.restrictive_mapper_worker(t)
-            }));
-        c.permissive_mapper =
-            c.new_function_type_mapper(Rc::new(|c: &mut Checker, t: TypeId| -> TypeId {
-                c.permissive_mapper_worker(t)
-            }));
+        c.unique_literal_mapper = c.new_function_type_mapper(MapperData::UniqueLiteral);
+        c.report_unreliable_mapper = c.new_function_type_mapper(MapperData::ReportUnreliable);
+        c.report_unmeasurable_mapper = c.new_function_type_mapper(MapperData::ReportUnmeasurable);
+        c.restrictive_mapper = c.new_function_type_mapper(MapperData::Restrictive);
+        c.permissive_mapper = c.new_function_type_mapper(MapperData::Permissive);
         c.empty_object_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,

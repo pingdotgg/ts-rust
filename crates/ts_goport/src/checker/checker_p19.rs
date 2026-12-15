@@ -536,20 +536,8 @@ impl Checker {
                                         //   type Foo<T extends string, U extends T> = [T, U];
                                         //   type Bar<T> = T extends Foo<infer X, infer X> ? Foo<X, X> : T;
                                         // the instantiated constraint for U is X, so we discard that inference.
-                                        let targets: Vec<DeferredTypeFn> = (0..type_parameters
-                                            .len())
-                                            .map(|index| -> DeferredTypeFn {
-                                                Rc::new(move |c: &mut Checker| {
-                                                    c.get_effective_type_argument_at_index(
-                                                        parent,
-                                                        &type_parameters,
-                                                        index as i32,
-                                                    )
-                                                })
-                                            })
-                                            .collect();
                                         let mapper = self
-                                            .new_deferred_type_mapper(&type_parameters, targets);
+                                            .new_deferred_type_mapper(&type_parameters, parent);
                                         let constraint =
                                             self.instantiate_type(declared_constraint, mapper);
                                         if constraint != t {

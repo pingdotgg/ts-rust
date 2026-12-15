@@ -22,13 +22,6 @@ pub enum TypeMapperKind {
 
 // TypeMapper
 
-/// Go `func() *Type` targets of a `DeferredTypeMapper`. The checker is
-/// passed in, since Rust closures cannot capture `&mut Checker`.
-pub type DeferredTypeFn = Rc<dyn Fn(&mut Checker) -> TypeId>;
-
-/// Go `func(*Type) *Type` of a `FunctionTypeMapper`.
-pub type TypeMapperFn = Rc<dyn Fn(&mut Checker, TypeId) -> TypeId>;
-
 /// The Go struct of `TypeMapper.data`, and what the words of the mapper are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -42,12 +35,19 @@ pub enum MapperData {
     Array,
     /// Go `ArrayToSingleTypeMapper`: `a` list of sources, `b` target.
     ArrayToSingle,
-    /// Go `DeferredTypeMapper`: `a` list of sources, `b` the index of the
-    /// targets in `Checker::deferred_mapper_targets`.
+    /// Go `DeferredTypeMapper`: `a` list of sources, `b` the type reference
+    /// node. Target `i` is `getEffectiveTypeArgumentAtIndex(b, a, i)`.
     Deferred,
-    /// Go `FunctionTypeMapper`: `b` the index of the function in
-    /// `Checker::mapper_functions`.
-    Function,
+    /// Go `FunctionTypeMapper` of `getUniqueLiteralTypeForTypeParameter`.
+    UniqueLiteral,
+    /// Go `FunctionTypeMapper` of `reportUnreliableWorker`.
+    ReportUnreliable,
+    /// Go `FunctionTypeMapper` of `reportUnmeasurableWorker`.
+    ReportUnmeasurable,
+    /// Go `FunctionTypeMapper` of `restrictiveMapperWorker`.
+    Restrictive,
+    /// Go `FunctionTypeMapper` of `permissiveMapperWorker`.
+    Permissive,
     /// Go `MergedTypeMapper`: `a` m1, `b` m2.
     Merged,
     /// Go `CompositeTypeMapper`: `a` m1, `b` m2.
@@ -64,7 +64,11 @@ crate::checker::type_objects::scalar_enum!(
         MapperData::Array,
         MapperData::ArrayToSingle,
         MapperData::Deferred,
-        MapperData::Function,
+        MapperData::UniqueLiteral,
+        MapperData::ReportUnreliable,
+        MapperData::ReportUnmeasurable,
+        MapperData::Restrictive,
+        MapperData::Permissive,
         MapperData::Merged,
         MapperData::Composite,
         MapperData::Inference,
@@ -231,16 +235,17 @@ impl Checker {
                 let sources = m.sources();
                 match sources.iter().position(|&s| s == t) {
                     Some(i) => {
-                        let target = self.deferred_mapper_targets[m.b() as usize][i].clone();
-                        target(self)
+                        let node = Node::from_bits(m.b());
+                        self.get_effective_type_argument_at_index(node, &sources, i as i32)
                     }
                     None => t,
                 }
             }
-            MapperData::Function => {
-                let f = self.mapper_functions[m.b() as usize].clone();
-                f(self, t)
-            }
+            MapperData::UniqueLiteral => self.get_unique_literal_type_for_type_parameter(t),
+            MapperData::ReportUnreliable => self.report_unreliable_worker(t),
+            MapperData::ReportUnmeasurable => self.report_unmeasurable_worker(t),
+            MapperData::Restrictive => self.restrictive_mapper_worker(t),
+            MapperData::Permissive => self.permissive_mapper_worker(t),
             MapperData::Inference => {
                 self.inference_type_mapper_map(InferenceContextId(m.a()), m.b() != 0, t)
             }
@@ -386,22 +391,18 @@ impl Checker {
     }
 
     // Go: checker/mapper.go:252 newDeferredTypeMapper
-    pub fn new_deferred_type_mapper(
-        &mut self,
-        sources: &[TypeId],
-        targets: Vec<DeferredTypeFn>,
-    ) -> MapperId {
-        let index = self.deferred_mapper_targets.len() as u32;
-        self.deferred_mapper_targets.push(targets);
+    // PORT: the targets are the type arguments of the type reference `node`,
+    // as in the one caller of Go. So the mapper has no closure, and each
+    // thread can use it.
+    pub fn new_deferred_type_mapper(&mut self, sources: &[TypeId], node: Node) -> MapperId {
         // Go: checker/mapper.go:269 (*DeferredTypeMapper).MapsThisOnly
-        self.alloc_list_mapper(MapperData::Deferred, self.list(sources), index)
+        self.alloc_list_mapper(MapperData::Deferred, self.list(sources), node.to_bits())
     }
 
     // Go: checker/mapper.go:280 newFunctionTypeMapper
-    pub fn new_function_type_mapper(&mut self, fn_: TypeMapperFn) -> MapperId {
-        let index = self.mapper_functions.len() as u32;
-        self.mapper_functions.push(fn_);
-        self.alloc_type_mapper(MapperData::Function, 0, index)
+    // PORT: `function` is one of the five functions that Go passes.
+    pub fn new_function_type_mapper(&mut self, function: MapperData) -> MapperId {
+        self.alloc_type_mapper(function, 0, 0)
     }
 
     // Go: checker/mapper.go:299 newMergedTypeMapper
