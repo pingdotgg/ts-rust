@@ -87,6 +87,8 @@ pub(crate) enum Once {
     Node,
     /// Go `NodeLinks.hasReportedStatementInAmbientContext`.
     AmbientStatement,
+    /// The signature of a function expression (checker.go:10430).
+    Signature,
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of

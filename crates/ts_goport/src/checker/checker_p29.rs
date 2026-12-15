@@ -1417,6 +1417,8 @@ impl Checker {
             }
             self.end(frame);
             resolved_type = self.linked_type(node);
+        } else if resolved_type == self.circular_constraint_type {
+            self.cycle_decides();
         }
         resolved_type
     }

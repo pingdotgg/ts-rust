@@ -811,6 +811,12 @@ pub struct Checker {
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
     pub first_file_decides: bool,
+    /// As `limit_decides`: a value needed itself, so its type depends on
+    /// where the cycle started (`Checker::cycle_decides`).
+    pub cycle_decides: bool,
+    /// As `cycle_decides`: the tables that
+    /// `get_resolved_members_or_exports_of_symbol` makes now.
+    pub open_tables: Vec<(SymbolId, MembersOrExportsResolutionKind)>,
     /// Not in Go. True when nobody needs the result of the running check of
     /// all files any more (`fast_check::Pass`).
     pub(crate) is_stopped: Option<OfThreads<AtomicBool>>,
@@ -1090,6 +1096,8 @@ impl Checker {
             total_instantiation_count: 0,
             limit_decides: false,
             first_file_decides: false,
+            cycle_decides: false,
+            open_tables: Vec::new(),
             is_stopped: None,
             names_default: (Node::NIL, false),
             empty_anonymous_resolves: 0,
