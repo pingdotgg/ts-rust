@@ -1683,13 +1683,10 @@ pub fn get_default_compiler_options(config_file_name: &str) -> CompilerOptions {
     let mut options = CompilerOptions::default();
     if !config_file_name.is_empty() && get_base_file_name(config_file_name) == "jsconfig.json" {
         let depth = 2;
-        options = CompilerOptions {
-            allow_js: Tristate::True,
-            max_node_module_js_depth: Some(depth),
-            skip_lib_check: Tristate::True,
-            no_emit: Tristate::True,
-            ..Default::default()
-        };
+        options.allow_js = Tristate::True;
+        options.max_node_module_js_depth = Some(depth);
+        options.skip_lib_check = Tristate::True;
+        options.no_emit = Tristate::True;
     }
     options
 }
