@@ -15,6 +15,7 @@ use crate::prelude::*;
 
 use crate::diagnostics::Message;
 use crate::frontend::json::json_unmarshal;
+use crate::gostd::compress::gunzip;
 use crate::locale::{Locale, language};
 use std::io::Read;
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
@@ -64,17 +65,9 @@ static LOCALE_FUNCS: [Option<fn() -> &'static LocaleMessages>; 14] = [
 ];
 
 // Go: diagnostics/loc_generated.go:49 loadLocaleData
-/// PORT: Go creates the gzip reader first and panics if the header is bad.
-/// `flate2` reads the header lazily, so a bad header panics with the first
-/// message. Go `gzip.Reader` reads concatenated members, like
-/// `MultiGzDecoder`. The embedded data is valid, so neither panic happens.
 /// The error is Go's panic text; the embed build panics with it.
 fn load_locale_data(data: &[u8]) -> Result<LocaleMessages, String> {
-    let mut gr = flate2::read::MultiGzDecoder::new(data);
-    let mut decoded = Vec::new();
-    if let Err(err) = gr.read_to_end(&mut decoded) {
-        return Err(format!("failed to create gzip reader: {err}"));
-    }
+    let decoded = gunzip(data).map_err(|err| format!("failed to create gzip reader: {err}"))?;
     let mut result = LocaleMessages::default();
     if let Err(err) = json_unmarshal(&decoded, &mut result, &[]) {
         return Err(format!("failed to unmarshal locale data: {err}"));

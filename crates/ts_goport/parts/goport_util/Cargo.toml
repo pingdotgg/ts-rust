@@ -19,6 +19,8 @@ memchr = "=2.8.2"
 num-bigint = "=0.4.6"
 num-traits = "=0.2.19"
 ryu-js = "=1.0.2"
+# gostd/compress.rs (the one user of the deflate code on native).
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 # packed.rs and frontend/bundled/embed.rs unpack what build.rs packs. This
@@ -36,8 +38,6 @@ lzma-rust2 = { version = "=0.21.0", default-features = false, features = ["std",
 
 # Native only (see ts_goport's Cargo.toml).
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-# packed.rs. flate2 uses the same crate.
-miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 rustix = { version = "=1.1.5", features = ["event", "fs", "pipe", "process", "termios"] }
 
 # fswatch/canonicalize_darwin.rs: NFC for macOS watch paths (Go calls
@@ -69,6 +69,10 @@ notify = { version = "=8.2.0", default-features = false, features = ["macos_fsev
 # fswatch/windows.rs: ReadDirectoryChangesW through notify's safe
 # `ReadDirectoryChangesWatcher` (see the module comment).
 [target.'cfg(windows)'.dependencies]
+# Go `time.Local` on Windows (time/zoneinfo_windows.go) asks the system for
+# its zone. jiff does the same with `tz-system`; Windows has no zoneinfo
+# files, so the zone data comes with the binary. See gostd/local_time.rs.
+jiff = { version = "=0.2.37", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 notify = { version = "=8.2.0", default-features = false }
 
 [features]

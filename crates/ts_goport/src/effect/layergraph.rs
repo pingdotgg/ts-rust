@@ -10,6 +10,7 @@
 
 use crate::effect::graph::{Direction, Graph, MermaidOptions, NodeIndex};
 use crate::effect::typeparser::*;
+use crate::gostd::compress::zlib;
 use crate::gostd::slices::sort_slice;
 use crate::prelude::*;
 
@@ -1223,22 +1224,15 @@ pub fn format_quick_info(
 /// Encodes a Mermaid diagram string into a pako-compatible URL fragment.
 /// It JSON-serializes {"code": diagram}, compresses with zlib at max compression,
 /// base64url-encodes (no padding), and returns baseURL + "pako:" + encoded.
-// PORT: root decision D3: flate2 at level 9 stands for Go `compress/zlib`
+// PORT: root decision D3: miniz at level 9 stands for Go `compress/zlib`
 // `BestCompression`. The two give different bytes for the same input; the
 // inflated payload is the same, and the compares inflate it. Go returns
 // `baseURL` when `json.Marshal` or the writer fails; neither can fail here.
 #[must_use]
 pub fn encode_mermaid_url(base_url: &str, diagram: &str) -> String {
-    use std::io::Write as _;
-
     let json = format!("{{\"code\":{}}}", encoding_json_marshal_string(diagram));
 
-    let mut w = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
-    w.write_all(json.as_bytes())
-        .expect("zlib write to a Vec does not fail");
-    let compressed = w.finish().expect("zlib finish to a Vec does not fail");
-
-    let encoded = base64_raw_url_encoding_encode_to_string(&compressed);
+    let encoded = base64_raw_url_encoding_encode_to_string(&zlib(json.as_bytes()));
     format!("{base_url}pako:{encoded}")
 }
 

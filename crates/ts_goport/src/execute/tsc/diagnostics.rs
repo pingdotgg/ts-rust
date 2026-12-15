@@ -13,7 +13,6 @@ use crate::prelude::*;
 
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
-use std::sync::OnceLock;
 use std::time::SystemTime;
 
 use super::compile::{System, Writer, write_str};
@@ -22,6 +21,7 @@ use super::compile::CommandLineTesting;
 use crate::diagnostics::Category;
 use crate::diagnostics_loc::message_localize;
 use crate::frontend::tspath::{ComparePathsOptions, convert_to_relative_path, path_is_absolute};
+use crate::gostd::local_time::local_clock;
 use crate::locale::Locale;
 
 // Go: diagnosticwriter/diagnosticwriter.go:203 FormattingOptions
@@ -284,176 +284,15 @@ pub fn create_watch_status_reporter(
 // Go (go1.27.1, the oracle toolchain): time/format.go:667
 // (Time).appendFormat, the stdZeroHour12 (:756), stdZeroMinute (:765),
 // stdZeroSecond (:769) and stdPM (:771) cases.
-// PORT: jiff converts the time to the zone's civil time (Go
-// `Time.locabs`). A time outside the jiff range (years -9999 to 9999) is
-// not ported.
 pub fn format_status_time(now: SystemTime) -> String {
-    let Ok(timestamp) = jiff::Timestamp::try_from(now) else {
-        unported!("Time.Format of a time outside years -9999 to 9999");
-    };
-    let datetime = local_location().to_datetime(timestamp);
-    let hour = datetime.hour();
+    let clock = local_clock(now);
     // Noon is 12PM, midnight is 12AM.
-    let mut hr = hour % 12;
-    if hr == 0 {
-        hr = 12;
-    }
-    let pm = if hour >= 12 { "PM" } else { "AM" };
-    format!(
-        "{hr:02}:{:02}:{:02} {pm}",
-        datetime.minute(),
-        datetime.second()
-    )
-}
-
-// ---------------------------------------------------------------------------
-// Go time.Local (go1.27.1 time/zoneinfo_unix.go and zoneinfo_windows.go),
-// for the status clock
-// ---------------------------------------------------------------------------
-// PORT: Go `time.Location` is a `jiff::tz::TimeZone`. On Unix, Go parses
-// zone files with `LoadLocationFromTZData`; jiff parses the same TZif data
-// (the transitions and the POSIX TZ footer) with `TimeZone::tzif`. Windows
-// has its own `init_local` (below).
-
-// Go: time/zoneinfo.go:88 localLoc, :89 localOnce, :91 (*Location).get
-static LOCAL_LOC: OnceLock<jiff::tz::TimeZone> = OnceLock::new();
-
-/// Go `time.Local`.
-pub fn local_location() -> &'static jiff::tz::TimeZone {
-    LOCAL_LOC.get_or_init(init_local)
-}
-
-// Go: time/zoneinfo_unix.go:21 platformZoneSources
-// Many systems use /usr/share/zoneinfo, Solaris 2 has
-// /usr/share/lib/zoneinfo, IRIX 6 has /usr/lib/locale/TZ,
-// NixOS has /etc/zoneinfo.
-const PLATFORM_ZONE_SOURCES: &[&str] = &[
-    "/usr/share/zoneinfo/",
-    "/usr/share/lib/zoneinfo/",
-    "/usr/lib/locale/TZ/",
-    "/etc/zoneinfo",
-];
-
-// Go: time/zoneinfo_unix.go:28 initLocal
-// PORT: Go `syscall.Getenv` gives the raw bytes of the value; so does
-// `as_encoded_bytes` on Unix.
-#[cfg(not(windows))]
-fn init_local() -> jiff::tz::TimeZone {
-    // consult $TZ to find the time zone to use.
-    // no $TZ means use the system default /etc/localtime.
-    // $TZ="" means use UTC.
-    // $TZ="foo" or $TZ=":foo" if foo is an absolute path, then the file pointed
-    // by foo will be used to initialize timezone; otherwise, file
-    // /usr/share/zoneinfo/foo will be used.
-
-    let tz = std::env::var_os("TZ");
-    match tz.as_ref().map(|tz| tz.as_encoded_bytes()) {
-        None => {
-            if let Some(z) = load_location(b"localtime", &["/etc"]) {
-                return z;
-            }
-        }
-        Some(tz) if !tz.is_empty() => {
-            let tz = tz.strip_prefix(b":").unwrap_or(tz);
-            if tz.first() == Some(&b'/') {
-                if let Some(z) = load_location(tz, &[""]) {
-                    return z;
-                }
-            } else if !tz.is_empty() && tz != b"UTC" {
-                if let Some(z) = load_location(tz, PLATFORM_ZONE_SOURCES) {
-                    return z;
-                }
-            }
-        }
-        Some(_) => {}
-    }
-
-    // Fall back to UTC.
-    jiff::tz::TimeZone::UTC
-}
-
-// Go: time/zoneinfo_windows.go:230 initLocal
-// PORT: Go calls `GetTimeZoneInformation` and makes the zone from the
-// Windows standard and daylight rules. jiff asks Windows for the zone key
-// name (`GetDynamicTimeZoneInformation`), maps it to an IANA name (CLDR
-// windowsZones) and takes that zone from the zone data in the binary. For a
-// mapped zone, both give the same civil time now. On failure both fall back
-// to UTC.
-// DIVERGES: jiff reads `TZ` first; Go on Windows does not read it. The
-// logger test `log_time_is_local_time` sets `TZ`, so on Windows it needs
-// this. A Windows zone with no IANA name in jiff's table gives UTC, and jiff
-// does not read the Windows setting that turns off daylight saving time.
-// Go's exact path needs `unsafe` FFI, which the workspace forbids.
-#[cfg(windows)]
-fn init_local() -> jiff::tz::TimeZone {
-    jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC)
-}
-
-// Go: time/zoneinfo_read.go:531 loadLocation
-// PORT: `initLocal` reads only whether it failed, so the Go first-error
-// bookkeeping is dropped. After the sources Go tries the embedded
-// `time/tzdata`, which tsgo does not import, and
-// `runtime.GOROOT()/lib/time/zoneinfo.zip`. The port has no Go root, so
-// that zip is not ported. It changes the result only for a zone name that
-// no system source has.
-fn load_location(name: &[u8], sources: &[&str]) -> Option<jiff::tz::TimeZone> {
-    for source in sources {
-        if let Some(zone_data) = load_tzinfo(name, source) {
-            // Go: time/zoneinfo_read.go:118 LoadLocationFromTZData
-            if let Ok(z) = jiff::tz::TimeZone::tzif(&String::from_utf8_lossy(name), &zone_data) {
-                return Some(z);
-            }
-        }
-    }
-    None
-}
-
-// Go: time/zoneinfo_read.go:520 loadTzinfo
-// Go: time/zoneinfo_read.go:367 loadTzinfoFromDirOrZip
-// PORT: Go reads a source that ends in "tzdata" (Android) or ".zip" as an
-// archive. No source in `initLocal` does, so only the directory case is
-// ported.
-fn load_tzinfo(name: &[u8], source: &str) -> Option<Vec<u8>> {
-    let mut path = Vec::new();
-    if !source.is_empty() {
-        path.extend_from_slice(source.as_bytes());
-        path.push(b'/');
-    }
-    path.extend_from_slice(name);
-    read_file(&path)
-}
-
-// Go: time/zoneinfo_read.go:37 maxFileSize
-const MAX_FILE_SIZE: usize = 10 << 20;
-
-// Go: time/zoneinfo_read.go:575 readFile
-// PORT: the path is raw bytes, as in Go. Go stops reading past
-// `maxFileSize` and fails; this reads the file and then checks the size.
-// Off unix a path must be UTF-8; another path fails, as a missing file.
-#[cfg(not(target_family = "wasm"))]
-fn read_file(name: &[u8]) -> Option<Vec<u8>> {
-    #[cfg(unix)]
-    let path = {
-        use std::os::unix::ffi::OsStrExt;
-        std::ffi::OsStr::from_bytes(name)
+    let hr = match clock.hour % 12 {
+        0 => 12,
+        hr => hr,
     };
-    #[cfg(not(unix))]
-    let path = std::str::from_utf8(name).ok()?;
-    let data = std::fs::read(path).ok()?;
-    if data.len() > MAX_FILE_SIZE {
-        return None;
-    }
-    Some(data)
-}
-
-/// The wasm build reads no zone file: its hosts (npm/wasm/core.js) give the
-/// module no preopened directory (`fd_prestat_get`), so `std::fs` cannot
-/// open one, and `time.Local` is UTC, as in Go when no zone file is found.
-/// This leaves the zone file parser out of the wasm module.
-// PORT: not in Go.
-#[cfg(target_family = "wasm")]
-fn read_file(_name: &[u8]) -> Option<Vec<u8>> {
-    None
+    let pm = if clock.hour >= 12 { "PM" } else { "AM" };
+    format!("{hr:02}:{:02}:{:02} {pm}", clock.minute, clock.second)
 }
 
 // ---------------------------------------------------------------------------

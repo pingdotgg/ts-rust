@@ -153,7 +153,6 @@ dependencies = [
  "goport_util",
  "hashbrown",
  "indexmap",
- "jiff",
  "memchr",
  "miow",
  "nix",
@@ -180,6 +179,7 @@ name = "goport_util"
 version = "7.0.0-dev"
 dependencies = [
  "indexmap",
+ "jiff",
  "lzma-rust2",
  "memchr",
  "miniz_oxide",
@@ -706,7 +706,6 @@ dependencies = [
  "goport_lsproto",
  "goport_util",
  "indexmap",
- "jiff",
  "memchr",
  "miow",
  "nix",
