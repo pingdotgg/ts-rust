@@ -405,7 +405,7 @@ impl Checker {
                         || node_kind == SyntaxKind::SetAccessor)
                 {
                     let symbol = self.get_symbol_of_declaration(node);
-                    let declarations = self.sym(symbol).declarations.clone();
+                    let declarations = symbol.declarations();
                     let accessors =
                         get_all_accessor_declarations_for_declaration(node, &declarations);
                     if has_decorators(accessors.first_accessor) && node == accessors.second_accessor
@@ -1616,8 +1616,7 @@ impl Checker {
         }
         let t = self.get_type_from_type_node(type_node);
         if self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
-            c.ty(t)
-                .flags
+            t.flags()
                 .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE)
         }) || self.is_generic_type(t)
         {

@@ -121,5 +121,5 @@ fn should_report_missing_return_yield_star(
     if effect.a.is_nil() {
         return false;
     }
-    tp.checker.ty(effect.a).flags().intersects(TypeFlags::NEVER)
+    effect.a.flags().intersects(TypeFlags::NEVER)
 }

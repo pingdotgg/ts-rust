@@ -105,11 +105,10 @@ fn pipe_merge_supports_arity(
         .checker
         .get_signatures_of_type_exported(callee_type, SignatureKind::CALL)
     {
-        let sig = tp.checker.sig(signature);
-        if argument_count < sig.min_argument_count() {
+        if argument_count < signature.min_argument_count() {
             continue;
         }
-        if sig.has_rest_parameter() || argument_count <= sig.parameters().len() as i32 {
+        if signature.has_rest_parameter() || argument_count <= signature.parameters().len() as i32 {
             return true;
         }
     }

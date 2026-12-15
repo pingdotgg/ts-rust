@@ -585,10 +585,7 @@ impl TypeParser<'_> {
         if pipeable.is_nil() {
             return;
         }
-        let pipeable_declaration = {
-            let raw = raw_signature(self.checker, pipeable);
-            self.checker.sig(raw).declaration()
-        };
+        let pipeable_declaration = raw_signature(pipeable).declaration();
         if pipeable_declaration.is_nil() {
             return;
         }
@@ -619,10 +616,7 @@ impl TypeParser<'_> {
             if data_first.is_nil() || data_first == pipeable {
                 continue;
             }
-            let declaration = {
-                let raw = raw_signature(self.checker, data_first);
-                self.checker.sig(raw).declaration()
-            };
+            let declaration = raw_signature(data_first).declaration();
             if declaration.is_nil() {
                 continue;
             }
@@ -635,7 +629,7 @@ impl TypeParser<'_> {
             {
                 continue;
             }
-            let parameters_len = self.checker.sig(data_first).parameters().len() as i32;
+            let parameters_len = data_first.parameters().len() as i32;
             for subject_index in [0, parameters_len - 1] {
                 if matches_pipeable_signature(
                     self.checker,
@@ -1207,7 +1201,7 @@ impl TypeParser<'_> {
                 if !call_sigs.is_empty() {
                     // For the first transformation, extract the subject type from the first parameter
                     if i == 0 {
-                        let params = self.checker.sig(call_sigs[0]).parameters().to_vec();
+                        let params = call_sigs[0].parameters();
                         if !params.is_empty() {
                             subject_type = self.checker.get_type_of_symbol_exported(params[0]);
                         }
@@ -1270,17 +1264,16 @@ pub(crate) fn get_type_arguments_for_resolved_signature(
     c: &mut Checker,
     sig: SignatureId,
 ) -> Vec<TypeId> {
-    if sig.is_nil() || c.sig(sig).mapper.is_nil() {
+    if sig.is_nil() || sig.mapper().is_nil() {
         return Vec::new();
     }
-    let mut type_params = c.sig(sig).type_parameters.clone();
-    let target = c.sig(sig).target;
+    let mut type_params = sig.type_parameters();
+    let target = sig.target();
     if target.is_some() {
-        type_params = c.sig(target).type_parameters.clone();
+        type_params = target.type_parameters();
     }
     if type_params.is_empty() {
         return Vec::new();
     }
-    let mapper = c.sig(sig).mapper;
-    c.instantiate_types(&type_params, mapper)
+    c.instantiate_types(&type_params, sig.mapper())
 }

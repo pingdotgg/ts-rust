@@ -25,9 +25,8 @@ impl Checker {
         module_symbol: SymbolId,
         kind: SymbolFlags,
     ) -> bool {
-        let exports = self.sym(module_symbol).exports;
-        for symbol in self.symbols.values(exports) {
-            if self.sym(symbol).name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
+        for symbol in module_symbol.exports().values() {
+            if symbol.name() != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                 && self.get_symbol_flags(symbol).intersects(kind)
             {
                 return true;
@@ -38,10 +37,10 @@ impl Checker {
 
     // Go: checker/checker.go:5930 hasShadowedNamespace
     pub fn has_shadowed_namespace(&mut self, symbol: SymbolId) -> bool {
-        let flags = self.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(SymbolFlags::NAMESPACE_MODULE) && flags.intersects(SymbolFlags::ALIAS) {
             let target = self.resolve_alias(symbol);
-            if self.sym(target).flags.intersects(SymbolFlags::NAMESPACE)
+            if target.flags().intersects(SymbolFlags::NAMESPACE)
                 && self.has_exported_members_of_kind(
                     target,
                     SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
@@ -255,7 +254,7 @@ impl Checker {
         }
         // For a commonjs `const x = require`, validate the alias and exit
         let symbol = self.get_symbol_of_declaration(node);
-        if self.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
+        if symbol.flags().intersects(SymbolFlags::ALIAS)
             && is_variable_declaration_initialized_to_require(node)
         {
             self.check_alias_symbol(node);
@@ -270,7 +269,7 @@ impl Checker {
         }
         let type_of_symbol = self.get_type_of_symbol(symbol);
         let t = self.convert_auto_to_any(type_of_symbol);
-        if node == self.sym(symbol).value_declaration {
+        if node == symbol.value_declaration() {
             // Node is the primary declaration of the symbol, just validate the initializer
             // Don't validate for-in initializer as it is already an error
             if initializer.is_some() && !is_for_in_statement(node.parent().parent()) {
@@ -363,7 +362,7 @@ impl Checker {
                     }
                 }
             }
-            let declarations = self.sym(symbol).declarations.clone();
+            let declarations = symbol.declarations();
             if declarations.len() > 1 {
                 let mut some = false;
                 for &d in &declarations {
@@ -391,9 +390,9 @@ impl Checker {
             if !self.is_error_type(t)
                 && !self.is_error_type(declaration_type)
                 && !self.is_type_identical_to(t, declaration_type)
-                && !self.sym(symbol).flags.intersects(SymbolFlags::ASSIGNMENT)
+                && !symbol.flags().intersects(SymbolFlags::ASSIGNMENT)
             {
-                let value_declaration = self.sym(symbol).value_declaration;
+                let value_declaration = symbol.value_declaration();
                 self.error_next_variable_or_property_declaration_must_have_same_type(
                     value_declaration,
                     t,
@@ -412,7 +411,7 @@ impl Checker {
                     None,
                 );
             }
-            let value_declaration = self.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             if value_declaration.is_some()
                 && !self.are_declaration_flags_identical(node, value_declaration)
             {
@@ -511,9 +510,8 @@ impl Checker {
         // so we'll always treat binding elements as initialized
         let symbol = self.get_symbol_of_declaration(node);
         let name = node.name();
-        if self
-            .sym(symbol)
-            .flags
+        if symbol
+            .flags()
             .intersects(SymbolFlags::FUNCTION_SCOPED_VARIABLE)
         {
             if !is_identifier(name) {
@@ -530,9 +528,8 @@ impl Checker {
             );
             if local_declaration_symbol.is_some()
                 && local_declaration_symbol != symbol
-                && self
-                    .sym(local_declaration_symbol)
-                    .flags
+                && local_declaration_symbol
+                    .flags()
                     .intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE)
             {
                 if self
@@ -540,7 +537,7 @@ impl Checker {
                     .intersects(NodeFlags::BLOCK_SCOPED)
                 {
                     let var_decl_list = find_ancestor_kind(
-                        self.sym(local_declaration_symbol).value_declaration,
+                        local_declaration_symbol.value_declaration(),
                         SyntaxKind::VariableDeclarationList,
                     );
                     let mut container = Node::NIL;
@@ -651,17 +648,15 @@ impl Checker {
         let signature = self.get_resolved_signature(node, None, CheckMode::NORMAL);
         self.check_deprecated_signature(signature, node);
         let return_type = self.get_return_type_of_signature(signature);
-        if self.ty(return_type).flags.intersects(TypeFlags::ANY) {
+        if return_type.flags().intersects(TypeFlags::ANY) {
             return;
         }
         // if we fail to get a signature and return type here, we will have already reported a grammar error in `checkDecorators`.
         let decorator_signature = self.get_decorator_call_signature(node);
-        if decorator_signature.is_nil()
-            || self.sig(decorator_signature).resolved_return_type.is_nil()
-        {
+        if decorator_signature.is_nil() || decorator_signature.resolved_return_type().is_nil() {
             return;
         }
-        let expected_return_type = self.sig(decorator_signature).resolved_return_type;
+        let expected_return_type = decorator_signature.resolved_return_type();
         let head_message: &'static Message = match node.parent().kind() {
             SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                 diag::Decorator_function_return_type_0_is_not_assignable_to_type_1
@@ -775,14 +770,13 @@ impl Checker {
         // This allows us to find other non-string element types from an array unioned with
         // a string.
         if use_.intersects(IterationUse::ALLOWS_STRING_INPUT_FLAG) {
-            if self.ty(array_type).flags.intersects(TypeFlags::UNION) {
+            if array_type.flags().intersects(TypeFlags::UNION) {
                 // After we remove all types that are StringLike, we will know if there was a string constituent
                 // based on whether the result of filter is a new array.
-                let array_types = self.ty(input_type).types_list();
+                let array_types = input_type.types();
                 let filtered_types: Vec<TypeId> = array_types
-                    .iter()
-                    .copied()
-                    .filter(|&t| !self.ty(t).flags.intersects(TypeFlags::STRING_LIKE))
+                    .into_iter()
+                    .filter(|t| !t.flags().intersects(TypeFlags::STRING_LIKE))
                     .collect();
                 // PORT: Go `core.Same(filteredTypes, arrayTypes)` is true exactly when
                 // `core.Filter` kept every element (it then returns the input slice).
@@ -790,18 +784,18 @@ impl Checker {
                     array_type = self.get_union_type_ex(
                         &filtered_types,
                         UnionReduction::SUBTYPE,
-                        None,
+                        TypeAliasId::NIL,
                         TypeId::NIL,
                     );
                 }
-            } else if self.ty(array_type).flags.intersects(TypeFlags::STRING_LIKE) {
+            } else if array_type.flags().intersects(TypeFlags::STRING_LIKE) {
                 array_type = self.never_type;
             }
             has_string_constituent = array_type != input_type;
             if has_string_constituent {
                 // Now that we've removed all the StringLike types, if no constituents remain, then the entire
                 // arrayOrStringType was a string.
-                if self.ty(array_type).flags.intersects(TypeFlags::NEVER) {
+                if array_type.flags().intersects(TypeFlags::NEVER) {
                     if possible_out_of_bounds {
                         let string_type = self.string_type;
                         return self.include_undefined_in_index_signature(string_type);
@@ -844,9 +838,8 @@ impl Checker {
         let array_element_type = self.get_index_type_of_type(array_type, number_type);
         if has_string_constituent && array_element_type.is_some() {
             // This is just an optimization for the case where arrayOrStringType is string | string[]
-            if self
-                .ty(array_element_type)
-                .flags
+            if array_element_type
+                .flags()
                 .intersects(TypeFlags::STRING_LIKE)
                 && self.compiler_options.no_unchecked_indexed_access != Tristate::True
             {
@@ -858,14 +851,14 @@ impl Checker {
                 return self.get_union_type_ex(
                     &[array_element_type, string_type, undefined_type],
                     UnionReduction::SUBTYPE,
-                    None,
+                    TypeAliasId::NIL,
                     TypeId::NIL,
                 );
             }
             return self.get_union_type_ex(
                 &[array_element_type, string_type],
                 UnionReduction::SUBTYPE,
-                None,
+                TypeAliasId::NIL,
                 TypeId::NIL,
             );
         }
@@ -979,7 +972,7 @@ impl Checker {
             };
         }
         let key = IterationTypesKey {
-            type_id: self.ty(t).id,
+            type_id: t,
             use_: use_ & IterationUse::CACHE_FLAGS,
         };
         // If we are reporting errors and encounter a cached `noIterationTypes`, we should ignore the cached value and continue as if nothing was cached.
@@ -1006,8 +999,8 @@ impl Checker {
         error_node: Node,
         no_cache: bool,
     ) -> IterationTypes {
-        if self.ty(t).flags.intersects(TypeFlags::UNION) {
-            let types = self.ty(t).types_list();
+        if t.flags().intersects(TypeFlags::UNION) {
+            let types = t.types();
             let mut all_iteration_types: Vec<IterationTypes> = Vec::with_capacity(types.len());
             for constituent in types {
                 let iteration_types = self.get_iteration_types_of_iterable_worker(
@@ -1203,16 +1196,14 @@ impl IterationTypesResolver {
 impl Checker {
     // Go: checker/checker.go:6589 isReferenceToType
     pub fn is_reference_to_type(&self, t: TypeId, target: TypeId) -> bool {
-        t.is_some()
-            && self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE)
-            && self.ty(t).target() == target
+        t.is_some() && t.object_flags().intersects(ObjectFlags::REFERENCE) && t.target() == target
     }
 
     // Go: checker/checker.go:6593 isReferenceToSomeType
     pub fn is_reference_to_some_type(&self, t: TypeId, targets: &[TypeId]) -> bool {
         t.is_some()
-            && self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE)
-            && targets.contains(&self.ty(t).target())
+            && t.object_flags().intersects(ObjectFlags::REFERENCE)
+            && targets.contains(&t.target())
     }
 
     // Go: checker/checker.go:6597 getBuiltinIteratorReturnType
@@ -1326,7 +1317,7 @@ impl Checker {
     ) -> IterationTypes {
         let property_name = self.get_property_name_for_known_symbol_name(&r.iterator_symbol_name);
         let method = self.get_property_of_type(t, &property_name);
-        if method.is_some() && !self.sym(method).flags.intersects(SymbolFlags::OPTIONAL) {
+        if method.is_some() && !method.flags().intersects(SymbolFlags::OPTIONAL) {
             let method_type = self.get_type_of_symbol(method);
             if self.is_type_any(method_type) {
                 return IterationTypes {
@@ -1335,12 +1326,9 @@ impl Checker {
                     next_type: self.any_type,
                 };
             }
-            let all_signatures = self
-                .get_signatures_of_type(method_type, SignatureKind::CALL)
-                .to_vec();
+            let all_signatures = self.get_signatures_of_type(method_type, SignatureKind::CALL);
             let valid_signatures: Vec<SignatureId> = all_signatures
-                .iter()
-                .copied()
+                .into_iter()
                 .filter(|&sig| self.get_min_argument_count(sig) == 0)
                 .collect();
             if !valid_signatures.is_empty() {
@@ -1510,7 +1498,7 @@ impl Checker {
         }
         let mut method_type = TypeId::NIL;
         if method.is_some()
-            && !(method_name == "next" && self.sym(method).flags.intersects(SymbolFlags::OPTIONAL))
+            && !(method_name == "next" && method.flags().intersects(SymbolFlags::OPTIONAL))
         {
             if method_name == "next" {
                 method_type = self.get_type_of_symbol(method);
@@ -1528,11 +1516,9 @@ impl Checker {
             };
         }
         // Both async and non-async iterators *must* have a `next` method.
-        let mut method_signatures: Vec<SignatureId> = Vec::new();
+        let mut method_signatures = List::NIL.all();
         if method_type.is_some() {
-            method_signatures = self
-                .get_signatures_of_type(method_type, SignatureKind::CALL)
-                .to_vec();
+            method_signatures = self.get_signatures_of_type(method_type, SignatureKind::CALL);
         }
         if method_signatures.is_empty() {
             if error_node.is_some() {
@@ -1555,35 +1541,25 @@ impl Checker {
         // but looking up `methodType` referred to one of them (and nothing else). E.g., in
         // `interface SpecialIterator extends Iterator<number> {}`, `SpecialIterator` is not a
         // reference to `Iterator`, but its `next` member derives exclusively from `Iterator`.
-        if method_signatures.len() == 1 && self.ty(method_type).symbol.is_some() {
+        if method_signatures.len() == 1 && method_type.symbol().is_some() {
             let global_generator_type = (resolver.get_global_generator_type)(self);
             let global_iterator_type = (resolver.get_global_iterator_type)(self);
-            let method_type_symbol = self.ty(method_type).symbol;
-            let global_generator_symbol = self.ty(global_generator_type).symbol;
+            let method_type_symbol = method_type.symbol();
+            let global_generator_symbol = global_generator_type.symbol();
             let is_generator_method = global_generator_symbol.is_some()
-                && self
-                    .symbols
-                    .get(self.sym(global_generator_symbol).members, method_name)
-                    == method_type_symbol;
-            let global_iterator_symbol = self.ty(global_iterator_type).symbol;
+                && global_generator_symbol.members().get(method_name) == method_type_symbol;
+            let global_iterator_symbol = global_iterator_type.symbol();
             let is_iterator_method = !is_generator_method
                 && global_iterator_symbol.is_some()
-                && self
-                    .symbols
-                    .get(self.sym(global_iterator_symbol).members, method_name)
-                    == method_type_symbol;
+                && global_iterator_symbol.members().get(method_name) == method_type_symbol;
             if is_generator_method || is_iterator_method {
                 let global_type = if is_generator_method {
                     global_generator_type
                 } else {
                     global_iterator_type
                 };
-                let type_parameters = self
-                    .ty(global_type)
-                    .as_interface_type()
-                    .type_parameters()
-                    .to_vec();
-                let mapper = self.ty(method_type).mapper();
+                let type_parameters = global_type.type_parameters();
+                let mapper = method_type.mapper();
                 let mut next_type = TypeId::NIL;
                 if method_name == "next" {
                     next_type = self.get_mapped_type(type_parameters[2], mapper);
@@ -1600,8 +1576,8 @@ impl Checker {
         // Extract the first parameter and return type of each signature.
         let mut method_parameter_types: Vec<TypeId> = Vec::new();
         let mut method_return_types: Vec<TypeId> = Vec::new();
-        for &signature in &method_signatures {
-            if method_name != "throw" && !self.sig(signature).parameters.is_empty() {
+        for signature in method_signatures {
+            if method_name != "throw" && !signature.parameters().is_empty() {
                 let parameter_type = self.get_type_at_position(signature, 0);
                 method_parameter_types.push(parameter_type);
             }

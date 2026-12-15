@@ -46,10 +46,10 @@ pub struct ValueSymbolLinkStore {
 impl ValueSymbolLinkStore {
     /// Go `symbolLinkStore.Get`.
     #[inline]
-    pub fn get_by_id(&mut self, symbols: &SymbolArena, symbol: SymbolId) -> &mut ValueSymbolLinks {
+    pub fn get_by_id(&mut self, symbol: SymbolId) -> &mut ValueSymbolLinks {
         let links = self.links.get(symbol);
         if !links.has_id {
-            give_id(&self.ids, symbols, symbol, links);
+            give_id(&self.ids, symbol, links);
         }
         links
     }
@@ -59,11 +59,10 @@ impl ValueSymbolLinkStore {
     #[inline]
     pub fn insert_new_by_id(
         &mut self,
-        symbols: &SymbolArena,
         symbol: SymbolId,
         value: ValueSymbolLinks,
     ) -> &mut ValueSymbolLinks {
-        self.ids.get_symbol_id(symbols, symbol);
+        self.ids.get_symbol_id(symbol);
         let links = self.links.insert_new(symbol, value);
         links.has_id = true;
         links
@@ -71,22 +70,18 @@ impl ValueSymbolLinkStore {
 
     /// Go `symbolLinkStore.TryGet`.
     #[inline]
-    pub fn try_get_by_id(
-        &self,
-        symbols: &SymbolArena,
-        symbol: SymbolId,
-    ) -> Option<&ValueSymbolLinks> {
+    pub fn try_get_by_id(&self, symbol: SymbolId) -> Option<&ValueSymbolLinks> {
         let links = self.links.try_get(symbol);
         if !links.is_some_and(|links| links.has_id) {
-            give_id_without_record(&self.ids, symbols, symbol);
+            give_id_without_record(&self.ids, symbol);
         }
         links
     }
 
     /// Go `symbolLinkStore.Has`.
     #[inline]
-    pub fn has_by_id(&self, symbols: &SymbolArena, symbol: SymbolId) -> bool {
-        self.try_get_by_id(symbols, symbol).is_some()
+    pub fn has_by_id(&self, symbol: SymbolId) -> bool {
+        self.try_get_by_id(symbol).is_some()
     }
 
     /// Go `symbolLinkStore.Get` of a symbol whose record exists and notes
@@ -114,13 +109,8 @@ impl ValueSymbolLinkStore {
 // PERF: out of line, so each inlined read adds only the test.
 #[cold]
 #[inline(never)]
-fn give_id(
-    ids: &SymbolIdGenerator,
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-    links: &mut ValueSymbolLinks,
-) {
-    ids.get_symbol_id(symbols, symbol);
+fn give_id(ids: &SymbolIdGenerator, symbol: SymbolId, links: &mut ValueSymbolLinks) {
+    ids.get_symbol_id(symbol);
     links.has_id = true;
 }
 
@@ -128,8 +118,8 @@ fn give_id(
 /// its id (a no-op when it has one).
 #[cold]
 #[inline(never)]
-fn give_id_without_record(ids: &SymbolIdGenerator, symbols: &SymbolArena, symbol: SymbolId) {
-    ids.get_symbol_id(symbols, symbol);
+fn give_id_without_record(ids: &SymbolIdGenerator, symbol: SymbolId) {
+    ids.get_symbol_id(symbol);
 }
 
 #[cfg(test)]
@@ -140,43 +130,41 @@ mod tests {
     /// an id once, also when no record exists (`try_get_by_id`,
     /// `has_by_id`: Go `TryGet` and `Has` key by the id). At the Go pin
     /// (ts#64711) that id is a block id of the store's generator, not a
-    /// global id: the global counter does not move. A symbol with a global
-    /// id keeps it. The port memo read gives none. A second store (another
-    /// checker) takes the next block. A test thread starts with no ids.
+    /// global id. A symbol with a global id keeps it. The port memo read
+    /// gives none. A second store (another checker) takes another block.
     #[test]
     fn each_go_read_gives_the_symbol_its_id_once() {
-        let mut symbols = SymbolArena::new();
+        let heap = Bump::new();
         let [tried, had, got, inserted, memo, global, other] =
             ["tried", "had", "got", "inserted", "memo", "global", "other"]
-                .map(|name| symbols.new_symbol(SymbolFlags::NONE, name));
+                .map(|name| SymbolId::new(&heap, SymbolFlags::NONE, name));
         let mut store = ValueSymbolLinkStore::default();
-        let next = || (next_ids().1, next_symbol_block_id());
-        assert_eq!(next(), (0, 0));
-
-        assert!(store.try_get_by_id(&symbols, tried).is_none());
-        assert_eq!(next(), (0, 256), "TryGet takes a block, with no record");
-        assert!(!store.has_by_id(&symbols, had));
-        store.get_by_id(&symbols, got);
-        store.get_by_id(&symbols, got);
-        assert!(store.try_get_by_id(&symbols, got).is_some());
-        store.insert_new_by_id(&symbols, inserted, ValueSymbolLinks::default());
+        assert!(store.try_get_by_id(tried).is_none());
+        assert!(!store.has_by_id(had));
+        store.get_by_id(got);
+        store.get_by_id(got);
+        assert!(store.try_get_by_id(got).is_some());
+        store.insert_new_by_id(inserted, ValueSymbolLinks::default());
         assert!(store.try_get_without_id(memo).is_none());
-        assert_eq!(get_symbol_id(&symbols, global), 1, "an explicit call");
-        store.get_by_id(&symbols, global);
-        assert_eq!(next(), (1, 256), "one block, one global id");
-        let block = |n: u64| BLOCK_ID_OFFSET + n;
+        assert_eq!(memo.go_id(), 0, "the memo read gave none");
+        let explicit = get_symbol_id(global);
+        assert!((1..BLOCK_ID_OFFSET).contains(&explicit), "an explicit call");
+        store.get_by_id(global);
+        assert_eq!(get_symbol_id(global), explicit);
+        let first = get_symbol_id(tried);
+        assert!(first >= BLOCK_ID_OFFSET && (first - BLOCK_ID_OFFSET).is_multiple_of(256));
         assert_eq!(
-            [tried, had, got, inserted, global].map(|symbol| get_symbol_id(&symbols, symbol)),
-            [block(0), block(1), block(2), block(3), 1],
+            [had, got, inserted].map(get_symbol_id),
+            [first + 1, first + 2, first + 3],
             "Get, TryGet and Has give block ids in read order"
         );
-        assert_eq!(get_symbol_id(&symbols, memo), 2, "the memo read gave none");
         let second = ValueSymbolLinkStore::default();
-        second.has_by_id(&symbols, other);
-        assert_eq!(get_symbol_id(&symbols, other), block(256));
-        assert_eq!(next(), (2, 512));
+        second.has_by_id(other);
+        let other = get_symbol_id(other);
+        assert!(other > BLOCK_ID_OFFSET && (other - BLOCK_ID_OFFSET).is_multiple_of(256));
+        assert_ne!(other, first);
         // The text of a block id has 15 digits (late-bound names).
-        assert_eq!(block(0).to_string(), "281474976710656");
+        assert_eq!(BLOCK_ID_OFFSET.to_string(), "281474976710656");
     }
 
     /// The TS2322 message texts of `a.ts` (`source`) with `options`, in a

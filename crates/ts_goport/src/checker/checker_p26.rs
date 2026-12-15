@@ -101,7 +101,7 @@ impl Checker {
         match node.kind() {
             SyntaxKind::TypeReference => {
                 let s = self.resolve_type_reference_name(node, SymbolFlags::TYPE, false);
-                self.sym(s).flags.intersects(SymbolFlags::TYPE_ALIAS)
+                s.flags().intersects(SymbolFlags::TYPE_ALIAS)
             }
             SyntaxKind::TypeQuery => true,
             SyntaxKind::TypeOperator => {
@@ -143,7 +143,7 @@ impl Checker {
         target: TypeId,
         type_arguments: &[TypeId],
     ) -> TypeId {
-        if self.ty(target).object_flags.intersects(ObjectFlags::TUPLE) {
+        if target.object_flags().intersects(ObjectFlags::TUPLE) {
             return self.create_normalized_tuple_type(target, type_arguments);
         }
         self.create_type_reference(target, type_arguments)
@@ -156,22 +156,17 @@ impl Checker {
         element_types: &[TypeId],
         object_flags: ObjectFlags,
     ) -> TypeId {
-        let (combined_flags, element_infos, readonly) = {
-            let d = self.ty(target).as_tuple_type();
-            (d.combined_flags, d.element_infos.clone(), d.readonly)
-        };
-        if !combined_flags.intersects(ElementFlags::NON_REQUIRED) {
+        let d = target.as_tuple_type();
+        let element_infos = d.element_infos();
+        if !d.combined_flags().intersects(ElementFlags::NON_REQUIRED) {
             // No need to normalize when we only have regular required elements
             return self.create_type_reference_ex(target, element_types, object_flags);
         }
-        if combined_flags.intersects(ElementFlags::VARIADIC) {
+        if d.combined_flags().intersects(ElementFlags::VARIADIC) {
             for (i, &e) in element_types.iter().enumerate() {
                 if i < element_infos.len()
-                    && element_infos[i].flags.intersects(ElementFlags::VARIADIC)
-                    && self
-                        .ty(e)
-                        .flags
-                        .intersects(TypeFlags::NEVER | TypeFlags::UNION)
+                    && element_infos[i].flags().intersects(ElementFlags::VARIADIC)
+                    && e.flags().intersects(TypeFlags::NEVER | TypeFlags::UNION)
                 {
                     // Transform [A, ...(X | Y | Z)] into [A, ...X] | [A, ...Y] | [A, ...Z]
                     let check_types: Vec<TypeId> = element_types
@@ -179,7 +174,7 @@ impl Checker {
                         .enumerate()
                         .map(|(i, &t)| {
                             if i < element_infos.len()
-                                && element_infos[i].flags.intersects(ElementFlags::VARIADIC)
+                                && element_infos[i].flags().intersects(ElementFlags::VARIADIC)
                             {
                                 t
                             } else {
@@ -188,10 +183,9 @@ impl Checker {
                         })
                         .collect();
                     if self.check_cross_product_union(&check_types) {
-                        let element_types_copy = element_types.to_vec();
                         return self.map_type(e, &mut |c: &mut Checker, t: TypeId| {
                             // Go: core.ReplaceElement(elementTypes, i, t)
-                            let mut replaced = element_types_copy.clone();
+                            let mut replaced = element_types.to_vec();
                             replaced[i] = t;
                             c.create_normalized_tuple_type_ex(target, &replaced, object_flags)
                         });
@@ -213,7 +207,7 @@ impl Checker {
         if element_types.len() > element_infos.len() {
             n.types.push(element_types[element_infos.len()]);
         }
-        let tuple_target = self.get_tuple_target_type(&n.infos, readonly);
+        let tuple_target = self.get_tuple_target_type(&n.infos, d.readonly());
         if tuple_target == self.empty_generic_type {
             return self.empty_object_type;
         } else if n.types.len() != 0 {
@@ -258,20 +252,15 @@ impl TupleNormalizer {
         self.last_optional_or_rest_index = -1;
         for (i, &t) in element_types.iter().enumerate() {
             let info = element_infos[i];
-            if info.flags.intersects(ElementFlags::VARIADIC) {
-                if c.ty(t).flags.intersects(TypeFlags::ANY) {
-                    self.add(
-                        c,
-                        t,
-                        TupleElementInfo {
-                            flags: ElementFlags::REST,
-                            labeled_declaration: info.labeled_declaration,
-                        },
+            if info.flags().intersects(ElementFlags::VARIADIC) {
+                if t.flags().intersects(TypeFlags::ANY) {
+                    let rest = TupleElementInfo::new(
+                        &c.heap,
+                        ElementFlags::REST,
+                        info.labeled_declaration(),
                     );
-                } else if c
-                    .ty(t)
-                    .flags
-                    .intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
+                    self.add(c, t, rest);
+                } else if t.flags().intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
                     || c.is_generic_mapped_type(t)
                 {
                     // Generic variadic elements stay as they are.
@@ -289,8 +278,8 @@ impl TupleNormalizer {
                         return false;
                     }
                     // Spread variadic elements with tuple types into the resulting tuple.
-                    let spread_infos = c.target_tuple_type(t).element_infos.clone();
-                    for (j, &s) in spread_types.iter().enumerate() {
+                    let spread_infos = t.target_tuple_type().element_infos();
+                    for (j, s) in spread_types.into_iter().enumerate() {
                         self.add(c, s, spread_infos[j]);
                     }
                 } else {
@@ -303,14 +292,12 @@ impl TupleNormalizer {
                     if s.is_nil() {
                         s = c.error_type;
                     }
-                    self.add(
-                        c,
-                        s,
-                        TupleElementInfo {
-                            flags: ElementFlags::REST,
-                            labeled_declaration: info.labeled_declaration,
-                        },
+                    let rest = TupleElementInfo::new(
+                        &c.heap,
+                        ElementFlags::REST,
+                        info.labeled_declaration(),
                     );
+                    self.add(c, s, rest);
                 }
             } else {
                 // Copy other element kinds with no change.
@@ -318,9 +305,13 @@ impl TupleNormalizer {
             }
         }
         // Turn optional elements preceding the last required element into required elements
-        for i in 0..self.last_required_index.max(0) as usize {
-            if self.infos[i].flags.intersects(ElementFlags::OPTIONAL) {
-                self.infos[i].flags = ElementFlags::REQUIRED;
+        for info in &mut self.infos[..self.last_required_index.max(0) as usize] {
+            if info.flags().intersects(ElementFlags::OPTIONAL) {
+                *info = TupleElementInfo::new(
+                    &c.heap,
+                    ElementFlags::REQUIRED,
+                    info.labeled_declaration(),
+                );
             }
         }
         if self.first_rest_index >= 0 && self.first_rest_index < self.last_optional_or_rest_index {
@@ -330,7 +321,7 @@ impl TupleNormalizer {
             let last = self.last_optional_or_rest_index as usize;
             for i in first..=last {
                 let mut t = self.types[i];
-                if self.infos[i].flags.intersects(ElementFlags::VARIADIC) {
+                if self.infos[i].flags().intersects(ElementFlags::VARIADIC) {
                     let number_type = c.number_type;
                     t = c.get_indexed_access_type(t, number_type);
                 }
@@ -345,14 +336,14 @@ impl TupleNormalizer {
 
     // Go: checker/checker.go:23992 TupleNormalizer.add
     pub fn add(&mut self, c: &mut Checker, t: TypeId, info: TupleElementInfo) {
-        if info.flags.intersects(ElementFlags::REQUIRED) {
+        if info.flags().intersects(ElementFlags::REQUIRED) {
             self.last_required_index = self.types.len() as i32;
         }
-        if info.flags.intersects(ElementFlags::REST) && self.first_rest_index < 0 {
+        if info.flags().intersects(ElementFlags::REST) && self.first_rest_index < 0 {
             self.first_rest_index = self.types.len() as i32;
         }
         if info
-            .flags
+            .flags()
             .intersects(ElementFlags::OPTIONAL | ElementFlags::REST)
         {
             self.last_optional_or_rest_index = self.types.len() as i32;
@@ -360,7 +351,7 @@ impl TupleNormalizer {
         let t = c.add_optionality_ex(
             t,
             true, /*isProperty*/
-            info.flags.intersects(ElementFlags::OPTIONAL),
+            info.flags().intersects(ElementFlags::OPTIONAL),
         );
         self.types.push(t);
         self.infos.push(info);
@@ -369,93 +360,76 @@ impl TupleNormalizer {
 
 // Return count of starting consecutive tuple elements of the given kind(s)
 // Go: checker/checker.go:24007 getStartElementCount
-pub fn get_start_element_count(t: &TupleType, flags: ElementFlags) -> i32 {
-    for (i, info) in t.element_infos.iter().enumerate() {
-        if !info.flags.intersects(flags) {
+pub fn get_start_element_count(t: TypeId, flags: ElementFlags) -> i32 {
+    let element_infos = t.element_infos();
+    for (i, info) in element_infos.into_iter().enumerate() {
+        if !info.flags().intersects(flags) {
             return i as i32;
         }
     }
-    t.element_infos.len() as i32
+    element_infos.len() as i32
 }
 
 // Return count of ending consecutive tuple elements of the given kind(s)
 // Go: checker/checker.go:24017 getEndElementCount
-pub fn get_end_element_count(t: &TupleType, flags: ElementFlags) -> i32 {
-    let mut i = t.element_infos.len();
+pub fn get_end_element_count(t: TypeId, flags: ElementFlags) -> i32 {
+    let element_infos = t.element_infos();
+    let mut i = element_infos.len();
     while i > 0 {
-        if !t.element_infos[i - 1].flags.intersects(flags) {
-            return (t.element_infos.len() - i) as i32;
+        if !element_infos[i - 1].flags().intersects(flags) {
+            return (element_infos.len() - i) as i32;
         }
         i -= 1;
     }
-    t.element_infos.len() as i32
+    element_infos.len() as i32
 }
 
 // Go: checker/checker.go:24026 getTotalFixedElementCount
-pub fn get_total_fixed_element_count(t: &TupleType) -> i32 {
-    t.fixed_length + get_end_element_count(t, ElementFlags::FIXED)
+pub fn get_total_fixed_element_count(t: TypeId) -> i32 {
+    t.fixed_length() + get_end_element_count(t, ElementFlags::FIXED)
 }
 
 impl Checker {
     // Go: checker/checker.go:24030 getElementTypes
-    pub fn get_element_types(&mut self, t: TypeId) -> SharedList<TypeId> {
+    pub fn get_element_types(&mut self, t: TypeId) -> Span<TypeId> {
         let type_arguments = self.get_type_arguments(t);
         let arity = self.get_type_reference_arity(t) as usize;
-        if type_arguments.len() == arity {
-            return type_arguments;
-        }
-        type_arguments.slice(0..arity)
+        type_arguments.span(0, arity)
     }
 
     // Go: checker/checker.go:24039 getTypeReferenceArity
     pub fn get_type_reference_arity(&self, t: TypeId) -> i32 {
-        self.target_interface_type(t).type_parameters().len() as i32
+        t.target_interface_type().type_parameters().len() as i32
     }
 
     // Go: checker/checker.go:24043 isArrayType
     pub fn is_array_type(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        ty.object_flags.intersects(ObjectFlags::REFERENCE)
-            && (ty.target() == self.global_array_type
-                || ty.target() == self.global_readonly_array_type)
+        t.object_flags().intersects(ObjectFlags::REFERENCE)
+            && (t.target() == self.global_array_type
+                || t.target() == self.global_readonly_array_type)
     }
 
     // Go: checker/checker.go:24047 isReadonlyArrayType
     pub fn is_readonly_array_type(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        ty.object_flags.intersects(ObjectFlags::REFERENCE)
-            && ty.target() == self.global_readonly_array_type
+        t.object_flags().intersects(ObjectFlags::REFERENCE)
+            && t.target() == self.global_readonly_array_type
     }
 
-    // PORT: Go package function `isTupleType` reads type data, so it is a
-    // `Checker` method (see the PORT note in types.rs).
     // Go: checker/checker.go:24051 isTupleType
-    // PERF: most types with REFERENCE are `TypeReference` data (instances
-    // such as `T[]` and `[A, B]`), so the target is read from that variant
-    // directly. `Type::target` (a jump table over the object kinds) takes
-    // the rest: generic interface and tuple targets. The value is the same:
-    // TypeReference data always has `TypeFlags::OBJECT`.
     #[inline]
     pub fn is_tuple_type(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        if !ty.object_flags.intersects(ObjectFlags::REFERENCE) {
-            return false;
-        }
-        let target = match &ty.data {
-            TypeData::TypeReference(r) => r.object.target,
-            _ => ty.target(),
-        };
-        self.ty(target).object_flags.intersects(ObjectFlags::TUPLE)
+        t.object_flags().intersects(ObjectFlags::REFERENCE)
+            && t.target().object_flags().intersects(ObjectFlags::TUPLE)
     }
 
     // Go: checker/checker.go:24055 isMutableTupleType
     pub fn is_mutable_tuple_type(&self, t: TypeId) -> bool {
-        self.is_tuple_type(t) && !self.target_tuple_type(t).readonly
+        self.is_tuple_type(t) && !t.target_tuple_type().readonly()
     }
 
     // Go: checker/checker.go:24063 isSingleElementGenericTupleType
     pub fn is_single_element_generic_tuple_type(&self, t: TypeId) -> bool {
-        self.is_generic_tuple_type(t) && self.target_tuple_type(t).element_infos.len() == 1
+        self.is_generic_tuple_type(t) && t.target_tuple_type().element_infos().len() == 1
     }
 
     // Go: checker/checker.go:24067 isArrayOrTupleType
@@ -466,13 +440,13 @@ impl Checker {
     // Go: checker/checker.go:24071 isMutableArrayOrTuple
     pub fn is_mutable_array_or_tuple(&self, t: TypeId) -> bool {
         self.is_array_type(t) && !self.is_readonly_array_type(t)
-            || self.is_tuple_type(t) && !self.target_tuple_type(t).readonly
+            || self.is_tuple_type(t) && !t.target_tuple_type().readonly()
     }
 
     // Go: checker/checker.go:24075 getElementTypeOfArrayType
     pub fn get_element_type_of_array_type(&mut self, t: TypeId) -> TypeId {
         if self.is_array_type(t) {
-            return self.type_arguments_of(t)[0];
+            return self.get_type_arguments(t)[0];
         }
         TypeId::NIL
     }
@@ -484,7 +458,7 @@ impl Checker {
         if self.is_array_type(t) {
             return true;
         }
-        if self.ty(t).flags.intersects(TypeFlags::NULLABLE) {
+        if t.flags().intersects(TypeFlags::NULLABLE) {
             return false;
         }
         let any_readonly_array_type = self.any_readonly_array_type;
@@ -498,9 +472,7 @@ impl Checker {
         if self.is_mutable_array_or_tuple(t) {
             return true;
         }
-        if self
-            .ty(t)
-            .flags
+        if t.flags()
             .intersects(TypeFlags::ANY | TypeFlags::NULLABLE | TypeFlags::NEVER)
         {
             return false;
@@ -531,8 +503,8 @@ impl Checker {
         if self.is_array_like_type(t) {
             let length_type = self.get_type_of_property_of_type(t, "length");
             if length_type.is_some() {
-                return self.every_type(length_type, &mut |c: &mut Checker, t: TypeId| {
-                    c.ty(t).flags.intersects(TypeFlags::NUMBER_LITERAL)
+                return self.every_type(length_type, &mut |_c: &mut Checker, t: TypeId| {
+                    t.flags().intersects(TypeFlags::NUMBER_LITERAL)
                 });
             }
         }
@@ -546,9 +518,8 @@ impl Checker {
 
     // Go: checker/checker.go:24122 isArrayOrTupleOrIntersection
     pub fn is_array_or_tuple_or_intersection(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        ty.flags.intersects(TypeFlags::INTERSECTION)
-            && ty.types().iter().all(|&t| self.is_array_or_tuple_type(t))
+        t.flags().intersects(TypeFlags::INTERSECTION)
+            && t.types().iter().all(|&t| self.is_array_or_tuple_type(t))
     }
 
     // Go: checker/checker.go:24126 getTupleElementType
@@ -581,30 +552,23 @@ impl Checker {
     // Go: checker/checker.go:24142 getTypeFromTypeAliasReference
     pub fn get_type_from_type_alias_reference(&mut self, node: Node, symbol: SymbolId) -> TypeId {
         let type_arguments = node.type_arguments();
-        if self
-            .sym(symbol)
-            .check_flags
-            .intersects(CheckFlags::UNRESOLVED)
-        {
+        if symbol.check_flags().intersects(CheckFlags::UNRESOLVED) {
             let mut alias_type_arguments = Vec::new();
             for a in type_arguments {
                 alias_type_arguments.push(self.get_type_from_type_node(a));
             }
-            let alias = Rc::new(TypeAlias {
-                symbol,
-                type_arguments: alias_type_arguments,
-            });
-            let key = get_alias_key(&self.symbols, Some(&*alias));
+            let alias = TypeAliasId::new(&self.heap, symbol, self.list(&alias_type_arguments));
+            let key = get_alias_key(alias);
             let mut error_type = self.error_types.get(&key).copied().unwrap_or_default();
             if error_type.is_nil() {
                 error_type = self.new_intrinsic_type(TypeFlags::ANY, "error");
-                self.ty_mut(error_type).alias = Some(alias);
+                error_type.set_alias(alias);
                 self.error_types.insert(key, error_type);
             }
             return error_type;
         }
         let t = self.get_declared_type_of_symbol(symbol);
-        let type_parameters = self.type_alias_links.get(symbol).type_parameters.clone();
+        let type_parameters = self.type_alias_links.get(symbol).type_parameters;
         if type_parameters.len() != 0 {
             let num_type_arguments = type_arguments.len() as i32;
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
@@ -652,20 +616,19 @@ impl Checker {
                 // we ensure the exported symbol is used to refer to the type when it is reserialized later
                 if alias_symbol.is_some() && alias_symbol != self.unknown_symbol {
                     let resolved = self.resolve_alias(alias_symbol);
-                    if resolved.is_some()
-                        && self.sym(resolved).flags.intersects(SymbolFlags::TYPE_ALIAS)
-                    {
+                    if resolved.is_some() && resolved.flags().intersects(SymbolFlags::TYPE_ALIAS) {
                         new_alias_symbol = resolved;
                         alias_type_arguments = self.get_type_arguments_from_node(node);
                     }
                 }
             }
-            let mut new_alias = None;
+            let mut new_alias = TypeAliasId::NIL;
             if new_alias_symbol.is_some() {
-                new_alias = Some(Rc::new(TypeAlias {
-                    symbol: new_alias_symbol,
-                    type_arguments: alias_type_arguments,
-                }));
+                new_alias = TypeAliasId::new(
+                    &self.heap,
+                    new_alias_symbol,
+                    self.list(&alias_type_arguments),
+                );
             }
             let args_from_node = self.get_type_arguments_from_node(node);
             return self.get_type_alias_instantiation(symbol, &args_from_node, new_alias);
@@ -681,11 +644,11 @@ impl Checker {
         &mut self,
         symbol: SymbolId,
         type_arguments: &[TypeId],
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
         let t = self.get_declared_type_of_symbol(symbol);
         if t == self.intrinsic_marker_type {
-            let name = self.sym(symbol).name.clone();
+            let name = symbol.name();
             if let Some(&type_kind) = INTRINSIC_TYPE_KINDS.get(name.as_str()) {
                 if type_arguments.len() == 1 {
                     match type_kind {
@@ -699,44 +662,31 @@ impl Checker {
                 }
             }
         }
-        let type_parameters = self.type_alias_links.get(symbol).type_parameters.clone();
-        let key = get_type_alias_instantiation_key(&self.symbols, type_arguments, alias.as_deref());
-        let mut instantiation = self
-            .type_alias_links
-            .get(symbol)
-            .instantiations
-            .as_ref()
-            .and_then(|m| m.get(&key).copied())
-            .unwrap_or_default();
+        let type_parameters = self.type_alias_links.get(symbol).type_parameters;
+        let key = instantiation_key(
+            symbol.bits(),
+            get_type_alias_instantiation_key(type_arguments, alias),
+        );
+        let mut instantiation = self.instantiations.get(&key).copied().unwrap_or_default();
         if instantiation.is_nil() {
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
-            let value_declaration = self.sym(symbol).value_declaration;
             let filled = self.fill_missing_type_arguments(
                 type_arguments,
                 &type_parameters,
                 min_type_argument_count,
-                is_in_js_file(value_declaration),
+                is_in_js_file(symbol.value_declaration()),
             );
             let mapper = self.new_type_mapper(&type_parameters, &filled);
             instantiation = self.instantiate_type_with_alias(t, mapper, alias);
-            // PORT: Go writes into the links map; a nil map (non-generic alias) panics like Go.
-            self.type_alias_links
-                .get(symbol)
-                .instantiations
-                .as_mut()
-                .expect("assignment to entry in nil map")
-                .insert(key, instantiation);
+            self.instantiations.insert(key, instantiation);
         }
         instantiation
     }
 
-    // PORT: Go package function `isLocalTypeAlias` reads symbol data, so it
-    // is a `Checker` method.
     // Go: checker/checker.go:24227 isLocalTypeAlias
     pub fn is_local_type_alias(&self, symbol: SymbolId) -> bool {
-        let declaration = self
-            .sym(symbol)
-            .declarations
+        let declaration = symbol
+            .declarations()
             .iter()
             .copied()
             .find(|&d| is_type_alias(d))
@@ -762,7 +712,7 @@ impl Checker {
             // Go loads `symbol.Flags` (offset 0): addr=0x0 (checker.go:24242).
             crate::core::go_nil_dereference_at(0x0);
         }
-        let flags = self.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE) {
             return self.get_declared_type_of_class_or_interface(symbol);
         } else if flags.intersects(SymbolFlags::TYPE_PARAMETER) {
@@ -801,16 +751,13 @@ pub fn get_type_reference_name(node: Node) -> Node {
 
 impl Checker {
     // Go: checker/checker.go:24273 getAliasForTypeNode
-    pub fn get_alias_for_type_node(&mut self, node: Node) -> Option<Rc<TypeAlias>> {
+    pub fn get_alias_for_type_node(&mut self, node: Node) -> TypeAliasId {
         let symbol = self.get_alias_symbol_for_type_node(node);
         if symbol.is_some() {
             let type_arguments = self.get_type_arguments_for_alias_symbol(symbol);
-            return Some(Rc::new(TypeAlias {
-                symbol,
-                type_arguments,
-            }));
+            return TypeAliasId::new(&self.heap, symbol, self.list(&type_arguments));
         }
-        None
+        TypeAliasId::NIL
     }
 
     // Go: checker/checker.go:24281 getAliasSymbolForTypeNode
@@ -851,15 +798,14 @@ impl Checker {
     // Go: checker/checker.go:24306 getClassOrInterfaceLikeDeclaration
     // Returns the declaration used to obtain a class, interface, or function symbol's outer type parameters.
     pub fn get_class_or_interface_like_declaration(&self, symbol: SymbolId) -> Node {
-        if self
-            .sym(symbol)
-            .flags
+        if symbol
+            .flags()
             .intersects(SymbolFlags::CLASS | SymbolFlags::FUNCTION)
         {
-            return self.sym(symbol).value_declaration;
+            return symbol.value_declaration();
         }
-        self.sym(symbol)
-            .declarations
+        symbol
+            .declarations()
             .iter()
             .copied()
             .find(|&d| {
@@ -926,9 +872,8 @@ impl Checker {
                             .first()
                             .copied()
                             .unwrap_or_default();
-                        if signature.is_some() && self.sig(signature).type_parameters.len() != 0 {
-                            outer_type_parameters
-                                .extend(self.sig(signature).type_parameters.iter().copied());
+                        if signature.is_some() && signature.type_parameters().len() != 0 {
+                            outer_type_parameters.extend(signature.type_parameters());
                             return outer_type_parameters;
                         }
                     }
@@ -953,7 +898,7 @@ impl Checker {
                     {
                         let symbol = self.get_symbol_of_declaration(node);
                         let declared = self.get_declared_type_of_class_or_interface(symbol);
-                        this_type = self.ty(declared).as_interface_type().this_type;
+                        this_type = declared.as_interface_type().this_type();
                     }
                     if this_type.is_some() {
                         outer_and_own_type_parameters.push(this_type);
@@ -971,12 +916,8 @@ impl Checker {
         let mut result = Vec::new();
         // PORT: Go ranges over the locals map (random order). We use the
         // symbol table insertion order; the sort below gives Go's order.
-        for symbol in self.symbols.values(node.locals()) {
-            if self
-                .sym(symbol)
-                .flags
-                .intersects(SymbolFlags::TYPE_PARAMETER)
-            {
+        for symbol in node.locals().values() {
+            if symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
                 let t = self.get_declared_type_of_symbol(symbol);
                 result.push(t);
             }
@@ -1005,7 +946,7 @@ impl Checker {
         symbol: SymbolId,
     ) -> Vec<TypeId> {
         let mut types = types;
-        for &node in self.sym(symbol).declarations.clone().iter() {
+        for node in symbol.declarations() {
             if node_kind_is(
                 node,
                 &[
@@ -1066,9 +1007,8 @@ impl Checker {
             ) {
                 return self.error_type;
             }
-            let declaration = self
-                .sym(symbol)
-                .declarations
+            let declaration = symbol
+                .declarations()
                 .iter()
                 .copied()
                 .find(|&d| is_type_or_js_type_alias_declaration(d))
@@ -1081,16 +1021,12 @@ impl Checker {
                 if type_parameters.len() != 0 {
                     // Initialize the instantiation cache for generic type aliases. The declared type corresponds to
                     // an instantiation of the type alias with the type parameters supplied as type arguments.
-                    let key = get_type_list_key(&type_parameters);
-                    let links = self.type_alias_links.get(symbol);
-                    links.type_parameters = type_parameters;
-                    let mut instantiations = InstantiationMap::default();
-                    instantiations.insert(key, t);
-                    links.instantiations = Some(instantiations);
+                    let key = instantiation_key(symbol.bits(), get_type_list_key(&type_parameters));
+                    self.instantiations.insert(key, t);
+                    let type_parameters = self.list(&type_parameters);
+                    self.type_alias_links.get(symbol).type_parameters = type_parameters;
                 }
-                if t == self.intrinsic_marker_type
-                    && self.sym(symbol).name == "BuiltinIteratorReturn"
-                {
+                if t == self.intrinsic_marker_type && symbol.name() == "BuiltinIteratorReturn" {
                     t = self.get_builtin_iterator_return_type();
                 }
             } else {
@@ -1118,7 +1054,7 @@ impl Checker {
     pub fn get_declared_type_of_enum(&mut self, symbol: SymbolId) -> TypeId {
         if !(self.declared_type_links.get(symbol).declared_type.is_some()) {
             let mut member_type_list = Vec::new();
-            for &declaration in self.sym(symbol).declarations.clone().iter() {
+            for declaration in symbol.declarations() {
                 if declaration.kind() == SyntaxKind::EnumDeclaration {
                     for member in declaration.members() {
                         if !has_dynamic_name(member) {
@@ -1140,19 +1076,15 @@ impl Checker {
                 self.get_union_type_ex(
                     &member_type_list,
                     UnionReduction::LITERAL,
-                    Some(Rc::new(TypeAlias {
-                        symbol,
-                        type_arguments: Vec::new(),
-                    })),
+                    TypeAliasId::new(&self.heap, symbol, List::NIL),
                     TypeId::NIL, /*origin*/
                 )
             } else {
                 self.create_computed_enum_type(symbol)
             };
-            if self.ty(enum_type).flags.intersects(TypeFlags::UNION) {
-                let ty = self.ty_mut(enum_type);
-                ty.flags |= TypeFlags::ENUM_LITERAL;
-                ty.symbol = symbol;
+            if enum_type.flags().intersects(TypeFlags::UNION) {
+                enum_type.set_flags(enum_type.flags() | TypeFlags::ENUM_LITERAL);
+                enum_type.set_symbol(symbol);
             }
             self.declared_type_links.get(symbol).declared_type = enum_type;
         }
@@ -1168,11 +1100,11 @@ impl Checker {
     // Go: checker/checker.go:24489 createComputedEnumType
     pub fn create_computed_enum_type(&mut self, symbol: SymbolId) -> TypeId {
         let regular_type = self.new_literal_type(TypeFlags::ENUM, None, TypeId::NIL);
-        self.ty_mut(regular_type).symbol = symbol;
+        regular_type.set_symbol(symbol);
         let fresh_type = self.new_literal_type(TypeFlags::ENUM, None, regular_type);
-        self.ty_mut(fresh_type).symbol = symbol;
-        self.ty_mut(regular_type).as_literal_type_mut().fresh_type = fresh_type;
-        self.ty_mut(fresh_type).as_literal_type_mut().fresh_type = fresh_type;
+        fresh_type.set_symbol(symbol);
+        regular_type.as_literal_type().set_fresh_type(fresh_type);
+        fresh_type.as_literal_type().set_fresh_type(fresh_type);
         regular_type
     }
 
@@ -1379,15 +1311,14 @@ impl Checker {
                         );
                     }
                 }
-                if self.sym(symbol).flags.intersects(SymbolFlags::ENUM_MEMBER) {
+                if symbol.flags().intersects(SymbolFlags::ENUM_MEMBER) {
                     if location.is_some() {
                         return self.evaluate_enum_member(expr, symbol, location);
                     }
-                    let value_declaration = self.sym(symbol).value_declaration;
-                    return self.get_enum_member_value(value_declaration);
+                    return self.get_enum_member_value(symbol.value_declaration());
                 }
                 if self.is_constant_variable(symbol) {
-                    let declaration = self.sym(symbol).value_declaration;
+                    let declaration = symbol.value_declaration();
                     if declaration.is_some()
                         && is_variable_declaration(declaration)
                         && declaration.type_().is_nil()
@@ -1429,18 +1360,14 @@ impl Checker {
                         false,
                         Node::NIL,
                     );
-                    if root_symbol.is_some()
-                        && self.sym(root_symbol).flags.intersects(SymbolFlags::ENUM)
-                    {
+                    if root_symbol.is_some() && root_symbol.flags().intersects(SymbolFlags::ENUM) {
                         let name = expr.argument_expression().text();
-                        let exports = self.sym(root_symbol).exports;
-                        let member = self.symbols.get(exports, name);
+                        let member = root_symbol.exports().get(name);
                         if member.is_some() {
                             if location.is_some() {
                                 return self.evaluate_enum_member(expr, member, location);
                             }
-                            let value_declaration = self.sym(member).value_declaration;
-                            return self.get_enum_member_value(value_declaration);
+                            return self.get_enum_member_value(member.value_declaration());
                         }
                     }
                 }
@@ -1457,7 +1384,7 @@ impl Checker {
         symbol: SymbolId,
         location: Node,
     ) -> EvaluatorResult {
-        let declaration = self.sym(symbol).value_declaration;
+        let declaration = symbol.value_declaration();
         if declaration.is_nil() || declaration == location {
             let symbol_string = self.symbol_to_string(symbol);
             self.error(
@@ -1541,8 +1468,8 @@ impl Checker {
                     resolved_type = self.create_deferred_type_reference(
                         target,
                         node,
-                        MapperId::NIL, /*mapper*/
-                        None,          /*alias*/
+                        MapperId::NIL,    /*mapper*/
+                        TypeAliasId::NIL, /*alias*/
                     );
                 }
             } else {
@@ -1555,7 +1482,7 @@ impl Checker {
                     }
                     types
                 };
-                if self.ty(target).object_flags.intersects(ObjectFlags::TUPLE) {
+                if target.object_flags().intersects(ObjectFlags::TUPLE) {
                     resolved_type = self.create_normalized_tuple_type_ex(
                         target,
                         &element_types,

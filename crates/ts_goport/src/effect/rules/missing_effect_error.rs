@@ -75,12 +75,7 @@ pub fn analyze_missing_effect_error(
         };
 
         // If source has no errors, nothing to report
-        if tp
-            .checker
-            .ty(src_effect.e)
-            .flags
-            .intersects(TypeFlags::NEVER)
-        {
+        if src_effect.e.flags().intersects(TypeFlags::NEVER) {
             continue;
         }
 

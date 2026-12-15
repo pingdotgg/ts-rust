@@ -379,7 +379,7 @@ mod tests {
         let mut ids: LinkStore<Node, CachedId> = LinkStore::default();
         for node in [file_node, synthetic_node] {
             assert!(ids.try_get(node).is_none());
-            *ids.get(node) = CachedId::new(TypeId::NIL.0);
+            *ids.get(node) = CachedId::new(TypeId::NIL.bits());
             assert_eq!(ids.try_get(node).map(|id| id.get()), Some(0));
         }
 

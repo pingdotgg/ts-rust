@@ -2,11 +2,9 @@
 //!
 //! PORT: Go `getScriptTransformers` builds
 //! `binder.NewReferenceResolver(options, binder.ReferenceResolverHooks{})`
-//! for isolated modules. With no hooks, Go reads only the binder's
-//! `ast.Symbol` values, which every goroutine shares. Here the resolver reads
-//! the program's binder symbols (`BinderSymbols`), so it needs no checker and
-//! runs on any thread: on the file's checker thread, or on the program's emit
-//! pool (`emitter::program_emit`).
+//! for isolated modules. With no hooks it reads only the symbols of the
+//! binder, so it needs no checker and runs on any thread: on the file's
+//! checker thread, or on the program's emit pool (`emitter::program_emit`).
 
 use crate::prelude::*;
 
@@ -15,41 +13,16 @@ use crate::binder::reference_resolver::{
     ReferenceResolver, ReferenceResolverHooks, new_reference_resolver,
 };
 
-/// The program's binder symbols as a `NameResolverHost` (Go reads binder
-/// symbols through their pointers). The name resolver only reads them,
-/// except for the transient `arguments` symbol it makes (Go makes a
-/// free-standing symbol). The first such write makes a copy-on-write copy of
-/// the arena, which costs one `Arc` clone per chunk; reads before the copy
-/// read the program arena, which the copy equals.
-///
-/// It has no checker: `hook_checker` panics. The resolver that uses it has
-/// no hooks, so it never asks.
+/// The `NameResolverHost` of a resolver with no hooks. It has the memory of
+/// the transient `arguments` symbol, and no checker: `hook_checker` panics.
+#[derive(Default)]
 pub struct BinderSymbols {
-    bound: crate::program::BoundSymbols,
-    copy: Option<SymbolArena>,
-}
-
-impl BinderSymbols {
-    /// The binder symbols of the current program, which must be bound.
-    #[must_use]
-    pub fn of_program() -> Self {
-        BinderSymbols {
-            bound: crate::program::bound_symbols(),
-            copy: None,
-        }
-    }
+    heap: Bump,
 }
 
 impl NameResolverHost for BinderSymbols {
-    fn symbol_arena(&self) -> &SymbolArena {
-        self.copy.as_ref().unwrap_or(&*self.bound)
-    }
-
-    fn symbol_arena_mut(&mut self) -> &mut SymbolArena {
-        let bound = &self.bound;
-        // `for_checker`: the symbols the copy adds get ids of their own
-        // (`ast::get_symbol_id`), as a checker's do.
-        self.copy.get_or_insert_with(|| bound.for_checker())
+    fn symbol_heap(&self) -> &Bump {
+        &self.heap
     }
 
     fn hook_checker(&mut self) -> &mut Checker {
@@ -74,7 +47,7 @@ pub fn new_binder_reference_resolver(options: &'static CompilerOptions) -> Binde
             options,
             ReferenceResolverHooks::default(),
         )),
-        symbols: RefCell::new(BinderSymbols::of_program()),
+        symbols: RefCell::new(BinderSymbols::default()),
     }
 }
 

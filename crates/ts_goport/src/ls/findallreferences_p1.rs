@@ -6,12 +6,6 @@
 //! - Go `*ReferenceEntry` and `*SymbolAndEntries` are shared and changed in
 //!   place (`resolveEntry` fills the ranges, the search appends references),
 //!   so they are `Rc<RefCell<..>>`.
-//! - Go reads `*ast.Symbol` fields without a checker. Symbol data lives in a
-//!   checker arena here. Free functions that read a symbol take
-//!   `symbols: &SymbolArena` first, as the `ast` helpers do. Language service
-//!   methods where Go reads a symbol without a checker get the request
-//!   checker (`ls_program::get_type_checker`) for the read. The pool returns
-//!   the checker of the request, which made the symbols.
 //! - `ls_program::get_type_checker` returns the same `Rc<RefCell<Checker>>`
 //!   for nested calls in one request (Go gets the same checker again). A
 //!   `borrow_mut` is held only where no nested call can borrow it again.
@@ -169,16 +163,15 @@ impl SymbolAndEntries {
 
     // Go: ls/findallreferences.go:130 DefinitionNode
     // DefinitionNode returns the defining AST node for this symbol, if any.
-    // PORT: reading `symbol.Declarations` takes the symbol arena.
-    pub fn definition_node(&self, symbols: &SymbolArena) -> Node {
+    pub fn definition_node(&self) -> Node {
         let Some(definition) = &self.definition else {
             return Node::NIL;
         };
         if definition.node.is_some() {
             return definition.node;
         }
-        if definition.symbol.is_some() && !symbols.sym(definition.symbol).declarations.is_empty() {
-            return symbols.sym(definition.symbol).declarations[0];
+        if definition.symbol.is_some() && !definition.symbol.declarations().is_empty() {
+            return definition.symbol.declarations()[0];
         }
         Node::NIL
     }
@@ -557,13 +550,11 @@ pub fn skip_past_export_or_import_specifier_or_union(
     }
     // If the symbol is declared as part of a declaration like `{ type: "a" } | { type: "b" }`, use the property on the union type to get more references.
     // Go: core.FirstNonNil(symbol.Declarations, ...)
-    let declarations = checker.sym(symbol).declarations.to_vec();
-    for decl in declarations {
+    for decl in symbol.declarations() {
         let result = if decl.parent().is_nil() {
             // Ignore UMD module and global merge and CJS module end exports symbols
-            if checker
-                .sym(symbol)
-                .flags
+            if symbol
+                .flags()
                 .intersects(SymbolFlags::TRANSIENT | SymbolFlags::MODULE_EXPORTS)
             {
                 SymbolId::NIL
@@ -572,15 +563,14 @@ pub fn skip_past_export_or_import_specifier_or_union(
                 crate::core::go_panic(format!(
                     "Unexpected symbol at {}: {}",
                     crate::gostd::debug::kind_string(node.kind()),
-                    checker.sym(symbol).name.as_str()
+                    symbol.name()
                 ));
             }
         } else if decl.parent().kind() == SyntaxKind::TypeLiteral
             && decl.parent().parent().kind() == SyntaxKind::UnionType
         {
             let t = checker.get_type_from_type_node_exported(decl.parent().parent());
-            let name = checker.sym(symbol).name.as_str();
-            checker.get_property_of_type_exported(t, name)
+            checker.get_property_of_type_exported(t, symbol.name().as_str())
         } else {
             SymbolId::NIL
         };
@@ -592,14 +582,10 @@ pub fn skip_past_export_or_import_specifier_or_union(
 }
 
 // Go: ls/findallreferences.go:407 getSymbolScope
-// PORT: Go reads the symbol without a checker and calls the package
-// function `checker.IsExternalModuleSymbol`, which is a `Checker` method
-// here. The checker is the first parameter.
-pub fn get_symbol_scope(c: &Checker, symbol: SymbolId) -> Node {
-    let s = c.sym(symbol);
+pub fn get_symbol_scope(symbol: SymbolId) -> Node {
     // If this is the symbol of a named function expression or named class expression,
     // then named references are limited to its own scope.
-    let value_declaration = s.value_declaration;
+    let value_declaration = symbol.value_declaration();
     if value_declaration.is_some()
         && (value_declaration.kind() == SyntaxKind::FunctionExpression
             || value_declaration.kind() == SyntaxKind::ClassExpression)
@@ -607,13 +593,14 @@ pub fn get_symbol_scope(c: &Checker, symbol: SymbolId) -> Node {
         return value_declaration;
     }
 
-    if s.declarations.is_empty() {
+    if symbol.declarations().is_empty() {
         return Node::NIL;
     }
 
-    let declarations: &[Node] = &s.declarations;
+    let declarations = symbol.declarations();
     // If this is private property or method, the scope is the containing class
-    if s.flags
+    if symbol
+        .flags()
         .intersects(SymbolFlags::PROPERTY | SymbolFlags::METHOD)
     {
         let private_declaration = declarations.iter().copied().find(|&d| {
@@ -643,16 +630,17 @@ pub fn get_symbol_scope(c: &Checker, symbol: SymbolId) -> Node {
         - The parent is an external module: then we should only search in the module (and recurse on the export later).
         - But if the parent has `export as namespace`, the symbol is globally visible through that namespace.
     */
-    let exposed_by_parent = s.parent.is_some() && !s.flags.intersects(SymbolFlags::TYPE_PARAMETER);
+    let exposed_by_parent =
+        symbol.parent().is_some() && !symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER);
     if exposed_by_parent
-        && !(c.is_external_module_symbol(s.parent)
-            && !is_source_file_with_global_exports(c.sym(s.parent).value_declaration))
+        && !(symbol.parent().is_external_module()
+            && !is_source_file_with_global_exports(symbol.parent().value_declaration()))
     {
         return Node::NIL;
     }
 
     let mut scope = Node::NIL;
-    for &declaration in declarations {
+    for declaration in declarations {
         let container = get_container_node(declaration);
         if scope.is_some() && scope != container {
             // Different declarations have different containers, bail out
@@ -772,8 +760,7 @@ impl LanguageService {
             .as_ref()
             .unwrap_or_else(|| crate::core::go_nil_dereference())
             .symbol;
-        let declarations = checker.sym(symbol).declarations.to_vec();
-        for d in declarations {
+        for d in symbol.declarations() {
             if is_definition_visible(&emit_resolver, checker, d) {
                 let (file, start_pos) = get_file_and_start_pos_from_declaration(d);
                 let file_name = source_file_file_name(file).to_string();
@@ -897,7 +884,7 @@ impl<P: ProgramView> LanguageService<P> {
     // Go: ls/findallreferences.go:600 forEachOriginalDefinitionLocation
     pub fn for_each_original_definition_location(
         &self,
-        ctx: &Context,
+        _ctx: &Context,
         entry: &Rc<RefCell<SymbolAndEntries>>,
         cb: &mut dyn FnMut(lsproto::DocumentUri, lsproto::Position),
     ) {
@@ -906,19 +893,13 @@ impl<P: ProgramView> LanguageService<P> {
         }
 
         let program = self.get_program();
-        // PORT: Go reads `symbol.Declarations` directly; see the file header.
-        let declarations = {
-            let symbol = entry
-                .borrow()
-                .definition
-                .as_ref()
-                .unwrap_or_else(|| crate::core::go_nil_dereference())
-                .symbol;
-            let (checker, _done) = program.get_type_checker(ctx);
-            let declarations = checker.borrow().sym(symbol).declarations.to_vec();
-            declarations
-        };
-        for d in declarations {
+        let symbol = entry
+            .borrow()
+            .definition
+            .as_ref()
+            .unwrap_or_else(|| crate::core::go_nil_dereference())
+            .symbol;
+        for d in symbol.declarations() {
             let (file, start_pos) = get_file_and_start_pos_from_declaration(d);
             let file_name = source_file_file_name(file);
             if tspath::is_declaration_file_name(file_name) {
@@ -1274,7 +1255,7 @@ impl<P: ProgramView> LanguageService<P> {
     // Go: ls/findallreferences.go:789 symbolAndEntriesToReferences
     pub fn symbol_and_entries_to_references(
         &self,
-        ctx: &Context,
+        _ctx: &Context,
         params: &lsproto::ReferenceParams,
         data: SymbolAndEntriesData,
         _options: SymbolEntryTransformOptions,
@@ -1284,7 +1265,6 @@ impl<P: ProgramView> LanguageService<P> {
         let mut seen_locations: FxHashSet<lsproto::Location> = FxHashSet::default();
         for symbol in &data.symbols_and_entries {
             let symbol_locations = self.convert_symbol_and_entries_to_locations(
-                ctx,
                 symbol,
                 params
                     .context
@@ -1352,9 +1332,6 @@ impl LanguageService {
             items.push(def_item);
             id += 1;
 
-            // PORT: Go reads `symbol.Declarations` directly; see the file header.
-            let (checker, _done) = ls_program::get_type_checker(self.get_program(), ctx);
-
             // Create reference items grouped under the definition
             for ref_ in &references {
                 let (ref_node, ref_kind) = {
@@ -1363,11 +1340,7 @@ impl LanguageService {
                 };
                 // Skip the declaration itself (already represented by the definition item)
                 if definition.symbol.is_some()
-                    && is_declaration_of_symbol(
-                        &checker.borrow().symbols,
-                        ref_node,
-                        definition.symbol,
-                    )
+                    && is_declaration_of_symbol(ref_node, definition.symbol)
                 {
                     continue;
                 }
@@ -1441,14 +1414,8 @@ impl LanguageService {
                 );
 
                 // Get the definition node
-                // PORT: Go reads `symbol.Declarations` directly; see the file header.
-                let declarations = {
-                    let (checker, _done) = ls_program::get_type_checker(self.get_program(), ctx);
-                    let declarations = checker.borrow().sym(symbol).declarations.to_vec();
-                    declarations
-                };
-                let node = if !declarations.is_empty() {
-                    let decl = declarations[0];
+                let node = if !symbol.declarations().is_empty() {
+                    let decl = symbol.declarations()[0];
                     let name = decl.name();
                     if name.is_some() { name } else { decl }
                 } else {
@@ -1658,12 +1625,8 @@ impl LanguageService {
         let (c, _done) = ls_program::get_type_checker(program, ctx);
         let c = &mut *c.borrow_mut();
 
-        let meaning = get_intersecting_meaning_from_declarations(
-            &c.symbols,
-            original_node,
-            symbol,
-            SemanticMeaning::ALL,
-        );
+        let meaning =
+            get_intersecting_meaning_from_declarations(original_node, symbol, SemanticMeaning::ALL);
 
         let info = get_quick_info_and_declaration_at_location(
             c,
@@ -1679,7 +1642,7 @@ impl LanguageService {
                 runs: info
                     .display_parts
                     .borrow()
-                    .get_runs(c)
+                    .get_runs()
                     .into_iter()
                     .map(Some)
                     .collect(),
@@ -1806,11 +1769,8 @@ impl<P: ProgramView> LanguageService<P> {
 
     // == functions for conversions ==
     // Go: ls/findallreferences.go:1068 convertSymbolAndEntriesToLocations
-    // PORT: takes `ctx` to read the definition symbol through the request
-    // checker (see the file header).
     pub fn convert_symbol_and_entries_to_locations(
         &self,
-        ctx: &Context,
         s: &Rc<RefCell<SymbolAndEntries>>,
         include_declarations: bool,
         feature: Feature,
@@ -1822,11 +1782,8 @@ impl<P: ProgramView> LanguageService<P> {
 
         // !!! includeDeclarations
         if !include_declarations && let Some(definition) = &definition {
-            let (checker, _done) = self.get_program().get_type_checker(ctx);
-            let checker = checker.borrow();
-            references.retain(|entry| {
-                !is_declaration_of_symbol(&checker.symbols, entry.borrow().node, definition.symbol)
-            });
+            references
+                .retain(|entry| !is_declaration_of_symbol(entry.borrow().node, definition.symbol));
         }
 
         self.convert_entries_to_locations(&references, feature)
@@ -1834,8 +1791,7 @@ impl<P: ProgramView> LanguageService<P> {
 }
 
 // Go: ls/findallreferences.go:1081 isDeclarationOfSymbol
-// PORT: reading `target.Declarations` takes the symbol arena.
-pub fn is_declaration_of_symbol(symbols: &SymbolArena, node: Node, target: SymbolId) -> bool {
+pub fn is_declaration_of_symbol(node: Node, target: SymbolId) -> bool {
     if node.is_nil() || target.is_nil() {
         return false;
     }
@@ -1859,12 +1815,7 @@ pub fn is_declaration_of_symbol(symbols: &SymbolArena, node: Node, target: Symbo
     // !!!
     // const commonjsSource = source && isBinaryExpression(source) ? source.left as unknown as Declaration : undefined;
 
-    source.is_some()
-        && symbols
-            .sym(target)
-            .declarations
-            .iter()
-            .any(|&decl| decl == source)
+    source.is_some() && target.declarations().contains(&source)
 }
 
 impl<P: ProgramView> LanguageService<P> {
@@ -2068,20 +2019,15 @@ impl LanguageService {
         // Collect all declaration name nodes for the target symbol so we can
         // filter them out — the caller wants usages, not declarations.
         let mut decl_names: FxHashMap<Node, bool> = FxHashMap::default();
-        {
-            // PORT: Go reads `symbol.Declarations` directly; see the file header.
-            let (checker, _done) = ls_program::get_type_checker(&self.program, ctx);
-            let checker = checker.borrow();
-            for entry in &entries {
-                let entry = entry.borrow();
-                if let Some(definition) = &entry.definition
-                    && definition.symbol.is_some()
-                {
-                    for &decl in checker.sym(definition.symbol).declarations.iter() {
-                        let n = decl.name();
-                        if n.is_some() {
-                            decl_names.insert(n, true);
-                        }
+        for entry in &entries {
+            let entry = entry.borrow();
+            if let Some(definition) = &entry.definition
+                && definition.symbol.is_some()
+            {
+                for decl in definition.symbol.declarations() {
+                    let n = decl.name();
+                    if n.is_some() {
+                        decl_names.insert(n, true);
                     }
                 }
             }
@@ -2242,19 +2188,14 @@ impl<P: ProgramView> LanguageService<P> {
             return Vec::new();
         }
 
-        let (symbol_name_is_export_equals, symbol_parent) = {
-            let c = checker.borrow();
-            let s = c.sym(symbol);
-            (s.name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS, s.parent)
-        };
-        if symbol_name_is_export_equals {
-            if symbol_parent.is_nil() {
+        if symbol.name() == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS {
+            if symbol.parent().is_nil() {
                 return Vec::new();
             }
             return self.get_referenced_symbols_for_module(
                 &mut checker.borrow_mut(),
                 program,
-                symbol_parent,
+                symbol.parent(),
                 false, /*excludeImportTypeOfExportEquals*/
                 source_files,
                 &source_files_set,
@@ -2274,11 +2215,7 @@ impl<P: ProgramView> LanguageService<P> {
             &source_files_set,
         );
         if let Some(module_references) = &module_references
-            && !checker
-                .borrow()
-                .sym(symbol)
-                .flags
-                .intersects(SymbolFlags::TRANSIENT)
+            && !symbol.flags().intersects(SymbolFlags::TRANSIENT)
         {
             return module_references.clone();
         }

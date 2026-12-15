@@ -273,13 +273,8 @@ impl<P: ProgramView> LanguageService<P> {
                 // Allow renaming of string literal types with contextual string literal types
                 let typ = get_contextual_type_from_parent_or_ancestor_type_node(node, ch);
                 if typ.is_some()
-                    && (ch.ty(typ).is_string_literal()
-                        || (ch.ty(typ).is_union()
-                            && ch
-                                .ty(typ)
-                                .types()
-                                .iter()
-                                .all(|&t| ch.ty(t).is_string_literal())))
+                    && (typ.is_string_literal()
+                        || (typ.is_union() && typ.types().iter().all(|&t| t.is_string_literal())))
                 {
                     return (
                         get_rename_info_success(node, source_file, node.text(), &self.converters),
@@ -297,7 +292,7 @@ impl<P: ProgramView> LanguageService<P> {
         }
 
         // Only allow a symbol to be renamed if it actually has at least one declaration.
-        if ch.sym(symbol).declarations.is_empty() {
+        if symbol.declarations().is_empty() {
             return (RenameInfo::default(), false);
         }
 
@@ -311,14 +306,7 @@ impl<P: ProgramView> LanguageService<P> {
                 .allow_rename_of_import_path
                 .is_true()
             {
-                return self.get_rename_info_for_module(
-                    &ch.symbols,
-                    ctx,
-                    new_name,
-                    node,
-                    source_file,
-                    symbol,
-                );
+                return self.get_rename_info_for_module(ctx, new_name, node, source_file, symbol);
             }
             return (RenameInfo::default(), false);
         }
@@ -378,7 +366,7 @@ impl<P: ProgramView> LanguageService<P> {
         ch: &mut Checker,
         program: &P,
     ) -> Option<&'static Message> {
-        for &declaration in ch.sym(symbol).declarations.iter() {
+        for declaration in symbol.declarations() {
             if is_defined_in_library_file(program, declaration) {
                 return Some(
                     diag::You_cannot_rename_elements_that_are_defined_in_the_standard_TypeScript_library,
@@ -387,11 +375,10 @@ impl<P: ProgramView> LanguageService<P> {
         }
 
         // Cannot rename `default` as in `import { default as foo } from "./someModule"`
-        let symbol_parent = ch.sym(symbol).parent;
         if is_identifier(node)
             && node.text() == "default"
-            && symbol_parent.is_some()
-            && ch.sym(symbol_parent).flags.intersects(SymbolFlags::MODULE)
+            && symbol.parent().is_some()
+            && symbol.parent().flags().intersects(SymbolFlags::MODULE)
         {
             return Some(diag::You_cannot_rename_this_element);
         }
@@ -425,11 +412,10 @@ pub fn would_rename_in_other_node_modules(
 ) -> Option<&'static Message> {
     let mut sym = symbol;
     if !preferences.use_aliases_for_rename.is_true_or_unknown()
-        && ch.sym(sym).flags.intersects(SymbolFlags::ALIAS)
+        && sym.flags().intersects(SymbolFlags::ALIAS)
     {
-        let import_specifier = ch
-            .sym(sym)
-            .declarations
+        let import_specifier = sym
+            .declarations()
             .iter()
             .copied()
             .find(|&d| is_import_specifier(d))
@@ -439,7 +425,7 @@ pub fn would_rename_in_other_node_modules(
         }
     }
 
-    let declarations = ch.sym(sym).declarations.to_vec();
+    let declarations = sym.declarations();
     if declarations.is_empty() {
         return None;
     }
@@ -448,7 +434,7 @@ pub fn would_rename_in_other_node_modules(
         module::node_module_package_root_for_file(source_file_file_name(original_file));
     if original_package.is_empty() {
         // Original source file is not in node_modules.
-        for &declaration in &declarations {
+        for declaration in declarations {
             if is_inside_node_modules(source_file_file_name(get_source_file_of_node(declaration))) {
                 return Some(
                     diag::You_cannot_rename_elements_that_are_defined_in_a_node_modules_folder,
@@ -459,7 +445,7 @@ pub fn would_rename_in_other_node_modules(
     }
 
     // Original source file is in node_modules.
-    for &declaration in &declarations {
+    for declaration in declarations {
         let decl_package = module::node_module_package_root_for_file(source_file_file_name(
             get_source_file_of_node(declaration),
         ));
@@ -517,11 +503,8 @@ pub fn try_remove_index_file_name(file_name: &str) -> String {
 impl<P: ProgramView> LanguageService<P> {
     // Go: ls/rename.go:303 getRenameInfoForModule
     // getRenameInfoForModule handles rename validation for module specifiers.
-    // PORT: Go reads `moduleSymbol.Declarations` without a checker; the
-    // symbol arena is an extra first parameter, as for ast helpers.
     pub fn get_rename_info_for_module(
         &self,
-        symbols: &SymbolArena,
         ctx: &Context,
         new_name: &str,
         specifier: Node,
@@ -543,9 +526,8 @@ impl<P: ProgramView> LanguageService<P> {
             );
         }
 
-        let module_source_file = symbols
-            .sym(module_symbol)
-            .declarations
+        let module_source_file = module_symbol
+            .declarations()
             .iter()
             .copied()
             .find(|&d| is_source_file(d))
@@ -693,9 +675,7 @@ impl<P: ProgramView> LanguageService<P> {
                 } else {
                     ch.get_symbol_at_location_exported(original_node)
                 };
-                if original_symbol.is_some()
-                    && ch.sym(original_symbol).declarations.contains(&parent)
-                {
+                if original_symbol.is_some() && original_symbol.declarations().contains(&parent) {
                     return format!("{name} as {new_text}");
                 }
                 return new_text.to_string();

@@ -93,11 +93,10 @@ impl LanguageService {
         if node.kind() == SyntaxKind::OverrideKeyword {
             let sym = get_symbol_for_overridden_member(c, node);
             if sym.is_some() {
-                let declarations = c.sym(sym).declarations.to_vec();
                 return self.create_definition_locations(
                     origin_selection_range,
                     client_supports_link,
-                    &declarations,
+                    &sym.declarations(),
                     None, /*reference*/
                     Feature::DEFINITION,
                 );
@@ -158,9 +157,9 @@ impl LanguageService {
             let symbol = c.get_symbol_at_location_exported(get_declaration_name_for_keyword(node));
             let matches = symbol.is_some() && {
                 let root_symbols = c.get_root_symbols(symbol);
-                root_symbols.iter().any(|&root_symbol| {
-                    symbol_matches_signature(&c.symbols, root_symbol, called_declaration)
-                })
+                root_symbols
+                    .iter()
+                    .any(|&root_symbol| symbol_matches_signature(root_symbol, called_declaration))
             };
             if matches {
                 if !is_constructor_declaration(called_declaration) {
@@ -248,10 +247,10 @@ impl LanguageService {
         let symbol = c.get_symbol_at_location_exported(node);
         if symbol.is_some() {
             let symbol_type = get_type_of_symbol_at_location(c, symbol, node);
-            let mut declarations = get_declarations_from_type(c, symbol_type);
+            let mut declarations = get_declarations_from_type(symbol_type);
             let type_argument = c.get_first_type_argument_from_known_type(symbol_type);
             if type_argument.is_some() {
-                let mut concatenated = get_declarations_from_type(c, type_argument);
+                let mut concatenated = get_declarations_from_type(type_argument);
                 concatenated.extend(declarations);
                 declarations = concatenated;
             }
@@ -264,13 +263,12 @@ impl LanguageService {
                     Feature::TYPE_DEFINITION,
                 );
             }
-            let flags = c.sym(symbol).flags;
+            let flags = symbol.flags();
             if !flags.intersects(SymbolFlags::VALUE) && flags.intersects(SymbolFlags::TYPE) {
-                let declarations = c.sym(symbol).declarations.to_vec();
                 return self.create_definition_locations(
                     origin_selection_range,
                     client_supports_link,
-                    &declarations,
+                    &symbol.declarations(),
                     None, /*reference*/
                     Feature::TYPE_DEFINITION,
                 );
@@ -524,7 +522,7 @@ pub fn get_declarations_from_location(c: &mut Checker, node: Node) -> Vec<Node> 
         let shorthand_symbol = c.get_resolved_symbol_exported(node);
         let mut declarations: Vec<Node> = Vec::new();
         if shorthand_symbol.is_some() {
-            declarations = c.sym(shorthand_symbol).declarations.to_vec();
+            declarations = shorthand_symbol.declarations().to_vec();
         }
         let contextual_declarations = get_declarations_from_object_literal_element(c, node);
         declarations.extend(contextual_declarations);
@@ -558,14 +556,14 @@ pub fn get_declarations_from_location(c: &mut Checker, node: Node) -> Vec<Node> 
             if ok {
                 let t = c.get_type_at_location(node.parent().parent());
                 let mut types: Vec<TypeId> = vec![t];
-                if c.ty(t).is_union() {
-                    types = c.ty(t).types().to_vec();
+                if t.is_union() {
+                    types = t.types().to_vec();
                 }
                 let mut result: Vec<Node> = Vec::new();
                 for union_type in types {
                     let prop = c.get_property_of_type_exported(union_type, &name);
                     if prop.is_some() {
-                        result.extend(c.sym(prop).declarations.iter().copied());
+                        result.extend(prop.declarations());
                     }
                 }
                 return result;
@@ -576,19 +574,17 @@ pub fn get_declarations_from_location(c: &mut Checker, node: Node) -> Vec<Node> 
     let node = get_declaration_name_for_keyword(node);
     let mut symbol = c.get_symbol_at_location_exported(node);
     if symbol.is_some() {
-        let flags = c.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(SymbolFlags::CLASS)
             && !flags.intersects(SymbolFlags::FUNCTION | SymbolFlags::VARIABLE)
             && node.kind() == SyntaxKind::ConstructorKeyword
         {
-            let constructor = c
-                .symbols
-                .get(c.sym(symbol).members, INTERNAL_SYMBOL_NAME_CONSTRUCTOR);
+            let constructor = symbol.members().get(INTERNAL_SYMBOL_NAME_CONSTRUCTOR);
             if constructor.is_some() {
                 symbol = constructor;
             }
         }
-        if c.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        if symbol.flags().intersects(SymbolFlags::ALIAS) {
             let (resolved, ok) = c.resolve_alias_exported(symbol);
             if ok {
                 symbol = resolved;
@@ -599,8 +595,8 @@ pub fn get_declarations_from_location(c: &mut Checker, node: Node) -> Vec<Node> 
         if !object_literal_element_declarations.is_empty() {
             return object_literal_element_declarations;
         }
-        if !c.sym(symbol).declarations.is_empty() {
-            return c.sym(symbol).declarations.to_vec();
+        if !symbol.declarations().is_empty() {
+            return symbol.declarations().to_vec();
         }
     }
     let index_infos = c.get_index_signatures_at_location_exported(node);
@@ -630,7 +626,7 @@ pub fn get_declarations_from_object_literal_element(c: &mut Checker, node: Node)
         false, /*unionSymbolOk*/
     );
     if properties.iter().any(|&p| {
-        let value_declaration = c.sym(p).value_declaration;
+        let value_declaration = p.value_declaration();
         value_declaration.is_some()
             && is_object_literal_expression(value_declaration.parent())
             && is_object_literal_element(value_declaration)
@@ -652,7 +648,7 @@ pub fn get_declarations_from_object_literal_element(c: &mut Checker, node: Node)
 
     let mut result: Vec<Node> = Vec::new();
     for prop in properties {
-        result.extend(c.sym(prop).declarations.iter().copied());
+        result.extend(prop.declarations());
     }
     result
 }
@@ -681,8 +677,8 @@ pub fn try_get_signature_declaration(type_checker: &mut Checker, node: Node) -> 
         signature = type_checker.get_resolved_signature_exported(call_like);
     }
     // Don't go to a function type, go to the value having that type.
-    if signature.is_some() && type_checker.sig(signature).declaration().is_some() {
-        let declaration = type_checker.sig(signature).declaration();
+    if signature.is_some() && signature.declaration().is_some() {
+        let declaration = signature.declaration();
         if is_function_like(declaration) && !is_function_type_node(declaration) {
             return declaration;
         }
@@ -699,20 +695,12 @@ pub fn is_jsx_constructor_like(node: Node) -> bool {
 }
 
 // Go: ls/definition.go:450 symbolMatchesSignature
-// PORT: Go reads symbol fields without a checker; the symbol arena is the
-// first parameter, as for ast helpers that take a symbol.
-pub fn symbol_matches_signature(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-    called_declaration: Node,
-) -> bool {
+pub fn symbol_matches_signature(symbol: SymbolId, called_declaration: Node) -> bool {
     if symbol.is_nil() || called_declaration.is_nil() {
         return false;
     }
     let called_symbol = called_declaration.symbol();
-    if symbol == called_symbol
-        || called_symbol.is_some() && symbol == symbols.sym(called_symbol).parent
-    {
+    if symbol == called_symbol || called_symbol.is_some() && symbol == called_symbol.parent() {
         return true;
     }
     let parent = called_declaration.parent();
@@ -762,13 +750,13 @@ pub fn get_type_of_symbol_at_location(c: &mut Checker, symbol: SymbolId, node: N
     let t = c.get_type_of_symbol_at_location(symbol, node);
     // If the type is just a function's inferred type, go-to-type should go to the return type instead since
     // go-to-definition takes you to the function anyway.
-    let t_symbol = c.ty(t).symbol;
-    let symbol_value_declaration = c.sym(symbol).value_declaration;
+    let t_symbol = t.symbol();
+    let symbol_value_declaration = symbol.value_declaration();
     if t_symbol == symbol
         || t_symbol.is_some()
             && symbol_value_declaration.is_some()
             && is_variable_declaration(symbol_value_declaration)
-            && symbol_value_declaration.initializer() == c.sym(t_symbol).value_declaration
+            && symbol_value_declaration.initializer() == t_symbol.value_declaration()
     {
         let sigs = c.get_call_signatures(t);
         if sigs.len() == 1 {
@@ -779,14 +767,12 @@ pub fn get_type_of_symbol_at_location(c: &mut Checker, symbol: SymbolId, node: N
 }
 
 // Go: ls/definition.go:506 getDeclarationsFromType
-// PORT: Go reads type and symbol fields without a checker; the checker is
-// the first parameter.
-pub fn get_declarations_from_type(c: &Checker, t: TypeId) -> Vec<Node> {
+pub fn get_declarations_from_type(t: TypeId) -> Vec<Node> {
     let mut result: Vec<Node> = Vec::new();
-    for t in c.ty(t).distributed() {
-        let symbol = c.ty(t).symbol;
+    for t in t.distributed() {
+        let symbol = t.symbol();
         if symbol.is_some() {
-            for &decl in c.sym(symbol).declarations.iter() {
+            for decl in symbol.declarations() {
                 // Go core.AppendIfUnique
                 if !result.contains(&decl) {
                     result.push(decl);

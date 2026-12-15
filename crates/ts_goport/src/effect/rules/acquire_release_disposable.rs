@@ -174,9 +174,7 @@ fn is_definitely_disposable(tp: &mut TypeParser<'_>, success: TypeId, disposable
     }
     for member in tp.unroll_union_members(success) {
         if member.is_nil()
-            || tp
-                .checker
-                .ty(member)
+            || member
                 .flags()
                 .intersects(TypeFlags::ANY_OR_UNKNOWN | TypeFlags::NEVER)
         {

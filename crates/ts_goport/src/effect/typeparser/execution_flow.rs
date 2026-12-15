@@ -558,7 +558,7 @@ impl TypeParser<'_> {
         if call_sigs.len() != 1 {
             return None;
         }
-        let params_len = self.checker.sig(call_sigs[0]).parameters.len();
+        let params_len = call_sigs[0].parameters().len();
         if params_len != 1 {
             return None;
         }

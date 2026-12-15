@@ -5,9 +5,6 @@ use crate::prelude::*;
 use super::PseudoChecker;
 use super::types::*;
 
-// PORT: every method that can reach a `node.Symbol.Declarations` read takes
-// `symbols: &SymbolArena` (the checker's arena) as its first parameter. See
-// the note on `PseudoChecker` in mod.rs.
 // PORT: Go `debug.FailBadSyntaxKind` panics; so does the port
 // (`gostd::debug::fail_bad_syntax_kind`). Go returns
 // `nil` after it, which is unreachable, so the Rust return type is
@@ -15,13 +12,9 @@ use super::types::*;
 // true.
 impl PseudoChecker {
     // Go: pseudochecker/lookup.go:11 GetReturnTypeOfSignature
-    pub fn get_return_type_of_signature(
-        &self,
-        symbols: &SymbolArena,
-        signature_node: Node,
-    ) -> Rc<PseudoType> {
+    pub fn get_return_type_of_signature(&self, signature_node: Node) -> Rc<PseudoType> {
         match signature_node.kind() {
-            SyntaxKind::GetAccessor => self.get_type_of_accessor(symbols, signature_node),
+            SyntaxKind::GetAccessor => self.get_type_of_accessor(signature_node),
             SyntaxKind::MethodDeclaration
             | SyntaxKind::FunctionDeclaration
             | SyntaxKind::Constructor
@@ -34,9 +27,7 @@ impl PseudoChecker {
             | SyntaxKind::ConstructorType
             | SyntaxKind::FunctionExpression
             | SyntaxKind::ArrowFunction
-            | SyntaxKind::JsDocSignature => {
-                self.create_return_from_signature(symbols, signature_node)
-            }
+            | SyntaxKind::JsDocSignature => self.create_return_from_signature(signature_node),
             _ => crate::gostd::debug::fail_bad_syntax_kind(
                 signature_node.kind(),
                 Some("Node needs to be an inferrable node"),
@@ -45,30 +36,30 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:26 GetTypeOfAccessor
-    pub fn get_type_of_accessor(&self, symbols: &SymbolArena, accessor: Node) -> Rc<PseudoType> {
-        self.type_from_accessor(symbols, accessor)
+    pub fn get_type_of_accessor(&self, accessor: Node) -> Rc<PseudoType> {
+        self.type_from_accessor(accessor)
     }
 
     // Go: pseudochecker/lookup.go:30 GetTypeOfExpression
-    pub fn get_type_of_expression(&self, symbols: &SymbolArena, node: Node) -> Rc<PseudoType> {
-        self.type_from_expression(symbols, node)
+    pub fn get_type_of_expression(&self, node: Node) -> Rc<PseudoType> {
+        self.type_from_expression(node)
     }
 
     // Go: pseudochecker/lookup.go:34 GetTypeOfDeclaration
-    pub fn get_type_of_declaration(&self, symbols: &SymbolArena, node: Node) -> Rc<PseudoType> {
+    pub fn get_type_of_declaration(&self, node: Node) -> Rc<PseudoType> {
         match node.kind() {
-            SyntaxKind::Parameter => self.type_from_parameter(symbols, node),
-            SyntaxKind::VariableDeclaration => self.type_from_variable(symbols, node),
+            SyntaxKind::Parameter => self.type_from_parameter(node),
+            SyntaxKind::VariableDeclaration => self.type_from_variable(node),
             SyntaxKind::PropertySignature
             | SyntaxKind::PropertyDeclaration
-            | SyntaxKind::JsDocPropertyTag => self.type_from_property(symbols, node),
+            | SyntaxKind::JsDocPropertyTag => self.type_from_property(node),
             SyntaxKind::BindingElement => new_pseudo_type_no_result(node),
-            SyntaxKind::ExportAssignment => self.type_from_expression(symbols, node.expression()),
+            SyntaxKind::ExportAssignment => self.type_from_expression(node.expression()),
             SyntaxKind::PropertyAccessExpression
             | SyntaxKind::ElementAccessExpression
             | SyntaxKind::BinaryExpression => self.type_from_expando_property(node),
             SyntaxKind::PropertyAssignment | SyntaxKind::ShorthandPropertyAssignment => {
-                self.type_from_property_assignment(symbols, node)
+                self.type_from_property_assignment(node)
             }
             SyntaxKind::CallExpression => {
                 let kind = get_assignment_declaration_kind(node);
@@ -88,7 +79,7 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:69 typeFromPropertyAssignment
-    fn type_from_property_assignment(&self, symbols: &SymbolArena, node: Node) -> Rc<PseudoType> {
+    fn type_from_property_assignment(&self, node: Node) -> Rc<PseudoType> {
         let annotation = node.type_();
         if annotation.is_some() {
             return new_pseudo_type_direct(annotation);
@@ -96,7 +87,7 @@ impl PseudoChecker {
         if node.kind() == SyntaxKind::PropertyAssignment {
             let init = node.initializer();
             if init.is_some() {
-                let expr = self.type_from_expression(symbols, init);
+                let expr = self.type_from_expression(init);
                 if expr.kind != PseudoTypeKind::INFERRED
                     || !expr.as_pseudo_type_inferred().error_nodes.is_empty()
                 {
@@ -121,7 +112,7 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:98 typeFromProperty
-    fn type_from_property(&self, symbols: &SymbolArena, node: Node) -> Rc<PseudoType> {
+    fn type_from_property(&self, node: Node) -> Rc<PseudoType> {
         let t = node.type_();
         if t.is_some() {
             return new_pseudo_type_direct(t);
@@ -133,7 +124,7 @@ impl PseudoChecker {
                 if has_modifier(node, ModifierFlags::READONLY) && is_template_expression(init) {
                     return new_pseudo_type_no_result(node);
                 }
-                let expr = self.type_from_expression(symbols, init);
+                let expr = self.type_from_expression(init);
                 if expr.kind != PseudoTypeKind::INFERRED
                     || !expr.as_pseudo_type_inferred().error_nodes.is_empty()
                 {
@@ -154,14 +145,14 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:124 typeFromVariable
-    fn type_from_variable(&self, symbols: &SymbolArena, declaration: Node) -> Rc<PseudoType> {
+    fn type_from_variable(&self, declaration: Node) -> Rc<PseudoType> {
         let t = declaration.type_();
         if t.is_some() {
             return new_pseudo_type_direct(t);
         }
         let init = declaration.initializer();
         if init.is_some() && declaration.symbol().is_some() {
-            let declarations = &symbols.sym(declaration.symbol()).declarations;
+            let declarations = declaration.symbol().declarations();
             if declarations.len() == 1
                 || declarations
                     .iter()
@@ -175,7 +166,7 @@ impl PseudoChecker {
                     if is_var_const(declaration) && is_template_expression(init) {
                         return new_pseudo_type_no_result(declaration);
                     }
-                    let expr = self.type_from_expression(symbols, init);
+                    let expr = self.type_from_expression(init);
                     if expr.kind != PseudoTypeKind::INFERRED
                         || !expr.as_pseudo_type_inferred().error_nodes.is_empty()
                     {
@@ -189,10 +180,10 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:146 typeFromAccessor
-    fn type_from_accessor(&self, symbols: &SymbolArena, accessor: Node) -> Rc<PseudoType> {
+    fn type_from_accessor(&self, accessor: Node) -> Rc<PseudoType> {
         let accessor_declarations = get_all_accessor_declarations_for_declaration(
             accessor,
-            &symbols.sym(accessor.symbol()).declarations,
+            &accessor.symbol().declarations(),
         );
         let accessor_type = self
             .get_type_annotation_from_all_accessor_declarations(accessor, accessor_declarations);
@@ -200,8 +191,7 @@ impl PseudoChecker {
             return new_pseudo_type_direct(accessor_type);
         }
         if accessor_declarations.get_accessor.is_some() {
-            let mut res =
-                self.create_return_from_signature(symbols, accessor_declarations.get_accessor);
+            let mut res = self.create_return_from_signature(accessor_declarations.get_accessor);
             if res.kind == PseudoTypeKind::INFERRED
                 && res.as_pseudo_type_inferred().error_nodes.is_empty()
             {
@@ -264,7 +254,7 @@ impl PseudoChecker {
 
     // Go: pseudochecker/lookup.go:201 createReturnFromSignature
     /// does not return `nil`, returns a `NoResult` pseudotype instead
-    fn create_return_from_signature(&self, symbols: &SymbolArena, fn_: Node) -> Rc<PseudoType> {
+    fn create_return_from_signature(&self, fn_: Node) -> Rc<PseudoType> {
         if is_function_like(fn_) {
             // !!! TODO: support ripping return type off of .FullSignature
             let r = fn_.type_();
@@ -273,17 +263,13 @@ impl PseudoChecker {
             }
         }
         if is_value_signature_declaration(fn_) {
-            return self.type_from_single_return_expression(symbols, fn_);
+            return self.type_from_single_return_expression(fn_);
         }
         new_pseudo_type_no_result(fn_)
     }
 
     // Go: pseudochecker/lookup.go:216 typeFromSingleReturnExpression
-    fn type_from_single_return_expression(
-        &self,
-        symbols: &SymbolArena,
-        fn_: Node,
-    ) -> Rc<PseudoType> {
+    fn type_from_single_return_expression(&self, fn_: Node) -> Rc<PseudoType> {
         let mut candidate_expr = Node::NIL;
         if fn_.is_some() && !node_is_missing(fn_.body()) {
             let flags = get_function_flags(fn_);
@@ -323,7 +309,7 @@ impl PseudoChecker {
                     return new_pseudo_type_direct(t);
                 }
             } else {
-                return self.type_from_expression(symbols, candidate_expr);
+                return self.type_from_expression(candidate_expr);
             }
         }
         new_pseudo_type_inferred(fn_, true)
@@ -331,12 +317,12 @@ impl PseudoChecker {
 
     // Go: pseudochecker/lookup.go:262 typeFromExpression
     /// This is basically `checkExpression` for pseudotypes
-    fn type_from_expression(&self, symbols: &SymbolArena, node: Node) -> Rc<PseudoType> {
+    fn type_from_expression(&self, node: Node) -> Rc<PseudoType> {
         match node.kind() {
             SyntaxKind::OmittedExpression => return pseudo_type_undefined(),
             SyntaxKind::ParenthesizedExpression => {
                 // assertions transformed on reparse, just unwrap
-                return self.type_from_expression(symbols, node.expression());
+                return self.type_from_expression(node.expression());
             }
             SyntaxKind::Identifier => {
                 // !!! TODO: in strada, this uses symbol information to ensure `node` refers to the global `undefined` symbol instead
@@ -347,10 +333,10 @@ impl PseudoChecker {
             }
             SyntaxKind::NullKeyword => return pseudo_type_null(),
             SyntaxKind::ArrowFunction | SyntaxKind::FunctionExpression => {
-                return self.type_from_function_like_expression(symbols, node);
+                return self.type_from_function_like_expression(node);
             }
             SyntaxKind::TypeAssertionExpression | SyntaxKind::AsExpression => {
-                return self.type_from_type_assertion(symbols, node.expression(), node.type_());
+                return self.type_from_type_assertion(node.expression(), node.type_());
             }
             SyntaxKind::PrefixUnaryExpression => {
                 if is_primitive_literal_value(node, true) {
@@ -358,10 +344,10 @@ impl PseudoChecker {
                 }
             }
             SyntaxKind::ArrayLiteralExpression => {
-                return self.type_from_array_literal(symbols, node);
+                return self.type_from_array_literal(node);
             }
             SyntaxKind::ObjectLiteralExpression => {
-                return self.type_from_object_literal(symbols, node);
+                return self.type_from_object_literal(node);
             }
             SyntaxKind::ClassExpression => {
                 // No possible annotation/directly mappable syntax
@@ -426,7 +412,7 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:315 typeFromObjectLiteral
-    fn type_from_object_literal(&self, symbols: &SymbolArena, node: Node) -> Rc<PseudoType> {
+    fn type_from_object_literal(&self, node: Node) -> Rc<PseudoType> {
         let error_nodes = self.can_get_type_from_object_literal(node);
         // PORT: Go tests `errorNodes != nil`; a non-nil result always has at
         // least one element, so a non-empty Vec is the same test.
@@ -459,8 +445,8 @@ impl PseudoChecker {
                             e.name(),
                             optional,
                             self.clone_type_parameters(e.type_parameter_list()),
-                            self.clone_parameters(symbols, e.parameter_list()),
-                            self.create_return_from_signature(symbols, e),
+                            self.clone_parameters(e.parameter_list()),
+                            self.create_return_from_signature(e),
                         ));
                     }
                 }
@@ -471,11 +457,11 @@ impl PseudoChecker {
                         e.name(),
                         postfix_token.is_some()
                             && postfix_token.kind() == SyntaxKind::QuestionToken,
-                        self.type_from_expression(symbols, e.initializer()),
+                        self.type_from_expression(e.initializer()),
                     ));
                 }
                 SyntaxKind::SetAccessor | SyntaxKind::GetAccessor => {
-                    if let Some(member) = self.get_accessor_member(symbols, e, e.name()) {
+                    if let Some(member) = self.get_accessor_member(e, e.name()) {
                         results.push(member);
                     }
                 }
@@ -488,15 +474,10 @@ impl PseudoChecker {
     // Go: pseudochecker/lookup.go:363 getAccessorMember
     /// roughly analogous to typeFromObjectLiteralAccessor in strada
     // PORT: Go returns nil for "no member"; here that is `None`.
-    fn get_accessor_member(
-        &self,
-        symbols: &SymbolArena,
-        accessor: Node,
-        name: Node,
-    ) -> Option<Rc<PseudoObjectElement>> {
+    fn get_accessor_member(&self, accessor: Node, name: Node) -> Option<Rc<PseudoObjectElement>> {
         let all_accessors = get_all_accessor_declarations_for_declaration(
             accessor,
-            &symbols.sym(accessor.symbol()).declarations,
+            &accessor.symbol().declarations(),
         ); // TODO: node preservation for late-bound accessor pairs?
 
         // TODO: handle pseudo-annotations from get accessor return positions?
@@ -518,14 +499,14 @@ impl PseudoChecker {
                     accessor,
                     name,
                     false,
-                    self.type_from_accessor(symbols, accessor),
+                    self.type_from_accessor(accessor),
                 ));
             } else {
                 return Some(new_pseudo_set_accessor(
                     accessor,
                     name,
                     false,
-                    Rc::clone(&self.clone_parameters(symbols, accessor.parameter_list())[0]),
+                    Rc::clone(&self.clone_parameters(accessor.parameter_list())[0]),
                 ));
             }
         }
@@ -533,7 +514,7 @@ impl PseudoChecker {
         if accessor == all_accessors.first_accessor {
             // only one annotated accessor; output a property - `readonly` for a single `get` accessor
 
-            let accessor_type = self.type_from_accessor(symbols, accessor);
+            let accessor_type = self.type_from_accessor(accessor);
             let readonly =
                 is_get_accessor_declaration(accessor) && all_accessors.second_accessor.is_nil();
             return Some(new_pseudo_property_assignment(
@@ -587,7 +568,7 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:438 typeFromArrayLiteral
-    fn type_from_array_literal(&self, symbols: &SymbolArena, node: Node) -> Rc<PseudoType> {
+    fn type_from_array_literal(&self, node: Node) -> Rc<PseudoType> {
         let error_nodes = self.can_get_type_from_array_literal(node);
         // PORT: Go tests `errorNodes != nil`; see typeFromObjectLiteral.
         if !error_nodes.is_empty() {
@@ -600,7 +581,7 @@ impl PseudoChecker {
         let elements = node.elements();
         let mut results: Vec<Rc<PseudoType>> = Vec::with_capacity(elements.len());
         for e in elements.iter() {
-            results.push(self.type_from_expression(symbols, e));
+            results.push(self.type_from_expression(e));
         }
         new_pseudo_type_tuple(results)
     }
@@ -648,30 +629,21 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:510 typeFromTypeAssertion
-    fn type_from_type_assertion(
-        &self,
-        symbols: &SymbolArena,
-        expression: Node,
-        type_node: Node,
-    ) -> Rc<PseudoType> {
+    fn type_from_type_assertion(&self, expression: Node, type_node: Node) -> Rc<PseudoType> {
         if is_const_type_reference(type_node) {
-            return self.type_from_expression(symbols, expression);
+            return self.type_from_expression(expression);
         }
         new_pseudo_type_direct(type_node)
     }
 
     // Go: pseudochecker/lookup.go:517 typeFromFunctionLikeExpression
-    fn type_from_function_like_expression(
-        &self,
-        symbols: &SymbolArena,
-        node: Node,
-    ) -> Rc<PseudoType> {
+    fn type_from_function_like_expression(&self, node: Node) -> Rc<PseudoType> {
         if node.full_signature().is_some() {
             return new_pseudo_type_direct(node.full_signature());
         }
-        let return_type = self.create_return_from_signature(symbols, node);
+        let return_type = self.create_return_from_signature(node);
         let type_parameters = self.clone_type_parameters(node.type_parameter_list());
-        let parameters = self.clone_parameters(symbols, node.parameter_list());
+        let parameters = self.clone_parameters(node.parameter_list());
         new_pseudo_type_single_call_signature(node, parameters, type_parameters, return_type)
     }
 
@@ -692,10 +664,10 @@ impl PseudoChecker {
     }
 
     // Go: pseudochecker/lookup.go:631 typeFromParameter
-    fn type_from_parameter(&self, symbols: &SymbolArena, node: Node) -> Rc<PseudoType> {
+    fn type_from_parameter(&self, node: Node) -> Rc<PseudoType> {
         let parent = node.parent();
         if parent.kind() == SyntaxKind::SetAccessor {
-            return self.get_type_of_accessor(symbols, parent);
+            return self.get_type_of_accessor(parent);
         }
         // Fast path: no initializer means we never need parameter position info.
         if node.initializer().is_nil() {
@@ -707,20 +679,19 @@ impl PseudoChecker {
         let p = parent.parameters();
         let self_idx = p.iter().position(|n| n == node).map_or(-1, |i| i as i32);
         let last_required = last_required_param_index(p);
-        self.type_from_parameter_worker(symbols, node, self_idx, last_required)
+        self.type_from_parameter_worker(node, self_idx, last_required)
     }
 
     // Go: pseudochecker/lookup.go:649 typeFromParameterWorker
     fn type_from_parameter_worker(
         &self,
-        symbols: &SymbolArena,
         node: Node,
         self_idx: i32,
         last_required: i32,
     ) -> Rc<PseudoType> {
         let parent = node.parent();
         if parent.kind() == SyntaxKind::SetAccessor {
-            return self.get_type_of_accessor(symbols, parent);
+            return self.get_type_of_accessor(parent);
         }
         let has_required_after = self_idx < last_required - 1;
         let declared_type = node.type_();
@@ -738,7 +709,7 @@ impl PseudoChecker {
             && is_identifier(node.name())
             && !is_contextually_typed(node)
         {
-            let mut expr = self.type_from_expression(symbols, node.initializer());
+            let mut expr = self.type_from_expression(node.initializer());
             if expr.kind == PseudoTypeKind::INFERRED
                 && expr.as_pseudo_type_inferred().error_nodes.is_empty()
             {
@@ -763,7 +734,7 @@ impl PseudoChecker {
 
     // Go: pseudochecker/lookup.go:687 cloneParameters
     // PORT: Go nil is an empty Vec.
-    fn clone_parameters(&self, symbols: &SymbolArena, nodes: NodeList) -> Vec<Rc<PseudoParameter>> {
+    fn clone_parameters(&self, nodes: NodeList) -> Vec<Rc<PseudoParameter>> {
         if nodes.is_nil() {
             return Vec::new();
         }
@@ -785,7 +756,7 @@ impl PseudoChecker {
                 e.dot_dot_dot_token().is_some(),
                 e.name(),
                 optional,
-                self.type_from_parameter_worker(symbols, e, i, last_required),
+                self.type_from_parameter_worker(e, i, last_required),
             ));
         }
         result
@@ -1005,17 +976,16 @@ mod debug_site_tests {
     #[test]
     fn bad_node_kinds_are_go_debug_failures() {
         let pc = new_pseudo_checker(true, false);
-        let symbols = SymbolArena::new();
         let ident = node_of_kind("x;", SyntaxKind::Identifier);
         assert_eq!(
             go_panic_text(|| {
-                pc.get_return_type_of_signature(&symbols, ident);
+                pc.get_return_type_of_signature(ident);
             }),
             "Debug failure. Node needs to be an inferrable node\nNode KindIdentifier was unexpected."
         );
         assert_eq!(
             go_panic_text(|| {
-                pc.get_type_of_declaration(&symbols, ident);
+                pc.get_type_of_declaration(ident);
             }),
             "Debug failure. node needs to be an inferrable node\nNode KindIdentifier was unexpected."
         );

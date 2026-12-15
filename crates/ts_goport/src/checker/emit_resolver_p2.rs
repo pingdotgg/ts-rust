@@ -71,7 +71,7 @@ impl EmitResolver {
         // this is substantially different from strada, but so is expando property checking
         let props = self.get_properties_of_container_function_worker(c, node);
         for p in props {
-            if is_expando_property_declaration(c.sym(p).value_declaration) {
+            if is_expando_property_declaration(p.value_declaration()) {
                 return true;
             }
         }
@@ -235,7 +235,7 @@ impl EmitResolver {
         if symbol.is_nil() {
             return false;
         }
-        let value_declaration = c.sym(symbol).value_declaration;
+        let value_declaration = symbol.value_declaration();
         if value_declaration.is_some() {
             let container = get_source_file_of_node(value_declaration);
             if container.is_some() {
@@ -385,7 +385,7 @@ impl EmitResolver {
             }
 
             let symbol = c.get_referenced_value_or_alias_symbol(node);
-            if is_non_local_alias(&c.symbols, symbol, SymbolFlags::VALUE)
+            if is_non_local_alias(symbol, SymbolFlags::VALUE)
                 && c.get_type_only_alias_declaration_ex(symbol, SymbolFlags::VALUE)
                     .is_nil()
             {
@@ -583,14 +583,13 @@ impl EmitResolver {
         }
 
         let mut enum_result = Node::NIL;
-        let (t_flags, t_symbol, true_type, false_type) =
-            self.with_checker(|c| (c.ty(t).flags, c.ty(t).symbol, c.true_type, c.false_type));
-        if t_flags.intersects(TypeFlags::ENUM_LIKE) {
+        let (true_type, false_type) = self.with_checker(|c| (c.true_type, c.false_type));
+        if t.flags().intersects(TypeFlags::ENUM_LIKE) {
             enum_result = self.with_checker(|c| {
                 let request_node_builder = self.node_builder(c);
                 c.node_builder_symbol_to_expression(
                     &request_node_builder,
-                    t_symbol,
+                    t.symbol(),
                     SymbolFlags::VALUE,
                     node,
                     NodeBuilderFlags::NONE,
@@ -614,12 +613,11 @@ impl EmitResolver {
         if enum_result.is_some() {
             return enum_result;
         }
-        if !t_flags.intersects(TypeFlags::LITERAL) {
+        if !t.flags().intersects(TypeFlags::LITERAL) {
             return Node::NIL; // non-literal type
         }
-        let value = self.with_checker(|c| c.ty(t).as_literal_type().value.clone());
         let factory = &self.emit_context().factory;
-        match value {
+        match t.as_literal_type().literal_value() {
             Some(LiteralValue::String(value)) => {
                 factory.new_string_literal(value, TokenFlags::NONE)
             }
@@ -710,8 +708,8 @@ impl EmitResolver {
             if instance_index_symbol.is_some() {
                 // PORT: Go collects `maps.Values` of a Go map, whose order is random. This
                 // uses the symbol table's own order.
-                let members = c.get_members_of_symbol(sym);
-                let sibling_symbols = c.symbols.values(members);
+                let sibling_symbols: Vec<SymbolId> =
+                    c.get_members_of_symbol(sym).values().collect();
                 instance_infos =
                     c.get_index_infos_of_index_symbol(instance_index_symbol, &sibling_symbols);
             }
@@ -729,13 +727,13 @@ impl EmitResolver {
                     continue;
                 }
                 for info in info_list {
-                    if c.index_info(info).declaration.is_some() {
+                    if info.declaration().is_some() {
                         continue;
                     }
                     if info == c.any_base_type_index_info {
                         continue; // inherited, but looks like a late-bound signature because it has no declarations
                     }
-                    let components = c.index_info(info).components.clone();
+                    let components = info.components();
                     if !components.is_empty() {
                         // !!! TODO: Complete late-bound index info support - getObjectLiteralIndexInfo does not yet add late bound components to index signatures
                         let all_component_computed_names_serializable = enclosing_declaration
@@ -753,7 +751,7 @@ impl EmitResolver {
                                         == SymbolAccessibility::ACCESSIBLE
                             });
                         if all_component_computed_names_serializable {
-                            for &comp in &components {
+                            for comp in components {
                                 if c.has_late_bindable_name(comp) {
                                     // skip late bound props that contribute to the index signature - they'll be preserved via other means
                                     continue;
@@ -784,7 +782,7 @@ impl EmitResolver {
                                 } else {
                                     None
                                 };
-                                if c.index_info(info).is_readonly {
+                                if info.is_readonly() {
                                     mods.get_or_insert_with(Vec::new)
                                         .push(factory.new_modifier(SyntaxKind::ReadonlyKeyword));
                                 }
@@ -882,11 +880,9 @@ impl EmitResolver {
                     location,
                 );
 
-                if root_value_symbol.is_some() && !c.sym(root_value_symbol).declarations.is_empty()
-                {
-                    is_type_only = c
-                        .sym(root_value_symbol)
-                        .declarations
+                if root_value_symbol.is_some() && !root_value_symbol.declarations().is_empty() {
+                    is_type_only = root_value_symbol
+                        .declarations()
                         .iter()
                         .all(|&d| is_type_only_import_or_export_declaration(d));
                 }
@@ -894,7 +890,7 @@ impl EmitResolver {
             let value_symbol =
                 c.resolve_entity_name(type_name, SymbolFlags::VALUE, true, true, location);
             let mut resolved_value_symbol = value_symbol;
-            if value_symbol.is_some() && c.sym(value_symbol).flags.intersects(SymbolFlags::ALIAS) {
+            if value_symbol.is_some() && value_symbol.flags().intersects(SymbolFlags::ALIAS) {
                 resolved_value_symbol = c.resolve_alias(value_symbol);
             }
 
@@ -907,7 +903,7 @@ impl EmitResolver {
             let type_symbol =
                 c.resolve_entity_name(type_name, SymbolFlags::TYPE, true, true, location);
             let mut resolved_type_symbol = type_symbol;
-            if type_symbol.is_some() && c.sym(type_symbol).flags.intersects(SymbolFlags::ALIAS) {
+            if type_symbol.is_some() && type_symbol.flags().intersects(SymbolFlags::ALIAS) {
                 resolved_type_symbol = c.resolve_alias(type_symbol);
             }
             // In case the value symbol can't be resolved (e.g. because of missing declarations), use type symbol for reachability check.
@@ -948,7 +944,7 @@ impl EmitResolver {
                 return TypeReferenceSerializationKind::UNKNOWN;
             }
 
-            if c.ty(type_).flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
+            if type_.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {
                 TypeReferenceSerializationKind::OBJECT_TYPE
             } else if c.is_type_assignable_to_kind(
                 type_,
@@ -1047,29 +1043,27 @@ impl EmitResolver {
 
         self.with_checker(|c| {
             let s = c.get_symbol_of_declaration(node);
-            if s.is_nil() || c.sym(s).parent.is_nil() {
+            if s.is_nil() || s.parent().is_nil() {
                 return false;
             }
-            let parent = c.sym(s).parent;
-            let parent_type = c.get_declared_type_of_symbol(parent);
+            let parent_type = c.get_declared_type_of_symbol(s.parent());
             if parent_type.is_nil() {
                 return false;
             }
-            let name = c.sym(s).name.clone();
             for base in c.get_base_types(parent_type) {
-                let base_prop = c.get_property_of_type(base, &name);
+                let base_prop = c.get_property_of_type(base, s.name());
                 if base_prop.is_nil() {
                     continue;
                 }
-                if c.sym(base_prop)
-                    .flags
+                if base_prop
+                    .flags()
                     .intersects(SymbolFlags::ACCESSOR | SymbolFlags::METHOD | SymbolFlags::FUNCTION)
                 {
                     return true;
                 }
                 if c.is_readonly_symbol(base_prop) == c.is_readonly_symbol(s)
-                    && (c.sym(s).flags & SymbolFlags::OPTIONAL)
-                        == (c.sym(base_prop).flags & SymbolFlags::OPTIONAL)
+                    && (s.flags() & SymbolFlags::OPTIONAL)
+                        == (base_prop.flags() & SymbolFlags::OPTIONAL)
                 {
                     let s_type = c.get_type_of_symbol(s);
                     let base_type = c.get_type_of_symbol(base_prop);
@@ -1125,9 +1119,9 @@ impl Checker {
                 Node::NIL, /*location*/
             );
         }
-        if symbol.is_some() && self.sym(symbol).flags.intersects(SymbolFlags::ENUM_MEMBER) {
+        if symbol.is_some() && symbol.flags().intersects(SymbolFlags::ENUM_MEMBER) {
             // inline property\index accesses only for const enums
-            let member = self.sym(symbol).value_declaration;
+            let member = symbol.value_declaration();
             if is_enum_const(member.parent()) {
                 return self.get_enum_member_value(member).value;
             }

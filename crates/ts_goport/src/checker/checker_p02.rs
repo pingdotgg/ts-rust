@@ -22,13 +22,12 @@ pub fn create_file_index_map(files: &[Node]) -> FxHashMap<Node, i32> {
 
 impl Checker {
     // Go: checker/checker.go:1162 countGlobalSymbols
-    // PORT: Go reads `len(file.Locals)` directly; the symbol tables live in the
-    // checker's symbol arena, so this is a `Checker` method.
+    // PORT: a Go package function.
     pub fn count_global_symbols(&self, files: &[Node]) -> i32 {
         let mut count = 0;
         for &file in files {
             if !is_external_or_common_js_module(file) {
-                count += self.symbols.len(file.locals()) as i32;
+                count += file.locals().len() as i32;
             }
         }
         count
@@ -190,14 +189,12 @@ impl Checker {
         self.get_declared_type_of_symbol(symbol);
         if self.type_alias_links.get(symbol).type_parameters.len() as i32 != arity {
             if report_errors {
-                let decl = self
-                    .sym(symbol)
-                    .declarations
-                    .iter()
-                    .copied()
+                let decl = symbol
+                    .declarations()
+                    .into_iter()
                     .find(|&d| is_type_alias_declaration(d))
                     .unwrap_or(Node::NIL);
-                let symbol_name = symbol_name(&self.symbols, symbol);
+                let symbol_name = symbol_name(symbol);
                 self.error(
                     decl,
                     diag::Global_type_0_must_have_1_type_parameter_s,
@@ -210,12 +207,12 @@ impl Checker {
     }
 
     // Go: checker/checker.go:1238 GetTypeAliasTypeParameters
-    pub fn get_type_alias_type_parameters(&mut self, symbol: SymbolId) -> Vec<TypeId> {
-        if !self.sym(symbol).flags.intersects(SymbolFlags::TYPE_ALIAS) {
+    pub fn get_type_alias_type_parameters(&mut self, symbol: SymbolId) -> List<TypeId> {
+        if !symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
             panic!("Attempted to fetch type alias parameters for non-type-alias symbol");
         }
         self.get_declared_type_of_symbol(symbol);
-        self.type_alias_links.get(symbol).type_parameters.clone()
+        self.type_alias_links.get(symbol).type_parameters
     }
 
     // Go: checker/checker.go:1246 getGlobalType
@@ -230,18 +227,17 @@ impl Checker {
             },
         );
         if symbol.is_some() {
-            if self
-                .sym(symbol)
-                .flags
+            if symbol
+                .flags()
                 .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
             {
                 let t = self.get_declared_type_of_symbol(symbol);
-                if self.ty(t).as_interface_type().type_parameters().len() as i32 == arity {
+                if t.type_parameters().len() as i32 == arity {
                     return t;
                 }
                 if report_errors {
                     let decl = self.get_global_type_declaration(symbol);
-                    let symbol_name = symbol_name(&self.symbols, symbol);
+                    let symbol_name = symbol_name(symbol);
                     self.error(
                         decl,
                         diag::Global_type_0_must_have_1_type_parameter_s,
@@ -250,7 +246,7 @@ impl Checker {
                 }
             } else if report_errors {
                 let decl = self.get_global_type_declaration(symbol);
-                let symbol_name = symbol_name(&self.symbols, symbol);
+                let symbol_name = symbol_name(symbol);
                 self.error(
                     decl,
                     diag::Global_type_0_must_be_a_class_or_interface_type,
@@ -265,10 +261,9 @@ impl Checker {
     }
 
     // Go: checker/checker.go:1267 getGlobalTypeDeclaration
-    // PORT: Go package function reading `symbol.Declarations`; it needs the
-    // symbol arena, so it is a `Checker` method.
+    // PORT: a Go package function.
     pub fn get_global_type_declaration(&self, symbol: SymbolId) -> Node {
-        for &declaration in &self.sym(symbol).declarations {
+        for declaration in symbol.declarations() {
             match declaration.kind() {
                 SyntaxKind::ClassDeclaration
                 | SyntaxKind::InterfaceDeclaration
@@ -304,15 +299,13 @@ impl Checker {
     // Go: checker/checker.go:1282 initializeClosures
     pub fn initialize_closures(&mut self) {
         self.is_primitive_or_object_or_empty_type = Rc::new(|c: &mut Checker, t: TypeId| -> bool {
-            c.ty(t)
-                .flags
+            t.flags()
                 .intersects(TypeFlags::PRIMITIVE | TypeFlags::NON_PRIMITIVE)
                 || c.is_empty_anonymous_object_type(t)
         });
         self.contains_missing_type = Rc::new(|c: &mut Checker, t: TypeId| -> bool {
             t == c.missing_type
-                || c.ty(t).flags.intersects(TypeFlags::UNION)
-                    && c.ty(t).types()[0] == c.missing_type
+                || t.flags().intersects(TypeFlags::UNION) && t.types()[0] == c.missing_type
         });
         self.is_string_index_signature_only_type = Rc::new(|c: &mut Checker, t: TypeId| -> bool {
             c.is_string_index_signature_only_type_worker(t)
@@ -396,10 +389,9 @@ impl Checker {
         for &file in &files {
             if !is_external_or_common_js_module(file) {
                 // It is an error for a non-external-module (i.e. script) to declare its own `globalThis`.
-                let file_global_this_symbol = self.symbols.get(file.locals(), "globalThis");
+                let file_global_this_symbol = file.locals().get("globalThis");
                 if file_global_this_symbol.is_some() {
-                    let declarations = self.sym(file_global_this_symbol).declarations.clone();
-                    for d in declarations {
+                    for d in file_global_this_symbol.declarations() {
                         self.add_diagnostic(new_diagnostic_for_node(
                             d,
                             diag::Declaration_name_conflicts_with_built_in_global_identifier_0,
@@ -407,11 +399,11 @@ impl Checker {
                         ));
                     }
                 }
-                for symbol in self.symbols.values(file.locals()) {
+                for symbol in file.locals().values() {
                     // We defer merging of global ambient module declarations since they may require other global symbols
                     // and types to be resolved. See https://github.com/microsoft/typescript-go/issues/2953.
-                    if self.sym(symbol).flags.intersects(SymbolFlags::MODULE)
-                        && is_ambient_module_symbol_name(&self.sym(symbol).name)
+                    if symbol.flags().intersects(SymbolFlags::MODULE)
+                        && is_ambient_module_symbol_name(&symbol.name())
                     {
                         ambient_module_symbols.push(symbol);
                     } else {
@@ -434,9 +426,9 @@ impl Checker {
             augmentations.push(source_file_info(file).module_augmentations.clone());
             if file.symbol().is_some() {
                 // Merge in UMD exports with first-in-wins semantics (see #9771)
-                for (name, symbol) in self.symbols.entries(file_bind_data(file).global_exports) {
-                    if self.symbols.get_name(self.globals, &name).is_nil() {
-                        self.symbols.set(self.globals, name, symbol);
+                for (name, symbol) in file_bind_data(file).global_exports.iter() {
+                    if self.globals.get(name).is_nil() {
+                        self.globals.set(&self.heap, name, symbol);
                     }
                 }
             }
@@ -460,29 +452,28 @@ impl Checker {
         let undefined_symbol = self.undefined_symbol;
         let undefined_widening_type = self.undefined_widening_type;
         self.value_symbol_links
-            .get_by_id(&self.symbols, undefined_symbol)
+            .get_by_id(undefined_symbol)
             .resolved_type = undefined_widening_type;
         // Go reads the links of `argumentsSymbol` (which gives it its id)
         // before it gets `IArguments` (checker.go:1382): Go makes the calls
         // of an assignment in lexical order, so the left side comes first.
         let arguments_symbol = self.arguments_symbol;
-        self.value_symbol_links
-            .get_by_id(&self.symbols, arguments_symbol);
+        self.value_symbol_links.get_by_id(arguments_symbol);
         let iarguments_type =
             self.get_global_type("IArguments", 0 /*arity*/, true /*reportErrors*/);
         self.value_symbol_links
-            .get_by_id(&self.symbols, arguments_symbol)
+            .get_by_id(arguments_symbol)
             .resolved_type = iarguments_type;
         let unknown_symbol = self.unknown_symbol;
         let error_type = self.error_type;
         self.value_symbol_links
-            .get_by_id(&self.symbols, unknown_symbol)
+            .get_by_id(unknown_symbol)
             .resolved_type = error_type;
         let global_this_symbol = self.global_this_symbol;
         let global_this_object_type =
             self.new_object_type(ObjectFlags::ANONYMOUS, global_this_symbol);
         self.value_symbol_links
-            .get_by_id(&self.symbols, global_this_symbol)
+            .get_by_id(global_this_symbol)
             .resolved_type = global_this_object_type;
         // Initialize special types
         self.global_array_type =
@@ -548,17 +539,15 @@ impl Checker {
 
     // Go: checker/checker.go:1423 mergeGlobalSymbol
     pub fn merge_global_symbol(&mut self, symbol: SymbolId) {
-        let name = self.sym(symbol).name.clone();
-        // PERF: `get_name` finds the name by id with the interner's hash;
-        // `get` hashes and compares the text. Same entry.
-        let global_symbol = self.symbols.get_name(self.globals, &name);
+        let name = symbol.name();
+        let global_symbol = self.globals.get(name);
         let merged;
         if global_symbol.is_some() {
             merged = self.merge_symbol(global_symbol, symbol, false /*unidirectional*/);
         } else {
             merged = self.get_merged_symbol(symbol);
         }
-        self.symbols.set(self.globals, name, merged);
+        self.globals.set(&self.heap, name, merged);
     }
 
     // Go: checker/checker.go:1435 mergePatternAmbientModules
@@ -603,10 +592,10 @@ impl Checker {
             }
         }
         for module in &pattern_ambient_modules {
-            let name = self.sym(module.symbol).name.clone();
-            if self.symbols.get(self.globals, &name).is_some() {
+            let name = module.symbol.name();
+            if self.globals.get(name).is_some() {
                 let merged = self.get_merged_symbol(module.symbol);
-                self.symbols.set(self.globals, name, merged);
+                self.globals.set(&self.heap, name, merged);
             }
         }
         self.pattern_ambient_modules = grouped;
@@ -627,18 +616,16 @@ impl Checker {
     pub fn merge_module_augmentation(&mut self, module_name: Node) {
         let module_node = module_name.parent();
         let module_augmentation_symbol = module_node.symbol();
-        if self.sym(module_augmentation_symbol).declarations[0] != module_node {
+        if module_augmentation_symbol.declarations()[0] != module_node {
             // this is a combined symbol for multiple augmentations within the same file.
             // its symbol already has accumulated information for all declarations
             // so we need to add it just once - do the work only for first declaration
             return;
         }
         if is_global_scope_augmentation(module_node) {
-            let globals = self.globals;
-            let exports = self.sym(module_augmentation_symbol).exports;
             self.merge_symbol_table(
-                globals,
-                exports,
+                self.globals,
+                module_augmentation_symbol.exports(),
                 false,         /*unidirectional*/
                 SymbolId::NIL, /*parent*/
             );
@@ -670,11 +657,7 @@ impl Checker {
             // obtain item referenced by 'export='
             main_module =
                 self.resolve_external_module_symbol(main_module, false /*dontResolveAlias*/);
-            if self
-                .sym(main_module)
-                .flags
-                .intersects(SymbolFlags::NAMESPACE)
-            {
+            if main_module.flags().intersects(SymbolFlags::NAMESPACE) {
                 // If we're merging an augmentation to a pattern ambient module, we want to
                 // perform the merge unidirectionally from the augmentation ('a.foo') to
                 // the pattern ('*.foo'), so that 'getMergedSymbol()' on a.foo gives you
@@ -691,33 +674,31 @@ impl Checker {
                     );
                     // moduleName will be a StringLiteral since this is not `declare global`.
                     let table = get_symbol_table(
-                        &mut self.symbols,
+                        &self.heap,
                         &mut self.pattern_ambient_module_augmentations,
                     );
-                    self.symbols.set(table, module_name.text(), merged);
+                    table.set(&self.heap, module_name.text(), merged);
                     let targets = get_symbol_table(
-                        &mut self.symbols,
+                        &self.heap,
                         &mut self.pattern_ambient_module_augmentation_targets,
                     );
-                    self.symbols.set(targets, module_name.text(), main_module);
+                    targets.set(&self.heap, module_name.text(), main_module);
                 } else {
-                    let main_exports = self.sym(main_module).exports;
-                    let augmentation_exports = self.sym(module_augmentation_symbol).exports;
-                    if self
-                        .symbols
-                        .get(main_exports, INTERNAL_SYMBOL_NAME_EXPORT_STAR)
+                    let augmentation_exports = module_augmentation_symbol.exports();
+                    if main_module
+                        .exports()
+                        .get(INTERNAL_SYMBOL_NAME_EXPORT_STAR)
                         .is_some()
-                        && self.symbols.len(augmentation_exports) != 0
+                        && !augmentation_exports.is_empty()
                     {
                         // We may need to merge the module augmentation's exports into the target symbols of the resolved exports
                         let resolved_exports = self.get_resolved_members_or_exports_of_symbol(
                             main_module,
                             MembersOrExportsResolutionKind::RESOLVED_EXPORTS,
                         );
-                        for (key, value) in self.symbols.entries(augmentation_exports) {
-                            let resolved = self.symbols.get(resolved_exports, &key);
-                            let main_exports = self.sym(main_module).exports;
-                            if resolved.is_some() && self.symbols.get(main_exports, &key).is_nil() {
+                        for (key, value) in augmentation_exports.iter() {
+                            let resolved = resolved_exports.get(key);
+                            if resolved.is_some() && main_module.exports().get(key).is_nil() {
                                 self.merge_symbol(resolved, value, false /*unidirectional*/);
                             }
                         }
@@ -741,11 +722,10 @@ impl Checker {
 
     // Go: checker/checker.go:1519 addUndefinedToGlobalsOrErrorOnRedeclaration
     pub fn add_undefined_to_globals_or_error_on_redeclaration(&mut self) {
-        let name = self.sym(self.undefined_symbol).name.clone();
-        let target_symbol = self.symbols.get(self.globals, &name);
+        let name = self.undefined_symbol.name();
+        let target_symbol = self.globals.get(name);
         if target_symbol.is_some() {
-            let declarations = self.sym(target_symbol).declarations.clone();
-            for declaration in declarations {
+            for declaration in target_symbol.declarations() {
                 if !is_type_declaration(declaration) {
                     self.add_diagnostic(create_diagnostic_for_node(
                         declaration,
@@ -755,8 +735,7 @@ impl Checker {
                 }
             }
         } else {
-            let undefined_symbol = self.undefined_symbol;
-            self.symbols.set(self.globals, name, undefined_symbol);
+            self.globals.set(&self.heap, name, self.undefined_symbol);
         }
     }
 
@@ -1002,7 +981,7 @@ impl Checker {
                 // Check if we're in an instance method and look for a relevant instance member.
                 if location == container && !is_static(location) {
                     let declared_type = self.get_declared_type_of_symbol(class_symbol);
-                    let instance_type = self.ty(declared_type).as_interface_type().this_type;
+                    let instance_type = declared_type.this_type();
                     // TODO: GH#18217
                     if self.get_property_of_type(instance_type, name).is_some() {
                         self.error(
@@ -1081,7 +1060,7 @@ impl Checker {
         let suggestion =
             self.get_suggested_symbol_for_nonexistent_symbol(error_location, name, meaning);
         if suggestion.is_some() && {
-            let value_declaration = self.sym(suggestion).value_declaration;
+            let value_declaration = suggestion.value_declaration();
             !(value_declaration.is_some()
                 && is_ambient_module(value_declaration)
                 && is_global_scope_augmentation(value_declaration))
@@ -1104,7 +1083,7 @@ impl Checker {
                 message,
                 args![declaration_name, suggestion_name],
             );
-            let value_declaration = self.sym(suggestion).value_declaration;
+            let value_declaration = suggestion.value_declaration();
             if value_declaration.is_some() {
                 diagnostic.add_related_info(Some(new_diagnostic_for_node(
                     value_declaration,
@@ -1366,7 +1345,7 @@ impl Checker {
         }
         if is_type_literal_node(node) && node.members().len() == 1 {
             let t = self.get_declared_type_of_symbol(symbol);
-            return self.ty(t).flags.intersects(TypeFlags::UNION)
+            return t.flags().intersects(TypeFlags::UNION)
                 && self.all_types_assignable_to_kind_ex(
                     t,
                     TypeFlags::STRING_OR_NUMBER_LITERAL,
@@ -1395,7 +1374,7 @@ impl Checker {
                 false, /*excludeGlobals*/
             );
             let symbol = self.resolve_symbol(resolved);
-            if symbol.is_some() && !self.sym(symbol).flags.intersects(SymbolFlags::NAMESPACE) {
+            if symbol.is_some() && !symbol.flags().intersects(SymbolFlags::NAMESPACE) {
                 self.error(
                     error_location,
                     diag::X_0_refers_to_a_value_but_is_being_used_as_a_type_here_Did_you_mean_typeof_0,
@@ -1435,9 +1414,8 @@ impl Checker {
     // Go: checker/checker.go:1830 getPrimitiveTypeAliasSuggestions
     // PORT: Go builds the six transient suggestion symbols once per process
     // (`sync.OnceValue`) and yields those whose builtin name is present in
-    // `symbols`, in random map order. Symbols live in the checker's arena
-    // here, so they are created in this checker on each call, in the listed
-    // order, and only for builtins that are present.
+    // `symbols`, in random map order. Here each call makes them, in the
+    // listed order, and only for builtins that are present.
     pub fn get_primitive_type_alias_suggestions(&mut self, symbols: SymbolTable) -> Vec<SymbolId> {
         const PRIMITIVE_TYPE_ALIAS_SUGGESTIONS: [(&str, &str); 6] = [
             ("string", "String"),
@@ -1449,11 +1427,12 @@ impl Checker {
         ];
         let mut result = Vec::new();
         for (primitive, builtin) in PRIMITIVE_TYPE_ALIAS_SUGGESTIONS {
-            if self.symbols.get(symbols, builtin).is_some() {
-                result.push(
-                    self.symbols
-                        .new_symbol(SymbolFlags::TYPE_ALIAS | SymbolFlags::TRANSIENT, primitive),
-                );
+            if symbols.get(builtin).is_some() {
+                result.push(SymbolId::new(
+                    &self.heap,
+                    SymbolFlags::TYPE_ALIAS | SymbolFlags::TRANSIENT,
+                    primitive,
+                ));
             }
         }
         result
@@ -1521,7 +1500,7 @@ impl Checker {
         let mut candidates = if memo.is_some() {
             Vec::new()
         } else {
-            self.symbols.values(symbols)
+            symbols.values().collect()
         };
         let table_len = candidates.len();
         if meaning.intersects(SymbolFlags::GLOBAL_LOOKUP) {
@@ -1636,15 +1615,13 @@ impl Checker {
         // PERF: the text of `symbol_name` without its `String` copy. Both
         // sources (a private identifier's text and the interned symbol name)
         // live until the process ends.
-        let candidate_name: &'static str = {
-            let s = self.sym(candidate);
-            if s.value_declaration.is_some()
-                && is_private_identifier_class_element_declaration(s.value_declaration)
-            {
-                s.value_declaration.name().text()
-            } else {
-                s.name.as_str()
-            }
+        let value_declaration = candidate.value_declaration();
+        let candidate_name: &'static str = if value_declaration.is_some()
+            && is_private_identifier_class_element_declaration(value_declaration)
+        {
+            value_declaration.name().text()
+        } else {
+            candidate.name().as_str()
         };
         // PORT: Go compares the first byte with '\xFE', which is
         // INTERNAL_SYMBOL_NAME_PREFIX in the port form.
@@ -1654,12 +1631,12 @@ impl Checker {
         {
             return "";
         }
-        if self.sym(candidate).flags.intersects(meaning) {
+        if candidate.flags().intersects(meaning) {
             return candidate_name;
         }
-        if self.sym(candidate).flags.intersects(SymbolFlags::ALIAS) {
+        if candidate.flags().intersects(SymbolFlags::ALIAS) {
             let alias = self.try_resolve_alias(candidate);
-            if alias.is_some() && self.sym(alias).flags.intersects(meaning) {
+            if alias.is_some() && alias.flags().intersects(meaning) {
                 return candidate_name;
             }
             // `try_resolve_alias` gives nil only while the alias is being resolved.
@@ -1678,7 +1655,7 @@ impl Checker {
         associated_declaration_for_containing_initializer_or_binding_name: Node,
         within_deferred_context: bool,
     ) {
-        let name = self.sym(result).name.clone();
+        let name = result.name();
         let is_in_external_module = last_location.is_some()
             && is_source_file(last_location)
             && is_external_or_common_js_module(last_location);
@@ -1699,7 +1676,7 @@ impl Checker {
                     && (meaning & SymbolFlags::VALUE) == SymbolFlags::VALUE)
         {
             let export_or_local_symbol = self.get_export_symbol_of_value_symbol_if_exported(result);
-            if self.sym(export_or_local_symbol).flags.intersects(
+            if export_or_local_symbol.flags().intersects(
                 SymbolFlags::BLOCK_SCOPED_VARIABLE | SymbolFlags::CLASS | SymbolFlags::ENUM,
             ) {
                 self.check_resolved_block_scoped_variable(export_or_local_symbol, error_location);
@@ -1710,8 +1687,7 @@ impl Checker {
             && (meaning & SymbolFlags::VALUE) == SymbolFlags::VALUE
             && !error_location.flags().intersects(NodeFlags::JS_DOC)
         {
-            let merged = self.get_merged_symbol(result);
-            let declarations = self.sym(merged).declarations.clone();
+            let declarations = self.get_merged_symbol(result).declarations();
             if !declarations.is_empty()
                 && declarations.iter().all(|&d| {
                     is_namespace_export_declaration(d)
@@ -1743,15 +1719,12 @@ impl Checker {
                     args![declaration_name_to_string(assoc.name())],
                 );
             } else {
-                let candidate_value_declaration = self.sym(candidate).value_declaration;
+                let candidate_value_declaration = candidate.value_declaration();
                 if candidate_value_declaration.is_some()
                     && candidate_value_declaration.pos() > assoc.pos()
                     && root.parent().locals().is_some()
-                    && {
-                        let candidate_name = self.sym(candidate).name.clone();
-                        self.get_symbol(root.parent().locals(), &candidate_name, meaning)
-                            == candidate
-                    }
+                    && self.get_symbol(root.parent().locals(), candidate.name(), meaning)
+                        == candidate
                 {
                     self.error(
                         error_location,
@@ -1766,8 +1739,8 @@ impl Checker {
         }
         if error_location.is_some()
             && meaning.intersects(SymbolFlags::VALUE)
-            && self.sym(result).flags.intersects(SymbolFlags::ALIAS)
-            && !self.sym(result).flags.intersects(SymbolFlags::VALUE)
+            && result.flags().intersects(SymbolFlags::ALIAS)
+            && !result.flags().intersects(SymbolFlags::VALUE)
             && !is_valid_type_only_alias_use_site(error_location)
         {
             let type_only_declaration =
@@ -1803,19 +1776,16 @@ impl Checker {
             && is_in_external_module
             && (meaning & SymbolFlags::VALUE) == SymbolFlags::VALUE
         {
-            let globals = self.globals;
-            let is_global = self.get_symbol(globals, &name, meaning) == result;
+            let is_global = self.get_symbol(self.globals, name, meaning) == result;
             let mut non_value_symbol = SymbolId::NIL;
             if is_global && is_source_file(last_location) {
                 non_value_symbol =
-                    self.get_symbol(last_location.locals(), &name, !SymbolFlags::VALUE);
+                    self.get_symbol(last_location.locals(), name, !SymbolFlags::VALUE);
             }
             if non_value_symbol.is_some() {
-                let import_decl = self
-                    .sym(non_value_symbol)
-                    .declarations
-                    .iter()
-                    .copied()
+                let import_decl = non_value_symbol
+                    .declarations()
+                    .into_iter()
                     .find(|&d| {
                         node_kind_is(
                             d,
@@ -1841,7 +1811,7 @@ impl Checker {
 
     // Go: checker/checker.go:1955 checkResolvedBlockScopedVariable
     pub fn check_resolved_block_scoped_variable(&mut self, result: SymbolId, error_location: Node) {
-        let result_flags = self.sym(result).flags;
+        let result_flags = result.flags();
         debug_assert!(
             result_flags.intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE)
                 || result_flags.intersects(SymbolFlags::CLASS)
@@ -1855,11 +1825,9 @@ impl Checker {
             return;
         }
         // Block-scoped variables cannot be used before their definition
-        let declaration = self
-            .sym(result)
-            .declarations
-            .iter()
-            .copied()
+        let declaration = result
+            .declarations()
+            .into_iter()
             .find(|&d| is_block_or_catch_scoped(d) || is_class_like(d) || is_enum_declaration(d))
             .unwrap_or(Node::NIL);
         if declaration.is_nil() {

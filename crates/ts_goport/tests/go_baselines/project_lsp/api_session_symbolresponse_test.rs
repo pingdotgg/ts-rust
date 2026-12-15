@@ -1,14 +1,10 @@
 //! Port of Go `internal/api/session_symbolresponse_test.go` (ts#64518).
 //!
 //! PORT: Go hands `newSymbolResponse` a bare `*ast.Symbol` and uses a
-//! `snapshotData` with no snapshot. Here a symbol is an id in a symbol
-//! arena, a snapshot data holds a snapshot, and its registry holds the
-//! checker of each symbol. So the tests that need a snapshot data use the
-//! snapshot and the API checker of a session with one project
-//! (`TestSession`). The file-owned answers read the binder lineage
-//! (`program::lineage_for_checker`), as `handle_get_symbol_of_declaration`
-//! does. A test file binds outside a program, so each test runs in a child
-//! process (`child_test!`).
+//! `snapshotData` with no snapshot. Here a snapshot data holds a snapshot,
+//! so the tests that need one use the snapshot of a session with one project
+//! (`TestSession`). A test file binds outside a program, so each test runs
+//! in a child process (`child_test!`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -19,7 +15,7 @@ use ts_goport::api::{
 };
 use ts_goport::ast::ContentMapperSourceFileInfo;
 use ts_goport::checker::Checker;
-use ts_goport::core::{Node, Symbol};
+use ts_goport::core::Node;
 use ts_goport::flags::{ScriptKind, SymbolFlags};
 use ts_goport::frontend::json::json_marshal;
 use ts_goport::frontend::parser::{self, ParsedSourceFile, SourceFileParseOptions};
@@ -57,8 +53,7 @@ fn parse(file_name: &str, text: &'static str) -> Rc<ParsedSourceFile> {
 }
 
 /// Go `binder.BindSourceFile(file)`.
-/// PORT: the file is published with no program, then bound into the
-/// binder lineage.
+/// PORT: the file is published with no program, then bound.
 fn bind(file: &ParsedSourceFile) {
     program::publish_parsed_files("/");
     program::bind_file_outside_program(file.root);
@@ -114,10 +109,8 @@ impl TestSession {
         }
     }
 
-    /// The project's API checker, caught up to the binder lineage, so it
-    /// reads the files that the test bound.
+    /// The project's API checker.
     fn checker(&self) -> &Rc<RefCell<Checker>> {
-        program::catch_up_checker(&mut self.setup.checker.borrow_mut().symbols);
         &self.setup.checker
     }
 
@@ -133,6 +126,7 @@ impl TestSession {
             symbol_registry: Default::default(),
             symbol_canonical_projects: Default::default(),
             project_registries: Default::default(),
+            checkers: Default::default(),
         }
     }
 
@@ -152,10 +146,8 @@ child_test! {
     // Go: session_symbolresponse_test.go:37 TestFileSymbolResponseSerializesDescriptorOnce
     fn file_symbol_response_serializes_descriptor_once() {
         let source_file = parse_and_bind("/file.ts", "class C { property = 1 }");
-        let symbols = program::lineage_for_checker();
 
-        let response =
-            api::new_file_symbol_response(&symbols, first_statement(&source_file).symbol());
+        let response = api::new_file_symbol_response(first_statement(&source_file).symbol());
         let encoded = json_marshal(&response, &[]).unwrap_or_else(|err| panic!("{err:?}"));
         assert_eq!(encoded.matches(r#""contentHash""#).count(), 1, "{encoded}");
     }
@@ -169,11 +161,7 @@ child_test! {
         let sd = session.new_test_snapshot_data();
 
         let response = sd
-            .new_symbol_response(
-                session.checker(),
-                first_statement(&source_file).symbol(),
-                &tsconfig(),
-            )
+            .new_symbol_response(first_statement(&source_file).symbol(), &tsconfig())
             .expect("a symbol response");
         assert_eq!(response.reference.kind, SymbolOwnerKind::FILE);
         assert_eq!(sd.symbol_registry.borrow().len(), 0);
@@ -189,21 +177,15 @@ child_test! {
         let class = first_statement(&source_file);
         let session = TestSession::new();
         let checker = session.checker();
-        let symbol = checker.borrow_mut().symbols.push_symbol(Symbol {
-            flags: SymbolFlags::CLASS | SymbolFlags::TRANSIENT,
-            name: "C".into(),
-            declarations: vec![class].into(),
-            ..Default::default()
-        });
+        let symbol = checker.borrow_mut().new_symbol(SymbolFlags::CLASS, "C");
+        symbol.set_declarations(checker.borrow().list(&[class]));
         let sd = session.new_test_snapshot_data();
 
         let response = sd
-            .new_symbol_response(checker, symbol, &tsconfig())
+            .new_symbol_response(symbol, &tsconfig())
             .expect("a symbol response");
         assert_eq!(response.reference.kind, SymbolOwnerKind::SNAPSHOT);
-        let (resolved_checker, resolved) =
-            nil_error(sd.resolve_symbol_handle(response.reference.id));
-        assert!(Rc::ptr_eq(&resolved_checker, checker));
+        let resolved = nil_error(sd.resolve_symbol_handle(response.reference.id));
         assert_eq!(resolved, symbol);
         session.close();
     }
@@ -213,11 +195,10 @@ child_test! {
     // Go: session_symbolresponse_test.go:77 TestSymbolReferencesIdentifyOwnerWithoutDescriptor
     fn symbol_references_identify_owner_without_descriptor() {
         let source_file = parse_and_bind("/file.ts", CLASS_TEXT);
-        let symbols = program::lineage_for_checker();
         let class = first_statement(&source_file).symbol();
 
-        let reference = api::new_symbol_reference(&symbols, class).expect("a reference");
-        assert_eq!(reference.id, api::symbol_handle(&symbols, class));
+        let reference = api::new_symbol_reference(class).expect("a reference");
+        assert_eq!(reference.id, api::symbol_handle(class));
         assert_eq!(
             reference.file,
             api::source_file_node_id(source_file.root).to_string()
@@ -226,8 +207,8 @@ child_test! {
         assert!(!encoded.contains("contentHash"), "{encoded}");
 
         // A file-owned symbol's relationships are references into the same file.
-        let member = symbols.get(symbols.sym(class).members, "property");
-        let response = api::new_file_symbol_response(&symbols, member);
+        let member = class.members().get("property");
+        let response = api::new_file_symbol_response(member);
         assert_eq!(response.parent, Some(reference));
     }
 }
@@ -243,23 +224,19 @@ child_test! {
         bind(&source_file);
         let class = first_statement(&source_file).symbol();
         let session = TestSession::new();
-        let checker = session.checker();
         let sd = session.new_test_snapshot_data();
 
         let response = sd
-            .new_symbol_response(checker, class, &tsconfig())
+            .new_symbol_response(class, &tsconfig())
             .expect("a symbol response");
         assert_eq!(response.reference.kind, SymbolOwnerKind::SNAPSHOT);
         assert!(response.reference.file.is_none());
         assert_eq!(response.reference.snapshot, SnapshotID(1));
-        let (_, resolved) = nil_error(sd.resolve_symbol_handle(response.reference.id));
+        let resolved = nil_error(sd.resolve_symbol_handle(response.reference.id));
         assert_eq!(resolved, class);
 
-        let reference = {
-            let symbols = &checker.borrow().symbols;
-            let member = symbols.get(symbols.sym(class).members, "property");
-            api::new_symbol_reference(symbols, member).expect("a reference")
-        };
+        let reference =
+            api::new_symbol_reference(class.members().get("property")).expect("a reference");
         assert_eq!(reference.file, "");
         session.close();
     }

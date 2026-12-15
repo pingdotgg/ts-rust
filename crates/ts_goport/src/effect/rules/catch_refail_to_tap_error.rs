@@ -40,12 +40,7 @@ fn run_catch_refail_to_tap_error(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnosti
                 continue;
             };
             if input.e.is_nil()
-                || ctx
-                    .tp
-                    .checker
-                    .ty(input.e)
-                    .flags
-                    .intersects(TypeFlags::NEVER)
+                || input.e.flags().intersects(TypeFlags::NEVER)
                 || !catch_handler_refails_original_error(ctx.tp, step.args[0])
             {
                 continue;

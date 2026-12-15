@@ -485,12 +485,7 @@ impl LanguageService {
                 if can_have_symbol(decl) {
                     let symbol = decl.symbol();
                     if symbol.is_some() {
-                        // PORT: Go reads the binder symbol through its pointer,
-                        // without a checker. The binder symbols of the
-                        // current program are `program::bound_symbols`.
-                        let symbols = crate::program::bound_symbols();
-                        let declarations: Vec<Node> = symbols.sym(symbol).declarations.to_vec();
-                        for d in declarations {
+                        for d in symbol.declarations() {
                             if node_test(d) {
                                 'outer: for c in get_children_from_non_js_doc_node(d, source_file) {
                                     for &k in keywords {

@@ -48,7 +48,6 @@ impl SourceFileForSpecifierGeneration for Node {
 pub trait CheckerShape {
     fn get_symbol_at_location(&mut self, node: Node) -> SymbolId;
     fn get_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId;
-    fn symbols(&self) -> &SymbolArena;
 }
 
 impl CheckerShape for Checker {
@@ -58,10 +57,6 @@ impl CheckerShape for Checker {
 
     fn get_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         Checker::get_aliased_symbol(self, symbol)
-    }
-
-    fn symbols(&self) -> &SymbolArena {
-        &self.symbols
     }
 }
 

@@ -16,26 +16,12 @@ use crate::frontend::scanner::scanner_p1::{RUNE_ERROR, utf8_decode_last_rune_in_
 // (`p.Write(node, file, w, nil)`), so the handle is
 // `Rc<RefCell<DisplayPartsWriter>>` (`new_display_parts_writer`). It coerces
 // to the printer's `Rc<RefCell<dyn EmitTextWriter>>`.
-//
-// PORT: `WriteSymbol` classifies the run from the symbol flags
-// (`classificationForSymbol`). The printer calls it while the caller holds
-// the checker, and the flags live in the checker's symbol arena. So
-// `write_symbol` adds the run with an empty classification and records the
-// run index and the symbol in `symbol_runs`; `get_runs(c)` fills in the
-// classification with the checker. The plain string does not depend on the
-// classification. The runs equal Go's when the symbol flags and the first
-// declaration do not change between printing and `get_runs`; the checker
-// sets both when it makes or merges a symbol, before the language service
-// prints it.
 #[derive(Clone, Debug, Default)]
 pub struct DisplayPartsWriter {
     pub builder: String,
     pub runs: Vec<lsproto::VSClassifiedTextRun>,
     pub vs_capability: bool,
     pub last_written: String,
-    /// PORT: runs made by `write_symbol` whose classification `get_runs`
-    /// computes: `(index in runs, symbol)`.
-    pub symbol_runs: Vec<(usize, SymbolId)>,
 }
 
 // Go: ls/displaypartswriter.go:26 newDisplayPartsWriter
@@ -75,19 +61,10 @@ impl DisplayPartsWriter {
 
     // Go: ls/displaypartswriter.go:50 WriteFrom
     // WriteFrom copies the accumulated content from another displayPartsWriter.
-    // PORT: Go appends `other.GetRuns()`; the runs of `other` that still wait
-    // for their symbol classification move along with their new index.
     pub fn write_from(&mut self, other: &DisplayPartsWriter) {
         self.builder.push_str(&other.string());
         if self.vs_capability {
-            let offset = self.runs.len();
-            self.runs.extend(other.runs.iter().cloned());
-            self.symbol_runs.extend(
-                other
-                    .symbol_runs
-                    .iter()
-                    .map(|&(index, symbol)| (offset + index, symbol)),
-            );
+            self.runs.extend(other.get_runs());
         }
         if !other.last_written.is_empty() {
             self.last_written = other.last_written.clone();
@@ -95,16 +72,9 @@ impl DisplayPartsWriter {
     }
 
     // Go: ls/displaypartswriter.go:60 GetRuns
-    // PORT: takes the checker to classify the `write_symbol` runs (see the
-    // struct comment). Go returns the shared run pointers; this returns
-    // copies.
-    pub fn get_runs(&self, c: &Checker) -> Vec<lsproto::VSClassifiedTextRun> {
-        let mut runs = self.runs.clone();
-        for &(index, symbol) in &self.symbol_runs {
-            runs[index].classification_type_name =
-                classification_for_symbol(&c.symbols, symbol).0.to_string();
-        }
-        runs
+    // PORT: Go returns the shared run pointers; this returns copies.
+    pub fn get_runs(&self) -> Vec<lsproto::VSClassifiedTextRun> {
+        self.runs.clone()
     }
 }
 
@@ -119,7 +89,6 @@ impl EmitTextWriter for DisplayPartsWriter {
         self.last_written = String::new();
         self.builder.clear();
         self.runs = Vec::new();
-        self.symbol_runs = Vec::new();
     }
 
     // Go: ls/displaypartswriter.go:74 DecreaseIndent
@@ -240,19 +209,9 @@ impl EmitTextWriter for DisplayPartsWriter {
     }
 
     // Go: ls/displaypartswriter.go:157 WriteSymbol
-    // PORT: Go classifies here (`classificationForSymbol(symbol)`). A nil
-    // symbol classifies as text without the checker; any other symbol is
-    // classified by `get_runs` (see the struct comment).
     fn write_symbol(&mut self, text: &str, symbol: SymbolId) {
-        if symbol.is_nil() {
-            self.add_run(lsproto::ClassificationTypeName::TEXT, text);
-            return;
-        }
-        let index = self.runs.len();
-        self.add_run(lsproto::ClassificationTypeName::default(), text);
-        if self.runs.len() > index {
-            self.symbol_runs.push((index, symbol));
-        }
+        let classification = classification_for_symbol(symbol);
+        self.add_run(classification, text);
     }
 
     // Go: ls/displaypartswriter.go:162 WriteTrailingSemicolon
@@ -264,18 +223,13 @@ impl EmitTextWriter for DisplayPartsWriter {
 // Go: ls/displaypartswriter.go:168 classificationForSymbol
 // classificationForSymbol determines the Roslyn classification type name based on a symbol's flags.
 // Matches the Strada translation chain: displayPartKind() → GetClassificationName().
-// PORT: Go reads the symbol through its pointer; `symbols` is the arena that
-// holds it (the checker's).
-pub fn classification_for_symbol(
-    symbols: &SymbolArena,
-    symbol: SymbolId,
-) -> lsproto::ClassificationTypeName {
+pub fn classification_for_symbol(symbol: SymbolId) -> lsproto::ClassificationTypeName {
     if symbol.is_nil() {
         return lsproto::ClassificationTypeName::TEXT;
     }
-    let flags = symbols.sym(symbol).flags;
+    let flags = symbol.flags();
     if flags.intersects(SymbolFlags::VARIABLE) {
-        if is_first_declaration_of_symbol_parameter(symbols, symbol) {
+        if is_first_declaration_of_symbol_parameter(symbol) {
             return lsproto::ClassificationTypeName::PARAMETER_NAME;
         }
         lsproto::ClassificationTypeName::LOCAL_NAME
@@ -312,8 +266,8 @@ pub fn classification_for_symbol(
 
 // Go: ls/displaypartswriter.go:211 isFirstDeclarationOfSymbolParameter
 // isFirstDeclarationOfSymbolParameter checks if the symbol's first declaration is a parameter.
-pub fn is_first_declaration_of_symbol_parameter(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    let declarations = &symbols.sym(symbol).declarations;
+pub fn is_first_declaration_of_symbol_parameter(symbol: SymbolId) -> bool {
+    let declarations = symbol.declarations();
     if declarations.is_empty() {
         return false;
     }

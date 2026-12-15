@@ -506,7 +506,7 @@ impl LanguageService {
         user_preferences: &modulespecifiers::UserPreferences,
     ) -> String {
         let imported_module_symbol = checker.get_symbol_at_location_exported(import_literal);
-        if is_ambient_module_symbol(&checker.symbols, imported_module_symbol) {
+        if is_ambient_module_symbol(imported_module_symbol) {
             return String::new();
         }
 
@@ -712,15 +712,12 @@ pub fn relative_import_path_from_directory(
 }
 
 // Go: ls/file_rename.go:399 isAmbientModuleSymbol
-// PORT: Go reads `symbol.Declarations` without a checker; the symbol arena
-// is the first parameter, as for ast helpers that take a symbol.
-pub fn is_ambient_module_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
+pub fn is_ambient_module_symbol(symbol: SymbolId) -> bool {
     if symbol.is_nil() {
         return false;
     }
-    symbols
-        .sym(symbol)
-        .declarations
+    symbol
+        .declarations()
         .iter()
         .any(|&declaration| is_module_with_string_literal_name(declaration))
 }

@@ -353,7 +353,7 @@ fn get_missing_members(
 
     let mut class_members = SymbolTable::NIL;
     if class_declaration.symbol().is_some() {
-        class_members = type_checker.sym(class_declaration.symbol()).members;
+        class_members = class_declaration.symbol().members();
     }
 
     let mut missing_members: Vec<SymbolId> = Vec::new();
@@ -362,8 +362,8 @@ fn get_missing_members(
             if symbol.is_nil() {
                 continue;
             }
-            let name = type_checker.sym(symbol).name.as_str();
-            if class_members.is_some() && type_checker.symbols.get(class_members, name).is_some() {
+            let name = symbol.name().as_str();
+            if class_members.is_some() && class_members.get(name).is_some() {
                 continue;
             }
             if inherited_members.get(name).is_some_and(|s| s.is_some())
@@ -383,8 +383,8 @@ fn get_missing_members(
 
 // Go: ls/codeactions_fixclassincorrectlyimplementsinterface.go:209 getInheritedMembers
 // PORT: Go returns a new `ast.SymbolTable` that only `getMissingMembers`
-// reads by name. A local `FxHashMap<String, SymbolId>` stands for it, so no
-// table is added to the checker's symbol arena.
+// reads by name. A local `FxHashMap<String, SymbolId>` stands for it, so the
+// table does not stay in the memory of the checker.
 fn get_inherited_members(
     type_checker: &mut Checker,
     class_declaration: Node,
@@ -406,7 +406,7 @@ fn get_inherited_members(
         }
         let flags = type_checker.get_declaration_modifier_flags_from_symbol_exported(symbol);
         if !flags.intersects(ModifierFlags::PRIVATE) {
-            inherited_members.insert(type_checker.sym(symbol).name.as_str().to_string(), symbol);
+            inherited_members.insert(symbol.name().to_string(), symbol);
         }
     }
     inherited_members

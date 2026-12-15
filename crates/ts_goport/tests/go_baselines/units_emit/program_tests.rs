@@ -610,13 +610,18 @@ fn test_lazy_js_doc_link_marks_its_target_used() {
     );
 }
 
-// PORT: no Go test (followups22, R169 reviewer on basetype1). The test
-// above runs in a multi-program process (the test harness registers its
-// programs as versions), where a list of more than 3 base types is an owned
-// list that `SharedList::detach` does not read in place. This one installs
-// its program as `tsc` does (`program::load`, one program in the process),
-// so such a list is in the checker arena, and the `has_base_type` walk reads
-// it in place. The answers must be Go `hasBaseType`'s (checker.go:19987).
+/// The base types of the class, interface or tuple `t`, or `None` before Go
+/// `getBaseTypes` ran for it.
+fn resolved_base_types(t: TypeId) -> Option<Vec<TypeId>> {
+    let has_base_types = ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::TUPLE;
+    (t.object_flags().intersects(has_base_types) && t.as_interface_type().base_types_resolved())
+        .then(|| t.as_interface_type().resolved_base_types().to_vec())
+}
+
+// PORT: no Go test (followups22, R169 reviewer on basetype1). As
+// `test_has_base_type_reads_resolved_base_types_in_place`, but this one
+// installs its program as `tsc` does (`program::load`, one program in the
+// process). The answers must be Go `hasBaseType`'s (checker.go:19987).
 #[test]
 fn test_has_base_type_reads_arena_base_types_in_place() {
     in_child(
@@ -651,19 +656,13 @@ fn test_has_base_type_reads_arena_base_types_in_place() {
                 // Resolve the base types first, so each step of the walk
                 // reads them in place.
                 for t in [a, i, b, cc, j, k, l] {
-                    c.get_base_types_shared(t);
+                    c.get_base_types(t);
                 }
                 for (t, bases) in [(k, vec![a, b, cc, i]), (l, vec![k, a, b, cc])] {
-                    let mut buf = Default::default();
-                    let list = c.ty(t).resolved_base_types().expect("resolved");
-                    assert_eq!(
-                        list.detach(&mut buf),
-                        Some(&bases[..]),
-                        "base types of {t:?} in the checker arena"
-                    );
+                    assert_eq!(resolved_base_types(t), Some(bases), "base types of {t:?}");
                 }
-                // L -> K -> I and L -> K -> C -> B -> A, through two arena
-                // lists. J is no base of either.
+                // L -> K -> I and L -> K -> C -> B -> A. J is no base of
+                // either.
                 assert!(c.has_base_type(l, i));
                 assert!(c.has_base_type(l, a));
                 assert!(c.has_base_type(l, k));
@@ -677,12 +676,9 @@ fn test_has_base_type_reads_arena_base_types_in_place() {
 }
 
 // PORT: no Go test (basetype1). `has_base_type` (Go `hasBaseType`,
-// checker.go:19987) reads resolved base types in place with
-// `Type::resolved_base_types` and calls `get_base_types_shared` (Go
-// `getBaseTypes`, checker.go:19603) only for a type whose base types are
-// not resolved yet. The in-place read must be `None` before resolution, so
-// the walk still runs `getBaseTypes` and its side effects in Go's order,
-// and must equal `get_base_types_shared` after it.
+// checker.go:19987) must run Go `getBaseTypes` (checker.go:19603) for each
+// type that it visits, with its side effects in Go's order, and no other
+// type gets its base types resolved.
 #[test]
 fn test_has_base_type_reads_resolved_base_types_in_place() {
     in_child(
@@ -736,56 +732,51 @@ fn test_has_base_type_reads_resolved_base_types_in_place() {
                     .name();
                 let t_symbol = c.get_symbol_at_location_exported(t_name);
                 let t_type = c.get_type_of_symbol(t_symbol);
-                let tuple = c.ty(t_type).target();
-                let resolved =
-                    |c: &Checker, t: TypeId| c.ty(t).resolved_base_types().map(|l| l.to_vec());
+                let tuple = t_type.target();
                 for t in [a, i, b, j, cc, g, h, k, tuple] {
                     assert_eq!(
-                        resolved(c, t),
+                        resolved_base_types(t),
                         None,
                         "base types of {t:?} resolved too early"
                     );
                 }
-                // A type that is not a class, interface or tuple: no
-                // in-place read, and `getBaseTypes` gives nil.
-                assert_eq!(resolved(c, c.string_type), None);
-                assert!(c.get_base_types_shared(c.string_type).is_empty());
+                // A type that is not a class, interface or tuple:
+                // `getBaseTypes` gives nil.
+                assert!(c.get_base_types(c.string_type).is_empty());
 
                 // C -> B -> A. The walk resolves C's base types; the
                 // circularity check in Go `resolveBaseTypesOfClass`
                 // (`hasBaseType(B, C)`, checker.go:19696) resolves B's and A's,
                 // so the walk then reads B's in place.
                 assert!(c.has_base_type(cc, a));
-                assert_eq!(resolved(c, cc), Some(vec![b]));
-                assert_eq!(resolved(c, b), Some(vec![a]));
+                assert_eq!(resolved_base_types(cc), Some(vec![b]));
+                assert_eq!(resolved_base_types(b), Some(vec![a]));
                 assert!(!c.has_base_type(a, cc));
-                assert_eq!(resolved(c, a), Some(Vec::new()));
+                assert_eq!(resolved_base_types(a), Some(Vec::new()));
                 // The second walk takes the in-place read for C and B.
                 assert!(!c.has_base_type(cc, i));
-                assert_eq!(resolved(c, i), None);
+                assert_eq!(resolved_base_types(i), None);
                 assert!(c.has_base_type(j, i));
-                assert_eq!(resolved(c, j), Some(vec![b, i]));
+                assert_eq!(resolved_base_types(j), Some(vec![b, i]));
                 // H's base is the reference G<string>; its target is G.
                 assert!(c.has_base_type(h, g));
                 assert!(!c.has_base_type(g, h));
-                let h_bases = resolved(c, h).expect("base types of H");
+                let h_bases = resolved_base_types(h).expect("base types of H");
                 assert_eq!(h_bases.len(), 1);
                 assert_ne!(h_bases[0], g);
                 assert_eq!(c.get_target_type(h_bases[0]), g);
                 assert!(c.has_base_type(t_type, c.global_array_type));
                 // More base types than an inline list holds.
                 assert!(c.has_base_type(k, i));
-                assert_eq!(resolved(c, k), Some(vec![a, b, cc, i]));
+                assert_eq!(resolved_base_types(k), Some(vec![a, b, cc, i]));
 
                 for t in [a, b, j, cc, g, h, k, tuple] {
-                    let shared = c.get_base_types_shared(t).to_vec();
-                    assert_eq!(resolved(c, t), Some(shared.clone()), "base types of {t:?}");
-                    let mut buf = Default::default();
-                    let list = c.ty(t).resolved_base_types().expect("resolved");
-                    // `None` only for an owned list (a multi-program process).
-                    if let Some(items) = list.detach(&mut buf) {
-                        assert_eq!(items, &shared[..], "detached base types of {t:?}");
-                    }
+                    let base_types = c.get_base_types(t).to_vec();
+                    assert_eq!(
+                        resolved_base_types(t),
+                        Some(base_types),
+                        "base types of {t:?}"
+                    );
                 }
             }
             done.call();

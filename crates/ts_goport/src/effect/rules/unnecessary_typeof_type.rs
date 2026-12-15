@@ -110,7 +110,7 @@ fn analyze_unnecessary_typeof_type_node(
     if inner_type.is_nil() {
         return None;
     }
-    if is_self_referential_type_alias_reference(c, inner_symbol, node) {
+    if is_self_referential_type_alias_reference(inner_symbol, node) {
         return None;
     }
 
@@ -225,7 +225,7 @@ fn resolved_symbol_type(c: &mut Checker, symbol: SymbolId, location: Node) -> Ty
         return TypeId::NIL;
     }
 
-    if c.sym(symbol).flags.intersects(SymbolFlags::TYPE) {
+    if symbol.flags().intersects(SymbolFlags::TYPE) {
         let declared_type = c.get_declared_type_of_symbol_exported(symbol);
         if declared_type.is_some() {
             return declared_type;
@@ -237,15 +237,14 @@ fn resolved_symbol_type(c: &mut Checker, symbol: SymbolId, location: Node) -> Ty
 
 // Go: rules/unnecessary_typeof_type.go resolveAliasSymbol
 fn resolve_alias_symbol(c: &mut Checker, mut symbol: SymbolId) -> SymbolId {
-    while symbol.is_some() && c.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+    while symbol.is_some() && symbol.flags().intersects(SymbolFlags::ALIAS) {
         symbol = c.get_aliased_symbol(symbol);
     }
     symbol
 }
 
 // Go: rules/unnecessary_typeof_type.go isSelfReferentialTypeAliasReference
-// PORT: takes the checker to read `symbol.Declarations`.
-fn is_self_referential_type_alias_reference(c: &Checker, symbol: SymbolId, location: Node) -> bool {
+fn is_self_referential_type_alias_reference(symbol: SymbolId, location: Node) -> bool {
     if symbol.is_nil() || location.is_nil() {
         return false;
     }
@@ -253,7 +252,7 @@ fn is_self_referential_type_alias_reference(c: &Checker, symbol: SymbolId, locat
     let mut current = location.parent();
     while current.is_some() {
         if current.kind() == SyntaxKind::TypeAliasDeclaration
-            && c.sym(symbol).declarations.contains(&current)
+            && symbol.declarations().contains(&current)
         {
             return true;
         }

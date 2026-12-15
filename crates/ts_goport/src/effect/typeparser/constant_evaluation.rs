@@ -92,7 +92,7 @@ impl TypeParser<'_> {
                     if symbol.is_nil() || !checker.is_constant_variable(symbol) {
                         return result;
                     }
-                    let declaration = checker.sym(symbol).value_declaration;
+                    let declaration = symbol.value_declaration();
                     if declaration.is_nil()
                         || !is_variable_declaration(declaration)
                         || declaration.type_().is_some()

@@ -41,7 +41,7 @@ impl Checker {
             SyntaxKind::ObjectBindingPattern => {
                 if has_dot_dot_dot_token(declaration) {
                     parent_type = self.get_reduced_type(parent_type);
-                    if self.ty(parent_type).flags.intersects(TypeFlags::UNKNOWN)
+                    if parent_type.flags().intersects(TypeFlags::UNKNOWN)
                         || !self.is_valid_spread_type(parent_type)
                     {
                         self.error(
@@ -69,7 +69,7 @@ impl Checker {
                         index_type,
                         access_flags,
                         name,
-                        None,
+                        TypeAliasId::NIL,
                     );
                     t = self.get_flow_type_of_destructuring(declaration, declared_type);
                 }
@@ -103,10 +103,7 @@ impl Checker {
                     // element type as the parent type.
                     let base_constraint =
                         self.map_type(parent_type, &mut |c: &mut Checker, t: TypeId| {
-                            if c.ty(t)
-                                .flags
-                                .intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
-                            {
+                            if t.flags().intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE) {
                                 return c.get_base_constraint_or_type(t);
                             }
                             t
@@ -128,7 +125,7 @@ impl Checker {
                         index_type,
                         access_flags,
                         declaration.name(),
-                        None,
+                        TypeAliasId::NIL,
                     );
                     if declared_type.is_nil() {
                         declared_type = self.error_type;
@@ -164,7 +161,7 @@ impl Checker {
         let union = self.get_union_type_ex(
             &[non_undefined, init_type],
             UnionReduction::SUBTYPE,
-            None,
+            TypeAliasId::NIL,
             TypeId::NIL,
         );
         self.widen_type_inferred_from_initializer(declaration, union)
@@ -178,12 +175,12 @@ impl Checker {
         symbol: SymbolId,
     ) -> TypeId {
         let source = self.filter_type(source, &mut |c: &mut Checker, t: TypeId| {
-            !c.ty(t).flags.intersects(TypeFlags::NULLABLE)
+            !t.flags().intersects(TypeFlags::NULLABLE)
         });
-        if self.ty(source).flags.intersects(TypeFlags::NEVER) {
+        if source.flags().intersects(TypeFlags::NEVER) {
             return self.empty_object_type;
         }
-        if self.ty(source).flags.intersects(TypeFlags::UNION) {
+        if source.flags().intersects(TypeFlags::UNION) {
             return self.map_type(source, &mut |c: &mut Checker, t: TypeId| {
                 c.get_rest_type(t, properties, symbol)
             });
@@ -221,7 +218,7 @@ impl Checker {
                 types.extend(unspreadable_to_rest_keys.iter().copied());
                 omit_key_type = self.get_union_type(&types);
             }
-            if self.ty(omit_key_type).flags.intersects(TypeFlags::NEVER) {
+            if omit_key_type.flags().intersects(TypeFlags::NEVER) {
                 return source;
             }
             let omit_type_alias = (self.get_global_omit_symbol.clone())(self);
@@ -231,18 +228,17 @@ impl Checker {
             return self.get_type_alias_instantiation(
                 omit_type_alias,
                 &[source, omit_key_type],
-                None,
+                TypeAliasId::NIL,
             );
         }
-        let members = self.symbols.new_table();
+        let members = SymbolTable::new(&self.heap);
         for prop in spreadable_properties {
             let spread = self.get_spread_symbol(prop, false /*readonly*/);
-            let name = self.sym(prop).name.clone();
-            self.symbols.set(members, name, spread);
+            members.set(&self.heap, prop.name(), spread);
         }
         let index_infos = self.get_index_infos_of_type(source);
         let result = self.new_anonymous_type(symbol, members, &[], &[], &index_infos);
-        self.ty_mut(result).object_flags |= ObjectFlags::OBJECT_REST_TYPE;
+        result.set_object_flags(result.object_flags() | ObjectFlags::OBJECT_REST_TYPE);
         result
     }
 
@@ -356,7 +352,7 @@ impl Checker {
         include_pattern_in_type: bool,
         report_errors: bool,
     ) -> TypeId {
-        let members = self.symbols.new_table();
+        let members = SymbolTable::new(&self.heap);
         let mut string_index_info = IndexInfoId::NIL;
         let mut object_flags =
             ObjectFlags::OBJECT_LITERAL | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL;
@@ -379,23 +375,20 @@ impl Checker {
                 object_flags |= ObjectFlags::OBJECT_LITERAL_PATTERN_WITH_COMPUTED_PROPERTIES;
                 continue;
             }
-            let text = self.get_property_name_from_type(expr_type);
+            let text = self.get_property_name_from_type_as_name(expr_type);
             let flags = SymbolFlags::PROPERTY
                 | if e.initializer().is_some() {
                     SymbolFlags::OPTIONAL
                 } else {
                     SymbolFlags::NONE
                 };
-            let symbol = self.new_symbol(flags, &text);
+            let symbol = self.new_symbol(flags, text);
             // Go reads the links (and gives the id) before the right side.
-            self.value_symbol_links.get_by_id(&self.symbols, symbol);
+            self.value_symbol_links.get_by_id(symbol);
             let resolved_type =
                 self.get_type_from_binding_element(e, include_pattern_in_type, report_errors);
-            self.value_symbol_links
-                .get_by_id(&self.symbols, symbol)
-                .resolved_type = resolved_type;
-            let symbol_name = self.sym(symbol).name.clone();
-            self.symbols.set(members, symbol_name, symbol);
+            self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
+            members.set(&self.heap, symbol.name(), symbol);
         }
         let index_infos: Vec<IndexInfoId> = if string_index_info.is_some() {
             vec![string_index_info]
@@ -403,10 +396,12 @@ impl Checker {
             Vec::new()
         };
         let result = self.new_anonymous_type(SymbolId::NIL, members, &[], &[], &index_infos);
-        self.ty_mut(result).object_flags |= object_flags;
+        result.set_object_flags(result.object_flags() | object_flags);
         if include_pattern_in_type {
             self.pattern_for_type.insert(result, pattern);
-            self.ty_mut(result).object_flags |= ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL;
+            result.set_object_flags(
+                result.object_flags() | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
+            );
         }
         result
     }
@@ -462,16 +457,15 @@ impl Checker {
                 ElementFlags::REQUIRED
             };
             element_types[i] = t;
-            element_infos[i] = TupleElementInfo {
-                flags,
-                ..Default::default()
-            };
+            element_infos[i] = TupleElementInfo::new(&self.heap, flags, Node::NIL);
         }
         let mut result = self.create_tuple_type_ex(&element_types, &element_infos, false);
         if include_pattern_in_type {
             result = self.clone_type_reference(result);
             self.pattern_for_type.insert(result, pattern);
-            self.ty_mut(result).object_flags |= ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL;
+            result.set_object_flags(
+                result.object_flags() | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL,
+            );
         }
         result
     }
@@ -541,11 +535,7 @@ impl Checker {
         // It is an error to explicitly declare a static property member with the name 'prototype'.
         let parent = self.get_parent_of_symbol(prototype);
         let class_type = self.get_declared_type_of_symbol(parent);
-        let type_parameters = self
-            .ty(class_type)
-            .as_interface_type()
-            .type_parameters()
-            .to_vec();
+        let type_parameters = class_type.type_parameters();
         if !type_parameters.is_empty() {
             let any_type = self.any_type;
             let type_arguments: Vec<TypeId> = type_parameters.iter().map(|_| any_type).collect();
@@ -583,7 +573,7 @@ impl Checker {
         }
         if t.is_nil() {
             let mut types: Vec<TypeId> = Vec::new();
-            let declarations = self.sym(symbol).declarations.clone();
+            let declarations = symbol.declarations();
             for (i, &declaration) in declarations.iter().enumerate() {
                 if is_binary_expression(declaration) && declaration.type_().is_some() {
                     t = self.get_type_from_type_node(declaration.type_());
@@ -596,10 +586,7 @@ impl Checker {
                         != JSDeclarationKind::EXPORTS_PROPERTY
                         || i != 0
                         || declarations.len() == 1
-                        || !self
-                            .ty(assigned_type)
-                            .flags
-                            .intersects(TypeFlags::UNDEFINED)
+                        || !assigned_type.flags().intersects(TypeFlags::UNDEFINED)
                     {
                         if !types.contains(&assigned_type) {
                             types.push(assigned_type);
@@ -626,10 +613,10 @@ impl Checker {
         }
         t = self.get_widened_type(t);
         // report an all-nullable or empty union as an implicit any in JS files
-        let value_declaration = self.sym(symbol).value_declaration;
+        let value_declaration = symbol.value_declaration();
         if value_declaration.is_some() && is_in_js_file(value_declaration) && {
             let filtered = self.filter_type(t, &mut |c: &mut Checker, t: TypeId| {
-                !c.ty(t).flags.without(TypeFlags::NULLABLE).is_empty()
+                !t.flags().without(TypeFlags::NULLABLE).is_empty()
             });
             filtered == self.never_type
         } {
@@ -682,16 +669,16 @@ impl Checker {
     //	f.a = [];
     // Go: checker/checker.go:18579 hasParentWithTypeAnnotation
     pub fn has_parent_with_type_annotation(&mut self, symbol: SymbolId) -> bool {
-        let parent = self.sym(symbol).parent;
+        let parent = symbol.parent();
         if parent.is_some() {
-            let parent_value_declaration = self.sym(parent).value_declaration;
+            let parent_value_declaration = parent.value_declaration();
             if parent_value_declaration.is_some()
                 && is_function_expression_or_arrow_function(parent_value_declaration)
             {
                 let possibly_annotated_symbol =
                     self.get_symbol_of_node(parent_value_declaration.parent());
                 if possibly_annotated_symbol.is_some() {
-                    let value_declaration = self.sym(possibly_annotated_symbol).value_declaration;
+                    let value_declaration = possibly_annotated_symbol.value_declaration();
                     if value_declaration.is_some() {
                         return value_declaration.type_().is_some();
                     }
@@ -751,7 +738,7 @@ impl Checker {
         &mut self,
         symbol: SymbolId,
     ) -> (ThisAssignmentDeclarationKind, Node) {
-        let value_declaration = self.sym(symbol).value_declaration;
+        let value_declaration = symbol.value_declaration();
         if value_declaration.is_nil() || !is_binary_expression(value_declaration) {
             return (
                 ThisAssignmentDeclarationKind::THIS_ASSIGNMENT_DECLARATION_NONE,
@@ -766,8 +753,7 @@ impl Checker {
         }
         let mut all_this = true;
         let mut type_annotation = Node::NIL;
-        let declarations = self.sym(symbol).declarations.clone();
-        for &declaration in declarations.iter() {
+        for declaration in symbol.declarations() {
             if !is_binary_expression(declaration) {
                 all_this = false;
                 break;
@@ -825,7 +811,7 @@ impl Checker {
         if t.is_some() {
             // This special case is required for backwards compatibility with libraries that merge a `symbol` property into `SymbolConstructor`.
             // See https://github.com/microsoft/typescript-go/issues/1212
-            if self.ty(t).flags.intersects(TypeFlags::ES_SYMBOL)
+            if t.flags().intersects(TypeFlags::ES_SYMBOL)
                 && self.is_global_symbol_constructor(declaration.parent())
             {
                 t = self.get_es_symbol_like_type_for_node(declaration);
@@ -836,11 +822,11 @@ impl Checker {
             }
 
             // always widen a 'unique symbol' type if the type was created for a different declaration.
-            if self.ty(t).flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL)
+            if t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL)
                 && (is_binding_element(declaration) || declaration.type_().is_nil())
                 && {
                     let declaration_symbol = self.get_symbol_of_declaration(declaration);
-                    self.ty(t).symbol != declaration_symbol
+                    t.symbol() != declaration_symbol
                 }
             {
                 t = self.es_symbol_type;
@@ -1045,11 +1031,7 @@ impl Checker {
         t: TypeId,
         context: Option<Rc<RefCell<WideningContext>>>,
     ) -> TypeId {
-        if self
-            .ty(t)
-            .object_flags
-            .intersects(ObjectFlags::REQUIRES_WIDENING)
-        {
+        if t.object_flags().intersects(ObjectFlags::REQUIRES_WIDENING) {
             let key = CachedTypeKey {
                 kind: CachedTypeKind::WIDENED,
                 type_id: t,
@@ -1062,13 +1044,13 @@ impl Checker {
                 }
             }
             let mut result = TypeId::NIL;
-            let flags = self.ty(t).flags;
+            let flags = t.flags();
             if flags.intersects(TypeFlags::ANY | TypeFlags::NULLABLE) {
                 result = self.any_type;
             } else if self.is_object_literal_type(t) {
                 result = self.get_widened_type_of_object_literal(t, context.clone());
             } else if flags.intersects(TypeFlags::UNION) {
-                let types = self.ty(t).types_list();
+                let types = t.types();
                 let union_context = match &context {
                     Some(ctx) => ctx.clone(),
                     None => Rc::new(RefCell::new(WideningContext {
@@ -1078,7 +1060,7 @@ impl Checker {
                 };
                 let mut widened_types: Vec<TypeId> = Vec::with_capacity(types.len());
                 for &member in &types {
-                    if self.ty(member).flags.intersects(TypeFlags::NULLABLE) {
+                    if member.flags().intersects(TypeFlags::NULLABLE) {
                         widened_types.push(member);
                     } else {
                         widened_types.push(
@@ -1101,22 +1083,25 @@ impl Checker {
                 } else {
                     UnionReduction::LITERAL
                 };
-                result = self.get_union_type_ex(&widened_types, reduction, None, TypeId::NIL);
+                result = self.get_union_type_ex(
+                    &widened_types,
+                    reduction,
+                    TypeAliasId::NIL,
+                    TypeId::NIL,
+                );
             } else if flags.intersects(TypeFlags::INTERSECTION) {
-                let types = self.ty(t).types_list();
-                let mut widened_types: Vec<TypeId> = Vec::with_capacity(types.len());
-                for member in types {
+                let mut widened_types: Vec<TypeId> = Vec::with_capacity(t.types().len());
+                for member in t.types() {
                     widened_types.push(self.get_widened_type(member));
                 }
                 result = self.get_intersection_type(&widened_types);
             } else if self.is_array_or_tuple_type(t) {
-                let target = self.ty(t).target();
                 let type_arguments = self.get_type_arguments(t);
                 let mut widened_arguments: Vec<TypeId> = Vec::with_capacity(type_arguments.len());
                 for arg in type_arguments {
                     widened_arguments.push(self.get_widened_type(arg));
                 }
-                result = self.create_type_reference(target, &widened_arguments);
+                result = self.create_type_reference(t.target(), &widened_arguments);
             }
             if result.is_some() && context.is_none() {
                 self.cached_types.insert(key, result);
@@ -1139,49 +1124,36 @@ impl Checker {
                 }
             }
         }
-        let members = self.symbols.new_table();
+        let members = SymbolTable::new(&self.heap);
         for prop in self.get_properties_of_object_type(t) {
             let widened = self.get_widened_property(prop, context.clone());
-            let name = self.sym(prop).name.clone();
-            self.symbols.set(members, name, widened);
+            members.set(&self.heap, prop.name(), widened);
         }
         if let Some(ctx) = &context {
             for prop in self.get_properties_of_context(ctx) {
-                let name = self.sym(prop).name.clone();
-                if self.symbols.get_name(members, &name).is_nil() {
+                if members.get(prop.name()).is_nil() {
                     let undefined_property = self.get_undefined_property(prop);
-                    self.symbols.set(members, name, undefined_property);
+                    members.set(&self.heap, prop.name(), undefined_property);
                 }
             }
         }
-        let symbol = self.ty(t).symbol;
         let infos = self.get_index_infos_of_type(t);
         let mut widened_infos: Vec<IndexInfoId> = Vec::with_capacity(infos.len());
         for info in infos {
-            let (key_type, value_type, is_readonly, declaration, components) = {
-                let i = self.index_info(info);
-                (
-                    i.key_type,
-                    i.value_type,
-                    i.is_readonly,
-                    i.declaration,
-                    i.components.clone(),
-                )
-            };
-            let widened_value_type = self.get_widened_type(value_type);
+            let widened_value_type = self.get_widened_type(info.value_type());
             widened_infos.push(self.new_index_info(
-                key_type,
+                info.key_type(),
                 widened_value_type,
-                is_readonly,
-                declaration,
-                &components,
+                info.is_readonly(),
+                info.declaration(),
+                &info.components(),
             ));
         }
-        let result = self.new_anonymous_type(symbol, members, &[], &[], &widened_infos);
+        let result = self.new_anonymous_type(t.symbol(), members, &[], &[], &widened_infos);
         // Retain js literal flag through widening
         let retained =
-            self.ty(t).object_flags & (ObjectFlags::JS_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE);
-        self.ty_mut(result).object_flags |= retained;
+            t.object_flags() & (ObjectFlags::JS_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE);
+        result.set_object_flags(result.object_flags() | retained);
         // Only cache in child contexts since the root context never widens a particular object literal type more than once
         if let Some(ctx) = &context {
             if ctx.borrow().parent.is_some() {
@@ -1197,7 +1169,7 @@ impl Checker {
         prop: SymbolId,
         context: Option<Rc<RefCell<WideningContext>>>,
     ) -> SymbolId {
-        if !self.sym(prop).flags.intersects(SymbolFlags::PROPERTY) {
+        if !prop.flags().intersects(SymbolFlags::PROPERTY) {
             // Since get accessors already widen their return value there is no need to
             // widen accessor based properties here.
             return prop;
@@ -1205,8 +1177,7 @@ impl Checker {
         let original = self.get_type_of_symbol(prop);
         let mut prop_context: Option<Rc<RefCell<WideningContext>>> = None;
         if let Some(ctx) = &context {
-            let name = self.sym(prop).name.clone();
-            prop_context = Some(WideningContext::get_child_context(ctx, &name));
+            prop_context = Some(WideningContext::get_child_context(ctx, &prop.name()));
         }
         let widened = self.get_widened_type_with_context(original, prop_context);
         if widened == original {
@@ -1250,17 +1221,13 @@ impl Checker {
         context: &Rc<RefCell<WideningContext>>,
     ) -> Vec<SymbolId> {
         if context.borrow().resolved_properties.is_empty() {
-            let mut names: IndexMap<String, SymbolId> = IndexMap::new();
+            let mut names: IndexMap<Name, SymbolId> = IndexMap::new();
             for t in self.get_siblings_of_context(context) {
                 if self.is_object_literal_type(t)
-                    && !self
-                        .ty(t)
-                        .object_flags
-                        .intersects(ObjectFlags::CONTAINS_SPREAD)
+                    && !t.object_flags().intersects(ObjectFlags::CONTAINS_SPREAD)
                 {
                     for prop in self.get_properties_of_type(t) {
-                        let name = self.sym(prop).name.to_string();
-                        names.insert(name, prop);
+                        names.insert(prop.name(), prop);
                     }
                 }
             }
@@ -1294,7 +1261,7 @@ impl Checker {
                     let prop = self.get_property_of_object_type(t, &property_name);
                     if prop.is_some() {
                         let prop_type = self.get_type_of_symbol(prop);
-                        siblings.extend(self.ty(prop_type).distributed());
+                        siblings.extend(prop_type.distributed());
                     }
                 }
             }
@@ -1312,7 +1279,7 @@ impl Checker {
         }
         let undefined_or_missing_type = self.undefined_or_missing_type;
         let result = self.create_symbol_with_type(prop, undefined_or_missing_type);
-        self.sym_mut(result).flags |= SymbolFlags::OPTIONAL;
+        result.set_flags(result.flags() | SymbolFlags::OPTIONAL);
         self.undefined_properties.insert(prop, result);
         result
     }
@@ -1321,25 +1288,21 @@ impl Checker {
     pub fn get_type_of_enum_member(&mut self, symbol: SymbolId) -> TypeId {
         if self
             .value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .resolved_type
             .is_nil()
         {
             let t = self.get_declared_type_of_enum_member(symbol);
-            self.value_symbol_links
-                .get_by_id(&self.symbols, symbol)
-                .resolved_type = t;
+            self.value_symbol_links.get_by_id(symbol).resolved_type = t;
         }
-        self.value_symbol_links
-            .get_by_id(&self.symbols, symbol)
-            .resolved_type
+        self.value_symbol_links.get_by_id(symbol).resolved_type
     }
 
     // Go: checker/checker.go:18947 getTypeOfAccessors
     pub fn get_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
         if self
             .value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .resolved_type
             .is_nil()
         {
@@ -1349,11 +1312,10 @@ impl Checker {
             ) {
                 return self.error_type;
             }
-            let getter = get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::GetAccessor);
-            let setter = get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::SetAccessor);
-            let accessor = self
-                .sym(symbol)
-                .declarations
+            let getter = get_declaration_of_kind(symbol, SyntaxKind::GetAccessor);
+            let setter = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
+            let accessor = symbol
+                .declarations()
                 .iter()
                 .copied()
                 .find(|&d| is_auto_accessor_property_declaration(d))
@@ -1440,21 +1402,19 @@ impl Checker {
                 }
                 t = self.any_type;
             }
-            let links = self.value_symbol_links.get_by_id(&self.symbols, symbol);
+            let links = self.value_symbol_links.get_by_id(symbol);
             if links.resolved_type.is_nil() {
                 links.resolved_type = t;
             }
         }
-        self.value_symbol_links
-            .get_by_id(&self.symbols, symbol)
-            .resolved_type
+        self.value_symbol_links.get_by_id(symbol).resolved_type
     }
 
     // Go: checker/checker.go:19002 getWriteTypeOfAccessors
     pub fn get_write_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
         if self
             .value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .write_type
             .is_nil()
         {
@@ -1464,11 +1424,10 @@ impl Checker {
             ) {
                 return self.error_type;
             }
-            let mut setter =
-                get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::SetAccessor);
+            let mut setter = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
             if setter.is_nil() {
                 let prop_declaration =
-                    get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::PropertyDeclaration);
+                    get_declaration_of_kind(symbol, SyntaxKind::PropertyDeclaration);
                 if prop_declaration.is_some()
                     && is_auto_accessor_property_declaration(prop_declaration)
                 {
@@ -1490,32 +1449,26 @@ impl Checker {
             // Absent an explicit setter type annotation we use the read type of the accessor.
             if self
                 .value_symbol_links
-                .get_by_id(&self.symbols, symbol)
+                .get_by_id(symbol)
                 .write_type
                 .is_nil()
             {
                 if write_type.is_some() {
-                    self.value_symbol_links
-                        .get_by_id(&self.symbols, symbol)
-                        .write_type = write_type;
+                    self.value_symbol_links.get_by_id(symbol).write_type = write_type;
                 } else {
                     let read_type = self.get_type_of_accessors(symbol);
-                    self.value_symbol_links
-                        .get_by_id(&self.symbols, symbol)
-                        .write_type = read_type;
+                    self.value_symbol_links.get_by_id(symbol).write_type = read_type;
                 }
             }
         }
-        self.value_symbol_links
-            .get_by_id(&self.symbols, symbol)
-            .write_type
+        self.value_symbol_links.get_by_id(symbol).write_type
     }
 
     // Go: checker/checker.go:19034 getTypeOfAlias
     pub fn get_type_of_alias(&mut self, symbol: SymbolId) -> TypeId {
         if self
             .value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .resolved_type
             .is_nil()
         {
@@ -1535,7 +1488,7 @@ impl Checker {
             // up recursively calling getTypeOfAlias, causing a stack overflow.
             if self
                 .value_symbol_links
-                .get_by_id(&self.symbols, symbol)
+                .get_by_id(symbol)
                 .resolved_type
                 .is_nil()
             {
@@ -1544,14 +1497,10 @@ impl Checker {
                     .intersects(SymbolFlags::VALUE)
                 {
                     let t = self.get_type_of_symbol(target_symbol);
-                    self.value_symbol_links
-                        .get_by_id(&self.symbols, symbol)
-                        .resolved_type = t;
+                    self.value_symbol_links.get_by_id(symbol).resolved_type = t;
                 } else {
                     let error_type = self.error_type;
-                    self.value_symbol_links
-                        .get_by_id(&self.symbols, symbol)
-                        .resolved_type = error_type;
+                    self.value_symbol_links.get_by_id(symbol).resolved_type = error_type;
                 }
             }
             if !self.pop_type_resolution() {
@@ -1562,23 +1511,16 @@ impl Checker {
                 });
                 if self
                     .value_symbol_links
-                    .get_by_id(&self.symbols, symbol)
+                    .get_by_id(symbol)
                     .resolved_type
                     .is_nil()
                 {
                     let error_type = self.error_type;
-                    self.value_symbol_links
-                        .get_by_id(&self.symbols, symbol)
-                        .resolved_type = error_type;
+                    self.value_symbol_links.get_by_id(symbol).resolved_type = error_type;
                 }
-                return self
-                    .value_symbol_links
-                    .get_by_id(&self.symbols, symbol)
-                    .resolved_type;
+                return self.value_symbol_links.get_by_id(symbol).resolved_type;
             }
         }
-        self.value_symbol_links
-            .get_by_id(&self.symbols, symbol)
-            .resolved_type
+        self.value_symbol_links.get_by_id(symbol).resolved_type
     }
 }

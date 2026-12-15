@@ -1185,10 +1185,9 @@ macro_rules! data_is_variant {
 /// U4 (CH7): every bit the binder adds to or removes from Go `node.Flags`
 /// (binder.go: `ExportContext`, `ContainsThis`, `ReachabilityAndEmitFlags`
 /// = `HasImplicitReturn | HasExplicitReturn | HasAsyncFunctions`,
-/// `Unreachable`, `ThisNodeOrAnySubNodesHasError`). `NodeBindData::
-/// added_flags` holds only these (checked, in release builds too, by
-/// `ast::bind_store_records`, which ORs them into the node record), so for
-/// a mask without them Go `node.Flags & mask` is the parser flags `& mask`
+/// `Unreachable`, `ThisNodeOrAnySubNodesHasError`). The binder adds only
+/// these (checked, in release builds too, by `BindRecords::add_flags`), so
+/// for a mask without them Go `node.Flags & mask` is the parser flags `& mask`
 /// (`Node::parser_flags`).
 pub const BINDER_ADDED_FLAGS: NodeFlags = NodeFlags::EXPORT_CONTEXT
     .union(NodeFlags::CONTAINS_THIS)
@@ -1211,15 +1210,6 @@ static NO_BIND: NodeBindData = NodeBindData {
     return_flow_node: FlowNodeId::NIL,
     added_flags: NodeFlags::NONE,
 };
-
-/// The flow nodes of `go_file`. Panics before its binder built them.
-#[inline]
-fn flow_nodes_of(go_file: &GoFile) -> &[FlowNode] {
-    go_file
-        .flow_nodes
-        .get()
-        .expect("flow nodes are not built for this file")
-}
 
 // ──────────────────────────────────────────────────────────────────────
 // core.TextRange (internal/core/text.go)
@@ -2669,16 +2659,12 @@ impl Node {
 
     /// Go `FlowNodeData().FlowNode`.
     // PERF: AST node records, step 2. The flow node of a published store
-    // node is its `bind` word, the low half of the id (the flow node is in
-    // the same file). astmem1 P3: a node with an extras entry
+    // node is its `bind` word. astmem1 P3: a node with an extras entry
     // (`BIND_EXTRA`) has it there.
     #[must_use]
     pub fn flow_node(self) -> FlowNodeId {
         match frozen_store_bind_word(self) {
-            Some(0) => FlowNodeId::NIL,
-            Some(word) if word & BIND_EXTRA == 0 => {
-                FlowNodeId((self.0 & !0xffff_ffff) | u64::from(word))
-            }
+            Some(word) if word & BIND_EXTRA == 0 => FlowNodeId::of(word),
             Some(_) => self.bind_extra(|e| e.flow_node),
             None => self.bind_miss().flow_node,
         }
@@ -2758,116 +2744,6 @@ fn node_extra_in(go_file: &GoFile, extra: u32) -> &NodeBindExtra {
         .get()
         .expect("a record with binder extras is in a bound file")
         .extra(extra)
-}
-
-/// A flow read that pins its file version or owns its synthetic node.
-pub enum FlowRef {
-    File(FileRef<FlowNode>),
-    Synthetic(Rc<FlowNode>),
-}
-
-impl std::ops::Deref for FlowRef {
-    type Target = FlowNode;
-
-    #[inline]
-    fn deref(&self) -> &FlowNode {
-        match self {
-            FlowRef::File(f) => f,
-            FlowRef::Synthetic(f) => f,
-        }
-    }
-}
-
-impl FlowNodeId {
-    /// Go `*FlowNode` dereference. The guard pins a freeable file version
-    /// while it lives; copy the fields out rather than keep it.
-    // PERF: lsshells M3b. A static file (a static publish) returns its
-    // `FileRef::Static` inline, as R134 returned the `&'static FlowNode`;
-    // the synthetic flow file and a freeable file version are out of line
-    // (`get_flow_slow`). The synthetic id is above every publish, so the
-    // static test misses it.
-    #[must_use]
-    pub fn get_flow(self) -> FlowRef {
-        match self.static_flow() {
-            Some(data) => FlowRef::File(FileRef::Static(data)),
-            None => self.get_flow_slow(),
-        }
-    }
-
-    /// Go `*FlowNode` dereference for a hot walk: the `'static` borrow of a
-    /// static file (a static publish), with no guard, or the borrow of a guard
-    /// that `guard` keeps (a synthetic flow node or a freeable file
-    /// version). Use: `let mut guard = None; let data = flow.get_flow_in(&mut
-    /// guard);`.
-    // PERF: lsshells M3b. The checker flow walks read one flow node per
-    // step. A `FileRef` there is returned through memory, matched at each
-    // read and dropped at each step: `goport -p` ran about 0.3% more
-    // instructions in them (lsshells/m3/M3b/prof p7). This gives R134's
-    // `&'static FlowNode` for a static file.
-    #[inline]
-    pub fn get_flow_in(self, guard: &mut Option<FlowRef>) -> &FlowNode {
-        match self.static_flow() {
-            Some(data) => data,
-            None => self.get_flow_in_slow(guard),
-        }
-    }
-
-    /// `get_flow_in` for a synthetic flow node or a node of a freeable file
-    /// version. A guard that pins the version of this flow node already is
-    /// pointed at it, with no new `Arc`.
-    // PERF: lsshells M3 repair. A flow walk of the edited file reads one flow
-    // node per step; a new `FileRef` per step cloned and dropped the `Arc` of
-    // the version (two atomic writes per step).
-    #[cold]
-    #[inline(never)]
-    fn get_flow_in_slow(self, guard: &mut Option<FlowRef>) -> &FlowNode {
-        let file = self.file_index();
-        match guard {
-            Some(FlowRef::File(FileRef::Pinned { version, key, get }))
-                if version.file() == file =>
-            {
-                *key = self.local_index();
-                *get = flow_node_in;
-            }
-            _ => *guard = Some(self.get_flow_slow()),
-        }
-        guard.as_deref().expect("the guard is set")
-    }
-
-    /// The flow node of a static file (a static publish), or `None` for any
-    /// other flow node (synthetic, a freeable file version).
-    #[inline]
-    fn static_flow(self) -> Option<&'static FlowNode> {
-        assert!(self.is_some(), "nil flow node dereference");
-        let g = crate::ast::static_go_file(self.file_index())?;
-        Some(&flow_nodes_of(g)[self.local_index()])
-    }
-
-    /// `get_flow` for a synthetic flow node or a node of a freeable file
-    /// version.
-    #[cold]
-    #[inline(never)]
-    fn get_flow_slow(self) -> FlowRef {
-        if self.file_index() == crate::checker::SYNTHETIC_FLOW_FILE {
-            return FlowRef::Synthetic(crate::checker::synthetic_flow(self));
-        }
-        match crate::ast::go_file(self.file_index()) {
-            FileRef::Static(g) => {
-                FlowRef::File(FileRef::Static(&flow_nodes_of(g)[self.local_index()]))
-            }
-            FileRef::Pinned { version, .. } => FlowRef::File(FileRef::Pinned {
-                version,
-                key: self.local_index(),
-                get: flow_node_in,
-            }),
-        }
-    }
-}
-
-/// Flow node `index` of freeable file version `version` (the getter of a
-/// pinned flow node guard).
-fn flow_node_in(version: &FileVersion, index: usize) -> &FlowNode {
-    &flow_nodes_of(version.go_file())[index]
 }
 
 /// Go `file.AsSourceFile()` fields that the parser and program set. The

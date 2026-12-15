@@ -589,30 +589,22 @@ impl<'a> AffectedFilesHandler<'a> {
         if file_symbol.is_some() {
             invalidate_js_files =
                 get_type_checker_for_file_exclusive(affected_file, move |type_checker| {
-                    let exports: Vec<SymbolId> = type_checker
-                        .symbols
-                        .iter(type_checker.sym(file_symbol).exports)
+                    let exports: Vec<SymbolId> = file_symbol
+                        .exports()
+                        .iter()
                         .map(|(_, exported)| exported)
                         .collect();
                     for exported in exports {
-                        if type_checker
-                            .sym(exported)
-                            .flags
-                            .intersects(SymbolFlags::CONST_ENUM)
-                        {
+                        if exported.flags().intersects(SymbolFlags::CONST_ENUM) {
                             return true;
                         }
                         let aliased = type_checker.skip_alias(exported);
                         if aliased == exported {
                             continue;
                         }
-                        if type_checker
-                            .sym(aliased)
-                            .flags
-                            .intersects(SymbolFlags::CONST_ENUM)
-                            && type_checker
-                                .sym(aliased)
-                                .declarations
+                        if aliased.flags().intersects(SymbolFlags::CONST_ENUM)
+                            && aliased
+                                .declarations()
                                 .iter()
                                 .any(|&d| get_source_file_of_node(d) == affected_file)
                         {

@@ -187,7 +187,7 @@ fn is_primitive_type(tp: &mut TypeParser<'_>, t: TypeId) -> bool {
         | TypeFlags::NULL;
 
     for member in tp.unroll_union_members(t) {
-        if tp.checker.ty(member).flags().intersects(primitive_flags) {
+        if member.flags().intersects(primitive_flags) {
             return true;
         }
     }

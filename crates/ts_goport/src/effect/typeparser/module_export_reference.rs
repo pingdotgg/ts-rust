@@ -121,7 +121,7 @@ impl TypeParser<'_> {
 
         // Go `Cached(&tp.links.ReferenceSymbol, node, ..)`.
         if let Some(cached) = self.links().reference_symbol.try_get(node) {
-            return SymbolId(cached.get());
+            return SymbolId::of(cached.get());
         }
         let mut sym = self.get_symbol_at_location(node);
         if sym.is_nil() && node.kind() == SyntaxKind::PropertyAccessExpression {
@@ -135,7 +135,7 @@ impl TypeParser<'_> {
         if node.kind() == SyntaxKind::Identifier && !is_declaration_name(node) {
             sym = self.resolve_constant_alias_symbol(sym);
         }
-        *self.links().reference_symbol.get(node) = CachedId::new(sym.0);
+        *self.links().reference_symbol.get(node) = CachedId::new(sym.bits());
         sym
     }
 
@@ -148,7 +148,7 @@ impl TypeParser<'_> {
             }
             seen.insert(sym);
 
-            let declaration_node = self.checker.sym(sym).value_declaration;
+            let declaration_node = sym.value_declaration();
             if declaration_node.is_nil()
                 || declaration_node.kind() != SyntaxKind::VariableDeclaration
                 || declaration_node.parent().is_nil()
@@ -220,8 +220,7 @@ impl TypeParser<'_> {
         desc: &PackageSourceFileDescriptor,
         member_name: &str,
     ) -> bool {
-        let declarations = self.checker.sym(sym).declarations.to_vec();
-        for decl in declarations {
+        for decl in sym.declarations() {
             if decl.is_nil() {
                 continue;
             }
@@ -264,8 +263,7 @@ impl TypeParser<'_> {
             return false;
         }
 
-        let declarations = self.checker.sym(sym).declarations.to_vec();
-        for decl in declarations {
+        for decl in sym.declarations() {
             if decl.is_nil() {
                 continue;
             }
