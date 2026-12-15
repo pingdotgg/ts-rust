@@ -42,17 +42,7 @@ impl Checker {
         {
             return t;
         }
-        if is_property {
-            return self.get_union_type(&[t, missing_or_undefined]);
-        }
-        // PERF: `check_identifier` asks for this at most references to a variable.
-        let key = (t.bits(), 0);
-        if let Some(optional_type) = self.settled_optional_types.get(key) {
-            return optional_type;
-        }
-        let optional_type = self.get_union_type(&[t, missing_or_undefined]);
-        self.settled_optional_types.put(key, optional_type);
-        optional_type
+        self.get_union_type(&[t, missing_or_undefined])
     }
 
     // Go: checker/checker.go:19086 getNullableType

@@ -29,35 +29,6 @@ const INTERSECTION_ARM: TypeFlags = TypeFlags::STRING
     .union(TypeFlags::UNION)
     .union(TypeFlags::INTERSECTION);
 
-/// PERF, not in Go: a small table of answers that another evaluation gives
-/// again, with no effect (see `Checker::effects`). An answer takes the slot of
-/// its hash.
-pub(crate) struct SettledAnswers<T>([((u32, u32), T); 256]);
-
-impl<T: Copy + Default> Default for SettledAnswers<T> {
-    fn default() -> Self {
-        Self([Default::default(); 256])
-    }
-}
-
-impl<T: Copy> SettledAnswers<T> {
-    #[inline]
-    fn slot((a, b): (u32, u32)) -> usize {
-        (a.wrapping_add(b.rotate_left(16)).wrapping_mul(0x9E37_79B1) >> 24) as usize
-    }
-
-    #[inline]
-    pub fn get(&self, key: (u32, u32)) -> Option<T> {
-        let (kept, answer) = self.0[Self::slot(key)];
-        (kept == key).then_some(answer)
-    }
-
-    #[inline]
-    pub fn put(&mut self, key: (u32, u32), answer: T) {
-        self.0[Self::slot(key)] = (key, answer);
-    }
-}
-
 impl Checker {
     // Go: checker/checker.go:31499 instantiateInstantiableTypes
     pub fn instantiate_instantiable_types(&mut self, t: TypeId, mapper: MapperId) -> TypeId {
@@ -132,15 +103,6 @@ impl Checker {
             + self.flow_invocation_count as u64
             + u64::from(self.infer_memo.unsettled)
             + self.const_type_variable_memo.mark
-    }
-
-    /// PERF, not in Go: drops the kept answers that can read the resolved
-    /// signature of a call.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn forget_settled_signatures(&mut self) {
-        self.settled_callees = Default::default();
-        self.popped_contextual_info = Default::default();
     }
 
     /// PERF, not in Go: the index of the cached entry of `node`, when the
