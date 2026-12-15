@@ -760,7 +760,9 @@ pub fn start() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub use crate::exit::unmap_after_exit;
+pub use crate::exit::{orphans_are_reaped, unmap_after_exit};
+#[cfg(all(target_os = "linux", target_pointer_width = "64", not(miri)))]
+pub use crate::sys::can_map;
 
 /// `thp::start` made its choice: asks for the part that is mapped already.
 #[cfg(target_os = "linux")]
