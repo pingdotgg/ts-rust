@@ -35,6 +35,15 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 
+# These two crates have the one copy of the code of all maps, and a check runs
+# it all the time. So they keep opt-level 3 in a build for size
+# (CARGO_PROFILE_GOPORT_OPT_LEVEL=z): 23 KB more, and up to 0.9% fewer
+# instructions. The normal build has this level for all crates.
+[profile.goport.package.goport_cell]
+opt-level = 3
+[profile.goport.package.hashbrown]
+opt-level = 3
+
 # Size profile for the wasm build (crates/ts_wasm, scripts/wasm/build.sh):
 # `cargo build --profile wasm --target wasm32-wasip1`. wasm cannot unwind,
 # so panics abort. Panic messages stay.
