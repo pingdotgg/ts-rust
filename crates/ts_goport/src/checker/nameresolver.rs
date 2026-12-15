@@ -387,7 +387,7 @@ impl Checker {
         is_use: bool,
         exclude_globals: bool,
     ) -> SymbolId {
-        self.flow_skip.effects += 1;
+        self.note_flow_effect();
         resolve(
             self,
             location,

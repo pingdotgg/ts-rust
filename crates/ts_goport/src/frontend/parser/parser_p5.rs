@@ -638,10 +638,10 @@ impl<'a> Parser<'a> {
     }
 
     /// The checker asks nearly always for the id of a node of this kind (see
-    /// `Node::give_id`). It asks for few nodes of a declaration file.
+    /// `Node::give_new_id`). It asks for few nodes of a declaration file.
     pub fn give_id(&self, node: Node) -> Node {
         if !self.context_flags.intersects(NodeFlags::AMBIENT) {
-            node.give_id();
+            node.give_new_id();
         }
         node
     }

@@ -157,6 +157,17 @@ impl From<&String> for Name {
     }
 }
 
+/// Interns the text of a key that has no name yet.
+impl From<TableKey<'_>> for Name {
+    #[inline]
+    fn from(key: TableKey<'_>) -> Self {
+        match key {
+            TableKey::Name(name) => name,
+            TableKey::Text(text) => text.into(),
+        }
+    }
+}
+
 impl From<&Name> for Name {
     fn from(s: &Name) -> Self {
         *s
@@ -274,16 +285,6 @@ impl<'a> TableKey<'a> {
         match self {
             TableKey::Name(name) => Some(name),
             TableKey::Text(text) => Name::find(text),
-        }
-    }
-}
-
-/// Interns the text of a key that has no name yet.
-impl From<TableKey<'_>> for Name {
-    fn from(key: TableKey<'_>) -> Self {
-        match key {
-            TableKey::Name(name) => name,
-            TableKey::Text(text) => Self::from(text),
         }
     }
 }
@@ -447,6 +448,12 @@ impl SymbolTable {
     #[inline]
     pub fn set(self, heap: &Bump, name: impl Into<Name>, symbol: SymbolId) {
         self.0.set(heap, name.into().0, symbol);
+    }
+
+    /// `set` for a name that the table does not have.
+    #[inline]
+    pub fn add(self, heap: &Bump, name: Name, symbol: SymbolId) {
+        self.0.add(heap, name.0, symbol);
     }
 
     /// Go `delete(table, name)`.

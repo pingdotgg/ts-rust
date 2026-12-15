@@ -10,14 +10,16 @@
 //!   has its number). Another checker keeps a record of its own, as a Go
 //!   checker has no links for a symbol of another checker;
 //! - the symbol, type and signature of a node are entries of three tables,
-//!   by the id of the node (`Node::id`). Only a node with links has an id;
+//!   by the id of the node (`Node::id`);
 //! - each other struct is a `LinkRecord` in the chain of its symbol
 //!   (`ValueSymbolLinks::extra`) or node (`Links::node_records`). A chain
 //!   has one or two records.
 //!
 //! A `find_` method gives a nil handle when the struct does not exist, and
 //! a nil handle reads as zeros. The other methods make the struct, as Go
-//! `Get` does. All access is through the methods of `Checker` here.
+//! `Get` does. All access is through the methods of `Checker` here. Only
+//! the state of one checker, which checkers never share, goes out as a
+//! reference (`source_file_links`, `symbol_container_links`).
 
 use crate::checker::emit_resolver_p1::JSXLinks;
 use crate::prelude::*;
@@ -254,7 +256,7 @@ pub struct Links {
     /// Links with data that Rust owns. A record of the symbol or node has
     /// their place (`place_in`).
     source_files: Vec<SourceFileLinks>,
-    enum_members: Vec<EnumMemberLinks>,
+    enum_members: Vec<EvaluatorResult>,
     containers: Vec<ContainingSymbolLinks>,
 }
 
@@ -287,6 +289,11 @@ impl Default for Links {
 }
 
 impl Links {
+    /// The number of the checker, from 1.
+    pub(crate) fn number(&self) -> u32 {
+        self.state / CHECKER
+    }
+
     /// The links of `symbol`. Gives no id: Go's other stores have the
     /// pointer of the symbol as the key.
     #[inline]
@@ -569,8 +576,7 @@ impl Checker {
 
     // Go: checker/links.go:16 nodeLinkStore
     // PORT: Go gives each node of a read an id (`NodeIdGenerator`). Here only
-    // a node that gets links has one: no node id reaches output. Nil has no
-    // links.
+    // a write does: no node id reaches output. Nil has no links.
     /// Go `symbolNodeLinks.Get(node).resolvedSymbol`: the symbol that the
     /// node refers to, or nil.
     #[inline]
@@ -660,12 +666,21 @@ impl Checker {
             .get((place as usize).checked_sub(1)?)
     }
 
-    /// Go `enumMemberLinks.Get(member)`.
-    pub fn enum_member_links(&mut self, member: Node) -> &mut EnumMemberLinks {
+    /// Go `enumMemberLinks.Get(member).value`.
+    #[must_use]
+    pub fn enum_member_value(&self, member: Node) -> EvaluatorResult {
+        let place = find::<EnumMemberPlace>(self.node_chain(member)).place();
+        match place {
+            0 => EvaluatorResult::default(),
+            _ => self.links.enum_members[place as usize - 1].clone(),
+        }
+    }
+
+    pub fn set_enum_member_value(&mut self, member: Node, value: EvaluatorResult) {
         let place: EnumMemberPlace = self.node_record(member);
-        place_in(&mut self.links.enum_members, place.place(), |new| {
+        *place_in(&mut self.links.enum_members, place.place(), |new| {
             place.set_place(new);
-        })
+        }) = value;
     }
 
     /// Go `symbolContainerLinks.Get(symbol)`.

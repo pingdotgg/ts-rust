@@ -4,7 +4,7 @@
 //! applicability.
 
 use crate::prelude::*;
-use smallvec::SmallVec;
+use smallvec::{SmallVec, smallvec};
 
 // PORT: Go `*Relation` is shared and mutated across calls, so it is
 // `Rc<RefCell<Relation>>`; a `*Relation` param is `&Rc<RefCell<Relation>>`.
@@ -87,7 +87,7 @@ impl Checker {
             return self.resolve_untyped_call(node);
         }
         let call_chain_flags: SignatureFlags;
-        let mut func_type = self.check_expression(node.expression());
+        let mut func_type = self.check_callee(node.expression());
         if is_call_chain(node) {
             let non_optional_type = self.get_optional_expression_type(func_type, node.expression());
             if non_optional_type == func_type {
@@ -226,7 +226,8 @@ impl Checker {
         candidates_out_array: Option<&mut Vec<SignatureId>>,
         check_mode: CheckMode,
     ) -> SignatureId {
-        let mut expression_type = self.check_non_null_expression(node.expression());
+        let mut expression_type = self.check_callee(node.expression());
+        expression_type = self.check_non_null_type(expression_type, node.expression());
         if expression_type == self.silent_never_type {
             return self.silent_never_signature;
         }
@@ -855,6 +856,16 @@ impl Checker {
         signatures: &[SignatureId],
         call_chain_flags: SignatureFlags,
     ) -> SmallVec<[SignatureId; 4]> {
+        // PERF: one signature has no order. Go gets the symbol of its
+        // declaration, and only the late binding of that has an effect.
+        if let &[signature] = signatures {
+            self.get_late_bound_symbol(signature.declaration().symbol());
+            return smallvec![if call_chain_flags.0 != 0 {
+                self.get_optional_call_signature(signature, call_chain_flags)
+            } else {
+                signature
+            }];
+        }
         let mut last_parent = Node::NIL;
         let mut last_symbol = SymbolId::NIL;
         let mut index: i32 = 0;
