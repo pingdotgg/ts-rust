@@ -215,6 +215,10 @@ fn id_block(kind: SyntaxKind) -> usize {
     match kind {
         SyntaxKind::Identifier | SyntaxKind::PropertyAccessExpression => 0,
         SyntaxKind::CallExpression | SyntaxKind::NewExpression | SyntaxKind::Decorator => 1,
+        // The table of signatures has the types of literals too.
+        SyntaxKind::StringLiteral
+        | SyntaxKind::NoSubstitutionTemplateLiteral
+        | SyntaxKind::NumericLiteral => 1,
         _ if is_function_like_kind(kind) => 1,
         _ => 2,
     }
