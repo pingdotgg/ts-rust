@@ -168,13 +168,6 @@ pub struct BoundFile {
 }
 
 impl BoundFile {
-    /// True when `FileBindData::private_name_classes` has a class.
-    pub fn has_private_name_classes(&self) -> bool {
-        self.output
-            .as_ref()
-            .is_some_and(|(_, data)| !data.private_name_classes.is_empty())
-    }
-
     /// Gives the output to the file. Panics when the file is bound.
     pub fn install(self) {
         let go_file = self.file.go_file();
