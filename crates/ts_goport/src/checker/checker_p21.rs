@@ -1779,7 +1779,7 @@ pub(crate) fn augment_filter_has(filter: &[u64; 4], (a, b): (usize, usize)) -> b
 }
 
 #[cfg(test)]
-mod augment_filter_tests {
+pub(super) mod augment_filter_tests {
     use super::*;
 
     /// The types of the type aliases of `a.ts`, in source order. Each
@@ -1800,14 +1800,25 @@ type T8 = {};
 type T9 = string;
 "#;
 
-    /// Loads `files` with the `compilerOptions` body `options`, checks
-    /// `a.ts`, and calls `f` on its checker with the codes of its
-    /// diagnostics and the types of its type aliases. Each call writes its
-    /// files in a temp dir of its own.
+    /// `with_diagnostics_of_a`, but only the codes of the diagnostics.
     pub(super) fn with_checked_a<R: Send + 'static>(
         files: &[(&str, String)],
         options: &str,
         f: impl FnOnce(&mut Checker, Vec<i32>, Vec<TypeId>) -> R + Send + 'static,
+    ) -> R {
+        with_diagnostics_of_a(files, options, |c, diagnostics, types| {
+            f(c, diagnostics.iter().map(|d| d.code).collect(), types)
+        })
+    }
+
+    /// Loads `files` with the `compilerOptions` body `options`, checks
+    /// `a.ts`, and calls `f` on its checker with its diagnostics and the
+    /// types of its type aliases. Each call writes its files in a temp dir
+    /// of its own.
+    pub(in crate::checker) fn with_diagnostics_of_a<R: Send + 'static>(
+        files: &[(&str, String)],
+        options: &str,
+        f: impl FnOnce(&mut Checker, Vec<Diagnostic>, Vec<TypeId>) -> R + Send + 'static,
     ) -> R {
         static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1838,18 +1849,14 @@ type T9 = string;
             .root;
         let result = crate::program::with_type_checker_for_file(file, move |checker| {
             let ctx = crate::gostd::context::background();
-            let codes = checker
-                .get_diagnostics_exported(&ctx, file)
-                .iter()
-                .map(|d| d.code)
-                .collect();
+            let diagnostics = checker.get_diagnostics_exported(&ctx, file);
             let types = file
                 .statements()
                 .iter()
                 .filter(|s| s.kind() == SyntaxKind::TypeAliasDeclaration)
                 .map(|alias| checker.get_type_from_type_node(alias.type_()))
                 .collect();
-            f(checker, codes, types)
+            f(checker, diagnostics, types)
         });
         drop(scope);
         crate::program::release_program(program);

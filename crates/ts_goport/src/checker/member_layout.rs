@@ -459,3 +459,113 @@ impl Checker {
         layout
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checker::checker_p21::augment_filter_tests::with_diagnostics_of_a;
+
+    const OPTIONS: &str = r#""strict": true, "target": "esnext", "noEmit": true"#;
+
+    /// The test case of microsoft/TypeScript#64475 with its baseline, which
+    /// is the output of Go before any lazy members.
+    #[test]
+    fn instantiated_reference_lazy_members() {
+        const CASE: &str =
+            include_str!("../../tests/fixtures/lazy_members/instantiatedReferenceLazyMembers.ts");
+        const ERRORS: &str = include_str!(
+            "../../tests/fixtures/lazy_members/instantiatedReferenceLazyMembers.errors.txt"
+        );
+        // The compiler runner takes the option lines at the top out.
+        let unit: String = CASE
+            .lines()
+            .skip_while(|line| line.starts_with("// @") || line.trim().is_empty())
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let errors = with_diagnostics_of_a(&[("a.ts", unit)], OPTIONS, |_, diagnostics, _| {
+            let mut lines = Vec::new();
+            for diagnostic in &diagnostics {
+                let text = crate::program::format_diagnostic(diagnostic);
+                lines.extend(text.lines().map(|line| {
+                    let start = line.find("a.ts(").unwrap_or(0);
+                    line[start..].to_string()
+                }));
+            }
+            lines
+        });
+        let expected: Vec<String> = ERRORS
+            .lines()
+            .take_while(|line| !line.trim().is_empty())
+            .map(|line| {
+                line.trim_end()
+                    .replace("instantiatedReferenceLazyMembers", "a")
+            })
+            .collect();
+        assert_eq!(expected.len(), 13);
+        assert_eq!(errors, expected);
+    }
+
+    /// Two instantiations share the layout. A lookup makes one member, an
+    /// inherited one comes from the base, and the full list keeps both.
+    #[test]
+    fn a_lookup_makes_one_member() {
+        let text = r#"
+interface Base<T> { value: T; shared: string; }
+interface Derived<T> extends Base<T[]> { own: T; shared: "derived"; }
+type T0 = Derived<number>;
+type T1 = Derived<string>;
+"#;
+        with_diagnostics_of_a(
+            &[("a.ts", text.into())],
+            OPTIONS,
+            |c, diagnostics, types| {
+                assert!(diagnostics.is_empty());
+                let (t, other) = (types[0], types[1]);
+                c.resolve_structured_type_members(other);
+                let count = c.symbol_count;
+                let value = c.get_property_of_type(t, "value");
+                let own = c.get_property_of_type(t, "own");
+                // `own` of `t` and `value` of its base; the types of the others
+                // are known and have no type parameter.
+                assert_eq!(c.symbol_count - count, 2);
+                let lazy = t.lazy_members();
+                assert!(lazy.layout() == other.lazy_members().layout());
+                let made: Vec<SymbolId> = (0..3).map(|i| lazy.slots().get(i)).collect();
+                assert_eq!(made, [own, SymbolId::NIL, value]);
+                assert_eq!(lazy.bases()[0].slots().get(0), value);
+                let properties: Vec<String> = c
+                    .get_properties(t)
+                    .into_iter()
+                    .map(|p| {
+                        let ty = c.get_type_of_symbol(p);
+                        format!("{}: {}", p.name(), c.type_to_string(ty))
+                    })
+                    .collect();
+                assert_eq!(
+                    properties,
+                    ["own: number", "shared: \"derived\"", "value: number[]"]
+                );
+                assert!(c.get_properties(t)[0] == own && c.get_members(t).get("value") == value);
+            },
+        );
+    }
+
+    /// `A<number>` is resolved inside its own resolve: the base `C<U["x"]>`
+    /// reads `A<number>["x"]`. Go at the pin gives these errors.
+    #[test]
+    fn a_type_that_resolves_inside_its_own_resolve() {
+        let text = r#"
+interface A<T> extends B<A<T>> { x: T; }
+interface B<U extends { x: unknown }> extends C<U["x"]> {}
+interface C<V> { v: V; }
+declare const a: A<number>;
+const x: string = a.x;
+const v: boolean = a.v;
+"#;
+        let codes =
+            with_diagnostics_of_a(&[("a.ts", text.into())], OPTIONS, |_, diagnostics, _| {
+                diagnostics.iter().map(|d| d.code).collect::<Vec<i32>>()
+            });
+        assert_eq!(codes, [5114, 2322, 5114, 2322]);
+    }
+}
