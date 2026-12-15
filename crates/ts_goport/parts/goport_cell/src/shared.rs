@@ -111,21 +111,25 @@ impl Array {
     }
 }
 
-/// Spreads the bits of a hash. Its top bits are used.
+/// An odd number with bits like random ones. Not the one of `hash_words`: a
+/// second step with the same number spreads less.
+const SPREAD: u64 = 0xD6E8_FEB8_6659_FD93;
+
+/// Spreads the bits of a hash. The top bits are for the shard and the next
+/// ones for the home slot.
 // PERF: handles are often at equal distances, and after one multiply they
 // still are. For some distances they then meet in few slots: with 400,000
 // keys a search took up to 190 steps. The xor stops that.
 #[inline(always)]
 fn mix(hash: u32) -> u32 {
-    (hash ^ hash >> 16).wrapping_mul(0x9E37_79B1)
+    (u64::from(hash ^ hash >> 15).wrapping_mul(SPREAD) >> 32) as u32
 }
 
 /// `mix` for a pair of handles.
 #[inline(always)]
 fn mix_pair(key: u64) -> u32 {
-    const ODD: u64 = 0x9E37_79B9_7F4A_7C15;
-    let x = key.wrapping_mul(ODD);
-    ((x ^ x >> 32).wrapping_mul(ODD) >> 32) as u32
+    let x = key.wrapping_mul(SPREAD);
+    ((x ^ x >> 32).wrapping_mul(SPREAD) >> 32) as u32
 }
 
 #[inline(always)]

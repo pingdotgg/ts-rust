@@ -129,7 +129,7 @@ const HASHES: [fn(u32) -> u32; 4] = [
     |number| hash_words([number]),
     |number| number * 8,
     |number| hash_words([number / 5]),
-    |_| 72,
+    |_| 268,
 ];
 
 // ── One round of each type with many threads ──────────────────────────
