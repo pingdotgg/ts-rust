@@ -1,8 +1,6 @@
 //! Go `ast/symbol.go`, `ast/diagnostic.go`, `ast/precedence.go`,
-//! `ast/modifierflags.go`, `ast/flow.go`, `ast/checkflags.go`,
-//! `ast/symbolflags.go`, `ast/functionflags.go`, `ast/positionmap.go` and
-//! `ast/ids.go` (functions and non-flag types only; the flag consts live in
-//! `crate::flags`).
+//! `ast/functionflags.go` and `ast/positionmap.go`. The flag consts are in
+//! `crate::flags`.
 
 use crate::gostd::slices::binary_search_func;
 use crate::prelude::*;
@@ -115,13 +113,11 @@ pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: Known = Known::new("module.export
 // Go: ast/symbol.go:195 SymbolName
 #[must_use]
 pub fn symbol_name(symbol: SymbolId) -> &'static str {
-    let s = symbol;
-    if s.value_declaration().is_some()
-        && is_private_identifier_class_element_declaration(s.value_declaration())
-    {
-        return s.value_declaration().name().text();
+    let declaration = symbol.value_declaration();
+    if is_private_identifier_class_element_declaration(declaration) {
+        return declaration.name().text();
     }
-    s.name().as_str()
+    symbol.name().as_str()
 }
 
 // Go: ast/symbol.go:203 EscapeAllInternalSymbolNames
@@ -1430,11 +1426,6 @@ pub fn get_type_node_precedence(n: Node) -> TypePrecedence {
 }
 
 // ---------------------------------------------------------------------------
-// modifierflags.go, checkflags.go, symbolflags.go: consts only (in
-// `crate::flags`).
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // functionflags.go (FunctionFlags consts are in `crate::flags`)
 // ---------------------------------------------------------------------------
 
@@ -1701,14 +1692,6 @@ pub fn go_node_as_panic(node: Node, go_type: &str) -> ! {
         "interface conversion: ast.nodeData is *ast.{have}, not *ast.{go_type}"
     ))
 }
-
-// ---------------------------------------------------------------------------
-// ids.go
-// ---------------------------------------------------------------------------
-
-// PORT: Go `ast.NodeId` and `ast.SymbolId` are plain `uint64` ids. The port
-// uses the `core::Node` and `core::SymbolId` handles instead, so there is
-// nothing to define here.
 
 #[cfg(test)]
 mod tests {

@@ -73,7 +73,7 @@ pub struct FileBindData {
     /// its expando walk (`transform_source_file`).
     pub has_expando_assignments: bool,
     /// Rust-only: the class-like nodes in which the binder named a private
-    /// identifier declaration (`get_symbol_name_for_private_identifier`),
+    /// identifier declaration (`Binder::get_private_name`),
     /// in the order of the first such name in each. Go's binder gives the
     /// class symbol its id there (binder.go:375); the port gives these ids
     /// after the bind (`program::bind_all`).

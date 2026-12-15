@@ -437,11 +437,11 @@ mod tests {
 
     #[test]
     fn names_are_unique_and_known_names_are_constants() {
+        const LENGTH: Known = Known::new("length");
         assert_eq!(Atom::new(""), Atom::EMPTY);
         assert_eq!(Atom::EMPTY.as_str(), "");
         assert_eq!(Atom::get("nothing interned this"), None);
         assert_eq!(Atom::get("default"), Some(known!("default")));
-        const LENGTH: Known = Known::new("length");
         assert_eq!((LENGTH.atom(), &*LENGTH), (Atom::new("length"), "length"));
         let default = known!("default");
         assert_eq!(Atom::new("default"), default);

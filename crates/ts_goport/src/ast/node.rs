@@ -531,7 +531,6 @@ pub(super) mod hook {
     pub(crate) const ITERATION_BODY: u32 = 3;
     pub(crate) const FUNCTION_BODY: u32 = 4;
     pub(crate) const LIST: u32 = 8;
-    pub(crate) const NODES: u32 = 8;
     pub(crate) const MODIFIERS: u32 = 9;
     pub(crate) const PARAMETERS: u32 = 10;
     pub(crate) const TOP_LEVEL_STATEMENTS: u32 = 11;
