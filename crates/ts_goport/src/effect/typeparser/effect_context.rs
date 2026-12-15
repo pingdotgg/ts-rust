@@ -50,10 +50,7 @@ impl TypeParser<'_> {
 }
 
 /// Go `getClosestNodeWithLinks[T]` over a `core.LinkStore[*ast.Node, T]`.
-pub fn get_closest_node_with_links<T: Default>(
-    store: &LinkStore<T>,
-    node: Node,
-) -> (Node, bool) {
+pub fn get_closest_node_with_links<T: Default>(store: &LinkStore<T>, node: Node) -> (Node, bool) {
     if node.is_nil() {
         return (Node::NIL, false);
     }

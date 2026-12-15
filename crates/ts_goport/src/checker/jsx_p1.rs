@@ -1567,7 +1567,8 @@ impl Checker {
                     let union = self.get_union_type(&child_types);
                     resolved_type = self.create_array_type(union);
                 }
-                self.value_symbol_links(children_prop_symbol).set_resolved_type(resolved_type);
+                self.value_symbol_links(children_prop_symbol)
+                    .set_resolved_type(resolved_type);
                 // Fake up a property declaration for the children
                 let children_name = self
                     .factory

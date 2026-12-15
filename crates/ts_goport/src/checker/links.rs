@@ -611,7 +611,9 @@ impl Checker {
     #[must_use]
     pub fn find_source_file_links(&self, file: Node) -> Option<&SourceFileLinks> {
         let place = find::<SourceFilePlace>(self.node_chain(file)).place();
-        self.links.source_files.get((place as usize).checked_sub(1)?)
+        self.links
+            .source_files
+            .get((place as usize).checked_sub(1)?)
     }
 
     /// Go `enumMemberLinks.Get(member)`.
@@ -734,7 +736,11 @@ mod tests {
         assert_eq!(find_or_add::<LateBoundLinks>(&heap, links), late);
         assert_eq!(late.late_symbol(), symbol);
         assert_eq!(
-            [links.name_type(), links.write_type(), links.containing_type()],
+            [
+                links.name_type(),
+                links.write_type(),
+                links.containing_type()
+            ],
             [7, 8, 0].map(TypeId::of)
         );
         links.set_name_type(&heap, TypeId::NIL);

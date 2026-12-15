@@ -941,7 +941,8 @@ impl Checker {
                 // Go reads the links (and gives the id) before the right side.
                 self.value_symbol_links(symbol);
                 let resolved_type = self.get_global_abstract_module_source_type();
-                self.value_symbol_links(symbol).set_resolved_type(resolved_type);
+                self.value_symbol_links(symbol)
+                    .set_resolved_type(resolved_type);
                 self.alias_symbol_links(alias).set_immediate_target(symbol);
             }
             return self.find_alias_symbol_links(alias).immediate_target();
@@ -1449,7 +1450,9 @@ impl Checker {
             let exports = self.get_exports_of_symbol(symbol);
             let export_symbol = exports.get(name);
             let resolved = self.resolve_symbol_ex(export_symbol, dont_resolve_alias);
-            let export_star_declaration = self.find_module_symbol_links(symbol).type_only_export_star(name_text);
+            let export_star_declaration = self
+                .find_module_symbol_links(symbol)
+                .type_only_export_star(name_text);
             self.mark_symbol_of_alias_declaration_if_type_only(specifier, export_star_declaration);
             return resolved;
         }

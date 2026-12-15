@@ -62,7 +62,8 @@ impl Checker {
             }
             // An empty list is not nil, so the walk runs once per declaration.
             outer_type_parameters = self.list_non_nil(&type_parameters);
-            self.type_node_links(declaration).set_outer_type_parameters(outer_type_parameters);
+            self.type_node_links(declaration)
+                .set_outer_type_parameters(outer_type_parameters);
         }
         if outer_type_parameters.is_empty() {
             return t;
@@ -1371,7 +1372,8 @@ impl Checker {
                 self.unresolved_symbols.insert(path, result);
                 result.set_parent(parent_symbol);
                 let unresolved_type = self.unresolved_type;
-                self.type_alias_links(result).set_declared_type(unresolved_type);
+                self.type_alias_links(result)
+                    .set_declared_type(unresolved_type);
             }
             return result;
         }

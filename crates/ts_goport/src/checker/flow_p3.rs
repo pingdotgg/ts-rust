@@ -157,7 +157,8 @@ impl Checker {
         let state = self.find_switch_statement_links(node).exhaustive_state();
         if state == ExhaustiveState::UNKNOWN {
             // Indicate resolution is in process
-            self.switch_statement_links(node).set_exhaustive_state(ExhaustiveState::COMPUTING);
+            self.switch_statement_links(node)
+                .set_exhaustive_state(ExhaustiveState::COMPUTING);
             let is_exhaustive = self.compute_exhaustive_switch_statement(node);
             let links = self.switch_statement_links(node);
             if links.exhaustive_state() == ExhaustiveState::COMPUTING {
@@ -169,7 +170,8 @@ impl Checker {
             }
         } else if state == ExhaustiveState::COMPUTING {
             // Resolve circularity to false
-            self.switch_statement_links(node).set_exhaustive_state(ExhaustiveState::FALSE);
+            self.switch_statement_links(node)
+                .set_exhaustive_state(ExhaustiveState::FALSE);
         }
         self.find_switch_statement_links(node).exhaustive_state() == ExhaustiveState::TRUE
     }
@@ -1227,14 +1229,16 @@ impl Checker {
     // Go: checker/flow.go:2655 isSymbolAssignedDefinitely
     pub fn is_symbol_assigned_definitely(&mut self, symbol: SymbolId) -> bool {
         self.ensure_assignments_marked(symbol);
-        self.find_marked_assignment_symbol_links(symbol).has_definite_assignment()
+        self.find_marked_assignment_symbol_links(symbol)
+            .has_definite_assignment()
     }
 
     // Check if a parameter, catch variable, or mutable local variable is assigned anywhere
     // Go: checker/flow.go:2661 isSymbolAssigned
     pub fn is_symbol_assigned(&mut self, symbol: SymbolId) -> bool {
         self.ensure_assignments_marked(symbol);
-        self.find_marked_assignment_symbol_links(symbol).last_assignment_pos()
+        self.find_marked_assignment_symbol_links(symbol)
+            .last_assignment_pos()
             != 0
     }
 
@@ -1243,7 +1247,9 @@ impl Checker {
     // Go: checker/flow.go:2668 isPastLastAssignment
     pub fn is_past_last_assignment(&mut self, symbol: SymbolId, location: Node) -> bool {
         self.ensure_assignments_marked(symbol);
-        let last_assignment_pos = self.find_marked_assignment_symbol_links(symbol).last_assignment_pos();
+        let last_assignment_pos = self
+            .find_marked_assignment_symbol_links(symbol)
+            .last_assignment_pos();
         last_assignment_pos == 0 || location.is_some() && last_assignment_pos < location.pos()
     }
 
@@ -1269,7 +1275,9 @@ impl Checker {
     pub fn has_parent_with_assignments_marked(&mut self, node: Node) -> bool {
         find_ancestor(node.parent(), |node: Node| -> bool {
             is_function_or_source_file(node)
-                && self.find_node_links(node).flags()
+                && self
+                    .find_node_links(node)
+                    .flags()
                     .intersects(NodeCheckFlags::ASSIGNMENTS_MARKED)
         })
         .is_some()
@@ -1293,7 +1301,9 @@ impl Checker {
                 if assignment_kind != AssignmentKind::NONE {
                     let symbol = self.get_resolved_symbol(node);
                     if self.is_parameter_or_mutable_local_variable(symbol) {
-                        let pos = self.find_marked_assignment_symbol_links(symbol).last_assignment_pos();
+                        let pos = self
+                            .find_marked_assignment_symbol_links(symbol)
+                            .last_assignment_pos();
                         if pos == 0 || pos != i32::MAX {
                             let value_declaration = symbol.value_declaration();
                             let referencing_function =
@@ -1306,10 +1316,12 @@ impl Checker {
                             } else {
                                 i32::MAX
                             };
-                            self.marked_assignment_symbol_links(symbol).set_last_assignment_pos(last_assignment_pos);
+                            self.marked_assignment_symbol_links(symbol)
+                                .set_last_assignment_pos(last_assignment_pos);
                         }
                         if assignment_kind == AssignmentKind::DEFINITE {
-                            self.marked_assignment_symbol_links(symbol).set_has_definite_assignment(true);
+                            self.marked_assignment_symbol_links(symbol)
+                                .set_has_definite_assignment(true);
                         }
                     }
                 }

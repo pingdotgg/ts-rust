@@ -584,7 +584,9 @@ impl Checker {
                 flags.intersects(SymbolFlags::PROPERTY)
                     && flags.intersects(SymbolFlags::OPTIONAL)
                     && is_optional_declaration(declaration)
-                    && self.find_reverse_mapped_symbol_links(symbol).mapped_type()
+                    && self
+                        .find_reverse_mapped_symbol_links(symbol)
+                        .mapped_type()
                         .is_some()
                     && self.contains_non_missing_undefined_type(t)
             }

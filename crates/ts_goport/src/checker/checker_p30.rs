@@ -1358,7 +1358,8 @@ impl Checker {
             } else {
                 t
             };
-            self.value_symbol_links(symbol).set_resolved_type(resolved_type);
+            self.value_symbol_links(symbol)
+                .set_resolved_type(resolved_type);
             expanded.push(symbol);
         }
         expanded

@@ -413,7 +413,8 @@ impl Checker {
         // returnNode := typeSymbol && c.nodeBuilder.symbolToEntityName(typeSymbol, ast.SymbolFlagsType, node)
         // declaration := factory.createFunctionTypeNode(nil, []ParameterDeclaration{factory.createParameterDeclaration(nil, nil /*dotDotDotToken*/, "props", nil /*questionToken*/, c.nodeBuilder.typeToTypeNode(result, node))}, ifElse(returnNode != nil, factory.createTypeReferenceNode(returnNode, nil /*typeArguments*/), factory.createKeywordTypeNode(ast.KindAnyKeyword)))
         let parameter_symbol = self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, "props");
-        self.value_symbol_links(parameter_symbol).set_resolved_type(result);
+        self.value_symbol_links(parameter_symbol)
+            .set_resolved_type(result);
         let parameters = self.list(&[parameter_symbol]);
         self.new_signature(
             SignatureFlags::NONE,
@@ -436,7 +437,9 @@ impl Checker {
         node: Node,
     ) -> TypeId {
         debug_assert!(is_jsx_intrinsic_tag_name(node.tag_name()));
-        let resolved = self.find_jsx_element_links(node).resolved_jsx_element_attributes_type();
+        let resolved = self
+            .find_jsx_element_links(node)
+            .resolved_jsx_element_attributes_type();
         if resolved.is_some() {
             return resolved;
         }
@@ -448,7 +451,8 @@ impl Checker {
             if t.is_nil() {
                 t = self.error_type;
             }
-            self.jsx_element_links(node).set_resolved_jsx_element_attributes_type(t);
+            self.jsx_element_links(node)
+                .set_resolved_jsx_element_attributes_type(t);
             return t;
         }
         if jsx_flags.intersects(JsxFlags::INTRINSIC_INDEXED_ELEMENT) {
@@ -459,12 +463,14 @@ impl Checker {
             );
             if index_info.is_some() {
                 let value_type = index_info.value_type();
-                self.jsx_element_links(node).set_resolved_jsx_element_attributes_type(value_type);
+                self.jsx_element_links(node)
+                    .set_resolved_jsx_element_attributes_type(value_type);
                 return value_type;
             }
         }
         let error_type = self.error_type;
-        self.jsx_element_links(node).set_resolved_jsx_element_attributes_type(error_type);
+        self.jsx_element_links(node)
+            .set_resolved_jsx_element_attributes_type(error_type);
         error_type
     }
 
@@ -488,7 +494,9 @@ impl Checker {
             let prop_name = tag_name.text();
             let intrinsic_prop = self.get_property_of_type(intrinsic_elements_type, prop_name);
             if intrinsic_prop.is_some() {
-                self.jsx_element_links(node).set_jsx_flags(self.jsx_element_links(node).jsx_flags() | JsxFlags::INTRINSIC_NAMED_ELEMENT);
+                self.jsx_element_links(node).set_jsx_flags(
+                    self.jsx_element_links(node).jsx_flags() | JsxFlags::INTRINSIC_NAMED_ELEMENT,
+                );
                 self.link_symbol(node, intrinsic_prop);
                 return intrinsic_prop;
             }
@@ -497,7 +505,9 @@ impl Checker {
             let index_symbol =
                 self.get_applicable_index_symbol(intrinsic_elements_type, prop_name_type);
             if index_symbol.is_some() {
-                self.jsx_element_links(node).set_jsx_flags(self.jsx_element_links(node).jsx_flags() | JsxFlags::INTRINSIC_INDEXED_ELEMENT);
+                self.jsx_element_links(node).set_jsx_flags(
+                    self.jsx_element_links(node).jsx_flags() | JsxFlags::INTRINSIC_INDEXED_ELEMENT,
+                );
                 self.link_symbol(node, index_symbol);
                 return index_symbol;
             }
@@ -505,7 +515,9 @@ impl Checker {
                 .get_type_of_property_or_index_signature_of_type(intrinsic_elements_type, prop_name)
                 .is_some()
             {
-                self.jsx_element_links(node).set_jsx_flags(self.jsx_element_links(node).jsx_flags() | JsxFlags::INTRINSIC_INDEXED_ELEMENT);
+                self.jsx_element_links(node).set_jsx_flags(
+                    self.jsx_element_links(node).jsx_flags() | JsxFlags::INTRINSIC_INDEXED_ELEMENT,
+                );
                 let s = intrinsic_elements_type.symbol();
                 self.link_symbol(node, s);
                 return s;
@@ -627,13 +639,15 @@ impl Checker {
                 let candidate = self.resolve_symbol(jsx_symbol);
                 if candidate.is_some() && candidate != unknown_symbol {
                     if has_links {
-                        self.jsx_element_links(location).set_jsx_namespace(candidate);
+                        self.jsx_element_links(location)
+                            .set_jsx_namespace(candidate);
                     }
                     return candidate;
                 }
             }
             if has_links {
-                self.jsx_element_links(location).set_jsx_namespace(unknown_symbol);
+                self.jsx_element_links(location)
+                    .set_jsx_namespace(unknown_symbol);
             }
         }
         // JSX global fallback
@@ -652,7 +666,8 @@ impl Checker {
             let file = get_source_file_of_node(location);
             if file.is_some() {
                 if is_jsx_opening_fragment(location) {
-                    let local_jsx_fragment_namespace = self.source_file_links(file)
+                    let local_jsx_fragment_namespace = self
+                        .source_file_links(file)
                         .local_jsx_fragment_namespace
                         .clone();
                     if !local_jsx_fragment_namespace.is_empty() {
@@ -670,8 +685,8 @@ impl Checker {
                             let namespace = get_first_identifier(local_jsx_fragment_factory)
                                 .text()
                                 .to_string();
-                            self.source_file_links(file)
-                                .local_jsx_fragment_namespace = namespace.clone();
+                            self.source_file_links(file).local_jsx_fragment_namespace =
+                                namespace.clone();
                             return namespace;
                         }
                     }
@@ -740,7 +755,8 @@ impl Checker {
     pub fn get_jsx_factory_entity(&mut self, location: Node) -> Node {
         if location.is_some() {
             self.get_jsx_namespace(location);
-            let local_jsx_factory = self.source_file_links(get_source_file_of_node(location))
+            let local_jsx_factory = self
+                .source_file_links(get_source_file_of_node(location))
                 .local_jsx_factory;
             if local_jsx_factory.is_some() {
                 return local_jsx_factory;
@@ -789,7 +805,9 @@ impl Checker {
     // Go: checker/jsx.go:1449 getJsxNamespaceContainerForImplicitImport
     pub fn get_jsx_namespace_container_for_implicit_import(&mut self, location: Node) -> SymbolId {
         let file = get_source_file_of_node(location);
-        let container = self.find_jsx_element_links(file).jsx_implicit_import_container();
+        let container = self
+            .find_jsx_element_links(file)
+            .jsx_implicit_import_container();
         if container.is_some() {
             return if container == self.unknown_symbol {
                 SymbolId::NIL
@@ -812,7 +830,8 @@ impl Checker {
             }
             let mut first_jsx_tag_in_file = Node::NIL;
             file.for_each_child(|child| visit(child, &mut first_jsx_tag_in_file));
-            self.jsx_element_links(file).set_first_jsx_tag_in_file(first_jsx_tag_in_file);
+            self.jsx_element_links(file)
+                .set_first_jsx_tag_in_file(first_jsx_tag_in_file);
             canonical_error_tag = first_jsx_tag_in_file;
         }
         let (module_reference, specifier) = self.get_jsx_runtime_import_specifier(file);
@@ -843,7 +862,8 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        self.jsx_element_links(file).set_jsx_implicit_import_container(container);
+        self.jsx_element_links(file)
+            .set_jsx_implicit_import_container(container);
         result
     }
 

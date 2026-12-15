@@ -748,7 +748,8 @@ impl Checker {
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
                 if self.find_variance_links(symbol).variances().is_nil() {
-                    let value = self.list_non_nil(&[]); self.variance_links(symbol).set_variances(value);
+                    let value = self.list_non_nil(&[]);
+                    self.variance_links(symbol).set_variances(value);
                 }
             } else {
                 let save_resolution_start = self.resolution_start;
@@ -828,7 +829,8 @@ impl Checker {
                 }
                 // Store the results unless a restarted computation has already stored them.
                 if self.find_variance_links(symbol).variances().is_empty() {
-                    let value = self.list_non_nil(&variances); self.variance_links(symbol).set_variances(value);
+                    let value = self.list_non_nil(&variances);
+                    self.variance_links(symbol).set_variances(value);
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -836,7 +838,9 @@ impl Checker {
                 }
             }
             if let Some(args) = trace.as_mut().and_then(crate::tracing::Pop::args_mut) {
-                let formatted: Vec<String> = self.find_variance_links(symbol).variances()
+                let formatted: Vec<String> = self
+                    .find_variance_links(symbol)
+                    .variances()
                     .iter()
                     .map(ToString::to_string)
                     .collect();

@@ -997,7 +997,8 @@ impl Checker {
         if helpers_module == self.unknown_symbol {
             return;
         }
-        let requested = self.source_file_links(source_file)
+        let requested = self
+            .source_file_links(source_file)
             .requested_external_emit_helpers;
         if !requested.contains(helpers) {
             let unchecked_helpers = helpers.without(requested);
@@ -1103,7 +1104,8 @@ impl Checker {
 
     // Go: checker/checker.go:29297 resolveHelpersModule
     pub fn resolve_helpers_module(&mut self, file: Node, error_node: Node) -> SymbolId {
-        if self.source_file_links(file)
+        if self
+            .source_file_links(file)
             .external_helpers_module
             .is_nil()
         {

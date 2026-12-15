@@ -125,7 +125,8 @@ impl Checker {
         let mut symbol = symbol;
         while symbol.flags().intersects(SymbolFlags::ALIAS) && !symbol.flags().intersects(meaning) {
             let resolved = self.resolve_alias(symbol);
-            let type_only_declaration = self.find_alias_symbol_links(symbol).type_only_declaration();
+            let type_only_declaration =
+                self.find_alias_symbol_links(symbol).type_only_declaration();
             if type_only_declaration.is_some() {
                 return type_only_declaration;
             }
@@ -140,7 +141,9 @@ impl Checker {
             symbol.flags().intersects(SymbolFlags::ALIAS),
             "Should only get Alias here."
         );
-        if self.find_alias_symbol_links(symbol).immediate_target()
+        if self
+            .find_alias_symbol_links(symbol)
+            .immediate_target()
             .is_nil()
         {
             let node = self.get_declaration_of_alias_symbol(symbol);
@@ -270,7 +273,8 @@ impl Checker {
             if !with_source_file_info(source_file, |info| info.is_declaration_file)
                 && !self.is_canceled()
             {
-                let identifier_check_nodes = self.source_file_links(source_file)
+                let identifier_check_nodes = self
+                    .source_file_links(source_file)
                     .identifier_check_nodes
                     .clone();
                 self.check_unused_identifiers(&identifier_check_nodes);
@@ -636,10 +640,7 @@ impl Checker {
     pub fn check_deferred_nodes(&mut self, context: Node) {
         let mut i = 0;
         loop {
-            let node = match self.source_file_links(context)
-                .deferred_nodes
-                .get_index(i)
-            {
+            let node = match self.source_file_links(context).deferred_nodes.get_index(i) {
                 Some(&node) => node,
                 None => break,
             };
@@ -1418,10 +1419,13 @@ impl Checker {
             let setter = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
             if getter.is_some()
                 && setter.is_some()
-                && !self.find_node_links(getter).flags()
+                && !self
+                    .find_node_links(getter)
+                    .flags()
                     .intersects(NodeCheckFlags::TYPE_CHECKED)
             {
-                self.node_links(getter).set_flags(self.node_links(getter).flags() | NodeCheckFlags::TYPE_CHECKED);
+                self.node_links(getter)
+                    .set_flags(self.node_links(getter).flags() | NodeCheckFlags::TYPE_CHECKED);
                 let getter_flags = getter.modifier_flags();
                 let setter_flags = setter.modifier_flags();
                 if (getter_flags & ModifierFlags::ABSTRACT)

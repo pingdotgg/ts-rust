@@ -370,9 +370,7 @@ impl Checker {
         }
         // (2)
         if let Some(&last) = reverse_mapped_stack.last() {
-            let property_type = self
-                .find_reverse_mapped_symbol_links(last)
-                .property_type();
+            let property_type = self.find_reverse_mapped_symbol_links(last).property_type();
             if property_type.is_some()
                 && !property_type
                     .object_flags()
@@ -812,7 +810,8 @@ impl Checker {
 
                     let setter_param =
                         self.new_symbol(SymbolFlags::FUNCTION_SCOPED_VARIABLE, "arg");
-                    self.value_symbol_links(setter_param).set_resolved_type(write_type);
+                    self.value_symbol_links(setter_param)
+                        .set_resolved_type(write_type);
                     let fake_setter_signature = self.new_signature(
                         SignatureFlags::NONE,
                         Node::NIL,

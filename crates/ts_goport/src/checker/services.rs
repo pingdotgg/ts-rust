@@ -561,7 +561,8 @@ impl Checker {
                 self.link_signature(links_node, resolved_signature);
             }
             for (symbol, resolved_type) in cached_types {
-                self.value_symbol_links(symbol).set_resolved_type(resolved_type);
+                self.value_symbol_links(symbol)
+                    .set_resolved_type(resolved_type);
             }
             return result;
         }

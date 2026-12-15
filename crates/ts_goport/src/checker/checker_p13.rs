@@ -40,7 +40,9 @@ impl Checker {
 
     // Go: checker/checker.go:11452 parameterInitializerContainsUndefined
     pub fn parameter_initializer_contains_undefined(&mut self, declaration: Node) -> bool {
-        if !self.find_node_links(declaration).flags()
+        if !self
+            .find_node_links(declaration)
+            .flags()
             .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED)
         {
             if !self.push_type_resolution(
@@ -58,18 +60,23 @@ impl Checker {
                 return true;
             }
             let links = self.node_links(declaration);
-            if !links.flags()
+            if !links
+                .flags()
                 .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED)
             {
-                links.set_flags(links.flags() | NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
-                    | if contains_undefined {
-                        NodeCheckFlags::INITIALIZER_IS_UNDEFINED
-                    } else {
-                        NodeCheckFlags::NONE
-                    });
+                links.set_flags(
+                    links.flags()
+                        | NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED
+                        | if contains_undefined {
+                            NodeCheckFlags::INITIALIZER_IS_UNDEFINED
+                        } else {
+                            NodeCheckFlags::NONE
+                        },
+                );
             }
         }
-        self.find_node_links(declaration).flags()
+        self.find_node_links(declaration)
+            .flags()
             .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED)
     }
 

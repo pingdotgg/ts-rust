@@ -847,8 +847,7 @@ impl Checker {
 
     // Go: checker/checker.go:7271 isReferenced
     pub fn is_referenced(&mut self, symbol: SymbolId) -> bool {
-        !self.reference_kinds(symbol)
-            .is_empty()
+        !self.reference_kinds(symbol).is_empty()
     }
 
     // PORT: Go `type UnusedKind` and its consts are generated in `crate::flags`.
@@ -1107,7 +1106,8 @@ impl Checker {
             return self.every_unreferenced_variable_declaration(&elements);
         }
         let symbol = self.get_symbol_of_declaration(node);
-        if self.reference_kinds(symbol)
+        if self
+            .reference_kinds(symbol)
             .intersects(SymbolFlags::VARIABLE)
         {
             return false;
@@ -1252,7 +1252,8 @@ impl Checker {
     // Go: checker/checker.go:7508 isUnreferencedTypeParameter
     pub fn is_unreferenced_type_parameter(&mut self, type_parameter: Node) -> bool {
         let symbol = self.get_merged_symbol(type_parameter.symbol());
-        !self.reference_kinds(symbol)
+        !self
+            .reference_kinds(symbol)
             .intersects(SymbolFlags::TYPE_PARAMETER)
             && !is_identifier_that_starts_with_underscore(type_parameter.name())
     }
@@ -1262,9 +1263,7 @@ impl Checker {
         let nodes = self.renamed_binding_elements_in_types.clone();
         for node in nodes {
             let symbol = self.get_symbol_of_declaration(node);
-            if self.reference_kinds(symbol)
-                .is_empty()
-            {
+            if self.reference_kinds(symbol).is_empty() {
                 let wrapping_declaration = walk_up_binding_elements_and_patterns(node);
                 debug_assert!(
                     is_part_of_parameter_declaration(wrapping_declaration),

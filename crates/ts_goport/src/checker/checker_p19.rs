@@ -77,7 +77,8 @@ impl Checker {
                 e, false, /*includePatternInType*/
                 true,  /*reportErrors*/
             );
-            self.value_symbol_links(symbol).set_resolved_type(resolved_type);
+            self.value_symbol_links(symbol)
+                .set_resolved_type(resolved_type);
             members.set(&self.heap, symbol.name(), symbol);
         }
         let index_infos = self.get_index_infos_of_type(t);
@@ -174,9 +175,7 @@ impl Checker {
 
     // Go: checker/checker.go:17313 getTypeOfFuncClassEnumModule
     pub fn get_type_of_func_class_enum_module(&mut self, symbol: SymbolId) -> TypeId {
-        if self.value_symbol_links(symbol).resolved_type()
-            .is_nil()
-        {
+        if self.value_symbol_links(symbol).resolved_type().is_nil() {
             let t = self.get_type_of_func_class_enum_module_worker(symbol);
             // PORT: Go assigns through the links pointer taken before the
             // worker call; re-fetch the record here.
@@ -792,7 +791,11 @@ impl Checker {
 
     // Go: checker/checker.go:17728 getDeclaredTypeOfClassOrInterface
     pub fn get_declared_type_of_class_or_interface(&mut self, symbol: SymbolId) -> TypeId {
-        if self.find_declared_type_links(symbol).declared_type().is_nil() {
+        if self
+            .find_declared_type_links(symbol)
+            .declared_type()
+            .is_nil()
+        {
             let kind = if symbol.flags().intersects(SymbolFlags::CLASS) {
                 ObjectFlags::CLASS
             } else {

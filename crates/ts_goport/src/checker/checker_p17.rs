@@ -1538,7 +1538,8 @@ impl Checker {
                     original_symbol,
                     anonymous_symbol,
                 );
-                self.value_symbol_links(anonymous_symbol).set_resolved_type(default_containing_object);
+                self.value_symbol_links(anonymous_symbol)
+                    .set_resolved_type(default_containing_object);
                 if self.is_valid_spread_type(t) {
                     synthetic_type = self.get_spread_type(
                         t,
@@ -1611,9 +1612,11 @@ impl Checker {
         let new_symbol = self.new_symbol(SymbolFlags::ALIAS, INTERNAL_SYMBOL_NAME_DEFAULT);
         new_symbol.set_parent(original_symbol);
         let name_type = self.get_string_literal_type("default");
-        self.value_symbol_links(new_symbol).set_name_type(&self.heap, name_type);
+        self.value_symbol_links(new_symbol)
+            .set_name_type(&self.heap, name_type);
         let alias_target = self.resolve_symbol(symbol);
-        self.alias_symbol_links(new_symbol).set_alias_target(alias_target);
+        self.alias_symbol_links(new_symbol)
+            .set_alias_target(alias_target);
         member_table.set(&self.heap, INTERNAL_SYMBOL_NAME_DEFAULT, new_symbol);
         let mut anonymous_symbol = anonymous_symbol;
         if anonymous_symbol.is_nil() && original_symbol.is_some() {
@@ -1648,7 +1651,8 @@ impl Checker {
             &[],
             &module_type.index_infos(),
         );
-        self.value_symbol_links(result).set_resolved_type(resolved_type);
+        self.value_symbol_links(result)
+            .set_resolved_type(resolved_type);
         result
     }
 

@@ -44,9 +44,7 @@ impl Checker {
             }
             // Unlike in 'checkPrivateIdentifierExpression' we now have access to the RHS type
             // which provides us with the opportunity to emit more detailed errors
-            if self.linked_symbol(left).is_nil()
-                && get_containing_class(left).is_some()
-            {
+            if self.linked_symbol(left).is_nil() && get_containing_class(left).is_some() {
                 let is_unchecked_js = self.is_unchecked_js_suggestion(
                     left,
                     right_type.symbol(),
@@ -704,7 +702,8 @@ impl Checker {
                     self.spread_links(result).set_right_spread(right_prop);
                     result.set_declarations(declarations);
                     let name_type = self.value_symbol_links(left_prop).name_type();
-                    self.value_symbol_links(result).set_name_type(&self.heap, name_type);
+                    self.value_symbol_links(result)
+                        .set_name_type(&self.heap, name_type);
                     members.set(&self.heap, left_name, result);
                 }
             } else {
@@ -886,7 +885,8 @@ impl Checker {
                 self.value_symbol_links(result);
                 if is_setonly_accessor {
                     let undefined_type = self.undefined_type;
-                    self.value_symbol_links(result).set_resolved_type(undefined_type);
+                    self.value_symbol_links(result)
+                        .set_resolved_type(undefined_type);
                 } else {
                     let prop_type = self.get_type_of_symbol(prop);
                     let resolved = self.add_optionality_ex(
@@ -897,7 +897,8 @@ impl Checker {
                 }
                 result.set_declarations(prop.declarations());
                 let name_type = self.value_symbol_links(prop).name_type();
-                self.value_symbol_links(result).set_name_type(&self.heap, name_type);
+                self.value_symbol_links(result)
+                    .set_name_type(&self.heap, name_type);
                 self.mapped_symbol_links(result).set_synthetic_origin(prop);
                 members.set(&self.heap, prop.name(), result);
             }
@@ -947,14 +948,16 @@ impl Checker {
         self.value_symbol_links(result);
         if is_setonly_accessor {
             let undefined_type = self.undefined_type;
-            self.value_symbol_links(result).set_resolved_type(undefined_type);
+            self.value_symbol_links(result)
+                .set_resolved_type(undefined_type);
         } else {
             let prop_type = self.get_type_of_symbol(prop);
             self.value_symbol_links(result).set_resolved_type(prop_type);
         }
         result.set_declarations(prop.declarations());
         let name_type = self.value_symbol_links(prop).name_type();
-        self.value_symbol_links(result).set_name_type(&self.heap, name_type);
+        self.value_symbol_links(result)
+            .set_name_type(&self.heap, name_type);
         self.mapped_symbol_links(result).set_synthetic_origin(prop);
         result
     }
@@ -1288,10 +1291,15 @@ impl Checker {
                             .intersects(NodeFlags::CONSTANT)
                         || is_parameter_declaration(root_declaration)
                     {
-                        if !self.find_node_links(parent).flags()
+                        if !self
+                            .find_node_links(parent)
+                            .flags()
                             .intersects(NodeCheckFlags::IN_CHECK_IDENTIFIER)
                         {
-                            self.node_links(parent).set_flags(self.node_links(parent).flags() | NodeCheckFlags::IN_CHECK_IDENTIFIER);
+                            self.node_links(parent).set_flags(
+                                self.node_links(parent).flags()
+                                    | NodeCheckFlags::IN_CHECK_IDENTIFIER,
+                            );
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::NORMAL);
                             let mut parent_type_constraint = TypeId::NIL;
@@ -1305,7 +1313,9 @@ impl Checker {
                             }
                             // Guard parent-type resolution only; flow analysis should allow re-entrant narrowing
                             let links = self.node_links(parent);
-                            links.set_flags(links.flags().without(NodeCheckFlags::IN_CHECK_IDENTIFIER));
+                            links.set_flags(
+                                links.flags().without(NodeCheckFlags::IN_CHECK_IDENTIFIER),
+                            );
                             if parent_type_constraint.is_some()
                                 && parent_type_constraint.flags().intersects(TypeFlags::UNION)
                                 && !(is_parameter_declaration(root_declaration)

@@ -782,11 +782,13 @@ impl Checker {
                                 c.value_symbol_links(existing_prop).name_type();
                             let name_type_union =
                                 c.get_union_type(&[existing_name_type, prop_name_type]);
-                            c.value_symbol_links(existing_prop).set_name_type(&c.heap, name_type_union);
+                            c.value_symbol_links(existing_prop)
+                                .set_name_type(&c.heap, name_type_union);
                             let existing_key_type =
                                 c.find_mapped_symbol_links(existing_prop).key_type();
                             let key_type_union = c.get_union_type(&[existing_key_type, key_type]);
-                            c.mapped_symbol_links(existing_prop).set_key_type(key_type_union);
+                            c.mapped_symbol_links(existing_prop)
+                                .set_key_type(key_type_union);
                         } else {
                             let mut modifiers_prop = SymbolId::NIL;
                             if c.is_type_usable_as_property_name(key_type) {
@@ -910,9 +912,7 @@ impl Checker {
 
     // Go: checker/checker.go:21425 getTypeOfMappedSymbol
     pub fn get_type_of_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
-        if self.value_symbol_links(symbol).resolved_type()
-            .is_nil()
-        {
+        if self.value_symbol_links(symbol).resolved_type().is_nil() {
             let mapped_type = self.value_symbol_links(symbol).containing_type();
             let pushed = self.push_type_resolution(
                 TypeSystemEntity::Symbol(symbol),
@@ -1415,7 +1415,8 @@ impl Checker {
             } else {
                 combined_param_type
             };
-            self.value_symbol_links(param_symbol).set_resolved_type(resolved_type);
+            self.value_symbol_links(param_symbol)
+                .set_resolved_type(resolved_type);
             params[i as usize] = param_symbol;
         }
         if needs_extra_rest_element {
@@ -1428,10 +1429,12 @@ impl Checker {
             self.value_symbol_links(rest_param_symbol);
             let type_at_position = self.get_type_at_position(shorter, longest_count);
             let mut resolved_type = self.create_array_type(type_at_position);
-            self.value_symbol_links(rest_param_symbol).set_resolved_type(resolved_type);
+            self.value_symbol_links(rest_param_symbol)
+                .set_resolved_type(resolved_type);
             if shorter == right {
                 resolved_type = self.instantiate_type(resolved_type, mapper);
-                self.value_symbol_links(rest_param_symbol).set_resolved_type(resolved_type);
+                self.value_symbol_links(rest_param_symbol)
+                    .set_resolved_type(resolved_type);
             }
             params[longest_count as usize] = rest_param_symbol;
         }

@@ -457,9 +457,14 @@ impl Checker {
     // Go: checker/checker.go:30806 getLegacyDecoratorCallSignature
     pub fn get_legacy_decorator_call_signature(&mut self, decorator: Node) -> SignatureId {
         let node = decorator.parent();
-        if self.find_signature_links(node).decorator_signature().is_nil() {
+        if self
+            .find_signature_links(node)
+            .decorator_signature()
+            .is_nil()
+        {
             let any_signature = self.any_signature;
-            self.signature_links(node).set_decorator_signature(any_signature);
+            self.signature_links(node)
+                .set_decorator_signature(any_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // For a class decorator, the `target` is the type of the class (e.g. the
@@ -659,9 +664,14 @@ impl Checker {
         // return value similarly corresponds to the "output type" (though if the "output type" is `void` or
         // `undefined` then the "output type" is the "input type").
         let node = decorator.parent();
-        if self.find_signature_links(node).decorator_signature().is_nil() {
+        if self
+            .find_signature_links(node)
+            .decorator_signature()
+            .is_nil()
+        {
             let any_signature = self.any_signature;
-            self.signature_links(node).set_decorator_signature(any_signature);
+            self.signature_links(node)
+                .set_decorator_signature(any_signature);
             match node.kind() {
                 SyntaxKind::ClassDeclaration | SyntaxKind::ClassExpression => {
                     // Class decorators have a `context` of `ClassDecoratorContext<Class>`, where the `Class` type

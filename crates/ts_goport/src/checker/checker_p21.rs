@@ -273,9 +273,13 @@ impl Checker {
         };
         match r.property_name {
             // Go `Get` gives no id here: each push site read the symbol first.
-            TypeSystemPropertyName::TYPE => self.value_symbol_links_without_id(as_symbol(r.target)).resolved_type()
+            TypeSystemPropertyName::TYPE => self
+                .value_symbol_links_without_id(as_symbol(r.target))
+                .resolved_type()
                 .is_some(),
-            TypeSystemPropertyName::DECLARED_TYPE => self.find_type_alias_links(as_symbol(r.target)).declared_type()
+            TypeSystemPropertyName::DECLARED_TYPE => self
+                .find_type_alias_links(as_symbol(r.target))
+                .declared_type()
                 .is_some(),
             TypeSystemPropertyName::RESOLVED_TYPE_ARGUMENTS => !as_type(r.target)
                 .as_type_reference()
@@ -297,14 +301,20 @@ impl Checker {
                 .resolved_base_constraint()
                 .is_some(),
             TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED => match r.target {
-                TypeSystemEntity::Node(n) => self.find_node_links(n).flags()
+                TypeSystemEntity::Node(n) => self
+                    .find_node_links(n)
+                    .flags()
                     .intersects(NodeCheckFlags::INITIALIZER_IS_UNDEFINED_COMPUTED),
                 _ => panic!("interface conversion: TypeSystemEntity is not *ast.Node"),
             },
             // Go `Get` gives no id here: each push site read the symbol first.
-            TypeSystemPropertyName::WRITE_TYPE => self.value_symbol_links_without_id(as_symbol(r.target)).write_type()
+            TypeSystemPropertyName::WRITE_TYPE => self
+                .value_symbol_links_without_id(as_symbol(r.target))
+                .write_type()
                 .is_some(),
-            TypeSystemPropertyName::ALIAS_TARGET => self.find_alias_symbol_links(as_symbol(r.target)).alias_target()
+            TypeSystemPropertyName::ALIAS_TARGET => self
+                .find_alias_symbol_links(as_symbol(r.target))
+                .alias_target()
                 .is_some(),
             _ => panic!("Unhandled case in typeResolutionHasProperty"),
         }
@@ -499,7 +509,10 @@ impl Checker {
                 if !include_type_only_members
                     && t_symbol.is_some()
                     && t_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
-                    && self.find_module_symbol_links(t_symbol).type_only_export_star(name.text()).is_some()
+                    && self
+                        .find_module_symbol_links(t_symbol)
+                        .type_only_export_star(name.text())
+                        .is_some()
                 {
                     // If this is the type of a module, `resolved.members.get(name)` might have effectively skipped over
                     // an `export type * from './foo'`, leaving `symbolIsValue` unable to see that the symbol is being

@@ -689,7 +689,10 @@ impl Checker {
                 let mut current = get_enclosing_block_scope_container(node.parent());
                 while current.is_some() {
                     if !is_source_file(current) || is_external_or_common_js_module(current) {
-                        self.node_links(current).set_flags(self.node_links(current).flags() | NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER);
+                        self.node_links(current).set_flags(
+                            self.node_links(current).flags()
+                                | NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER,
+                        );
                     }
                     current = get_enclosing_block_scope_container(current);
                 }
@@ -794,10 +797,13 @@ impl Checker {
 
     // Go: checker/checker.go:8210 checkRegularExpressionLiteral
     pub fn check_regular_expression_literal(&mut self, node: Node) -> TypeId {
-        if !self.find_node_links(node).flags()
+        if !self
+            .find_node_links(node)
+            .flags()
             .intersects(NodeCheckFlags::TYPE_CHECKED)
         {
-            self.node_links(node).set_flags(self.node_links(node).flags() | NodeCheckFlags::TYPE_CHECKED);
+            self.node_links(node)
+                .set_flags(self.node_links(node).flags() | NodeCheckFlags::TYPE_CHECKED);
             self.check_grammar_regular_expression_literal(node);
         }
         self.global_reg_exp_type

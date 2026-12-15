@@ -195,9 +195,7 @@ impl Checker {
 
     // Go: checker/checker.go:10632 assignParameterType
     pub fn assign_parameter_type(&mut self, parameter: SymbolId, contextual_type: TypeId) {
-        if self.value_symbol_links(parameter).resolved_type()
-            .is_some()
-        {
+        if self.value_symbol_links(parameter).resolved_type().is_some() {
             return;
         }
         let declaration = parameter.value_declaration();
@@ -216,13 +214,15 @@ impl Checker {
             && declaration.initializer().is_nil()
             && is_optional_declaration(declaration);
         let resolved_type = self.add_optionality_ex(t, false, is_optional);
-        self.value_symbol_links(parameter).set_resolved_type(resolved_type);
+        self.value_symbol_links(parameter)
+            .set_resolved_type(resolved_type);
         if declaration.is_some() && !is_identifier(declaration.name()) {
             // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
             if self.value_symbol_links(parameter).resolved_type() == self.unknown_type {
                 let binding_pattern_type =
                     self.get_type_from_binding_pattern(declaration.name(), false, false);
-                self.value_symbol_links(parameter).set_resolved_type(binding_pattern_type);
+                self.value_symbol_links(parameter)
+                    .set_resolved_type(binding_pattern_type);
             }
             let resolved_type = self.value_symbol_links(parameter).resolved_type();
             self.assign_binding_element_types(declaration.name(), resolved_type);
@@ -388,7 +388,10 @@ impl Checker {
             {
                 let mut lexical_scope = get_enclosing_block_scope_container(node);
                 while lexical_scope.is_some() {
-                    self.node_links(lexical_scope).set_flags(self.node_links(lexical_scope).flags() | NodeCheckFlags::CONTAINS_CLASS_WITH_PRIVATE_IDENTIFIERS);
+                    self.node_links(lexical_scope).set_flags(
+                        self.node_links(lexical_scope).flags()
+                            | NodeCheckFlags::CONTAINS_CLASS_WITH_PRIVATE_IDENTIFIERS,
+                    );
                     lexical_scope = get_enclosing_block_scope_container(lexical_scope);
                 }
             }
@@ -414,7 +417,9 @@ impl Checker {
     // Go: checker/checker.go:10776 checkWeakMapSetCollision
     pub fn check_weak_map_set_collision(&mut self, node: Node) {
         let enclosing_block_scope = get_enclosing_block_scope_container(node);
-        if self.find_node_links(enclosing_block_scope).flags()
+        if self
+            .find_node_links(enclosing_block_scope)
+            .flags()
             .intersects(NodeCheckFlags::CONTAINS_CLASS_WITH_PRIVATE_IDENTIFIERS)
         {
             let name = node.name();
@@ -483,7 +488,9 @@ impl Checker {
         if is_class_expression(node) {
             // ClassExpression names don't contribute to their containers, but do matter for any of their block-scoped members.
             for member in node.members().iter() {
-                if self.find_node_links(member).flags()
+                if self
+                    .find_node_links(member)
+                    .flags()
                     .intersects(NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER)
                 {
                     has_collision = true;
@@ -492,7 +499,9 @@ impl Checker {
             }
         } else if is_function_expression(node) {
             // FunctionExpression names don't contribute to their containers, but do matter for their contents
-            if self.find_node_links(node).flags()
+            if self
+                .find_node_links(node)
+                .flags()
                 .intersects(NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER)
             {
                 has_collision = true;
@@ -500,7 +509,9 @@ impl Checker {
         } else {
             let container = get_enclosing_block_scope_container(node);
             if container.is_some()
-                && self.find_node_links(container).flags()
+                && self
+                    .find_node_links(container)
+                    .flags()
                     .intersects(NodeCheckFlags::CONTAINS_SUPER_PROPERTY_IN_STATIC_INITIALIZER)
             {
                 has_collision = true;

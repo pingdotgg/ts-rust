@@ -1742,7 +1742,8 @@ impl Checker {
             } else {
                 t
             };
-            self.value_symbol_links(symbol).set_resolved_type(resolved_type);
+            self.value_symbol_links(symbol)
+                .set_resolved_type(resolved_type);
             rest_params.push(symbol);
         }
         let mut result = sig_parameters[0..rest_index].to_vec();

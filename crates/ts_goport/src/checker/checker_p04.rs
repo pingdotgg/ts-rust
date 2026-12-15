@@ -558,8 +558,12 @@ impl Checker {
         self.check_source_element(type_parameter_declaration_node);
         let symbol = self.get_symbol_of_declaration(type_parameter_declaration_node);
         if symbol.declarations().len() > 1 {
-            if !self.find_declared_type_links(symbol).type_parameters_checked() {
-                self.declared_type_links(symbol).set_type_parameters_checked(true);
+            if !self
+                .find_declared_type_links(symbol)
+                .type_parameters_checked()
+            {
+                self.declared_type_links(symbol)
+                    .set_type_parameters_checked(true);
                 let type_parameter = self.get_declared_type_of_type_parameter(symbol);
                 let declarations = self.get_declarations_of_kind(symbol, SyntaxKind::TypeParameter);
                 if !self.are_type_parameters_identical(

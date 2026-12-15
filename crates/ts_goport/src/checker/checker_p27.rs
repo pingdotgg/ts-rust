@@ -858,7 +858,8 @@ impl Checker {
             let meta_property_symbol =
                 self.new_symbol_ex(SymbolFlags::PROPERTY, "meta", CheckFlags::READONLY);
             meta_property_symbol.set_parent(symbol);
-            self.value_symbol_links(meta_property_symbol).set_resolved_type(import_meta_type);
+            self.value_symbol_links(meta_property_symbol)
+                .set_resolved_type(import_meta_type);
             let members = self.create_symbol_table(&[meta_property_symbol]);
             symbol.set_members(members);
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
@@ -1028,7 +1029,8 @@ impl Checker {
                         CheckFlags::NONE
                     };
                     let property = self.new_symbol_ex(symbol_flags, &i.to_string(), check_flags);
-                    self.value_symbol_links(property).set_resolved_type(type_parameter);
+                    self.value_symbol_links(property)
+                        .set_resolved_type(type_parameter);
                     // c.valueSymbolLinks.get(property).tupleLabelDeclaration = elementInfos[i].labeledDeclaration
                     members.set(&self.heap, property.name(), property);
                 }
@@ -1046,14 +1048,16 @@ impl Checker {
         );
         if combined_flags.intersects(ElementFlags::VARIABLE) {
             let number_type = self.number_type;
-            self.value_symbol_links(length_symbol).set_resolved_type(number_type);
+            self.value_symbol_links(length_symbol)
+                .set_resolved_type(number_type);
         } else {
             let mut literal_types: Vec<TypeId> = Vec::new();
             for i in min_length..=(arity as i32) {
                 literal_types.push(self.get_number_literal_type(Number(i as f64)));
             }
             let union = self.get_union_type(&literal_types);
-            self.value_symbol_links(length_symbol).set_resolved_type(union);
+            self.value_symbol_links(length_symbol)
+                .set_resolved_type(union);
         }
         members.set(&self.heap, length_symbol.name(), length_symbol);
         let t = self.new_object_type(ObjectFlags::TUPLE | ObjectFlags::REFERENCE, SymbolId::NIL);

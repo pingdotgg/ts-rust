@@ -185,9 +185,7 @@ impl Checker {
                         CheckMode::NORMAL,
                         false, /*writeOnly*/
                     );
-                    if self.linked_symbol(name).is_nil()
-                        && !is_private_identifier(name.name())
-                    {
+                    if self.linked_symbol(name).is_nil() && !is_private_identifier(name.name()) {
                         let expr_type = self.check_expression_cached(name.expression());
                         let key_type = self.get_literal_type_from_property_name(name.name());
                         let index_symbol = self.get_applicable_index_symbol(expr_type, key_type);
@@ -196,10 +194,7 @@ impl Checker {
                 } else {
                     self.check_qualified_name(name, CheckMode::NORMAL);
                 }
-                if self.linked_symbol(name).is_nil()
-                    && is_js_doc
-                    && is_qualified_name(name)
-                {
+                if self.linked_symbol(name).is_nil() && is_js_doc && is_qualified_name(name) {
                     return self.resolve_js_doc_member_name(name);
                 }
                 return self.linked_symbol(name);
@@ -473,7 +468,8 @@ impl Checker {
                     symbol.set_value_declaration(declarations[0]);
                     symbol.set_declarations(self.list(&declarations));
                     symbol.set_parent(t.symbol());
-                    self.value_symbol_links(symbol).set_resolved_type(info.value_type());
+                    self.value_symbol_links(symbol)
+                        .set_resolved_type(info.value_type());
                     info.set_index_symbol(symbol);
                 }
             }

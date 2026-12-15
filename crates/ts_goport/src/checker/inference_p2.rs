@@ -302,9 +302,11 @@ impl Checker {
             // Go reads the links of `inferredProp` (the left side) first.
             self.value_symbol_links(inferred_prop);
             let name_type = self.value_symbol_links(prop).name_type();
-            self.value_symbol_links(inferred_prop).set_name_type(&self.heap, name_type);
+            self.value_symbol_links(inferred_prop)
+                .set_name_type(&self.heap, name_type);
             let property_type = self.get_type_of_symbol(prop);
-            self.reverse_mapped_symbol_links(inferred_prop).set_property_type(property_type);
+            self.reverse_mapped_symbol_links(inferred_prop)
+                .set_property_type(property_type);
             let constraint_target = r.constraint_type().target();
             if constraint_target
                 .flags()
@@ -324,9 +326,11 @@ impl Checker {
                 let new_type_param = constraint_target.object_type();
                 let new_mapped_type =
                     self.replace_indexed_access(r.mapped_type(), constraint_target, new_type_param);
-                self.reverse_mapped_symbol_links(inferred_prop).set_mapped_type(new_mapped_type);
+                self.reverse_mapped_symbol_links(inferred_prop)
+                    .set_mapped_type(new_mapped_type);
                 let constraint_type = self.get_index_type(new_type_param);
-                self.reverse_mapped_symbol_links(inferred_prop).set_constraint_type(constraint_type);
+                self.reverse_mapped_symbol_links(inferred_prop)
+                    .set_constraint_type(constraint_type);
             } else {
                 let links = self.reverse_mapped_symbol_links(inferred_prop);
                 links.set_mapped_type(r.mapped_type());
@@ -339,9 +343,7 @@ impl Checker {
 
     // Go: checker/inference.go:1156 getTypeOfReverseMappedSymbol
     pub fn get_type_of_reverse_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
-        if self.value_symbol_links(symbol).resolved_type()
-            .is_nil()
-        {
+        if self.value_symbol_links(symbol).resolved_type().is_nil() {
             let (property_type, mapped_type, constraint_type) = {
                 let reverse_links = self.find_reverse_mapped_symbol_links(symbol);
                 (
@@ -779,7 +781,8 @@ impl Checker {
             let name = t.literal_text();
             let literal_prop = self.new_symbol(SymbolFlags::PROPERTY, name);
             let any_type = self.any_type;
-            self.value_symbol_links(literal_prop).set_resolved_type(any_type);
+            self.value_symbol_links(literal_prop)
+                .set_resolved_type(any_type);
             if t.symbol().is_some() {
                 literal_prop.set_declarations(t.symbol().declarations());
                 literal_prop.set_value_declaration(t.symbol().value_declaration());

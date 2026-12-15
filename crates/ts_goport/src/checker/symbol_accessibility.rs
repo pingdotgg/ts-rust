@@ -255,7 +255,8 @@ impl Checker {
         let id = containing_file;
         // PORT: Go stores a nil slice under a key as "no entry" (`existing != nil`).
         // An empty Vec here plays the same role.
-        if let Some(existing) = self.symbol_container_links(symbol)
+        if let Some(existing) = self
+            .symbol_container_links(symbol)
             .extended_containers_by_file
             .get(&id)
         {
@@ -678,7 +679,8 @@ impl Checker {
             location: first_relevant_location,
             meaning: ctx.meaning,
         };
-        if let Some(existing) = self.symbol_container_links(ctx.symbol)
+        if let Some(existing) = self
+            .symbol_container_links(ctx.symbol)
             .accessible_chain_cache
             .get(&link_key)
         {

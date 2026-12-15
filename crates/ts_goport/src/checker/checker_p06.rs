@@ -214,9 +214,12 @@ impl Checker {
     pub fn check_class_or_interface_for_duplicate_index_signatures(&mut self, node: Node) {
         // Only check the type once
         let symbol = self.get_symbol_of_declaration(node);
-        if !self.find_declared_type_links(symbol).index_signatures_checked()
+        if !self
+            .find_declared_type_links(symbol)
+            .index_signatures_checked()
         {
-            self.declared_type_links(symbol).set_index_signatures_checked(true);
+            self.declared_type_links(symbol)
+                .set_index_signatures_checked(true);
             self.check_type_for_duplicate_index_signatures(node);
         }
     }
@@ -1195,7 +1198,8 @@ impl Checker {
                 self.value_symbol_links(member);
                 let value_type = self.check_expression_cached(attribute.value());
                 let resolved_type = self.get_regular_type_of_literal_type(value_type);
-                self.value_symbol_links(member).set_resolved_type(resolved_type);
+                self.value_symbol_links(member)
+                    .set_resolved_type(resolved_type);
                 members.set(&self.heap, member.name(), member);
             }
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
@@ -1715,7 +1719,10 @@ impl Checker {
     // Go: checker/checker.go:5876 checkExternalModuleExports
     pub fn check_external_module_exports(&mut self, node: Node) {
         let module_symbol = self.get_symbol_of_declaration(node);
-        if !self.find_module_symbol_links(module_symbol).exports_checked() {
+        if !self
+            .find_module_symbol_links(module_symbol)
+            .exports_checked()
+        {
             let export_equals_symbol = module_symbol
                 .exports()
                 .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
@@ -1782,7 +1789,8 @@ impl Checker {
                     }
                 }
             }
-            self.module_symbol_links(module_symbol).set_exports_checked(true);
+            self.module_symbol_links(module_symbol)
+                .set_exports_checked(true);
         }
     }
 }
