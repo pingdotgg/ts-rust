@@ -2332,7 +2332,7 @@ class Reducer:
         for name in list(self.program.args):
             args = [a for a in self.program.args if a != name]
             self.keep(args=args)
-        for name in list(self.program.options):
+        for name in [n for n in self.program.options if n not in ("outDir", "noEmit")]:  # a file beside the source is input of the next run
             if self.spend():
                 self.keep(options={k: v for k, v in self.program.options.items() if k != name})
         for round_ in range(4):
@@ -2662,8 +2662,10 @@ class Fuzz:
             self.stops.update({at[3] for at, _ in diagnostics(go.out)[0]})
         our = lab.ask("ours", program, mode, seed)
         if our.wall > 3 and our.wall > 4 * go.wall and our.state != "hang":
-            st["slow"] += 1
-            self.save(program, mode, seed, [("slow", "", f"seconds: go {go.wall:.2f}, ours {our.wall:.2f}")], "slow", go)
+            wall = min(our.wall, lab.ask("ours", program, mode, seed).wall)  # not a moment when the machine stood still
+            if wall > 3 and wall > 4 * go.wall:
+                st["slow"] += 1
+                self.save(program, mode, seed, [("slow", "", f"seconds: go {go.wall:.2f}, ours {wall:.2f}")], "slow", go)
         found = compare(go, our)
         if found:
             self.difference(program, mode, seed, go, our, found)
@@ -2752,6 +2754,8 @@ class Fuzz:
                 if cause:
                     rec.update(cause=cause, sig=signature(state, cause, left[0][0], go))
                     self.count(rec["sig"])
+                elif state != "ours-unstable" and any(not compare(self.lab.ask("go", small, r.mode), our) for _ in range(60)):
+                    rec.update(state="go-unstable", sig=signature("go-unstable", "", left[0][0], go))
         with open(self.out / "diffs.jsonl", "a") as f:
             f.write(json.dumps(rec) + "\n")
 
@@ -3022,6 +3026,9 @@ def cmd_unpack(args):
         path = Path(args.dir, name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(encode(text))
+    for link, target in program.links.items():
+        Path(args.dir, link).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.dir, link).symlink_to(Path(args.dir, target).resolve())
     for which, flags in zip(("go: ", "ours:"), MODES[mode]):
         print(which, "tsc -p", args.dir, *program.args, *flags)
     return 0
