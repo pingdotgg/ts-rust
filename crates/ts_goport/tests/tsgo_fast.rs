@@ -502,8 +502,9 @@ const CYCLE_TS: &str = "export function first() { return second(); }
 function second() { return Math.random() > 0.5 ? first() : 1; }
 ";
 
-/// A checker of `--fast` prints an inferred type of another file as Go does: the errors of 12 files print each
-/// type, with the files split in several ways.
+/// A checker of `--fast` prints an inferred type of another file as Go does:
+/// the errors of 12 files print each type, with the files split in several
+/// ways.
 #[test]
 fn inferred_types_are_those_of_go() {
     let types = [
