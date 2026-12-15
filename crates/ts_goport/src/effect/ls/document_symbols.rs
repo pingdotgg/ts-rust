@@ -8,8 +8,9 @@
 //! only the type parser. Go `*lsproto.DocumentSymbol` is `DocSymbol`
 //! (`ls/symbols.rs`).
 
+use crate::effect::etscore::Switch;
 use crate::effect::rulerunner::enabled_options;
-use crate::effect::typeparser::{PipingFlowTransformation, TypeParser};
+use crate::effect::typeparser::*;
 use crate::ls::prelude::*;
 
 /// Go `detail func(*typeparser.TypeParser, *checker.Checker, *ast.Node) *string`.
@@ -44,7 +45,7 @@ pub(crate) fn after_document_symbols(
     let error_children = collect_error_document_symbols(&mut tp, sf, lang_service);
     let schema_children = collect_schema_document_symbols(&mut tp, sf, lang_service);
     let mut flow_children: Vec<DocSymbol> = Vec::new();
-    if effect_config.get_debug_enabled() {
+    if effect_config.is_on(Switch::Debug) {
         flow_children = collect_flow_document_symbols(&mut tp, sf, lang_service);
     }
     if layer_children.is_empty()
@@ -154,7 +155,7 @@ fn collect_service_document_symbols(
                 return false;
             }
             let t = tp.get_type_at_location(current);
-            if tp.is_layer_type(t) {
+            if tp.layer_type(t).is_some() {
                 return false;
             }
         }
@@ -262,31 +263,31 @@ fn collect_flow_document_symbols(
 
     let mut symbols = Vec::with_capacity(flows.len());
     for (i, flow) in flows.iter().enumerate() {
-        if flow.node.is_nil() {
+        if flow.node().is_nil() {
             continue;
         }
 
-        let mut children = Vec::with_capacity(flow.transformations.len() + 1);
-        if flow.subject.node.is_some() {
-            let detail = type_to_detail(tp, flow.subject.out_type, flow.subject.node);
+        let mut children = Vec::with_capacity(flow.transformations().len() + 1);
+        if flow.subject_node().is_some() {
+            let detail = type_to_detail(tp, flow.subject_type(), flow.subject_node());
             children.push(new_named_document_symbol(
                 sf,
                 lang_service,
-                flow.subject.node,
-                debug_flow_node_text(sf, flow.subject.node),
+                flow.subject_node(),
+                debug_flow_node_text(sf, flow.subject_node()),
                 detail,
-                layer_symbol_kind(flow.subject.node),
+                layer_symbol_kind(flow.subject_node()),
             ));
         }
-        for (j, transformation) in flow.transformations.iter().enumerate() {
-            if transformation.callee.is_nil() {
+        for (j, transformation) in flow.transformations().into_iter().enumerate() {
+            if transformation.callee().is_nil() {
                 continue;
             }
-            let detail = type_to_detail(tp, transformation.out_type, transformation.callee);
+            let detail = type_to_detail(tp, transformation.out_type(), transformation.callee());
             children.push(new_named_document_symbol(
                 sf,
                 lang_service,
-                transformation.callee,
+                transformation.callee(),
                 j.to_string() + ": " + &debug_flow_transformation_text(sf, transformation),
                 detail,
                 lsproto::SymbolKind::FUNCTION,
@@ -296,7 +297,7 @@ fn collect_flow_document_symbols(
         let flow_symbol = new_named_document_symbol(
             sf,
             lang_service,
-            flow.node,
+            flow.node(),
             "Flow ".to_string() + &i.to_string(),
             None,
             lsproto::SymbolKind::VARIABLE,
@@ -416,11 +417,11 @@ fn debug_flow_node_text(sf: Node, node: Node) -> String {
 }
 
 // Go: etslshooks/document_symbols.go:333 debugFlowTransformationText
-fn debug_flow_transformation_text(sf: Node, transformation: &PipingFlowTransformation) -> String {
-    if transformation.callee.is_nil() {
+fn debug_flow_transformation_text(sf: Node, transformation: Step) -> String {
+    if transformation.callee().is_nil() {
         return "<unknown>".to_string();
     }
-    debug_flow_node_text(sf, transformation.callee)
+    debug_flow_node_text(sf, transformation.callee())
 }
 
 // Go: etslshooks/document_symbols.go:340 layerSymbolDetail
@@ -507,9 +508,7 @@ fn classification_types(tp: &mut TypeParser<'_>, node: Node) -> (Node, Vec<TypeI
             types.push(return_type);
         }
     }
-    let call_signatures = tp
-        .checker
-        .get_signatures_of_type_exported(t, SignatureKind::CALL);
+    let call_signatures = tp.checker.get_signatures_of_type(t, SignatureKind::CALL);
     if let Some(&signature) = call_signatures.first() {
         let return_type = tp.checker.get_return_type_of_signature_exported(signature);
         if return_type.is_some() {
@@ -522,7 +521,7 @@ fn classification_types(tp: &mut TypeParser<'_>, node: Node) -> (Node, Vec<TypeI
 // Go: etslshooks/document_symbols.go:416 isLayerDeclaration
 fn is_layer_declaration(tp: &mut TypeParser<'_>, node: Node) -> bool {
     let (_, types) = classification_types(tp, node);
-    types.into_iter().any(|t| tp.is_layer_type(t))
+    types.into_iter().any(|t| tp.layer_type(t).is_some())
 }
 
 // Go: etslshooks/document_symbols.go:421 isServiceDeclaration
@@ -533,7 +532,7 @@ fn is_service_declaration(tp: &mut TypeParser<'_>, node: Node) -> bool {
     let (_, types) = classification_types(tp, node);
     types
         .into_iter()
-        .any(|t| tp.is_service_type(t) || tp.is_context_tag(t))
+        .any(|t| tp.is_of_kind(t, EffectKind::Service) || tp.is_of_kind(t, EffectKind::Tag))
 }
 
 // Go: etslshooks/document_symbols.go:434 isErrorDeclaration
@@ -546,7 +545,9 @@ fn is_error_declaration(tp: &mut TypeParser<'_>, node: Node) -> bool {
         _ => return false,
     }
     let (_, types) = classification_types(tp, node);
-    types.into_iter().any(|t| tp.is_yieldable_error_type(t))
+    types
+        .into_iter()
+        .any(|t| tp.is_of_kind(t, EffectKind::YieldableError))
 }
 
 // Go: etslshooks/document_symbols.go:447 isSchemaDeclaration
@@ -561,7 +562,9 @@ fn is_schema_declaration(tp: &mut TypeParser<'_>, node: Node) -> bool {
         _ => return false,
     }
     let (_, types) = classification_types(tp, node);
-    types.into_iter().any(|t| tp.is_schema_type(t))
+    types
+        .into_iter()
+        .any(|t| tp.is_of_kind(t, EffectKind::Schema))
 }
 
 // Go: etslshooks/document_symbols.go:460 resolveErrorDisplayNode

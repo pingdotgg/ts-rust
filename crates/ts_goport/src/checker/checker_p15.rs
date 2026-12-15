@@ -1773,6 +1773,7 @@ impl Checker {
     /// adds the related information again.
     pub(crate) fn keeps_errors(&self) -> bool {
         lazy::touch();
+        self.managed_memo.note_other();
         self.serialization_level < MAX_SERIALIZATION_LEVEL
     }
 

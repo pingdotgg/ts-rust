@@ -221,7 +221,7 @@ slot_kinds! {
     IterationTypesOf FlowLoopType ContextFreeType DiscriminatedContextualType
     InstantiationExpressionType ModuleImportAttributes EnumRelation Merged Related UnionProperty
     // Flags of a type.
-    Members ReducedIntersection GenericKind UnknownLikeUnion NotGeneric
+    Members ReducedIntersection GenericKind UnknownLikeUnion
     // Of a symbol.
     Discriminant
     // Of a node.
@@ -499,31 +499,6 @@ impl Slot for Instantiation {
     #[inline(always)]
     fn code(self) -> u64 {
         hash_code(Kind::Instantiation, self.0)
-    }
-}
-
-/// PERF: no Go field. `is_generic_mapped_type` is false (fast mode). The value
-/// is the type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NotGeneric(pub TypeId);
-
-impl Slot for NotGeneric {
-    type Value = TypeId;
-    #[inline(always)]
-    fn load(self, _: &Checker) -> Option<TypeId> {
-        self.0.known_not_generic().then_some(self.0)
-    }
-    fn store(self, c: &mut Checker, value: TypeId) {
-        self.0
-            .put_known_not_generic(value.is_some(), c.has_frames());
-    }
-    #[inline(always)]
-    fn place(self) -> Place {
-        Place::NotGeneric(self)
-    }
-    #[inline(always)]
-    fn code(self) -> u64 {
-        object_code(Kind::NotGeneric, self.0.bits())
     }
 }
 
@@ -1140,8 +1115,9 @@ impl Checker {
                 self.note_twice(private.code, first, private.value, true);
             }
         }
-        // Else the caller goes on with the value of the other thread.
-        if head.is_none_or(|head| head.load(self) == 0) {
+        // Else the caller goes on with the value of the other thread. Members
+        // go out in two steps, and that thread can be between them.
+        if head.is_none_or(|head| head.settled(self) == 0) {
             let known = (group.values.iter()).map(|private| private.place.load(self) != 0);
             let known: Vec<bool> = known.collect();
             self.frames.values.lose(group, &known);
@@ -1381,7 +1357,8 @@ impl Checker {
     }
 
     /// As `set`, for a value that does not depend on what the running
-    /// computation has read.
+    /// computation has read, as a new object that is made from the key of the
+    /// slot alone.
     #[inline(always)]
     #[must_use = "the slot can have another value"]
     pub(crate) fn set_final<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {

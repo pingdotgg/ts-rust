@@ -7,7 +7,7 @@ use crate::prelude::*;
 /// ParsedLazyExpression represents a parsed arrow function or function expression
 /// with its inner expression extracted.
 // Go: typeparser/lazy_expression.go ParsedLazyExpression
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct ParsedLazyExpression {
     /// The original ArrowFunction or FunctionExpression node
     pub node: Node,
@@ -33,6 +33,13 @@ go_flags!(LazyExpressionFlags, u8 {
     ALLOW_GENERATOR = 1 << 3;
 });
 
+/// What the function `node` returns when its body is one expression. Nil for
+/// another node. Go: `ParseLazyExpression(node, flags).Expression`.
+#[must_use]
+pub fn lazy_expression(node: Node, flags: LazyExpressionFlags) -> Node {
+    parse_lazy_expression(node, flags).map_or(Node::NIL, |lazy| lazy.expression)
+}
+
 /// ParseLazyExpression parses an arrow function or function expression, extracting its inner expression.
 /// By default, only synchronous, non-generator functions are accepted.
 /// Returns nil if the node is not a valid lazy expression.
@@ -40,7 +47,7 @@ go_flags!(LazyExpressionFlags, u8 {
 pub fn parse_lazy_expression(
     node: Node,
     flags: LazyExpressionFlags,
-) -> Option<Rc<ParsedLazyExpression>> {
+) -> Option<ParsedLazyExpression> {
     let node = skip_parentheses(node);
     if node.is_nil() {
         return None;
@@ -97,7 +104,7 @@ pub fn parse_lazy_expression(
         if body.statement_list().is_nil() || body.statements().len() != 1 {
             return None;
         }
-        let stmt = body.statements().get(0);
+        let stmt = body.statements().at(0);
         if stmt.kind() != SyntaxKind::ReturnStatement {
             return None;
         }
@@ -111,10 +118,10 @@ pub fn parse_lazy_expression(
         expr = body;
     }
 
-    Some(Rc::new(ParsedLazyExpression {
+    Some(ParsedLazyExpression {
         node,
         params: params.nodes(),
         body,
         expression: expr,
-    }))
+    })
 }

@@ -679,8 +679,12 @@ impl Checker {
                 Call::TypeAlias(symbol, type_arguments.to_vec(), alias),
             );
             let frame = self.begin_fact(slot);
-            // Again, because the value depends on it and the key does not say it.
-            let t = self.get_declared_type_of_symbol(symbol);
+            let mut t = t;
+            if self.has_frames() {
+                // Again, because the value depends on it and the key does not
+                // say it.
+                t = self.get_declared_type_of_symbol(symbol);
+            }
             let type_parameters = self.get(self.find_type_alias_links(symbol).type_parameters());
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
             let filled = self.fill_missing_type_arguments(

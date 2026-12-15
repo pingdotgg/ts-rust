@@ -245,10 +245,8 @@ impl Checker {
     }
 
     /// Forgets what the job found since `mark`: the statement runs again.
-    // The nodes for later checks stay. The statement can have found them in the
-    // computation of a fact that is public now, and then it does not find them
-    // again. A node that is there twice gives equal errors, and the program
-    // removes them.
+    // The deferred nodes and the nodes for the check of unused names stay. A
+    // fact that has found one can be public now, so nobody computes it again.
     pub(crate) fn undo_job(&mut self, mark: Mark) {
         let job = &mut self.job;
         job.diagnostics.truncate(mark.diagnostics);

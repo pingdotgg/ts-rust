@@ -1,989 +1,350 @@
-//! Port of Effect-TS/tsgo `internal/typeparser/effect_fn_opportunity.go`.
+//! Port of Effect-TS/tsgo `internal/typeparser/effect_fn_opportunity.go` at
+//! `@effect/tsgo@0.51.1` (`47cb1ed7`): the functions that return an Effect and
+//! can be made with `Effect.fn`.
 
 use crate::effect::typeparser::*;
 use crate::prelude::*;
+use goport_cell::atom::Atom;
+use goport_cell::heap_struct;
 
-/// EffectFnOpportunityResult represents a function that can be converted to Effect.fn.
-// Go: typeparser/effect_fn_opportunity.go EffectFnOpportunityResult
-#[derive(Clone)]
-pub struct EffectFnOpportunityResult {
-    /// The function node being reported
-    pub target_node: Node,
-    /// The discovered name node for the function
-    pub name_identifier: Node,
-    /// Non-nil for gen opportunity, nil for regular
-    pub generator_function: Node,
-    /// Pipe args from piped Effect.gen (may be empty)
-    pub pipe_arguments: Vec<Node>,
-    /// Span name from Effect.withSpan if last pipe arg, or nil
-    pub explicit_trace_expression: Node,
-    /// The local function/variable name for suggested span
-    pub suggested_trace_name: String,
-    /// Context-aware name (e.g., "ServiceTag.member" or exported name)
-    pub inferred_trace_name: String,
-    /// The Effect module identifier
-    pub effect_module: Node,
-    /// True for gen opportunity, false for regular
-    pub has_gen_body: bool,
-    /// True when the target is a property value inside a Layer service definition
-    pub is_layer_member: bool,
+heap_struct! {
+    /// Go `EffectFnOpportunityResult`.
+    pub struct EffectFnOpportunity: (32) {
+        function, set_function: Node = 0;
+        /// The name of the function, or of the property that has it.
+        name, set_name: Node = 4;
+        /// The generator when the function only returns an `Effect.gen`.
+        generator_function, set_generator_function: Node = 8;
+        /// The `Effect` of that `Effect.gen`.
+        effect_module, set_effect_module: Node = 12;
+        /// The functions that are applied to that `Effect.gen`.
+        pipe_arguments, set_pipe_arguments: List<Node> = 16;
+        /// The name of the span when the last of them is `Effect.withSpan`.
+        explicit_trace, set_explicit_trace: Node = 20;
+        /// The name of the function.
+        suggested_trace, set_suggested_trace: Atom = 24;
+        /// `Service.name` for a member of a layer, the name for an export, or "".
+        inferred_trace, set_inferred_trace: Atom = 28;
+    }
+}
+
+/// The last of the ancestors of `node` when they have these kinds, the parent
+/// first. Nil when they do not.
+fn ancestor(mut node: Node, kinds: &[SyntaxKind]) -> Node {
+    for &kind in kinds {
+        node = node.parent();
+        if node.kind() != kind {
+            return Node::NIL;
+        }
+    }
+    node
+}
+
+fn is_function_expression(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        SyntaxKind::ArrowFunction | SyntaxKind::FunctionExpression
+    )
 }
 
 impl TypeParser<'_> {
-    /// IsInsideEffectFn checks if a function node is already the first argument
-    /// of an Effect.fn, Effect.fnGen, or Effect.fnUntraced call.
     // Go: typeparser/effect_fn_opportunity.go IsInsideEffectFn
-    pub fn is_inside_effect_fn(&mut self, fn_node: Node) -> bool {
-        if fn_node.is_nil() {
-            return false;
-        }
-
-        let parent = fn_node.parent();
-        if parent.is_nil() || parent.kind() != SyntaxKind::CallExpression {
-            return false;
-        }
-
-        if parent.argument_list().is_nil() || parent.arguments().is_empty() {
-            return false;
-        }
-
-        // The function must be the first argument
-        if parent.arguments().get(0) != fn_node {
-            return false;
-        }
-
-        if self.effect_fn_call(parent).is_some() {
-            return true;
-        }
-
-        false
+    /// `node` is the function of an `Effect.fn` without options.
+    pub fn is_inside_effect_fn(&mut self, node: Node) -> bool {
+        let call = node.parent();
+        call.kind() == SyntaxKind::CallExpression
+            && call.arguments().at(0) == node
+            && self.effect_fn_call(call).is_some()
     }
 
-    /// ParseEffectFnOpportunity detects whether a function node can be converted to Effect.fn.
-    /// Returns nil if the node is not an eligible candidate.
     // Go: typeparser/effect_fn_opportunity.go ParseEffectFnOpportunity
-    pub fn parse_effect_fn_opportunity(
-        &mut self,
-        node: Node,
-    ) -> Option<Rc<EffectFnOpportunityResult>> {
-        // Step 1: Filter by node kind
-        // PERF: Go does this after the cache, so its cache has an entry for
-        // each node of a file.
-        match node.kind() {
-            SyntaxKind::FunctionExpression
-            | SyntaxKind::ArrowFunction
-            | SyntaxKind::FunctionDeclaration => {
-                // OK
-            }
-            _ => return None,
-        }
-
-        cached!(
-            self,
-            parse_effect_fn_opportunity,
-            node,
-            self.parse_effect_fn_opportunity_inner(node)
-        )
+    pub fn effect_fn_opportunity(&mut self, node: Node) -> Option<EffectFnOpportunity> {
+        self.kept_some(LinkKey::new(Topic::Opportunity, node, 0), &mut |tp| {
+            tp.find_effect_fn_opportunity(node)
+        })
     }
 
-    /// parseEffectFnOpportunityInner contains the actual parsing logic for ParseEffectFnOpportunity.
-    // Go: typeparser/effect_fn_opportunity.go parseEffectFnOpportunityInner
-    fn parse_effect_fn_opportunity_inner(
-        &mut self,
-        node: Node,
-    ) -> Option<Rc<EffectFnOpportunityResult>> {
-        // Step 2: Reject generators
-        if node.kind() == SyntaxKind::FunctionExpression {
-            if node.asterisk_token().is_some() {
-                return None;
-            }
-        }
-        if node.kind() == SyntaxKind::FunctionDeclaration {
-            if node.asterisk_token().is_some() {
-                return None;
-            }
-        }
-
-        // Step 3: Reject named function expressions (typically used for recursion)
-        if node.kind() == SyntaxKind::FunctionExpression {
-            if node.name().is_some() {
-                return None;
-            }
-        }
-
-        // Step 4: Reject functions with return type annotations
-        if has_return_type_annotation(node) {
-            return None;
-        }
-
-        // Step 5: Reject if already inside Effect.fn
-        if self.is_inside_effect_fn(node) {
-            return None;
-        }
-
-        // Step 6: Get function type, require exactly 1 call signature
-        let function_type = self.get_type_at_location(node);
-        if function_type.is_nil() {
-            return None;
-        }
-        let call_signatures = self
-            .checker
-            .get_signatures_of_type_exported(function_type, SignatureKind::CALL);
-        if call_signatures.len() != 1 {
-            return None;
-        }
-
-        // Step 7: Get return type, unroll union members, require all are strict Effect types
-        let return_type = self
-            .checker
-            .get_return_type_of_signature_exported(call_signatures[0]);
-        if return_type.is_nil() {
-            return None;
-        }
-        let union_members = self.unroll_union_members(return_type);
-        if union_members.is_empty() {
-            return None;
-        }
-        for member in union_members {
-            if self.strict_effect_type(member).is_none() {
-                return None;
-            }
-        }
-
-        // Step 8: Extract name identifier from context
-        let mut name_identifier = get_name_of_declaration(node);
-        // GetNameOfDeclaration doesn't cover property declaration parents for arrow/function expressions
-        if name_identifier.is_nil()
-            && node.parent().is_some()
-            && node.parent().kind() == SyntaxKind::PropertyDeclaration
-        {
-            let pd = node.parent();
-            name_identifier = pd.name();
-        }
-        // Also check PropertyAssignment parents (e.g., object literal members like { query: (...) => Effect... })
-        if name_identifier.is_nil()
-            && node.parent().is_some()
-            && node.parent().kind() == SyntaxKind::PropertyAssignment
-        {
-            let pa = node.parent();
-            if pa.initializer() == node {
-                name_identifier = pa.name();
-            }
-        }
-        if name_identifier.is_some()
-            && name_identifier.kind() != SyntaxKind::Identifier
-            && name_identifier.kind() != SyntaxKind::StringLiteral
-        {
-            name_identifier = Node::NIL;
-        }
-        if name_identifier.is_nil() {
-            return None;
-        }
-        let trace_name = get_text_of_node(name_identifier);
-        if trace_name.is_empty() {
-            return None;
-        }
-
-        // Step 8b: Compute suggestedTraceName (local name) and inferredTraceName (context-aware name)
-        let inferred_trace_name = self.get_inferred_trace_name(node, &trace_name);
-
-        // Detect whether the target function is a property value inside a Layer service definition
-        let is_layer_member = !inferred_trace_name.is_empty() && inferred_trace_name != trace_name;
-
-        // Converting a hoisted declaration to a const must not invalidate earlier uses.
-        // Keep this in the shared parser so neither the diagnostic nor the fix is offered.
-        if node.kind() == SyntaxKind::FunctionDeclaration
-            && self.is_function_referenced_before_declaration(node)
+    fn find_effect_fn_opportunity(&mut self, node: Node) -> Option<EffectFnOpportunity> {
+        let kind = node.kind();
+        let is_declaration = kind == SyntaxKind::FunctionDeclaration;
+        if !is_declaration && !is_function_expression(node)
+            || node.asterisk_token().is_some()
+            || kind == SyntaxKind::FunctionExpression && node.name().is_some()
+            || node.type_().is_some()
+            || self.is_inside_effect_fn(node)
         {
             return None;
         }
-
-        // Step 9: Try gen opportunity first
-        if let Some(result) = self.try_parse_gen_opportunity(node) {
-            // Safety check: reject if function parameters are referenced in pipe arguments
-            if !result.pipe_arguments.is_empty()
-                && self.are_parameters_referenced_in(node, &result.pipe_arguments)
-            {
+        let t = self.get_type_at_location(node);
+        let returned = self.single_return_type(t);
+        let mut members = self.unroll_union_members(returned).into_iter();
+        if returned.is_nil() || !members.all(|member| self.strict_is_effect_type(member)) {
+            return None;
+        }
+        let parent = node.parent();
+        let mut name = get_name_of_declaration(node);
+        if name.is_nil()
+            && (parent.kind() == SyntaxKind::PropertyDeclaration
+                || parent.kind() == SyntaxKind::PropertyAssignment && parent.initializer() == node)
+        {
+            name = parent.name();
+        }
+        if !matches!(
+            name.kind(),
+            SyntaxKind::Identifier | SyntaxKind::StringLiteral
+        ) {
+            return None;
+        }
+        let trace = get_text_of_node(name);
+        if trace.is_empty() {
+            return None;
+        }
+        let service = self.service_with_method(node);
+        if is_declaration && self.is_used_before(node) {
+            return None;
+        }
+        let found = EffectFnOpportunity::alloc(&self.checker.heap);
+        found.set_function(node);
+        found.set_name(name);
+        found.set_suggested_trace(Atom::new(&trace));
+        if !service.is_empty() {
+            found.set_inferred_trace(Atom::new(&[&service, ".", &trace].concat()));
+        } else if is_export(node) {
+            found.set_inferred_trace(found.suggested_trace());
+        }
+        let body = node.body();
+        if let Some(generator) = self.returned_generator(node, found) {
+            let steps = found.pipe_arguments();
+            if !steps.is_empty() && self.is_parameter_used(node, steps) {
                 return None;
             }
-            return Some(Rc::new(EffectFnOpportunityResult {
-                target_node: node,
-                name_identifier,
-                generator_function: result.generator_function,
-                pipe_arguments: result.pipe_arguments.clone(),
-                explicit_trace_expression: result.explicit_trace_expression,
-                suggested_trace_name: trace_name,
-                inferred_trace_name,
-                effect_module: result.effect_module,
-                has_gen_body: true,
-                is_layer_member,
-            }));
+            found.set_generator_function(generator);
+            return Some(found);
         }
-
-        // Step 10: Try regular opportunity (block body with >5 statements, relaxed in Layer context)
-        if try_parse_regular_opportunity(node, is_layer_member) {
-            return Some(Rc::new(EffectFnOpportunityResult {
-                target_node: node,
-                name_identifier,
-                generator_function: Node::NIL,
-                pipe_arguments: Vec::new(),
-                explicit_trace_expression: Node::NIL,
-                suggested_trace_name: trace_name,
-                inferred_trace_name,
-                effect_module: Node::NIL,
-                has_gen_body: false,
-                is_layer_member,
-            }));
-        }
-
-        None
+        let is_long = body.kind() == SyntaxKind::Block && body.statements().len() > 5;
+        (body.is_some() && (!service.is_empty() || is_long)).then_some(found)
     }
 
-    /// isFunctionReferencedBeforeDeclaration checks the preceding syntax in the
-    /// declaration's scope. Earlier closures are conservatively included: they may
-    /// be invoked before the replacement const is initialized.
+    // Go: typeparser/effect_fn_opportunity.go tryParseGenOpportunity
+    /// The generator when `function` only returns `Effect.gen(..)`, maybe with
+    /// functions applied to it.
+    fn returned_generator(&mut self, function: Node, found: EffectFnOpportunity) -> Option<Node> {
+        let mut subject = function.body();
+        if subject.kind() == SyntaxKind::Block {
+            let &[statement] = &subject.statements()[..] else {
+                return None;
+            };
+            subject = statement.expression();
+            if statement.kind() != SyntaxKind::ReturnStatement {
+                return None;
+            }
+        }
+        let mut outer = List::NIL;
+        if let Some(pipe) = self.parse_pipe_call(subject) {
+            (subject, outer) = (pipe.subject(), pipe.args());
+        }
+        let call = self.effect_gen_call(subject)?;
+        let mut steps = call.pipe_arguments();
+        for step in outer {
+            steps = steps.with(&self.checker.heap, step);
+        }
+        let is_spread = |step: Node| step.kind() == SyntaxKind::SpreadElement;
+        if call.options_node().is_some() || steps.into_iter().any(is_spread) {
+            return None;
+        }
+        found.set_effect_module(call.effect_module());
+        found.set_pipe_arguments(steps);
+        let last = steps.last().copied().unwrap_or_default();
+        found.set_explicit_trace(self.argument_of(last, member!("withSpan")));
+        Some(call.generator_function())
+    }
+
+    /// A name under `node` is one of a symbol for which `test` holds. `skip`
+    /// cuts a node off.
+    fn has_symbol(
+        &mut self,
+        node: Node,
+        skip: &dyn Fn(Node) -> bool,
+        test: &dyn Fn(&mut Checker, SymbolId) -> bool,
+    ) -> bool {
+        if skip(node) {
+            return false;
+        }
+        let symbol = match node.kind() {
+            SyntaxKind::Identifier => self.get_symbol_at_location(node),
+            SyntaxKind::ShorthandPropertyAssignment => {
+                self.checker.get_shorthand_assignment_value_symbol(node)
+            }
+            _ => SymbolId::NIL,
+        };
+        symbol.is_some() && test(self.checker, symbol)
+            || node.for_each_child(|child| self.has_symbol(child, skip, test))
+    }
+
     // Go: typeparser/effect_fn_opportunity.go isFunctionReferencedBeforeDeclaration
-    fn is_function_referenced_before_declaration(&mut self, node: Node) -> bool {
-        let name = node.name();
-        if name.is_nil() || node.parent().is_nil() {
-            return false;
-        }
+    fn is_used_before(&mut self, function: Node) -> bool {
+        let name = function.name();
         let symbol = self.get_symbol_at_location(name);
-        if symbol.is_nil() {
-            return false;
-        }
-
-        let mut scope = node.parent();
-        // Switch clauses share the enclosing case block's lexical scope.
-        if scope.kind() == SyntaxKind::CaseClause || scope.kind() == SyntaxKind::DefaultClause {
+        let mut scope = function.parent();
+        if matches!(
+            scope.kind(),
+            SyntaxKind::CaseClause | SyntaxKind::DefaultClause
+        ) {
             scope = scope.parent();
         }
-        if scope.is_nil() {
+        if symbol.is_nil() || scope.is_nil() {
             return false;
         }
-
-        // PORT: Go's recursive `visit` closure.
-        fn visit(
-            tp: &mut TypeParser<'_>,
-            node: Node,
-            name: Node,
-            symbol: SymbolId,
-            current: Node,
-        ) -> bool {
-            if current.pos() >= node.pos()
-                || is_type_node(current)
-                || current.kind() == SyntaxKind::ExportDeclaration
-            {
-                return false;
-            }
-            if current.kind() == SyntaxKind::ShorthandPropertyAssignment
-                && current.name().text() == name.text()
-            {
-                let value_symbol = tp.checker.get_shorthand_assignment_value_symbol(current);
-                if same_symbol_reference(tp.checker, value_symbol, symbol) {
-                    return true;
-                }
-            }
-            if current.kind() == SyntaxKind::Identifier && current.text() == name.text() {
-                let current_symbol = tp.get_symbol_at_location(current);
-                if same_symbol_reference(tp.checker, current_symbol, symbol) {
-                    return true;
-                }
-            }
-            current.for_each_child(|child| visit(tp, node, name, symbol, child))
-        }
-        scope.for_each_child(|child| visit(self, node, name, symbol, child))
-    }
-}
-
-/// hasReturnTypeAnnotation checks if a function node has an explicit return type annotation.
-// Go: typeparser/effect_fn_opportunity.go hasReturnTypeAnnotation
-fn has_return_type_annotation(node: Node) -> bool {
-    match node.kind() {
-        SyntaxKind::ArrowFunction => {
-            if node.type_().is_some() {
-                return true;
-            }
-        }
-        SyntaxKind::FunctionExpression => {
-            if node.type_().is_some() {
-                return true;
-            }
-        }
-        SyntaxKind::FunctionDeclaration => {
-            if node.type_().is_some() {
-                return true;
-            }
-        }
-        _ => {}
-    }
-    false
-}
-
-/// genOpportunityResult holds the parsed gen opportunity data.
-// Go: typeparser/effect_fn_opportunity.go genOpportunityResult
-#[derive(Clone)]
-pub struct GenOpportunityResult {
-    pub effect_module: Node,
-    pub generator_function: Node,
-    pub pipe_arguments: Vec<Node>,
-    pub explicit_trace_expression: Node,
-}
-
-impl TypeParser<'_> {
-    /// tryParseGenOpportunity attempts to parse a function as a gen opportunity.
-    /// The function body must contain a single return statement (or expression body for arrows)
-    /// that is an Effect.gen call (possibly piped).
-    // Go: typeparser/effect_fn_opportunity.go tryParseGenOpportunity
-    fn try_parse_gen_opportunity(&mut self, fn_node: Node) -> Option<Rc<GenOpportunityResult>> {
-        let body_expr = get_body_expression(fn_node);
-        if body_expr.is_nil() {
-            return None;
-        }
-
-        // Try to parse as a pipe call first to get subject and pipe args
-        let subject: Node;
-        let mut outer_pipe_args: Vec<Node> = Vec::new();
-
-        if let Some(pipe_result) = self.parse_pipe_call(body_expr) {
-            subject = pipe_result.subject;
-            outer_pipe_args = pipe_result.args.clone();
-        } else {
-            subject = body_expr;
-        }
-
-        // The subject must be an Effect.gen call
-        let gen_result = self.effect_gen_call(subject)?;
-
-        // with no this binding
-        if gen_result.options_node.is_some() {
-            return None;
-        }
-        let mut pipe_args: Vec<Node> = gen_result.pipe_arguments.clone();
-        pipe_args.extend(outer_pipe_args);
-        for &arg in &pipe_args {
-            // A spread can contain bare pipeables, but cannot itself be wrapped as
-            // a unary callback. Keep the original pipe call in this case.
-            if arg.kind() == SyntaxKind::SpreadElement {
-                return None;
-            }
-        }
-
-        // Check if the last pipe argument is Effect.withSpan
-        let mut explicit_trace_expression = Node::NIL;
-        if !pipe_args.is_empty() {
-            let last_arg = pipe_args[pipe_args.len() - 1];
-            let with_span_expr = self.try_extract_with_span_expression(last_arg);
-            if with_span_expr.is_some() {
-                explicit_trace_expression = with_span_expr;
-            }
-        }
-
-        Some(Rc::new(GenOpportunityResult {
-            effect_module: gen_result.effect_module,
-            generator_function: gen_result.generator_function,
-            pipe_arguments: pipe_args,
-            explicit_trace_expression,
-        }))
-    }
-}
-
-/// getBodyExpression gets the single return expression from a function body.
-/// For arrow functions with expression bodies, returns the expression directly.
-/// For block bodies, requires exactly one return statement.
-// Go: typeparser/effect_fn_opportunity.go getBodyExpression
-fn get_body_expression(fn_node: Node) -> Node {
-    match fn_node.kind() {
-        SyntaxKind::ArrowFunction => {
-            if fn_node.body().is_nil() {
-                return Node::NIL;
-            }
-            if fn_node.body().kind() == SyntaxKind::Block {
-                return find_single_return_expression(fn_node.body());
-            }
-            fn_node.body()
-        }
-
-        SyntaxKind::FunctionExpression => {
-            if fn_node.body().is_nil() {
-                return Node::NIL;
-            }
-            find_single_return_expression(fn_node.body())
-        }
-
-        SyntaxKind::FunctionDeclaration => {
-            if fn_node.body().is_nil() {
-                return Node::NIL;
-            }
-            find_single_return_expression(fn_node.body())
-        }
-        _ => Node::NIL,
-    }
-}
-
-/// findSingleReturnExpression finds the expression from a single return statement in a block.
-// Go: typeparser/effect_fn_opportunity.go findSingleReturnExpression
-fn find_single_return_expression(body: Node) -> Node {
-    if body.is_nil() || body.kind() != SyntaxKind::Block {
-        return Node::NIL;
-    }
-    if body.statement_list().is_nil() || body.statements().len() != 1 {
-        return Node::NIL;
-    }
-    let stmt = body.statements().get(0);
-    if stmt.is_nil() || stmt.kind() != SyntaxKind::ReturnStatement {
-        return Node::NIL;
-    }
-    stmt.expression()
-}
-
-/// tryParseRegularOpportunity checks if a function has a block body with more than 5 statements.
-/// When hasStrictLayerInferredName is true, the >5 statement requirement and the block body
-/// requirement for arrow functions are relaxed (any Effect-returning function in Layer context qualifies).
-// Go: typeparser/effect_fn_opportunity.go tryParseRegularOpportunity
-fn try_parse_regular_opportunity(fn_node: Node, has_strict_layer_inferred_name: bool) -> bool {
-    match fn_node.kind() {
-        SyntaxKind::ArrowFunction => {
-            if fn_node.body().is_nil() {
-                return false;
-            }
-            // Arrow with concise body (expression, no block): only allowed in Layer context
-            if fn_node.body().kind() != SyntaxKind::Block {
-                return has_strict_layer_inferred_name;
-            }
-            if has_strict_layer_inferred_name {
-                return true;
-            }
-            let block = fn_node.body();
-            !block.statement_list().is_nil() && block.statements().len() > 5
-        }
-
-        SyntaxKind::FunctionExpression => {
-            if fn_node.body().is_nil() || fn_node.body().kind() != SyntaxKind::Block {
-                return false;
-            }
-            if has_strict_layer_inferred_name {
-                return true;
-            }
-            let block = fn_node.body();
-            !block.statement_list().is_nil() && block.statements().len() > 5
-        }
-
-        SyntaxKind::FunctionDeclaration => {
-            if fn_node.body().is_nil() || fn_node.body().kind() != SyntaxKind::Block {
-                return false;
-            }
-            if has_strict_layer_inferred_name {
-                return true;
-            }
-            let block = fn_node.body();
-            !block.statement_list().is_nil() && block.statements().len() > 5
-        }
-        _ => false,
-    }
-}
-
-impl TypeParser<'_> {
-    /// tryExtractWithSpanExpression checks if an expression is a call to Effect.withSpan
-    /// and extracts the span name expression (the first argument).
-    // Go: typeparser/effect_fn_opportunity.go tryExtractWithSpanExpression
-    fn try_extract_with_span_expression(&mut self, expr: Node) -> Node {
-        if expr.is_nil() || expr.kind() != SyntaxKind::CallExpression {
-            return Node::NIL;
-        }
-
-        if expr.expression().is_nil() {
-            return Node::NIL;
-        }
-
-        if !self.is_node_reference_to_effect_module_api(expr.expression(), member!("withSpan")) {
-            return Node::NIL;
-        }
-
-        // withSpan has at least one argument (the span name)
-        if expr.argument_list().is_nil() || expr.arguments().is_empty() {
-            return Node::NIL;
-        }
-
-        expr.arguments().get(0)
+        let skip = |node: Node| {
+            node.pos() >= function.pos()
+                || is_type_node(node)
+                || node.kind() == SyntaxKind::ExportDeclaration
+                || node.kind() == SyntaxKind::Identifier && node.text() != name.text()
+        };
+        scope.for_each_child(|child| {
+            self.has_symbol(child, &skip, &|c, used| {
+                same_symbol_reference(c, used, symbol)
+            })
+        })
     }
 
-    /// areParametersReferencedIn checks if any of the function's parameter symbols
-    /// are referenced within the given nodes. Uses declaration position range checking.
     // Go: typeparser/effect_fn_opportunity.go areParametersReferencedIn
-    fn are_parameters_referenced_in(&mut self, fn_node: Node, nodes: &[Node]) -> bool {
-        if nodes.is_empty() {
+    fn is_parameter_used(&mut self, function: Node, nodes: List<Node>) -> bool {
+        let parameters = function.parameters();
+        let (Some(first), Some(last)) = (parameters.first(), parameters.last()) else {
             return false;
-        }
-
-        let params = get_function_parameters(fn_node);
-        if params.is_empty() {
-            return false;
-        }
-
-        // Get the position range of all parameters
-        let first_param = params[0];
-        let last_param = params[params.len() - 1];
-        let params_start = first_param.pos();
-        let params_end = last_param.end();
-
-        // Walk all nodes looking for symbols declared in the function parameters
-        let mut queue: Vec<Node> = Vec::with_capacity(nodes.len());
-        queue.extend_from_slice(nodes);
-        // PORT: Go pops the front of the slice; an index into the Vec gives the
-        // same order.
-        let mut head = 0;
-
-        while head < queue.len() {
-            let current = queue[head];
-            head += 1;
-
-            if current.is_nil() {
-                continue;
-            }
-
-            // Check identifiers
-            if current.kind() == SyntaxKind::Identifier {
-                let sym = self.get_symbol_at_location(current);
-                if sym.is_some() && is_symbol_declared_in_range(sym, params_start, params_end) {
-                    return true;
-                }
-            }
-
-            // Check shorthand property assignments like { a, b }
-            if current.kind() == SyntaxKind::ShorthandPropertyAssignment {
-                let value_sym = self.checker.get_shorthand_assignment_value_symbol(current);
-                if value_sym.is_some()
-                    && is_symbol_declared_in_range(value_sym, params_start, params_end)
-                {
-                    return true;
-                }
-            }
-
-            current.for_each_child(|child| {
-                queue.push(child);
-                false
-            });
-        }
-
-        false
-    }
-}
-
-/// isSymbolDeclaredInRange checks if any of the symbol's declarations fall within the given range.
-// Go: typeparser/effect_fn_opportunity.go isSymbolDeclaredInRange
-fn is_symbol_declared_in_range(sym: SymbolId, start: i32, end: i32) -> bool {
-    for decl in sym.declarations() {
-        if decl.is_some() && decl.pos() >= start && decl.end() <= end {
-            return true;
-        }
-    }
-    false
-}
-
-/// getFunctionParameters returns the parameter nodes of a function.
-// Go: typeparser/effect_fn_opportunity.go getFunctionParameters
-fn get_function_parameters(fn_node: Node) -> NodeSlice {
-    match fn_node.kind() {
-        SyntaxKind::ArrowFunction
-        | SyntaxKind::FunctionExpression
-        | SyntaxKind::FunctionDeclaration => fn_node.parameters(),
-        _ => NodeSlice::NIL,
-    }
-}
-
-impl TypeParser<'_> {
-    /// tryGetLayerApiMethod checks if a node references Layer.effect, Layer.succeed, or Layer.sync.
-    /// Returns the method name ("effect", "succeed", "sync") or empty string.
-    // Go: typeparser/effect_fn_opportunity.go tryGetLayerApiMethod
-    fn try_get_layer_api_method(&mut self, node: Node) -> &'static str {
-        if node.is_nil() {
-            return "";
-        }
-        if self.is_node_reference_to_effect_layer_module_api(node, member!("effect")) {
-            return "effect";
-        }
-        if self.is_node_reference_to_effect_layer_module_api(node, member!("succeed")) {
-            return "succeed";
-        }
-        if self.is_node_reference_to_effect_layer_module_api(node, member!("sync")) {
-            return "sync";
-        }
-        ""
-    }
-}
-
-/// layerServiceNameFromExpression resolves an expression to a service name string.
-/// When the expression is the `this` keyword, it walks up the AST to find the enclosing
-/// class declaration and returns the class name instead of literal "this".
-// Go: typeparser/effect_fn_opportunity.go layerServiceNameFromExpression
-fn layer_service_name_from_expression(expr: Node) -> String {
-    if expr.is_nil() {
-        return String::new();
-    }
-    if expr.kind() == SyntaxKind::ThisKeyword {
-        let class_decl = find_ancestor_kind(expr, SyntaxKind::ClassDeclaration);
-        if class_decl.is_some() && class_decl.name().is_some() {
-            return get_text_of_node(class_decl.name());
-        }
-    }
-    get_text_of_node(expr)
-}
-
-impl TypeParser<'_> {
-    /// verifyLayerMethodAtCall checks if a call expression is a Layer method call (direct or curried)
-    /// and returns the tag text (e.g., "MyService") or empty string.
-    /// Direct form: Layer.method(tag, impl) where impl === implementationExpr
-    /// Curried form: Layer.method(tag)(impl) where impl === implementationExpr
-    // Go: typeparser/effect_fn_opportunity.go verifyLayerMethodAtCall
-    fn verify_layer_method_at_call(
-        &mut self,
-        call_expr: Node,
-        method: &str,
-        implementation_expr: Node,
-    ) -> String {
-        if call_expr.is_nil() || call_expr.expression().is_nil() {
-            return String::new();
-        }
-
-        // Check direct form: Layer.method(tag, impl)
-        let direct_method = self.try_get_layer_api_method(call_expr.expression());
-        if direct_method == method
-            && !call_expr.argument_list().is_nil()
-            && call_expr.arguments().len() >= 2
-            && call_expr.arguments().get(1) == implementation_expr
-        {
-            return layer_service_name_from_expression(call_expr.arguments().get(0));
-        }
-
-        // Check curried form: Layer.method(tag)(impl)
-        if call_expr.expression().kind() == SyntaxKind::CallExpression {
-            let inner_call = call_expr.expression();
-            if inner_call.expression().is_some() {
-                let inner_method = self.try_get_layer_api_method(inner_call.expression());
-                if inner_method == method
-                    && !inner_call.argument_list().is_nil()
-                    && !inner_call.arguments().is_empty()
-                    && !call_expr.argument_list().is_nil()
-                    && !call_expr.arguments().is_empty()
-                    && call_expr.arguments().get(0) == implementation_expr
-                {
-                    return layer_service_name_from_expression(inner_call.arguments().get(0));
-                }
-            }
-        }
-
-        String::new()
+        };
+        let is_parameter = |_: &mut Checker, symbol: SymbolId| {
+            symbol
+                .declarations()
+                .iter()
+                .any(|place| place.pos() >= first.pos() && place.end() <= last.end())
+        };
+        nodes
+            .into_iter()
+            .any(|node| self.has_symbol(node, &|_| false, &is_parameter))
     }
 
-    /// tryMatchLayerSucceedInference checks if an object literal is a direct argument to Layer.succeed.
-    /// Returns the service tag text or empty string.
-    // Go: typeparser/effect_fn_opportunity.go tryMatchLayerSucceedInference
-    fn try_match_layer_succeed_inference(&mut self, object_literal: Node) -> String {
-        if object_literal.is_nil()
-            || object_literal.parent().is_nil()
-            || object_literal.parent().kind() != SyntaxKind::CallExpression
-        {
-            return String::new();
-        }
-        let call_expr = object_literal.parent();
-        self.verify_layer_method_at_call(call_expr, "succeed", object_literal)
-    }
-
-    /// tryMatchLayerSyncInference checks if an object literal is returned from a lazy function
-    /// that is passed to Layer.sync.
-    /// Pattern: Layer.sync(tag)(() => { return { ... } }) or Layer.sync(tag, () => { return { ... } })
-    // Go: typeparser/effect_fn_opportunity.go tryMatchLayerSyncInference
-    fn try_match_layer_sync_inference(&mut self, object_literal: Node) -> String {
-        if object_literal.is_nil() || object_literal.parent().is_nil() {
-            return String::new();
-        }
-        // objectLiteral -> ReturnStatement
-        let return_stmt = object_literal.parent();
-        if return_stmt.kind() != SyntaxKind::ReturnStatement {
-            return String::new();
-        }
-        // ReturnStatement -> Block
-        let block = return_stmt.parent();
-        if block.is_nil() || block.kind() != SyntaxKind::Block {
-            return String::new();
-        }
-        // Block -> ArrowFunction or FunctionExpression (the lazy function)
-        let lazy_fn = block.parent();
-        if lazy_fn.is_nil()
-            || (lazy_fn.kind() != SyntaxKind::ArrowFunction
-                && lazy_fn.kind() != SyntaxKind::FunctionExpression)
-        {
-            return String::new();
-        }
-        // LazyFunction -> CallExpression
-        let call_node = lazy_fn.parent();
-        if call_node.is_nil() || call_node.kind() != SyntaxKind::CallExpression {
-            return String::new();
-        }
-        self.verify_layer_method_at_call(call_node, "sync", lazy_fn)
-    }
-
-    /// tryMatchLayerEffectInference checks if an object literal is returned from a generator
-    /// inside Effect.gen that is passed to Layer.effect.
-    /// Pattern: Layer.effect(tag)(Effect.gen(function*() { return { ... } }))
-    // Go: typeparser/effect_fn_opportunity.go tryMatchLayerEffectInference
-    fn try_match_layer_effect_inference(&mut self, object_literal: Node) -> String {
-        if object_literal.is_nil() || object_literal.parent().is_nil() {
-            return String::new();
-        }
-        // objectLiteral -> ReturnStatement
-        let return_stmt = object_literal.parent();
-        if return_stmt.kind() != SyntaxKind::ReturnStatement {
-            return String::new();
-        }
-        // ReturnStatement -> Block (generator body)
-        let gen_body = return_stmt.parent();
-        if gen_body.is_nil() || gen_body.kind() != SyntaxKind::Block {
-            return String::new();
-        }
-        // Block -> FunctionExpression (generator function, must have asteriskToken)
-        let gen_fn_node = gen_body.parent();
-        if gen_fn_node.is_nil() || gen_fn_node.kind() != SyntaxKind::FunctionExpression {
-            return String::new();
-        }
-        if gen_fn_node.asterisk_token().is_nil() {
-            return String::new();
-        }
-        // GeneratorFunction -> CallExpression (Effect.gen call)
-        let gen_call_node = gen_fn_node.parent();
-        if gen_call_node.is_nil() || gen_call_node.kind() != SyntaxKind::CallExpression {
-            return String::new();
-        }
-        // Verify this is actually an Effect.gen call with our generator
-        let parsed_gen = self.effect_gen_call(gen_call_node);
-        match parsed_gen {
-            Some(parsed_gen) if parsed_gen.generator_function == gen_fn_node => {}
-            _ => return String::new(),
-        }
-        // Effect.gen(...) -> CallExpression (Layer.effect call)
-        let layer_call_node = gen_call_node.parent();
-        if layer_call_node.is_nil() || layer_call_node.kind() != SyntaxKind::CallExpression {
-            return String::new();
-        }
-        self.verify_layer_method_at_call(layer_call_node, "effect", gen_call_node)
-    }
-
-    /// tryGetLayerInferredTraceName checks if a function is inside a property assignment within
-    /// an object literal that is a Layer service definition, returning "ServiceTag.memberName" format.
     // Go: typeparser/effect_fn_opportunity.go tryGetLayerInferredTraceName
-    fn try_get_layer_inferred_trace_name(
-        &mut self,
-        node: Node,
-        suggested_trace_name: &str,
-    ) -> String {
-        if suggested_trace_name.is_empty() || node.is_nil() || node.parent().is_nil() {
+    /// The name of the service when `function` is a method of the object that
+    /// a layer or a service class makes the service from, or "".
+    fn service_with_method(&mut self, function: Node) -> String {
+        let property = [
+            SyntaxKind::PropertyAssignment,
+            SyntaxKind::ObjectLiteralExpression,
+        ];
+        let object = ancestor(function, &property);
+        if object.is_nil() || function.parent().initializer() != function {
             return String::new();
         }
-        // The function must be the initializer of a PropertyAssignment
-        if node.parent().kind() != SyntaxKind::PropertyAssignment {
+        let block = ancestor(object, &[SyntaxKind::ReturnStatement, SyntaxKind::Block]);
+        let service = if block.is_nil() {
+            self.service_of_object(object)
+        } else if is_function_expression(block.parent()) {
+            self.service_of_function(block.parent())
+        } else {
+            Node::NIL
+        };
+        if service.is_nil() {
             return String::new();
         }
-        let pa = node.parent();
-        if pa.initializer() != node {
-            return String::new();
-        }
-        // The PropertyAssignment must be inside an ObjectLiteralExpression
-        if node.parent().parent().is_nil()
-            || node.parent().parent().kind() != SyntaxKind::ObjectLiteralExpression
-        {
-            return String::new();
-        }
-        let object_literal = node.parent().parent();
-
-        // Try each Layer pattern in order
-        let service_name = self.try_match_layer_succeed_inference(object_literal);
-        if !service_name.is_empty() {
-            return service_name + "." + suggested_trace_name;
-        }
-        let service_name = self.try_match_layer_sync_inference(object_literal);
-        if !service_name.is_empty() {
-            return service_name + "." + suggested_trace_name;
-        }
-        let service_name = self.try_match_layer_effect_inference(object_literal);
-        if !service_name.is_empty() {
-            return service_name + "." + suggested_trace_name;
-        }
-        let service_name = self.try_match_of_inference(object_literal);
-        if !service_name.is_empty() {
-            return service_name + "." + suggested_trace_name;
-        }
-        let service_name = self.try_match_service_map_make_inference(object_literal);
-        if !service_name.is_empty() {
-            return service_name + "." + suggested_trace_name;
-        }
-        String::new()
-    }
-
-    /// tryMatchOfInference checks if an object literal is the first argument to a Service.of({ ... }) call,
-    /// where the service expression is a ContextTag or ServiceType.
-    /// Returns the service tag text or empty string.
-    // Go: typeparser/effect_fn_opportunity.go tryMatchOfInference
-    fn try_match_of_inference(&mut self, object_literal: Node) -> String {
-        if object_literal.is_nil()
-            || object_literal.parent().is_nil()
-            || object_literal.parent().kind() != SyntaxKind::CallExpression
-        {
-            return String::new();
-        }
-        let call_expr = object_literal.parent();
-        if call_expr.argument_list().is_nil() || call_expr.arguments().is_empty() {
-            return String::new();
-        }
-        // objectLiteral must be the first argument
-        if call_expr.arguments().get(0) != object_literal {
-            return String::new();
-        }
-        // The call expression must be a PropertyAccessExpression with name "of"
-        if call_expr.expression().is_nil()
-            || call_expr.expression().kind() != SyntaxKind::PropertyAccessExpression
-        {
-            return String::new();
-        }
-        let prop_access = call_expr.expression();
-        if prop_access.name().is_nil() {
-            return String::new();
-        }
-        if get_text_of_node(prop_access.name()) != "of" {
-            return String::new();
-        }
-        // Get the service tag expression (the object before .of)
-        let service_tag_expression = prop_access.expression();
-        if service_tag_expression.is_nil() {
-            return String::new();
-        }
-        let service_tag_type = self.get_type_at_location(service_tag_expression);
-        if service_tag_type.is_nil() {
-            return String::new();
-        }
-        if !self.is_context_tag(service_tag_type) && !self.is_service_type(service_tag_type) {
-            return String::new();
-        }
-        layer_service_name_from_expression(service_tag_expression)
-    }
-
-    /// tryMatchServiceMapMakeInference checks if an object literal is returned from a generator
-    /// inside Effect.gen that is the "make" property of a class extending Context.Service.
-    /// Returns the class name or empty string.
-    // Go: typeparser/effect_fn_opportunity.go tryMatchServiceMapMakeInference
-    fn try_match_service_map_make_inference(&mut self, object_literal: Node) -> String {
-        if object_literal.is_nil() || object_literal.parent().is_nil() {
-            return String::new();
-        }
-        // objectLiteral -> ReturnStatement
-        let return_stmt = object_literal.parent();
-        if return_stmt.kind() != SyntaxKind::ReturnStatement {
-            return String::new();
-        }
-        // ReturnStatement -> Block (generator body)
-        let gen_body = return_stmt.parent();
-        if gen_body.is_nil() || gen_body.kind() != SyntaxKind::Block {
-            return String::new();
-        }
-        // Block -> FunctionExpression (generator function, must have asteriskToken)
-        let gen_fn_node = gen_body.parent();
-        if gen_fn_node.is_nil() || gen_fn_node.kind() != SyntaxKind::FunctionExpression {
-            return String::new();
-        }
-        if gen_fn_node.asterisk_token().is_nil() {
-            return String::new();
-        }
-        // GeneratorFunction -> CallExpression (Effect.gen call)
-        let gen_call_node = gen_fn_node.parent();
-        if gen_call_node.is_nil() || gen_call_node.kind() != SyntaxKind::CallExpression {
-            return String::new();
-        }
-        // Verify this is actually an Effect.gen call with our generator
-        let parsed_gen = self.effect_gen_call(gen_call_node);
-        match parsed_gen {
-            Some(parsed_gen) if parsed_gen.generator_function == gen_fn_node => {}
-            _ => return String::new(),
-        }
-        // Effect.gen(...) -> PropertyAssignment with name "make" and initializer == genCall
-        let make_property = gen_call_node.parent();
-        if make_property.is_nil() || make_property.kind() != SyntaxKind::PropertyAssignment {
-            return String::new();
-        }
-        if make_property.initializer() != gen_call_node {
-            return String::new();
-        }
-        if make_property.name().is_nil()
-            || make_property.name().kind() != SyntaxKind::Identifier
-            || get_text_of_node(make_property.name()) != "make"
-        {
-            return String::new();
-        }
-        // Walk ancestors from PropertyAssignment.Parent to find a ClassDeclaration
-        let mut current_node = make_property.parent();
-        while current_node.is_some() {
-            if current_node.kind() == SyntaxKind::ClassDeclaration {
-                break;
-            }
-            current_node = current_node.parent();
-        }
-        if current_node.is_nil() || current_node.name().is_nil() {
-            return String::new();
-        }
-        // Verify the class extends Context.Service
-        if self.extends_context_service(current_node).is_none() {
-            return String::new();
-        }
-        get_text_of_node(current_node.name())
-    }
-
-    /// getInferredTraceName computes a context-aware inferred trace name for a function.
-    /// It checks (in priority order):
-    /// 1. Layer service context (ServiceTag.memberName)
-    /// 2. Exported function declarations — returns the function name
-    /// 3. Exported const variable initializers — returns the variable name
-    /// Returns "" if no context-aware name can be inferred.
-    // Go: typeparser/effect_fn_opportunity.go getInferredTraceName
-    fn get_inferred_trace_name(&mut self, node: Node, suggested_trace_name: &str) -> String {
-        if suggested_trace_name.is_empty() {
-            return String::new();
-        }
-
-        // Layer-based inferred trace name takes priority
-        let inferred_from_layer =
-            self.try_get_layer_inferred_trace_name(node, suggested_trace_name);
-        if !inferred_from_layer.is_empty() {
-            return inferred_from_layer;
-        }
-
-        // Check exported function declaration
-        if node.kind() == SyntaxKind::FunctionDeclaration {
-            if has_syntactic_modifier(node, ModifierFlags::EXPORT) {
-                return suggested_trace_name.to_string();
+        if service.kind() == SyntaxKind::ThisKeyword {
+            let class = find_ancestor_kind(service, SyntaxKind::ClassDeclaration);
+            if class.name().is_some() {
+                return get_text_of_node(class.name());
             }
         }
-
-        // Check exported const variable initializer
-        if node.parent().is_some() && node.parent().kind() == SyntaxKind::VariableDeclaration {
-            let vd = node.parent();
-            if vd.initializer() == node
-                && vd.name().is_some()
-                && vd.name().kind() == SyntaxKind::Identifier
-            {
-                // Walk up: VariableDeclaration -> VariableDeclarationList -> VariableStatement
-                let decl_list = node.parent().parent();
-                if decl_list.is_some() && decl_list.kind() == SyntaxKind::VariableDeclarationList {
-                    let var_stmt = decl_list.parent();
-                    if var_stmt.is_some() && var_stmt.kind() == SyntaxKind::VariableStatement {
-                        if has_syntactic_modifier(var_stmt, ModifierFlags::EXPORT)
-                            && decl_list.flags().intersects(NodeFlags::CONST)
-                        {
-                            return suggested_trace_name.to_string();
-                        }
-                    }
-                }
-            }
-        }
-
-        String::new()
+        get_text_of_node(service)
     }
+
+    /// The service in `Layer.succeed(service, { .. })` or `service.of({ .. })`.
+    // Go: typeparser/effect_fn_opportunity.go tryMatchLayerSucceedInference, tryMatchOfInference
+    fn service_of_object(&mut self, object: Node) -> Node {
+        let call = object.parent();
+        let service = self.service_of_layer(call, member!("succeed"), object);
+        if service.is_some() {
+            return service;
+        }
+        let method = method_of(call.expression());
+        let service = module_of(call.expression());
+        if call.kind() != SyntaxKind::CallExpression
+            || call.arguments().at(0) != object
+            || !is_identifier_named(method, "of")
+        {
+            return Node::NIL;
+        }
+        let t = self.get_type_at_location(service);
+        if self.is_of_kind(t, EffectKind::Tag) || self.is_of_kind(t, EffectKind::Service) {
+            return service;
+        }
+        Node::NIL
+    }
+
+    /// The service in `Layer.sync(service, function)`, in
+    /// `Layer.effect(service, Effect.gen(function))` or the name of the class
+    /// that has `{ make: Effect.gen(function) }`.
+    // Go: typeparser/effect_fn_opportunity.go tryMatchLayerSyncInference, tryMatchLayerEffectInference, tryMatchServiceMapMakeInference
+    fn service_of_function(&mut self, function: Node) -> Node {
+        let call = function.parent();
+        let service = self.service_of_layer(call, member!("sync"), function);
+        let generator = self.effect_gen_call(call);
+        if service.is_some()
+            || generator.is_none_or(|parsed| parsed.generator_function() != function)
+        {
+            return service;
+        }
+        let parent = call.parent();
+        let service = self.service_of_layer(parent, member!("effect"), call);
+        if service.is_some()
+            || parent.kind() != SyntaxKind::PropertyAssignment
+            || parent.initializer() != call
+            || !is_identifier_named(parent.name(), "make")
+        {
+            return service;
+        }
+        let class = find_ancestor_kind(parent, SyntaxKind::ClassDeclaration);
+        if class.name().is_some() && self.class_parent(class, &CONTEXT_SERVICE).is_some() {
+            return class.name();
+        }
+        Node::NIL
+    }
+
+    // Go: typeparser/effect_fn_opportunity.go verifyLayerMethodAtCall
+    /// The service in `Layer.method(service, made)` or
+    /// `Layer.method(service)(made)`.
+    fn service_of_layer(&mut self, call: Node, method: &ExportMember, made: Node) -> Node {
+        let callee = call.expression();
+        let (layer, place) = if callee.kind() == SyntaxKind::CallExpression {
+            (callee, 0)
+        } else {
+            (call, 1)
+        };
+        if call.kind() == SyntaxKind::CallExpression
+            && call.arguments().at(place) == made
+            && self.is_layer_api(layer.expression(), method)
+        {
+            return layer.arguments().at(0);
+        }
+        Node::NIL
+    }
+}
+
+/// `export function f` or `export const f = ..`
+fn is_export(function: Node) -> bool {
+    if function.kind() == SyntaxKind::FunctionDeclaration {
+        return has_syntactic_modifier(function, ModifierFlags::EXPORT);
+    }
+    let variable = function.parent();
+    let list = variable.parent();
+    let kinds = [
+        SyntaxKind::VariableDeclaration,
+        SyntaxKind::VariableDeclarationList,
+        SyntaxKind::VariableStatement,
+    ];
+    let statement = ancestor(function, &kinds);
+    statement.is_some()
+        && variable.initializer() == function
+        && variable.name().kind() == SyntaxKind::Identifier
+        && has_syntactic_modifier(statement, ModifierFlags::EXPORT)
+        && list.flags().intersects(NodeFlags::CONST)
 }
