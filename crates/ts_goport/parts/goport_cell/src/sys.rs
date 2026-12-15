@@ -16,6 +16,8 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
+#[cfg(target_os = "linux")]
+pub use os::can_map;
 pub use os::{map, purge, reserve};
 
 /// The start and the end of the range that `reserve` got.
@@ -84,6 +86,16 @@ mod os {
 
     fn error() -> Option<i32> {
         std::io::Error::last_os_error().raw_os_error()
+    }
+
+    /// Whether the system gives one mapping of `len` bytes that it counts as
+    /// used, as it does with a thread stack.
+    #[cfg(target_os = "linux")]
+    #[must_use]
+    pub fn can_map(len: usize) -> bool {
+        let p = mmap(0, len, READ_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS);
+        // SAFETY: the mapping made just now. Nothing uses it.
+        p != libc::MAP_FAILED && unsafe { libc::munmap(p, len) } == 0
     }
 
     /// Maps `len` bytes of zeros at `at`, or when something else is there, a

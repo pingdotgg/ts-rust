@@ -695,7 +695,7 @@ fn drop_go_signals() {
 /// limit goes up to one below the hard limit
 /// (`gostd::rlimit::raise_open_file_limit`), and fd 1 is checked for
 /// `O_NONBLOCK`, as Go `os.NewFile` does at start (`stdio::init`).
-/// Not Go: `set_data_limit_to_commit_limit`.
+/// Not Go: `set_data_limit_to_commit_limit` and `fit_stacks_to_memory`.
 /// Returns the thrown signals and SIGHUP, for which the main thread waits
 /// on a pipe (`wait_go_signals`). Go throws in the signal handler, with no
 /// thread. None when they cannot be registered.
@@ -707,6 +707,7 @@ fn go_runtime_start() -> Option<GoSignals> {
     #[cfg(target_os = "linux")]
     {
         set_data_limit_to_commit_limit();
+        fit_stacks_to_memory();
         drop_go_signals();
         let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
         let hup = (!hup_ignored()).then_some(signal_hook::consts::SIGHUP);
@@ -745,6 +746,35 @@ fn set_data_limit_to_commit_limit() {
     {
         let current = Some(bytes);
         let _ = setrlimit(Resource::Data, Rlimit { current, ..limit });
+    }
+}
+
+/// Linux refuses one mapping that is larger than all memory of the machine
+/// (before 5.2: than the memory that is free now). So with 1 GB of memory, no
+/// thread with a stack of 1 GiB starts. When the system does not give 2 GiB,
+/// a stack gets 1/8 of what it gives, at least 8 MiB. 64 MiB is enough for
+/// 15,000 calls in each other. The data limit tells `gostd::stack`, which
+/// reads it once, so the old limit then comes back.
+/// PORT: not in Go (`set_data_limit_to_commit_limit`).
+#[cfg(target_os = "linux")]
+fn fit_stacks_to_memory() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let mut size = 2 << 30;
+    if ts_goport::alloc::can_map(size) {
+        return;
+    }
+    while size > 64 << 20 && !ts_goport::alloc::can_map(size) {
+        size /= 2;
+    }
+    let old = getrlimit(Resource::Data);
+    // A stack gets 1/64 of the limit.
+    let limit = size as u64 * 8;
+    if old.current.is_none_or(|old| limit < old) {
+        let current = Some(limit);
+        let maximum = old.maximum;
+        let _ = setrlimit(Resource::Data, Rlimit { current, maximum });
+        ts_goport::gostd::stack::max_stack_size();
+        let _ = setrlimit(Resource::Data, old);
     }
 }
 
