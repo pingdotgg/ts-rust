@@ -451,11 +451,9 @@ fn test_api_stability_signature_declared_cache_keeps_overloads_distinct() {
                 for signature in signatures {
                     let raw = raw_signature(signature);
                     assert!(
-                        tp.links().api_stability.table.contains_key(&LinkKey::new(
-                            Topic::TagOfSignature,
-                            raw,
-                            0
-                        )),
+                        tp.links()
+                            .table
+                            .contains_key(&LinkKey::new(Topic::TagOfSignature, raw, 0)),
                         "both overload declarations should be cached separately"
                     );
                 }
