@@ -23,6 +23,7 @@ use crate::emitter::program_emit::{
 };
 use crate::frontend::prelude::*;
 use crate::program::source_file_may_be_emitted;
+use crate::switch::{OfThreads, Threads};
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -353,7 +354,7 @@ impl<'a> EmitFilesHandler<'a> {
             return false;
         };
         *self.shared.lock().expect("emit files lock") = EmitFilesShared::default();
-        self.writes = Writes::Replay(Arc::new(failures));
+        self.writes = Writes::Replay(OfThreads::new(failures));
         true
     }
 
@@ -661,7 +662,7 @@ enum Writes {
     Buffer(WriteBuffer),
     /// The emit again after a failed flush (`replay_after_flush`): the result
     /// that `flush_writes` had for the file name, with no write.
-    Replay(Arc<FlushFailures>),
+    Replay(OfThreads<FlushFailures>),
 }
 
 /// Where the `get_emit_options` callback writes: `write_file` (Go
@@ -750,8 +751,8 @@ fn write_output(
 
 /// PORT: not in Go. The writes of an emit that `tsc -b` starts before the
 /// task's turn to write (`buffer_early_emit_writes`, perf), or of an emit
-/// in the API build (`flush_writes_on_this_thread`).
-type WriteBuffer = Arc<Mutex<Vec<BufferedWrite>>>;
+/// in the API build (`flush_writes_on_this_thread`). wasm has neither.
+type WriteBuffer = OfThreads<Mutex<Vec<BufferedWrite>>>;
 
 /// One write in a `WriteBuffer`: the source file whose output it is, the
 /// arguments of `write_output`, and `signature_read_diagnostics` (see
@@ -1340,6 +1341,7 @@ pub(crate) struct StartedEmit {
     write_file: Option<WriteFile>,
     /// The writes of the emit, with `buffer_early_emit_writes`.
     buffer: Option<WriteBuffer>,
+    threads: Threads,
 }
 
 /// PORT: not in Go (perf). The first half of `emit_files(program, options,
@@ -1379,6 +1381,7 @@ pub(crate) fn start_emit_files(program: &Program, options: EmitOptions) -> Start
         batch,
         write_file: options.write_file,
         buffer,
+        threads: Threads::default(),
     }
 }
 

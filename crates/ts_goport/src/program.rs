@@ -2869,20 +2869,10 @@ pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize 
 }
 
 /// wasm: every job already ran when it was sent (`send_thread_job`), so
-/// each value drops at once.
+/// there is nothing to wait for.
 #[cfg(target_family = "wasm")]
-pub fn send_checker_barrier<T: Send + 'static>(signal: impl Fn() -> T) -> usize {
-    let id = prog().id;
-    POOLS.with(|pools| {
-        let pools = pools.borrow();
-        let Some(pool) = pools.get(&id) else {
-            return 0;
-        };
-        for _ in &pool.checkers {
-            drop(signal());
-        }
-        pool.checkers.len()
-    })
+pub fn send_checker_barrier<T: Send + 'static>(_signal: impl Fn() -> T) -> usize {
+    0
 }
 
 /// Runs `f` with the checker pool of the current program, made first when
