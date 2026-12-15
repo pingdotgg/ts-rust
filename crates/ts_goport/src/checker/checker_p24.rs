@@ -4,6 +4,7 @@
 
 use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
+use goport_cell::once::OnceLock;
 use smallvec::SmallVec;
 
 /// `GOPORT_FAST_NEVER_ORDER=1`, read once per process: the faster name order of
@@ -1083,14 +1084,14 @@ impl Checker {
         for u in t.types() {
             for prop in self.lazy_properties_of_type(u).declared() {
                 match counts.entry(prop.name().id()) {
-                    indexmap::map::Entry::Occupied(entry) => {
+                    goport_cell::index_map::Entry::Occupied(entry) => {
                         let entry = entry.into_mut();
                         entry.0 += 1;
                         if entry.1 && prop.value_declaration() != entry.2 {
                             entry.1 = self.is_public_method(prop);
                         }
                     }
-                    indexmap::map::Entry::Vacant(entry) => {
+                    goport_cell::index_map::Entry::Vacant(entry) => {
                         entry.insert((1, self.is_public_method(prop), prop.value_declaration()));
                     }
                 }
@@ -1784,10 +1785,10 @@ impl Checker {
             let cache_index = index as usize;
             let cache = &self.active_type_mappers_caches[cache_index];
             let cached = match &alias_key {
-                None => cache.get_plain(t),
+                None => cache.plain.get(&t),
                 Some(key) => cache.aliased.get(key),
             };
-            if let Some(&cached_type) = cached {
+            if let Some(cached_type) = cached {
                 // The cache ends with the mapper: a later call counts.
                 lazy::touch();
                 return cached_type;
@@ -1810,10 +1811,8 @@ impl Checker {
             Some((cache_index, alias_key)) => {
                 let cache = &mut self.active_type_mappers_caches[cache_index];
                 match alias_key {
-                    None => cache.insert_plain(t, result),
-                    Some(key) => {
-                        cache.aliased.insert(key, result);
-                    }
+                    None => cache.plain.insert(t, result),
+                    Some(key) => cache.aliased.insert(key, result),
                 }
             }
         }
@@ -1913,21 +1912,9 @@ impl Checker {
 
     // Go: checker/checker.go:22687 popActiveMapper
     pub fn pop_active_mapper(&mut self) {
-        // PORT: clearing costs time in the map capacity, so a mostly empty
-        // large map is dropped instead. Both maps of the cache get this rule.
-        fn drop_or_clear<K, V, S: Default>(map: &mut std::collections::HashMap<K, V, S>) {
-            if map.capacity() > 256 && map.len() < map.capacity() / 8 {
-                *map = std::collections::HashMap::default();
-            } else if !map.is_empty() {
-                map.clear();
-            }
-        }
         self.active_mappers.pop();
         // Clear the map, but leave it in the list for later reuse.
-        let cache = &mut self.active_type_mappers_caches[self.active_mappers.len()];
-        // The same rule on `plain`, when it has keys that were not recorded.
-        cache.clear_plain(true);
-        drop_or_clear(&mut cache.aliased);
+        self.active_type_mappers_caches[self.active_mappers.len()].clear();
     }
 
     // Go: checker/checker.go:22697 findActiveMapper
@@ -1951,10 +1938,7 @@ impl Checker {
                 .all(ActiveMapperCache::is_empty)
         );
         for cache in &mut self.active_type_mappers_caches[..active] {
-            cache.clear_plain(false);
-            if !cache.aliased.is_empty() {
-                cache.aliased.clear();
-            }
+            cache.clear();
         }
     }
 

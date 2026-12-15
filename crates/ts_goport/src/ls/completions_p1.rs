@@ -19,7 +19,7 @@ use crate::frontend::scanner::scanner_p1::{RUNE_ERROR, rune_to_char, utf8_decode
 use crate::gostd::strings;
 use crate::scanner_util::go_byte_offset;
 use crate::spanmap::Feature;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: ls/completions.go:35 ErrNeedsAutoImports
 pub static ERR_NEEDS_AUTO_IMPORTS: LazyLock<GoError> =

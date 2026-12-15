@@ -11,6 +11,7 @@ use crate::frontend::nativepath::is_network_path;
 use crate::frontend::prelude::*;
 use crate::gostd::unicode;
 use crate::scanner_util::contains_go_string_marker;
+use goport_cell::once::OnceLock;
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::ffi::{OsStr, OsString};
@@ -20,7 +21,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 #[cfg(unix)]
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path as OsPath, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 // PORT: a Go path is a Go string, so it can hold any bytes, and Go passes

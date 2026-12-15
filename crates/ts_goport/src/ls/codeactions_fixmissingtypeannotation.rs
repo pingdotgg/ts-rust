@@ -17,7 +17,7 @@ use crate::ls::prelude::*;
 //   call, so those helpers read it from the tracker again (same factory).
 
 use crate::flags_macros::go_enum;
-use std::sync::LazyLock;
+use goport_cell::once::LazyLock;
 
 // Go: ls/codeactions_fixmissingtypeannotation.go:21 isolatedDeclarationsFixErrorCodes
 static ISOLATED_DECLARATIONS_FIX_ERROR_CODES: LazyLock<Vec<i32>> = LazyLock::new(|| {
