@@ -1,16 +1,26 @@
-//! The rules that make an answer of a checker independent of time. Not in Go.
+//! The rules that make the answer for a file independent of the files that
+//! its checker had before. Not in Go.
 //!
 //! A checker of Go gets its files before the check starts, so it always makes
 //! the same types in the same order. In fast mode the checkers share out the
 //! files while they check (`program/fast_check.rs`), so each run makes other
 //! types first, and other values are there already. Go has answers that
 //! depend on this: which of two types is newer, whether a value is computed
-//! yet, whether a limit is reached. Each rule replaces such an answer with one
-//! that depends only on the types. Where that is not possible, the rule leaves
-//! a sign (`Checker::limit_decides`, `Checker::first_file_decides`), and
-//! `fast_check` checks the file or the program again.
+//! yet, whether a limit is reached.
 //!
-//! A type store that checkers share needs the same rules.
+//! A rule gives no other answer than Go. It gives the answer of a check of
+//! only this file:
+//! - What the check of this file made or asked for is as in that check
+//!   (`Checker::is_of_this_file`).
+//! - Where something of another file decides, that is a sign
+//!   (`Checker::first_decides`), and a new checker checks the file again. A
+//!   limit is a sign for the whole program (`Checker::reach_limit`).
+//! - A result that needed the order of this file is only for this file
+//!   (`RelationComparisonResult::READS_ORDER`, `Checker::start_file`,
+//!   `Checker::leaves_order`).
+//!
+//! `CompareTypes` must be one order for all types, so there the rule
+//! `type_order` gives an order that depends only on the types.
 
 use smallvec::SmallVec;
 
@@ -437,8 +447,9 @@ impl Checker {
     }
 
     /// What the last type of `stack` adds to `flags`, for `side`: `SOURCE` or
-    /// `TARGET`. `is_nested` is what Go `isDeeplyNestedType` says when each
-    /// type of another file is newer than the one before it.
+    /// `TARGET`. `is_nested` is what Go `isDeeplyNestedType` says. With the
+    /// rule `nesting` it is what Go says when each type is newer than the one
+    /// before it (`counted_number`).
     #[inline(always)]
     pub fn nested(
         &mut self,
