@@ -422,7 +422,7 @@ impl Pass {
         let more = 1..crate::fast_mode::store_workers();
         let mut more: Vec<_> = with_checker_at(me, |checker| {
             checker.is_stopped = Some(OfThreads::clone(&self.stopped));
-            self.lock().foreign.clone_from(&checker.foreign_nodes);
+            self.lock().foreign = checker.foreign_nodes.get().cloned();
             more.map(|_| Box::new(checker.worker())).collect()
         });
         while let Some((i, _)) = self.next(me) {

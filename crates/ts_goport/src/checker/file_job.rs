@@ -396,7 +396,7 @@ impl Checker {
     /// Leaves the use of the private `member` at `node` to the job of its class.
     /// False when that is the file of `node`, or without a store.
     pub(crate) fn leave_use(&self, member: SymbolId, node: Node) -> bool {
-        let Some(foreign) = &self.foreign_nodes else {
+        let Some(foreign) = self.foreign_nodes.get() else {
             return false;
         };
         let user = if node.is_some() {
@@ -417,7 +417,7 @@ impl Checker {
     /// The job gives an error for the private `member`: its file does not use it.
     pub(crate) fn note_unused(&self, member: SymbolId) {
         if self.compiler_options.no_unused_locals.is_true()
-            && let Some(foreign) = &self.foreign_nodes
+            && let Some(foreign) = self.foreign_nodes.get()
             && let Some(mut found) = foreign.of(self.checking_file)
         {
             found.unused.insert(member);
