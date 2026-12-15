@@ -1,6 +1,7 @@
 //! Counts of the store, for who looks for lost time or for a wrong fact. Not
 //! in Go. `GOPORT_STORE_STATS=1` turns them on and prints them at the end.
 
+use goport_cell::store_only::HAS_STORE;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -32,8 +33,11 @@ pub(crate) static STATS: LazyLock<Stats> = LazyLock::new(Stats::default);
 
 /// True with `GOPORT_STORE_STATS=1`.
 fn is_on() -> bool {
+    if !HAS_STORE {
+        return false;
+    }
     static ON: LazyLock<bool> =
-        LazyLock::new(|| std::env::var("GOPORT_STORE_STATS").as_deref() == Ok("1"));
+        LazyLock::new(|| crate::switch::var("GOPORT_STORE_STATS").as_deref() == Some("1"));
     *ON
 }
 

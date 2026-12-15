@@ -71,6 +71,7 @@
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
 use crate::shared::PairMap;
+use crate::store_only::HAS_STORE;
 use crate::stress;
 use std::cell::Cell;
 
@@ -224,7 +225,7 @@ impl<P: Copy + PartialEq> Frames<P> {
     #[inline(always)]
     #[must_use]
     pub fn is_on(&self) -> bool {
-        self.on
+        HAS_STORE && self.on
     }
 
     /// The time for unfinished state that is made now.
