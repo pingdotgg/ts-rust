@@ -1,5 +1,7 @@
 use crate::contentmapper::{Mapper, OptionPathSegment};
 use crate::frontend::prelude::*;
+use rustc_hash::FxBuildHasher;
+use std::hash::BuildHasher;
 
 // This file ports tsoptions/tsconfigparsing.go lines 901 to 1833.
 // PORT: Go `any` values are `CompilerOptionsValue`. Go
@@ -1893,79 +1895,25 @@ fn handle_option_config_dir_template_substitution(
     );
 }
 
-/// PORT: not in Go (perf). The extension group of one file and the
-/// `ChangeExtension` results of that file, as the two extension priority
-/// checks below read them. Go computes the group in each check and makes a
-/// new string for each changed extension; here the group is computed once
-/// per file and each changed name is built in one reused buffer, with the
-/// same text.
-struct ExtensionPriority<'e> {
-    /// The extension groups of the supported extensions.
-    groups: &'e [Vec<&'e str>],
-    /// The extensions of the groups that contain the file's extension, in
-    /// order (Go `extensionGroup`).
-    group: Vec<&'e str>,
-    /// `ChangeExtension(file, ext)` of the last `changed` call.
-    changed: String,
-    /// `ChangeExtension(file, "")`, made at the first `changed` call.
-    stem: Option<String>,
-}
-
-impl<'e> ExtensionPriority<'e> {
-    fn new(groups: &'e [Vec<&'e str>]) -> Self {
-        ExtensionPriority {
-            groups,
-            group: Vec::new(),
-            changed: String::new(),
-            stem: None,
-        }
-    }
-
-    /// Starts on `file`: its extension group.
-    fn start(&mut self, file: &str) {
-        self.group.clear();
-        self.stem = None;
-        for group in self.groups {
-            if file_extension_is_one_of(file, group) {
-                self.group.extend_from_slice(group);
-            }
-        }
-    }
-
-    /// Go `tspath.ChangeExtension(file, ext)` for a non-empty `ext`.
-    // PORT: `change_extension(file, "")` is the file name without the
-    // extension that `ChangeExtension` removes, or the file name when it
-    // removes none; then `ChangeExtension` returns the file name unchanged.
-    fn changed(&mut self, file: &str, ext: &str) -> &str {
-        let stem = self.stem.get_or_insert_with(|| change_extension(file, ""));
-        self.changed.clear();
-        if stem.len() == file.len() {
-            self.changed.push_str(file);
-        } else {
-            self.changed.push_str(stem);
-            if !ext.starts_with('.') {
-                self.changed.push('.');
-            }
-            self.changed.push_str(ext);
-        }
-        &self.changed
-    }
+/// The extensions of the groups that have the extension of `file` (Go
+/// `extensionGroup` in the two functions below).
+fn extension_group<'e>(
+    file: &'e str,
+    extensions: &'e [Vec<String>],
+) -> impl DoubleEndedIterator<Item = &'e String> {
+    let has_extension = |group: &&Vec<String>| group.iter().any(|ext| file_extension_is(file, ext));
+    extensions.iter().filter(has_extension).flatten()
 }
 
 // hasFileWithHigherPriorityExtension determines whether a literal or wildcard file has already been included that has a higher extension priority.
 // file is the path to the file.
 // Go: tsoptions/tsconfigparsing.go:1792 hasFileWithHigherPriorityExtension
-// PORT: `priority` has the file's extension group (`ExtensionPriority::start`).
 fn has_file_with_higher_priority_extension(
     file: &str,
-    priority: &mut ExtensionPriority<'_>,
+    extensions: &[Vec<String>],
     has_file: impl Fn(&str) -> bool,
 ) -> bool {
-    if priority.group.is_empty() {
-        return false;
-    }
-    for index in 0..priority.group.len() {
-        let ext = priority.group[index];
+    for ext in extension_group(file, extensions) {
         // d.ts files match with .ts extension and with case sensitive sorting the file order for same files with ts tsx and dts extension is
         // d.ts, .ts, .tsx in that order so we need to handle tsx and dts of same same name case here and in remove files with same extensions
         // So dont match .d.ts files with .ts extension
@@ -1974,7 +1922,7 @@ fn has_file_with_higher_priority_extension(
         {
             return false;
         }
-        if has_file(priority.changed(file, ext)) {
+        if has_file(&change_extension(file, ext)) {
             if ext == EXTENSION_DTS
                 && (file_extension_is(file, EXTENSION_JS) || file_extension_is(file, EXTENSION_JSX))
             {
@@ -1992,28 +1940,27 @@ fn has_file_with_higher_priority_extension(
 // Removes files included via wildcard expansion with a lower extension priority that have already been included.
 // file is the path to the file.
 // Go: tsoptions/tsconfigparsing.go:1824 removeWildcardFilesWithLowerPriorityExtension
-// PORT: `priority` has the file's extension group (`ExtensionPriority::start`).
 fn remove_wildcard_files_with_lower_priority_extension(
     file: &str,
-    wildcard_files: &mut crate::core::FxIndexMap<String, Option<String>>,
-    priority: &mut ExtensionPriority<'_>,
-    use_case_sensitive_file_names: bool,
+    extensions: &[Vec<String>],
+    mut remove: impl FnMut(&str),
 ) {
-    if priority.group.is_empty() {
-        return;
-    }
-    for index in (0..priority.group.len()).rev() {
-        let ext = priority.group[index];
+    for ext in extension_group(file, extensions).rev() {
         if file_extension_is(file, ext) {
             return;
         }
-        let changed = priority.changed(file, ext);
-        if use_case_sensitive_file_names {
-            wildcard_files.shift_remove(changed);
-        } else {
-            wildcard_files.shift_remove(&get_canonical_file_name(changed, false));
-        }
+        remove(&change_extension(file, ext));
     }
+}
+
+/// `file` with no extension and no `.d` before it. The two functions above
+/// ask only for files with the same stem.
+fn stem_of_all_extensions(file: &str) -> &str {
+    let mut stem = &file[..file.rfind('.').unwrap_or(file.len())];
+    while let Some(shorter) = stem.strip_suffix(".d") {
+        stem = shorter;
+    }
+    stem
 }
 
 // getFileNamesFromConfigSpecs gets the file names from the provided config file specs that contain, files, include, exclude and
@@ -2037,20 +1984,17 @@ pub(crate) fn get_file_names_from_config_specs(
     threads: usize,
 ) -> (Vec<String>, i32) {
     let base_path = normalize_path(base_path);
-    let key_mappper = |value: &str| -> String {
-        get_canonical_file_name(value, host.use_case_sensitive_file_names())
-    };
+    let use_case_sensitive_file_names = host.use_case_sensitive_file_names();
+    let key_mappper = |value: &str| get_canonical_file_name(value, use_case_sensitive_file_names);
     // Literal file names (provided via the "files" array in tsconfig.json) are stored in a
     // file map with a possibly case insensitive key. We use this map later when when including
     // wildcard paths.
     // PERF (cfgwalk1): the maps keep the insertion order (Go
     // `collections.OrderedMap`), so their hasher does not change the result.
     let mut literal_file_map: crate::core::FxIndexMap<String, String> = Default::default();
-    // Wildcard paths (provided via the "includes" array in tsconfig.json) are stored in a
-    // file map with a possibly case insensitive key. We use this map to store paths matched
-    // via wildcard, and to handle extension priority.
-    // PERF: the value is `None` when it is the key.
-    let mut wildcard_file_map: crate::core::FxIndexMap<String, Option<String>> = Default::default();
+    // Wildcard paths (provided via the "includes" array in tsconfig.json), in order. A removed
+    // one is empty.
+    let mut wildcard_files: Vec<String> = Vec::new();
     // Wildcard paths of json files (provided via the "includes" array in tsconfig.json) are stored in a
     // file map with a possibly case insensitive key. We use this map to store paths matched
     // via wildcard of *.json kind
@@ -2080,19 +2024,25 @@ pub(crate) fn get_file_names_from_config_specs(
         literal_file_map.insert(key_mappper(&file), file);
     }
 
-    let mut json_only_include_matchers: Option<SpecMatcher> = None;
-    let use_case_sensitive_file_names = host.use_case_sensitive_file_names();
-    let extension_groups: Vec<Vec<&str>> = supported_extensions
-        .iter()
-        .map(|group| group.iter().map(String::as_str).collect())
-        .collect();
-    let mut priority = ExtensionPriority::new(&extension_groups);
     if !validated_include_specs.is_empty() {
-        let flat_extensions: Vec<String> = supported_extensions_with_json_if_resolve_json_module
+        let json_includes: Vec<String> = validated_include_specs
             .iter()
-            .flatten()
+            .filter(|include| include.ends_with(EXTENSION_JSON))
             .cloned()
             .collect();
+        let json_only_include_matchers = new_spec_matcher(
+            &json_includes,
+            &base_path,
+            Usage::Files,
+            use_case_sensitive_file_names,
+        );
+        // PERF: with no such matcher, no json file is taken below.
+        let extensions = if json_only_include_matchers.is_some() {
+            &supported_extensions_with_json_if_resolve_json_module
+        } else {
+            &supported_extensions
+        };
+        let flat_extensions: Vec<String> = extensions.iter().flatten().cloned().collect();
         let files = if threads > 1 {
             read_os_directory(
                 host,
@@ -2113,85 +2063,82 @@ pub(crate) fn get_file_names_from_config_specs(
                 UNLIMITED_DEPTH,
             )
         };
-        for file_name in files {
-            let file = &file_name;
-            if file_extension_is(file, EXTENSION_JSON) {
-                if json_only_include_matchers.is_none() {
-                    let includes: Vec<String> = validated_include_specs
-                        .iter()
-                        .filter(|include| include.ends_with(EXTENSION_JSON))
-                        .cloned()
-                        .collect();
-                    json_only_include_matchers = new_spec_matcher(
-                        &includes,
-                        &base_path,
-                        Usage::Files,
-                        host.use_case_sensitive_file_names(),
-                    );
-                }
-                let mut include_index: i32 = -1;
-                if let Some(matchers) = &json_only_include_matchers {
-                    include_index = matchers.match_index(file);
-                }
-                if include_index != -1 {
-                    let key = key_mappper(file);
-                    if !literal_file_map.contains_key(&key)
-                        && !wild_card_json_file_map.contains_key(&key)
-                    {
-                        wild_card_json_file_map.insert(key, file.clone());
+        // PERF: most files have a stem of their own, so no other file changes what they do in the
+        // loop below, and they skip its maps. An equal hash only costs time.
+        let stem = |file: &str| {
+            let hash = |key: &str| FxBuildHasher.hash_one(stem_of_all_extensions(key));
+            if use_case_sensitive_file_names {
+                hash(file)
+            } else {
+                hash(&key_mappper(file))
+            }
+        };
+        let mut stems: FxHashSet<u64> = literal_file_map.values().map(|file| stem(file)).collect();
+        stems.reserve(files.len());
+        let shared_stems: FxHashSet<u64> = files
+            .iter()
+            .map(|file| stem(file))
+            .filter(|stem| !stems.insert(*stem))
+            .collect();
+        // The places in `wildcard_files` of the files with a shared stem, with a possibly case
+        // insensitive key.
+        let mut wildcard_file_map: FxHashMap<String, usize> = FxHashMap::default();
+        for file in files {
+            if file_extension_is(&file, EXTENSION_JSON) {
+                if json_only_include_matchers
+                    .as_ref()
+                    .is_some_and(|matchers| matchers.match_index(&file) != -1)
+                {
+                    let key = key_mappper(&file);
+                    if !literal_file_map.contains_key(&key) {
+                        wild_card_json_file_map.entry(key).or_insert(file);
                     }
                 }
                 continue;
             }
-            // If we have already included a literal or wildcard path with a
-            // higher priority extension, we should skip this file.
-            //
-            // This handles cases where we may encounter both <file>.ts and
-            // <file>.d.ts (or <file>.js if "allowJs" is enabled) in the same
-            // directory when they are compilation outputs.
-            priority.start(file);
-            if has_file_with_higher_priority_extension(file, &mut priority, |file_name| {
-                let has = |key: &str| {
-                    literal_file_map.contains_key(key) || wildcard_file_map.contains_key(key)
-                };
-                if use_case_sensitive_file_names {
-                    has(file_name)
-                } else {
-                    has(&key_mappper(file_name))
+            if !shared_stems.is_empty() && shared_stems.contains(&stem(&file)) {
+                // If we have already included a literal or wildcard path with a
+                // higher priority extension, we should skip this file.
+                //
+                // This handles cases where we may encounter both <file>.ts and
+                // <file>.d.ts (or <file>.js if "allowJs" is enabled) in the same
+                // directory when they are compilation outputs.
+                if has_file_with_higher_priority_extension(
+                    &file,
+                    &supported_extensions,
+                    |file_name| {
+                        let key = key_mappper(file_name);
+                        literal_file_map.contains_key(&key) || wildcard_file_map.contains_key(&key)
+                    },
+                ) {
+                    continue;
                 }
-            }) {
-                continue;
+                // We may have included a wildcard path with a lower priority
+                // extension due to the user-defined order of entries in the
+                // "include" array. If there is a lower priority extension in the
+                // same directory, we should remove it.
+                remove_wildcard_files_with_lower_priority_extension(
+                    &file,
+                    &supported_extensions,
+                    |file_name| {
+                        if let Some(place) = wildcard_file_map.remove(&key_mappper(file_name)) {
+                            wildcard_files[place].clear();
+                        }
+                    },
+                );
+                let key = key_mappper(&file);
+                if literal_file_map.contains_key(&key) || wildcard_file_map.contains_key(&key) {
+                    continue;
+                }
+                wildcard_file_map.insert(key, wildcard_files.len());
             }
-            // We may have included a wildcard path with a lower priority
-            // extension due to the user-defined order of entries in the
-            // "include" array. If there is a lower priority extension in the
-            // same directory, we should remove it.
-            remove_wildcard_files_with_lower_priority_extension(
-                file,
-                &mut wildcard_file_map,
-                &mut priority,
-                use_case_sensitive_file_names,
-            );
-            let (key, value) = if use_case_sensitive_file_names {
-                (file_name, None)
-            } else {
-                (key_mappper(file), Some(file_name))
-            };
-            if !literal_file_map.contains_key(&key) {
-                wildcard_file_map.entry(key).or_insert(value);
-            }
+            wildcard_files.push(file);
         }
+        wildcard_files.retain(|file| !file.is_empty());
     }
-    let mut files: Vec<String> = Vec::with_capacity(
-        literal_file_map.len() + wildcard_file_map.len() + wild_card_json_file_map.len(),
-    );
     let literal_file_count = literal_file_map.len() as i32;
-    files.extend(literal_file_map.into_values());
-    files.extend(
-        wildcard_file_map
-            .into_iter()
-            .map(|(key, value)| value.unwrap_or(key)),
-    );
+    let mut files: Vec<String> = literal_file_map.into_values().collect();
+    files.append(&mut wildcard_files);
     files.extend(wild_card_json_file_map.into_values());
     (files, literal_file_count)
 }
@@ -2330,44 +2277,22 @@ pub fn get_parsed_command_line_of_config_file_path(
 mod extension_priority_tests {
     use super::*;
 
-    // `ExtensionPriority::changed` is `change_extension`, and `start` finds
-    // the groups that Go's checks find.
+    // `get_file_names_from_config_specs` checks the extension priority only
+    // between files with the same stem.
     #[test]
     fn changed_matches_change_extension() {
-        let groups: Vec<Vec<&str>> = vec![
-            vec![".ts", ".tsx", ".d.ts"],
-            vec![".cts", ".d.cts"],
-            vec![".mts", ".d.mts"],
-            vec![".js", ".jsx"],
-            vec![".vue"],
-        ];
-        let mut priority = ExtensionPriority::new(&groups);
-        for file in [
-            "/a/b.ts",
-            "/a/b.d.ts",
-            "/a/b.tsx",
-            "/a/b.d.mts",
-            "/a/b.js",
-            "/a.dir/b.c.jsx",
-            "/a/b.json",
-            "/a/b.vue",
-            "/a/b",
-            "/a/.ts",
-        ] {
-            priority.start(file);
-            let expected: Vec<&str> = groups
-                .iter()
-                .filter(|group| file_extension_is_one_of(file, group))
-                .flatten()
-                .copied()
-                .collect();
-            assert_eq!(priority.group, expected, "{file}");
-            for ext in [".ts", ".d.ts", ".tsx", ".d.mts", ".js", "vue"] {
-                assert_eq!(
-                    priority.changed(file, ext),
-                    change_extension(file, ext),
-                    "{file} {ext}"
-                );
+        let extensions = owned_groups(ALL_SUPPORTED_EXTENSIONS);
+        for stem in ["/a/b", "/a.d/b.c", "/a/b.d", "/a/b.d.d", "/a/", "/a/b.vue"] {
+            for ext in extensions.iter().flatten() {
+                let file = [stem, ext].concat();
+                for changed in extensions.iter().flatten() {
+                    let changed = change_extension(&file, changed);
+                    assert_eq!(
+                        stem_of_all_extensions(&changed),
+                        stem_of_all_extensions(&file),
+                        "{file} {changed}"
+                    );
+                }
             }
         }
     }

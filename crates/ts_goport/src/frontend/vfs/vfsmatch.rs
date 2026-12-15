@@ -1,6 +1,7 @@
 use crate::frontend::prelude::*;
 use std::borrow::Cow;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use super::osvfs::osvfs_fs;
 
@@ -48,41 +49,52 @@ pub fn read_directory(
     includes: &[String],
     depth: i32,
 ) -> Vec<String> {
+    let path = combine_paths(&normalize_path(current_dir), &[&normalize_path(path)]);
+    let case_sensitive = host.use_case_sensitive_file_names();
+    let matchers = GlobMatchers::new(&path, extensions, excludes, includes, case_sensitive);
     match_files(
-        path,
-        extensions,
-        excludes,
-        includes,
-        host.use_case_sensitive_file_names(),
-        current_dir,
-        depth,
         host,
-        1,
+        &matchers,
+        get_base_paths(&path, includes, case_sensitive),
+        depth,
     )
 }
 
 /// `read_directory` with no depth limit on the OS file system (`host` is
-/// `is_wrapped_os_fs`). Up to `threads` threads list the directories.
+/// `is_wrapped_os_fs`), on up to `threads` threads.
 #[must_use]
 pub fn read_os_directory(
     host: &dyn Fs,
-    current_dir: &str,
+    path: &str,
     extensions: &[String],
     excludes: &[String],
     includes: &[String],
     threads: usize,
 ) -> Vec<String> {
-    match_files(
-        current_dir,
-        extensions,
-        excludes,
-        includes,
-        host.use_case_sensitive_file_names(),
-        current_dir,
-        UNLIMITED_DEPTH,
-        host,
-        threads,
-    )
+    let path = normalize_path(path);
+    let case_sensitive = host.use_case_sensitive_file_names();
+    let matchers = GlobMatchers::new(&path, extensions, excludes, includes, case_sensitive);
+    let base_paths = get_base_paths(&path, includes, case_sensitive);
+    let walk = Arc::new(SharedWalk {
+        matchers,
+        state: Mutex::new(SharedState {
+            waiting: vec![(
+                0,
+                Directory::roots(base_paths.clone(), UNLIMITED_DEPTH, Some(String::new())),
+            )],
+            parts: vec![Part::default()],
+            threads: 0,
+        }),
+        changed: Condvar::new(),
+        idle: AtomicUsize::new(0),
+        more_threads: AtomicUsize::new(threads - 1),
+        stopped: AtomicBool::new(false),
+    });
+    walk.run();
+    match walk.files() {
+        Some(files) => files,
+        None => match_files(host, &walk.matchers, base_paths, UNLIMITED_DEPTH),
+    }
 }
 
 // Go: vfs/vfsmatch/vfsmatch.go:41 IsImplicitGlob
@@ -872,14 +884,6 @@ fn is_package_folder(name: &str) -> bool {
     }
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:504 ensureTrailingSlash (at 673a5f17d713; removed by ts#64159)
-fn ensure_trailing_slash(s: &str) -> String {
-    if !s.is_empty() && !s.ends_with('/') {
-        return format!("{s}/");
-    }
-    s.to_string()
-}
-
 // PORT: Go `utf8.DecodeRuneInString`. An invalid or truncated sequence
 // gives U+FFFD with width 1. The input is never empty at the call sites.
 fn decode_rune(s: &[u8]) -> (char, usize) {
@@ -1124,307 +1128,288 @@ struct MatcherPrefixStates {
     includes: Vec<Option<PrefixStates>>,
 }
 
-// Go: vfs/vfsmatch/vfsmatch.go:582 globVisitor
-/// Traverses directories matching files against glob patterns.
-/// PORT: Go `vfs.FS` is a borrowed `&dyn Fs` for the length of the walk.
-/// What the walk reads of one directory is in `GlobMatchers::list`, which
-/// other threads can do ahead (`list_ahead`).
-struct GlobVisitor<'a> {
-    host: &'a dyn Fs,
-    matchers: GlobMatchers<'a>,
-    use_case_sensitive_file_names: bool,
-    visited: FxHashSet<String>,
-    results: Vec<Vec<String>>,
-    ahead: FxHashMap<String, Listing>,
-}
-
-struct GlobMatchers<'a> {
+/// The matchers and the extensions of a walk.
+struct GlobMatchers {
     files: GlobMatcher,
     directories: GlobMatcher,
-    extensions: Vec<&'a str>,
+    extensions: Vec<String>,
 }
 
-/// What the walk reads of one directory.
-struct Listing {
-    /// The files that match, each with the index of its include.
-    files: Vec<(usize, String)>,
-    directories: Vec<ListedDirectory>,
-}
-
-/// A directory that can have files that match.
-struct ListedDirectory {
-    name: String,
+/// A directory that the walk visits.
+struct Directory {
     path: String,
-    absolute_path: String,
-    /// True when it is not a link, so its real path is the one of its parent
-    /// and its name.
-    is_real: bool,
+    /// How many levels the walk still visits, with this one.
+    depth: i32,
+    /// `None`: `Realpath` gives it.
+    real_path: Option<String>,
 }
 
-impl GlobMatchers<'_> {
-    /// Lists `absolute_path` on `host`. `path` is its name in the results.
-    fn list(&self, host: &dyn Fs, path: &str, absolute_path: &str) -> Listing {
-        let entries = host.get_accessible_entries(absolute_path);
-
-        let path_prefix = ensure_trailing_slash(path);
-        let abs_prefix = ensure_trailing_slash(absolute_path);
-
-        // PERF (cfgwalk1): match the parts of `abs_prefix` once for all
-        // entries (see `GlobPattern::prefix_states`). `abs_prefix` ends in
-        // '/' unless it is empty, and the states need the '/'.
-        let use_states = abs_prefix.ends_with('/');
-
-        let mut files = Vec::new();
-        let file_states = (use_states && !entries.files.is_empty())
-            .then(|| self.files.prefix_states(&abs_prefix));
-        for file in &entries.files {
-            if !self.extensions.is_empty() && !file_extension_is_one_of(file, &self.extensions) {
-                continue;
-            }
-            let matched = match &file_states {
-                Some(states) => self.files.matches_file_in(states, &abs_prefix, file),
-                None => self.files.matches_file_parts(&abs_prefix, file),
-            };
-            if let Some(idx) = matched {
-                files.push((idx, [&*path_prefix, file].concat()));
-            }
-        }
-
-        let mut directories = Vec::new();
-        let directory_states = (use_states && !entries.directories.is_empty())
-            .then(|| self.directories.prefix_states(&abs_prefix));
-        for name in entries.directories {
-            let matched = match &directory_states {
-                Some(states) => self
-                    .directories
-                    .matches_directory_in(states, &abs_prefix, &name),
-                None => self
-                    .directories
-                    .matches_directory_parts(&abs_prefix, &name),
-            };
-            if matched {
-                directories.push(ListedDirectory {
-                    path: [&*path_prefix, &name].concat(),
-                    absolute_path: [&*abs_prefix, &name].concat(),
-                    // If Symlinks is nil, the FS doesn't track symlinks.
-                    is_real: entries
-                        .symlinks
-                        .as_ref()
-                        .is_some_and(|symlinks| !symlinks.contains(&name)),
-                    name,
-                });
-            }
-        }
-        Listing { files, directories }
-    }
-}
-
-/// Listings that `list_ahead` makes at first on one thread. A tree with no
-/// more directories than this gets no other thread.
-const LISTINGS_BEFORE_THREADS: usize = 8;
-
-/// Lists the directories `roots` (path and absolute path) and below, on up
-/// to `threads` threads, for a walk on the OS file system.
-// PERF: VS Code has 1,700 directories: 22 ms on one thread. A link is left
-// to the walk, which knows if it was in that directory before.
-fn list_ahead(
-    matchers: &GlobMatchers,
-    roots: Vec<(String, String)>,
-    threads: usize,
-) -> FxHashMap<String, Listing> {
-    struct Queue {
-        waiting: Vec<(String, String)>,
-        /// The threads that list a directory now.
-        busy: usize,
-    }
-    let queue = Mutex::new(Queue {
-        waiting: roots,
-        busy: 0,
-    });
-    let changed = Condvar::new();
-    let lock = || queue.lock().unwrap_or_else(PoisonError::into_inner);
-    // Lists until the queue is empty and no thread can add to it, or until
-    // `stop` says so.
-    let run = |stop: &dyn Fn(usize, usize) -> bool| {
-        let fs = osvfs_fs();
-        let mut listed = Vec::new();
-        let mut state = lock();
-        loop {
-            if stop(listed.len(), state.waiting.len()) {
-                return listed;
-            }
-            let Some((path, absolute_path)) = state.waiting.pop() else {
-                if state.busy == 0 {
-                    changed.notify_all();
-                    return listed;
-                }
-                state = changed.wait(state).unwrap_or_else(PoisonError::into_inner);
-                continue;
-            };
-            state.busy += 1;
-            drop(state);
-            let listing = matchers.list(&*fs, &path, &absolute_path);
-            state = lock();
-            state.busy -= 1;
-            let real = listing.directories.iter().filter(|dir| dir.is_real);
-            state
-                .waiting
-                .extend(real.map(|dir| (dir.path.clone(), dir.absolute_path.clone())));
-            changed.notify_all();
-            listed.push((absolute_path, listing));
-        }
-    };
-    let mut listed: FxHashMap<String, Listing> = FxHashMap::default();
-    listed.extend(run(&|listed, waiting| {
-        listed >= LISTINGS_BEFORE_THREADS && waiting > 1
-    }));
-    if lock().waiting.is_empty() {
-        return listed;
-    }
-    std::thread::scope(|scope| {
-        let helpers: Vec<_> = (1..threads)
-            .filter_map(|_| {
-                std::thread::Builder::new()
-                    .name("goport-glob".to_string())
-                    .spawn_scoped(scope, || run(&|_, _| false))
-                    .ok()
-            })
-            .collect();
-        listed.extend(run(&|_, _| false));
-        for helper in helpers {
-            listed.extend(
-                helper
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            );
-        }
-    });
-    listed
-}
-
-impl GlobVisitor<'_> {
-    // Go: vfs/vfsmatch/vfsmatch.go:596 (*globVisitor).visit
-    /// Walks a directory tree, collecting files that match the glob patterns.
-    /// resolved_real_path, when non-empty, is the already-resolved real path for this
-    /// directory (computed incrementally from the parent). When empty, Realpath is
-    /// called to resolve symlinks.
-    fn visit(
-        &mut self,
-        path: &str,
-        absolute_path: &str,
-        mut depth: i32,
-        resolved_real_path: String,
-    ) {
-        // Detect symlink cycles
-        let real_path = if !resolved_real_path.is_empty() {
-            resolved_real_path
-        } else {
-            self.host.realpath(absolute_path)
+impl Directory {
+    /// The base paths as a stack: the first one is on top.
+    fn roots(base_paths: Vec<String>, depth: i32, real_path: Option<String>) -> Vec<Directory> {
+        let root = |path| Directory {
+            path,
+            depth,
+            real_path: real_path.clone(),
         };
-        let canonical_path =
-            get_canonical_file_name(&real_path, self.use_case_sensitive_file_names);
-        if !self.visited.insert(canonical_path) {
+        base_paths.into_iter().rev().map(root).collect()
+    }
+}
+
+impl GlobMatchers {
+    fn new(
+        path: &str,
+        extensions: &[String],
+        excludes: &[String],
+        includes: &[String],
+        case_sensitive: bool,
+    ) -> Self {
+        let matcher = |usage| new_glob_matcher(includes, excludes, path, case_sensitive, usage);
+        GlobMatchers {
+            files: matcher(Usage::Files),
+            directories: matcher(Usage::Directories),
+            extensions: extensions.to_vec(),
+        }
+    }
+
+    /// One list of files for each include.
+    fn no_results(&self) -> Vec<Vec<String>> {
+        vec![Vec::new(); self.files.includes.len().max(1)]
+    }
+
+    // Go: vfs/vfsmatch/vfsmatch.go:596 (*globVisitor).visit, after the check of the cycles
+    /// Collects the files of `directory` that match, and puts the
+    /// directories to visit next on `stack`, the first one on top.
+    fn visit(
+        &self,
+        host: &dyn Fs,
+        directory: &Directory,
+        results: &mut [Vec<String>],
+        stack: &mut Vec<Directory>,
+    ) {
+        let entries = host.get_accessible_entries(&directory.path);
+        let prefix = ensure_trailing_directory_separator(&directory.path);
+
+        // PERF (cfgwalk1): the parts of `prefix` are matched once for all
+        // entries (see `GlobPattern::prefix_states`).
+        if !entries.files.is_empty() {
+            let states = self.files.prefix_states(&prefix);
+            for file in &entries.files {
+                if !self.extensions.is_empty()
+                    && !self
+                        .extensions
+                        .iter()
+                        .any(|ext| file_extension_is(file, ext))
+                {
+                    continue;
+                }
+                if let Some(idx) = self.files.matches_file_in(&states, &prefix, file) {
+                    results[idx].push([&*prefix, file].concat());
+                }
+            }
+        }
+
+        if directory.depth == 1 || entries.directories.is_empty() {
             return;
         }
 
-        let Listing { files, directories } = self
-            .ahead
-            .remove(absolute_path)
-            .unwrap_or_else(|| self.matchers.list(self.host, path, absolute_path));
-        for (idx, name) in files {
-            self.results[idx].push(name);
-        }
-
-        if depth != UNLIMITED_DEPTH {
-            depth -= 1;
-            if depth == 0 {
-                return;
+        let states = self.directories.prefix_states(&prefix);
+        for dir in entries.directories.iter().rev() {
+            if !self.directories.matches_directory_in(&states, &prefix, dir) {
+                continue;
             }
-        }
-
-        for dir in directories {
-            let child_real_path = if dir.is_real {
-                // Non-symlink directory: compute realpath incrementally.
-                combine_paths(&real_path, &[dir.name.as_str()])
-            } else {
-                // Empty: call Realpath.
-                String::new()
-            };
-            self.visit(&dir.path, &dir.absolute_path, depth, child_real_path);
+            // Non-symlink directory: compute realpath incrementally. If
+            // Symlinks is nil, the FS doesn't track symlinks.
+            let is_symlink = entries
+                .symlinks
+                .as_ref()
+                .is_none_or(|symlinks| symlinks.contains(dir));
+            let real_path = directory
+                .real_path
+                .as_ref()
+                .filter(|_| !is_symlink)
+                .map(|real_path| {
+                    if real_path.is_empty() {
+                        String::new()
+                    } else {
+                        combine_paths(real_path, &[dir])
+                    }
+                });
+            stack.push(Directory {
+                path: [&*prefix, dir].concat(),
+                depth: directory.depth - 1,
+                real_path,
+            });
         }
     }
+}
+
+/// A walk on the OS file system that many threads do together. A thread
+/// walks its part in the order of Go. For a thread with no work it splits
+/// the end of its part off.
+// PERF: VS Code has 2,700 directories: 11 ms of system calls.
+struct SharedWalk {
+    matchers: GlobMatchers,
+    state: Mutex<SharedState>,
+    changed: Condvar,
+    /// The threads that wait for a part.
+    idle: AtomicUsize,
+    /// How many threads can still start.
+    more_threads: AtomicUsize,
+    /// One thread has to do the walk: a link to a directory can lead to a directory of the walk.
+    stopped: AtomicBool,
+}
+
+struct SharedState {
+    /// The parts that no thread has: the number, and the directories as a stack.
+    waiting: Vec<(usize, Vec<Directory>)>,
+    parts: Vec<Part>,
+    /// The threads in `run`.
+    threads: usize,
+}
+
+/// What one part of the walk found.
+#[derive(Default)]
+struct Part {
+    results: Vec<Vec<String>>,
+    /// The parts that were split off, the last one in the order of Go first.
+    split_off: Vec<usize>,
+}
+
+/// Directories that a thread visits before it starts another thread.
+const VISITS_BEFORE_THREADS: usize = 8;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl SharedWalk {
+    /// Walks until no part is left.
+    fn run(self: &Arc<Self>) {
+        let host = osvfs_fs();
+        let mut visits = 0;
+        lock(&self.state).threads += 1;
+        while let Some((number, mut stack)) = self.next_part() {
+            let mut part = Part {
+                results: self.matchers.no_results(),
+                split_off: Vec::new(),
+            };
+            while let Some(directory) = stack.pop() {
+                if directory.real_path.is_none() {
+                    self.stopped.store(true, Relaxed);
+                }
+                if self.stopped.load(Relaxed) {
+                    break;
+                }
+                self.matchers
+                    .visit(&*host, &directory, &mut part.results, &mut stack);
+                visits += 1;
+                if stack.len() > 1
+                    && (self.idle.load(Relaxed) > 0
+                        || visits >= VISITS_BEFORE_THREADS && self.start_thread())
+                {
+                    let rest = stack.split_off(stack.len() / 2);
+                    let mut state = lock(&self.state);
+                    let number = state.parts.len();
+                    state.parts.push(Part::default());
+                    state
+                        .waiting
+                        .push((number, std::mem::replace(&mut stack, rest)));
+                    part.split_off.push(number);
+                    self.changed.notify_one();
+                }
+            }
+            lock(&self.state).parts[number] = part;
+        }
+    }
+
+    /// Waits for a part. `None` when all threads wait.
+    fn next_part(&self) -> Option<(usize, Vec<Directory>)> {
+        let mut state = lock(&self.state);
+        self.idle.fetch_add(1, Relaxed);
+        loop {
+            if self.idle.load(Relaxed) == state.threads && state.waiting.is_empty() {
+                self.changed.notify_all();
+                return None;
+            }
+            if let Some(part) = state.waiting.pop() {
+                self.idle.fetch_sub(1, Relaxed);
+                return Some(part);
+            }
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn start_thread(self: &Arc<Self>) -> bool {
+        let less = |threads: usize| threads.checked_sub(1);
+        if self
+            .more_threads
+            .fetch_update(Relaxed, Relaxed, less)
+            .is_err()
+        {
+            return false;
+        }
+        let walk = Arc::clone(self);
+        std::thread::Builder::new()
+            .name("goport-glob".to_string())
+            .spawn(move || walk.run())
+            .is_ok()
+    }
+
+    /// The files in the order of Go.
+    fn files(&self) -> Option<Vec<String>> {
+        if self.stopped.load(Relaxed) {
+            return None;
+        }
+        let mut state = lock(&self.state);
+        let mut results = self.matchers.no_results();
+        let mut order = vec![0];
+        while let Some(number) = order.pop() {
+            let part = std::mem::take(&mut state.parts[number]);
+            for (files, mut more) in results.iter_mut().zip(part.results) {
+                files.append(&mut more);
+            }
+            order.extend(part.split_off);
+        }
+        Some(flatten(results))
+    }
+}
+
+fn flatten(mut results: Vec<Vec<String>>) -> Vec<String> {
+    // Fast path: a single include bucket (or no includes) doesn't need flattening.
+    if results.len() == 1 {
+        return results.pop().unwrap_or_default();
+    }
+    results.into_iter().flatten().collect()
 }
 
 // Go: vfs/vfsmatch/vfsmatch.go:647 matchFiles (at 673a5f17d713;
 // ts#64159 renames it matchFileNames, vfs/vfsmatch/vfsmatch.go:649)
-#[allow(clippy::too_many_arguments)]
 fn match_files(
-    path: &str,
-    extensions: &[String],
-    excludes: &[String],
-    includes: &[String],
-    use_case_sensitive_file_names: bool,
-    current_directory: &str,
-    depth: i32,
     host: &dyn Fs,
-    threads: usize,
+    matchers: &GlobMatchers,
+    base_paths: Vec<String>,
+    depth: i32,
 ) -> Vec<String> {
-    let path = normalize_path(path);
-    let current_directory = normalize_path(current_directory);
-    let absolute_path = combine_paths(&current_directory, &[path.as_str()]);
-
-    let file_matcher = new_glob_matcher(
-        includes,
-        excludes,
-        &absolute_path,
-        use_case_sensitive_file_names,
-        Usage::Files,
-    );
-    let directory_matcher = new_glob_matcher(
-        includes,
-        excludes,
-        &absolute_path,
-        use_case_sensitive_file_names,
-        Usage::Directories,
-    );
-
-    let results_len = file_matcher.includes.len().max(1);
-    let matchers = GlobMatchers {
-        files: file_matcher,
-        directories: directory_matcher,
-        extensions: extensions.iter().map(String::as_str).collect(),
-    };
-    let base_paths: Vec<(String, String)> =
-        get_base_paths(&path, includes, use_case_sensitive_file_names)
-            .into_iter()
-            .map(|base_path| {
-                let abs = combine_paths(&current_directory, &[base_path.as_str()]);
-                (base_path, abs)
-            })
-            .collect();
-    let ahead = if threads > 1 {
-        list_ahead(&matchers, base_paths.clone(), threads)
-    } else {
-        FxHashMap::default()
-    };
-    let mut v = GlobVisitor {
-        host,
-        matchers,
-        use_case_sensitive_file_names,
-        visited: FxHashSet::default(),
-        results: vec![Vec::new(); results_len],
-        ahead,
-    };
-
-    for (base_path, abs) in &base_paths {
-        v.visit(base_path, abs, depth, String::new());
+    let mut results = matchers.no_results();
+    let mut visited: FxHashSet<String> = FxHashSet::default();
+    let mut stack = Directory::roots(base_paths, depth, None);
+    while let Some(mut directory) = stack.pop() {
+        // Detect symlink cycles
+        let real_path = directory
+            .real_path
+            .unwrap_or_else(|| host.realpath(&directory.path));
+        let canonical_path =
+            get_canonical_file_name(&real_path, host.use_case_sensitive_file_names());
+        if visited.insert(canonical_path) {
+            directory.real_path = Some(real_path);
+            matchers.visit(host, &directory, &mut results, &mut stack);
+        }
     }
-
-    // Fast path: a single include bucket (or no includes) doesn't need flattening.
-    if v.results.len() == 1 {
-        return v.results.pop().unwrap_or_default();
-    }
-    v.results.into_iter().flatten().collect()
+    flatten(results)
 }
 
 // Go: vfs/vfsmatch/vfsmatch.go:676 SpecMatcher
