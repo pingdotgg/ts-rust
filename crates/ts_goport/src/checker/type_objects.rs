@@ -109,8 +109,7 @@ kind_fields! {
 
     // Go: checker/types.go:1115 StructuredType. KINDS: Object and the kinds
     // that embed it, Union, Intersection.
-    members, set_members: SymbolTable = 40;
-    properties, set_properties: List<SymbolId> = 44;
+    // 40 and 44: the members and the properties (`member_layout.rs`).
     /// Signatures (call + construct).
     signatures, set_signatures_list: List<SignatureId> = 48;
     index_infos, set_index_infos: List<IndexInfoId> = 52;

@@ -374,7 +374,8 @@ impl Checker {
     // Go: checker/checker.go:19290 getPropertiesOfObjectType
     pub fn get_properties_of_object_type(&mut self, t: TypeId) -> List<SymbolId> {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            return self.resolve_structured_type_members(t).properties();
+            self.resolve_structured_type_members(t);
+            return self.get_properties(t);
         }
         List::NIL
     }
@@ -487,7 +488,7 @@ impl Checker {
         let flags = t.flags();
         if flags.intersects(TypeFlags::OBJECT) {
             let resolved = self.resolve_structured_type_members(t);
-            let mut symbol = resolved.members().get(name);
+            let mut symbol = self.get_member(t, name);
             if symbol.is_some() {
                 let t_symbol = t.symbol();
                 if !include_type_only_members
@@ -672,7 +673,7 @@ impl Checker {
     fn build_augment_filter(&mut self, g: TypeId) {
         let mut bits = [0u64; 4];
         if g.flags().intersects(TypeFlags::OBJECT) {
-            for (name, _) in g.as_structured_type().members() {
+            for (name, _) in g.layout_members() {
                 let (a, b) = augment_filter_bits(&name);
                 bits[a >> 6] |= 1 << (a & 63);
                 bits[b >> 6] |= 1 << (b & 63);
@@ -1433,9 +1434,7 @@ impl Checker {
     ) -> SignatureId {
         if t.flags().intersects(TypeFlags::OBJECT) {
             let resolved = self.resolve_structured_type_members(t);
-            if allow_members
-                || resolved.properties().is_empty() && resolved.index_infos().is_empty()
-            {
+            if allow_members || !resolved.has_properties() && resolved.index_infos().is_empty() {
                 if kind == SignatureKind::CALL
                     && resolved.call_signatures().len() == 1
                     && resolved.construct_signatures().is_empty()
@@ -1907,7 +1906,7 @@ type T9 = string;
             c.global_newable_function_type,
             c.global_object_type,
         ] {
-            for (name, _) in g.as_structured_type().members().iter() {
+            for (name, _) in g.layout_members() {
                 add(name);
             }
         }
@@ -2294,7 +2293,7 @@ type T2 = new () => {};
                 c.global_function_type = globals[AUGMENT_FUNCTION];
                 c.global_callable_function_type = globals[AUGMENT_CALLABLE];
                 c.global_newable_function_type = globals[AUGMENT_NEWABLE];
-                let function = globals[AUGMENT_FUNCTION].as_structured_type().members();
+                let function = globals[AUGMENT_FUNCTION].layout_members();
                 let names: Vec<Name> = function.iter().map(|(name, _)| name).collect();
                 let any_function = c.any_function_type;
                 let skipped: Vec<String> = names

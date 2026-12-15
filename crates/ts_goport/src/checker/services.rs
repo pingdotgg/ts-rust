@@ -207,7 +207,8 @@ impl Checker {
         if !reduced_type.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
             return;
         }
-        let members = self.resolve_structured_type_members(reduced_type).members();
+        self.resolve_structured_type_members(reduced_type);
+        let members = self.get_members(reduced_type);
         for (name, symbol) in members.iter() {
             if self.is_named_member(symbol, &name) {
                 cb(self, symbol, &name);

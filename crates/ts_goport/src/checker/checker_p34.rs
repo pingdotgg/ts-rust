@@ -519,7 +519,7 @@ impl Checker {
         static BIND: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("bind"));
         let resolved = self.resolve_structured_type_members(t);
         !resolved.signatures().is_empty()
-            || resolved.members().get(*BIND).is_some()
+            || self.get_member(t, *BIND).is_some()
                 && self.is_type_subtype_of(t, self.global_function_type)
     }
 
@@ -1258,7 +1258,7 @@ impl Checker {
                 // (See #44364 and #45031 for relevant implementation PRs)
                 if keyword_token == SyntaxKind::ImportKeyword && node.text() == "meta" {
                     let t = self.get_global_import_meta_expression_type();
-                    return t.as_object_type().members().get("meta");
+                    return self.get_member(t, "meta");
                 }
                 // no other meta properties are valid syntax, thus no others should have symbols
                 return SymbolId::NIL;

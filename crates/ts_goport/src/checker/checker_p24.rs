@@ -130,8 +130,8 @@ impl Checker {
     /// ids and hashes no text.
     pub fn get_property_of_object_type_key(&mut self, t: TypeId, name: TableKey<'_>) -> SymbolId {
         if t.flags().intersects(TypeFlags::OBJECT) {
-            let members = self.resolve_structured_type_members(t).members();
-            let symbol = members.get(name);
+            self.resolve_structured_type_members(t);
+            let symbol = self.get_member(t, name);
             if symbol.is_some() && self.symbol_is_value(symbol) {
                 return symbol;
             }

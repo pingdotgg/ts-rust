@@ -1832,12 +1832,11 @@ impl Checker {
     /// `is_weak_type` of a resolved object type.
     #[inline(always)]
     fn is_weak_resolved_object_type(&self, t: TypeId) -> bool {
-        let resolved = t.as_structured_type();
-        resolved.signatures().is_empty()
-            && resolved.index_infos().is_empty()
-            && !resolved.properties().is_empty()
-            && resolved
-                .properties()
+        t.signatures().is_empty()
+            && t.index_infos().is_empty()
+            && t.has_properties()
+            && self
+                .layout_properties(t)
                 .into_iter()
                 .all(|p| p.flags().intersects(SymbolFlags::OPTIONAL))
     }

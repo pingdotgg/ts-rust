@@ -987,7 +987,7 @@ impl Checker {
             type_elements.extend(nodes);
         }
 
-        let properties = resolved_type.properties();
+        let properties = self.get_properties(resolved_type);
         if properties.is_empty() {
             return f.new_node_list(&type_elements);
         }
@@ -1083,7 +1083,7 @@ impl Checker {
         let resolved = self.resolve_structured_type_members(t);
         let call_sigs = resolved.call_signatures();
         let ctor_sigs = resolved.construct_signatures();
-        let properties = resolved.properties();
+        let properties = self.get_properties(resolved);
         let index_info_count = resolved.index_infos().len();
         let e = nb_e(b);
         let f = e.factory();

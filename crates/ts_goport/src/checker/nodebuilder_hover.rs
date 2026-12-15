@@ -388,11 +388,9 @@ impl Checker {
             ));
         }
         // Properties, filtering inherited
-        let filtered_props = self.filter_inherited_properties(
-            interface_type,
-            &base_types,
-            resolved.properties().to_vec(),
-        );
+        let properties = self.get_properties(resolved);
+        let filtered_props =
+            self.filter_inherited_properties(interface_type, &base_types, properties.to_vec());
         members = self.serialize_properties_with_truncation(b, filtered_props, members);
 
         // Heritage clauses

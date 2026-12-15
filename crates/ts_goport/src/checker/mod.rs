@@ -55,6 +55,7 @@ pub mod jsx_p1;
 pub mod jsx_p2;
 pub mod links;
 pub mod mapper;
+pub mod member_layout;
 pub mod nameresolver;
 pub mod node_copy;
 pub mod nodebuilder;

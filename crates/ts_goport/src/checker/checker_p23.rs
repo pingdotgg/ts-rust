@@ -419,7 +419,7 @@ impl Checker {
             if symbol.flags().intersects(SymbolFlags::ENUM) {
                 let declared_type = self.get_declared_type_of_symbol(symbol);
                 if declared_type.flags().intersects(TypeFlags::ENUM)
-                    || d.properties().into_iter().any(|prop| {
+                    || self.get_properties(d).into_iter().any(|prop| {
                         let prop_type = self.get_type_of_symbol(prop);
                         prop_type.flags().intersects(TypeFlags::NUMBER_LIKE)
                     })
