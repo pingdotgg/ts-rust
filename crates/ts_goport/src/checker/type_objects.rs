@@ -255,6 +255,8 @@ heap_bits! {
     go_plain, set_go_plain = 11;
     /// Union: Go `keyPropertyName` is computed.
     key_property_known, set_key_property_known = 12;
+    /// Mapped: `is_generic_mapped_type` is known to be false (fast mode).
+    known_not_generic, set_known_not_generic = 15;
 }
 
 /// The Go struct that a type's data is.
