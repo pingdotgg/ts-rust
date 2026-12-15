@@ -13,7 +13,7 @@ path = "../../src/goport_core_root.rs"
 
 [dependencies]
 goport_util = { path = "../goport_util" }
-# ast/store.rs `ZeroOnceLock`: the registry entry arrays in `.bss`.
+# The object heap: nodes, symbols, types, names, lists and tables.
 goport_cell = { path = "../goport_cell" }
 rustc-hash = "=2.1.2"
 indexmap = "=2.14.0"
