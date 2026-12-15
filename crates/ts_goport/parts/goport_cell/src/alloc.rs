@@ -1121,7 +1121,7 @@ mod small {
 
 /// A lock that never allocates, for a value that is used for a very short
 /// time. std's `Mutex` allocates on macOS.
-struct Shared<T> {
+pub(crate) struct Shared<T> {
     #[cfg(not(target_family = "wasm"))]
     busy: std::sync::atomic::AtomicBool,
     value: UnsafeCell<T>,
@@ -1132,7 +1132,7 @@ struct Shared<T> {
 unsafe impl<T> Sync for Shared<T> {}
 
 impl<T> Shared<T> {
-    const fn new(value: T) -> Self {
+    pub(crate) const fn new(value: T) -> Self {
         Self {
             #[cfg(not(target_family = "wasm"))]
             busy: std::sync::atomic::AtomicBool::new(false),
@@ -1143,7 +1143,7 @@ impl<T> Shared<T> {
     /// Runs `f` with the value. `f` must not panic, and must not use the
     /// same `Shared` again.
     #[inline(always)]
-    fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         #[cfg(not(target_family = "wasm"))]
         if self.busy.swap(true, std::sync::atomic::Ordering::Acquire) {
             self.wait();
@@ -1177,9 +1177,9 @@ impl<T> Shared<T> {
 
 // ── The system ────────────────────────────────────────────────────────
 
-#[cfg(all(unix, target_pointer_width = "64", not(miri)))]
+#[cfg(all(target_pointer_width = "64", not(miri)))]
 mod sys {
-    use super::{GRANULES, SHIFT, address, small};
+    use super::{GRANULES, SHIFT, small};
 
     /// The region starts after the object heap, which ends below 50 GiB. In
     /// a static Linux binary nothing else is there. macOS on arm64 keeps the
@@ -1195,37 +1195,16 @@ mod sys {
 
     /// The region grows by a multiple of 2 MiB, the size of a huge page.
     pub const ALIGN: usize = (2 << 20) >> SHIFT;
-    /// It grows by at least 32 MiB.
-    pub const STEP: usize = (32 << 20) >> SHIFT;
+    /// It grows by at least 32 MiB. Windows counts this as memory in use.
+    pub const STEP: usize = (if cfg!(windows) { 4 << 20 } else { 32 << 20 }) >> SHIFT;
 
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    const FLAGS: libc::c_int =
-        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE | libc::MAP_FIXED_NOREPLACE;
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    const FLAGS: libc::c_int = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE;
-
-    /// Maps `n` granules of zeros at `first`, or after it when something
-    /// else is there. Returns the first one. `None` when there is no memory.
-    pub fn map(mut first: usize, n: usize) -> Option<usize> {
-        let len = n << SHIFT;
-        while first + n <= GRANULES {
-            let at = address(first).cast();
-            // SAFETY: a new private mapping. The flags do not let it replace
-            // one (Linux: NOREPLACE; else the address is only a hint).
-            let p =
-                unsafe { libc::mmap(at, len, libc::PROT_READ | libc::PROT_WRITE, FLAGS, -1, 0) };
-            if p == at {
-                return Some(first);
-            }
-            if p != libc::MAP_FAILED {
-                // SAFETY: the mapping made just now, at another address.
-                unsafe { libc::munmap(p, len) };
-            } else if std::io::Error::last_os_error().raw_os_error() != Some(libc::EEXIST) {
-                return None;
-            }
-            first += STEP;
-        }
-        None
+    /// Maps `n` granules of zeros at `first`, or after it when something else
+    /// is there. Returns the first one. `None` when there is no memory.
+    pub fn map(first: usize, n: usize) -> Option<usize> {
+        const END: usize = base() + (GRANULES << SHIFT);
+        let at = base() + (first << SHIFT);
+        let at = crate::sys::map(at, n << SHIFT, STEP << SHIFT, END)?;
+        Some((at - base()) >> SHIFT)
     }
 
     /// Gives the memory of a range back. The range stays mapped.
@@ -1235,20 +1214,7 @@ mod sys {
     /// The range is mapped, and nothing needs what is in it.
     pub unsafe fn purge(p: *mut u8, len: usize) {
         // SAFETY: as this function.
-        unsafe {
-            #[cfg(any(target_os = "linux", target_os = "android"))]
-            libc::madvise(p.cast(), len, libc::MADV_DONTNEED);
-            // Elsewhere `madvise` can keep the memory: map it again.
-            #[cfg(not(any(target_os = "linux", target_os = "android")))]
-            libc::mmap(
-                p.cast(),
-                len,
-                libc::PROT_READ | libc::PROT_WRITE,
-                FLAGS | libc::MAP_FIXED,
-                -1,
-                0,
-            );
-        }
+        unsafe { crate::sys::purge(p.expose_provenance(), len) };
     }
 
     /// Makes the system call `small::flush` at the end of this thread. The
@@ -1267,7 +1233,7 @@ mod sys {
     }
 
     /// Makes the system call `small::flush` at the end of this thread.
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(all(unix, not(target_vendor = "apple")))]
     pub fn at_thread_end() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         /// The key, plus 1.
@@ -1292,85 +1258,27 @@ mod sys {
                     key = first;
                 }
             }
-            libc::pthread_setspecific((key - 1) as libc::pthread_key_t, address(0).cast());
-        }
-    }
-}
-
-#[cfg(all(windows, target_pointer_width = "64", not(miri)))]
-mod sys {
-    use super::{GRANULES, SHIFT, address, small};
-
-    #[inline(always)]
-    pub const fn base() -> usize {
-        64 << 30
-    }
-
-    pub const ALIGN: usize = (2 << 20) >> SHIFT;
-    /// Windows counts committed memory, so the region grows in small steps.
-    pub const STEP: usize = (4 << 20) >> SHIFT;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn VirtualAlloc(at: *mut u8, len: usize, kind: u32, protect: u32) -> *mut u8;
-        fn VirtualFree(at: *mut u8, len: usize, kind: u32) -> i32;
-    }
-
-    const READ_WRITE: u32 = 4;
-
-    pub fn map(mut first: usize, n: usize) -> Option<usize> {
-        const COMMIT_AND_RESERVE: u32 = 0x3000;
-        const ERROR_INVALID_ADDRESS: i32 = 487;
-        while first + n <= GRANULES {
-            // SAFETY: new memory at a free address, or null.
-            let p =
-                unsafe { VirtualAlloc(address(first), n << SHIFT, COMMIT_AND_RESERVE, READ_WRITE) };
-            if !p.is_null() {
-                return Some(first);
-            }
-            if std::io::Error::last_os_error().raw_os_error() != Some(ERROR_INVALID_ADDRESS) {
-                return None;
-            }
-            first += STEP;
-        }
-        None
-    }
-
-    /// Gives the memory of a range back. The range stays committed.
-    ///
-    /// # Safety
-    ///
-    /// The range is mapped, and nothing needs what is in it.
-    pub unsafe fn purge(p: *mut u8, len: usize) {
-        const DECOMMIT: u32 = 0x4000;
-        const COMMIT: u32 = 0x1000;
-        // SAFETY: as this function. If the memory is gone after it, the
-        // process cannot go on.
-        unsafe {
-            if VirtualFree(p, len, DECOMMIT) != 0
-                && VirtualAlloc(p, len, COMMIT, READ_WRITE).is_null()
-            {
-                std::process::abort();
-            }
+            let value = std::ptr::without_provenance(1);
+            libc::pthread_setspecific((key - 1) as libc::pthread_key_t, value);
         }
     }
 
-    /// The loader calls this list of functions when a thread ends. std's
-    /// destructors of thread locals are in `.CRT$XLB`, so they run before.
-    #[used]
-    #[unsafe(link_section = ".CRT$XLC")]
-    static END: extern "system" fn(*mut u8, u32, *mut u8) = end;
-
-    extern "system" fn end(_: *mut u8, reason: u32, _: *mut u8) {
-        // Not at the end of the process: a thread that the system stopped
-        // can still have a lock.
-        const DLL_THREAD_DETACH: u32 = 3;
-        if reason == DLL_THREAD_DETACH {
-            small::flush();
-        }
-    }
-
+    #[cfg(windows)]
     pub fn at_thread_end() {
+        /// The loader calls this list of functions when a thread ends. std's
+        /// destructors of thread locals are in `.CRT$XLB`, so they run before.
+        #[used]
+        #[unsafe(link_section = ".CRT$XLC")]
+        static END: extern "system" fn(*mut u8, u32, *mut u8) = end;
+
+        extern "system" fn end(_: *mut u8, reason: u32, _: *mut u8) {
+            // Not at the end of the process: a thread that the system stopped
+            // can still have a lock.
+            const DLL_THREAD_DETACH: u32 = 3;
+            if reason == DLL_THREAD_DETACH {
+                small::flush();
+            }
+        }
         std::hint::black_box(&END);
     }
 }

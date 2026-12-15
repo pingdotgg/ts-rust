@@ -8,12 +8,12 @@
 //! handle is the address itself, and a field read is one `i32.load`.
 //!
 //! Why the field functions are safe to call with any handle:
-//! - the whole region is mapped readable and writable (or, where the system
-//!   has no lazy commit, every chunk that a `Bump` ever gave out is), and a
-//!   guard area follows it, so `BASE + h * 8 + offset` is mapped memory for
-//!   each handle that comes from a `Bump`, and for 0. A list element is
-//!   inside its list. A stale list handle can give a wrong length, but the
-//!   16 GiB after the region have no memory (`GUARD`), so the process stops;
+//! - every chunk that a `Bump` ever gave out is mapped readable and writable,
+//!   and so are the 64 KiB after it (`TAIL`), so `BASE + h * 8 + offset` is
+//!   mapped memory for each handle that comes from a `Bump`, and for 0. A
+//!   list element is inside its list. A stale list handle can give a wrong
+//!   length, but nothing is mapped after the used part of the region up to
+//!   16 GiB after its end (`GUARD`), so the process stops;
 //! - memory of the region is never unmapped. A freed chunk (`Bump::drop`)
 //!   reads as zeros and is then used again, so a stale handle reads zeros or
 //!   the data of another object: a logic error, not undefined behavior;
@@ -28,7 +28,7 @@
 #![allow(clippy::inline_always, clippy::cast_possible_truncation)]
 
 #[cfg(target_pointer_width = "64")]
-use crate::atom::KNOWN_DATA;
+use crate::{alloc::Shared, atom::KNOWN_DATA};
 use std::cell::Cell;
 #[cfg(target_pointer_width = "64")]
 use std::sync::Mutex;
@@ -89,18 +89,18 @@ fn address(h: u32) -> usize {
 
 #[cfg(all(target_pointer_width = "64", not(miri)))]
 mod region {
+    use crate::sys;
+    use std::ops::Range;
+
     /// The bytes that a `u32` handle can reach.
     pub const SIZE: usize = 1 << (32 + super::UNIT_SHIFT);
-    /// Mapped after the region, so that the last handle plus a field offset
-    /// (at most 64 KiB) is mapped too.
-    const TAIL: usize = 1 << 16;
-    /// Reserved with no access after the tail: a list of 2^32 words that
+    /// Nothing is mapped here after the region: a list of 2^32 words that
     /// starts at the last handle ends in it.
     const GUARD: usize = 16 << 30;
 
-    /// Linux: 1 GiB. The static, non-PIE tsc is below it, and its `brk` heap
-    /// starts at most 32 MiB after it. A 32-bit displacement holds it, so it
-    /// costs no instruction on x86-64.
+    /// Linux: 1 GiB. The static, non-PIE tsc is below it, and nothing uses
+    /// the `brk` heap after it. A 32-bit displacement holds it, so it costs
+    /// no instruction on x86-64.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub const BASE: usize = 1 << 30;
     /// macOS keeps the low 4 GiB for `__PAGEZERO` and the dyld shared cache
@@ -114,25 +114,59 @@ mod region {
     }
 
     pub fn reserve() {
-        super::sys::reserve(BASE, SIZE + TAIL, GUARD);
+        sys::reserve(BASE, SIZE, GUARD);
     }
 
-    /// Makes `len` bytes at `at` readable and writable zeros.
-    pub fn commit(at: usize, len: usize) {
-        super::sys::commit(at, len);
+    /// Maps `len` bytes of zeros at `at`, or a number of steps later when
+    /// something else is there. Returns the address.
+    pub fn map(at: usize, len: usize) -> Option<usize> {
+        sys::map(at, len, super::STEP as usize * super::PAGE, BASE + SIZE)
     }
 
     /// The first use of `len` bytes at `at` comes soon.
     pub fn fill(at: usize, len: usize) {
-        super::sys::fill(at, len);
+        // Linux 5.14 and later. Without it, the first use of each page asks.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        // SAFETY: the range is mapped writable, and nothing uses it yet. The
+        // call gives it zeroed pages and changes no data.
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::madvise(
+                std::ptr::with_exposed_provenance_mut(at),
+                len,
+                libc::MADV_POPULATE_WRITE,
+            );
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let _ = (at, len);
     }
 
     /// Gives the memory of `len` bytes at `at` back. It then reads as zeros.
     pub fn release(at: usize, len: usize) {
-        super::sys::release(at, len);
+        // On macOS, a new mapping for each chunk costs more than the zeros.
+        let zeros = if cfg!(target_vendor = "apple") {
+            at..at
+        } else {
+            // SAFETY: the range is one chunk inside the region, and the
+            // `Bump` that owned it is being dropped.
+            #[allow(unsafe_code)]
+            unsafe {
+                sys::purge(at, len)
+            }
+        };
+        clear(at..zeros.start);
+        clear(zeros.end..at + len);
     }
 
-    pub const PAGES: u32 = (SIZE / super::PAGE) as u32 - 1;
+    fn clear(range: Range<usize>) {
+        // SAFETY: as in `release`.
+        #[allow(unsafe_code)]
+        unsafe {
+            std::ptr::with_exposed_provenance_mut::<u8>(range.start).write_bytes(0, range.len());
+        }
+    }
+
+    pub const PAGES: u32 = (SIZE / super::PAGE) as u32;
 }
 
 // wasm32, other 32-bit targets and Miri: the region is a set of blocks of
@@ -170,7 +204,9 @@ mod region {
     }
 
     #[cfg(miri)]
-    pub fn commit(_at: usize, _len: usize) {}
+    pub fn map(at: usize, len: usize) -> Option<usize> {
+        (at + len <= base() + PAGES as usize * super::PAGE).then_some(at)
+    }
     #[cfg(miri)]
     pub fn fill(_at: usize, _len: usize) {}
 
@@ -184,186 +220,36 @@ mod region {
     }
 }
 
-#[cfg(all(unix, all(target_pointer_width = "64", not(miri))))]
-mod sys {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    const FLAGS: libc::c_int =
-        libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE | libc::MAP_FIXED_NOREPLACE;
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    const FLAGS: libc::c_int = libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE;
-
-    /// True when the region is mapped without access, so chunks need `commit`.
-    static LAZY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-    fn map(at: usize, len: usize, prot: libc::c_int) -> bool {
-        // SAFETY: a new anonymous private mapping at a free address. The
-        // flags do not let it replace a mapping (Linux: NOREPLACE; else the
-        // address is only a hint, and the result is checked).
-        #[allow(unsafe_code)]
-        let p = unsafe {
-            libc::mmap(
-                std::ptr::without_provenance_mut(at),
-                len,
-                prot,
-                FLAGS,
-                -1,
-                0,
-            )
-        };
-        if p == libc::MAP_FAILED {
-            return false;
-        }
-        if p.expose_provenance() != at {
-            // SAFETY: `p` is the mapping made just now, which nothing uses.
-            #[allow(unsafe_code)]
-            unsafe {
-                libc::munmap(p, len);
-            }
-            return false;
-        }
-        true
-    }
-
-    pub fn reserve(at: usize, len: usize, guard: usize) {
-        // Without the guard only a stale handle is worse, so it can fail.
-        map(at + len, guard, libc::PROT_NONE);
-        if map(at, len, libc::PROT_READ | libc::PROT_WRITE) {
-            return;
-        }
-        // `vm.overcommit_memory = 2` counts writable private memory.
-        if map(at, len, libc::PROT_NONE) {
-            LAZY.store(true, std::sync::atomic::Ordering::Relaxed);
-            return;
-        }
-        super::fail("cannot reserve address space for the compiler heap");
-    }
-
-    pub fn commit(at: usize, len: usize) {
-        if !LAZY.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
-        }
-        // SAFETY: the range is inside the region that `reserve` mapped.
-        #[allow(unsafe_code)]
-        let rc = unsafe {
-            libc::mprotect(
-                std::ptr::with_exposed_provenance_mut(at),
-                len,
-                libc::PROT_READ | libc::PROT_WRITE,
-            )
-        };
-        if rc != 0 {
-            super::fail("out of memory");
-        }
-    }
-
-    pub fn fill(at: usize, len: usize) {
-        // Linux 5.14 and later. Without it, the first use of each page asks.
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        // SAFETY: the range is mapped writable, and nothing uses it yet. The
-        // call gives it zeroed pages and changes no data.
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::madvise(
-                std::ptr::with_exposed_provenance_mut(at),
-                len,
-                libc::MADV_POPULATE_WRITE,
-            );
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        let _ = (at, len);
-    }
-
-    pub fn release(at: usize, len: usize) {
-        // Linux: MADV_DONTNEED drops the pages of a private mapping, and the
-        // next read gives zeros. Elsewhere it is only a hint, so write zeros.
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        // SAFETY: the range is one chunk inside the region, and the `Bump`
-        // that owned it is being dropped.
-        #[allow(unsafe_code)]
-        let done = unsafe {
-            libc::madvise(
-                std::ptr::with_exposed_provenance_mut(at),
-                len,
-                libc::MADV_DONTNEED,
-            ) == 0
-        };
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        let done = false;
-        if !done {
-            // SAFETY: as above.
-            #[allow(unsafe_code)]
-            unsafe {
-                std::ptr::with_exposed_provenance_mut::<u8>(at).write_bytes(0, len);
-            }
-        }
-    }
-}
-
-#[cfg(all(windows, all(target_pointer_width = "64", not(miri))))]
-mod sys {
-    const MEM_COMMIT: u32 = 0x1000;
-    const MEM_RESERVE: u32 = 0x2000;
-    const MEM_DECOMMIT: u32 = 0x4000;
-    const PAGE_READWRITE: u32 = 4;
-
-    #[allow(unsafe_code)]
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn VirtualAlloc(at: *mut u8, len: usize, kind: u32, protect: u32) -> *mut u8;
-        fn VirtualFree(at: *mut u8, len: usize, kind: u32) -> i32;
-    }
-
-    pub fn reserve(at: usize, len: usize, guard: usize) {
-        // SAFETY: reserves free address space at `at`, or fails.
-        #[allow(unsafe_code)]
-        let p = unsafe {
-            VirtualAlloc(
-                std::ptr::without_provenance_mut(at),
-                len + guard,
-                MEM_RESERVE,
-                PAGE_READWRITE,
-            )
-        };
-        if p.expose_provenance() != at {
-            super::fail("cannot reserve address space for the compiler heap");
-        }
-    }
-
-    pub fn commit(at: usize, len: usize) {
-        // SAFETY: the range is inside the region that `reserve` reserved.
-        #[allow(unsafe_code)]
-        let p = unsafe {
-            VirtualAlloc(
-                std::ptr::with_exposed_provenance_mut(at),
-                len,
-                MEM_COMMIT,
-                PAGE_READWRITE,
-            )
-        };
-        if p.is_null() {
-            super::fail("out of memory");
-        }
-    }
-
-    pub fn fill(_at: usize, _len: usize) {}
-
-    pub fn release(at: usize, len: usize) {
-        // SAFETY: the range is one chunk inside the region, and the `Bump`
-        // that owned it is being dropped. It is committed again at once, so
-        // a stale handle still reads zeros.
-        #[allow(unsafe_code)]
-        unsafe {
-            VirtualFree(std::ptr::with_exposed_provenance_mut(at), len, MEM_DECOMMIT);
-        }
-        commit(at, len);
-    }
-}
-
 #[cold]
 #[inline(never)]
-fn fail(message: &str) -> ! {
+fn fail(message: &dyn std::fmt::Display) -> ! {
     eprintln!("error: {message}");
     std::process::abort()
+}
+
+/// Ends the process when the system gives no more memory.
+#[cold]
+#[inline(never)]
+pub(crate) fn out_of_memory() -> ! {
+    #[cfg(unix)]
+    for (kind, option) in [(libc::RLIMIT_AS, 'v'), (libc::RLIMIT_DATA, 'd')] {
+        let mut limit = libc::rlimit {
+            rlim_cur: libc::RLIM_INFINITY,
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        // SAFETY: a plain system call. It writes to `limit`.
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::getrlimit(kind, &raw mut limit);
+        }
+        if limit.rlim_cur != libc::RLIM_INFINITY {
+            let mib = limit.rlim_cur >> 20;
+            fail(&format_args!(
+                "out of memory: the limit is {mib} MiB (ulimit -{option})"
+            ));
+        }
+    }
+    fail(&"out of memory")
 }
 
 // ── Region setup ──────────────────────────────────────────────────────
@@ -374,8 +260,12 @@ fn fail(message: &str) -> ! {
 #[cfg(target_pointer_width = "64")]
 extern "C" fn init() {
     region::reserve();
-    let nil = region_pages(1 + OWNER_PAGES + KNOWN_PAGES);
-    debug_assert_eq!(nil, 0, "the nil page is the first page");
+    if region_pages(1 + OWNER_PAGES + KNOWN_PAGES) != 0 {
+        fail(&format_args!(
+            "the compiler heap must start at address {:#x}, and something else is there",
+            region::base()
+        ));
+    }
     for (i, word) in KNOWN_DATA.iter().enumerate() {
         raw::store64(after(KNOWN_AT, i * 8), 0, word.load(Ordering::Relaxed));
     }
@@ -448,9 +338,17 @@ fn set_owner(first_page: u32, pages: u32, owner: u32) {
     }
 }
 
-/// The next page of the region that no thread has taken.
+/// The part of the region that the program has from the system.
 #[cfg(target_pointer_width = "64")]
-static NEXT_PAGE: AtomicU32 = AtomicU32::new(0);
+struct Region {
+    /// The next page that no thread has taken.
+    next: u32,
+    /// The pages from `next` to here are mapped.
+    mapped: u32,
+}
+
+#[cfg(target_pointer_width = "64")]
+static REGION: Shared<Region> = Shared::new(Region { next: 0, mapped: 0 });
 /// The pages of all living chunks.
 static LIVE_PAGES: AtomicU32 = AtomicU32::new(0);
 /// Zeroed pages that no `Bump` has: (first page, pages). They come from
@@ -506,13 +404,8 @@ impl Run {
     }
 
     fn give_back(&self) {
-        let (next, end) = (self.next.get(), self.end.replace(0));
-        self.next.set(0);
-        if next < end
-            && let Ok(mut free) = FREE.lock()
-        {
-            free.push((next, end - next));
-        }
+        let (next, end) = (self.next.replace(0), self.end.replace(0));
+        give_pages(next, end - next);
     }
 }
 
@@ -526,6 +419,16 @@ impl Drop for Run {
 #[cfg(target_pointer_width = "64")]
 fn page_address(page: u32) -> usize {
     region::base() + page as usize * PAGE
+}
+
+/// Adds `n` zeroed pages to `FREE`.
+#[cfg(target_pointer_width = "64")]
+fn give_pages(page: u32, n: u32) {
+    if n != 0
+        && let Ok(mut free) = FREE.lock()
+    {
+        free.push((page, n));
+    }
 }
 
 /// `n` pages of `FREE`.
@@ -542,39 +445,63 @@ fn free_pages(n: u32) -> Option<u32> {
     Some(page)
 }
 
+/// The region grows by this many pages (32 MiB). Windows counts them as
+/// memory in use.
+#[cfg(target_pointer_width = "64")]
+const STEP: u32 = if cfg!(windows) { RUN } else { 16 * RUN };
+/// The pages (64 KiB) after the last one that a thread took are mapped too.
+/// So an object can be read as a larger kind, which gives a wrong value.
+#[cfg(target_pointer_width = "64")]
+const TAIL: u32 = 16;
+
 /// `n` new pages of the region. The first one is at a multiple of `RUN`.
 #[cfg(target_pointer_width = "64")]
 fn region_pages(n: u32) -> u32 {
-    let page = NEXT_PAGE.fetch_add(n.next_multiple_of(RUN), Ordering::Relaxed);
-    if page.checked_add(n).is_none_or(|end| end > region::PAGES) {
-        fail("the program needs more than 32 GiB of compiler heap");
-    }
-    region::commit(page_address(page), n as usize * PAGE);
-    let steps = page.div_ceil(STEP)..(page + n).div_ceil(STEP);
-    if !steps.is_empty() {
-        ask_huge_pages(steps);
-    }
-    page
+    let n = n.next_multiple_of(RUN);
+    REGION.with(|region| {
+        if region.mapped - region.next < n + TAIL {
+            region.grow(n + TAIL);
+        }
+        region.next += n;
+        region.next - n
+    })
 }
 
-/// The region asks for huge pages in steps of this many pages (32 MiB).
 #[cfg(target_pointer_width = "64")]
-const STEP: u32 = 16 * RUN;
-
-#[cfg(target_pointer_width = "64")]
-fn ask_huge_pages(steps: std::ops::Range<u32>) {
-    let first = page_address(steps.start * STEP);
-    crate::thp::grow(
-        std::ptr::with_exposed_provenance_mut(first),
-        steps.len() * STEP as usize * PAGE,
-    );
+impl Region {
+    /// Maps at least `n` more pages.
+    fn grow(&mut self, n: u32) {
+        if n > region::PAGES - self.mapped {
+            fail(&"the program needs more than 32 GiB of compiler heap");
+        }
+        // Near a memory limit, only what is needed.
+        for n in [n.next_multiple_of(STEP), n.next_multiple_of(RUN)] {
+            let size = n as usize * PAGE;
+            let Some(at) = region::map(page_address(self.mapped), size) else {
+                continue;
+            };
+            let first = ((at - region::base()) / PAGE) as u32;
+            if first != self.mapped {
+                // Something else is in the way: go on after it.
+                give_pages(self.next, self.mapped - self.next);
+                self.next = first;
+            }
+            self.mapped = first + n;
+            crate::thp::grow(std::ptr::with_exposed_provenance_mut(at), size);
+            return;
+        }
+        out_of_memory();
+    }
 }
 
-/// `thp::start` made its choice: asks for the part that is in use already.
+/// `thp::start` made its choice: asks for the part that is mapped already.
 #[cfg(target_os = "linux")]
 pub(crate) fn started() {
     #[cfg(target_pointer_width = "64")]
-    ask_huge_pages(0..NEXT_PAGE.load(Ordering::Relaxed).div_ceil(STEP));
+    REGION.with(|region| {
+        let first = std::ptr::with_exposed_provenance_mut(page_address(0));
+        crate::thp::grow(first, region.mapped as usize * PAGE);
+    });
 }
 
 /// `n` pages of zeros. Returns the handle of the first unit.
@@ -590,7 +517,7 @@ fn take_pages(n: u32) -> u32 {
         #[allow(unsafe_code)]
         let p = unsafe { std::alloc::alloc_zeroed(layout) };
         if p.is_null() {
-            fail("out of memory");
+            out_of_memory();
         }
         (p.expose_provenance() >> UNIT_SHIFT) as u32
     }
@@ -909,9 +836,7 @@ impl Drop for Pages {
                 }
             }
             #[cfg(target_pointer_width = "64")]
-            if let Ok(mut free) = FREE.lock() {
-                free.push((chunk / PAGE_UNITS, pages));
-            }
+            give_pages(chunk / PAGE_UNITS, pages);
             chunk = before;
         }
     }

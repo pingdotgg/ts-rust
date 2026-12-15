@@ -19,6 +19,8 @@ pub mod atom;
 pub mod heap;
 pub mod list;
 pub mod map;
+#[cfg(all(target_pointer_width = "64", not(miri)))]
+mod sys;
 pub mod table;
 #[cfg(target_os = "linux")]
 mod thp;
