@@ -905,38 +905,40 @@ impl Checker {
         let Some(ends) = self.literal_text_ends(source) else {
             return false;
         };
-        if !misses_text_ends(ends, target)
-            && !self.template_literal_match_fails_early(source, target)
+        (misses_text_ends(ends, target) || self.template_literal_match_fails_early(source, target))
+            && self.count_template_failure(source, target, kind)
+    }
+
+    /// Counts what Go counts for a new failure of the string or template
+    /// literal `source` against the template literal type `target`: one
+    /// relation result, and one instantiation (which gives `source` back)
+    /// for a template. False when Go would reach a limit: such a pair takes
+    /// Go's path. Fast mode does not keep Go's counts.
+    #[inline]
+    pub(crate) fn count_template_failure(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        kind: RelationKind,
+    ) -> bool {
+        if crate::fast_mode::enabled() {
+            return true;
+        }
+        let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
+        let mut relation = self.relation_of(kind).borrow_mut();
+        if relation.size() >= 15_000_000
+            || is_template
+                && (self.instantiation_stack.len() == 100
+                    || self.instantiation_count >= 5_000_000
+                    || self.find_active_mapper(self.report_unreliable_mapper) != -1)
         {
             return false;
         }
-        // What Go counts for a new pair: one relation result, and one
-        // instantiation (which gives `source` back) for a template literal.
-        // A pair that would reach a limit takes Go's path. Fast mode does
-        // not keep Go's counts.
-        if !crate::fast_mode::enabled() {
-            let key = RelationKey::Plain(PlainRelationKey {
-                source: source.id(),
-                target: target.id(),
-                intersection_state: 0,
-            });
-            let mut relation = self.relation_of(kind).borrow_mut();
-            if relation.get(key) == RelationComparisonResult::NONE {
-                if relation.size() >= 15_000_000
-                    || is_template
-                        && (self.instantiation_stack.len() == 100
-                            || self.instantiation_count >= 5_000_000
-                            || self.find_active_mapper(self.report_unreliable_mapper) != -1)
-                {
-                    return false;
-                }
-                relation.set(key, RelationComparisonResult::FAILED);
-                drop(relation);
-                if is_template {
-                    self.total_instantiation_count += 1;
-                    self.instantiation_count += 1;
-                }
-            }
+        let is_new = relation.fail_template(source, target);
+        drop(relation);
+        if is_new && is_template {
+            self.total_instantiation_count += 1;
+            self.instantiation_count += 1;
         }
         true
     }
@@ -2245,6 +2247,42 @@ type T9 = Uppercase<string>;
         });
     }
 
+    /// The counts that a rejected template literal adds to.
+    fn counts(c: &Checker) -> (i32, u32) {
+        let relation = c.assignable_relation.borrow();
+        (relation.size(), c.total_instantiation_count)
+    }
+
+    /// A key adds to the counts once for each index info that it misses, also
+    /// when it is a fresh literal.
+    #[test]
+    fn missed_index_infos_are_counted_once() {
+        let source = r#"
+type M = { [P in `${"a" | "b" | "c"}${number}${"1" | "2" | "3" | "4"}`]: 1 };
+type S = "d1";
+type T = `d${number}`;
+type U = `a${number}4`;
+"#;
+        with_alias_types(source, |c, types| {
+            let infos = c.get_index_infos_of_type(types[0]);
+            assert_eq!(infos.len(), 12);
+            let (string, template) = (types[1], types[2]);
+            let fresh = c.get_fresh_type_of_literal_type(string);
+            assert_ne!(fresh, string);
+            let (size, count) = counts(c);
+            for (key, results, instantiations) in [
+                (fresh, 12, 0),
+                (string, 12, 0),
+                (template, 24, 12),
+                (template, 24, 12),
+            ] {
+                assert!(c.find_applicable_index_info(infos, key).is_nil());
+                assert_eq!(counts(c), (size + results, count + instantiations));
+            }
+            assert!(c.find_applicable_index_info(infos, types[3]).is_some());
+        });
+    }
+
     /// `template_literal_rejects` is false for each pair that Go relates, and
     /// a new pair adds what Go counts: one relation result, and one
     /// instantiation when the source is a template.
@@ -2266,10 +2304,6 @@ type T9 = `abcdeX${number}ghijkl`;
 type T10 = `abcdef${string}kl`;
 "#;
         with_alias_types(source, |c, types| {
-            let counts = |c: &Checker| {
-                let relation = c.assignable_relation.borrow();
-                (relation.size(), c.total_instantiation_count)
-            };
             let (template, target, string) = (types[0], types[1], types[2]);
             let (size, count) = counts(c);
             for _ in 0..2 {
@@ -2278,6 +2312,13 @@ type T10 = `abcdef${string}kl`;
             }
             assert!(!c.is_type_assignable_to(string, target));
             assert_eq!(counts(c), (size + 2, count + 1));
+            // A relater finds these results.
+            let relation = Rc::clone(&c.assignable_relation);
+            for _ in 0..2 {
+                assert!(!c.check_type_related_to(template, target, &relation, Node::NIL));
+                assert!(!c.is_type_assignable_to(template, target));
+                assert_eq!(counts(c), (size + 2, count + 1));
+            }
 
             let mut rejected = 0;
             for kind in [RelationKind::Assignable, RelationKind::Comparable] {
