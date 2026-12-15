@@ -3,7 +3,7 @@
 //! runs small ones. A long run needs a release build:
 //! `STRESS_SECONDS=1800 cargo test --release --test frames -- --ignored`
 
-use goport_cell::fact::{Write, commit};
+use goport_cell::fact::{Write, commit, wait_for};
 use goport_cell::frames::{Ended, FINAL, Frames, Private, Time};
 use goport_cell::heap::{Bump, raw};
 use goport_cell::list::List;
@@ -18,9 +18,10 @@ goport_cell::heap_struct! {
         parts, set_parts: List<Thing> = 4;
         maker, set_maker: u32 = 8;
     }
-    /// The place of a fact: one word, or three words with a flag. `guard` is
-    /// the empty list for half of the facts, so two threads often have the
-    /// same guard for different words. The flag is in the first word.
+    /// The place of a fact: one word, or three words with a flag. `guard`
+    /// says which thread writes the others. It is the empty list for half of
+    /// the facts, so two threads often have the same guard for different
+    /// words. The flag is in the first word.
     struct Slot: (32) [
         word, publish_word, word_fact: Thing = 4;
         guard, publish_guard, guard_fact: List<Thing> = 8;
@@ -122,6 +123,14 @@ impl World {
         }
     }
 
+    /// As `load`, for a fact that a thread has won. That thread can be before
+    /// its last step, the flag.
+    fn wait(&self, place: Place) -> Thing {
+        let load = || Some(self.load(place)).filter(|thing| thing.is_some());
+        let mut turns = 0..1_000_000;
+        wait_for(|| load().or_else(|| turns.next().is_none().then_some(Thing::NIL)))
+    }
+
     /// The value is right and final, and so is all that it refers to.
     fn check(&self, thing: Thing, done: &mut HashSet<Thing>) {
         if !done.insert(thing) {
@@ -132,7 +141,7 @@ impl World {
         let place = self.slots[i as usize];
         // A thread has its own values for these.
         if !matches!(place, Place::Table(_) | Place::Memo(_)) {
-            assert_eq!(thing, self.load(place), "a value of a lost group");
+            assert_eq!(thing, self.wait(place), "a value of a lost group");
         }
         let steps = self.definitions[i as usize].steps.iter();
         let asked = steps.filter_map(|step| match step {
@@ -208,6 +217,10 @@ impl Thread<'_> {
     fn set(&mut self, i: u32, value: Thing) -> Thing {
         let place = self.world.slots[i as usize];
         if self.frames.low() != FINAL {
+            let known = self.load(place);
+            if known.is_some() && !self.frames.has(u64::from(i)) {
+                return known;
+            }
             self.frames.put(u64::from(i), place, value.bits());
             return value;
         }
@@ -215,7 +228,7 @@ impl Thread<'_> {
             Place::Word(slot) => slot.publish_word(value),
             Place::Wide(_) | Place::Table(_) => {
                 self.commit(&[(place, value)]);
-                self.load(place)
+                wait_for(|| Some(self.load(place)).filter(|thing| thing.is_some()))
             }
             Place::Memo(_) => unreachable!(),
         }
@@ -223,7 +236,7 @@ impl Thread<'_> {
 
     fn finish(&mut self, i: u32, value: Thing) -> Thing {
         let value = self.set(i, value);
-        if !self.end(Some(u64::from(i))) {
+        if !self.end(Some(i)) {
             return value;
         }
         let value = self.get(i);
@@ -231,16 +244,18 @@ impl Thread<'_> {
         value
     }
 
-    fn end(&mut self, head: Option<u64>) -> bool {
+    fn end(&mut self, head: Option<u32>) -> bool {
         let Some(group) = self.frames.end() else {
             return false;
         };
         self.pause();
         if !self.publish(&group.values) {
-            let known: Vec<bool> = (group.values.iter())
-                .map(|private| self.load(private.place).is_some())
-                .collect();
-            self.frames.lose(group, head, &known);
+            let known = |place: Place| self.load(place).is_some();
+            if !head.is_some_and(|i| known(self.world.slots[i as usize])) {
+                let known = (group.values.iter()).map(|private| known(private.place));
+                let known: Vec<bool> = known.collect();
+                self.frames.lose(group, &known);
+            }
             self.lose_memos();
         }
         true
@@ -277,23 +292,24 @@ impl Thread<'_> {
                 Place::Table(_) => {}
             }
         }
-        let won = commit(&mut writes, || {
-            for &(place, value) in values {
-                if let Place::Wide(slot) = place {
+        if !commit(&mut writes) {
+            return false;
+        }
+        for &(place, value) in values {
+            match place {
+                Place::Word(_) | Place::Memo(_) => {}
+                Place::Wide(slot) => {
+                    self.pause();
                     slot.set_a(value);
                     slot.set_b(value);
                     slot.mark_wide();
                 }
-            }
-        });
-        if won {
-            for &(place, value) in values {
-                if let Place::Table(i) = place {
+                Place::Table(i) => {
                     self.table.insert(i, value);
                 }
             }
         }
-        won
+        true
     }
 
     /// The value of fact `i`, or nil in a cycle.
@@ -359,9 +375,11 @@ impl Thread<'_> {
         let asks: Vec<_> = (0..1 + self.random.below(4))
             .map(|_| self.random.below(facts) as u32)
             .collect();
-        loop {
+        for round in 0.. {
             self.count.statements += 1;
-            let statement = self.frames.begin_statement();
+            // Its values are not final, so only where that can be.
+            let keep = self.world.cycles && round == 3;
+            let statement = self.frames.begin_statement(keep);
             self.context = self.frames.now();
             let seen = asks.iter().map(|&i| self.ask(i)).collect();
             let good = match self.frames.end_statement(statement) {
@@ -375,6 +393,7 @@ impl Thread<'_> {
                 return seen;
             }
         }
+        unreachable!()
     }
 }
 

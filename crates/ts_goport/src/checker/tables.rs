@@ -305,6 +305,15 @@ impl<M: Map> Table<M> {
         value
     }
 
+    /// `insert` for a table that only this checker has. Else nothing: the
+    /// value is in with `fact`.
+    #[inline]
+    pub fn insert_own(&mut self, key: M::Key, value: M::Value) {
+        if self.shared.is_none() {
+            self.own.put(key, value);
+        }
+    }
+
     /// Gives `key` the value also when it has another one. No other thread
     /// must see the table now.
     #[inline]
@@ -630,7 +639,7 @@ pub(super) mod tests {
                         .fact(heap, hash(u64::from(i) << 32 | 1 << 31))
                         .with(value),
                 ];
-                commit(&mut group, || {});
+                commit(&mut group);
                 // Another thread can have done it, but not only a part.
                 let t = types.get(hash(i.into())).unwrap().bits();
                 assert_eq!(lists.get(TypeId::of(i + 1)).unwrap().to_bits(), t);
