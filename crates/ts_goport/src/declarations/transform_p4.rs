@@ -1036,7 +1036,7 @@ impl DeclarationTransformer<'_> {
             return;
         }
 
-        SymbolTrackerSharedState::report_expando_function_errors(&self.state, || {
+        SymbolTrackerSharedState::report_expando_function_errors(&self.state, &mut || {
             self.resolver
                 .get_properties_of_container_function(declaration)
         });

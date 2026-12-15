@@ -220,12 +220,7 @@ impl<'a> SuperAccessState<'a> {
         let f = self.emit_context.factory();
         let mut accessors = Nodes::new();
 
-        let names: Vec<String> = self
-            .captured_super_properties
-            .as_ref()
-            .map(|s| s.iter().cloned().collect())
-            .unwrap_or_default();
-        for name in &names {
+        for name in self.captured_super_properties.iter().flatten() {
             let mut descriptor_properties = Nodes::new();
 
             // getter: get: () => super.name

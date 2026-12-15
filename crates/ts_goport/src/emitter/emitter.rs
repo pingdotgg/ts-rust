@@ -97,7 +97,7 @@ impl Emitter {
         host: &Rc<EmitHost>,
         on_js_transformed: impl FnOnce(&EmitContext),
     ) -> EmitResult {
-        let _trace = trace("emit", "path", true, || {
+        let _trace = trace("emit", "path", true, &|| {
             source_file_info(self.source_file).path().to_string()
         });
         // ts#64649 (emitter.go:50-53): one emit context and one emit resolver
@@ -106,7 +106,7 @@ impl Emitter {
         let emit_context = self.spare_memory.new_emit_context();
         let emit_resolver = host.new_emit_resolver(emit_context.clone());
         if self.emits_js() {
-            let _trace = trace("emitJsFileOrBundle", "jsFilePath", true, || {
+            let _trace = trace("emitJsFileOrBundle", "jsFilePath", true, &|| {
                 self.paths.js_file_path().to_string()
             });
             let source_file = self.run_script_transformers(host, &emit_resolver);
@@ -118,7 +118,7 @@ impl Emitter {
                 "emitDeclarationFileOrBundle",
                 "declarationFilePath",
                 true,
-                || self.paths.declaration_file_path().to_string(),
+                &|| self.paths.declaration_file_path().to_string(),
             );
             let (source_file, diags) = self.run_declaration_transformers(host, &emit_resolver);
             self.print_declaration_file(source_file, diags, &emit_context);
@@ -139,7 +139,7 @@ impl Emitter {
 
     /// Go `tr.Push(tracing.PhaseEmit, "transformNodes", ..)`.
     fn trace_transform(&self) -> Option<crate::tracing::Pop> {
-        trace("transformNodes", "path", false, || {
+        trace("transformNodes", "path", false, &|| {
             source_file_info(self.source_file).path().to_string()
         })
     }
@@ -250,14 +250,18 @@ impl Emitter {
         let source_len = source_file_text(self.source_file).len() as i32;
         let size_hint = source_len.saturating_add(source_len / 8);
 
-        let should_emit_source_maps = should_emit_source_maps(options, source_file);
+        let map_options = SourceMapOptions {
+            source_map: options.source_map.is_true(),
+            inline_source_map: options.inline_source_map.is_true(),
+            source_root: &options.source_root,
+            map_root: &options.map_root,
+        };
         self.print_source_file(
             &self.paths.js_file_path().to_string(),
             &self.paths.source_map_file_path().to_string(),
             source_file,
             &mut printer,
-            options,
-            should_emit_source_maps,
+            &map_options,
             size_hint,
         );
     }
@@ -351,31 +355,24 @@ impl Emitter {
         }
         let mut printer = new_printer(printer_options, print_handlers, Some(emit_context.clone()));
 
-        let declaration_map_options = CompilerOptions {
-            source_map: if emit_declaration_map {
-                Tristate::True
-            } else {
-                Tristate::False
-            },
-            source_root: options.source_root.clone(),
-            map_root: options.map_root.clone(),
+        let declaration_map_options = SourceMapOptions {
+            source_map: emit_declaration_map,
             // Explicitly do not pass through either inline option.
-            ..CompilerOptions::default()
+            inline_source_map: false,
+            source_root: &options.source_root,
+            map_root: &options.map_root,
         };
         // PORT: not in Go. Size the output buffer once. A d.ts file is
         // usually smaller than its source (measured median 0.5 times on
         // hono, 0.7 times on effect).
         let size_hint = source_file_text(self.source_file).len() as i32 / 2;
 
-        let should_emit_source_maps =
-            should_emit_source_maps(&declaration_map_options, source_file);
         self.print_source_file(
             &declaration_file_path,
             &declaration_map_path,
             source_file,
             &mut printer,
             &declaration_map_options,
-            should_emit_source_maps,
             size_hint,
         );
     }
@@ -387,17 +384,16 @@ impl Emitter {
         source_map_file_path: &str,
         source_file: Node,
         printer: &mut Printer,
-        map_options: &CompilerOptions,
-        should_emit_source_maps: bool,
+        map_options: &SourceMapOptions<'_>,
         size_hint: i32,
     ) {
         // !!! sourceMapGenerator
         let options = options();
         let mut source_map_generator: Option<Rc<RefCell<Generator>>> = None;
-        if should_emit_source_maps {
+        if should_emit_source_maps(map_options, source_file) {
             source_map_generator = Some(Rc::new(RefCell::new(new_generator(
                 &get_base_file_name(&normalize_slashes(js_file_path)),
-                &get_source_root(map_options),
+                &get_source_root(map_options.source_root),
                 &self.get_source_map_directory(map_options, js_file_path, source_file),
                 ComparePathsOptions {
                     use_case_sensitive_file_names: use_case_sensitive_file_names(),
@@ -422,7 +418,7 @@ impl Emitter {
 
         let mut source_map_url_pos = -1;
         if let Some(generator) = &source_map_generator {
-            if map_options.source_map.is_true() || map_options.inline_source_map.is_true() {
+            if map_options.source_map || map_options.inline_source_map {
                 let mut generator = generator.borrow_mut();
                 let input_source_file_names = generator.sources();
                 let source_map = generator.raw_source_map();
@@ -551,7 +547,7 @@ impl Emitter {
     // Go: compiler/emitter.go:434 emitter.getSourceMapDirectory
     fn get_source_map_directory(
         &self,
-        map_options: &CompilerOptions,
+        map_options: &SourceMapOptions<'_>,
         file_path: &str,
         source_file: Node,
     ) -> String {
@@ -559,23 +555,7 @@ impl Emitter {
             return common_source_directory().to_string();
         }
         if !map_options.map_root.is_empty() {
-            let mut source_map_dir = normalize_slashes(&map_options.map_root);
-            if source_file.is_some() {
-                // For modules or multiple emit files the mapRoot will have directory structure like the sources
-                // So if src\a.ts and src\lib\b.ts are compiled together user would be moving the maps into mapRoot\a.js.map and mapRoot\lib\b.js.map
-                source_map_dir = get_directory_path(&get_source_file_path_in_new_dir(
-                    source_file_file_name(source_file),
-                    &source_map_dir,
-                    get_current_directory(),
-                    common_source_directory(),
-                    use_case_sensitive_file_names(),
-                ));
-            }
-            if get_root_length(&source_map_dir) == 0 {
-                // The relative paths are relative to the common directory
-                source_map_dir = combine_paths(common_source_directory(), &[&source_map_dir]);
-            }
-            return source_map_dir;
+            return get_source_map_root(map_options.map_root, source_file).0;
         }
         get_directory_path(&normalize_path(file_path))
     }
@@ -583,49 +563,71 @@ impl Emitter {
     // Go: compiler/emitter.go:444 emitter.getSourceMappingURL
     fn get_source_mapping_url(
         &self,
-        map_options: &CompilerOptions,
+        map_options: &SourceMapOptions<'_>,
         source_map_generator: &mut Generator,
         file_path: &str,
         source_map_file_path: &str,
         source_file: Node,
     ) -> String {
-        if map_options.inline_source_map.is_true() {
+        if map_options.inline_source_map {
             // Encode the sourceMap into the sourceMap url
             return source_map_generator.base64_data_url();
         }
 
         let source_map_file = get_base_file_name(&normalize_slashes(source_map_file_path));
-        if !map_options.map_root.is_empty() {
-            let mut source_map_dir = normalize_slashes(&map_options.map_root);
-            if source_file.is_some() {
-                // For modules or multiple emit files the mapRoot will have directory structure like the sources
-                // So if src\a.ts and src\lib\b.ts are compiled together user would be moving the maps into mapRoot\a.js.map and mapRoot\lib\b.js.map
-                source_map_dir = get_directory_path(&get_source_file_path_in_new_dir(
-                    source_file_file_name(source_file),
-                    &source_map_dir,
-                    get_current_directory(),
-                    common_source_directory(),
-                    use_case_sensitive_file_names(),
-                ));
-            }
-            if get_root_length(&source_map_dir) == 0 {
-                // The relative paths are relative to the common directory
-                source_map_dir = combine_paths(common_source_directory(), &[&source_map_dir]);
-                return encode_uri(&get_relative_path_to_directory_or_url(
-                    &get_directory_path(&normalize_path(file_path)), // get the relative sourceMapDir path based on jsFilePath
-                    &combine_paths(&source_map_dir, &[&source_map_file]), // this is where user expects to see sourceMap
-                    /*isAbsolutePathAnUrl*/ true,
-                    &ComparePathsOptions {
-                        use_case_sensitive_file_names: use_case_sensitive_file_names(),
-                        current_directory: get_current_directory().to_string(),
-                    },
-                ));
-            } else {
-                return encode_uri(&combine_paths(&source_map_dir, &[&source_map_file]));
-            }
+        if map_options.map_root.is_empty() {
+            return encode_uri(&source_map_file);
         }
-        encode_uri(&source_map_file)
+        let (source_map_dir, is_relative) = get_source_map_root(map_options.map_root, source_file);
+        let source_map_path = combine_paths(&source_map_dir, &[&source_map_file]);
+        if is_relative {
+            return encode_uri(&get_relative_path_to_directory_or_url(
+                &get_directory_path(&normalize_path(file_path)), // get the relative sourceMapDir path based on jsFilePath
+                &source_map_path, // this is where user expects to see sourceMap
+                /*isAbsolutePathAnUrl*/ true,
+                &ComparePathsOptions {
+                    use_case_sensitive_file_names: use_case_sensitive_file_names(),
+                    current_directory: get_current_directory().to_string(),
+                },
+            ));
+        }
+        encode_uri(&source_map_path)
     }
+}
+
+/// The directory of the source map of `source_file` for the option
+/// `mapRoot`, and whether the option is relative.
+// PORT: Go has this block in `getSourceMapDirectory` and in
+// `getSourceMappingURL`.
+fn get_source_map_root(map_root: &str, source_file: Node) -> (String, bool) {
+    let mut source_map_dir = normalize_slashes(map_root);
+    if source_file.is_some() {
+        // For modules or multiple emit files the mapRoot will have directory structure like the sources
+        // So if src\a.ts and src\lib\b.ts are compiled together user would be moving the maps into mapRoot\a.js.map and mapRoot\lib\b.js.map
+        source_map_dir = get_directory_path(&get_source_file_path_in_new_dir(
+            source_file_file_name(source_file),
+            &source_map_dir,
+            get_current_directory(),
+            common_source_directory(),
+            use_case_sensitive_file_names(),
+        ));
+    }
+    let is_relative = get_root_length(&source_map_dir) == 0;
+    if is_relative {
+        // The relative paths are relative to the common directory
+        source_map_dir = combine_paths(common_source_directory(), &[&source_map_dir]);
+    }
+    (source_map_dir, is_relative)
+}
+
+/// The options that the source map of one output file reads.
+// PORT: Go passes a `core.CompilerOptions`. For a declaration file it makes
+// one with these fields only.
+struct SourceMapOptions<'a> {
+    source_map: bool,
+    inline_source_map: bool,
+    source_root: &'a str,
+    map_root: &'a str,
 }
 
 // Go: compiler/emitter.go:298 declarationMapSource
@@ -832,29 +834,28 @@ fn trace(
     name: &'static str,
     arg: &'static str,
     separate_begin_and_end: bool,
-    value: impl FnOnce() -> String,
+    value: &dyn Fn() -> String,
 ) -> Option<crate::tracing::Pop> {
-    crate::tracing::get().map(|tr| {
-        tr.push(
-            crate::tracing::Phase::Emit,
-            name,
-            vec![(arg, value().into())],
-            separate_begin_and_end,
-        )
-    })
+    let tr = crate::tracing::get()?;
+    Some(tr.push(
+        crate::tracing::Phase::Emit,
+        name,
+        vec![(arg, value().into())],
+        separate_begin_and_end,
+    ))
 }
 
 // Go: compiler/emitter.go:403 shouldEmitSourceMaps
-fn should_emit_source_maps(map_options: &CompilerOptions, source_file: Node) -> bool {
-    (map_options.source_map.is_true() || map_options.inline_source_map.is_true())
+fn should_emit_source_maps(map_options: &SourceMapOptions<'_>, source_file: Node) -> bool {
+    (map_options.source_map || map_options.inline_source_map)
         && !file_extension_is(source_file_file_name(source_file), ".json")
 }
 
 // Go: compiler/emitter.go:408 getSourceRoot
-fn get_source_root(map_options: &CompilerOptions) -> String {
+fn get_source_root(source_root: &str) -> String {
     // Normalize source root and make sure it has trailing "/" so that it can be used to combine paths with the
     // relative paths of the sources list in the sourcemap
-    let mut source_root = normalize_slashes(&map_options.source_root);
+    let mut source_root = normalize_slashes(source_root);
     if !source_root.is_empty() {
         source_root = ensure_trailing_directory_separator(&source_root);
     }

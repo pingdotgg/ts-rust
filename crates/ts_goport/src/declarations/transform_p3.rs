@@ -441,7 +441,7 @@ impl DeclarationTransformer<'_> {
     // Go: transformers/declarations/transform.go:1834 DeclarationTransformer.transformFunctionDeclaration
     pub(crate) fn transform_function_declaration(&mut self, input: Node) -> Node {
         if self.resolver.is_expando_function_declaration(input) {
-            SymbolTrackerSharedState::report_expando_function_errors(&self.state, || {
+            SymbolTrackerSharedState::report_expando_function_errors(&self.state, &mut || {
                 self.resolver.get_properties_of_container_function(input)
             });
         }

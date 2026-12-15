@@ -947,11 +947,11 @@ pub(crate) fn create_empty_exports(factory: &NodeFactory) -> Node {
 // PORT: `getLibReferences` and `getTypeReferences` have the same loop over a
 // different field; it is shared here.
 fn retained_references(refs: &[FileReference]) -> Vec<FileReference> {
-    let preserved = refs.iter().filter(|r#ref| r#ref.preserve);
-    preserved
-        .map(|r#ref| FileReference {
-            range: TextRange::new(-1, -1),
-            ..r#ref.clone()
-        })
-        .collect()
+    let mut retained = Vec::new();
+    for reference in refs.iter().filter(|reference| reference.preserve) {
+        let mut reference = reference.clone();
+        reference.range = TextRange::new(-1, -1);
+        retained.push(reference);
+    }
+    retained
 }
