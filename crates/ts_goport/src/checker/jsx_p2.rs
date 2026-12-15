@@ -787,16 +787,16 @@ impl Checker {
     // Go: checker/jsx.go:1449 getJsxNamespaceContainerForImplicitImport
     pub fn get_jsx_namespace_container_for_implicit_import(&mut self, location: Node) -> SymbolId {
         let file = get_source_file_of_node(location);
-        let links = self.jsx_element_links(file);
-        let container = links.jsx_implicit_import_container();
+        let links = self.source_file_links(file);
+        let mut canonical_error_tag = links.first_jsx_tag_in_file;
+        let container = links.jsx_implicit_import_container;
         if container.is_some() {
-            return if container == self.unknown_symbol {
-                SymbolId::NIL
-            } else {
-                container
-            };
+            if container == self.unknown_symbol {
+                self.never_final();
+                return SymbolId::NIL;
+            }
+            return container;
         }
-        let mut canonical_error_tag = links.first_jsx_tag_in_file();
         if canonical_error_tag.is_nil() {
             fn visit(node: Node, first_jsx_tag_in_file: &mut Node) -> bool {
                 if is_jsx_element(node) || is_jsx_self_closing_element(node) {
@@ -811,7 +811,7 @@ impl Checker {
             }
             let mut first_jsx_tag_in_file = Node::NIL;
             file.for_each_child(|child| visit(child, &mut first_jsx_tag_in_file));
-            links.set_first_jsx_tag_in_file(first_jsx_tag_in_file);
+            self.source_file_links(file).first_jsx_tag_in_file = first_jsx_tag_in_file;
             canonical_error_tag = first_jsx_tag_in_file;
         }
         let (module_reference, specifier) = self.get_jsx_runtime_import_specifier(file);
@@ -842,7 +842,7 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        links.set_jsx_implicit_import_container(container);
+        self.source_file_links(file).jsx_implicit_import_container = container;
         result
     }
 

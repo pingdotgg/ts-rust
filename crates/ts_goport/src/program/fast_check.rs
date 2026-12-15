@@ -299,12 +299,12 @@ impl Pass {
 
     fn check_file(&self, me: usize, checker: &mut Checker, i: usize, check: Check) {
         let file = self.files[i];
-        let seen = checker.diagnostics.all().len();
+        let seen = checker.job.diagnostics.all().len();
         let globals = checker.get_global_diagnostics().len();
         checker.order_signs = OrderSigns::default();
         let diagnostics = check(checker, file);
         let depends_on_order = order_can_show(checker.order_signs, &diagnostics);
-        let found = checker.diagnostics.all()[seen..]
+        let found = checker.job.diagnostics.all()[seen..]
             .iter()
             .filter(|diagnostic| {
                 ORDER_CODES.contains(&diagnostic.code)

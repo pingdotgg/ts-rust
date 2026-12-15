@@ -1003,9 +1003,7 @@ impl Checker {
         if symbol.declarations().len() == 1 {
             return;
         }
-        let links = self.declared_type_links(symbol);
-        if !links.type_parameters_checked() {
-            links.set_type_parameters_checked(true);
+        if self.first_check(Once::TypeParameters, symbol) {
             let declarations = self.get_class_or_interface_declarations_of_symbol(symbol);
             if declarations.len() <= 1 {
                 return;

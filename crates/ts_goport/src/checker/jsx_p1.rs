@@ -10,13 +10,12 @@ use crate::prelude::*;
 
 goport_cell::heap_struct! {
     // Go: checker/jsx.go:34 JsxElementLinks
-    pub struct JsxElementLinks: (28) [
+    // PORT: the two fields of a file are in `SourceFileLinks`.
+    pub struct JsxElementLinks: (20) [
         resolved_jsx_element_attributes_type: TypeId = 12; // Resolved element attributes type of a JSX opening-like element
     ] {
         jsx_flags, set_jsx_flags: JsxFlags = 8; // Flags for the JSX element
         jsx_namespace, set_jsx_namespace: SymbolId = 16; // Resolved JSX namespace symbol for this node
-        jsx_implicit_import_container, set_jsx_implicit_import_container: SymbolId = 20; // Resolved module symbol the implicit JSX import of this file should refer to
-        first_jsx_tag_in_file, set_first_jsx_tag_in_file: Node = 24; // The first JSX tag in the file
     }
 }
 
@@ -939,6 +938,10 @@ impl Checker {
         let file = get_source_file_of_node(node);
         let cached = self.source_file_links(file).jsx_fragment_type;
         if cached.is_some() {
+            if cached == self.error_type {
+                // The error is at the first fragment (`Checker::add_error`).
+                self.never_final();
+            }
             return cached;
         }
         let jsx_fragment_factory_name = self.get_jsx_namespace(node);

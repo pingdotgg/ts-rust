@@ -214,9 +214,7 @@ impl Checker {
     pub fn check_class_or_interface_for_duplicate_index_signatures(&mut self, node: Node) {
         // Only check the type once
         let symbol = self.get_symbol_of_declaration(node);
-        let links = self.declared_type_links(symbol);
-        if !links.index_signatures_checked() {
-            links.set_index_signatures_checked(true);
+        if self.first_check(Once::IndexSignatures, symbol) {
             self.check_type_for_duplicate_index_signatures(node);
         }
     }
@@ -406,9 +404,7 @@ impl Checker {
         // Check once per checker, but report on the first interface declaration,
         // independently of which declaration is checked first.
         // (ts#64566, Go N' checker.go:5110)
-        let links = self.declared_type_links(symbol);
-        if !links.interface_checked() {
-            links.set_interface_checked(true);
+        if self.first_check(Once::Interface, symbol) {
             let first_interface_declaration =
                 get_declaration_of_kind(symbol, SyntaxKind::InterfaceDeclaration);
             let t = self.get_declared_type_of_symbol(symbol);
@@ -540,9 +536,7 @@ impl Checker {
         //
         // Only perform this check once per symbol
         let enum_symbol = self.get_symbol_of_declaration(node);
-        let enum_links = self.declared_type_links(enum_symbol);
-        if !enum_links.enum_checked() {
-            enum_links.set_enum_checked(true);
+        if self.first_check(Once::Enum, enum_symbol) {
             let declarations = enum_symbol.declarations();
             if declarations.len() > 1 {
                 // ts#64566 (Go N' checker.go:5202): the const test of the first enum declaration.
@@ -1720,8 +1714,7 @@ impl Checker {
     // Go: checker/checker.go:5876 checkExternalModuleExports
     pub fn check_external_module_exports(&mut self, node: Node) {
         let module_symbol = self.get_symbol_of_declaration(node);
-        let links = self.module_symbol_links(module_symbol);
-        if !links.exports_checked() {
+        if self.first_check(Once::Exports, module_symbol) {
             let export_equals_symbol = module_symbol
                 .exports()
                 .get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
@@ -1788,7 +1781,6 @@ impl Checker {
                     }
                 }
             }
-            links.set_exports_checked(true);
         }
     }
 }

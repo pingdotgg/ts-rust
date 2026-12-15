@@ -628,6 +628,14 @@ impl Frames {
         }
     }
 
+    /// The check of a file has ended, and no other computation runs.
+    pub(super) fn drop_private_values(&mut self) {
+        if !self.privates.is_empty() {
+            self.privates.clear();
+            self.heads.fill(0);
+        }
+    }
+
     /// At least the length of Go `flowLoopCache`, for a test whether it grew.
     pub(super) fn flow_loop_types(&self) -> usize {
         self.maps.flow_loop_types.len() + self.privates.len()
