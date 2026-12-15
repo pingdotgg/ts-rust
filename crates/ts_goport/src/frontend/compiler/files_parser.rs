@@ -1778,7 +1778,7 @@ struct PrefetchResult {
 enum WorkerParse {
     /// Freed when no loader takes it.
     New(ParsedFile),
-    /// The worker binds the file next (`program::bind_after_parse`).
+    /// The worker bound it, when it could (`program::bind_after_parse`).
     Registered(Arc<SourceFile>),
 }
 
@@ -3224,17 +3224,9 @@ fn run_prefetch_worker(shared: &PrefetchShared, mapped_only: bool) {
             worker = PrefetchWorker::new(shared);
             None
         });
-        let to_bind = match result.as_ref().and_then(|result| result.parse.as_ref()) {
-            Some(WorkerParse::Registered(file)) => Some(Arc::clone(file)),
-            _ => None,
-        };
         job.settle(result);
         if job.mapped.is_none() {
             lock(&shared.ended).push(job.opts.path.clone());
-        }
-        // Other workers have the files that this one references now.
-        if let Some(file) = to_bind {
-            crate::program::bind_after_parse(&file);
         }
         if let Some(started) = started {
             shared.count(|c| c.busy += started.elapsed());
@@ -3394,6 +3386,23 @@ impl<'s> PrefetchWorker<'s> {
                     ),
                 });
             result.load = shared.queue_references(&*self.fs, parse, resolver, input);
+        }
+        // Other workers have the files that this one references now.
+        if crate::program::binds_after_parse()
+            && !job.freeable
+            && let Some(WorkerParse::New(parse)) = result.parse.take()
+        {
+            let parse_options = parse.info.parse_options.clone();
+            let file = parse.register();
+            result.parse = Some(if crate::program::bind_after_parse(&file) {
+                WorkerParse::Registered(file)
+            } else {
+                WorkerParse::New(parse_file(
+                    &parse_options,
+                    result.text.clone(),
+                    job.script_kind,
+                ))
+            });
         }
         Some(result)
     }
@@ -4677,12 +4686,7 @@ fn prefetch_parse(
     // A parse that panics panics on the loader too.
     let parse = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _freeable = job.freeable.then(crate::ast::enter_freeable_parse);
-        let parse = parse_file(opts, text.clone(), job.script_kind);
-        if crate::program::binds_after_parse() && !job.freeable {
-            WorkerParse::Registered(parse.register())
-        } else {
-            WorkerParse::New(parse)
-        }
+        WorkerParse::New(parse_file(opts, text.clone(), job.script_kind))
     }));
     Some(PrefetchResult {
         text,

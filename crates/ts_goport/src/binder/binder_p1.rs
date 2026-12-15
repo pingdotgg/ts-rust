@@ -61,6 +61,9 @@ pub struct Binder<'a> {
     pub(super) binary_frames: Vec<super::binder_p3::BinaryFrame>,
     /// For `get_module_instance_state_in`.
     searched_blocks: SearchedBlocks,
+    /// `bind_new_source_file` gives up below this stack address. 0: it is
+    /// another bind.
+    stack_end: usize,
 }
 
 // Go: binder/binder.go:84 ActiveLabel
@@ -136,6 +139,30 @@ pub(crate) static TEST_PANIC_BINDS: std::sync::Mutex<()> = std::sync::Mutex::new
 /// Binds `file`, which no other thread binds. `program::bind_all` binds the
 /// files this way before anything must see their binder output.
 pub fn bind_source_file_detached(file: Node) -> BoundFile {
+    bind_source_file_above(file, 0)
+}
+
+/// The stack of `bind_new_source_file`: about 1,000 levels of nodes.
+const NEW_FILE_STACK: usize = 256 << 10;
+
+/// `bind_source_file_detached` for a file that no other code has seen.
+/// `None`: the file is deep, or the bind panicked. Then its nodes have a part
+/// of the binder output, and the caller must parse it again.
+// PORT: not in Go. A bind of a deep file can overflow the stack, and it can
+// take quadratic time (`is_narrowing_expression` of each `?.` in a chain).
+pub fn bind_new_source_file(file: Node) -> Option<BoundFile> {
+    let stack_end = stack_address().saturating_sub(NEW_FILE_STACK);
+    crate::core::go_recover(|| bind_source_file_above(file, stack_end)).ok()
+}
+
+/// An address in the current stack frame.
+#[inline(always)]
+fn stack_address() -> usize {
+    let here = 0u8;
+    std::ptr::from_ref(&here).addr()
+}
+
+fn bind_source_file_above(file: Node, stack_end: usize) -> BoundFile {
     let source = source_file(file);
     assert!(source.file_bind.get().is_none(), "file already bound");
     let mut bound = BoundFile {
@@ -143,6 +170,7 @@ pub fn bind_source_file_detached(file: Node) -> BoundFile {
         data: FileBindData::default(),
     };
     let mut b = Binder::new(&source);
+    b.stack_end = stack_end;
     b.unreachable_flow = b.new_flow_node(FlowFlags::UNREACHABLE);
     b.bind(file);
     b.bind_deferred_expando_assignments();
@@ -154,7 +182,22 @@ pub fn bind_source_file_detached(file: Node) -> BoundFile {
     bound
 }
 
+/// Ends the bind of `bind_new_source_file` without a message.
+#[cold]
+#[inline(never)]
+fn give_up() -> ! {
+    std::panic::resume_unwind(Box::new("a deep file"))
+}
+
 impl<'a> Binder<'a> {
+    /// Notes that `levels` nodes wait in a list and not on the stack.
+    #[inline]
+    pub(super) fn check_depth(&self, levels: usize) {
+        if levels > 1_000 && self.stack_end != 0 {
+            give_up();
+        }
+    }
+
     fn new(source: &'a SourceFile) -> Self {
         Binder {
             file: source.root,
@@ -187,6 +230,7 @@ impl<'a> Binder<'a> {
             file_bind: FileBindData::default(),
             binary_frames: Vec::new(),
             searched_blocks: SearchedBlocks::default(),
+            stack_end: 0,
         }
     }
 
@@ -1112,6 +1156,9 @@ impl Binder<'_> {
     /// Go `bind` for a node that can have children.
     #[inline(never)]
     fn bind_inner_node(&mut self, node: Node, kind: SyntaxKind) {
+        if stack_address() < self.stack_end {
+            give_up();
+        }
         // Even though in the AST the jsdoc @typedef node belongs to the current node,
         // its symbol might be in the same scope with the current node's symbol. Consider:
         //

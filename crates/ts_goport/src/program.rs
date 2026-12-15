@@ -1576,25 +1576,26 @@ pub(crate) fn binds_after_parse() -> bool {
     BIND_AFTER_PARSE.load(Ordering::Relaxed)
 }
 
-/// Binds `file` on the thread that just parsed it, when `binds_after_parse`.
+/// Binds `file`, which this thread just parsed and no other code has seen,
+/// when `binds_after_parse`. False: it has a part of the binder output, so
+/// the caller must parse it again. `bind_all` binds that parse.
 // PERF: the nodes are still in the cache of this core. At the end of the
 // load each one is a cache miss (VS Code, one thread: 4% of all cycles).
-// PORT: not in Go. `start_early_bind` says why the output is the same. A deep
-// file can overflow the stack, and Go does not bind it when another file has
-// a syntax error. A level of nesting has at least one byte of text and the
-// binder takes less than 320 bytes of stack for it, so a longer file waits.
-pub(crate) fn bind_after_parse(file: &SourceFile) {
-    if !binds_after_parse()
-        || !file.diagnostics.is_empty()
-        || !file.js_diagnostics.is_empty()
-        || file.text.len() > crate::gostd::stack::max_stack_size() / 320
-    {
-        return;
+// PORT: not in Go. `start_early_bind` says why the output is the same. Go
+// binds no file when one has a syntax error, so the first one ends this.
+#[must_use]
+pub(crate) fn bind_after_parse(file: &SourceFile) -> bool {
+    if !binds_after_parse() {
+        return true;
     }
-    // After a panic, `bind_all` binds the file again, and that one prints.
-    if let Ok(bound) = crate::core::go_recover(|| bind_source_file_detached(file.root)) {
-        bound_after_parse().push(bound);
+    if !file.diagnostics.is_empty() || !file.js_diagnostics.is_empty() {
+        BIND_AFTER_PARSE.store(false, Ordering::Relaxed);
+        return true;
     }
+    let bound = bind_new_source_file(file.root);
+    let done = bound.is_some();
+    bound_after_parse().extend(bound);
+    done
 }
 
 /// Starts the parallel bind of `program_files`, the files of a one-program
