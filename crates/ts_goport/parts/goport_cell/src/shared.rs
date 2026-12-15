@@ -281,6 +281,8 @@ impl Shards {
     #[inline(never)]
     fn grow<const WIDE: bool>(&self, s: usize, array: Array) -> bool {
         let free = array.0 & !GROWING;
+        // Relaxed: who loads the claimed word still sees all that was written
+        // before the store of this array (a release sequence).
         let claim = self.arrays[s].compare_exchange(free, free | GROWING, Relaxed, Relaxed);
         if claim.is_err() {
             return false;

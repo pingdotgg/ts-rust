@@ -16,7 +16,7 @@
 // As in `heap.rs`.
 #![allow(clippy::inline_always)]
 
-use crate::heap::{EMPTY, NIL, raw};
+use crate::heap::{EMPTY, NIL, raw, units};
 use crate::list::Word;
 use crate::shared::pause;
 use std::marker::PhantomData;
@@ -32,15 +32,17 @@ pub(crate) fn is_value(bits: u32) -> bool {
 
 /// A field that gets its value once.
 #[derive(Clone, Copy)]
-pub struct Fact<T> {
-    place: Place,
+pub struct Fact<T = u32> {
+    object: u32,
+    offset: u16,
     types: PhantomData<fn() -> T>,
 }
 
+/// A fact and its value in a group (`Fact::with`).
 #[derive(Clone, Copy)]
-struct Place {
-    object: u32,
-    offset: u16,
+pub struct Write {
+    pub fact: Fact,
+    pub value: u32,
 }
 
 impl<T: Word> Fact<T> {
@@ -56,7 +58,8 @@ impl<T: Word> Fact<T> {
         #[allow(clippy::cast_possible_truncation)]
         let offset = offset as u16;
         Self {
-            place: Place { object, offset },
+            object,
+            offset,
             types: PhantomData,
         }
     }
@@ -65,9 +68,9 @@ impl<T: Word> Fact<T> {
     #[inline(always)]
     #[must_use]
     pub fn get(self) -> T {
-        let value = self.place.load();
+        let value = self.load();
         T::from_bits(if value == BUSY {
-            self.place.wait()
+            self.untyped().wait()
         } else {
             value
         })
@@ -82,24 +85,25 @@ impl<T: Word> Fact<T> {
     #[inline]
     #[must_use]
     pub fn publish(self, value: T) -> T {
-        T::from_bits(self.place.publish(value.to_bits()))
+        T::from_bits(self.untyped().publish_first(value.to_bits()))
     }
 
-    /// Sets the value with a plain store, also to nil or when there is one.
-    /// Only while no other thread can reach the object: in a new object, and
-    /// in each object when the threads share none.
+    /// Sets the value with a plain store, also to nil or when there is one,
+    /// but not to `u32::MAX`. Only while no other thread can reach the object:
+    /// in a new object, and in each object when the threads share none.
     #[inline(always)]
     pub fn set(self, value: T) {
         debug_assert!(value.to_bits() != BUSY, "the value of a fact is wrong");
-        self.place.store(value.to_bits());
+        self.store(value.to_bits());
     }
 
-    /// A number that no other fact has, as a key for a `PairMap` of values
-    /// that a thread keeps for itself.
+    /// The byte address of the field: a number that no other fact has, as a
+    /// key for a `PairMap` of the values that a thread keeps for itself.
     #[inline]
     #[must_use]
     pub fn key(self) -> u64 {
-        self.place.address()
+        // `after` adds `units(8)` to a handle for 8 bytes.
+        u64::from(self.object) * (8 / u64::from(units(8))) + u64::from(self.offset)
     }
 
     /// This fact and a value for it, for `commit`.
@@ -107,18 +111,33 @@ impl<T: Word> Fact<T> {
     #[must_use]
     pub fn with(self, value: T) -> Write {
         Write {
-            place: self.place,
+            fact: self.untyped(),
             value: value.to_bits(),
         }
     }
-}
 
-impl Place {
+    #[inline(always)]
+    fn untyped(self) -> Fact {
+        Fact {
+            object: self.object,
+            offset: self.offset,
+            types: PhantomData,
+        }
+    }
+
     #[inline(always)]
     fn load(self) -> u32 {
         raw::load32_acquire(self.object, usize::from(self.offset))
     }
 
+    #[inline(always)]
+    fn store(self, value: u32) {
+        raw::store32_release(self.object, usize::from(self.offset), value);
+    }
+}
+
+/// The slow parts, one copy for all types.
+impl Fact {
     /// The value after the commit of another thread.
     #[cold]
     #[inline(never)]
@@ -134,10 +153,10 @@ impl Place {
     }
 
     #[inline(never)]
-    fn publish(self, value: u32) -> u32 {
+    fn publish_first(self, value: u32) -> u32 {
         self.check(value);
-        let first = self.take(value);
-        if first == NIL { value } else { first }
+        let before = self.take(value);
+        if before == NIL { value } else { before }
     }
 
     /// Changes a nil fact to `value`. Returns the value before: nil, or the
@@ -156,25 +175,6 @@ impl Place {
         assert!(self.object > EMPTY, "a fact of a nil object");
         assert!(is_value(value), "the value of a fact is nil");
     }
-
-    #[inline(always)]
-    fn store(self, value: u32) {
-        raw::store32_release(self.object, usize::from(self.offset), value);
-    }
-
-    /// The byte address of the field.
-    #[inline]
-    fn address(self) -> u64 {
-        // `after` adds 8 bytes to a handle at each `units(8)`.
-        u64::from(self.object) * (8 / u64::from(crate::heap::units(8))) + u64::from(self.offset)
-    }
-}
-
-/// A fact and its value in a group (`Fact::with`).
-#[derive(Clone, Copy)]
-pub struct Write {
-    place: Place,
-    value: u32,
 }
 
 /// Publishes all values of `group`, or none of them when one of the facts has
@@ -184,37 +184,37 @@ pub struct Write {
 /// values sees all of them. For two writes of one fact, the last one counts.
 /// The order of `group` is not kept.
 ///
-/// It takes each fact with `BUSY`, in the order of their places, so two
-/// commits never wait for each other. A reader waits while a fact is `BUSY`.
-/// That is a few stores long, as no other code runs in it. The first value
-/// comes after the last `BUSY`, so who sees a value finds no fact of the
-/// group in its old state.
+/// It takes each fact with `BUSY`, in the order of their places, so commits
+/// cannot wait for each other in a circle. A reader waits while a fact is
+/// `BUSY`. That is a few stores long, as no other code runs in it. The first
+/// value comes after the last `BUSY`, so who sees a value finds no fact of
+/// the group in its old state.
 pub fn commit(group: &mut [Write]) -> bool {
     for write in &*group {
-        write.place.check(write.value);
+        write.fact.check(write.value);
     }
     // Stable: the last write of a fact stays the last.
-    group.sort_by_key(|write| write.place.address());
+    group.sort_by_key(|write| write.fact.key());
     let mut taken = 0;
     for i in 0..group.len() {
         let write = group[i];
         let next = group.get(i + 1);
-        if next.is_some_and(|next| next.place.address() == write.place.address()) {
+        if next.is_some_and(|next| next.fact.key() == write.fact.key()) {
             continue;
         }
-        let before = write.place.take(BUSY);
+        let before = write.fact.take(BUSY);
         if before == NIL {
             group[taken] = write;
             taken += 1;
         } else if before != write.value {
             for write in &group[..taken] {
-                write.place.store(NIL);
+                write.fact.store(NIL);
             }
             return false;
         }
     }
     for write in &group[..taken] {
-        write.place.store(write.value);
+        write.fact.store(write.value);
     }
     true
 }
