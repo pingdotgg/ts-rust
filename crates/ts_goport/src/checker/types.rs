@@ -16,7 +16,7 @@
 
 use crate::prelude::*;
 use goport_cell::heap_struct;
-use goport_cell::list::List;
+use goport_cell::list::{List, Word};
 use goport_cell::table::NameMap;
 
 // Go: checker/types.go:37 IndexKind
@@ -328,11 +328,6 @@ pub struct SourceFileLinks {
     pub local_jsx_fragment_namespace: Name,
     pub local_jsx_factory: Node,
     pub local_jsx_fragment_factory: Node,
-    pub jsx_fragment_type: TypeId,
-    // Go: checker/jsx.go:34 JsxElementLinks
-    /// PORT: Go has these two in the links of the file as a node.
-    pub jsx_implicit_import_container: SymbolId, // Resolved module symbol the implicit JSX import of this file should refer to
-    pub first_jsx_tag_in_file: Node, // The first JSX tag in the file
 }
 
 // Go: checker/types.go:593 typeFlagNames

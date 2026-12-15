@@ -626,8 +626,9 @@ impl Checker {
     pub fn check_deferred_nodes(&mut self, context: Node) {
         let mut i = 0;
         loop {
-            let node = match self.source_file_links(context).deferred_nodes.get_index(i) {
-                Some(&node) => node,
+            let nodes = &self.source_file_links(context).deferred_nodes;
+            let node = match nodes.get_index(i).copied() {
+                Some(node) => node,
                 None if self.take_foreign_nodes(context) => continue,
                 None => break,
             };

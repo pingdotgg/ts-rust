@@ -10,12 +10,16 @@ use crate::prelude::*;
 
 goport_cell::heap_struct! {
     // Go: checker/jsx.go:34 JsxElementLinks
-    // PORT: the two fields of a file are in `SourceFileLinks`.
-    pub struct JsxElementLinks: (20) [
+    pub struct JsxElementLinks: (32) [
+        /// Of an element that has a resolved symbol.
+        jsx_flags: u32 = 8; // Flags for the JSX element
         resolved_jsx_element_attributes_type: TypeId = 12; // Resolved element attributes type of a JSX opening-like element
+        jsx_namespace: SymbolId = 16; // Resolved JSX namespace symbol for this node
+        jsx_implicit_import_container: SymbolId = 20; // Resolved module symbol the implicit JSX import of this file should refer to
+        /// Of a file. PORT: Go has it in `SourceFileLinks`.
+        jsx_fragment_type: TypeId = 24;
     ] {
-        jsx_flags, set_jsx_flags: JsxFlags = 8; // Flags for the JSX element
-        jsx_namespace, set_jsx_namespace: SymbolId = 16; // Resolved JSX namespace symbol for this node
+        first_jsx_tag_in_file, set_first_jsx_tag_in_file: Node = 28; // The first JSX tag in the file
     }
 }
 
@@ -389,11 +393,12 @@ impl Checker {
             node_id: node,
             type_id: contextual_type,
         };
-        if let Some(&discriminated) = self.discriminated_contextual_types.get(&key) {
-            if discriminated.is_some() {
-                return discriminated;
-            }
+        let slot = DiscriminatedContextualType(key);
+        let discriminated = self.get(slot);
+        if discriminated.is_some() {
+            return discriminated;
         }
+        let frame = self.begin();
         let jsx_namespace = self.get_jsx_namespace_at(node);
         // PERF: the children name is interned once, so each member
         // compares name ids, and the lookups below take each symbol's `Name`.
@@ -429,9 +434,7 @@ impl Checker {
         };
         let discriminated =
             self.discriminate_type_by_discriminable_items(contextual_type, &mut discriminator);
-        self.discriminated_contextual_types
-            .insert(key, discriminated);
-        discriminated
+        self.finish(frame, slot, discriminated)
     }
 
     // Go: checker/jsx.go:296 elaborateJsxComponents
@@ -936,23 +939,25 @@ impl Checker {
     pub fn get_jsx_fragment_type(&mut self, node: Node) -> TypeId {
         // An opening fragment is required in order for `getJsxNamespace` to give the fragment factory
         let file = get_source_file_of_node(node);
-        let cached = self.source_file_links(file).jsx_fragment_type;
-        if cached.is_some() {
-            if cached == self.error_type {
-                // The error is at the first fragment (`Checker::add_error`).
-                self.never_final();
-            }
-            return cached;
+        let slot = self.jsx_element_links(file).jsx_fragment_type();
+        let mut t = self.get(slot);
+        if t.is_nil() {
+            let frame = self.begin();
+            t = self.compute_jsx_fragment_type(node);
+            t = self.finish(frame, slot, t);
         }
+        t
+    }
+
+    /// The part of Go `getJSXFragmentType` that runs once for each file.
+    fn compute_jsx_fragment_type(&mut self, node: Node) -> TypeId {
         let jsx_fragment_factory_name = self.get_jsx_namespace(node);
         // #38720/60122, allow null as jsxFragmentFactory
         let should_resolve_factory_reference = (self.compiler_options.jsx == JsxEmit::REACT
             || !self.compiler_options.jsx_fragment_factory.is_empty())
             && jsx_fragment_factory_name != "null";
         if !should_resolve_factory_reference {
-            let any_type = self.any_type;
-            self.source_file_links(file).jsx_fragment_type = any_type;
-            return any_type;
+            return self.any_type;
         }
         let mut jsx_factory_symbol = self.get_jsx_namespace_container_for_implicit_import(node);
         if jsx_factory_symbol.is_nil() {
@@ -972,14 +977,10 @@ impl Checker {
             );
         }
         if jsx_factory_symbol.is_nil() {
-            let error_type = self.error_type;
-            self.source_file_links(file).jsx_fragment_type = error_type;
-            return error_type;
+            return self.error_type;
         }
         if jsx_factory_symbol.name() == jsx_names::FRAGMENT {
-            let t = self.get_type_of_symbol(jsx_factory_symbol);
-            self.source_file_links(file).jsx_fragment_type = t;
-            return t;
+            return self.get_type_of_symbol(jsx_factory_symbol);
         }
         let mut resolved_alias = jsx_factory_symbol;
         if jsx_factory_symbol.flags().intersects(SymbolFlags::ALIAS) {
@@ -992,13 +993,11 @@ impl Checker {
             jsx_names::FRAGMENT,
             SymbolFlags::BLOCK_SCOPED_VARIABLE,
         );
-        let t = if type_symbol.is_some() {
+        if type_symbol.is_some() {
             self.get_type_of_symbol(type_symbol)
         } else {
             self.error_type
-        };
-        self.source_file_links(file).jsx_fragment_type = t;
-        t
+        }
     }
 
     // Go: checker/jsx.go:545 resolveJsxOpeningLikeElement

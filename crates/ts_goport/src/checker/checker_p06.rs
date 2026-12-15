@@ -802,10 +802,11 @@ impl Checker {
 
     // Go: checker/checker.go:5355 getTypeOfModuleImportAttributes
     pub fn get_type_of_module_import_attributes(&mut self, symbol: SymbolId) -> TypeId {
-        if let Some(&t) = self.module_import_attributes_types.get(&symbol) {
-            return t;
+        let mut result = self.get(ModuleImportAttributes(symbol));
+        if result.is_some() {
+            return result;
         }
-        let result;
+        let frame = self.begin();
         let module_decl = symbol
             .declarations()
             .into_iter()
@@ -817,8 +818,7 @@ impl Checker {
             result =
                 self.get_type_of_module_declaration_import_attributes(module_decl.attributes());
         }
-        self.module_import_attributes_types.insert(symbol, result);
-        result
+        self.finish(frame, ModuleImportAttributes(symbol), result)
     }
 }
 
