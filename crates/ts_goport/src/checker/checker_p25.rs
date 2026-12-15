@@ -360,16 +360,34 @@ impl Checker {
                         .flags()
                         .intersects(TypeFlags::UNION | TypeFlags::NEVER)
                 {
+                    let tag = if for_constraint {
+                        None
+                    } else {
+                        self.tag_of_extends_type(root, new_mapper)
+                    };
+                    // The instantiations that one member with another tag counts.
+                    let mut other_tag = None;
                     result = self.map_type_with_alias(
                         distribution_type,
                         &mut |c: &mut Checker, t: TypeId| -> TypeId {
+                            let skip = tag.is_some_and(|tag| c.has_other_tag(t, tag));
+                            if skip && let Some(count) = other_tag {
+                                c.instantiation_count += count;
+                                return c.never_type;
+                            }
+                            let count = c.instantiation_count;
                             let prepended = c.prepend_type_mapping(check_type, t, new_mapper);
-                            c.get_conditional_type(
+                            let result = c.get_conditional_type(
                                 root,
                                 prepended,
                                 for_constraint,
                                 TypeAliasId::NIL,
-                            )
+                            );
+                            if skip {
+                                debug_assert!(result == c.never_type);
+                                other_tag = Some(c.instantiation_count.wrapping_sub(count));
+                            }
+                            result
                         },
                         alias,
                     );
@@ -381,6 +399,68 @@ impl Checker {
             return result;
         }
         t
+    }
+
+    /// For `T extends I<.., "a", ..> ? X : never` with an interface `I`: `I`,
+    /// the place of the literal, and the literal.
+    // PERF (fast mode only, not in Go): when `I` has a required property of
+    // that type parameter, a member `I<.., "b", ..>` of a union `T` is not
+    // assignable, whatever is inferred for the other arguments. So
+    // `get_conditional_type_instantiation_combined` takes `never` for it and
+    // makes no types (an RPC group of n members asks n * n such pairs). The
+    // default mode makes them, because Go counts them.
+    fn tag_of_extends_type(
+        &mut self,
+        root: ConditionalRootId,
+        mapper: MapperId,
+    ) -> Option<(TypeId, usize, TypeId)> {
+        let extends_type = root.extends_type();
+        let never = skip_type_parentheses(root.node().false_type()).kind();
+        if !crate::fast_mode::enabled()
+            || never != SyntaxKind::NeverKeyword
+            || !extends_type.object_flags().intersects(ObjectFlags::REFERENCE)
+        {
+            return None;
+        }
+        let target = extends_type.target();
+        if !target
+            .object_flags()
+            .intersects(ObjectFlags::CLASS_OR_INTERFACE)
+        {
+            return None;
+        }
+        let arguments = self.get_type_arguments(extends_type);
+        for (i, tp) in target
+            .as_interface_type()
+            .type_parameters()
+            .into_iter()
+            .enumerate()
+        {
+            let tag = self.get_mapped_type(arguments[i], mapper);
+            if tag.flags().intersects(TypeFlags::STRING_LITERAL)
+                && self
+                    .get_properties_of_type(target)
+                    .into_iter()
+                    .any(|p| {
+                        !p.flags().intersects(SymbolFlags::OPTIONAL)
+                            && self.get_type_of_symbol(p) == tp
+                    })
+            {
+                return Some((target, i, self.get_regular_type_of_literal_type(tag)));
+            }
+        }
+        None
+    }
+
+    /// Whether `t` is a reference to the interface of `tag`
+    /// (`tag_of_extends_type`) with another literal.
+    fn has_other_tag(&mut self, t: TypeId, tag: (TypeId, usize, TypeId)) -> bool {
+        let (target, i, tag) = tag;
+        t.object_flags().intersects(ObjectFlags::REFERENCE) && t.target() == target && {
+            let other = self.get_type_arguments(t)[i];
+            other.flags().intersects(TypeFlags::STRING_LITERAL)
+                && self.get_regular_type_of_literal_type(other) != tag
+        }
     }
 
     // Go: checker/checker.go:23044 cloneTypeParameter
