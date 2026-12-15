@@ -4,7 +4,7 @@
 //!
 //! A type gets its shape from a macro of `goport_cell::shape`, or from
 //! `json_struct!` here. A type with a shape has the traits `MarshalerTo`,
-//! `UnmarshalerFrom` and `IsZero`.
+//! `UnmarshalerFrom`.
 
 use crate::frontend::json::{
     JsonDecoder, JsonError, JsonToken, append_json_quote, json_unmarshal_dyn,

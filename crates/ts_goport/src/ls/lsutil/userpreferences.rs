@@ -2,7 +2,7 @@ use crate::ls::lsutil::prelude::*;
 
 use crate::flags_macros::go_enum;
 use crate::frontend::json::{
-    JsonDecoder, JsonError, MarshalerTo, UnmarshalerFrom, json_unmarshal_decode,
+    JsonDecoder, JsonError, MarshalerTo, json_unmarshal_decode,
 };
 use crate::frontend::json_shape::{Custom, Json};
 use crate::modulespecifiers::{
@@ -489,34 +489,6 @@ impl FieldValue {
             FieldValue::WorkspaceSymbolsScope(v) => v.0.to_string(),
             FieldValue::String(v) => v.clone(),
             _ => format!("<{:?} Value>", self.type_()),
-        }
-    }
-
-    // PORT: Go `reflect.Value.IsZero`. An empty `Vec` stands for a nil slice
-    // (see the file note).
-    fn is_zero(&self) -> bool {
-        match self {
-            FieldValue::Tristate(v) => *v == Tristate::Unknown,
-            FieldValue::IndentStyle(v) => v.0 == 0,
-            FieldValue::SemicolonPreference(v) => v.0.is_empty(),
-            FieldValue::QuotePreference(v) => v.0.is_empty(),
-            FieldValue::JsxAttributeCompletionStyle(v) => v.0.is_empty(),
-            FieldValue::IncludeInlayParameterNameHints(v) => v.0.is_empty(),
-            FieldValue::OrganizeImportsSort(v) => v.0 == 0,
-            FieldValue::OrganizeImportsCollation(v) => !v.0,
-            FieldValue::OrganizeImportsCaseFirst(v) => v.0 == 0,
-            FieldValue::OrganizeImportsTypeOrder(v) => v.0 == 0,
-            FieldValue::ImportModuleSpecifierPreference(v) => {
-                *v == ImportModuleSpecifierPreference::None
-            }
-            FieldValue::ImportModuleSpecifierEndingPreference(v) => {
-                *v == ImportModuleSpecifierEndingPreference::None
-            }
-            FieldValue::WorkspaceSymbolsScope(v) => v.0.is_empty(),
-            FieldValue::Int(v) => *v == 0,
-            FieldValue::String(v) => v.is_empty(),
-            FieldValue::Bool(v) => !*v,
-            FieldValue::StringSlice(v) => v.is_empty(),
         }
     }
 }

@@ -1,6 +1,5 @@
 //! Go `core` and `ast` pieces that only the frontend needs.
 
-use crate::frontend::json_ext::unmarshal_struct_fields;
 use crate::frontend::prelude::*;
 
 // Go: core/options_generated.go:853 TypeAcquisition (ts#64457 generates it)

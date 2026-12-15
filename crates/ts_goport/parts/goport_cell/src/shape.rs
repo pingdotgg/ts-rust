@@ -1275,6 +1275,12 @@ impl<F: Format> Owned<F> {
         (self.id == TypeId::of::<T>()).then(|| unsafe { self.p.cast::<T>().as_mut() })
     }
 
+    /// The value, if it is a `T`.
+    #[must_use]
+    pub fn into_value<T: Default + 'static>(mut self) -> Option<T> {
+        self.downcast_mut().map(std::mem::take)
+    }
+
     #[must_use]
     pub fn as_ref(&self) -> Ref<'_, F> {
         Ref {

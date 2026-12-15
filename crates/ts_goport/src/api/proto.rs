@@ -23,7 +23,7 @@ use crate::frontend::json::{
     JsonDecoder, JsonError, JsonToken, MarshalerTo, append_json_quote, json_unmarshal_decode,
 };
 use crate::frontend::json_ext::{
-    self, AnyType, AnyValue, ErrorPos, JsonValue, LspAny, SemanticError, unmarshal_root_dyn,
+    AnyType, AnyValue, ErrorPos, JsonValue, LspAny, SemanticError, unmarshal_root_dyn,
 };
 use crate::frontend::json_map::JsonMapKey;
 use crate::frontend::json_shape::{self, Custom, Json, OMIT_EMPTY};
@@ -32,7 +32,7 @@ use crate::gostd::{GoError, errors, strconv};
 use crate::ls::lsconv;
 use crate::lsp::lsproto;
 use crate::project;
-use goport_cell::shape::{Mut, Ref};
+use goport_cell::shape::Ref;
 use goport_util::json_struct;
 use std::borrow::Cow;
 use std::sync::LazyLock;

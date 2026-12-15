@@ -11,6 +11,7 @@ use crate::lsp::lsproto::prelude::*;
 
 use crate::frontend::bundled::is_bundled;
 use crate::frontend::json_map::JsonMapKey;
+use crate::frontend::json_shape::write_object;
 use std::marker::PhantomData;
 
 // Go: lsp.go:17 DocumentUri
@@ -322,13 +323,14 @@ impl Custom<Json> for Registration {
                 "exactly one element of RegisterOptions should be set".to_string(),
             );
         };
-        let mut first = true;
-        write_object_start(enc);
-        marshal_field(enc, &mut first, "id", &self.id)?;
-        marshal_field(enc, &mut first, "method", &method.to_string())?;
-        marshal_field_dyn(enc, &mut first, "registerOptions", options)?;
-        write_object_end(enc);
-        Ok(())
+        write_object(
+            enc,
+            &[
+                ("id", 0, Ref::new(&self.id)),
+                ("method", 0, Ref::new(&method.to_string())),
+                ("registerOptions", 0, options),
+            ],
+        )
     }
 
     // Go: (s *Registration) UnmarshalJSONFrom

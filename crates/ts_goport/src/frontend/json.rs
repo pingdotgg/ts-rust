@@ -28,9 +28,9 @@
 //! method does). `json_ext` has the v2 `SemanticError` texts for the LSP and
 //! API types.
 
-use crate::frontend::json_shape::{self, Custom, Json, Shaped};
+use crate::frontend::json_shape::{self, Json, Shaped};
 use crate::frontend::prelude::*;
-use goport_cell::shape::{Mut, Ref, ShapeRef};
+use goport_cell::shape::{Mut, Ref};
 use std::borrow::Cow;
 
 /// Go JSON v2 `*json.SemanticError` / `*jsontext.SyntacticError`.
@@ -1441,70 +1441,63 @@ fn append_json_quote_with(enc: &mut String, s: &str, replace_invalid: bool) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     // GO_STRING_MARKER (U+FDD0) is EF B7 90. 0xEF is always a lead byte.
     const MARKER: &[u8] = "\u{FDD0}".as_bytes();
+    // PERF: most text needs no escape. A block of 64 bytes is tested at once:
+    // the fold has no exit, so it compiles to vector compares.
+    const BLOCK: usize = 64;
     let bytes = s.as_bytes();
     enc.reserve(s.len() + 2); // Go: slices.Grow(dst, len(src)+2)
     enc.push('"');
     let mut run = 0; // first byte not yet copied
     let mut i = 0;
+    let mut tested = 0; // end of the last tested block
     while i < bytes.len() {
-        let b = bytes[i];
-        let special = b < 0x20
-            || b == b'"'
-            || b == b'\\'
-            || (b == MARKER[0] && bytes[i..].starts_with(MARKER));
-        if !special {
-            i += 1;
-            continue;
+        if i >= tested {
+            tested = i + BLOCK;
+            if let Some(block) = bytes.get(i..tested)
+                && !block.iter().fold(false, |found, &b| {
+                    found | (b < 0x20) | (b == b'"') | (b == b'\\') | (b == MARKER[0])
+                })
+            {
+                i = tested;
+                continue;
+            }
         }
+        let b = bytes[i];
+        let escape = match b {
+            b'"' => "\\\"",
+            b'\\' => "\\\\",
+            0x08 => "\\b",
+            0x0C => "\\f",
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            b'\t' => "\\t",
+            b if b < 0x20 => "\\u00",
+            b if b == MARKER[0] && bytes[i..].starts_with(MARKER) => "",
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
         enc.push_str(&s[run..i]); // i is a char boundary: b is ASCII or a lead byte
-        match b {
-            b'"' => {
-                enc.push_str("\\\"");
-                i += 1;
+        enc.push_str(escape);
+        if escape.is_empty() {
+            // The marker: same unit handling as the old code.
+            let (unit, size) = go_unit_at(s, i);
+            match unit {
+                GoUnit::InvalidByte(_) | GoUnit::Surrogate(_) if replace_invalid => {
+                    for _ in 0..unit.go_len() {
+                        enc.push(char::REPLACEMENT_CHARACTER);
+                    }
+                }
+                _ => enc.push_str(&s[i..i + size]),
             }
-            b'\\' => {
-                enc.push_str("\\\\");
-                i += 1;
-            }
-            0x08 => {
-                enc.push_str("\\b");
-                i += 1;
-            }
-            0x0C => {
-                enc.push_str("\\f");
-                i += 1;
-            }
-            b'\n' => {
-                enc.push_str("\\n");
-                i += 1;
-            }
-            b'\r' => {
-                enc.push_str("\\r");
-                i += 1;
-            }
-            b'\t' => {
-                enc.push_str("\\t");
-                i += 1;
-            }
-            b if b < 0x20 => {
-                enc.push_str("\\u00");
+            i += size; // old code: skip c, then chars.next() when size > 3
+        } else {
+            if escape.len() > 2 {
                 enc.push(char::from(HEX[usize::from(b >> 4)]));
                 enc.push(char::from(HEX[usize::from(b & 0xF)]));
-                i += 1;
             }
-            _ => {
-                // The marker: same unit handling as the old code.
-                let (unit, size) = go_unit_at(s, i);
-                match unit {
-                    GoUnit::InvalidByte(_) | GoUnit::Surrogate(_) if replace_invalid => {
-                        for _ in 0..unit.go_len() {
-                            enc.push(char::REPLACEMENT_CHARACTER);
-                        }
-                    }
-                    _ => enc.push_str(&s[i..i + size]),
-                }
-                i += size; // old code: skip c, then chars.next() when size > 3
-            }
+            i += 1;
         }
         run = i;
     }
@@ -2177,6 +2170,7 @@ pub fn json_new_port_form_decoder(r: &[u8]) -> JsonDecoder<'_> {
 #[cfg(test)]
 mod marshal_depth_tests {
     use super::*;
+    use crate::frontend::json_shape::Custom;
 
     /// A value that writes `self.0` nested arrays, with a string that holds
     /// brackets in the middle.
@@ -2339,6 +2333,7 @@ mod syntax_error_tests {
 #[cfg(test)]
 mod marshal_indent_tests {
     use super::*;
+    use crate::frontend::json_shape::Custom;
 
     // Expected values come from Go JSON v2 `json.Marshal` with
     // `jsontext.WithIndentPrefix` and `jsontext.WithIndent`.

@@ -8,7 +8,6 @@
 //! `UnmarshalJSON` methods are kept as `marshal_json` / `unmarshal_json` and
 //! the `Custom` impls call them.
 
-use crate::jsonrpc::prelude::*;
 
 use crate::frontend::json::{JsonDecoder, JsonError, MarshalerTo, json_marshal, json_unmarshal};
 use crate::frontend::json_ext::{AnyValue, JsonValue, LspAny, write_value};

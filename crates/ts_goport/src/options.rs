@@ -6,8 +6,6 @@
 //! `ScriptKind`) are defined in `crate::flags` with the Go values. Their Go
 //! methods are added here as inherent impls.
 
-use crate::frontend::json::{JsonDecoder, JsonError, MarshalerTo, UnmarshalerFrom};
-use crate::frontend::json_ext::{IsZero, SemanticError};
 use crate::frontend::tspath;
 use crate::prelude::*;
 

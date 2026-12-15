@@ -348,7 +348,7 @@ impl Reader for LspReader {
         // "json: cannot unmarshal JSON object into Go lsproto.Message: "
         // text, and stays in the chain for `errors.Is`.
         if let Err(err) =
-            json_ext::unmarshal_json_method::<lsproto::Message>(&data, |d| req.unmarshal_json(d))
+            json_ext::unmarshal_json_method(&data, "lsproto.Message", |d| req.unmarshal_json(d))
         {
             if errors::is(&err, &errors::from_value(ErrorCode::INVALID_PARAMS)) {
                 return (

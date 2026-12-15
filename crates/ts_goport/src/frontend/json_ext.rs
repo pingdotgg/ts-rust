@@ -4,26 +4,18 @@
 //! Behavior reference: `github.com/go-json-experiment/json`
 //! v0.0.0-20260601182631-00ed12fed2a6 (`arshal_default.go`,
 //! `arshal_any.go`, `jsontext/encode.go`, `jsontext/state.go`,
-//! `internal/jsonwire`). Go reflects over types; each Rust type here has a
-//! hand-written `MarshalerTo` / `UnmarshalerFrom` with the same default rules.
+//! `internal/jsonwire`). Go reflects over types; here `json_shape` reads the
+//! table of a type. This file has the number, string and `any` arshalers that
+//! it calls, the error texts and the raw values.
 //!
-//! Impls that already exist and are not added again: `json.rs` (String,
-//! bool, f64 unmarshal; `FxHashMap<String, V>` unmarshal; str, String, bool,
-//! `[T]`, `Vec<T>`, `IndexMap<String, V>` marshal) and `packagejson.rs`
-//! (`IndexMap<String, V>` unmarshal, Go `collections.OrderedMap` rules).
-//! `IndexMap<DocumentUri, V>` lives in `lsp/lsproto/lsp.rs`.
-//!
-//! Unmarshal errors of the arshalers here are Go v2 `SemanticError` texts
-//! (see `SemanticError`). The JSON pointer is added by `unmarshal_root`; an
-//! error that reaches the caller through `json.rs` `json_unmarshal` has no
-//! pointer. The `json.rs` impls keep their own texts, except that their kind
-//! errors (a string, a boolean or a number of the wrong kind) use
-//! `unmarshal_kind_error`.
+//! Unmarshal errors are Go v2 `SemanticError` texts (see `SemanticError`).
+//! The JSON pointer is added by `unmarshal_root`; an error that reaches the
+//! caller through `json.rs` `json_unmarshal` has no pointer.
 //!
 //! PORT: integer arshalers do not port the stringified form that v2 uses
 //! for integer map keys (no LSP type has integer keys).
 
-use crate::frontend::json_shape::{self, Custom, Json, Shaped};
+use crate::frontend::json_shape::{self, Custom, Json};
 use crate::frontend::prelude::*;
 
 use goport_cell::shape::{Mut, Ref};
@@ -82,16 +74,6 @@ impl AsRef<[u8]> for JsonValue {
     }
 }
 
-/// Go `omitzero` test (`reflect.Value.IsZero`, or a type's `IsZero`
-/// method).
-pub trait IsZero: Shaped<Json> {
-    #[inline(always)]
-    fn is_zero(&self) -> bool {
-        json_shape::is_zero(Ref::new(self))
-    }
-}
-impl<T: Shaped<Json>> IsZero for T {}
-
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
@@ -111,13 +93,6 @@ fn is_ws(c: u8) -> bool {
 fn skip_ws(data: &[u8], mut p: usize) -> usize {
     while p < data.len() && is_ws(data[p]) {
         p += 1;
-    }
-    p
-}
-
-fn skip_ws_back(data: &[u8], mut p: usize) -> usize {
-    while p > 0 && is_ws(data[p - 1]) {
-        p -= 1;
     }
     p
 }
@@ -499,14 +474,15 @@ pub fn unmarshal_read_value_dyn(data: &[u8], v: Mut<'_, Json>) -> Result<(), Jso
 /// method (arshal_methods.go:282); `unmarshal_json` is the method. The raw
 /// value is read first, so a syntax error comes back as it is. An error of
 /// the method is wrapped in a `SemanticError` for the JSON kind of the value
-/// and the Go type of `T`, and stays in the error chain.
+/// and the Go type `go_type` (`T`), and stays in the error chain.
 ///
 /// Used for `lsproto.Message` (lsp server.go:121 `json.Unmarshal(data, req)`).
 ///
 /// PORT: Go collapses a `SemanticError` that the method returns into the
 /// outer one; no port method returns one.
-pub fn unmarshal_json_method<T: ?Sized>(
+pub fn unmarshal_json_method(
     data: &[u8],
+    go_type: &str,
     unmarshal_json: impl FnOnce(&[u8]) -> Result<(), crate::gostd::GoError>,
 ) -> Result<(), crate::gostd::GoError> {
     let mut dec = JsonDecoder::new(data, JsonOptions::default());
@@ -518,7 +494,7 @@ pub fn unmarshal_json_method<T: ?Sized>(
             ..SemanticError::after(
                 val.first().map_or(0, |&c| normalize_kind(c)),
                 "",
-                &go_type_name::<T>(),
+                go_type,
                 &err.error(),
             )
         };
@@ -632,74 +608,6 @@ fn stack_pointer(stack: &[StackEntry], pos: ErrorPos) -> String {
     b
 }
 
-/// Go `reflect.Type.String()` of the Go type that the Rust type `T` stands
-/// for: api, lsproto and project types get their package name, `Vec<T>` is `[]T`,
-/// `Option<T>` is `*T`, `Box<T>` is `T`, a map is `map[K]V`, and the Rust
-/// number types are the Go ones of the same size.
-///
-/// PORT: built from `std::any::type_name`. A Go slice of pointers (`[]*T`)
-/// prints as `[]T`.
-#[must_use]
-pub fn go_type_name<T: ?Sized>() -> String {
-    go_type_string(std::any::type_name::<T>())
-}
-
-/// `go_type_name` of the Rust type that `rust` (`std::any::type_name`) names.
-/// Error paths take the name as a string so that they are not generic.
-pub fn go_type_string(rust: &str) -> String {
-    let (path, args) = match rust.find('<') {
-        Some(i) if rust.ends_with('>') => {
-            (&rust[..i], split_type_args(&rust[i + 1..rust.len() - 1]))
-        }
-        _ => (rust, Vec::new()),
-    };
-    let name = path.rsplit("::").next().unwrap_or(path);
-    match (name, args.as_slice()) {
-        ("Vec", [t]) => format!("[]{}", go_type_string(t)),
-        ("Option", [t]) => format!("*{}", go_type_string(t)),
-        ("Box", [t]) => go_type_string(t),
-        ("IndexMap" | "HashMap", [k, v, ..]) => {
-            format!("map[{}]{}", go_type_string(k), go_type_string(v))
-        }
-        ("bool", []) => "bool".to_string(),
-        ("u8", []) => "uint8".to_string(),
-        ("u32", []) => "uint32".to_string(),
-        ("u64", []) => "uint64".to_string(),
-        ("usize", []) => "uint".to_string(),
-        ("i32", []) => "int32".to_string(),
-        ("i64", []) => "int64".to_string(),
-        ("isize", []) => "int".to_string(),
-        ("f64", []) => "float64".to_string(),
-        ("String" | "str", []) => "string".to_string(),
-        ("LspAny", []) => "interface {}".to_string(),
-        _ if path.contains("::lsproto::") => format!("lsproto.{name}"),
-        _ if path.contains("::api::") => format!("api.{name}"),
-        // Go package project (project.ID, project.SyntheticProjectID).
-        _ if path.rsplit("::").nth(1) == Some("project") => format!("project.{name}"),
-        _ => name.to_string(),
-    }
-}
-
-// The top-level arguments of a generic Rust type name ("A, B<C, D>").
-fn split_type_args(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0;
-    for (i, c) in s.char_indices() {
-        match c {
-            '<' | '(' | '[' => depth += 1,
-            '>' | ')' | ']' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                out.push(s[start..i].trim());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(s[start..].trim());
-    out
-}
-
 // Go: jsonwire/decode.go:593 ParseUint
 // ParseUint parses b as a decimal unsigned integer according to
 // a strict subset of the JSON number grammar, returning the value if valid.
@@ -787,30 +695,6 @@ pub(super) fn unmarshal_uint(
         }
         _ => Err(unmarshal_kind_error(k, go_type)),
     }
-}
-
-/// Go v2 uint arshaler for a Go named uint type such as `api.SnapshotID`:
-/// errors name `go_type`. The Go size is the size of `U`.
-pub fn unmarshal_uint_as<U: TryFrom<u64>>(
-    dec: &mut JsonDecoder<'_>,
-    go_type: &str,
-) -> Result<U, JsonError> {
-    let bits = u32::try_from(std::mem::size_of::<U>() * 8).unwrap_or(64);
-    let n = unmarshal_uint(dec, bits, go_type)?;
-    // `unmarshal_uint` checked the range.
-    U::try_from(n).map_err(|_| unmarshal_kind_error(b'0', go_type))
-}
-
-/// Go v2 int arshaler for a Go named int type such as `lsproto.LogVerbosity`:
-/// errors name `go_type`. The Go size is the size of `I`.
-pub fn unmarshal_int_as<I: TryFrom<i64>>(
-    dec: &mut JsonDecoder<'_>,
-    go_type: &str,
-) -> Result<I, JsonError> {
-    let bits = u32::try_from(std::mem::size_of::<I>() * 8).unwrap_or(64);
-    let n = unmarshal_int(dec, bits, go_type)?;
-    // `unmarshal_int` checked the range.
-    I::try_from(n).map_err(|_| unmarshal_kind_error(b'0', go_type))
 }
 
 /// Go v2 string arshaler (arshal_default.go:257) for a Go named string type
@@ -1372,123 +1256,6 @@ pub fn quote_rune(b: &[u8]) -> String {
     match r {
         Some(r) => crate::gostd::strconv::quote_rune(r),
         None => format!("'\\x{first:x}'"),
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Struct helpers (for hand-written and generated arshalers)
-// ---------------------------------------------------------------------------
-
-/// Go v2 struct marshal: `{`.
-pub fn write_object_start(enc: &mut String) {
-    enc.push('{');
-}
-
-/// Go v2 struct marshal: `}`.
-pub fn write_object_end(enc: &mut String) {
-    enc.push('}');
-}
-
-/// Writes one struct field (`"name":value`), with a comma before every
-/// field but the first. The body is `marshal_field_dyn`: the marshaler of
-/// `T` is one function that every struct shares, not a copy inlined into
-/// each struct.
-#[inline(always)]
-pub fn marshal_field<T: MarshalerTo>(
-    enc: &mut String,
-    first: &mut bool,
-    name: &str,
-    value: &T,
-) -> Result<(), JsonError> {
-    marshal_field_dyn(enc, first, name, Ref::new(value))
-}
-
-/// `marshal_field` of a value whose type is erased: one copy for all types.
-#[inline(never)]
-pub fn marshal_field_dyn(
-    enc: &mut String,
-    first: &mut bool,
-    name: &str,
-    value: Ref<'_, Json>,
-) -> Result<(), JsonError> {
-    if !*first {
-        enc.push(',');
-    }
-    *first = false;
-    append_json_quote(enc, name);
-    enc.push(':');
-    json_shape::write(value, enc)
-}
-
-/// A field with Go `omitzero`: skipped when the value is zero.
-pub fn marshal_field_omitzero<T: MarshalerTo + IsZero>(
-    enc: &mut String,
-    first: &mut bool,
-    name: &str,
-    value: &T,
-) -> Result<(), JsonError> {
-    if value.is_zero() {
-        return Ok(());
-    }
-    marshal_field_dyn(enc, first, name, Ref::new(value))
-}
-
-/// An optional field (Go `*T` with `omitzero`): skipped when `None`.
-pub fn marshal_opt_field<T: MarshalerTo>(
-    enc: &mut String,
-    first: &mut bool,
-    name: &str,
-    value: &Option<T>,
-) -> Result<(), JsonError> {
-    match value {
-        None => Ok(()),
-        Some(v) => marshal_field_dyn(enc, first, name, Ref::new(v)),
-    }
-}
-
-/// Go v2 default struct unmarshal (arshal_default.go:1283
-/// makeStructArshaler) without reflection. `null` returns `Ok(false)` and
-/// the caller sets the zero value. An object calls `field` for each member
-/// name in input order; `field` decodes the value and returns `true`, or
-/// returns `false` for an unknown name, which is then skipped. Names match
-/// exactly. Any other kind is an error after its first token.
-/// The body is `unmarshal_struct_fields_dyn`, so each struct adds only its
-/// `field` function.
-#[inline(always)]
-pub fn unmarshal_struct_fields(
-    dec: &mut JsonDecoder<'_>,
-    go_type: &str,
-    mut field: impl FnMut(&str, &mut JsonDecoder<'_>) -> Result<bool, JsonError>,
-) -> Result<bool, JsonError> {
-    unmarshal_struct_fields_dyn(dec, go_type, &mut field)
-}
-
-/// `unmarshal_struct_fields` with a `field` function whose type is erased:
-/// one copy for all structs.
-#[inline(never)]
-pub fn unmarshal_struct_fields_dyn(
-    dec: &mut JsonDecoder<'_>,
-    go_type: &str,
-    field: &mut dyn FnMut(&str, &mut JsonDecoder<'_>) -> Result<bool, JsonError>,
-) -> Result<bool, JsonError> {
-    let tok = dec.read_token()?;
-    match tok {
-        JsonToken::Null => Ok(false),
-        JsonToken::BeginObject => {
-            while dec.peek_kind() != b'}' {
-                let JsonToken::String(name) = dec.read_token()? else {
-                    unreachable!("object member names are strings")
-                };
-                if !field(&name, dec)? {
-                    dec.skip_value()?;
-                }
-            }
-            dec.read_token()?;
-            Ok(true)
-        }
-        // Go `newUnmarshalErrorAfterWithSkipping` skips the rest of the
-        // value only with legacy semantics.
-        _ => Err(unmarshal_kind_error(tok.kind(), go_type)),
     }
 }
 
