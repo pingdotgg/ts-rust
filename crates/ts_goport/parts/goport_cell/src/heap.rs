@@ -1010,6 +1010,11 @@ impl Bump {
         self.end.set(mark.end);
     }
 
+    /// `rewind` of all objects.
+    pub fn clear(&self) {
+        self.rewind(Bump::new().mark());
+    }
+
     /// The bytes that this owner holds.
     #[must_use]
     pub fn bytes(&self) -> usize {

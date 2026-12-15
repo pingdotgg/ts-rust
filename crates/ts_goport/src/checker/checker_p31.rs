@@ -681,7 +681,7 @@ impl Checker {
         }
         // With a type of `left` and its resolved symbol, all this can do is to mark that symbol,
         // and only an alias can be marked.
-        let resolved = self.symbol_node_links.get(left).resolved_symbol;
+        let resolved = self.linked_symbol(left);
         if parent_type.is_some()
             && resolved.is_some()
             && !is_non_local_alias(resolved, SymbolFlags::VALUE)
@@ -1253,7 +1253,7 @@ impl Checker {
                 // (because the const enum value will not be inlined), or if (2) the alias is an export
                 // of a const enum declaration that will be preserved.
                 // PERF: A marked alias needs no test: they have no effect, and one walks to the root.
-                if !self.alias_symbol_links.get(symbol).referenced
+                if !self.find_alias_symbol_links(symbol).referenced()
                     && (self.compiler_options.get_isolated_modules()
                         || self.compiler_options.should_preserve_const_enums()
                             && is_export_or_export_expression(location)
