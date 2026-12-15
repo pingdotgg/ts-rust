@@ -218,8 +218,15 @@ impl Node {
         id
     }
 
-    /// `id`, or 0 when nothing asked for it: then no side table has an entry
-    /// for this node.
+    /// Gives a new node its id before a first `id` asks for it. PERF: that
+    /// needs a locked instruction, because other threads know the node then.
+    #[inline]
+    pub fn give_id(self) {
+        raw::store32(self.bits(), ID, ID_BLOCK.with(|block| NODE_IDS.next(block)));
+    }
+
+    /// `id`, or 0 when it has none: then no side table has an entry for this
+    /// node.
     #[inline(always)]
     #[must_use]
     pub fn known_id(self) -> u32 {

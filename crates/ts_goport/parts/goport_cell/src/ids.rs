@@ -30,32 +30,42 @@ impl Ids {
         Self(AtomicU32::new(BLOCK))
     }
 
-    /// The id of object `h`, which the word at `offset` holds. When it has
-    /// none, it gets the next id of `block`.
+    /// The next id of `block`, for an object without an id that no other
+    /// thread knows.
     ///
     /// # Panics
     ///
     /// When all 4 G ids are used: two objects with one id would mix their
     /// data.
+    #[inline]
+    pub fn next(&self, block: &IdBlock) -> u32 {
+        let (mut next, mut left) = block.get();
+        if left == 0 {
+            (next, left) = self.next_block();
+        }
+        block.set((next + 1, left - 1));
+        next
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn next_block(&self) -> (u32, u32) {
+        let next = self.0.fetch_add(BLOCK, Ordering::Relaxed);
+        if next == 0 {
+            // The next call must stop here too.
+            self.0.store(0, Ordering::Relaxed);
+            panic!("all ids are used");
+        }
+        (next, BLOCK)
+    }
+
+    /// The id of object `h`, which the word at `offset` holds. When it has
+    /// none, it gets the next id of `block`. An id that loses the race of two
+    /// threads is not used.
     #[cold]
     #[inline(never)]
     pub fn give(&self, block: &IdBlock, h: u32, offset: usize) -> u32 {
-        let (mut next, mut left) = block.get();
-        if left == 0 {
-            next = self.0.fetch_add(BLOCK, Ordering::Relaxed);
-            if next == 0 {
-                // The next call must stop here too.
-                self.0.store(0, Ordering::Relaxed);
-                panic!("all ids are used");
-            }
-            left = BLOCK;
-        }
-        let id = raw::publish32(h, offset, next);
-        if id == next {
-            (next, left) = (next + 1, left - 1);
-        }
-        block.set((next, left));
-        id
+        raw::publish32(h, offset, self.next(block))
     }
 }
 
