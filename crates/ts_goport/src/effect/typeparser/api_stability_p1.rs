@@ -429,6 +429,15 @@ mod tests {
     use super::*;
     use crate::frontend::parser::{SourceFileParseOptions, parse_source_file};
 
+    fn stability_tag_of_declaration(declaration: Node) -> &'static str {
+        match stability_of_declaration_tag(declaration) {
+            Some(ApiStabilityLevel::Stable) => "stable",
+            Some(ApiStabilityLevel::Unstable) => "unstable",
+            Some(ApiStabilityLevel::Experimental) => "experimental",
+            None => "",
+        }
+    }
+
     fn parse_root(file_name: &str, source: &'static str, kind: ScriptKind) -> Node {
         let opts = SourceFileParseOptions {
             file_name: file_name.to_string(),
@@ -611,9 +620,9 @@ mod tests {
             ("K", "unstable"),
             ("m", "experimental"),
         ];
-        let want: Vec<(String, String)> = want
-            .iter()
-            .map(|(name, tag)| (name.to_string(), tag.to_string()))
+        let want: Vec<(String, &str)> = want
+            .into_iter()
+            .map(|(name, tag)| (name.to_string(), tag))
             .collect();
         assert_eq!(got, want);
     }

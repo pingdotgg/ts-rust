@@ -2,7 +2,7 @@
 
 use crate::effect::layergraph::*;
 use crate::effect::ls::prelude::*;
-use crate::effect::ls::refactors::functions::replace_expression_via_statement;
+use crate::effect::ls::refactors::effect_gen_to_fn::replace_expression_via_statement;
 use crate::gostd::slices::sort_slice;
 
 /// Composes layers. The first step makes `[layers] as any as Layer.Layer<A>`,

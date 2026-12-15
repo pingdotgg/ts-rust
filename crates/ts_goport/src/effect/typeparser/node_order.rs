@@ -231,7 +231,7 @@ mod tests {
         let order = NodeOrder::build(sf);
         // Pre-order with a skip: the subtree of each call is skipped.
         let mut seen = Vec::new();
-        order.walk_preorder(|n| {
+        order.walk_preorder(&mut |n| {
             seen.push(n);
             if n.kind() == SyntaxKind::CallExpression {
                 Walk::SkipChildren

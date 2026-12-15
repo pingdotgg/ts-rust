@@ -247,31 +247,29 @@ mod tests {
         };
         let sf = parse_source_file(&opts, text, ScriptKind::TS).root;
         let pos = text.find("gen(").expect("a gen call") as i32;
-        let call = astnav::get_token_at_position(sf, pos).parent();
+        let call = crate::astnav::get_token_at_position(sf, pos).parent();
         assert_eq!(call.kind(), SyntaxKind::CallExpression);
         let generator_function = call.arguments().at(0);
-        let parsed = EffectGenParsed {
-            func_node: call.parent(),
+        let generator = EffectGenCallResult {
+            call,
             // typeparser EffectGenCall gives no module for a named import.
-            gen_call: EffectGenCallResult {
-                call,
-                effect_module: Node::NIL,
-                options_node: Node::NIL,
-                generator_function,
-                body: generator_function.body(),
-                pipe_arguments: Vec::new(),
-            },
-            pipe_args: Vec::new(),
+            effect_module: Node::NIL,
+            options_node: Node::NIL,
+            generator_function,
+            body: generator_function.body(),
+            pipe_arguments: List::NIL,
         };
-        let fn_name = get_function_like_name(parsed.func_node);
-        let mut tracker = Tracker::new(change::new_tracker(
-            &crate::gostd::context::background(),
-            &crate::options::CompilerOptions::default(),
-            lsutil::FormatCodeSettings::default(),
-            lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| None),
-        ));
+        let mut tracker = Tracker::new(
+            sf,
+            change::new_tracker(
+                &crate::gostd::context::background(),
+                &crate::options::CompilerOptions::default(),
+                lsutil::FormatCodeSettings::default(),
+                lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, |_| None),
+            ),
+        );
         let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            replace_with_effect_fn(&mut tracker, sf, &parsed, &fn_name);
+            replace_with_effect_fn(&mut tracker, call.parent(), generator, &[]);
         }))
         .expect_err("Go panics");
         payload

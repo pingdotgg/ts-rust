@@ -1376,10 +1376,10 @@ mod tests {
 
     #[test]
     fn combine_safety_order() {
-        assert_eq!(combine_safety(Safe, Safe), Safe);
-        assert_eq!(combine_safety(Safe, Unknown), Unknown);
-        assert_eq!(combine_safety(Unknown, Recursive), Recursive);
-        assert_eq!(combine_safety(Recursive, Safe), Recursive);
+        assert_eq!(Safe.max(Safe), Safe);
+        assert_eq!(Safe.max(Unknown), Unknown);
+        assert_eq!(Unknown.max(Recursive), Recursive);
+        assert_eq!(Recursive.max(Safe), Recursive);
     }
 
     /// The computed names of an interface: `Symbol.iterator` is well known,
@@ -1391,17 +1391,9 @@ mod tests {
         );
         let members = root.statements().at(0).members();
         let expression = |i: usize| members.at(i).name().expression();
-        assert!(api_stability_well_known_symbol_name(expression(0)));
-        assert_eq!(
-            api_stability_well_known_symbol_display_name(expression(0)),
-            "[Symbol.iterator]"
-        );
+        assert_eq!(well_known_symbol(expression(0)), Some("[Symbol.iterator]"));
         for i in 1..4 {
-            assert!(!api_stability_well_known_symbol_name(expression(i)));
-            assert_eq!(
-                api_stability_well_known_symbol_display_name(expression(i)),
-                ""
-            );
+            assert_eq!(well_known_symbol(expression(i)), None);
         }
     }
 
@@ -1412,17 +1404,17 @@ mod tests {
         );
         let members = root.statements().at(0).members();
         assert_eq!(
-            declaration_annotation_node_of(members.at(0)).kind(),
+            annotation_of(members.at(0)).kind(),
             SyntaxKind::StringKeyword
         );
         assert_eq!(
-            declaration_annotation_node_of(members.at(1)).kind(),
+            annotation_of(members.at(1)).kind(),
             SyntaxKind::NumberKeyword
         );
-        assert!(declaration_annotation_node_of(members.at(2)).is_nil());
+        assert!(annotation_of(members.at(2)).is_nil());
         let alias = root.statements().at(1);
         assert_eq!(
-            declaration_annotation_node_of(alias).kind(),
+            annotation_of(alias).kind(),
             SyntaxKind::TypeReference
         );
         let parameters = alias.type_parameter_list().nodes();

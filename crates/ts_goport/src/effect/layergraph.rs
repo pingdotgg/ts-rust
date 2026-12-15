@@ -1046,6 +1046,7 @@ mod tests {
         LayerNode {
             node,
             display_node: node,
+            is_layer: true,
             provides: nil_types(num_provides),
             actual_provides: nil_types(num_provides),
             requires: nil_types(num_requires),

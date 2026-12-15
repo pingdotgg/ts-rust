@@ -2,7 +2,7 @@
 //! `async_await_to_gen_try_promise.go`, `async_await_to_fn.go` and
 //! `async_await_to_fn_try_promise.go`.
 
-use super::functions::*;
+use super::effect_gen_to_fn::*;
 use crate::effect::ls::prelude::*;
 use crate::ls::change::LeadingTriviaOption;
 
@@ -229,7 +229,10 @@ mod tests {
         };
         let sf = parse_source_file(&opts, text, ScriptKind::TS).root;
         let pos = text.find("async").expect("the async arrow") as i32;
-        let async_fn = find_async_function(astnav::get_token_at_position(sf, pos));
+        let token = crate::astnav::get_token_at_position(sf, pos);
+        let async_fn = find_async_function(std::iter::successors(Some(token), |node| {
+            Some(node.parent())
+        }));
         assert_eq!(async_fn.kind(), SyntaxKind::ArrowFunction);
         let mut tracker = Tracker::new(
             sf,
