@@ -931,7 +931,7 @@ impl Checker {
             let mut diagnostic = new_diagnostic_for_node(
                 error_location,
                 message,
-                args![declaration_name, suggestion_name],
+                args![declaration_name, &suggestion_name],
             );
             let value_declaration = suggestion.value_declaration();
             if value_declaration.is_some() {
@@ -1692,19 +1692,19 @@ impl Checker {
                 diagnostic = Some(new_diagnostic_for_node(
                     error_location,
                     diag::Block_scoped_variable_0_used_before_its_declaration,
-                    args![declaration_name],
+                    args![&declaration_name],
                 ));
             } else if result_flags.intersects(SymbolFlags::CLASS) {
                 diagnostic = Some(new_diagnostic_for_node(
                     error_location,
                     diag::Class_0_used_before_its_declaration,
-                    args![declaration_name],
+                    args![&declaration_name],
                 ));
             } else if result_flags.intersects(SymbolFlags::REGULAR_ENUM) {
                 diagnostic = Some(new_diagnostic_for_node(
                     error_location,
                     diag::Enum_0_used_before_its_declaration,
-                    args![declaration_name],
+                    args![&declaration_name],
                 ));
             } else {
                 debug_assert!(result_flags.intersects(SymbolFlags::CONST_ENUM));
@@ -1712,7 +1712,7 @@ impl Checker {
                     diagnostic = Some(new_diagnostic_for_node(
                         error_location,
                         diag::Enum_0_used_before_its_declaration,
-                        args![declaration_name],
+                        args![&declaration_name],
                     ));
                 }
             }

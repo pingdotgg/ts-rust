@@ -912,14 +912,14 @@ impl DefaultResolver {
                         diag::Module_name_0_was_successfully_resolved_to_1_with_Package_ID_2,
                         args![
                             module_name,
-                            result.resolved_file_name,
+                            &result.resolved_file_name,
                             result.package_id.string()
                         ],
                     );
                 } else {
                     trace_builder.write(
                         diag::Module_name_0_was_successfully_resolved_to_1,
-                        args![module_name, result.resolved_file_name],
+                        args![module_name, &result.resolved_file_name],
                     );
                 }
             } else {
@@ -1019,7 +1019,7 @@ impl DefaultResolver {
         if let Some(trace_builder) = trace_builder {
             trace_builder.borrow_mut().write(
                 diag::Auto_discovery_for_typings_is_enabled_in_project_0_Running_extra_resolution_pass_for_module_1_using_cache_location_2,
-                args![self.project_name, module_name, self.typings_location],
+                args![&self.project_name, module_name, &self.typings_location],
             );
         }
         let global_resolved = state.load_module_from_immediate_node_modules_directory(
@@ -1073,7 +1073,7 @@ impl Tracer {
                 diag::Type_reference_directive_0_was_successfully_resolved_to_1_with_Package_ID_2_primary_Colon_3,
                 args![
                     type_reference_directive_name,
-                    result.resolved_file_name,
+                    &result.resolved_file_name,
                     result.package_id.string(),
                     result.primary
                 ],
@@ -1083,7 +1083,7 @@ impl Tracer {
                 diag::Type_reference_directive_0_was_successfully_resolved_to_1_primary_Colon_2,
                 args![
                     type_reference_directive_name,
-                    result.resolved_file_name,
+                    &result.resolved_file_name,
                     result.primary
                 ],
             );
@@ -1162,7 +1162,7 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::Looking_up_in_node_modules_folder_initial_location_0,
-                self.containing_directory
+                &self.containing_directory
             );
             if !is_external_module_name_relative(&self.name) {
                 resolved = self
@@ -1207,7 +1207,7 @@ impl ResolutionState<'_> {
     pub fn mangle_scoped_package_name(&mut self, name: &str) -> String {
         let mangled = mangle_scoped_package_name(name);
         if self.tracer.is_some() && mangled != name {
-            trace_write!(self, diag::Scoped_package_detected_looking_in_0, mangled);
+            trace_write!(self, diag::Scoped_package_detected_looking_in_0, &mangled);
         }
         mangled
     }
@@ -1357,7 +1357,7 @@ impl ResolutionState<'_> {
                 trace_write!(
                     self,
                     diag::Skipping_module_0_that_looks_like_an_absolute_URI_target_file_types_Colon_1,
-                    self.name,
+                    &self.name,
                     self.extensions.string()
                 );
                 return self.create_resolved_module(None, false);
@@ -1365,7 +1365,7 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::Loading_module_0_from_node_modules_folder_target_file_types_Colon_1,
-                self.name,
+                &self.name,
                 self.extensions.string()
             );
             let resolved =
@@ -1477,7 +1477,7 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::Invalid_import_specifier_0_has_no_possible_resolutions,
-                self.name
+                &self.name
             );
             return continue_searching();
         }
@@ -1503,7 +1503,7 @@ impl ResolutionState<'_> {
             trace_write!(
                 self,
                 diag::X_package_json_scope_0_has_no_imports_defined,
-                scope.package_directory
+                &scope.package_directory
             );
             return continue_searching();
         }
@@ -1524,8 +1524,8 @@ impl ResolutionState<'_> {
         trace_write!(
             self,
             diag::Import_specifier_0_does_not_exist_in_package_json_scope_at_path_1,
-            self.name,
-            scope.package_directory
+            &self.name,
+            &scope.package_directory
         );
         continue_searching()
     }
@@ -1601,7 +1601,7 @@ impl ResolutionState<'_> {
             self,
             diag::Export_specifier_0_does_not_exist_in_package_json_scope_at_path_1,
             subpath,
-            package_info.package_directory
+            &package_info.package_directory
         );
         continue_searching()
     }
@@ -1720,7 +1720,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-                        scope.package_directory,
+                        &scope.package_directory,
                         module_name
                     );
                     return continue_searching();
@@ -1743,13 +1743,13 @@ impl ResolutionState<'_> {
                             diag::Using_0_subpath_1_with_target_2,
                             "imports",
                             key,
-                            combined_lookup
+                            &combined_lookup
                         );
                         trace_write!(
                             self,
                             diag::Resolving_module_0_from_1,
-                            combined_lookup,
-                            scope_containing_directory
+                            &combined_lookup,
+                            &scope_containing_directory
                         );
                         // PORT: Go restores `name` and `containingDirectory` with `defer`.
                         let name = std::mem::replace(&mut self.name, combined_lookup);
@@ -1775,7 +1775,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-                        scope.package_directory,
+                        &scope.package_directory,
                         module_name
                     );
                     return continue_searching();
@@ -1798,7 +1798,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-                        scope.package_directory,
+                        &scope.package_directory,
                         module_name
                     );
                     return continue_searching();
@@ -1813,7 +1813,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-                        scope.package_directory,
+                        &scope.package_directory,
                         module_name
                     );
                     return continue_searching();
@@ -1913,7 +1913,7 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-                        scope.package_directory,
+                        &scope.package_directory,
                         module_name
                     );
                     return continue_searching();
@@ -1938,7 +1938,7 @@ impl ResolutionState<'_> {
                 trace_write!(
                     self,
                     diag::X_package_json_scope_0_explicitly_maps_specifier_1_to_null,
-                    scope.package_directory,
+                    &scope.package_directory,
                     module_name
                 );
                 return unresolved();
@@ -1949,7 +1949,7 @@ impl ResolutionState<'_> {
         trace_write!(
             self,
             diag::X_package_json_scope_0_has_invalid_type_for_target_of_specifier_1,
-            scope.package_directory,
+            &scope.package_directory,
             module_name
         );
         continue_searching()
@@ -2427,9 +2427,9 @@ impl ResolutionState<'_> {
                     trace_write!(
                         self,
                         diag::X_package_json_has_a_typesVersions_entry_0_that_matches_compiler_version_1_looking_for_a_pattern_to_match_module_name_2,
-                        version_paths.version,
+                        &version_paths.version,
                         version(),
-                        rest
+                        &rest
                     );
                     let paths = version_paths.get_paths();
                     let path_patterns = try_parse_patterns(paths);

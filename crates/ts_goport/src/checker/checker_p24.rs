@@ -5,7 +5,6 @@
 use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
 use smallvec::SmallVec;
-use std::sync::OnceLock;
 
 /// `GOPORT_FAST_NEVER_ORDER=1`, read once per process: the faster name order of
 /// `some_property_reduces_to_never` (`some_property_reduces_to_never_fast`).
@@ -21,8 +20,10 @@ use std::sync::OnceLock;
 // `instantiate_type_with_alias`): with fewer instantiations, a TS2589 that Go
 // reports can go away, and the types after it can change.
 pub fn fast_never_order_from_env() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("GOPORT_FAST_NEVER_ORDER").as_deref() == Ok("1"))
+    crate::read_once!(
+        bool,
+        crate::switch::var("GOPORT_FAST_NEVER_ORDER").as_deref() == Some("1")
+    )
 }
 
 /// Go `temporaryPropertyCounts` (utilities.go:936): the declaration count of
