@@ -955,7 +955,7 @@ impl Checker {
             return self.filter_type(t, &mut |_c: &mut Checker, t: TypeId| t != target_type);
         }
         let types = t.types();
-        if let (i, true) = self.search_union_types(&types, target_type) {
+        if let Some(i) = self.find_type(&types, target_type) {
             if types.len() == 2 {
                 return types[1 - i];
             }
@@ -978,23 +978,32 @@ impl Checker {
     }
 
     // Go: checker/checker.go:27221 containsType
+    pub fn contains_type(&self, types: &[TypeId], t: TypeId) -> bool {
+        self.find_type(types, t).is_some()
+    }
+
+    /// The place of `t` in the member list of a union: Go's binary search
+    /// with `CompareTypes`.
     // PERF: a type that is in the list is found by its handle. Go's search
     // has no effect then: when the list was sorted, `compareSymbolsWorker`
     // gave ids to all symbols that the search can meet (see `union_runs`).
     // For a type that is not in the list, Go's search can give a symbol an
     // id, so it runs. A literal or intrinsic type has no symbol to compare.
     // In a long list the search is the faster way.
-    pub fn contains_type(&self, types: &[TypeId], t: TypeId) -> bool {
-        if types.len() > 1024 || self.type_order.not_transitive.get() {
-            return self.search_union_types(types, t).1;
+    pub(crate) fn find_type(&self, types: &[TypeId], t: TypeId) -> Option<usize> {
+        if types.len() <= 1024 && !self.type_order.not_transitive.get() {
+            let place = place_of_type(types, t);
+            if place.is_some()
+                || t.flags()
+                    .intersects(TypeFlags::INTRINSIC | TypeFlags::LITERAL)
+                    && !t.flags().intersects(TypeFlags::ENUM_LITERAL)
+                    && t.alias().is_nil()
+            {
+                return place;
+            }
         }
-        list_has_type(types, t)
-            || !(t
-                .flags()
-                .intersects(TypeFlags::INTRINSIC | TypeFlags::LITERAL)
-                && !t.flags().intersects(TypeFlags::ENUM_LITERAL)
-                && t.alias().is_nil())
-                && self.search_union_types(types, t).1
+        let (i, found) = self.search_union_types(types, t);
+        found.then_some(i)
     }
 
     /// Go `containsType(targets, t)` for each `t` of `sources` in order, up
@@ -1041,12 +1050,14 @@ impl Checker {
     }
 }
 
-/// True when `types` has `t`.
+/// `types.iter().position(|&x| x == t)`.
 // PERF: blocks without a branch inside, which the compiler makes SIMD code of.
-pub(crate) fn list_has_type(types: &[TypeId], t: TypeId) -> bool {
-    let (blocks, rest) = types.as_chunks::<16>();
+fn place_of_type(types: &[TypeId], t: TypeId) -> Option<usize> {
     let has = |block: &[TypeId; 16]| block.iter().fold(false, |has, &x| has | (x == t));
-    rest.contains(&t) || blocks.iter().any(has)
+    let blocks = types.as_chunks().0;
+    let start = 16 * blocks.iter().position(has).unwrap_or(blocks.len());
+    let place = types[start..].iter().position(|&x| x == t)?;
+    Some(start + place)
 }
 
 // Go: checker/checker.go:27249 compareTypeIds

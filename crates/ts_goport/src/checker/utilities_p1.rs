@@ -725,21 +725,23 @@ impl Checker {
     // no checker field here, so that check is dropped. Go calls
     // `t1.checker.compareSymbols`, which is always `compareSymbolsWorker`, so
     // this calls the worker directly and needs only `&self`.
+    // PERF: split in two, because the flags tell most answers.
+    #[inline]
     pub fn compare_types(&self, t1: TypeId, t2: TypeId) -> i32 {
         if t1 == t2 {
             return 0;
         }
-        if t1.is_nil() {
-            return -1;
+        // First sort in order of increasing type flags values. A nil type has
+        // no flags, so it is before all types, as in Go.
+        let (f1, f2) = (get_sort_order_flags(t1), get_sort_order_flags(t2));
+        if f1 != f2 {
+            return if f1 < f2 { -1 } else { 1 };
         }
-        if t2.is_nil() {
-            return 1;
-        }
-        // First sort in order of increasing type flags values.
-        let c = clamp_compare(get_sort_order_flags(t1) - get_sort_order_flags(t2));
-        if c != 0 {
-            return c;
-        }
+        self.compare_types_with_equal_flags(t1, t2)
+    }
+
+    /// The rest of `compare_types`.
+    fn compare_types_with_equal_flags(&self, t1: TypeId, t2: TypeId) -> i32 {
         // Order named types by name and, in the case of aliased types, by alias type arguments.
         let c = self.compare_type_names(t1, t2);
         if c != 0 {
@@ -1984,7 +1986,7 @@ type T72 = { x: 1 } | { y: 2 } | ReturnType<typeof f<string>> | ReturnType<typeo
                 for (j, &b) in types.iter().enumerate() {
                     let c = (
                         c.compare_types(a, b).signum(),
-                        c.order_of_types(a, b).signum(),
+                        -c.compare_types(b, a).signum(),
                     );
                     let want = i.cmp(&j) as i32;
                     assert_eq!(c, (want, want), "{a:?} {b:?}");

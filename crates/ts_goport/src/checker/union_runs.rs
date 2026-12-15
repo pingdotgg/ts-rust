@@ -72,7 +72,7 @@ impl Checker {
         let mut i = 0;
         while i < types.len() {
             if i > 0 {
-                let c = self.order_of_types(types[i - 1], types[i]);
+                let c = self.compare_types(types[i - 1], types[i]);
                 repeats |= c == 0;
                 if c > 0 {
                     starts.push(i);
@@ -133,26 +133,13 @@ impl Checker {
             j = 1;
         }
         while i < a.len() && j < b.len() {
-            let c = self.order_of_types(a[i], b[j]);
+            let c = self.compare_types(a[i], b[j]);
             out.push(if c > 0 { b[j] } else { a[i] });
             i += usize::from(c <= 0);
             j += usize::from(c >= 0);
         }
         out.extend_from_slice(&a[i..]);
         out.extend_from_slice(&b[j..]);
-    }
-
-    /// `compare_types`. The flags tell most answers without a call.
-    #[inline]
-    pub(crate) fn order_of_types(&self, t1: TypeId, t2: TypeId) -> i32 {
-        if t1 == t2 {
-            return 0;
-        }
-        let (f1, f2) = (get_sort_order_flags(t1), get_sort_order_flags(t2));
-        if f1 != f2 {
-            return if f1 < f2 { -1 } else { 1 };
-        }
-        self.compare_types(t1, t2)
     }
 
     /// The flags that the members of a union add to `includes` in Go
