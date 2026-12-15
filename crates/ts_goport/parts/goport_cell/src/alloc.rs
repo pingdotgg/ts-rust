@@ -498,7 +498,7 @@ fn alloc_large(size: usize, align: usize, zero: bool) -> *mut u8 {
         Some((start, zeros))
     });
     let Some((start, zeros)) = block else {
-        return null_mut();
+        crate::heap::out_of_memory();
     };
     kind(start).store(LARGE as u8, Relaxed);
     set_kinds(start + 1..start + n, TAIL);
@@ -1028,8 +1028,7 @@ mod small {
                     stock.take(index, &mut found)
                 });
                 if len == 0 {
-                    count.set(batch as u64);
-                    return null_mut();
+                    crate::heap::out_of_memory();
                 }
                 // Not with the lock: a write to an object can be a page
                 // fault.
