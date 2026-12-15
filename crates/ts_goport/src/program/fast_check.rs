@@ -284,8 +284,9 @@ impl Pass {
                         renew_checker(me);
                         is_new = true;
                     }
-                    let ends =
-                        with_checker_at(me, |checker| self.check_file(me, checker, i, check, is_new));
+                    let ends = with_checker_at(me, |checker| {
+                        self.check_file(me, checker, i, check, is_new)
+                    });
                     is_new = false;
                     if ends {
                         break;
@@ -325,12 +326,12 @@ impl Pass {
         let seen = checker.diagnostics.all().len();
         let globals = checker.get_global_diagnostics().len();
         checker.limit_decides = false;
-        checker.first_file_decides = false;
+        checker.first_file_decides.set(false);
         let diagnostics = check(checker, file);
-        if checker.first_file_decides && !is_new {
+        if checker.first_file_decides.get() && !is_new {
             return false;
         }
-        let mut depends_on_order = checker.limit_decides || checker.first_file_decides;
+        let mut depends_on_order = checker.limit_decides || checker.first_file_decides.get();
         let mut asked = Vec::new();
         for found in &checker.diagnostics.all()[seen..] {
             // A global diagnostic has no file.

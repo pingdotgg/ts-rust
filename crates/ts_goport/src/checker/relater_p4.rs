@@ -722,34 +722,28 @@ impl Checker {
             let save_expanding_flags = rb.expanding_flags;
             if recursion_flags.intersects(RecursionFlags::SOURCE) {
                 rb.source_stack.push(source);
-                if !rb.expanding_flags.intersects(ExpandingFlags::SOURCE)
-                    && self.is_deeply_nested_relater_type(
+                if !rb.expanding_flags.intersects(ExpandingFlags::SOURCE) {
+                    let is_nested = self.is_deeply_nested_relater_type(
                         source,
                         &rb.source_stack,
                         &mut rb.source_ids,
                         3,
-                    )
-                {
-                    rb.expanding_flags |= ExpandingFlags::SOURCE;
-                } else {
+                    );
                     rb.expanding_flags |=
-                        self.unsure_source(rb.expanding_flags, &rb.source_stack, 3);
+                        self.nested_source(rb.expanding_flags, &rb.source_stack, 3, is_nested);
                 }
             }
             if recursion_flags.intersects(RecursionFlags::TARGET) {
                 rb.target_stack.push(target);
-                if !rb.expanding_flags.intersects(ExpandingFlags::TARGET)
-                    && self.is_deeply_nested_relater_type(
+                if !rb.expanding_flags.intersects(ExpandingFlags::TARGET) {
+                    let is_nested = self.is_deeply_nested_relater_type(
                         target,
                         &rb.target_stack,
                         &mut rb.target_ids,
                         3,
-                    )
-                {
-                    rb.expanding_flags |= ExpandingFlags::TARGET;
-                } else {
+                    );
                     rb.expanding_flags |=
-                        self.unsure_target(rb.expanding_flags, &rb.target_stack, 3);
+                        self.nested_target(rb.expanding_flags, &rb.target_stack, 3, is_nested);
                 }
             }
             (maybe_start, save_expanding_flags, rb.expanding_flags)
@@ -760,6 +754,9 @@ impl Checker {
         // the function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
         let result = if expanding_flags.contains(ExpandingFlags::BOTH) {
+            if expanding_flags.intersects(ExpandingFlags::CUT) {
+                self.first_decides();
+            }
             if let Some(tr) = self.tracer {
                 let (depth, target_depth) = {
                     let rb = r.borrow();

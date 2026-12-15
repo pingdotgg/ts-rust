@@ -868,7 +868,7 @@ pub struct Checker {
     pub limit_decides: bool,
     /// As `limit_decides`: the first file that asked for a value decided a
     /// result (`Checker::first_decides`).
-    pub first_file_decides: bool,
+    pub first_file_decides: std::cell::Cell<bool>,
     /// Not in Go. Set once at creation.
     pub shared_rules: SharedRules,
     /// PERF (identmatch1, not in Go): the count of member resolves of
@@ -1101,9 +1101,6 @@ pub struct Checker {
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
     pub type_resolutions: Vec<TypeResolution>,
-    /// Shared rule `depth`: the lowest entry of `type_resolutions` that a
-    /// cycle of base constraints came back to.
-    pub(crate) constraint_cycle: usize,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
     /// Fast mode: the types whose variances the outermost computation of the
@@ -1277,6 +1274,20 @@ pub struct Checker {
     pub(crate) fast_never_order: bool,
     /// The number of types that the start made, 0 before its end.
     pub(crate) start_type_count: u32,
+    /// How many types there were when the check of this file began. 0 in the
+    /// first file of a checker, and without shared rules
+    /// (`Checker::is_of_this_file`).
+    pub file_start: u32,
+    pub has_checked_file: bool,
+    /// Rule `known`: the types that this file asked for by
+    /// getRestrictiveInstantiation.
+    pub restrictive_in_file: FxHashSet<TypeId>,
+    /// Rule `depth`: the types with a base constraint that is only for the
+    /// check of this file, and what they had before.
+    pub constraints_of_file: FxHashMap<TypeId, (TypeId, u8)>,
+    /// Rule `known`: the conditional types that have no distributive
+    /// constraint only because of `restrictive_in_file`.
+    pub unconstrained_in_file: Vec<TypeId>,
     /// The number of types that this call of `get_spread_type` or
     /// `get_rest_type` has made (`MadeFrom::place`).
     pub(crate) made_types: u32,
@@ -1371,7 +1382,7 @@ impl Checker {
             object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
             limit_decides: false,
-            first_file_decides: false,
+            first_file_decides: std::cell::Cell::new(false),
             shared_rules: SharedRules::of_mode(),
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
@@ -1570,7 +1581,6 @@ impl Checker {
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
             type_resolutions: Vec::new(),
-            constraint_cycle: usize::MAX,
             resolution_start: 0,
             variance_stack: Vec::new(),
             variance_group: Vec::new(),
@@ -1698,6 +1708,11 @@ impl Checker {
             union_subset_answers: FxHashMap::default(),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             start_type_count: 0,
+            file_start: 0,
+            has_checked_file: false,
+            restrictive_in_file: FxHashSet::default(),
+            constraints_of_file: FxHashMap::default(),
+            unconstrained_in_file: Vec::new(),
             made_types: 0,
             free_property_counts: Vec::new(),
             heap: Bump::new(),
