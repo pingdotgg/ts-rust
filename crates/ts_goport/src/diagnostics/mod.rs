@@ -5,12 +5,15 @@
 mod catalog;
 mod effect_catalog;
 
-use crate::packed::{PackedMessages, unpack_messages};
+use crate::packed::{PackedMessages, Reader, unpack_messages};
 use goport_cell::once::OnceLock;
 use std::{
     error::Error,
     fmt,
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU32, Ordering::Relaxed},
+    },
 };
 
 pub use catalog::CATALOG;
@@ -77,23 +80,26 @@ impl fmt::Display for Category {
 /// run time (`Message::new`).
 ///
 /// An entry is 4 bytes: the code (19 bits), the category (2 bits) and the
-/// three flags. Its text is packed (`Catalog`), and its key is made from
-/// the text. A message made at run time is its index in `OWN_MESSAGES` with
-/// the bit `OWN`.
+/// three flags. In the binary they are 0: the first read of an entry fills all
+/// of them (`fill_catalogs`). Its text is packed (`Catalog`), and its key is
+/// made from the text. A message made at run time is its index in
+/// `OWN_MESSAGES` with the bit `OWN`.
 // PORT: Go has a struct with the text and the key for each message. That was
 // 40 bytes for each entry and 171 KB of texts in the binary.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub struct Message(u32);
+pub struct Message(AtomicU32);
 
 /// A message made at run time: its code, category and flags as an entry has
 /// them, its key and its text.
 struct OwnMessage {
-    data: Message,
+    data: u32,
     key: &'static str,
     text: &'static str,
 }
 
 static OWN_MESSAGES: Mutex<Vec<OwnMessage>> = Mutex::new(Vec::new());
+
+/// The error with code 0, the key "" and the text "" (`ast::NIL_MESSAGE`).
+pub static NIL: Message = Message(AtomicU32::new(1 << Message::CATEGORY_SHIFT));
 
 impl Message {
     const CODE: u32 = (1 << Self::CATEGORY_SHIFT) - 1;
@@ -102,10 +108,6 @@ impl Message {
     const ELIDED_IN_COMPATIBILITY_PYRAMID: u32 = 1 << 22;
     const REPORTS_DEPRECATED: u32 = 1 << 23;
     const OWN: u32 = 1 << 31;
-
-    /// The message with code 0, the key "" and the text ""
-    /// (`ast::NIL_MESSAGE`).
-    pub const NIL: Self = Self::catalog(0, Category::Error, "", "", false, false, false);
 
     /// A message outside the catalogs, made at run time: the ad hoc messages
     /// and the unknown keys (code 0), and the messages that Go removed
@@ -121,42 +123,12 @@ impl Message {
         elided_in_compatibility_pyramid: bool,
         reports_deprecated: bool,
     ) -> Self {
-        let data = Self::catalog(
-            code,
-            category,
-            key,
-            text,
-            reports_unnecessary,
-            elided_in_compatibility_pyramid,
-            reports_deprecated,
-        );
-        let mut messages = OWN_MESSAGES.lock().unwrap_or_else(PoisonError::into_inner);
-        let index = u32::try_from(messages.len()).expect("a message index");
-        messages.push(OwnMessage { data, key, text });
-        Self(index | Self::OWN)
-    }
-
-    /// An entry of a generated catalog. It drops `key` and `text`, which the
-    /// generated source has as Go has them: `parts/goport_util/build.rs`
-    /// packs the texts of that source, and `key` makes the key from the text.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn catalog(
-        code: u32,
-        category: Category,
-        key: &'static str,
-        text: &'static str,
-        reports_unnecessary: bool,
-        elided_in_compatibility_pyramid: bool,
-        reports_deprecated: bool,
-    ) -> Self {
         assert!(code <= Self::CODE, "a message code has 19 bits");
         // `message_by_key` finds a message by the code that ends its key.
         assert!(
             code == 0 || !key.is_empty(),
             "a message with a code has a key"
         );
-        let _ = text;
         let mut data = code | (category_bits(category) << Self::CATEGORY_SHIFT);
         if reports_unnecessary {
             data |= Self::REPORTS_UNNECESSARY;
@@ -167,31 +139,60 @@ impl Message {
         if reports_deprecated {
             data |= Self::REPORTS_DEPRECATED;
         }
-        Self(data)
+        let mut messages = OWN_MESSAGES.lock().unwrap_or_else(PoisonError::into_inner);
+        let index = u32::try_from(messages.len()).expect("a message index");
+        messages.push(OwnMessage { data, key, text });
+        Self(AtomicU32::new(index | Self::OWN))
+    }
+
+    /// An entry of a generated catalog. It is empty: the generated source has
+    /// the arguments as Go has them, and `parts/goport_util/build.rs` reads
+    /// that source for `fill_catalogs` and for the packs of the texts.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn catalog(
+        _code: u32,
+        _category: Category,
+        _key: &'static str,
+        _text: &'static str,
+        _reports_unnecessary: bool,
+        _elided_in_compatibility_pyramid: bool,
+        _reports_deprecated: bool,
+    ) -> Self {
+        Self(AtomicU32::new(0))
+    }
+
+    /// The number of the message, which is 0 before `fill_catalogs`.
+    fn number(&self) -> u32 {
+        if self.0.load(Relaxed) == 0 {
+            fill_catalogs();
+        }
+        self.0.load(Relaxed)
     }
 
     /// `read` of the message in `OWN_MESSAGES`, or `None` for an entry of a
     /// catalog and for `NIL`.
-    fn own<T>(self, read: impl FnOnce(&OwnMessage) -> T) -> Option<T> {
-        if self.0 & Self::OWN == 0 {
+    fn own<T>(&self, read: impl FnOnce(&OwnMessage) -> T) -> Option<T> {
+        let number = self.number();
+        if number & Self::OWN == 0 {
             return None;
         }
         let messages = OWN_MESSAGES.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(read(&messages[(self.0 & !Self::OWN) as usize]))
+        Some(read(&messages[(number & !Self::OWN) as usize]))
     }
 
     /// The code, the category and the flags.
-    fn data(self) -> u32 {
-        self.own(|own| own.data.0).unwrap_or(self.0)
+    fn data(&self) -> u32 {
+        self.own(|own| own.data).unwrap_or_else(|| self.number())
     }
 
     #[must_use]
-    pub fn code(self) -> u32 {
+    pub fn code(&self) -> u32 {
         self.data() & Self::CODE
     }
 
     #[must_use]
-    pub fn category(self) -> Category {
+    pub fn category(&self) -> Category {
         Category((self.data() >> Self::CATEGORY_SHIFT & 3) as i32)
     }
 
@@ -201,7 +202,7 @@ impl Message {
     // key: `--locale`, build info, key lookups and the compare of two
     // diagnostics at one place with one code read them.
     #[must_use]
-    pub fn key(self) -> &'static str {
+    pub fn key(&self) -> &'static str {
         if let Some(key) = self.own(|own| own.key) {
             return key;
         }
@@ -215,7 +216,7 @@ impl Message {
     /// The English text. The first read of an entry's text unpacks the pack
     /// that has it.
     #[must_use]
-    pub fn text(self) -> &'static str {
+    pub fn text(&self) -> &'static str {
         if let Some(text) = self.own(|own| own.text) {
             return text;
         }
@@ -226,17 +227,17 @@ impl Message {
     }
 
     #[must_use]
-    pub fn reports_unnecessary(self) -> bool {
+    pub fn reports_unnecessary(&self) -> bool {
         self.data() & Self::REPORTS_UNNECESSARY != 0
     }
 
     #[must_use]
-    pub fn elided_in_compatibility_pyramid(self) -> bool {
+    pub fn elided_in_compatibility_pyramid(&self) -> bool {
         self.data() & Self::ELIDED_IN_COMPATIBILITY_PYRAMID != 0
     }
 
     #[must_use]
-    pub fn reports_deprecated(self) -> bool {
+    pub fn reports_deprecated(&self) -> bool {
         self.data() & Self::REPORTS_DEPRECATED != 0
     }
 
@@ -245,7 +246,7 @@ impl Message {
     /// # Errors
     ///
     /// Returns an error if the message references an argument that was not supplied.
-    pub fn format(self, arguments: &[String]) -> Result<String, FormatError> {
+    pub fn format(&self, arguments: &[String]) -> Result<String, FormatError> {
         let text = self.text();
         if arguments.is_empty() {
             return Ok(text.to_owned());
@@ -280,6 +281,32 @@ impl Message {
         Ok(output)
     }
 }
+
+/// Fills the entries of the catalogs. Each has one number in the list of
+/// build.rs: how much its code is above the one before, and then the 5 bits of
+/// its category and its flags.
+#[cold]
+fn fill_catalogs() {
+    let mut numbers = Reader(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/message_codes.bin"
+    )));
+    let mut code = 0;
+    for message in CATALOG.iter().chain(&EFFECT_CATALOG) {
+        let number = numbers.int();
+        code += number >> 5;
+        let kind = (number & 31) << Message::CATEGORY_SHIFT;
+        message.0.store(code | kind, Relaxed);
+    }
+}
+
+impl PartialEq for Message {
+    fn eq(&self, other: &Self) -> bool {
+        self.number() == other.number()
+    }
+}
+
+impl Eq for Message {}
 
 impl fmt::Debug for Message {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -522,29 +549,43 @@ fn message_key(text: &str, code: u32) -> String {
     key
 }
 
-/// The generated catalogs with the keys and the texts as rustc reads them,
-/// for the tests: `Message` drops both.
+/// The generated catalogs as rustc reads them, for the tests: `Message` drops
+/// all of it.
 #[cfg(test)]
 #[path = "."]
 mod generated {
     use super::Category;
 
     pub struct Message {
+        pub code: u32,
+        pub category: Category,
         pub key: &'static str,
         pub text: &'static str,
+        pub flags: [bool; 3],
     }
 
     impl Message {
         const fn catalog(
-            _code: u32,
-            _category: Category,
+            code: u32,
+            category: Category,
             key: &'static str,
             text: &'static str,
-            _reports_unnecessary: bool,
-            _elided_in_compatibility_pyramid: bool,
-            _reports_deprecated: bool,
+            reports_unnecessary: bool,
+            elided_in_compatibility_pyramid: bool,
+            reports_deprecated: bool,
         ) -> Self {
-            Self { key, text }
+            let flags = [
+                reports_unnecessary,
+                elided_in_compatibility_pyramid,
+                reports_deprecated,
+            ];
+            Self {
+                code,
+                category,
+                key,
+                text,
+                flags,
+            }
         }
     }
 
@@ -569,12 +610,20 @@ mod tests {
         CATALOG.iter().chain(&EFFECT_CATALOG).zip(source)
     }
 
-    /// build.rs packs the texts that `catalog_texts` reads from the catalog
-    /// sources; they must be the texts that rustc reads there.
+    /// build.rs reads the catalog sources (`catalog_source.rs`); it must find
+    /// what rustc reads there.
     #[test]
-    fn catalog_texts_reads_every_text() {
+    fn build_script_reads_every_message() {
         for (message, source) in entries() {
-            assert_eq!(message.text(), source.text, "{}", message.code());
+            assert_eq!(message.code(), source.code);
+            assert_eq!(message.category(), source.category, "{}", source.code);
+            assert_eq!(message.text(), source.text, "{}", source.code);
+            let flags = [
+                message.reports_unnecessary(),
+                message.elided_in_compatibility_pyramid(),
+                message.reports_deprecated(),
+            ];
+            assert_eq!(flags, source.flags, "{}", source.code);
         }
     }
 

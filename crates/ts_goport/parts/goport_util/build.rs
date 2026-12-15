@@ -3,7 +3,8 @@
 //! - `messages_<n>.bin`: the texts of `src/diagnostics/catalog.rs` and
 //!   `effect_catalog.rs`, in catalog order, each ended by U+001F. For wasm it
 //!   is one `messages.bin`. `diagnostic_texts.rs` has the arrays of the packs,
-//!   for `src/diagnostics/mod.rs`.
+//!   for `src/diagnostics/mod.rs`. `message_codes.bin` (2 KB, not packed) has
+//!   the codes, the categories and the flags.
 //! - `unicode.bin`: the categories, the scripts and the folding tables of
 //!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
 //! - `js_case.bin`: the case tables of `src/scanner_util/identifier_tables.rs`
@@ -35,7 +36,7 @@
 // As in the crates whose files this script compiles.
 #![allow(clippy::pedantic, clippy::all)]
 
-mod catalog_texts;
+mod catalog_source;
 #[path = "../../src/packed/model.rs"]
 mod model;
 #[path = "../../src/packed/text.rs"]
@@ -59,6 +60,7 @@ mod unicode_property_names;
 #[path = "../../src/gostd/unicode_tables.rs"]
 mod unicode_tables;
 
+use catalog_source::{SourceMessage, catalog_messages};
 use lzma_rust2::{EncodeMode, LzmaOptions, LzmaWriter, MfType};
 use std::fmt::Write as _;
 use std::io::Write;
@@ -67,7 +69,7 @@ use unicode_tables::RangeTable;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    pack_diagnostic_texts();
+    pack_messages();
     pack_unicode_tables();
     pack_scanner_tables();
     pack_property_names();
@@ -191,13 +193,14 @@ fn split_comment(text: &str) -> Option<(&str, &str)> {
     (!comment.contains("@see") && !comment.contains("@link")).then_some((comment, after))
 }
 
-/// Packs the message texts of the generated catalogs (`catalog_texts`), at most
-/// 256 in each pack: a run that prints one message, such as `--version`, then
-/// unpacks 17 KB and not 154 KB (0.5 ms). The parts add 7 KB to the packs.
+/// Packs the messages of the generated catalogs (`catalog_source.rs`): one list
+/// of their codes and kinds, and the texts, at most 256 in each pack. A run that
+/// prints one message, such as `--version`, then unpacks 17 KB of texts and not
+/// 154 KB (0.5 ms). The parts add 7 KB to the packs.
 ///
-/// A wasm build has them in one pack, as texts of 64 messages. A run unpacks
-/// them up to the last one that it reads.
-fn pack_diagnostic_texts() {
+/// A wasm build has the texts in one pack, as texts of 64 messages. A run
+/// unpacks them up to the last one that it reads.
+fn pack_messages() {
     let per_text = if is_wasm() { 64 } else { 256 };
     let catalogs = [
         ("TYPESCRIPT_TEXTS", "catalog.rs"),
@@ -206,33 +209,43 @@ fn pack_diagnostic_texts() {
     let catalogs = catalogs.map(|(name, catalog)| {
         let source = read_source(&format!("diagnostics/{catalog}"));
         let source = String::from_utf8(source).expect("a diagnostic catalog is UTF-8");
-        (name, catalog_texts::catalog_texts(&source))
+        (name, catalog_messages(&source))
     });
-    let texts = catalogs
-        .iter()
-        .flat_map(|(_, texts)| texts.chunks(per_text));
-    let texts: Vec<&[(u32, String)]> = texts.collect();
-    let joined = |i: usize| -> String {
-        let texts = texts[i].iter();
-        texts.map(|(_, text)| format!("{text}\u{1f}")).collect()
-    };
 
+    let mut codes = Vec::new();
+    let mut last = 0;
+    for message in catalogs.iter().flat_map(|(_, messages)| messages) {
+        assert!(message.code < 1 << 19, "a message code has 19 bits");
+        write_int(&mut codes, (message.code - last) << 5 | message.kind);
+        last = message.code;
+    }
+    write_out("message_codes.bin", &codes);
+
+    let texts = catalogs.iter();
+    let texts = texts.flat_map(|(_, messages)| messages.chunks(per_text));
+    let texts: Vec<&[SourceMessage]> = texts.collect();
+    let joined = |i: usize| -> String {
+        let messages = texts[i].iter();
+        messages
+            .map(|message| format!("{}\u{1f}", message.text))
+            .collect()
+    };
     let mut order: Vec<usize> = (0..texts.len()).collect();
     if is_wasm() {
         // `--version`, the last line of a run with errors, and some frequent
         // errors. Then the other messages of the command line.
         const FIRST: [u32; 9] = [6029, 6217, 2322, 2304, 2554, 2741, 7006, 1005, 18048];
         order.sort_by_key(|&i| {
-            let has = |code| texts[i].iter().any(|text| text.0 == code);
+            let has = |code| texts[i].iter().any(|message| message.code == code);
             let first = FIRST.into_iter().position(has);
-            (first.unwrap_or(FIRST.len()), texts[i][0].0 / 1000 != 6)
+            (first.unwrap_or(FIRST.len()), texts[i][0].code / 1000 != 6)
         });
-        let mut messages = String::new();
+        let mut text = String::new();
         for &i in &order {
-            messages += &joined(i);
-            messages.push(text::END.into());
+            text += &joined(i);
+            text.push(text::END.into());
         }
-        let packed = text_packer::pack_text(&messages, Vec::new(), 12);
+        let packed = text_packer::pack_text(&text, Vec::new(), 12);
         let mut unpacked = text::Texts::new(model::Reader::new(&packed), 12);
         for &i in &order {
             assert_eq!(unpacked.next(0), joined(i));
@@ -242,8 +255,8 @@ fn pack_diagnostic_texts() {
 
     let mut arrays = format!("const TEXTS_PER_PACK: usize = {per_text};\n");
     let mut next = 0..;
-    for (name, texts) in &catalogs {
-        let packs = texts.chunks(per_text).len();
+    for (name, messages) in &catalogs {
+        let packs = messages.chunks(per_text).len();
         arrays += &format!("static {name}: [TextPack; {packs}] = [\n");
         for i in next.by_ref().take(packs) {
             let pack = if is_wasm() {
