@@ -19,7 +19,8 @@
 //!   runs of about the same length. A freed block joins the free runs beside
 //!   it.
 //! - A span stays with its size. The memory of long free runs goes back to
-//!   the system when there is much of it (`Pages::purge`).
+//!   the system when there is much of it (`Pages::purge`), and all free
+//!   memory when the program waits (`trim`).
 //!
 //! Nothing here allocates, and no lock is held while another function than
 //! a system call runs.
@@ -38,6 +39,7 @@ use std::alloc::{GlobalAlloc, Layout};
 use std::cell::UnsafeCell;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
 /// The allocator. Use it as `#[global_allocator]`.
 pub struct Alloc;
@@ -142,7 +144,17 @@ fn kind(granule: usize) -> &'static AtomicU8 {
 /// The granule of a pointer into the region.
 #[inline(always)]
 fn granule_of(p: *mut u8) -> usize {
-    (p.expose_provenance() >> SHIFT).wrapping_sub(sys::base() >> SHIFT)
+    (p.addr() >> SHIFT).wrapping_sub(sys::base() >> SHIFT)
+}
+
+/// The pointer to the whole object at `p`. The one of a caller can be valid
+/// for the bytes of its layout only (from a `Box`), and the next owner of the
+/// object can use more.
+// `expose`: when a `Box` is an argument of `drop`, only its own pointer can
+// write to it until that call ends.
+#[inline(always)]
+fn whole(p: *mut u8) -> *mut u8 {
+    std::ptr::with_exposed_provenance_mut(p.expose_provenance())
 }
 
 #[inline(always)]
@@ -205,6 +217,10 @@ struct Pages {
     /// Granules in dirty runs, and how many of them start a `purge`.
     unused: usize,
     purge_at: usize,
+    /// When the last `purge` was.
+    purged: Option<Instant>,
+    /// The granules without memory that came in use since then.
+    refilled: usize,
     /// Granules in large blocks (without `CACHES` also in spans), and the
     /// blocks that were ever asked for.
     large: usize,
@@ -218,6 +234,8 @@ static PAGES: Shared<Pages> = Shared::new(Pages {
     mapped: 0,
     unused: 0,
     purge_at: KEEP,
+    purged: None,
+    refilled: 0,
     large: 0,
     requests: 0,
 });
@@ -295,6 +313,9 @@ impl Pages {
         if len > n {
             self.link(start + n, len - n, dirty);
         }
+        if PURGES && !dirty {
+            self.refilled += n;
+        }
     }
 
     /// Frees `n` granules. They join the free runs beside them.
@@ -316,7 +337,15 @@ impl Pages {
         }
         self.link(start, n, dirty);
         if PURGES && self.unused > self.purge_at {
-            self.purge();
+            // Not again and again for large blocks that live for a moment:
+            // each of them would get new pages from the system.
+            let soon = |last: Instant| last.elapsed() < PAUSE;
+            let wait = self.refilled >= PURGE
+                && self.unused < 4 * self.purge_at
+                && self.purged.is_some_and(soon);
+            if !wait {
+                self.purge(PURGE);
+            }
         }
     }
 
@@ -401,29 +430,25 @@ impl Pages {
         Some(())
     }
 
-    /// Gives the memory of long dirty runs back to the system, so that a
-    /// language server does not keep the memory of its largest moment. The
-    /// next call is after another 16 MiB, or a sixteenth of the region.
+    /// Gives the memory of dirty runs of `least` or more granules back to the
+    /// system, so that a language server does not keep the memory of its
+    /// largest moment. The next call is after another 16 MiB, or a sixteenth
+    /// of the region.
     // PERF: a check of a project makes at most 3 calls. A language server
     // makes about 2 for each edit, which costs no measurable time. With 64
     // MiB and an eighth, it held 45 MiB more.
     #[cold]
     #[inline(never)]
-    fn purge(&mut self) {
-        for list in list_of(PURGE)..LISTS {
+    fn purge(&mut self, least: usize) {
+        for list in list_of(least)..LISTS {
             let mut run = self.lists[list];
             while !run.is_null() {
-                // SAFETY: a run in a list is free memory. The links are in
-                // its first page and its length in its last page, so these
-                // stay.
+                // SAFETY: a run in a list is free memory. Its first bytes
+                // are the links and its last 8 bytes the length: they stay.
                 unsafe {
                     if (*run).dirty {
-                        let bytes = (*run).len << SHIFT;
-                        let p = run
-                            .cast::<u8>()
-                            .map_addr(|p| (p + 1).next_multiple_of(PAGE));
-                        let end = (run.addr() + bytes - 1) & !(PAGE - 1);
-                        sys::purge(p, end - p.addr());
+                        let ends = size_of::<Run>() + size_of::<usize>();
+                        sys::purge(run.add(1).cast(), ((*run).len << SHIFT) - ends);
                         (*run).dirty = false;
                         self.unused -= (*run).len;
                     }
@@ -432,6 +457,8 @@ impl Pages {
             }
         }
         self.purge_at = self.unused + KEEP.max(self.fresh / 16);
+        self.purged = Some(Instant::now());
+        self.refilled = 0;
     }
 
     /// Makes the block of `old` granules at `start` `new` granules long, if
@@ -458,10 +485,11 @@ impl Pages {
     }
 }
 
-/// Runs of at least this many granules (1 MiB) go back to the system.
+/// Runs of at least this many granules (1 MiB) go back to the system while
+/// the program works.
 const PURGE: usize = (1 << 20) >> SHIFT;
-/// No system has larger pages than this.
-const PAGE: usize = 64 << 10;
+/// The least time between two purges when the memory was in use again.
+const PAUSE: Duration = Duration::from_millis(50);
 
 fn set_kinds(granules: std::ops::Range<usize>, value: usize) {
     for granule in granules {
@@ -537,10 +565,12 @@ fn malloc(size: usize) -> *mut u8 {
 /// # Safety
 ///
 /// `p` came from this allocator and was not freed. Nothing uses it again.
+// `extern "C"`: a call cannot unwind, so its 36,000 callers have no tables for
+// that (54 KB). The compiler does not find it out: `Instant::now` can panic.
 #[inline(never)]
-unsafe fn free(p: *mut u8) {
+unsafe extern "C" fn free(p: *mut u8) {
     // SAFETY: as this function.
-    unsafe { small::free(p, kind(granule_of(p)).load(Relaxed) as usize) }
+    unsafe { small::free(whole(p), kind(granule_of(p)).load(Relaxed) as usize) }
 }
 
 #[inline(never)]
@@ -567,12 +597,12 @@ unsafe fn realloc(p: *mut u8, old: usize, new: usize) -> *mut u8 {
     let bin = kind(start).load(Relaxed) as usize;
     if new <= SMALL {
         if bin == bin_of(new) {
-            return p;
+            return whole(p);
         }
     } else if bin == LARGE {
         let (len, need) = (large_len(start), new.div_ceil(GRANULE));
         if len == need || PAGES.with(|pages| pages.resize(start, len, need)) {
-            return p;
+            return whole(p);
         }
     }
     let to = malloc(new);
@@ -759,6 +789,18 @@ pub fn start() -> bool {
     crate::thp::start()
 }
 
+/// Gives all free memory back to the system, as far as it has whole pages.
+/// For a program that has nothing to do and can wait long: a page that is
+/// used again costs a page fault.
+pub fn trim() {
+    if PURGES {
+        #[cfg(target_pointer_width = "64")]
+        crate::heap::trim();
+        small::trim();
+        PAGES.with(|pages| pages.purge(1));
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub use crate::exit::{orphans_are_reaped, unmap_after_exit};
 #[cfg(all(target_os = "linux", target_pointer_width = "64", not(miri)))]
@@ -889,6 +931,9 @@ mod small {
     /// A thread that ends has nothing to give back.
     #[cfg(not(target_family = "wasm"))]
     pub fn flush() {}
+
+    /// The free objects are in no order here.
+    pub fn trim() {}
 }
 
 #[cfg(not(any(
@@ -897,8 +942,8 @@ mod small {
 )))]
 mod small {
     use super::{
-        BATCH, BINS, Entry, Free, GRANULE, KINDS, LARGE, PART, Relaxed, SHIFT, Shared, Stats,
-        TABLE, address, bin, free_large, new_span, sys,
+        BATCH, BINS, Entry, Free, GRANULE, KINDS, LARGE, PAGES, PART, Relaxed, SHIFT, Shared,
+        Stats, TABLE, address, bin, free_large, kind, new_span, sys,
     };
     use std::cell::Cell;
     use std::ptr::null_mut;
@@ -1049,9 +1094,10 @@ mod small {
 
     /// `free` of a large block, or with a full `list`, or the first one of a
     /// thread.
+    // `extern "C"`: as `super::free`, which then needs no stack.
     #[cold]
     #[inline(never)]
-    unsafe fn free_slow(p: *mut u8, index: usize) {
+    unsafe extern "C" fn free_slow(p: *mut u8, index: usize) {
         if index == LARGE {
             return free_large(p);
         }
@@ -1145,6 +1191,55 @@ mod small {
                 list = unsafe { (*list).next };
             }
         }
+
+        /// Gives whole free pages of the spans before the granule `end` back
+        /// to the system. Their objects stay in the table.
+        fn trim(&mut self, index: usize, end: usize) {
+            if self.first == END {
+                return;
+            }
+            let size = bin(index).size as usize;
+            let granules = bin(index).granules as usize;
+            let mut start = 0;
+            while start < end {
+                if kind(start).load(Relaxed) as usize != index {
+                    start += 1;
+                    continue;
+                }
+                let mut free = 0;
+                for at in (0..=granules * GRANULE).step_by(size) {
+                    // SAFETY: as in `take`.
+                    let is_free = at < granules * GRANULE
+                        && unsafe {
+                            let bits = (*entry(start + at / GRANULE)).bits[at % GRANULE / 1024];
+                            bits >> (at / 16 % 64) & 1 != 0
+                        };
+                    if !is_free {
+                        // The objects from `free` to `at` are free.
+                        if at - free >= TRIM {
+                            // SAFETY: the lock of the bin is held, so no
+                            // thread gets one of them.
+                            unsafe { sys::purge(address(start).add(free), at - free) };
+                        }
+                        free = at + size;
+                    }
+                }
+                start += granules;
+            }
+        }
+    }
+
+    /// `trim` leaves shorter parts of a span: a system call for each would
+    /// take longer than it is worth.
+    const TRIM: usize = 16 << 10;
+
+    /// Gives whole free pages in all spans back to the system.
+    pub fn trim() {
+        flush();
+        let end = PAGES.with(|pages| pages.fresh);
+        for (index, central) in CENTRAL.iter().enumerate().skip(1) {
+            central.0.with(|stock| stock.trim(index, end));
+        }
     }
 
     /// Asks the system to call `flush` when this thread ends.
@@ -1214,12 +1309,15 @@ impl<T> Shared<T> {
     }
 
     /// Runs `f` with the value. `f` must not panic, and must not use the
-    /// same `Shared` again.
+    /// same `Shared` again. It does not run when `wait` returns false.
     #[inline(always)]
-    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+    pub(crate) fn with<R: Default>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         #[cfg(not(target_family = "wasm"))]
-        if self.busy.swap(true, std::sync::atomic::Ordering::Acquire) {
-            self.wait();
+        if self.busy.swap(true, std::sync::atomic::Ordering::Acquire)
+            && !self.wait()
+            && cfg!(windows)
+        {
+            return R::default();
         }
         // SAFETY: only the thread that set `busy` is here. wasm has one
         // thread. `f` does not come back here.
@@ -1229,11 +1327,14 @@ impl<T> Shared<T> {
         result
     }
 
-    /// Waits until this thread has the value.
+    /// Waits until this thread has the value. Returns false on Windows when
+    /// the process ends: the system stopped the other threads, one of them
+    /// has the value, and a destructor on the last thread frees memory. That
+    /// memory then stays.
     #[cfg(not(target_family = "wasm"))]
     #[cold]
     #[inline(never)]
-    fn wait(&self) {
+    fn wait(&self) -> bool {
         let mut spins = 0;
         while self.busy.load(Relaxed) || self.busy.swap(true, std::sync::atomic::Ordering::Acquire)
         {
@@ -1242,9 +1343,14 @@ impl<T> Shared<T> {
                 spins += 1;
                 std::hint::spin_loop();
             } else {
+                #[cfg(windows)]
+                if crate::sys::is_ending() {
+                    return false;
+                }
                 std::thread::yield_now();
             }
         }
+        true
     }
 }
 
@@ -1535,7 +1641,7 @@ mod tests {
     }
 
     /// Threads that start and end, allocate, resize, and free blocks of each
-    /// other. At the end, all memory is free again.
+    /// other, and `trim`. At the end, all memory is free again.
     #[test]
     #[cfg(not(target_family = "wasm"))]
     fn threads() {
@@ -1547,7 +1653,11 @@ mod tests {
         let work = |seed: usize| {
             let mut random = Random(seed as u64 * 0x9E37_79B9);
             let mut own = Vec::new();
-            for _ in 0..STEPS {
+            for step in 1..=STEPS {
+                // Miri needs minutes for one `trim`.
+                if !cfg!(miri) && step % (STEPS / 3) == 0 {
+                    trim();
+                }
                 match random.below(8) {
                     0..=3 => {
                         let most = if random.below(50) == 0 { 17 } else { 5 };
@@ -1633,6 +1743,7 @@ mod tests {
         for block in &mut blocks {
             block.realloc(block.layout.size() * 2);
         }
+        std::thread::sleep(PAUSE);
         drop(blocks);
         // They had 360 MiB. Short runs stay, and `purge` waits for `KEEP`.
         let (unused, fresh) = PAGES.with(|pages| (pages.unused, pages.fresh));

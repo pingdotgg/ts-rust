@@ -179,8 +179,7 @@ mod region {
     /// Makes `len` bytes at `at` zeros. Without `keep`, the system gets the
     /// memory.
     pub fn release(at: usize, len: usize, keep: bool) {
-        // On macOS, a new mapping for each chunk costs more than the zeros.
-        let zeros = if keep || cfg!(target_vendor = "apple") {
+        let zeros = if keep {
             at..at
         } else {
             // SAFETY: the range is one chunk inside the region, and the
@@ -534,8 +533,8 @@ fn free_pages(n: u32) -> Option<u32> {
         free[i] = (page + n, pages - n);
     }
     // They can be pages without memory. So `KEPT` can be too small, by as
-    // much as the living owners have. Only this makes it smaller, and only
-    // one thread has the lock.
+    // much as the living owners have. Only the thread that has the lock makes
+    // it smaller.
     let kept = KEPT.load(Ordering::Relaxed);
     KEPT.fetch_sub(kept.min(n), Ordering::Relaxed);
     Some(page)
@@ -544,13 +543,26 @@ fn free_pages(n: u32) -> Option<u32> {
 /// The pages of a chunk that nothing uses go to `FREE`, as zeros.
 #[cfg(target_pointer_width = "64")]
 fn free_chunk(page: u32, n: u32) {
-    // Threads that do this at the same time can keep a bit more.
-    let keep = KEPT.load(Ordering::Relaxed) + n <= KEEP;
+    // Threads that do this at the same time can keep a bit more. On macOS, a
+    // new mapping for each chunk costs more than the zeros.
+    let keep = cfg!(target_vendor = "apple") || KEPT.load(Ordering::Relaxed) + n <= KEEP;
     if keep {
         KEPT.fetch_add(n, Ordering::Relaxed);
     }
     region::release(page_address(page), n as usize * PAGE, keep);
     give_pages(page, n);
+}
+
+/// Gives the memory of all pages in `FREE` back to the system
+/// (`alloc::trim`).
+#[cfg(target_pointer_width = "64")]
+pub(crate) fn trim() {
+    if let Ok(free) = FREE.lock() {
+        for &(page, n) in free.iter() {
+            region::release(page_address(page), n as usize * PAGE, false);
+        }
+        KEPT.store(0, Ordering::Relaxed);
+    }
 }
 
 /// The region grows by this many pages (32 MiB). Windows counts them as
