@@ -868,7 +868,7 @@ impl Checker {
             self.value_symbol_links(meta_property_symbol)
                 .set_resolved_type(import_meta_type);
             let members = self.create_symbol_table(&[meta_property_symbol]);
-            symbol.set_members(members);
+            symbol.set_members(&self.heap, members);
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
             self.deferred_global_import_meta_expression_type = t;
         }

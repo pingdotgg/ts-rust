@@ -574,7 +574,7 @@ impl Checker {
     /// declarations, value declaration, parent, members, exports and export
     /// symbol.
     /// PORT: Go shares one `symbolData`, so a later set on either symbol writes
-    /// both. Here the instance gets a copy (both hold the same tables). The copy
+    /// both. Here the instance has a part of it (`share_data`). It
     /// reads the same as the shared data because no Go setter writes these
     /// fields of a symbol after it can be instantiated: every setter writes a
     /// symbol that its own function made, or a merge or late-bind target before
@@ -590,12 +590,7 @@ impl Checker {
             s.name(),
             CheckFlags::INSTANTIATED | s.check_flags() & kept,
         );
-        result.set_declarations(s.declarations());
-        result.set_value_declaration(s.value_declaration());
-        result.set_members(s.members());
-        result.set_exports(s.exports());
-        result.set_parent(s.parent());
-        result.set_export_symbol(s.export_symbol());
+        result.share_data(s);
         result
     }
 }

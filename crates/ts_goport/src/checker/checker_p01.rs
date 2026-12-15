@@ -1092,6 +1092,9 @@ pub struct Checker {
     pub type_resolutions: Vec<TypeResolution>,
     pub resolution_start: i32,
     pub variance_stack: Vec<VarianceStackEntry>,
+    /// Fast mode: the types whose variances the outermost computation of the
+    /// stack has found so far (`share_variances`).
+    pub variance_group: Vec<SymbolId>,
     pub call_resolution_stack: Vec<Node>,
     /// Go `*int`; nil is `None`.
     pub apparent_argument_count: Option<i32>,
@@ -1547,6 +1550,7 @@ impl Checker {
             type_resolutions: Vec::new(),
             resolution_start: 0,
             variance_stack: Vec::new(),
+            variance_group: Vec::new(),
             call_resolution_stack: Vec::new(),
             apparent_argument_count: None,
             last_get_combined_node_flags_node: Node::NIL,
@@ -1713,7 +1717,7 @@ impl Checker {
             c.new_symbol_ex(SymbolFlags::MODULE, "globalThis", CheckFlags::READONLY);
         let globals = c.globals;
         let global_this_symbol = c.global_this_symbol;
-        global_this_symbol.set_exports(globals);
+        global_this_symbol.set_exports(&c.heap, globals);
         let global_this_name = global_this_symbol.name();
         globals.set(&c.heap, global_this_name, global_this_symbol);
         c.any_type = c.new_intrinsic_type(TypeFlags::ANY, "any");

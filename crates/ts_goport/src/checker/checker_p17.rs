@@ -348,6 +348,8 @@ impl Checker {
         // second call would find the same module, and its errors are not
         // kept (`DiagnosticsCollection::add`). Only from the same place: the
         // resolution mode comes from `location` (`resolve_external_module`).
+        // Not before all augmentations are merged: `declare module "a.vue"`
+        // changes what `"a.vue"` finds (`pattern_ambient_module_augmentations`).
         if import_attributes_type.is_nil()
             && let Some(&(from, module)) =
                 self.resolved_specifiers.get(&module_reference_expression)
@@ -373,6 +375,7 @@ impl Checker {
             && !ignore_errors
             && import_attributes_type.is_nil()
             && self.serialization_level < MAX_SERIALIZATION_LEVEL
+            && self.globals_complete
         {
             self.resolved_specifiers
                 .insert(module_reference_expression, (location, module));
@@ -1656,9 +1659,9 @@ impl Checker {
     ) -> SymbolId {
         let result = self.new_symbol(symbol.flags(), symbol.name());
         result.set_declarations(symbol.declarations());
-        result.set_value_declaration(symbol.value_declaration());
-        result.set_members(symbol.members().copy(&self.heap));
-        result.set_exports(symbol.exports().copy(&self.heap));
+        result.set_value_declaration(&self.heap, symbol.value_declaration());
+        result.set_members(&self.heap, symbol.members().copy(&self.heap));
+        result.set_exports(&self.heap, symbol.exports().copy(&self.heap));
         result.set_parent(symbol.parent());
         let links = self.export_type_links(result);
         links.set_target(symbol);

@@ -1043,7 +1043,9 @@ impl Checker {
                     }
                     let reachable =
                         self.is_reachable_flow_node_worker(f, flow, true /*noCacheCheck*/);
-                    if reachable && !self.flow_bit.is_empty() {
+                    // A lookup that still runs can come here again and give another
+                    // answer, which counts.
+                    if reachable && self.effects_lookups == 0 && !self.flow_bit.is_empty() {
                         flow.set_flags(flow.flags() | self.flow_bit);
                     } else {
                         self.flow_node_reachable.insert(flow, reachable);

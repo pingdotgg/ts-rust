@@ -354,7 +354,7 @@ impl AliasResolver {
     pub fn get_package_json_info(
         &self,
         pkg_json_path: &str,
-    ) -> Option<Rc<packagejson::InfoCacheEntry>> {
+    ) -> Option<Arc<packagejson::InfoCacheEntry>> {
         go_panic("unimplemented".to_string())
     }
 

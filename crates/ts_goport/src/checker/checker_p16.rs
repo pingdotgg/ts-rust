@@ -334,7 +334,7 @@ impl Checker {
             }
             target.set_flags(target.flags() | merged_flags);
             if source.value_declaration().is_some() {
-                set_value_declaration(target, source.value_declaration());
+                set_value_declaration(&self.heap, target, source.value_declaration());
             }
             target
                 .set_declarations(self.concat_lists(target.declarations(), source.declarations()));
@@ -591,9 +591,9 @@ impl Checker {
         // what the Go capacity-limited slice ensures.
         result.set_declarations(symbol.declarations());
         result.set_parent(symbol.parent());
-        result.set_value_declaration(symbol.value_declaration());
-        result.set_members(symbol.members().copy(&self.heap));
-        result.set_exports(symbol.exports().copy(&self.heap));
+        result.set_value_declaration(&self.heap, symbol.value_declaration());
+        result.set_members(&self.heap, symbol.members().copy(&self.heap));
+        result.set_exports(&self.heap, symbol.exports().copy(&self.heap));
         self.record_merged_symbol(result, symbol);
         result
     }
@@ -1409,9 +1409,9 @@ impl Checker {
         }
         result.set_declarations(self.list(&declarations));
         result.set_parent(parent);
-        result.set_value_declaration(value_symbol.value_declaration());
-        result.set_members(type_symbol.members().copy(&self.heap));
-        result.set_exports(value_symbol.exports().copy(&self.heap));
+        result.set_value_declaration(&self.heap, value_symbol.value_declaration());
+        result.set_members(&self.heap, type_symbol.members().copy(&self.heap));
+        result.set_exports(&self.heap, value_symbol.exports().copy(&self.heap));
         result
     }
 
