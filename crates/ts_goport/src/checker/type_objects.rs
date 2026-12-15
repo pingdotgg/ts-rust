@@ -350,7 +350,8 @@ heap_bits! {
 }
 
 impl TypeId {
-    /// `shared`: other checkers can add flags at the same time.
+    /// Adds flags to a type that is complete. `shared`: other threads can add
+    /// other flags at this time.
     #[inline]
     pub(super) fn add_object_flags(self, flags: ObjectFlags, shared: bool) {
         if shared {

@@ -5,7 +5,7 @@ use super::Node;
 use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
-use goport_cell::heap::Bump;
+use goport_cell::heap::{Bump, raw};
 use goport_cell::list::{Column, List, Word};
 use goport_cell::table::{NameMap, NameMapIter};
 use goport_cell::{heap_struct, scalar_newtype};
@@ -521,8 +521,10 @@ impl IntoIterator for SymbolTable {
 
 /// The place of the links in a symbol (`SymbolId::links`).
 const LINKS: usize = 24;
-
+const FLAGS: usize = 0;
 const CHECK_FLAGS: usize = 4;
+const DECLARATIONS: usize = 12;
+const RARE: usize = 20;
 
 heap_struct! {
     // Go: ast/symbol.go:10 Symbol
@@ -535,17 +537,19 @@ heap_struct! {
         go_id, publish_go_id: u32 = LINKS;
         /// `ValueSymbolLinks::state`: 0 until a checker takes `links`.
         links_state, publish_links_state: u32 = LINKS + 4;
+        declarations_slot: List<Node> = DECLARATIONS;
+        rare_slot: SymbolRare = RARE;
     ] {
-        flags, set_flags: SymbolFlags = 0;
+        flags, set_flags: SymbolFlags = FLAGS;
         /// Non-zero only in transient symbols created by Checker.
         check_flags, set_check_flags: CheckFlags = CHECK_FLAGS;
         name, set_name: Name = 8;
-        declarations, store_declarations: List<Node> = 12;
+        declarations, store_declarations: List<Node> = DECLARATIONS;
         parent, set_parent: SymbolId = 16;
         /// The record of the other fields, or nil. A symbol whose value
         /// declaration is its first declaration and that has no other field
         /// of the record needs none: this is then its list of declarations.
-        rare, set_rare: SymbolRare = 20;
+        rare, set_rare: SymbolRare = RARE;
         // From `LINKS` to the end: `links`.
     }
 
@@ -586,11 +590,20 @@ impl SymbolId {
     /// The record, or nil.
     #[inline(always)]
     fn record(self) -> SymbolRare {
-        if self.rare().bits() == self.declarations().to_bits() {
+        let (declarations, rare) = self.declarations_and_rare();
+        if rare.bits() == declarations.to_bits() {
             SymbolRare::NIL
         } else {
-            self.rare()
+            rare
         }
+    }
+
+    /// Reads them in this order, because `add_shared_declarations` writes
+    /// them the other way round: a new list is never seen with an old `rare`.
+    #[inline(always)]
+    fn declarations_and_rare(self) -> (List<Node>, SymbolRare) {
+        let declarations = raw::load32_acquire(self.bits(), DECLARATIONS);
+        (List::from_bits(declarations), self.rare())
     }
 
     pub fn set_members(self, heap: &Bump, members: SymbolTable) {
@@ -634,15 +647,46 @@ impl SymbolId {
         self.store_declarations(declarations);
     }
 
+    /// The record, made when the symbol has none. Another thread can make it
+    /// at the same time (`add_shared_declarations`).
     #[cold]
     #[inline(never)]
     fn rare_record(self, heap: &Bump) -> SymbolRare {
-        if self.record().is_nil() {
+        loop {
+            let old = self.rare();
+            let known = self.record();
+            if known.is_some() {
+                return known;
+            }
             let record = SymbolRare::alloc(heap);
-            record.set_value_declaration(self.value_declaration());
-            self.set_rare(record);
+            record.set_value_declaration(old.value_declaration());
+            if self.rare_slot().replace(old, record) == old {
+                return record;
+            }
         }
-        self.rare()
+    }
+
+    /// Adds flags and declarations to a symbol that other threads read and
+    /// change at the same time. Declarations that are there already are not
+    /// added again.
+    pub fn add_shared_declarations(self, heap: &Bump, flags: SymbolFlags, more: List<Node>) {
+        raw::or32(self.bits(), FLAGS, flags.0);
+        // A reader compares two words to know that `rare` is a list. With a
+        // record, each field is one word.
+        self.rare_record(heap);
+        let slot = self.declarations_slot();
+        let mut old = slot.plain();
+        while !more.iter().all(|node| old.contains(node)) {
+            let n = old.len();
+            let all = List::build(heap, n + more.len(), |i| {
+                if i < n { old[i] } else { more[i - n] }
+            });
+            let before = slot.replace(old, all);
+            if before.to_bits() == old.to_bits() {
+                break;
+            }
+            old = before;
+        }
     }
 
     /// Gives a new symbol the declarations, value declaration, parent,
@@ -650,9 +694,10 @@ impl SymbolId {
     /// them, as in Go (`newSharedDataSymbol`).
     #[inline]
     pub fn share_data(self, source: SymbolId) {
-        self.store_declarations(source.declarations());
+        let (declarations, rare) = source.declarations_and_rare();
+        self.store_declarations(declarations);
         self.set_parent(source.parent());
-        self.set_rare(source.rare());
+        self.set_rare(rare);
     }
 }
 
@@ -687,21 +732,11 @@ impl SymbolId {
         self.set_flags(self.flags() | flags);
     }
 
-    /// A checker merged this symbol into another one. Other checkers can read
-    /// and mark the symbol at the same time. The mark never goes away.
-    pub fn mark_merged(self) {
-        if !self.check_flags().intersects(CheckFlags::MAYBE_MERGED) {
-            self.add_check_flags(CheckFlags::MAYBE_MERGED, true);
-        }
-    }
-
-    /// `shared`: other checkers can add flags at the same time.
-    #[inline]
-    pub fn add_check_flags(self, flags: CheckFlags, shared: bool) {
-        if shared {
-            goport_cell::heap::raw::or32(self.bits(), CHECK_FLAGS, flags.0);
-        } else {
-            self.set_check_flags(self.check_flags() | flags);
+    /// Sets bits of `check_flags` that never go away. Other checkers can read
+    /// and mark the symbol at the same time.
+    pub fn mark(self, flags: CheckFlags) {
+        if !self.check_flags().contains(flags) {
+            raw::or32(self.bits(), CHECK_FLAGS, flags.0);
         }
     }
 }

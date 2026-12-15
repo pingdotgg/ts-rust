@@ -559,7 +559,11 @@ impl Flagged for SymbolId {
     }
     #[inline(always)]
     fn or_flags(self, c: &mut Checker, flags: CheckFlags) {
-        self.add_check_flags(flags, c.has_frames());
+        if c.has_frames() {
+            self.mark(flags);
+        } else {
+            self.set_check_flags(self.check_flags() | flags);
+        }
     }
 }
 

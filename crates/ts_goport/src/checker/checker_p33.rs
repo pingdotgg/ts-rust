@@ -1355,7 +1355,7 @@ impl Discriminator for ObjectLiteralDiscriminator {
             .any(|s| c.is_type_assignable_to(s, t))
     }
 
-    fn set_matches_all(&mut self, c: &Checker, index: i32) {
+    fn set_matches_all(&mut self, index: i32) {
         if index as usize >= self.props.len() {
             let member = self.members[index as usize - self.props.len()];
             // Checkers share the symbols that are no property of a union.
@@ -1363,7 +1363,7 @@ impl Discriminator for ObjectLiteralDiscriminator {
                 .check_flags()
                 .intersects(CheckFlags::SYNTHETIC_PROPERTY)
             {
-                member.add_check_flags(CheckFlags::ACCEPTS_UNDEFINED, c.has_frames());
+                member.mark(CheckFlags::ACCEPTS_UNDEFINED);
             }
         }
     }
