@@ -11,10 +11,12 @@
 //!   before each file, and one before each 100th statement (a random one).
 //!   `how`: `walk` goes from a declaration that other files can reach from
 //!   type to type, `constraint` asks for base constraints of known types.
-//!   `skip=FILE`: the numbers of the questions to leave out.
+//!   `skip=FILE`: the numbers of the questions to leave out. `only=N`: only
+//!   the question N of each checker, and it prints its steps.
 //! - `GOPORT_STRESS_DUMP=FILE`: writes the values, 32 bytes each: the kind
 //!   (8 letters), the hash of the key, of the value with and without aliases.
-//! - `GOPORT_STRESS_SHOW=FILE`: lines `kind key`. Prints these values as text.
+//! - `GOPORT_STRESS_SHOW=FILE`: lines `kind key`. Prints these values as text,
+//!   and with `GOPORT_STRESS_TREE=1` the hash of each object below them.
 //! - `GOPORT_STRESS_LOG=FILE`: one line for each error, with the question
 //!   that found it and the files.
 
@@ -30,6 +32,7 @@ struct Options {
     statement: u64,
     how: String,
     skip: FxHashSet<u64>,
+    only: u64,
     dump: Option<String>,
     log: Option<String>,
     show: FxHashSet<(u64, u64)>,
@@ -57,6 +60,7 @@ fn options() -> &'static Options {
                 .lines()
                 .filter_map(|line| line.trim().parse().ok())
                 .collect(),
+            only: number("only"),
             dump: std::env::var("GOPORT_STRESS_DUMP").ok(),
             log: std::env::var("GOPORT_STRESS_LOG").ok(),
             show: lines(std::env::var("GOPORT_STRESS_SHOW").ok())
@@ -137,6 +141,9 @@ struct Hasher {
     /// The objects that this root needed, and the roots that needed too many.
     work: u32,
     too_big: u32,
+    /// `GOPORT_STRESS_TREE`: the open objects, each step to an object below,
+    /// and the hashes.
+    tree: Option<(Vec<u32>, Vec<(u32, u32)>, Vec<(u32, u64)>)>,
 }
 
 impl Stress {
@@ -218,7 +225,8 @@ impl Checker {
         }
         self.stress.questions += 1;
         let number = self.stress.questions;
-        if options().skip.contains(&number) {
+        let only = options().only;
+        if options().skip.contains(&number) || only != 0 && only != number {
             return;
         }
         let save_random = self.stress.random;
@@ -271,6 +279,10 @@ impl Checker {
     /// Goes from the declaration or type node `node` from type to type.
     fn stress_walk(&mut self, node: Node) {
         let start = self.stress_start(node);
+        if options().only != 0 {
+            let text = self.stress_text(&Part::Node(node));
+            self.stress_say(&text, start);
+        }
         let mut t = start;
         for _ in 0..12 {
             if t.is_nil() || t.kind() == TypeKind::Intrinsic {
@@ -280,6 +292,14 @@ impl Checker {
                 }
             }
             t = self.stress_step(t);
+            self.stress_say("step", t);
+        }
+    }
+
+    fn stress_say(&mut self, what: &str, t: TypeId) {
+        if options().only != 0 {
+            let text = self.stress_text(&Ty(t));
+            eprintln!("SAY {what} {text}");
         }
     }
 
@@ -318,7 +338,11 @@ impl Checker {
     }
 
     fn stress_step(&mut self, t: TypeId) -> TypeId {
-        match self.stress_random(18) {
+        let step = self.stress_random(18);
+        if options().only != 0 {
+            eprintln!("SAY   {step}");
+        }
+        match step {
             0..=3 => {
                 let apparent = self.get_apparent_type(t);
                 let properties = self.get_properties_of_type(apparent);
@@ -393,6 +417,10 @@ impl Checker {
             _ => {
                 let node = self.stress_node_to_ask();
                 let other = self.stress_start(node);
+                if options().only != 0 {
+                    let text = self.stress_text(&Part::Node(node));
+                    self.stress_say(&text, other);
+                }
                 if other.is_some() {
                     self.is_type_assignable_to(t, other);
                 }
@@ -450,6 +478,9 @@ impl Checker {
         shallow: u64,
         compute: impl FnOnce(&Self, &mut Hasher) -> (u64, u64),
     ) -> (u64, u64) {
+        if let Some((open, steps, _)) = &mut h.tree {
+            steps.push((open.last().copied().unwrap_or(0), bits));
+        }
         if let Some(&x) = h.known.get(&bits) {
             return x;
         }
@@ -469,7 +500,14 @@ impl Checker {
         }
         h.open.insert(bits, depth);
         let outer = std::mem::replace(&mut h.low, usize::MAX);
+        if let Some((open, ..)) = &mut h.tree {
+            open.push(bits);
+        }
         let x = compute(self, h);
+        if let Some((open, _, hashes)) = &mut h.tree {
+            open.pop();
+            hashes.push((bits, x.0));
+        }
         h.open.remove(&bits);
         if h.low >= depth {
             h.known.insert(bits, x);
@@ -961,6 +999,9 @@ impl Checker {
                     "SHOW {kind} {k:016x} {:016x} {:016x} | {key} | {key} => {text}",
                     v.0, v.1
                 );
+                if std::env::var_os("GOPORT_STRESS_TREE").is_some() {
+                    self.stress_tree(value);
+                }
             }
             if options.dump.is_some() {
                 let v = self.stress_part(&mut h, value);
@@ -980,6 +1021,30 @@ impl Checker {
             all.len(),
             h.too_big
         );
+    }
+
+    fn stress_tree(&mut self, value: &Part) {
+        let mut h = Hasher {
+            tree: Some(Default::default()),
+            ..Hasher::default()
+        };
+        self.stress_part(&mut h, value);
+        let (_, steps, hashes) = h.tree.unwrap_or_default();
+        let mut objects: FxHashMap<u32, Part> = FxHashMap::default();
+        let stress = &self.stress;
+        objects.extend(stress.types.iter().map(|&t| (t.bits(), Ty(t))));
+        objects.extend(stress.symbols.iter().map(|&s| (s.bits(), Sym(s))));
+        objects.extend(stress.signatures.iter().map(|&s| (s.bits(), Sig(s))));
+        for (bits, hash) in hashes {
+            let text = match objects.get(&bits).cloned() {
+                Some(part) => self.stress_text(&part),
+                None => "?".into(),
+            };
+            eprintln!("TREE {bits} {hash:016x} {text}");
+        }
+        for (from, to) in steps {
+            eprintln!("STEP {from} {to}");
+        }
     }
 
     fn stress_type_values(&mut self, all: &mut Vec<(&'static str, Part, Part)>) {
