@@ -264,11 +264,6 @@ impl Checker {
                 early_symbols = self.get_exports_of_module_worker(symbol).0;
             }
             self.set_unfinished(table, early_symbols);
-            if self.has_frames() && has_dynamic_members {
-                // The late symbols, the links to them and the merged symbols
-                // go out together with the table that has them.
-                self.depends_on(self.now());
-            }
             // The early symbols can be seen while this runs.
             self.infer_memo.partial += 1;
             // fill in any as-yet-unresolved late-bound members.
@@ -277,14 +272,10 @@ impl Checker {
                 for member in get_members_of_declaration(decl) {
                     if is_static == has_static_modifier(member) {
                         if self.has_late_bindable_name(member) {
-                            if late_symbols.is_nil() {
-                                late_symbols = SymbolTable::new(&self.heap);
-                            }
+                            self.begin_late_symbols(&mut late_symbols);
                             self.late_bind_member(symbol, early_symbols, late_symbols, member);
                         } else if self.has_late_bindable_index_signature(member) {
-                            if late_symbols.is_nil() {
-                                late_symbols = SymbolTable::new(&self.heap);
-                            }
+                            self.begin_late_symbols(&mut late_symbols);
                             self.late_bind_index_signature(symbol, early_symbols, late_symbols, member /* as LateBoundDeclaration | LateBoundBinaryExpressionDeclaration */);
                         }
                     }
@@ -297,9 +288,7 @@ impl Checker {
                 if assignment_symbol.is_some() {
                     for member in assignment_symbol.declarations() {
                         if self.has_late_bindable_name(member) {
-                            if late_symbols.is_nil() {
-                                late_symbols = SymbolTable::new(&self.heap);
-                            }
+                            self.begin_late_symbols(&mut late_symbols);
                             self.late_bind_member(symbol, early_symbols, late_symbols, member);
                         }
                     }
@@ -310,6 +299,18 @@ impl Checker {
             resolved = self.finish(frame, table, resolved);
         }
         resolved
+    }
+
+    /// Makes the table of the late symbols before the first one of them.
+    fn begin_late_symbols(&self, late_symbols: &mut SymbolTable) {
+        if late_symbols.is_nil() {
+            *late_symbols = SymbolTable::new(&self.heap);
+            if self.has_frames() {
+                // The late symbols, the links to them and the merged symbols
+                // go out together with the table that has them.
+                self.depends_on(self.now());
+            }
+        }
     }
 
     // Go: checker/checker.go:16413 lateBindMember
