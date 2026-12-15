@@ -1448,22 +1448,21 @@ impl Checker {
         // If a type check is started at a function expression that is an argument of a function call, obtaining the
         // contextual type may recursively get back to here during overload resolution of the call. If so, we will have
         // already assigned contextual types.
-        let mut checked = self.get(slot);
-        if checked == NodeCheckFlags::NONE {
+        if self.get(slot) == NodeCheckFlags::NONE {
             self.set_unfinished(slot, NodeCheckFlags::CONTEXT_CHECKED);
-            checked = self.assign_contextual_types(node, contextual_signature, check_mode);
+            self.assign_contextual_types(node, contextual_signature, check_mode);
         }
-        let _ = self.finish(frame, slot, checked);
+        let _ = self.finish(frame, slot, NodeCheckFlags::CONTEXT_CHECKED);
     }
 
     /// The part of Go `contextuallyCheckFunctionExpressionOrObjectLiteralMethod`
-    /// that runs once for each function. Gives the value of `ContextChecked`.
+    /// that runs once for each function.
     fn assign_contextual_types(
         &mut self,
         node: Node,
         contextual_signature: SignatureId,
         check_mode: CheckMode,
-    ) -> NodeCheckFlags {
+    ) {
         let symbol = self.get_symbol_of_declaration(node);
         let symbol_type = self.get_type_of_symbol(symbol);
         let is_new = self.linked_signature(node).is_nil();
@@ -1473,7 +1472,7 @@ impl Checker {
             .copied()
             .unwrap_or(SignatureId::NIL);
         if signature.is_nil() {
-            return NodeCheckFlags::CONTEXT_CHECKED;
+            return;
         }
         if self.is_context_sensitive(node) {
             // The signature gets these from the context. Until then it can be
@@ -1562,19 +1561,16 @@ impl Checker {
                 let _ = self.set(signature.resolved_return_type(), return_type);
             }
         }
-        if self.is_foreign_file_node(node) {
-            return NodeCheckFlags::CONTEXT_CHECKED | NodeCheckFlags::SIGNATURE_DEFERRED;
+        if !self.has_frames() || self.first_check(Once::Signature, node) {
+            self.check_signature_declaration(node);
         }
-        self.check_signature_declaration(node);
-        NodeCheckFlags::CONTEXT_CHECKED
     }
 
     // Go: checker/checker.go:10434 checkFunctionExpressionOrObjectLiteralMethodDeferred
     pub fn check_function_expression_or_object_literal_method_deferred(&mut self, node: Node) {
-        if self
-            .get(ContextChecked(node))
-            .intersects(NodeCheckFlags::SIGNATURE_DEFERRED)
-        {
+        // In a store the job of another file can have given the function its
+        // contextual types. The errors in the signature are for this job.
+        if self.has_frames() && self.first_check(Once::Signature, node) {
             self.check_signature_declaration(node);
         }
         let function_flags = get_function_flags(node);

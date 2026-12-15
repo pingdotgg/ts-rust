@@ -92,7 +92,7 @@ pub trait Slot: Copy {
         None
     }
     /// Step 2: what other threads can read before the values of step 1 are
-    /// there. It only stores (`fact::commit`).
+    /// there. It only stores (`fact::commit`): a panic here stops all threads.
     fn fill(self, _: &Checker, _: Self::Value) {}
     /// Step 3, after all values of the group.
     fn complete(self, _: &mut Checker, _: Self::Value) {}
@@ -746,20 +746,21 @@ macro_rules! bit_slots {
             }
             #[inline(always)]
             fn store(self, c: &mut Checker, value: $flags) {
+                debug_assert!(value.intersects($flags::$known) && Self::BITS.contains(value));
                 self.fill(c, value);
             }
-            fn write(self, c: &Checker, _: $flags) -> Option<Write<'static>> {
+            fn write(self, c: &Checker, value: $flags) -> Option<Write<'static>> {
+                debug_assert!(value.intersects($flags::$known) && Self::BITS.contains(value));
                 self.0.make_flags(c);
                 None
             }
             #[inline(always)]
             fn fill(self, c: &Checker, value: $flags) {
-                debug_assert!(value.intersects($flags::$known) && Self::BITS.contains(value));
                 lazy::replaces(self.0.load_flags(c) & Self::BITS, value);
                 self.0.or_flags(c, value);
             }
             fn publish(self, c: &mut Checker, value: $flags) -> Result<$flags, $flags> {
-                self.fill(c, value);
+                self.store(c, value);
                 Ok(value)
             }
             #[inline(always)]
@@ -783,7 +784,7 @@ bit_slots! {
     /// Go `CheckFlagsIsDiscriminant`.
     Discriminant(SymbolId) = CheckFlags IS_DISCRIMINANT_COMPUTED | IS_DISCRIMINANT;
     /// The parameters of a function expression have their contextual types.
-    ContextChecked(Node) = NodeCheckFlags CONTEXT_CHECKED | SIGNATURE_DEFERRED;
+    ContextChecked(Node) = NodeCheckFlags CONTEXT_CHECKED;
     /// Go `NodeCheckFlagsInitializerIsUndefined`.
     InitializerIsUndefined(Node) =
         NodeCheckFlags INITIALIZER_IS_UNDEFINED_COMPUTED | INITIALIZER_IS_UNDEFINED;
@@ -1047,6 +1048,9 @@ impl Frames {
         if self.has_own_kinds {
             self.values.drop_own();
         }
+        // Only this checker has them, and a loop can have another type when
+        // the job of another file asks for it in another order.
+        self.maps.flow_loop_types = Table::default();
     }
 
     /// At least the length of Go `flowLoopCache` and `unionOfUnionTypes`, for
@@ -1146,6 +1150,9 @@ impl Checker {
                 }
                 Err(winner) => self.lose_running(slot, value, winner),
             };
+        }
+        if self.frames.values.is_from_loop() {
+            self.never_final();
         }
         self.close_inference_contexts(self.frames.values.start());
         // Another thread was faster. A computation of the same slot inside of
@@ -1277,7 +1284,15 @@ impl Checker {
         self.open_part();
     }
 
-    /// The end of `show_part`, as `finish`.
+    /// As `show_part`, when who reads the value now gets another answer than
+    /// who reads it later: a cycle (`set_unfinished_cycle`).
+    #[inline]
+    pub(crate) fn show_cycle<S: Slot>(&mut self, slot: S, value: S::Value) {
+        self.set_unfinished_cycle(slot, value);
+        self.open_part();
+    }
+
+    /// The end of `show_part` and `show_cycle`, as `finish`.
     #[inline]
     #[must_use = "the slot can have another value"]
     pub(crate) fn settle_part<S: Slot>(
@@ -1340,6 +1355,23 @@ impl Checker {
         }
     }
 
+    /// As `finish`, where Go keeps the value that a computation inside of this
+    /// one gave to the slot (`if links.x == nil { links.x = t }`).
+    #[inline(always)]
+    #[must_use = "the slot can have another value"]
+    pub(crate) fn finish_first<S: Slot>(
+        &mut self,
+        frame: Frame,
+        slot: S,
+        value: S::Value,
+    ) -> S::Value {
+        if self.get(slot).to_bits() == 0 {
+            return self.finish(frame, slot, value);
+        }
+        self.end_known(frame, slot);
+        self.get(slot)
+    }
+
     #[inline(never)]
     fn end_shared(&mut self) {
         if self.low() == FINAL {
@@ -1381,6 +1413,8 @@ impl Checker {
             place.kind_name(),
         );
         Stats::add_lost(place.kind_name());
+        let changes_stay = self.frames.values.has_changed_older(start);
+        Stats::add(|stats| &stats.older_changes, usize::from(changes_stay));
         Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
         self.lose_memos(start);
     }
@@ -1547,7 +1581,13 @@ impl Checker {
         }
         let mark = self.job.changes();
         for round in 0.. {
-            let statement = self.frames.values.begin_statement(round == 10);
+            // A fault: the values of the other threads must fit together. It
+            // ends with values that can be a mix.
+            let is_last = round == 10;
+            if is_last {
+                self.reach_limit();
+            }
+            let statement = self.frames.values.begin_statement(is_last);
             run(self);
             if self.end_quiet_statement(&statement) || !self.end_statement(statement) {
                 Stats::add_rounds(round);
@@ -1652,6 +1692,21 @@ impl Checker {
         self.frames.values.depends_on(time);
     }
 
+    /// The running computation has read the type that a loop has so far. A
+    /// fact that comes from it is never final: it has another value when it is
+    /// asked for before the loop, or after it. `time`: see `ends_loop`.
+    #[inline]
+    pub(crate) fn reads_loop(&self, time: Time) {
+        self.frames.values.read_loop(time);
+    }
+
+    /// The flow analysis has walked a path that leads back to a loop. It has
+    /// begun at `time` (`now`).
+    #[inline]
+    pub(crate) fn ends_loop(&self, time: Time) {
+        self.frames.values.end_loop(time);
+    }
+
     /// As `depends_on`, for the read of something that is open: a mark, a
     /// stack or a context. When it is closed, the same question has another
     /// answer. So the memos must know it too (`touches`).
@@ -1665,6 +1720,32 @@ impl Checker {
     #[inline(always)]
     pub(crate) fn has_frames(&self) -> bool {
         self.frames.values.is_on()
+    }
+
+    /// Before the running computation changes unfinished state that was made at
+    /// `time`, when `FileJob::undo` does not take it back: an inference in the
+    /// context of a call around it, the result of an outer resolution. When the
+    /// computation is lost, the change stays. So its statement runs again.
+    #[inline]
+    pub(crate) fn changes_older(&mut self, time: Time) {
+        if self.shares() {
+            self.frames.values.changes_older(time);
+        }
+    }
+
+    /// The running statement is lost, and it runs again: a comparison has found
+    /// another answer than the one of another thread. So one of the two has
+    /// read values that do not fit together.
+    #[cold]
+    pub(crate) fn lose(&mut self) {
+        if self.has_frames() {
+            debug_assert!(
+                !crate::fast_mode::is_one_thread(),
+                "two answers in one thread"
+            );
+            Stats::add(|stats| &stats.other_answers, 1);
+            self.frames.values.lose();
+        }
     }
 
     /// The running computation has stopped at a limit, or its result is right
@@ -1700,6 +1781,19 @@ impl Checker {
         }
     }
 
+    /// True when the computation that began at `start` has read what an older
+    /// one has put there for itself, and no cycle. So its value becomes final
+    /// with the older one, and who starts here gets another answer.
+    pub(crate) fn waits_for_older(&self, start: Time) -> bool {
+        self.has_frames() && (1..start).contains(&self.low())
+    }
+
+    /// True when `get` finds the value that a running computation has put there
+    /// for itself (`set_unfinished`, `show_part`). False in exact mode.
+    pub(crate) fn is_unfinished<S: Slot>(&self, slot: S) -> bool {
+        self.shares() && self.frames.values.is_unfinished(slot.code())
+    }
+
     /// The value of a fact when it is final, or nil. For a cache that lives
     /// longer than the running computation.
     #[inline(always)]
@@ -1715,6 +1809,31 @@ impl Checker {
             return slot.wait(self);
         }
         value
+    }
+
+    /// As `get`, but a value that this thread has made for itself comes first.
+    /// With `get` the value of another thread hides it.
+    #[inline(always)]
+    pub(crate) fn get_own<S: Slot>(&self, slot: S) -> S::Value {
+        if self.shares() && self.frames.values.may_have(slot.code()) {
+            let own = self.frames.values.get(slot.code());
+            if own != 0 {
+                return S::Value::from_bits(own);
+            }
+        }
+        self.get(slot)
+    }
+
+    /// What the running computation finds in its slot before it ends: its own
+    /// mark (`set_unfinished`), or what a computation inside has written there.
+    /// Not `get`: another thread can have the slot by now, and then `finish`
+    /// must know that this result is another one.
+    #[inline(always)]
+    pub(crate) fn get_result<S: Slot>(&self, slot: S) -> S::Value {
+        if self.shares() {
+            return S::Value::from_bits(self.frames.values.get_result(slot.code()));
+        }
+        self.get(slot)
     }
 
     /// As `get`, when the slot was nil a moment ago.
@@ -1779,6 +1898,9 @@ impl Checker {
     fn set_slowly<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
         if self.low() == FINAL && value.to_bits() != 0 {
             return either(self.publish_one(slot, value));
+        }
+        if self.frames.values.is_from_loop() {
+            self.never_final();
         }
         // Another thread was faster, or a computation inside of this one. The
         // caller can take that value, because nobody has seen the own one.
@@ -1937,5 +2059,18 @@ impl Checker {
     #[must_use = "the slot can have another value"]
     pub fn link_symbol(&mut self, node: Node, symbol: SymbolId) -> SymbolId {
         self.set(NodeSymbol(node), symbol)
+    }
+
+    /// As `link_symbol`, for the property that an access names. In a loop that
+    /// is not complete it can be one of fewer types than at the end. In Go the
+    /// last one stays. Here only the running computation sees it, and the
+    /// check of the node after the loop links the right one.
+    #[inline]
+    pub(crate) fn link_property(&mut self, node: Node, property: SymbolId) {
+        if self.shares() && self.frames.values.is_from_loop() {
+            self.set_unfinished(NodeSymbol(node), property);
+        } else {
+            let _ = self.link_symbol(node, property);
+        }
     }
 }

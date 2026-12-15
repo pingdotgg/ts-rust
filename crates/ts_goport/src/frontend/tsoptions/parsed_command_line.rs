@@ -632,7 +632,7 @@ impl ParsedCommandLine {
     /// The value of `common_source_directory` without its TS6059 check, so
     /// no error is recorded. Not in Go: the port reads it where it copies a
     /// referenced project for the checker threads
-    /// (`ProjectReferenceCopies::resolved`), which Go does not do. The check
+    /// (`go_frontend::ProjectReferences::of`), which Go does not do. The check
     /// does not change the value. A checker's read of the copy records the
     /// errors later (`common_source_directory_read`).
     pub fn common_source_directory_unchecked(&self) -> String {

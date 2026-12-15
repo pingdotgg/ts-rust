@@ -47,22 +47,6 @@ pub fn is_bundled(path: &str) -> bool {
     split_path(path).is_some()
 }
 
-/// The base name of bundled lib path `path` (`bundled:///libs/lib.dom.d.ts`
-/// gives `lib.dom.d.ts`). `None` for any other path. The lib parse and bind
-/// snapshots find a lib file by this name.
-///
-/// wasm: always `None`, so no lib loads a snapshot and the link drops the
-/// snapshot blobs (3 MB) and their decoders. On wasm a snapshot load took
-/// as long as the live parse and bind of the lib.
-// PORT: not in Go.
-#[must_use]
-pub fn bundled_lib_name(path: &str) -> Option<&str> {
-    if cfg!(target_family = "wasm") {
-        return None;
-    }
-    split_path(path)?.strip_prefix("libs/")
-}
-
 // wrappedFS is implemented directly rather than going through [io/fs.FS].
 // Our vfs.FS works with file contents in terms of strings, and that's
 // what go:embed does under the hood, but going through fs.FS will cause
