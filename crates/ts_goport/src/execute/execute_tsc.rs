@@ -654,9 +654,9 @@ fn perform_incremental_compilation(
     hooks: &dyn TscCompilationHooks,
 ) -> CommandLineResult {
     let sys: &dyn System = &**sys_rc;
-    crate::timeline::mark("prefetch start");
+    
     start_lib_prefetch(sys, &config, testing.is_some(), true);
-    crate::timeline::mark("prefetch started");
+    
     let content_mapper_host = new_content_mapper_host(ctx, sys_rc, config.compiler_options());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), &config);
     let _close_content_mapper_project = CloseContentMapperProject(content_mapper_project.clone());
@@ -761,7 +761,9 @@ fn perform_compilation(
     hooks: &dyn TscCompilationHooks,
 ) -> CommandLineResult {
     let sys: &dyn System = &**sys_rc;
+    crate::timeline::mark("compile start");
     start_lib_prefetch(sys, &config, testing.is_some(), true);
+    crate::timeline::mark("prefetch started");
     let content_mapper_host = new_content_mapper_host(ctx, sys_rc, config.compiler_options());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), &config);
     let _close_content_mapper_project = CloseContentMapperProject(content_mapper_project.clone());
