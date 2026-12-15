@@ -162,7 +162,7 @@ impl Checker {
         let declared = DeclaredMembers::alloc(&self.heap);
         // A reentrant call sees what is there. As in Go that is an answer of
         // the inner call until there is a new one.
-        self.show_part(slot, declared);
+        self.show_cycle(slot, declared);
         declared.set_members(members);
         declared.set_call_signatures(inner.call_signatures());
         declared.set_construct_signatures(inner.construct_signatures());

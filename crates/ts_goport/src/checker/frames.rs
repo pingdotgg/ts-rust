@@ -1256,7 +1256,15 @@ impl Checker {
         self.open_part();
     }
 
-    /// The end of `show_part`, as `finish`.
+    /// As `show_part`, when who reads the value now gets another answer than
+    /// who reads it later: a cycle (`set_unfinished_cycle`).
+    #[inline]
+    pub(crate) fn show_cycle<S: Slot>(&mut self, slot: S, value: S::Value) {
+        self.set_unfinished_cycle(slot, value);
+        self.open_part();
+    }
+
+    /// The end of `show_part` and `show_cycle`, as `finish`.
     #[inline]
     #[must_use = "the slot can have another value"]
     pub(crate) fn settle_part<S: Slot>(
