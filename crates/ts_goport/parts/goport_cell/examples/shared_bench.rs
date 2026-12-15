@@ -2,6 +2,7 @@
 //!
 //! `shared_bench one [entries]...`: one thread, nanoseconds for each call.
 //! `shared_bench threads [entries]...`: 16 threads, 95% finds, 5% inserts.
+//! `shared_bench facts`: one thread, facts of objects and groups of them.
 //! `shared_bench perf <table> <hit|miss|insert> <entries>`: one measurement.
 //! It turns the counters of `perf stat --control` on and off through the
 //! fifos in `PERF_CTL` and `PERF_ACK`.
@@ -9,6 +10,7 @@
 
 #![allow(clippy::pedantic)]
 
+use goport_cell::fact::{Fact, commit};
 use goport_cell::heap::{Bump, live_bytes};
 use goport_cell::map::{self, HMap, HashIndex, hash_words};
 use goport_cell::record::RecordTable;
@@ -24,6 +26,13 @@ goport_cell::heap_struct! {
         number, set_number: u32 = 0;
         other, set_other: u32 = 4;
     }
+    /// An object with four facts.
+    pub struct Holder: (16) [
+        a, publish_a, a_fact: u32 = 0;
+        b, publish_b, b_fact: u32 = 4;
+        c, publish_c, c_fact: u32 = 8;
+        d, publish_d, d_fact: u32 = 12;
+    ] {}
 }
 
 const THREADS: usize = 16;
@@ -492,6 +501,48 @@ fn threads(entries: &[u32]) {
     }
 }
 
+/// The time to write 40,000 facts in each way, for one fact.
+fn facts() {
+    const HOLDERS: usize = 10_000;
+    let heap = Bump::new();
+    let time = |name: &str, write: &mut dyn FnMut(&[Fact<u32>])| {
+        let mut nanos: Vec<f64> = (0..50)
+            .map(|_| {
+                let facts: Vec<Fact<u32>> = (0..HOLDERS)
+                    .map(|_| Holder::alloc(&heap))
+                    .flat_map(|h| [h.a_fact(), h.b_fact(), h.c_fact(), h.d_fact()])
+                    .collect();
+                let start = Instant::now();
+                write(&facts);
+                let time = start.elapsed().as_secs_f64() * 1e9 / facts.len() as f64;
+                assert!(facts.iter().all(|fact| fact.get() == 7));
+                time
+            })
+            .collect();
+        nanos.sort_by(f64::total_cmp);
+        println!("{name:24}{:8.2}", nanos[nanos.len() / 2]);
+    };
+    println!("ns for each fact");
+    time("set", &mut |facts| {
+        facts.iter().for_each(|fact| fact.set(7))
+    });
+    time("publish", &mut |facts| {
+        for fact in facts {
+            black_box(fact.publish(7));
+        }
+    });
+    for size in [1, 4, 16, 64, 1000] {
+        let mut group = Vec::new();
+        time(&format!("commit of {size}"), &mut |facts| {
+            for facts in facts.chunks(size) {
+                group.clear();
+                group.extend(facts.iter().rev().map(|fact| fact.with(7)));
+                assert!(commit(&mut group));
+            }
+        });
+    }
+}
+
 /// The resident memory of the process.
 fn resident() -> usize {
     let status = std::fs::read_to_string("/proc/self/statm").unwrap();
@@ -581,12 +632,13 @@ fn main() {
     match arguments.first().map(String::as_str) {
         Some("one") => one_thread(&numbers(1)),
         Some("threads") => threads(&numbers(1)),
+        Some("facts") => facts(),
         Some("memory") => numbers(1).into_iter().for_each(memory),
         Some("perf") => {
             let heap = Bump::new();
             let mut bench = Bench::new(&heap, arguments[3].parse().unwrap());
             run(&arguments[1], &mut bench, &arguments[2]);
         }
-        _ => println!("shared_bench one|threads|memory|perf ... (see the source)"),
+        _ => println!("shared_bench one|threads|facts|memory|perf ... (see the source)"),
     }
 }

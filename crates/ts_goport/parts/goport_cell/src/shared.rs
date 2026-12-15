@@ -184,15 +184,19 @@ const LARGE: usize = 64 << 10;
 const BLOCK: usize = 2 << 20;
 
 impl Memory {
+    /// Zeros, at a multiple of 16 bytes: no slot is in two cache lines.
     fn take(&mut self, bytes: usize) -> u32 {
+        const ALIGN: u32 = units(16);
+        let bytes = bytes.next_multiple_of(16);
         if bytes < LARGE {
-            return self.heap.alloc_bytes(bytes);
+            return self.heap.alloc_bytes(bytes + 8).next_multiple_of(ALIGN);
         }
         if self.end - self.next < units(bytes) {
             // The heap puts a header of 8 bytes before it.
-            let block = (bytes + 8).next_multiple_of(BLOCK) - 8;
-            self.next = self.heap.alloc_bytes(block);
-            self.end = self.next + units(block);
+            let block = (bytes + 16).next_multiple_of(BLOCK) - 8;
+            let start = self.heap.alloc_bytes(block);
+            self.next = start.next_multiple_of(ALIGN);
+            self.end = start + units(block);
         }
         let slots = self.next;
         self.next += units(bytes);
