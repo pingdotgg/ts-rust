@@ -4691,7 +4691,7 @@ fn prefetch_parse(
 }
 
 /// A parse worker's transform of a content-mapped file: the transform
-/// request that `transform_locked` sends, and the parse of the virtual text
+/// request that `Project::transform` sends, and the parse of the virtual text
 /// that `contentmapper::parse_result` would make. As in Go, the parse runs
 /// only for a result whose mappings and virtual extension pass the checks
 /// before it (`contentmapper::parses_canonical_output`). The loader takes both

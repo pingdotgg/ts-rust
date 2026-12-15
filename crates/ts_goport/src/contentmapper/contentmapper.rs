@@ -98,18 +98,14 @@ json_struct!("contentmapper" Mapper {
 } skip { manifest, package_directory, contribution_id });
 
 // Go: contentmapper/contentmapper.go:64 supportedVirtualExtensions
-static SUPPORTED_VIRTUAL_EXTENSIONS: LazyLock<FxHashSet<&'static str>> = LazyLock::new(|| {
-    [
-        ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".json",
-    ]
-    .into_iter()
-    .collect()
-});
+const SUPPORTED_VIRTUAL_EXTENSIONS: [&str; 9] = [
+    ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".json",
+];
 
 // Go: contentmapper/contentmapper.go:68 IsSupportedVirtualExtension
 #[must_use]
 pub fn is_supported_virtual_extension(extension: &str) -> bool {
-    SUPPORTED_VIRTUAL_EXTENSIONS.contains(extension)
+    SUPPORTED_VIRTUAL_EXTENSIONS.contains(&extension)
 }
 
 // Go: contentmapper/contentmapper.go:72 IsValidExtension (ts#64581)
