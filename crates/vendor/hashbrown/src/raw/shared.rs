@@ -163,9 +163,6 @@ impl RawTableInner {
 
     /// Drops the elements and frees the memory.
     unsafe fn drop_elems(&mut self, elem: &Elem) {
-        if self.is_empty_singleton() {
-            return;
-        }
         unsafe {
             if let Some(drop) = elem.drop
                 && self.items != 0

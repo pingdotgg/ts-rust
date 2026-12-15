@@ -623,10 +623,9 @@ impl Checker {
     // Go: checker/checker.go:14625 getMergedSymbol
     pub fn get_merged_symbol(&self, symbol: SymbolId) -> SymbolId {
         if symbol.is_some() {
-            if let Some(&merged) = self.merged_symbols.get(&symbol) {
-                if merged.is_some() {
-                    return merged;
-                }
+            let merged = self.merged_symbols.at(symbol);
+            if merged.is_some() {
+                return merged;
             }
         }
         symbol

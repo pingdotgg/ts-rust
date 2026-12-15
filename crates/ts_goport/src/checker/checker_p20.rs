@@ -1272,10 +1272,9 @@ impl Checker {
 
     // Go: checker/checker.go:18929 getUndefinedProperty
     pub fn get_undefined_property(&mut self, prop: SymbolId) -> SymbolId {
-        if let Some(&cached) = self.undefined_properties.get(&prop) {
-            if cached.is_some() {
-                return cached;
-            }
+        let cached = self.undefined_properties.at(prop);
+        if cached.is_some() {
+            return cached;
         }
         let undefined_or_missing_type = self.undefined_or_missing_type;
         let result = self.create_symbol_with_type(prop, undefined_or_missing_type);

@@ -3519,7 +3519,11 @@ impl<T, A: Allocator> Drop for RawTable<T, A> {
     #[inline(always)]
     fn drop(&mut self) {
         if Self::SHARED {
-            return unsafe { self.shared_drop() };
+            // Most maps that are dropped are empty: the check is here to save the call.
+            if !self.table.is_empty_singleton() {
+                unsafe { self.shared_drop() };
+            }
+            return;
         }
         // SAFETY:
         // 1. We call the function only once;

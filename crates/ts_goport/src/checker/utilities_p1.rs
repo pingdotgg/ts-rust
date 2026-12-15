@@ -9,6 +9,7 @@
 //! choice `checker_p18.rs` made for `entityNameToString`).
 
 use crate::prelude::*;
+use goport_cell::map::HMap;
 use std::cmp::Ordering;
 
 // Go: checker/utilities.go:22 NewDiagnosticForNode
@@ -1417,15 +1418,17 @@ impl Checker {
     /// effect, or comes from `compare_types`, so Go's algorithm makes Go's
     /// comparisons and gives Go's order and lazy symbol ids.
     fn sort_large_union_types(&self, types: &mut [TypeId]) {
-        let mut slot_of: FxHashMap<TypeId, u32> = FxHashMap::default();
+        let mut slot_of: HMap<TypeId, u32> = HMap::new();
         let mut table: Vec<LargeSortEntry> = Vec::new();
         // The slots live in `types` while it is sorted (each `TypeId` holds
         // a table index), so the sort needs no second list of its length.
         for t in types.iter_mut() {
             let ty = *t;
-            let slot = *slot_of.entry(ty).or_insert_with(|| {
+            let slot = slot_of.get(ty).unwrap_or_else(|| {
+                let slot = table.len() as u32;
                 table.push(self.large_sort_entry(ty));
-                (table.len() - 1) as u32
+                slot_of.insert(ty, slot);
+                slot
             });
             *t = TypeId::of(slot);
         }
