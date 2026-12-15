@@ -20,8 +20,8 @@ pub(crate) struct SharedRules {
     /// `compare_symbols_worker` reads no symbol id, also not the id in the
     /// name of a unique symbol.
     pub(crate) symbol_order: bool,
-    /// For tests, 0 is off: the last step of each order is random
-    /// (`SharedRules::place`), and so are the numbers of symbols.
+    /// For tests, 0 is off: the last step of each order and the ids of types
+    /// are random (`SharedRules::place`).
     pub(crate) scramble: u32,
 }
 

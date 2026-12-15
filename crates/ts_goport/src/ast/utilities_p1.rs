@@ -38,39 +38,8 @@ pub fn next_pattern_id() -> u32 {
 #[inline]
 pub fn get_symbol_id(symbol: SymbolId) -> u64 {
     symbol_id_or(symbol, || {
-        scrambled(NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed) + 1)
+        NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed) + 1
     })
-}
-
-/// `id`, or for tests with `GOPORT_SCRAMBLE=<seed>` a random number for it
-/// (one to one, from 1 to 2^31 - 1).
-#[inline(always)]
-fn scrambled(id: u32) -> u32 {
-    static SEED: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
-        let seed = std::env::var("GOPORT_SCRAMBLE");
-        seed.map_or(0, |seed| seed.parse().unwrap_or(0))
-    });
-    match *SEED {
-        0 => id,
-        seed => random_id(id, seed),
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn random_id(id: u32, seed: u32) -> u32 {
-    let mix = |id: u32| {
-        let mut x = (id ^ seed.wrapping_mul(0x9E37_79B9)) & !BLOCK_ID;
-        for _ in 0..2 {
-            x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D) & !BLOCK_ID;
-        }
-        x
-    };
-    // No symbol has the number 0.
-    match mix(id) {
-        0 => mix(0),
-        x => x,
-    }
 }
 
 /// The id of `symbol`, from `give` when it has none.
@@ -117,7 +86,7 @@ impl SymbolIdGenerator {
             self.end.set(next + BLOCK_ID_SIZE);
         }
         self.next.set(next + 1);
-        BLOCK_ID | scrambled(next)
+        BLOCK_ID | next
     }
 }
 
