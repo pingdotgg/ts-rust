@@ -1040,18 +1040,19 @@ impl HostImpl {
         };
         let identity = mapper.identity();
         let spawn_start = Instant::now();
-        // `None` is Go `io.Discard`.
-        let mut stderr: Option<Box<dyn Write + Send>> = None;
-        let mut stderr_log: Option<Arc<StderrLogger>> = None;
-        if THREADS && let Some(logger) = &self.logger {
-            let log = Arc::new(StderrLogger {
+        let stderr_log = match &self.logger {
+            Some(logger) if THREADS => Some(Arc::new(StderrLogger {
                 mapper_name: mapper.diagnostic_name(),
                 logger: logger.clone(),
                 pending: Mutex::new(Vec::new()),
-            });
-            stderr = Some(Box::new(StderrLoggerWriter(log.clone())));
-            stderr_log = Some(log);
-        }
+            })),
+            _ => None,
+        };
+        // `None` is Go `io.Discard`.
+        let stderr: Option<Box<dyn Write + Send>> = match &stderr_log {
+            Some(log) => Some(Box::new(StderrLoggerWriter(log.clone()))),
+            None => None,
+        };
         let spawned = self
             .spawner
             .spawn(&mapper.manifest.exec, &mapper.package_directory, stderr);
