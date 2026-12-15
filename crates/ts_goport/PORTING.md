@@ -1000,7 +1000,8 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
   decides about huge pages on Linux. Each binary calls `alloc::start` first
   in `main`. The parse and bind threads come from `program::ThreadBudget`,
   which each binary installs at start: one thread for each core, at most 8
-  (the loading thread included). In `goport` and `tsgo` a large program (128
+  to bind and 8 to parse, or 12 to parse in `goport` and `tsgo` (the loading
+  thread included). In those two a large program (128
   or more root tasks, `program::note_program_load`: hono, zod, effect,
   elysia) parses and binds on 16 threads when the process may run on 16 or
   more physical cores (the CPUs of `Cpus_allowed_list` with SMT siblings

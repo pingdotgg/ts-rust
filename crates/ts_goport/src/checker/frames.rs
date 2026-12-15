@@ -808,7 +808,7 @@ impl Checker {
     #[inline(never)]
     fn finish_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
         let value = self.set_shared(slot, value);
-        if self.end_shared(Some(slot.code())) {
+        if self.end_shared(Some(slot.place())) {
             self.get(slot)
         } else {
             value
@@ -825,10 +825,10 @@ impl Checker {
         }
     }
 
-    /// `head`: the code of the slot with the result. True when values went out
-    /// of the private list.
+    /// `head`: the slot with the result. True when values went out of the
+    /// private list.
     #[inline(never)]
-    fn end_shared(&mut self, head: Option<u64>) -> bool {
+    fn end_shared(&mut self, head: Option<Place>) -> bool {
         if self.low() != FINAL {
             self.close_inference_contexts(self.frames.values.start());
         }
@@ -865,11 +865,13 @@ impl Checker {
     }
 
     #[cold]
-    fn lose(&mut self, group: Group<Place>, head: Option<u64>) {
-        let known: Vec<bool> = (group.values.iter())
-            .map(|private| private.place.load(self) != 0)
-            .collect();
-        self.frames.values.lose(group, head, &known);
+    fn lose(&mut self, group: Group<Place>, head: Option<Place>) {
+        // Else the caller goes on with the value of the other thread.
+        if head.is_none_or(|head| head.load(self) == 0) {
+            let known = (group.values.iter()).map(|private| private.place.load(self) != 0);
+            let known: Vec<bool> = known.collect();
+            self.frames.values.lose(group, &known);
+        }
         self.lose_memos();
     }
 
@@ -885,6 +887,12 @@ impl Checker {
                 shared.flow = FlowNodeId::NIL;
             }
         }
+        // The types on the stack stay: computations that still run made them.
+        self.popped_contextual_info = Default::default();
+        for info in &mut self.contextual_infos {
+            info.is_const_context = None;
+            info.apparent_type = TypeId::NIL;
+        }
     }
 
     /// Runs a statement: code of which only its errors are used. What it has
@@ -896,9 +904,9 @@ impl Checker {
         if !self.has_frames() {
             return run(self);
         }
-        loop {
+        for round in 0.. {
             let mark = self.mark_job();
-            let statement = self.frames.values.begin_statement();
+            let statement = self.frames.values.begin_statement(round == 10);
             run(self);
             if !self.end_statement(statement) {
                 return;
@@ -1031,9 +1039,15 @@ impl Checker {
     #[inline(never)]
     fn set_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
         if self.low() == FINAL && value.to_bits() != 0 {
-            return self.set_final(slot, value);
+            return self.publish_one(slot, value);
         }
+        // Another thread was faster, or a computation inside of this one. The
+        // caller can take that value, because nobody has seen the own one.
+        let known = self.get_final(slot);
         let values = &mut self.frames.values;
+        if known.to_bits() != 0 && !values.has(slot.code()) {
+            return known;
+        }
         values.put(slot.code(), slot.place(), value.to_bits());
         value
     }
@@ -1053,11 +1067,11 @@ impl Checker {
 
     #[inline(never)]
     fn publish_one<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
-        debug_assert!(
-            self.get_private(slot).to_bits() == 0,
-            "a private value hides behind a final one: {:?}",
-            slot.place()
-        );
+        // Go computes some facts each time (`check_property_access_...`), so
+        // there can be a value for types that were not complete.
+        if self.frames.values.may_have(slot.code()) {
+            self.frames.values.drop_all(slot.code());
+        }
         slot.publish(self, value)
     }
 

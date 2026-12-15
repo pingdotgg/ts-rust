@@ -622,6 +622,7 @@ impl Checker {
             .as_type_parameter()
             .type_parameter_constraint()
             .init(no_constraint_type);
+        result.set_is_restrictive(true);
         self.set(slot, result)
     }
 
@@ -786,7 +787,15 @@ impl Checker {
                 } else {
                     symbol_from_variable
                 };
+                // PORT: Go gives each symbol to the parent too. For the first
+                // name that is the name before the next one or the import type,
+                // and it then gets another symbol. Here the first one stays.
+                let name = current.parent();
+                let is_right = is_qualified_name(name) && name.right() == current;
                 if next.is_nil() {
+                    if is_right {
+                        let _ = self.link_symbol(name, current_namespace);
+                    }
                     let namespace_name =
                         self.get_fully_qualified_name(current_namespace, Node::NIL);
                     self.error(
@@ -797,7 +806,9 @@ impl Checker {
                     return self.error_type;
                 }
                 current_namespace = self.link_symbol(current, next);
-                let _ = self.link_symbol(current.parent(), current_namespace);
+                if is_right {
+                    let _ = self.link_symbol(name, current_namespace);
+                }
             }
             self.resolve_import_symbol_type(node, current_namespace, target_meaning)
         } else if self
@@ -878,7 +889,7 @@ impl Checker {
             .resolved_type()
             .init(import_meta_type);
         let members = self.create_symbol_table(&[meta_property_symbol]);
-        symbol.set_members(members);
+        symbol.set_members(&self.heap, members);
         self.new_anonymous_type(symbol, members, &[], &[], &[])
     }
 

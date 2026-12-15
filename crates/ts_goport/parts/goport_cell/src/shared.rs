@@ -742,14 +742,14 @@ mod tests {
         // A private table has one array.
         arrays.dedup();
         arrays.retain(|&slots| slots != NIL);
-        let count = |slots| {
-            (0..)
-                .map(|i| slot::<WIDE>(slots, i))
-                .take_while(|&at| !is_end::<WIDE>(at))
-                .filter(|&at| raw::load64(at, 0) as u32 != NIL)
-                .count()
-        };
-        arrays.into_iter().map(count).sum()
+        let mut count = 0;
+        for mut at in arrays {
+            while !is_end::<WIDE>(at) {
+                count += usize::from(raw::load64(at, 0) != 0);
+                at = slot::<WIDE>(at, 1);
+            }
+        }
+        count
     }
 
     /// Keys with a home near the end of an array fill its tail up to the end

@@ -410,7 +410,7 @@ impl Common {
 
             if entry_type.intersects(FileMode::SYMLINK) {
                 // Easy case; UNIX-like system will clearly mark symlinks.
-                if let Some(stat) = self.stat(&format!("{}/{}", path, entry.name())) {
+                if let Some(stat) = self.stat(&resolve_directory(path, entry.name())) {
                     add_to_result(&mut result, entry.name, stat.mode(), true);
                 }
                 continue;
@@ -420,7 +420,7 @@ impl Common {
                 if let Some(is_reparse_point) = self.is_reparse_point {
                     // Could be a Windows junction or other reparse point.
                     // Check using the OS-specific helper.
-                    let full_path = format!("{}/{}", path, entry.name());
+                    let full_path = resolve_directory(path, entry.name());
                     if is_reparse_point(&full_path) {
                         if let Some(stat) = self.stat(&full_path) {
                             add_to_result(&mut result, entry.name, stat.mode(), true);

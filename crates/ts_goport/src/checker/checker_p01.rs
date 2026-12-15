@@ -640,6 +640,8 @@ pub struct Fixed {
     pub zero_type: TypeId,
     pub zero_big_int_type: TypeId,
     pub typeof_type: TypeId,
+    /// What takes the place of "is this computed yet" (`shared_rules`).
+    pub(crate) shared_rules: crate::checker::shared_rules::SharedRules,
     /// nevfast1: `GOPORT_FAST_NEVER_ORDER=1` (`fast_never_order_from_env`).
     /// Not in Go. Set once at creation; on, `some_property_reduces_to_never`
     /// tests the names in the port's faster order.
@@ -657,7 +659,8 @@ impl std::ops::Deref for Checker {
 }
 
 impl Fixed {
-    fn new(program: &'static GoProgram, files: &[Node]) -> Self {
+    /// `store`: the checkers share one store of types.
+    fn new(program: &'static GoProgram, files: &[Node], store: bool) -> Self {
         let compiler_options = &program.options;
         Self {
             program,
@@ -785,6 +788,7 @@ impl Fixed {
             zero_type: TypeId::NIL,
             zero_big_int_type: TypeId::NIL,
             typeof_type: TypeId::NIL,
+            shared_rules: crate::checker::shared_rules::SharedRules::new(store),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             lazy_globals: LazyGlobals::NIL,
         }
@@ -825,6 +829,11 @@ pub struct Checker {
     pub(super) signature_ids: ObjectIds,
     /// The base types that the running calls of `get_base_types` have found.
     pub found_base_types: Vec<(TypeId, List<TypeId>)>,
+    /// The calls of function expressions whose arguments give a parameter its
+    /// type now, with the start of the computation. Their signature is
+    /// `any_signature` as long as that takes.
+    // PORT: Go sets `resolvedSignature`, but other threads can see that.
+    pub(super) open_iifes: Vec<(Node, Time)>,
     pub total_instantiation_count: u32,
     /// Fast mode (`program/fast_check.rs`), not in Go: what this checker met
     /// since the check of the current file started.
@@ -1088,6 +1097,7 @@ impl Checker {
             type_ids,
             signature_ids,
             found_base_types: Vec::new(),
+            open_iifes: Vec::new(),
             total_instantiation_count: 0,
             order_signs: Default::default(),
             cut_constraints: FxHashSet::default(),
@@ -1206,8 +1216,8 @@ impl Checker {
         bind_all();
         let program = prog();
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
-        let fixed = Fixed::new(program, &files);
         let store = crate::program::uses_store();
+        let fixed = Fixed::new(program, &files, store);
         let mut c = Checker::with_start(checker_index, Start::new(fixed, store));
         // Go: compiler/checkerpool.go:375 makes the tracer when the pool
         // has a tracing session; NewChecker stores it (checker.go:941).
@@ -1226,7 +1236,7 @@ impl Checker {
             c.new_symbol_ex(SymbolFlags::MODULE, "globalThis", CheckFlags::READONLY);
         let globals = c.globals;
         let global_this_symbol = c.global_this_symbol;
-        global_this_symbol.set_exports(globals);
+        global_this_symbol.set_exports(&c.heap, globals);
         let global_this_name = global_this_symbol.name();
         globals.set(&c.heap, global_this_name, global_this_symbol);
         c.fixed.any_type = c.new_intrinsic_type(TypeFlags::ANY, "any");

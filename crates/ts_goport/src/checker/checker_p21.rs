@@ -1203,6 +1203,7 @@ impl Checker {
                 self.write_type_members_ex(
                     resolved,
                     declared_members,
+                    false, /*in_order*/
                     self.concat_lists(call_signatures, construct_signatures),
                     call_signatures.len(),
                     index_infos,

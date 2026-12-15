@@ -265,7 +265,7 @@ impl<'a> Binder<'a> {
                 _ => 0,
             };
             members = SymbolTable::with_capacity(&self.heap, count);
-            symbol.set_members(members);
+            symbol.set_members(&self.heap, members);
         }
         members
     }
@@ -282,7 +282,7 @@ impl<'a> Binder<'a> {
                 statement_count(container)
             };
             exports = SymbolTable::with_capacity(&self.heap, count);
-            symbol.set_exports(exports);
+            symbol.set_exports(&self.heap, exports);
         }
         exports
     }
@@ -818,7 +818,7 @@ impl Binder<'_> {
                 symbol_flags,
                 symbol_excludes,
             );
-            local.set_export_symbol(export_symbol);
+            local.set_export_symbol(&self.heap, export_symbol);
             node.set_local_symbol(local);
             return local;
         }
@@ -1672,7 +1672,7 @@ impl Binder<'_> {
             );
             if node.is_export_equals() {
                 // Ensure export assignments have a ValueDeclaration set.
-                set_value_declaration(symbol, node);
+                set_value_declaration(&self.heap, symbol, node);
             }
         }
     }

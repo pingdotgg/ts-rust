@@ -952,11 +952,13 @@ impl Binder<'_> {
         if !declarations.contains(&node) {
             // PERF: the checker asks for the modifiers and the deprecation of each property that is
             // used. These bits answer it without a read of the declarations.
-            let mut plain = if declarations.is_empty() {
-                CheckFlags::PLAIN_DECLARATIONS | CheckFlags::NO_DYNAMIC_MEMBERS
-            } else {
-                symbol.check_flags()
-            };
+            // The `prototype` of a class has no declaration, so another one cannot speak for it.
+            let mut plain =
+                if declarations.is_empty() && !symbol.flags().intersects(SymbolFlags::PROTOTYPE) {
+                    CheckFlags::PLAIN_DECLARATIONS
+                } else {
+                    symbol.check_flags()
+                };
             // Only a variable has combined flags of other nodes.
             let (modifiers, flags) = if matches!(
                 node.kind(),
@@ -991,13 +993,13 @@ impl Binder<'_> {
             self.not_const_enum_only_modules.insert(symbol);
         }
         if symbol_flags.intersects(SymbolFlags::VALUE) {
-            set_value_declaration(symbol, node);
+            set_value_declaration(&self.heap, symbol, node);
         }
     }
 }
 
 // Go: binder/binder.go:2560 SetValueDeclaration
-pub fn set_value_declaration(symbol: SymbolId, node: Node) {
+pub fn set_value_declaration(heap: &Bump, symbol: SymbolId, node: Node) {
     let value_declaration = symbol.value_declaration();
     if value_declaration.is_nil()
         || is_assignment_declaration(value_declaration) && !is_assignment_declaration(node)
@@ -1006,7 +1008,7 @@ pub fn set_value_declaration(symbol: SymbolId, node: Node) {
     {
         // Non-assignment declarations take precedence over assignment declarations and
         // non-namespace declarations take precedence over namespace declarations.
-        symbol.set_value_declaration(node);
+        symbol.set_value_declaration(heap, node);
     }
 }
 
