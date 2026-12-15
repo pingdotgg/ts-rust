@@ -17,16 +17,16 @@
 //! what this fact depends on and what its caller has read before. A fact
 //! without them is also right, but it depends on all that its caller read.
 //!
-//! How it works: each computation has a number, its start. Unfinished state
-//! keeps the start of the computation that made it (`now`). `low` is the
-//! lowest start that the running computation has read. When it is `FINAL`,
-//! `set` writes to the slot of the fact. Else the value goes to a private
-//! list with the `low` of that moment, where only this checker finds it. When
-//! a computation ends and depends on nothing that began before it, all
-//! private values that were made in it are final, and they go to their slots
-//! in one step.
+//! How it works: each `begin` has a number, its time. Unfinished state keeps
+//! the time at which it was made, so the computations with a higher number
+//! are inside of it. `low` is the lowest time that the running computation
+//! has read. When it is `FINAL`, `set` writes to the slot of the fact. Else
+//! the value goes to a private list with the `low` of that moment, where only
+//! this checker finds it. When a computation ends and depends on nothing that
+//! was made before it began, all private values that were made in it are
+//! final, and they go to their slots in one step.
 //!
-//! With frames off (`Frames::new`) all starts are `FINAL`, so each fact goes
+//! With frames off (`Frames::new`) all times are `FINAL`, so each fact goes
 //! to its slot at once, as in Go.
 
 use crate::checker::checker_p01::{
@@ -40,8 +40,7 @@ use goport_cell::list::{List, Word};
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 
-/// The start of a computation: how many began before it, and itself. 0 is
-/// older than all.
+/// How many computations began before something was made. 0 is older than all.
 pub type Time = u64;
 
 /// Newer than all: nothing unfinished was read.
@@ -68,6 +67,7 @@ impl<T: Word> Slot for Fact<T> {
     fn store(self, _: &mut Checker, value: T) {
         self.init(value);
     }
+    #[inline(always)]
     fn place(self) -> Place {
         Place::Field(self.untyped())
     }
@@ -98,6 +98,7 @@ macro_rules! fact_maps {
                 fn store(self, c: &mut Checker, value: $value) {
                     c.frames.maps.$map.insert(self.0, value);
                 }
+                #[inline(always)]
                 fn place(self) -> Place {
                     Place::$kind(self.0)
                 }
@@ -122,6 +123,30 @@ macro_rules! fact_maps {
         }
 
         impl Place {
+            /// The place of the chain in `Frames::heads`.
+            #[inline(always)]
+            fn head(self) -> usize {
+                let bits = match self {
+                    Self::Field(fact) => fact.key(),
+                    Self::NodeType(node) | Self::NodeSignature(node) => u64::from(node.bits()),
+                    Self::Members(t)
+                    | Self::DeclaredMembers(t)
+                    | Self::BaseTypes(t)
+                    | Self::ReducedIntersection(t)
+                    | Self::KeyProperty(t) => u64::from(t.bits()),
+                    Self::Instantiation(key) | Self::Related(_, RelationKey::Generic(key)) => {
+                        key.lo
+                    }
+                    Self::Related(_, RelationKey::Plain(key)) => key.flat_hash(),
+                    _ => {
+                        let mut hasher = rustc_hash::FxHasher::default();
+                        self.hash(&mut hasher);
+                        hasher.finish()
+                    }
+                };
+                (bits.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - HEADS.ilog2())) as usize
+            }
+
             fn store(self, c: &mut Checker, value: u32) {
                 match self {
                     Self::Field(fact) => fact.store(c, value),
@@ -203,6 +228,7 @@ macro_rules! flag_slots {
                 let ($t, $set) = (self.0, value.is_some());
                 $write;
             }
+            #[inline(always)]
             fn place(self) -> Place {
                 Place::$kind(self.0)
             }
@@ -253,6 +279,7 @@ impl Slot for ReducedIntersection {
         }
         self.0.set_object_flags(flags);
     }
+    #[inline(always)]
     fn place(self) -> Place {
         Place::ReducedIntersection(self.0)
     }
@@ -277,6 +304,7 @@ impl Slot for UnionProperty {
         let cache = c.property_cache_table(self.t, self.without_augment);
         cache.set(&c.heap, self.name, value);
     }
+    #[inline(always)]
     fn place(self) -> Place {
         Place::UnionProperty(self)
     }
@@ -297,6 +325,7 @@ impl Slot for ContextChecked {
     fn store(self, c: &mut Checker, _: u32) {
         c.add_node_check_flags(self.0, NodeCheckFlags::CONTEXT_CHECKED);
     }
+    #[inline(always)]
     fn place(self) -> Place {
         Place::ContextChecked(self.0)
     }
@@ -316,6 +345,7 @@ impl Slot for NodeType {
     fn store(self, c: &mut Checker, value: TypeId) {
         c.links.node_types.set(&c.heap, self.0.id(), value.bits());
     }
+    #[inline(always)]
     fn place(self) -> Place {
         Place::NodeType(self.0)
     }
@@ -336,6 +366,7 @@ impl Slot for NodeSignature {
         let id = self.0.id();
         c.links.node_signatures.set(&c.heap, id, value.bits());
     }
+    #[inline(always)]
     fn place(self) -> Place {
         Place::NodeSignature(self.0)
     }
@@ -366,17 +397,23 @@ impl Slot for Related {
     fn store(self, c: &mut Checker, value: RelationComparisonResult) {
         c.relation_of(self.0).borrow_mut().set(self.1, value);
     }
+    #[inline(always)]
     fn place(self) -> Place {
         Place::Related(self.0, self.1)
     }
 }
 
+/// The number of chains of private values.
+const HEADS: usize = 1 << 11;
+
 /// A value that is not final. A slot has at most one.
 struct Private {
     place: Place,
     value: u32,
-    /// The next older value with the same hash (its number from 1), or 0.
+    /// The next older value of its chain (its number from 1), or 0.
     next: u32,
+    /// The chain.
+    head: u32,
     /// The oldest unfinished state that it depends on.
     low: Time,
     /// It says "this is being computed".
@@ -384,23 +421,25 @@ struct Private {
 }
 
 /// The state of the frames of one checker, and the maps of facts.
-#[derive(Default)]
 pub struct Frames {
     /// The start of the newest computation.
     time: Time,
-    /// The starts of the running computation and those around it.
-    open: Vec<Time>,
+    /// 1, or 0 with frames off.
+    step: Time,
     low: Cell<Time>,
     /// The private values, oldest first.
     privates: Vec<Private>,
-    /// The newest private value of each hash: its number from 1, or 0.
-    heads: Vec<u32>,
+    /// The newest private value of each chain: its number from 1, or 0.
+    heads: Box<[u32; HEADS]>,
+    /// The inference contexts of the running computations and their starts.
+    contexts: Vec<(Time, InferenceContextId)>,
     maps: Maps,
 }
 
 /// A computation between `begin` and `end`.
 #[must_use]
 pub struct Frame {
+    start: Time,
     /// `low` of the caller.
     outer: Time,
 }
@@ -423,12 +462,14 @@ impl Drop for Frame {
 
 impl Frames {
     pub fn new(on: bool) -> Self {
-        let time = if on { 0 } else { FINAL };
         Self {
-            time,
-            open: vec![time],
+            time: if on { 0 } else { FINAL },
+            step: Time::from(on),
             low: Cell::new(FINAL),
-            ..Self::default()
+            privates: Vec::new(),
+            heads: vec![0; HEADS].try_into().expect("the length is right"),
+            contexts: Vec::new(),
+            maps: Maps::default(),
         }
     }
 
@@ -437,19 +478,8 @@ impl Frames {
         self.maps.flow_loop_types.len() + self.privates.len()
     }
 
-    /// The place in `heads`.
-    fn head(&self, place: Place) -> usize {
-        let mut hasher = rustc_hash::FxHasher::default();
-        place.hash(&mut hasher);
-        hasher.finish() as usize & (self.heads.len() - 1)
-    }
-
-    /// The place of the private value of `place` in `privates`.
-    fn find(&self, place: Place) -> Option<usize> {
-        if self.privates.is_empty() {
-            return None;
-        }
-        let mut number = self.heads[self.head(place)];
+    /// The private value of `place` in the chain that starts at `number`.
+    fn find(&self, mut number: u32, place: Place) -> Option<usize> {
         while number != 0 {
             let at = number as usize - 1;
             if self.privates[at].place == place {
@@ -462,45 +492,34 @@ impl Frames {
 
     /// Sets the private value of `place`. A nil value hides an older one.
     fn put(&mut self, place: Place, value: u32, low: Time, unfinished: bool) {
-        if let Some(at) = self.find(place) {
+        let head = place.head();
+        if let Some(at) = self.find(self.heads[head], place) {
             let private = &mut self.privates[at];
             private.value = value;
             private.low = low;
             private.unfinished = unfinished;
         } else if value != 0 {
-            self.add(place, value, low, unfinished);
+            self.add(Private {
+                place,
+                value,
+                next: 0,
+                head: head as u32,
+                low,
+                unfinished,
+            });
         }
     }
 
-    fn add(&mut self, place: Place, value: u32, low: Time, unfinished: bool) {
-        if self.privates.len() == self.heads.len() {
-            self.grow();
-        }
-        let head = self.head(place);
+    fn add(&mut self, mut private: Private) {
         let number = self.privates.len() as u32 + 1;
-        self.privates.push(Private {
-            place,
-            value,
-            next: std::mem::replace(&mut self.heads[head], number),
-            low,
-            unfinished,
-        });
-    }
-
-    #[cold]
-    fn grow(&mut self) {
-        self.heads = vec![0; (self.heads.len() * 2).max(64)];
-        for i in 0..self.privates.len() {
-            let head = self.head(self.privates[i].place);
-            self.privates[i].next = std::mem::replace(&mut self.heads[head], i as u32 + 1);
-        }
+        private.next = std::mem::replace(&mut self.heads[private.head as usize], number);
+        self.privates.push(private);
     }
 
     /// Takes the newest private value out.
     fn pop(&mut self) -> Private {
         let private = self.privates.pop().expect("there is one");
-        let head = self.head(private.place);
-        self.heads[head] = private.next;
+        self.heads[private.head as usize] = private.next;
         private
     }
 }
@@ -509,29 +528,37 @@ impl Checker {
     /// The computation of a fact starts. Before it makes unfinished state.
     #[inline(always)]
     pub(crate) fn begin(&mut self) -> Frame {
-        self.frames.time = self.frames.time.saturating_add(1);
-        self.frames.open.push(self.frames.time);
+        self.frames.time += self.frames.step;
         Frame {
+            start: self.frames.time,
             outer: self.frames.low.replace(FINAL),
         }
+    }
+
+    /// The computation ends with the value of the fact.
+    #[inline(always)]
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub(crate) fn finish<S: Slot>(&mut self, frame: Frame, slot: S, value: S::Value) {
+        self.set(slot, value);
+        self.end(frame);
     }
 
     /// The computation ends, after the fact was written.
     #[inline(always)]
     pub(crate) fn end(&mut self, frame: Frame) {
-        let outer = frame.outer;
+        let Frame { start, outer } = frame;
         std::mem::forget(frame);
         if self.frames.low.get() == FINAL {
             self.frames.low.set(outer);
         } else {
-            self.end_unfinished(outer);
+            self.end_unfinished(start, outer);
         }
-        self.frames.open.pop();
     }
 
     #[inline(never)]
-    fn end_unfinished(&mut self, outer: Time) {
-        let (start, low) = (self.now(), self.frames.low.get());
+    fn end_unfinished(&mut self, start: Time, outer: Time) {
+        self.close_inference_contexts(start);
+        let low = self.frames.low.get();
         if low < start {
             // It is a part of an outer computation, and so is its caller.
             self.frames.low.set(low.min(outer));
@@ -546,10 +573,9 @@ impl Checker {
     /// statement: a value that was made before `start` depends on something
     /// older than itself.
     fn publish_since(&mut self, start: Time) {
-        let privates = &self.frames.privates;
-        let last = privates.iter().rposition(|private| private.low < start);
-        let older = last.map_or(0, |last| last + 1);
-        while self.frames.privates.len() > older {
+        while let Some(private) = self.frames.privates.last()
+            && private.low >= start
+        {
             let private = self.frames.pop();
             if private.value != 0 && !private.unfinished {
                 private.place.store(self, private.value);
@@ -571,46 +597,59 @@ impl Checker {
     #[inline]
     pub(crate) fn end_statement(&mut self, statement: Statement) {
         let Statement { frame, older } = statement;
-        let outer = frame.outer;
+        let Frame { start, outer } = frame;
         std::mem::forget(frame);
         if self.frames.low.get() != FINAL {
-            self.end_unfinished_statement(older);
+            self.end_unfinished_statement(start, older);
         }
         self.frames.low.set(outer);
-        self.frames.open.pop();
     }
 
     #[inline(never)]
-    fn end_unfinished_statement(&mut self, older: usize) {
-        let (start, low) = (self.now(), self.frames.low.get());
+    fn end_unfinished_statement(&mut self, start: Time, older: usize) {
+        self.close_inference_contexts(start);
+        let low = self.frames.low.get();
         let made: Vec<Private> = (older..self.frames.privates.len())
             .map(|_| self.frames.pop())
             .collect();
         let finished = |made: &Private| made.value != 0 && !made.unfinished;
-        for private in made.into_iter().rev().filter(finished) {
+        for mut private in made.into_iter().rev().filter(finished) {
             // A computation that stopped at a limit is never final, and so
             // is each value that was made in it.
-            let low = private.low.min(low);
-            if low < start {
-                self.frames.add(private.place, private.value, low, false);
+            private.low = private.low.min(low);
+            if private.low < start {
+                self.frames.add(private);
             } else {
                 private.place.store(self, private.value);
             }
         }
     }
 
-    /// The start of the running computation, for unfinished state that it
-    /// makes.
-    #[inline(always)]
-    pub(crate) fn now(&self) -> Time {
-        let open = &self.frames.open;
-        open[open.len() - 1]
+    /// The running computation makes inferences in `context`. When it has
+    /// ended, the context does not change any more.
+    pub(crate) fn open_inference_context(&mut self, context: InferenceContextId) {
+        let now = self.now();
+        if now != FINAL {
+            self.inference_context_mut(context).time = now;
+            self.frames.contexts.push((now, context));
+            // So `end` closes the context.
+            self.depends_on(now);
+        }
     }
 
-    /// Whether the computation that began at `time` still runs.
-    #[inline]
-    pub(crate) fn is_open(&self, time: Time) -> bool {
-        self.frames.open.binary_search(&time).is_ok()
+    fn close_inference_contexts(&mut self, start: Time) {
+        while let Some(&(time, context)) = self.frames.contexts.last()
+            && time >= start
+        {
+            self.frames.contexts.pop();
+            self.inference_context_mut(context).time = FINAL;
+        }
+    }
+
+    /// The time for unfinished state that is made now.
+    #[inline(always)]
+    pub(crate) fn now(&self) -> Time {
+        self.frames.time
     }
 
     /// The oldest unfinished state that the running computation has read. A
@@ -624,7 +663,9 @@ impl Checker {
     /// `time`.
     #[inline(always)]
     pub(crate) fn depends_on(&self, time: Time) {
-        self.frames.low.set(self.frames.low.get().min(time));
+        if time < self.frames.low.get() {
+            self.frames.low.set(time);
+        }
     }
 
     /// The running computation has stopped at a limit, or its result is right
@@ -641,14 +682,26 @@ impl Checker {
     pub fn get<S: Slot>(&self, slot: S) -> S::Value {
         let value = slot.load(self);
         if value.to_bits() == 0 && !self.frames.privates.is_empty() {
-            return S::Value::from_bits(self.get_private(slot.place()));
+            return self.get_unpublished(slot);
         }
         value
     }
 
+    /// As `get`, when the slot is nil.
+    #[inline(always)]
+    pub(crate) fn get_unpublished<S: Slot>(&self, slot: S) -> S::Value {
+        let place = slot.place();
+        let number = self.frames.heads[place.head()];
+        S::Value::from_bits(if number == 0 {
+            0
+        } else {
+            self.get_private(number, place)
+        })
+    }
+
     #[inline(never)]
-    fn get_private(&self, place: Place) -> u32 {
-        let Some(at) = self.frames.find(place) else {
+    fn get_private(&self, number: u32, place: Place) -> u32 {
+        let Some(at) = self.frames.find(number, place) else {
             return 0;
         };
         let private = &self.frames.privates[at];
@@ -673,7 +726,7 @@ impl Checker {
     #[cfg_attr(debug_assertions, track_caller)]
     pub(crate) fn set_final<S: Slot>(&mut self, slot: S, value: S::Value) {
         debug_assert!(
-            self.frames.find(slot.place()).is_none(),
+            self.get_unpublished(slot).to_bits() == 0,
             "a private value hides behind a final one: {:?}",
             slot.place()
         );

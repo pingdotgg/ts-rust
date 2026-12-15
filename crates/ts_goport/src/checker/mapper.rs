@@ -432,11 +432,7 @@ impl Checker {
         for i in 0..count {
             let inference = &self.inference_context(n).inferences[i];
             if t == inference.type_parameter {
-                // Nobody adds inferences to the context of an ended computation.
-                let time = self.inference_context(n).time;
-                if self.is_open(time) {
-                    self.depends_on(time);
-                }
+                self.depends_on(self.inference_context(n).time);
                 if fixing && !inference.is_fixed {
                     // Before we commit to a particular inference (and thus lock out any further inferences),
                     // we infer from any intra-expression inference sites we have collected.

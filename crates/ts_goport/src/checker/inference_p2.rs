@@ -888,9 +888,10 @@ impl Checker {
             compare_types,
             mapper: MapperId::NIL,
             non_fixing_mapper: MapperId::NIL,
-            time: self.now(),
+            time: FINAL,
             rare: None,
         });
+        self.open_inference_context(n);
         let mapper = self.new_inference_type_mapper(n, true /*fixing*/);
         self.inference_context_mut(n).mapper = mapper;
         let non_fixing_mapper = self.new_inference_type_mapper(n, false /*fixing*/);

@@ -322,7 +322,8 @@ pub struct InferenceContext {
     pub mapper: MapperId,
     /// Mapper that doesn't fix inferences
     pub non_fixing_mapper: MapperId,
-    /// The start of the computation that makes inferences in it.
+    /// When the computation began that makes inferences in it. `FINAL` after
+    /// its end.
     pub time: Time,
     /// The other Go fields, or `None` while all of them are Go zero values.
     pub rare: Option<Box<InferenceContextRare>>,
