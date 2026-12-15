@@ -1522,4 +1522,55 @@ mod tests {
         }
         assert_eq!(checked, 400 * 60 * (NAMES.len() + 3));
     }
+    // The walk with threads gives the files of the walk on one thread, in
+    // the same order: with enough directories for all threads, with two
+    // lists of files, and with links to directories of the walk, where Go
+    // visits only the first of two names for one directory.
+    #[cfg(unix)]
+    #[test]
+    fn threads_give_the_files_of_one_thread() {
+        let dir = std::env::temp_dir().join(format!("ts_goport_glob_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for i in 0..400 {
+            let sub = dir.join(format!("p/a{}/b{}", i / 20, i % 20));
+            std::fs::create_dir_all(&sub).unwrap();
+            for name in ["x.ts", "y.d.ts", "z.js", "z.min.js"] {
+                std::fs::write(sub.join(name), "").unwrap();
+            }
+        }
+        let host = osvfs_fs();
+        let root = host.realpath(dir.to_str().unwrap()) + "/p";
+        let strings = |texts: &[&str]| texts.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let check = |includes: &[&str], count: usize| {
+            let (extensions, includes) = (strings(&[".ts", ".js"]), strings(includes));
+            let excludes = strings(&["a3", "**/b4"]);
+            let files = read_directory(
+                &*host,
+                &root,
+                &root,
+                &extensions,
+                &excludes,
+                &includes,
+                UNLIMITED_DEPTH,
+            );
+            assert_eq!(files.len(), count, "{includes:?}");
+            for threads in [2, 8] {
+                let same =
+                    read_os_directory(&*host, &root, &extensions, &excludes, &includes, threads);
+                assert_eq!(same, files, "{includes:?} on {threads} threads");
+            }
+        };
+        let directories = 19 * 19;
+        check(&["**/*"], directories * 3);
+        check(&["a1*/**/*.ts", "a2", "**/z.js"], (11 * 2 + 3 + 18) * 19);
+
+        let link = |target: &str, name: &str| {
+            std::os::unix::fs::symlink(dir.join(target), dir.join(name)).unwrap();
+        };
+        link("p/a5", "q");
+        check(&["**/*", "../q/**/*"], directories * 3);
+        link("p/a5", "p/a4/a5");
+        check(&["**/*"], directories * 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -1956,7 +1956,8 @@ fn remove_wildcard_files_with_lower_priority_extension(
 /// `file` with no extension and no `.d` before it. The two functions above
 /// ask only for files with the same stem.
 fn stem_of_all_extensions(file: &str) -> &str {
-    let mut stem = &file[..file.rfind('.').unwrap_or(file.len())];
+    let dot = file.bytes().rposition(|byte| byte == b'.');
+    let mut stem = &file[..dot.unwrap_or(file.len())];
     while let Some(shorter) = stem.strip_suffix(".d") {
         stem = shorter;
     }
