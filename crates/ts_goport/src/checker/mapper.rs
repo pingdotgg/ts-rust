@@ -247,17 +247,6 @@ impl Checker {
         }
     }
 
-    #[must_use]
-    pub fn mapper_kind(&self, m: MapperId) -> TypeMapperKind {
-        m.kind()
-    }
-
-    // Go: checker/mapper.go:75 (*TypeMapper).MapsThisOnly
-    #[must_use]
-    pub fn mapper_maps_this_only(&self, m: MapperId) -> bool {
-        m.maps_this_only()
-    }
-
     // Factory functions
 
     // Go: checker/mapper.go:96 newTypeMapper

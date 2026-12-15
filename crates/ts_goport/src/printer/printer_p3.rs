@@ -80,11 +80,8 @@ impl Printer {
         let expression = skip_partially_emitted_expressions(expression);
         if is_numeric_literal(expression) {
             // check if numeric literal is a decimal literal that was originally written with a dot
-            let text = self.get_literal_text_of_node(
-                expression,
-                Node::NIL, /*sourceFile*/
-                GetLiteralTextFlags::NEVER_ASCII_ESCAPE,
-            );
+            let text =
+                self.get_literal_text_of_node(expression, GetLiteralTextFlags::NEVER_ASCII_ESCAPE);
             // If the number will be printed verbatim and it doesn't already contain a dot or an exponent indicator, add one
             // if the expression doesn't have any comments that will be emitted.
             return !expression
@@ -853,15 +850,14 @@ impl Printer {
 
     // Go: printer/printer.go:3065 willEmitLeadingNewLine
     pub(crate) fn will_emit_leading_new_line(&mut self, node: Node) -> bool {
-        if self.current_source_file.is_nil() {
+        let Some(file) = &self.current_source_file else {
             return false;
-        }
-        let text = self.current_source_file_text();
+        };
         let mut has_leading_comment_ranges = false;
         let mut has_new_line_comment = false;
         for comment in crate::frontend::scanner::get_leading_comment_ranges(
             self.emit_context.factory().as_node_factory(),
-            &text,
+            &file.text,
             node.pos(),
         ) {
             has_leading_comment_ranges = true;
@@ -891,7 +887,7 @@ impl Printer {
             if node.pos() != expression.pos() {
                 for comment in crate::frontend::scanner::get_trailing_comment_ranges(
                     self.emit_context.factory().as_node_factory(),
-                    &text,
+                    &file.text,
                     expression.pos(),
                 ) {
                     if self.comment_will_emit_new_line(&comment) {
@@ -1166,12 +1162,9 @@ impl Printer {
     // Go: printer/printer.go:3371 isEmptyBlock
     pub(crate) fn is_empty_block(&self, block: Node, statements: NodeList) -> bool {
         statements.nodes().is_empty()
-            && (self.current_source_file.is_nil()
-                || range_end_is_on_same_line_as_range_start(
-                    block.loc(),
-                    block.loc(),
-                    self.current_source_file,
-                ))
+            && self.current_source_file.as_ref().is_none_or(|file| {
+                range_end_is_on_same_line_as_range_start(block.loc(), block.loc(), file)
+            })
     }
 
     // Go: printer/printer.go:3376 emitBlock
@@ -1234,8 +1227,12 @@ impl Printer {
     // Go: printer/printer.go:3411 emitExpressionStatement
     pub(crate) fn emit_expression_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
+        let is_json = self
+            .current_source_file
+            .as_ref()
+            .is_some_and(|file| file.script_kind == ScriptKind::JSON);
 
-        if self.current_source_file.is_some() && self.current_file.script_kind == ScriptKind::JSON {
+        if is_json {
             // !!! In strada, this was handled by an undefined parenthesizerRule, so this is a hack.
             self.emit_expression(node.expression(), OperatorPrecedence::COMMA);
         } else if is_immediately_invoked_function_expression_or_arrow_function(node.expression()) {
@@ -1255,10 +1252,7 @@ impl Printer {
 
         // Emit semicolon in non json files
         // or if json file that created synthesized expression(eg.define expression statement when --out and amd code generation)
-        if self.current_source_file.is_nil()
-            || self.current_file.script_kind != ScriptKind::JSON
-            || node_is_synthesized(node.expression())
-        {
+        if !is_json || node_is_synthesized(node.expression()) {
             self.write_trailing_semicolon();
         }
 

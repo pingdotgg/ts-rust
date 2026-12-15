@@ -1378,38 +1378,7 @@ impl Checker {
     }
 }
 
-// Go: checker/checker.go:29516 getEntityNameFromTypeNode
-pub fn get_entity_name_from_type_node(node: Node /*TypeNode*/) -> Node {
-    match node.kind() {
-        SyntaxKind::TypeReference => node.type_name(),
-
-        SyntaxKind::ExpressionWithTypeArguments => {
-            if is_entity_name_expression(node.expression()) {
-                return node.expression();
-            }
-            Node::NIL
-        }
-
-        // These aren't valid TypeNodes, but we treat them as such because of `isPartOfTypeNode`, which returns `true` for things that aren't `TypeNode`s.
-        SyntaxKind::Identifier | SyntaxKind::QualifiedName => node,
-
-        _ => Node::NIL,
-    }
-}
-
 impl Checker {
-    // If a TypeNode can be resolved to a value symbol imported from an external module, it is
-    // marked as referenced to prevent import elision.
-    // Go: checker/checker.go:29537 markTypeNodeAsReferenced
-    pub fn mark_type_node_as_referenced(&mut self, node: Node /*TypeNode*/) {
-        if node.is_some() {
-            self.mark_entity_name_or_entity_expression_as_reference(
-                get_entity_name_from_type_node(node),
-                false, /*forDecoratorMetadata*/
-            );
-        }
-    }
-
     // Go: checker/checker.go:29543 GetPromisedTypeOfPromise
     pub fn get_promised_type_of_promise(&mut self, t: TypeId) -> TypeId {
         self.get_promised_type_of_promise_ex(t, Node::NIL, None)

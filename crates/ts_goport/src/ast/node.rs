@@ -33,6 +33,7 @@ use crate::prelude::*;
 use goport_cell::heap::{self, raw};
 use goport_cell::heap_struct;
 use goport_cell::ids::{IdBlock, Ids};
+use goport_cell::known;
 use goport_cell::list::{Scalar, Word};
 
 /// The bytes before the slots of a node.
@@ -720,11 +721,14 @@ impl Node {
         own == *name
     }
 
-    /// Go `scanner.GetIdentifierToken(node.Text()) != ast.KindIdentifier`:
-    /// the text is a keyword.
+    /// Go `scanner.GetIdentifierToken(node.Text()) != ast.KindIdentifier` of an
+    /// Identifier. The keywords are the first names of `known_names.in`, so
+    /// this does not read the text.
+    #[inline]
     #[must_use]
     pub fn text_is_keyword(self) -> bool {
-        get_identifier_token(self.text()) != SyntaxKind::Identifier
+        let (first, last) = (known!("abstract").bits(), known!("of").bits());
+        (first..=last).contains(&self.name_text().0.bits())
     }
 
     // Go: ast.go:361 RawText

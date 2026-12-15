@@ -521,16 +521,6 @@ impl CompilerOptions {
         self.declaration_map == Tristate::True && self.get_emit_declarations()
     }
 
-    // Go: core/compileroptions.go:361 HasJsonModuleEmitEnabled
-    #[must_use]
-    pub fn has_json_module_emit_enabled(&self) -> bool {
-        match self.get_emit_module_kind() {
-            ModuleKind::SYSTEM | ModuleKind::UMD => return false,
-            _ => {}
-        }
-        true
-    }
-
     // Go: core/compileroptions.go:369 GetPathsBasePath
     #[must_use]
     pub fn get_paths_base_path(&self, current_directory: &str) -> String {

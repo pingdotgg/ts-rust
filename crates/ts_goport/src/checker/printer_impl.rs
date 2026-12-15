@@ -105,21 +105,6 @@ pub fn create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_e
     )
 }
 
-// Go: checker/printer.go:36 createPrinterWithRemoveCommentsNeverAsciiEscape
-pub fn create_printer_with_remove_comments_never_ascii_escape(
-    emit_context: Rc<EmitContext>,
-) -> Printer {
-    new_printer(
-        PrinterOptions {
-            remove_comments: true,
-            never_ascii_escape: true,
-            ..Default::default()
-        },
-        PrintHandlers::default(),
-        Some(emit_context),
-    )
-}
-
 // Go: checker/printer.go:51 toNodeBuilderFlags
 pub fn to_node_builder_flags(flags: TypeFormatFlags) -> NodeBuilderFlags {
     NodeBuilderFlags((flags & TypeFormatFlags::NODE_BUILDER_FLAGS_MASK).0)
@@ -618,26 +603,6 @@ impl Checker {
             p.emit(type_param_node, source_file)
         };
         result
-    }
-
-    // Go: checker/printer.go:348 TypeToTypeNodeEx
-    pub fn type_to_type_node_ex_exported(
-        &mut self,
-        t: TypeId,
-        enclosing_declaration: Node,
-        flags: NodeBuilderFlags,
-        internal_flags: InternalNodeBuilderFlags,
-        id_to_symbol: Option<FxHashMap<Node, SymbolId>>,
-    ) -> Node {
-        let node_builder = self.get_node_builder_ex(id_to_symbol);
-        self.node_builder_type_to_type_node(
-            &node_builder,
-            t,
-            enclosing_declaration,
-            flags,
-            internal_flags,
-            None,
-        )
     }
 
     // Go: checker/printer.go:353 TypePredicateToTypePredicateNode

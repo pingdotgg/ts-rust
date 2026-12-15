@@ -39,20 +39,6 @@ pub fn new_diagnostic_chain_for_node(
     new_diagnostic_for_node(node, message, args)
 }
 
-// Go: checker/utilities.go:39 findInMap
-// PORT: Go returns the zero value of V when nothing matches; here `V::default()`.
-pub fn find_in_map<K, V: Default + Clone>(
-    m: &FxHashMap<K, V>,
-    mut predicate: impl FnMut(&V) -> bool,
-) -> V {
-    for value in m.values() {
-        if predicate(value) {
-            return value.clone();
-        }
-    }
-    V::default()
-}
-
 // Go: checker/utilities.go:48 tokenIsIdentifierOrKeyword
 pub fn token_is_identifier_or_keyword(token: SyntaxKind) -> bool {
     token >= SyntaxKind::Identifier
@@ -101,12 +87,6 @@ impl Checker {
             && is_private_identifier_class_element_declaration(value_declaration)
             && is_static(value_declaration)
     }
-}
-
-// Go: checker/utilities.go:76 isEmptyObjectLiteral
-// PORT: renamed; `is_empty_object_literal` is `ast.IsEmptyObjectLiteral` (same body).
-pub fn checker_is_empty_object_literal(expression: Node) -> bool {
-    is_object_literal_expression(expression) && expression.properties().len() == 0
 }
 
 // PORT: Go `type AssignmentKind int32` with its consts is `flags::AssignmentKind`
@@ -174,15 +154,6 @@ pub fn is_compound_like_assignment(assignment: Node) -> bool {
         && checker_is_shift_operator_or_higher(right.operator_token().kind())
 }
 
-// Go: checker/utilities.go:128 isConstTypeReference
-// PORT: renamed; `is_const_type_reference` is `ast.IsConstTypeReference` (same body).
-pub fn checker_is_const_type_reference(node: Node) -> bool {
-    is_type_reference_node(node)
-        && node.type_arguments().len() == 0
-        && is_identifier(node.type_name())
-        && node.type_name().text() == "const"
-}
-
 // Go: checker/utilities.go:134 isConstTypeReferenceName
 // isConstTypeReferenceName reports whether node is the `const` type name of a `const`
 // assertion (`x as const` / `<const>x`), which must not be resolved as a real name.
@@ -211,18 +182,6 @@ pub fn is_export_assignment_expression_name(node: Node) -> bool {
     current.parent().is_some()
         && is_export_assignment(current.parent())
         && current.parent().expression() == current
-}
-
-// Go: checker/utilities.go:155 GetSingleVariableOfVariableStatement
-pub fn get_single_variable_of_variable_statement(node: Node) -> Node {
-    if !is_variable_statement(node) {
-        return Node::NIL;
-    }
-    let declarations = node.declaration_list().declarations().nodes();
-    if declarations.is_empty() {
-        return Node::NIL;
-    }
-    declarations.get(0)
 }
 
 // Go: checker/utilities.go:162 isTypeReferenceIdentifier
@@ -408,11 +367,6 @@ impl Checker {
     }
 }
 
-// Go: checker/utilities.go:291 isJSDocOptionalParameter
-pub fn is_js_doc_optional_parameter(node: Node) -> bool {
-    false // !!!
-}
-
 // Go: checker/utilities.go:295 isExclamationToken
 pub fn is_exclamation_token(node: Node) -> bool {
     node.is_some() && node.kind() == SyntaxKind::ExclamationToken
@@ -468,12 +422,6 @@ fn find_parameter_index(node: Node) -> i32 {
         }
     }
     -1
-}
-
-// Go: checker/utilities.go:330 isEmptyArrayLiteral
-// PORT: renamed; `is_empty_array_literal` is `ast.IsEmptyArrayLiteral` (same body).
-pub fn checker_is_empty_array_literal(expression: Node) -> bool {
-    is_array_literal_expression(expression) && expression.elements().len() == 0
 }
 
 // Go: checker/utilities.go:334 declarationBelongsToPrivateAmbientMember
@@ -1630,16 +1578,6 @@ pub fn get_type_name_symbol(t: TypeId) -> SymbolId {
     SymbolId::NIL
 }
 
-// Go: checker/utilities.go:665 getObjectTypeName
-pub fn get_object_type_name(t: TypeId) -> SymbolId {
-    if t.object_flags()
-        .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
-    {
-        return t.symbol();
-    }
-    SymbolId::NIL
-}
-
 // Go: checker/utilities.go:672 compareTupleTypes
 pub fn compare_tuple_types(t1: TypeId, t2: TypeId) -> i32 {
     if t1 == t2 {
@@ -1903,23 +1841,6 @@ pub fn checker_is_bitwise_operator_or_higher(kind: SyntaxKind) -> bool {
     checker_is_bitwise_operator(kind) || checker_is_equality_operator_or_higher(kind)
 }
 
-// Go: checker/utilities.go:869 isLogicalOperatorOrHigher
-pub fn checker_is_logical_operator_or_higher(kind: SyntaxKind) -> bool {
-    is_logical_binary_operator(kind) || checker_is_bitwise_operator_or_higher(kind)
-}
-
-// Go: checker/utilities.go:873 isAssignmentOperatorOrHigher
-pub fn checker_is_assignment_operator_or_higher(kind: SyntaxKind) -> bool {
-    kind == SyntaxKind::QuestionQuestionToken
-        || checker_is_logical_operator_or_higher(kind)
-        || is_assignment_operator(kind)
-}
-
-// Go: checker/utilities.go:877 isBinaryOperator
-pub fn checker_is_binary_operator(kind: SyntaxKind) -> bool {
-    checker_is_assignment_operator_or_higher(kind) || kind == SyntaxKind::CommaToken
-}
-
 impl Checker {
     // Go: checker/utilities.go:881 isObjectLiteralType
     pub fn is_object_literal_type(&self, t: TypeId) -> bool {
@@ -1992,18 +1913,6 @@ pub fn get_containing_function_or_class_static_block(node: Node) -> Node {
         node.parent(),
         is_function_like_or_class_static_block_declaration,
     )
-}
-
-// Go: checker/utilities.go:991 isNodeDescendantOf
-// PORT: renamed; `is_node_descendant_of` is `ast.IsNodeDescendantOf` (same body).
-pub fn checker_is_node_descendant_of(mut node: Node, ancestor: Node) -> bool {
-    while node.is_some() {
-        if node == ancestor {
-            return true;
-        }
-        node = node.parent();
-    }
-    false
 }
 
 impl Checker {

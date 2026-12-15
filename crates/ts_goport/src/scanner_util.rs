@@ -1021,22 +1021,6 @@ pub fn string_to_token(s: &str) -> SyntaxKind {
 
 const MAX_ASCII_CHARACTER: u8 = 127;
 
-// Go: scanner/scanner.go:2284 couldStartTrivia
-#[allow(dead_code)]
-fn could_start_trivia(text: &str, pos: usize) -> bool {
-    // Keep in sync with skipTrivia
-    let ch = text.as_bytes()[pos];
-    match ch {
-        // Characters that could start normal trivia
-        b'\r' | b'\n' | b'\t' | 0x0B | 0x0C | b' ' | b'/'
-        // Characters that could start conflict marker trivia
-        | b'<' | b'|' | b'=' | b'>' => true,
-        // Only if its the beginning can we have #! trivia
-        b'#' => pos == 0,
-        _ => ch > MAX_ASCII_CHARACTER,
-    }
-}
-
 /// Go `SkipTriviaOptions`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SkipTriviaOptions {
@@ -1377,9 +1361,6 @@ fn find_originating_js_doc_satisfies_tag(source_file: Node, node: Node) -> Node 
 // Go: scanner/scanner.go:2587 GetErrorRangeForNode
 pub fn get_error_range_for_node(source_file: Node, node: Node) -> TextRange {
     let mut error_node = node;
-    // PORT: the Go `fallthrough` from FunctionDeclaration/MethodDeclaration
-    // into the declaration-name case is a flag here.
-    let mut use_declaration_name = false;
     match node.kind() {
         SyntaxKind::SourceFile => {
             let pos = skip_trivia(&source_file_text(source_file), 0);
@@ -1389,14 +1370,11 @@ pub fn get_error_range_for_node(source_file: Node, node: Node) -> TextRange {
             return get_range_of_token_at_position(source_file, pos);
         }
         // This list is a work in progress. Add missing node kinds to improve their error spans
-        SyntaxKind::FunctionDeclaration | SyntaxKind::MethodDeclaration => {
-            if node.flags().intersects(NodeFlags::REPARSED) {
-                error_node = node;
-            } else {
-                use_declaration_name = true;
-            }
-        }
-        SyntaxKind::VariableDeclaration
+        SyntaxKind::FunctionDeclaration | SyntaxKind::MethodDeclaration
+            if node.flags().intersects(NodeFlags::REPARSED) => {}
+        SyntaxKind::FunctionDeclaration
+        | SyntaxKind::MethodDeclaration
+        | SyntaxKind::VariableDeclaration
         | SyntaxKind::BindingElement
         | SyntaxKind::ClassDeclaration
         | SyntaxKind::InterfaceDeclaration
@@ -1411,7 +1389,7 @@ pub fn get_error_range_for_node(source_file: Node, node: Node) -> TextRange {
         | SyntaxKind::PropertyDeclaration
         | SyntaxKind::PropertySignature
         | SyntaxKind::NamespaceImport => {
-            use_declaration_name = true;
+            error_node = get_name_of_declaration(node);
         }
         SyntaxKind::ClassExpression => {
             error_node = node.name();
@@ -1444,26 +1422,19 @@ pub fn get_error_range_for_node(source_file: Node, node: Node) -> TextRange {
             let pos = skip_trivia(&source_file_text(source_file), node.expression().end());
             return get_range_of_token_at_position(source_file, pos);
         }
-        SyntaxKind::Constructor => {
-            if node.flags().intersects(NodeFlags::REPARSED) {
-                error_node = node;
-            } else {
-                let sf_text = source_file_text(source_file);
-                let mut scanner = get_scanner_for_source_file(source_file, &sf_text, node.pos());
-                let start = scanner.token_start();
-                while scanner.token() != SyntaxKind::ConstructorKeyword
-                    && scanner.token() != SyntaxKind::StringLiteral
-                    && scanner.token() != SyntaxKind::EndOfFile
-                {
-                    scanner.scan();
-                }
-                return TextRange::new(start, scanner.token_end());
+        SyntaxKind::Constructor if !node.flags().intersects(NodeFlags::REPARSED) => {
+            let sf_text = source_file_text(source_file);
+            let mut scanner = get_scanner_for_source_file(source_file, &sf_text, node.pos());
+            let start = scanner.token_start();
+            while scanner.token() != SyntaxKind::ConstructorKeyword
+                && scanner.token() != SyntaxKind::StringLiteral
+                && scanner.token() != SyntaxKind::EndOfFile
+            {
+                scanner.scan();
             }
+            return TextRange::new(start, scanner.token_end());
         }
         _ => {}
-    }
-    if use_declaration_name {
-        error_node = get_name_of_declaration(node);
     }
     if error_node.is_nil() {
         // If we don't have a better node, then just set the error on the first token of
@@ -1628,12 +1599,6 @@ pub fn compute_position_of_line_and_byte_offset(
 // ---------------------------------------------------------------------------
 // scanner/utilities.go
 // ---------------------------------------------------------------------------
-
-// Go: scanner/utilities.go:14 tokenIsIdentifierOrKeyword
-#[allow(dead_code)]
-fn token_is_identifier_or_keyword(token: SyntaxKind) -> bool {
-    token >= SyntaxKind::Identifier
-}
 
 // Go: scanner/utilities.go:18 IdentifierToKeywordKind
 pub fn identifier_to_keyword_kind(node: Node) -> SyntaxKind {
@@ -4550,7 +4515,7 @@ mod debug_site_tests {
     // `debug.FailBadSyntaxKind(node, "Unexpected reparser-transformed node kind")`
     // for a reparser-transformed literal that is not a string literal or an
     // identifier. The reparser makes no such node, so the test sets the flag
-    // on a synthetic numeric literal (the nodes of a parsed file are frozen).
+    // on a synthetic numeric literal.
     #[test]
     fn reparser_transformed_numeric_literal_is_a_go_debug_failure() {
         let literal = NodeFactory::new().new_numeric_literal("1", TokenFlags::NONE);

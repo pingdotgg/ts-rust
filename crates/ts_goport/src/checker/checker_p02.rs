@@ -279,7 +279,7 @@ impl Checker {
     // PORT: the nil-able Go `*diagnostics.Message` is `Option<&'static Message>`.
     pub fn get_global_symbol(
         &mut self,
-        name: &str,
+        name: impl Into<Name>,
         meaning: SymbolFlags,
         diagnostic: Option<&'static Message>,
     ) -> SymbolId {

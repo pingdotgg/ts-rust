@@ -1807,16 +1807,6 @@ pub fn get_conditional_type_key(
     get_type_instantiation_key(type_arguments, alias, for_constraint)
 }
 
-// Go: checker/checker.go:18063 getNodeListKey
-pub fn get_node_list_key(nodes: &[Node]) -> CacheHashKey {
-    let mut b = KeyBuilder::default();
-    b.write_int(nodes.len() as i32);
-    for &n in nodes {
-        b.write_node(n);
-    }
-    b.hash()
-}
-
 impl Checker {
     // Go: checker/checker.go:18045 getRelationKey
     // PORT: perf. A plain key is returned as its key bytes, not hashed (see
@@ -1908,29 +1898,6 @@ impl Checker {
     // Go: checker/checker.go:18078 isNonDeferredTypeReference
     pub fn is_non_deferred_type_reference(&self, t: TypeId) -> bool {
         t.object_flags().intersects(ObjectFlags::REFERENCE) && t.as_type_reference().node().is_nil()
-    }
-
-    // Return true if type parameter originates in an unconstrained declaration in a type parameter list
-    // Go: checker/checker.go:18083 isUnconstrainedTypeParameter
-    pub fn is_unconstrained_type_parameter(&self, tp: TypeId) -> bool {
-        let mut target = tp.target();
-        if target.is_nil() {
-            target = tp;
-        }
-        let target_symbol = target.symbol();
-        if target_symbol.is_nil() {
-            return false;
-        }
-        for d in target_symbol.declarations() {
-            if is_type_parameter_declaration(d)
-                && (d.constraint().is_some()
-                    || is_mapped_type_node(d.parent())
-                    || is_infer_type_node(d.parent()))
-            {
-                return false;
-            }
-        }
-        true
     }
 
     // Go: checker/checker.go:18099 isNullOrUndefined

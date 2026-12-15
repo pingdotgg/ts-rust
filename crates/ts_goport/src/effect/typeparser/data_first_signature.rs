@@ -327,47 +327,6 @@ pub fn same_symbol_reference(c: &mut Checker, left: SymbolId, right: SymbolId) -
     left.is_some() && right.is_some() && c.get_symbol_if_same_reference(left, right).is_some()
 }
 
-// Go: typeparser/data_first_signature.go DerivePipeableSignatureFromDataFirst
-/// DerivePipeableSignatureFromDataFirst removes the subject parameter from a
-/// data-first signature and moves it to a unary function in the return type.
-pub fn derive_pipeable_signature_from_data_first(
-    c: &mut Checker,
-    sig: SignatureId,
-    subject_index: i32,
-) -> SignatureId {
-    if sig.is_nil() {
-        return SignatureId::NIL;
-    }
-    let params = sig.parameters();
-    if subject_index < 0 || subject_index as usize >= params.len() {
-        return SignatureId::NIL;
-    }
-    let subject = params[subject_index as usize];
-    if subject.is_nil() {
-        return SignatureId::NIL;
-    }
-
-    let mut outer_params: Vec<SymbolId> = Vec::with_capacity(params.len() - 1);
-    for (i, &param) in params.iter().enumerate() {
-        if i as i32 == subject_index {
-            continue;
-        }
-        outer_params.push(param);
-    }
-
-    let return_type = c.get_return_type_of_signature_exported(sig);
-    let inner_fn_type = c.new_function_type(&[], SymbolId::NIL, &[subject], return_type);
-    if inner_fn_type.is_nil() {
-        return SignatureId::NIL;
-    }
-    c.new_call_signature(
-        &sig.type_parameters(),
-        sig.this_parameter(),
-        &outer_params,
-        inner_fn_type,
-    )
-}
-
 // Go: typeparser/data_first_signature.go isLikelySelfParameter
 // PORT: Go `strings.ToLower` maps each rune with `unicode.ToLower`.
 pub fn is_likely_self_parameter(sym: SymbolId) -> bool {

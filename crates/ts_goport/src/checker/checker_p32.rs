@@ -668,6 +668,10 @@ impl Checker {
             return self.contextual_infos[index as usize].t;
         }
         let parent = node.parent();
+        if parent.is_nil() {
+            // An API client can ask for the source file. Go reads `parent.Kind`.
+            crate::core::go_nil_dereference_at(0x0);
+        }
         match parent.kind() {
             SyntaxKind::VariableDeclaration
             | SyntaxKind::Parameter

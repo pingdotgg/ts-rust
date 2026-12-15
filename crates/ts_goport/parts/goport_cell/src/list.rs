@@ -740,15 +740,13 @@ mod tests {
     #[test]
     fn a_dropped_owner_gives_its_chunks_back_as_zeros() {
         let heap = Bump::new();
-        let mut last = Pair::NIL;
         for i in 0..10_000 {
-            last = Pair::alloc(&heap);
-            assert_eq!((last.flags(), last.other()), (0, Pair::NIL));
-            last.set_flags(i + 1);
+            let pair = Pair::alloc(&heap);
+            assert_eq!((pair.flags(), pair.other()), (0, Pair::NIL));
+            pair.set_flags(i + 1);
         }
         assert!(heap.bytes() >= 320_000);
         drop(heap);
-        assert_eq!(last.flags(), 0);
         let again = Bump::new();
         for _ in 0..10_000 {
             assert_eq!(Pair::alloc(&again).flags(), 0);

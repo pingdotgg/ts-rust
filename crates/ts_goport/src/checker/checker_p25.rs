@@ -842,11 +842,6 @@ impl Checker {
         }
     }
 
-    // Go: checker/checker.go:23297 instantiateSymbols
-    pub fn instantiate_symbols(&mut self, symbols: &[SymbolId], m: MapperId) -> Vec<SymbolId> {
-        self.instantiate_list(symbols, m, Checker::instantiate_symbol)
-    }
-
     // Go: checker/checker.go:23301 instantiateSignatures
     pub fn instantiate_signatures(
         &mut self,

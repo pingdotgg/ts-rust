@@ -225,31 +225,6 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // Go: checker/checker.go:32563 isThisPropertyAndThisTyped
-    pub fn is_this_property_and_this_typed(&mut self, node: Node) -> bool {
-        if node.expression().kind() == SyntaxKind::ThisKeyword {
-            let container = self.get_this_container(
-                node, false, /*includeArrowFunctions*/
-                false, /*includeClassComputedPropertyName*/
-            );
-            if is_function_like(container) {
-                let containing_literal = get_containing_object_literal(container);
-                if containing_literal.is_some() {
-                    let contextual_type = self.get_apparent_type_of_contextual_type(
-                        containing_literal,
-                        ContextFlags::NONE,
-                    );
-                    let t = self.get_this_type_of_object_literal_from_contextual_type(
-                        containing_literal,
-                        contextual_type,
-                    );
-                    return t.is_some() && !self.is_type_any(t);
-                }
-            }
-        }
-        false
-    }
-
     // Go: checker/checker.go:32578 getTypeOfNode
     pub fn get_type_of_node(&mut self, node: Node) -> TypeId {
         if is_source_file(node) && !is_external_or_common_js_module(node) {

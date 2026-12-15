@@ -272,11 +272,6 @@ impl EffectPluginOptions {
     pub fn get_namespace_import_packages(&self) -> Vec<String> {
         normalize_package_list(&self.namespace_import_packages)
     }
-
-    #[must_use]
-    pub fn get_barrel_import_packages(&self) -> Vec<String> {
-        normalize_package_list(&self.barrel_import_packages)
-    }
 }
 
 impl ResolvedEffectPluginOptions {

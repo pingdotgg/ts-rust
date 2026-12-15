@@ -7,10 +7,11 @@
 use std::sync::Arc;
 
 use ts_goport::ast::{
-    self, enter_freeable_parse, enter_print_scope, exit_print_scope, file_version_probe,
-    free_synthetic_nodes, release_file_version_pins, set_parent_in_children, synthetic_live_bytes,
+    FlowNodeId, FlowSwitchClauseData, enter_freeable_parse, enter_print_scope, exit_print_scope,
+    file_version_probe, free_synthetic_nodes, release_file_version_pins, set_parent_in_children,
+    synthetic_live_bytes,
 };
-use ts_goport::core::{FlowNodeId, live_bytes};
+use ts_goport::core::live_bytes;
 use ts_goport::frontend::parser::{SourceFileParseOptions, parse_source_file};
 use ts_goport::frontend::tspath::Path;
 use ts_goport::prelude::*;
@@ -707,6 +708,9 @@ fn reference_and_label_transitions_match_upstream() {
     assert!(b.antecedent() == start && c.antecedent() == start);
     assert_eq!(end.flags(), FlowFlags::BRANCH_LABEL);
     assert_eq!(end.antecedents().into_iter().collect::<Vec<_>>(), [b, c]);
+    // As in Go, a field that the kind does not use is nil.
+    assert!(start.antecedent().is_nil() && start.antecedents().is_nil());
+    assert!(end.antecedent().is_nil() && end.node().is_nil());
 }
 
 /// Go `combineFlowLists` (binder.go) for a `finally` block: the end of the
@@ -738,5 +742,10 @@ fn switch_payload_retains_exact_clause_range() {
         (data.clause_start, data.clause_end)
     });
     assert_eq!(ranges, [(0, 1), (1, 3), (3, 4)]);
-    assert!(ast::new_flow_switch_clause_data(Node::NIL, 4, 4).is_empty());
+    let empty = FlowSwitchClauseData {
+        switch_statement: Node::NIL,
+        clause_start: 4,
+        clause_end: 4,
+    };
+    assert!(empty.is_empty());
 }

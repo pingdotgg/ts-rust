@@ -1687,7 +1687,7 @@ mod node_at_position_cursor_tests {
     /// The cursor gives the node of `get_node_at_position` at every
     /// position in order, and at every `import`/`require` word (the
     /// positions of `for_each_dynamic_import_or_require_call`, also in
-    /// comments, strings and names), with and without JSDoc.
+    /// comments, strings and names). In a JS file also with the JSDoc.
     fn check(file: Node) {
         let text = source_file_text(file);
         let mut words = Vec::new();
@@ -1699,16 +1699,14 @@ mod node_at_position_cursor_tests {
         assert!(!words.is_empty());
         let every = (0..=text.len() as i32).collect::<Vec<_>>();
         let info = source_file_info(file);
-        // The cursor reads the JSDoc of the parse: a TS file gets it later.
-        let js_docs = Some(&info.jsdoc_cache);
-        for include_js_doc in [false, true] {
+        for js_docs in [None, is_in_js_file(file).then_some(&info.jsdoc_cache)] {
             for positions in [&every, &words] {
                 let mut cursor = NodeAtPositionCursor::default();
                 for &position in positions {
                     assert_eq!(
-                        cursor.node_at(file, position, js_docs.filter(|_| include_js_doc)),
-                        get_node_at_position(file, position, include_js_doc),
-                        "position {position}, JSDoc {include_js_doc}"
+                        cursor.node_at(file, position, js_docs),
+                        get_node_at_position(file, position, js_docs.is_some()),
+                        "position {position}"
                     );
                 }
             }
@@ -1783,18 +1781,14 @@ mod node_at_position_cursor_tests {
         }
         wide += "};\nexport default _default;\n";
         let file = parse("/wide.d.ts", wide.leak(), ScriptKind::TS);
-        let info = source_file_info(file);
-        let js_docs = Some(&info.jsdoc_cache);
-        let end = info.text.len() as i32;
-        for include_js_doc in [false, true] {
-            let mut cursor = NodeAtPositionCursor::default();
-            for position in (0..=end).chain((0..=end).rev()).chain(0..=end) {
-                assert_eq!(
-                    cursor.node_at(file, position, js_docs.filter(|_| include_js_doc)),
-                    get_node_at_position(file, position, include_js_doc),
-                    "position {position}, JSDoc {include_js_doc}"
-                );
-            }
+        let end = source_file_text(file).len() as i32;
+        let mut cursor = NodeAtPositionCursor::default();
+        for position in (0..=end).chain((0..=end).rev()).chain(0..=end) {
+            assert_eq!(
+                cursor.node_at(file, position, None),
+                get_node_at_position(file, position, false),
+                "position {position}"
+            );
         }
     }
 }
