@@ -14,7 +14,7 @@ use super::build_info::*;
 use super::build_info_to_snapshot::build_info_to_snapshot;
 use super::checker_access::*;
 use super::emit_files::{
-    StartedEmit, emit_files, finish_emit_files, fs_error_text, start_emit_files,
+    StartedEmit, emit_files, finish_emit_files, fs_error_text, plan_affected_emit, start_emit_files,
 };
 use super::hash::FileInfo;
 use super::incremental::{BuildInfoReader, Host, marshal_build_info};
@@ -682,6 +682,7 @@ impl Program {
             }
             return Some(vec![file]);
         }
+        plan_affected_emit(self);
         let snapshot = self.snapshot.borrow();
         Some(
             source_files()

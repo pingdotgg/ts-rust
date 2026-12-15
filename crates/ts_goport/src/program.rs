@@ -36,9 +36,8 @@ mod fast_check;
 mod file_jobs;
 mod file_queue;
 mod go_frontend;
-pub(crate) use file_jobs::{
-    plan_emit, print_files, run_file_jobs, run_on_workers, start_planned_emit, with_worker_checker,
-};
+pub(crate) use file_jobs::{plan_emit, print_files, run_on_workers, with_worker_checker};
+use file_jobs::run_file_jobs;
 pub mod ls_program;
 
 // ---------------------------------------------------------------------------
@@ -194,15 +193,12 @@ struct CheckerPool {
     worked: bool,
     /// The checkers are workers of a store (`checker/worker.rs`).
     store: bool,
-    /// In a store: the diagnostics of the last check, for `noEmitOnError`,
-    /// which asks for them twice.
-    checked: Option<Checked>,
-    /// In a store: the global diagnostics that the emit found.
-    emit_globals: Vec<Diagnostic>,
+    /// In a store, with `noEmitOnError`: the answers of
+    /// `check_file_of_program`. The emit asks for them again.
+    checked: FxHashMap<Node, Vec<Diagnostic>>,
+    /// In a store: the global diagnostics that the jobs after the check found.
+    late_globals: Vec<Diagnostic>,
 }
-
-/// The diagnostics of these files by this check.
-type Checked = (fast_check::Check, Arc<Vec<Node>>, Vec<Vec<Diagnostic>>);
 
 impl CheckerPool {
     /// Stops the workers: each drops its checker and frees its synthetic
@@ -2776,6 +2772,8 @@ fn restart_checkers() {
     pool.expect("checker pool").shut_down();
     with_declaration_diagnostic_cache(FxHashMap::clear);
     file_jobs::drop_planned_emit();
+    // Makes the new ones: a file has another checker now.
+    with_pool(|_| ());
 }
 
 /// PORT: not in Go. Gives this worker thread a new checker
@@ -2855,8 +2853,8 @@ fn start_checkers(count: usize) -> CheckerPool {
         pass: None,
         worked: false,
         store,
-        checked: None,
-        emit_globals: Vec::new(),
+        checked: FxHashMap::default(),
+        late_globals: Vec::new(),
     }
 }
 
@@ -2870,8 +2868,8 @@ fn start_checkers(count: usize) -> CheckerPool {
         pass: None,
         worked: false,
         store: false,
-        checked: None,
-        emit_globals: Vec::new(),
+        checked: FxHashMap::default(),
+        late_globals: Vec::new(),
     }
 }
 
@@ -3203,7 +3201,7 @@ fn pool_get_global_diagnostics() -> Vec<Diagnostic> {
         let mut found = wait_job(send_job(0, |checker| checker.start_global_diagnostics()));
         with_pool(|pool| {
             found.extend(pool.pass.iter().flat_map(|pass| pass.globals()));
-            found.extend(pool.emit_globals.iter().cloned());
+            found.extend(pool.late_globals.iter().cloned());
         });
         return sort_and_deduplicate_diagnostics(found);
     }
@@ -3263,11 +3261,18 @@ impl PendingCheckerGroup {
                 restart_checkers();
                 return for_each_checker_group_do(&self.files, cb);
             };
-            with_pool(|pool| {
-                if pool.store && options().no_emit_on_error.is_true() {
-                    pool.checked = Some((cb, self.files, diagnostics.clone()));
-                }
-            });
+            if options().no_emit_on_error.is_true() && with_pool(|pool| pool.store) {
+                let is = |other: fast_check::Check| std::ptr::fn_addr_eq(cb, other);
+                let (is_same, is_near) = (is(check_file_of_program), is(check_file_for_incremental));
+                let checked = self.files.iter().zip(&diagnostics);
+                let checked = checked.filter_map(|(&file, found)| {
+                    let near = is_near && found.is_empty();
+                    let near = near.then(|| get_include_processor_diagnostics(file));
+                    Some((file, if is_same { found.clone() } else { near? }))
+                });
+                let checked: Vec<_> = checked.collect();
+                with_pool(|pool| pool.checked.extend(checked));
+            }
             return diagnostics;
         }
         let mut diagnostics = vec![Vec::new(); self.files.len()];
@@ -3287,9 +3292,9 @@ fn start_checker_group_do(
     let count = checker_count();
     let files: Arc<Vec<Node>> = Arc::new(files.to_vec());
     let known = with_pool(|pool| {
-        let checked = pool.checked.as_ref();
-        let checked = checked.filter(|(check, of, _)| std::ptr::fn_addr_eq(*check, cb) && *of == files);
-        checked.map(|(.., diagnostics)| diagnostics.clone())
+        let is_known = std::ptr::fn_addr_eq(cb, check_file_of_program as fast_check::Check);
+        let known = files.iter().map(|file| pool.checked.get(file).cloned());
+        if is_known { known.collect() } else { None }
     });
     if known.is_some() {
         return PendingCheckerGroup {
@@ -3525,9 +3530,21 @@ pub fn get_bind_diagnostics(source_file: Node) -> Vec<Diagnostic> {
 // PORT: the compile path has no context; Go tsc passes context.Background()
 // (execute/tsc/emit.go:76). The same holds for the two functions below.
 pub fn get_semantic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
-    collect_checker_diagnostics_with(source_file, |c, f| {
-        get_semantic_diagnostics_with_checker(&context::background(), c, f)
-    })
+    collect_checker_diagnostics_with(source_file, check_file_of_program)
+}
+
+fn check_file_of_program(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
+    get_semantic_diagnostics_with_checker(&context::background(), c, file)
+}
+
+/// PORT: not in Go. In a store, with `noEmitOnError`: checks `files` together,
+/// before the emit of each one asks for its diagnostics.
+pub(crate) fn check_before_emit(files: &[Node]) {
+    let files = files.iter().copied();
+    let files: Vec<Node> = with_pool(|pool| {
+        files.filter(|file| !pool.checked.contains_key(file)).collect()
+    });
+    for_each_checker_group_do(&files, check_file_of_program);
 }
 
 // Go: compiler/program.go:833 GetSemanticDiagnosticsForIncremental
@@ -3571,14 +3588,19 @@ impl PendingSemanticDiagnostics {
 pub fn start_semantic_diagnostics_for_incremental(
     source_files: &[Node],
 ) -> PendingSemanticDiagnostics {
-    PendingSemanticDiagnostics(start_checker_group_do(source_files, |c, f| {
-        get_bind_and_check_diagnostics_with_checker(
-            &context::background(),
-            c,
-            f,
-            true, /*includeDeferredGlobals*/
-        )
-    }))
+    PendingSemanticDiagnostics(start_checker_group_do(
+        source_files,
+        check_file_for_incremental,
+    ))
+}
+
+fn check_file_for_incremental(c: &mut Checker, file: Node) -> Vec<Diagnostic> {
+    get_bind_and_check_diagnostics_with_checker(
+        &context::background(),
+        c,
+        file,
+        true, /*includeDeferredGlobals*/
+    )
 }
 
 // Go: compiler/program.go:844 GetSuggestionDiagnostics

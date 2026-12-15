@@ -19,7 +19,7 @@ use super::snapshot::*;
 use crate::emitter::emitter::EmitOnly;
 use crate::emitter::program_emit::{
     EmitOptions, EmitResult, PendingEmitBatch, WriteFile, WriteFileData, combine_emit_results,
-    emit, start_emit_batch,
+    emit, plan_batch_emit, plan_program_emit, start_emit_batch,
 };
 use crate::frontend::prelude::*;
 use crate::program::source_file_may_be_emitted;
@@ -278,18 +278,7 @@ impl<'a> EmitFilesHandler<'a> {
         let targets = queued
             .iter()
             .map(|&(_, _, pending_kind, affected_file)| {
-                // Determine if we can do partial emit
-                let mut emit_only = EmitOnly::All;
-                if pending_kind.intersects(FileEmitKind::ALL_JS) {
-                    emit_only = EmitOnly::Js;
-                }
-                if pending_kind.intersects(FileEmitKind::ALL_DTS) {
-                    if emit_only == EmitOnly::Js {
-                        emit_only = EmitOnly::All;
-                    } else {
-                        emit_only = EmitOnly::Dts;
-                    }
-                }
+                let emit_only = get_emit_only(pending_kind);
                 self.get_emit_options(EmitOptions {
                     // #4699: Go `core.SingleElementSlice(affectedFile)`; the
                     // file is not nil.
@@ -1304,6 +1293,38 @@ fn skip_dts_output_of_composite(
         },
     );
     false
+}
+
+/// The part of an emit that makes the outputs of `pending_kind`, which can be
+/// a partial emit.
+fn get_emit_only(pending_kind: FileEmitKind) -> EmitOnly {
+    if !pending_kind.intersects(FileEmitKind::ALL_DTS) {
+        if pending_kind.intersects(FileEmitKind::ALL_JS) {
+            return EmitOnly::Js;
+        }
+    } else if !pending_kind.intersects(FileEmitKind::ALL_JS) {
+        return EmitOnly::Dts;
+    }
+    EmitOnly::All
+}
+
+/// PORT: not in Go. In a program with a store, the jobs that check the files
+/// also make the outputs that `Program::emit` writes. Call it after
+/// `collect_all_affected_files`, before the check starts.
+pub(super) fn plan_affected_emit(program: &Program) {
+    let options = options();
+    if !crate::program::uses_store()
+        || options.no_emit.is_true()
+        || options.list_files_only.is_true()
+    {
+        return;
+    }
+    if !program.snapshot.borrow().can_use_incremental_state() {
+        return plan_program_emit();
+    }
+    let queued = EmitFilesHandler::new(program, false).queue_affected_files(&EmitOptions::default());
+    let queued = queued.into_iter();
+    plan_batch_emit(queued.map(|(_, _, kind, file)| (file, get_emit_only(kind))));
 }
 
 // Go: incremental/emitfileshandler.go:338 emitFiles

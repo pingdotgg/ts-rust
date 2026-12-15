@@ -605,7 +605,10 @@ impl Pass {
         let name = |i: usize| source_file_file_name(self.files[i]);
         for &(job, file, code, pos) in &state.errors {
             if !state.errors.contains(&(file, file, code, pos))
-                && (CYCLE_CODES.contains(&code) || goes_before(job, file))
+                && (CYCLE_CODES.contains(&code)
+                    // The emit asks a second time, when both are checked.
+                    || options().no_emit_on_error.is_true()
+                    || goes_before(job, file))
             {
                 Stats::add_redo(|| {
                     format!("{}: only {} met TS{code} at {pos}", name(file), name(job))

@@ -330,6 +330,9 @@ pub fn start_emit_batch_with(
     targets: Vec<EmitOptions>,
     wrap: fn(&dyn Fn() -> EmitResult) -> EmitResult,
 ) -> PendingEmitBatch {
+    if let Some(results) = emit_batch_with_store(&targets) {
+        return PendingEmitBatch(PendingBatch::Done(results));
+    }
     // #4407: with `noEmit`, `handle_no_emit_options` returns a result for
     // a target too.
     if options().no_emit_on_error.is_true() || options().no_emit.is_true() {
@@ -905,6 +908,31 @@ impl PrintedFile {
     }
 }
 
+/// PORT: not in Go. In a program with a store, the jobs that check the files
+/// also make the outputs of `emit(EmitOptions::default())`. Call it before the
+/// check of the program starts.
+pub fn plan_program_emit() {
+    let options = options();
+    if crate::program::uses_store()
+        && !options.no_emit.is_true()
+        && !options.list_files_only.is_true()
+    {
+        let target = EmitterOptions::of(&EmitOptions::default());
+        let files = get_source_files_to_emit(None, false, false).into_iter();
+        crate::program::plan_emit(files.map(|file| (file, target.clone())).collect());
+    }
+}
+
+/// `plan_program_emit` for `start_emit_batch` of these files.
+pub fn plan_batch_emit(files: impl Iterator<Item = (Node, EmitOnly)>) {
+    let target = EmitterOptions::of(&EmitOptions::default());
+    let files = files.map(|(file, emit_only)| {
+        let target = target.clone();
+        (file, EmitterOptions { emit_only, ..target })
+    });
+    crate::program::plan_emit(files.collect());
+}
+
 /// PORT: not in Go. The emit of `files` (each with its target) in a program
 /// with a store: the workers print the files that the jobs of the check have
 /// not printed, then they write all outputs. One result per file. None when the
@@ -924,6 +952,45 @@ fn emit_with_store(files: &[(Node, EmitterOptions)]) -> Option<Vec<EmitResult>> 
     Some(wait_emit_jobs(|| {
         crate::program::run_on_workers(count, write)
     }))
+}
+
+/// `start_emit_batch_with` in a program with a store. None as in
+/// `emit_with_store`.
+fn emit_batch_with_store(targets: &[EmitOptions]) -> Option<Vec<EmitResult>> {
+    if !crate::program::uses_store() {
+        return None;
+    }
+    if options().no_emit_on_error.is_true() && !options().no_emit.is_true() {
+        let files = targets.iter().flat_map(|target| &target.target_source_files);
+        crate::program::check_before_emit(&files.flatten().copied().collect::<Vec<_>>());
+    }
+    let mut files = Vec::new();
+    let spare_memory = SpareMemory::default();
+    // None: it is in `files`.
+    let mut results: Vec<Option<EmitResult>> = Vec::with_capacity(targets.len());
+    for target in targets {
+        let target_files = target.target_source_files.as_deref();
+        let result = handle_no_emit_options(target_files);
+        if result.is_some() {
+            results.push(result);
+            continue;
+        }
+        let options = EmitterOptions {
+            spare_memory: spare_memory.clone(),
+            ..EmitterOptions::of(target)
+        };
+        let source_files = get_source_files_to_emit(
+            target_files,
+            options.force_dts_emit(),
+            options.force_js_emit(),
+        );
+        let no_file = source_files.is_empty();
+        results.push(no_file.then(|| combine_emit_results(Vec::new())));
+        files.extend(source_files.into_iter().map(|file| (file, options.clone())));
+    }
+    let mut emitted = emit_with_store(&files)?.into_iter();
+    let results = results.into_iter();
+    results.map(|result| result.or_else(|| emitted.next())).collect()
 }
 
 /// What the emit pool did in this process (`emit_pool_counts`).

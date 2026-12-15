@@ -40,6 +40,8 @@ struct State<R> {
     left: usize,
     /// An answer can depend on the order of the files.
     failed: bool,
+    /// The global diagnostics of the jobs.
+    globals: Vec<Diagnostic>,
 }
 
 impl<R> FileJobs<R> {
@@ -52,6 +54,7 @@ impl<R> FileJobs<R> {
                 next: 0,
                 left: files.len(),
                 failed: false,
+                globals: Vec::new(),
             }),
             done: Condvar::new(),
             files,
@@ -70,11 +73,15 @@ impl<R> FileJobs<R> {
             return true;
         };
         let result = (!skip).then(|| (self.work)(file));
-        let failed = !skip && with_worker_checker(|c| c.limit_decides || c.first_file_decides);
+        let (failed, globals) = with_worker_checker(|checker| {
+            let failed = checker.limit_decides || checker.first_file_decides;
+            (failed && !skip, checker.get_global_diagnostics())
+        });
         let mut state = self.lock();
         state.results[at] = result;
         state.left -= 1;
         state.failed |= failed;
+        state.globals.extend(globals);
         if state.left == 0 || state.failed {
             self.done.notify_all();
         }
@@ -111,6 +118,12 @@ impl<R> FileJobs<R> {
             .wait_while(state, |state| state.left > 0 && !state.failed)
             .unwrap_or_else(PoisonError::into_inner);
         !state.failed
+    }
+
+    /// The program has the global diagnostics of the jobs from now on.
+    fn give_globals(&self) {
+        let globals = std::mem::take(&mut self.lock().globals);
+        with_pool(|pool| pool.late_globals.extend(globals));
     }
 
     fn take(&self, file: Node) -> Option<R> {
@@ -173,6 +186,7 @@ pub(crate) fn run_file_jobs<R: Send + 'static>(
         restart_checkers();
         return None;
     }
+    jobs.give_globals();
     let results = std::mem::take(&mut jobs.lock().results);
     results.into_iter().collect()
 }
@@ -241,13 +255,6 @@ pub(super) fn begin_planned_emit() -> Option<OfThreads<FileJobs<PrintedFile>>> {
     })
 }
 
-/// Starts the jobs of `plan_emit` when no check has taken them.
-pub(crate) fn start_planned_emit() {
-    if let Some(jobs) = begin_planned_emit() {
-        jobs.start();
-    }
-}
-
 /// Forgets the planned emit and its outputs.
 pub(super) fn drop_planned_emit() {
     with_planned_emit(std::mem::take);
@@ -260,12 +267,16 @@ pub(super) fn drop_planned_emit() {
 pub(crate) fn print_files(files: &[(Node, EmitterOptions)]) -> Option<Vec<PrintedFile>> {
     let mut printed: Vec<Option<PrintedFile>> = files.iter().map(|_| None).collect();
     loop {
-        start_planned_emit();
+        // No check has taken them.
+        if let Some(jobs) = begin_planned_emit() {
+            jobs.start();
+        }
         if let Some(jobs) = with_planned_emit(std::mem::take).jobs {
             if !jobs.wait() {
                 restart_checkers();
                 return None;
             }
+            jobs.give_globals();
             for ((file, target), printed) in files.iter().zip(&mut printed) {
                 if printed.is_none() {
                     *printed = jobs.take(*file).filter(|printed| printed.is_for(target));
