@@ -24,6 +24,7 @@ fn leak_option(o: CommandLineOption) -> &'static CommandLineOption {
 #[derive(Clone, Debug, Default)]
 pub struct ExtendsResult {
     pub options: CompilerOptions,
+    pub unresolved_paths: UnresolvedCompilerOptionPaths,
     pub include: Option<Vec<CompilerOptionsValue>>,
     pub exclude: Option<Vec<CompilerOptionsValue>>,
     pub files: Option<Vec<CompilerOptionsValue>>,
@@ -304,10 +305,12 @@ impl ExtendedConfigCacheEntry {
 // Go: tsoptions/tsconfigparsing.go:87 parsedTsconfig
 // PORT: Go `extendedConfigPath any` only ever holds a `[]string` (typed,
 // so never Go nil once set) or Go nil. `Some` is "set", `None` is Go nil.
+// Go `parsedCompilerOptions` is `options` with `unresolved_paths`.
 #[derive(Clone, Debug, Default)]
 pub struct ParsedTsconfig {
     pub raw: CompilerOptionsValue,
     pub options: Option<CompilerOptions>,
+    pub unresolved_paths: UnresolvedCompilerOptionPaths,
     pub type_acquisition: Option<TypeAcquisition>,
     // Note that the case of the config path has not yet been normalized, as no files have been imported into the project yet
     pub extended_config_path: Option<Vec<String>>,
@@ -321,6 +324,7 @@ pub fn parse_own_config_of_json_source_file(
     config_file_name: &str,
 ) -> (ParsedTsconfig, Vec<Diagnostic>) {
     let mut compiler_options = get_default_compiler_options(config_file_name);
+    let mut unresolved_paths = UnresolvedCompilerOptionPaths::default();
     let mut type_acquisition = get_default_type_acquisition(config_file_name);
     let mut extended_config_path: Option<Vec<String>> = None;
     let mut root_compiler_options: Vec<Node> = Vec::new();
@@ -360,9 +364,11 @@ pub fn parse_own_config_of_json_source_file(
             {
                 // PORT: Go passes the `any` value; the parsers get a copy.
                 let parse_diagnostics = match parent_option.name {
-                    "compilerOptions" => {
-                        parse_compiler_options(option.name, value.clone(), &mut compiler_options)
+                    "compilerOptions" => CompilerOptionsParser {
+                        compiler_options: &mut compiler_options,
+                        unresolved_paths: Some(&mut unresolved_paths),
                     }
+                    .parse_option(option.name, value.clone()),
                     "typeAcquisition" => {
                         parse_type_acquisition(option.name, value.clone(), &mut type_acquisition)
                     }
@@ -461,6 +467,7 @@ pub fn parse_own_config_of_json_source_file(
         ParsedTsconfig {
             raw: json,
             options: Some(compiler_options),
+            unresolved_paths,
             type_acquisition: Some(type_acquisition),
             extended_config_path,
         },
@@ -732,11 +739,8 @@ const CONFIG_DIR_TEMPLATE_LOWER: &str = "${configdir}";
 
 // Go: tsoptions/tsconfigparsing.go:358 startsWithConfigDirTemplate
 // `${confİgDir}` (U+0130) starts with the template.
-pub fn starts_with_config_dir_template(value: &CompilerOptionsValue) -> bool {
-    let CompilerOptionsValue::String(str) = value else {
-        return false;
-    };
-    strings::to_lower(str).starts_with(CONFIG_DIR_TEMPLATE_LOWER)
+pub fn starts_with_config_dir_template(value: &str) -> bool {
+    strings::to_lower(value).starts_with(CONFIG_DIR_TEMPLATE_LOWER)
 }
 
 // Go: tsoptions/tsconfigparsing.go:362 normalizeNonListOptionValue
@@ -745,18 +749,15 @@ pub fn normalize_non_list_option_value(
     base_path: &str,
     value: CompilerOptionsValue,
 ) -> CompilerOptionsValue {
-    let mut value = value;
     if option.is_file_path {
-        value = CompilerOptionsValue::String(normalize_slashes(as_string(&value)));
-        if !starts_with_config_dir_template(&value) {
-            value = CompilerOptionsValue::String(get_normalized_absolute_path(
-                as_string(&value),
-                base_path,
-            ));
+        let mut path = normalize_slashes(as_string(&value));
+        if !starts_with_config_dir_template(&path) {
+            path = get_normalized_absolute_path(&path, base_path);
         }
-        if as_string(&value).is_empty() {
-            value = CompilerOptionsValue::String(".".to_string());
+        if path.is_empty() {
+            path = ".".to_string();
         }
+        return CompilerOptionsValue::String(path);
     }
     value
 }
