@@ -11,6 +11,8 @@
 //! because `self.factory` cannot stay borrowed while a child parse runs.
 
 use crate::frontend::prelude::*;
+
+use super::tokens::{ASSIGNMENT, OPERAND, has_use};
 use smallvec::SmallVec;
 
 // PORT: Go reads `p.diagnostics` directly. The parser and the scanner share
@@ -1838,29 +1840,34 @@ impl<'a> Parser<'a> {
         // Note: for ease of implementation we treat productions '2' and '3' as the same thing.
         // (i.e. they're both BinaryExpressions with an assignment operator in it).
         // First, do the simple check if we have a YieldExpression (production '6').
-        if self.is_yield_expression() {
-            return self.parse_yield_expression();
-        }
-        // Then, check if we have an arrow function (production '4' and '5') that starts with a parenthesized
-        // parameter list or is an async arrow function.
-        // AsyncArrowFunctionExpression:
-        //      1) async[no LineTerminator here]AsyncArrowBindingIdentifier[?Yield][no LineTerminator here]=>AsyncConciseBody[?In]
-        //      2) CoverCallExpressionAndAsyncArrowHead[?Yield, ?Await][no LineTerminator here]=>AsyncConciseBody[?In]
-        // Production (1) of AsyncArrowFunctionExpression is parsed in "tryParseAsyncSimpleArrowFunctionExpression".
-        // And production (2) is parsed in "tryParseParenthesizedArrowFunctionExpression".
-        //
-        // If we do successfully parse arrow-function, we must *not* recurse for productions 1, 2 or 3. An ArrowFunction is
-        // not a LeftHandSideExpression, nor does it start a ConditionalExpression.  So we are done
-        // with AssignmentExpression if we see one.
-        let mut arrow_expression = self
-            .try_parse_parenthesized_arrow_function_expression(allow_return_type_in_arrow_function);
-        if arrow_expression.is_some() {
-            return arrow_expression;
-        }
-        arrow_expression = self
-            .try_parse_async_simple_arrow_function_expression(allow_return_type_in_arrow_function);
-        if arrow_expression.is_some() {
-            return arrow_expression;
+        // PERF: an operand that is one token starts none of these forms.
+        if !has_use(self.token, OPERAND) {
+            if self.is_yield_expression() {
+                return self.parse_yield_expression();
+            }
+            // Then, check if we have an arrow function (production '4' and '5') that starts with a parenthesized
+            // parameter list or is an async arrow function.
+            // AsyncArrowFunctionExpression:
+            //      1) async[no LineTerminator here]AsyncArrowBindingIdentifier[?Yield][no LineTerminator here]=>AsyncConciseBody[?In]
+            //      2) CoverCallExpressionAndAsyncArrowHead[?Yield, ?Await][no LineTerminator here]=>AsyncConciseBody[?In]
+            // Production (1) of AsyncArrowFunctionExpression is parsed in "tryParseAsyncSimpleArrowFunctionExpression".
+            // And production (2) is parsed in "tryParseParenthesizedArrowFunctionExpression".
+            //
+            // If we do successfully parse arrow-function, we must *not* recurse for productions 1, 2 or 3. An ArrowFunction is
+            // not a LeftHandSideExpression, nor does it start a ConditionalExpression.  So we are done
+            // with AssignmentExpression if we see one.
+            let mut arrow_expression = self.try_parse_parenthesized_arrow_function_expression(
+                allow_return_type_in_arrow_function,
+            );
+            if arrow_expression.is_some() {
+                return arrow_expression;
+            }
+            arrow_expression = self.try_parse_async_simple_arrow_function_expression(
+                allow_return_type_in_arrow_function,
+            );
+            if arrow_expression.is_some() {
+                return arrow_expression;
+            }
         }
         // Now try to see if we're in production '1', '2' or '3'.  A conditional expression can
         // start with a LogicalOrExpression, while the assignment productions can only start with
@@ -1874,6 +1881,9 @@ impl<'a> Parser<'a> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         let expr = self.parse_binary_expression_or_higher(OperatorPrecedence::LOWEST);
+        if !has_use(self.token, ASSIGNMENT) {
+            return expr;
+        }
         // To avoid a look-ahead, we did not handle the case of an arrow function with a single un-parenthesized
         // parameter ('x => ...') above. We handle it here by checking if the parsed expression was a single
         // identifier and the current token is an arrow.
