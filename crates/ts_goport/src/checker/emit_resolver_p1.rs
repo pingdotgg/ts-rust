@@ -693,17 +693,6 @@ impl crate::printer::EmitResolver for EmitResolver {
         EmitResolver::emit_context(self)
     }
 
-    // PORT: not in Go (Go `make(ast.SymbolTable)` in the declaration transformer).
-    fn make_symbol_table(&self, entries: &[(&str, SymbolId)]) -> SymbolTable {
-        self.with_checker(|c| {
-            let table = SymbolTable::new(&c.heap);
-            for &(name, symbol) in entries {
-                table.set(&c.heap, name, symbol);
-            }
-            table
-        })
-    }
-
     // Go: checker/emitresolver.go:548 EmitResolver.GetReferencedExportContainer
     fn get_referenced_export_container(&self, node: Node, prefix_locals: bool) -> Node {
         EmitResolver::get_referenced_export_container(self, node, prefix_locals)
@@ -732,11 +721,6 @@ impl crate::printer::EmitResolver for EmitResolver {
     // Go: checker/emitresolver.go:625 EmitResolver.GetReferencedMemberValueDeclaration
     fn get_referenced_member_value_declaration(&self, node: Node) -> Node {
         EmitResolver::get_referenced_member_value_declaration(self, node)
-    }
-
-    // PORT: not in Go (Go reads `symbol.ValueDeclaration` directly).
-    fn symbol_value_declaration(&self, symbol: SymbolId) -> Node {
-        symbol.value_declaration()
     }
 
     // Go: checker/emitresolver.go:387 EmitResolver.IsReferencedAliasDeclaration

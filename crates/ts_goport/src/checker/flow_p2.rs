@@ -309,12 +309,7 @@ impl Checker {
         if witnesses.is_empty() {
             return t;
         }
-        let clauses = data
-            .switch_statement
-            .case_block()
-            .clauses()
-            .nodes()
-            .to_vec();
+        let clauses = data.switch_statement.case_block().clauses().nodes();
         // Equal start and end denotes implicit fallthrough; undefined marks explicit default clause.
         let default_index = clauses
             .iter()
@@ -333,10 +328,9 @@ impl Checker {
             });
         }
         // In the non-default cause we create a union of the type narrowed by each of the listed cases.
-        let clause_witnesses: Vec<String> =
-            witnesses[clause_start as usize..clause_end as usize].to_vec();
+        let clause_witnesses = &witnesses[clause_start as usize..clause_end as usize];
         let mut types = Vec::with_capacity(clause_witnesses.len());
-        for text in &clause_witnesses {
+        for text in clause_witnesses {
             if !text.is_empty() {
                 types.push(self.narrow_type_by_type_name(t, text));
             } else {
@@ -353,12 +347,7 @@ impl Checker {
         mut t: TypeId,
         data: &FlowSwitchClauseData,
     ) -> TypeId {
-        let clauses = data
-            .switch_statement
-            .case_block()
-            .clauses()
-            .nodes()
-            .to_vec();
+        let clauses = data.switch_statement.case_block().clauses().nodes();
         let default_index = clauses
             .iter()
             .position(|clause| clause.kind() == SyntaxKind::DefaultClause)
@@ -1434,10 +1423,9 @@ impl Checker {
     }
 
     // Go: checker/flow.go:1727 getAccessedPropertyName
-    // PERF: Returns the interned `Name` of Go's string, so the
-    // callers look properties up by id (`TableKey::Name`) and compare names
-    // by id. A property access reads the name that its store node keeps
-    // (`text_name`); other names are interned here.
+    // PERF: Returns the interned `Name` of Go's string, so the callers look
+    // properties up and compare names by id. An identifier has its name; a
+    // text is interned here.
     pub fn get_accessed_property_name(&mut self, access: Node) -> (Name, bool) {
         if is_property_access_expression(access) {
             return (access.name().text_name(), true);
@@ -1454,9 +1442,8 @@ impl Checker {
             let index = access
                 .parent()
                 .parameters()
-                .to_vec()
                 .iter()
-                .position(|&p| p == access)
+                .position(|p| p == access)
                 .map_or(-1, |i| i as i32);
             return (Name::from(index.to_string()), true);
         }
@@ -1570,9 +1557,8 @@ impl Checker {
         if is_array_literal_expression(parent) || is_array_binding_pattern(parent) {
             let index = parent
                 .elements()
-                .to_vec()
                 .iter()
-                .position(|&e| e == node)
+                .position(|e| e == node)
                 .map_or(-1, |i| i as i32);
             return (Cow::Owned(index.to_string()), true);
         }

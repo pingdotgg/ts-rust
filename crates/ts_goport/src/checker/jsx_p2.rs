@@ -875,8 +875,6 @@ impl Checker {
 }
 
 // Go: checker/jsx.go:1443 markAsSynthetic
-// PORT: the isolated parse has no file store, so its nodes are factory
-// nodes and `set_node_loc` can write them.
 pub fn mark_as_synthetic(node: Node) -> bool {
     set_node_loc(node, TextRange::new(-1, -1));
     node.for_each_child(mark_as_synthetic);

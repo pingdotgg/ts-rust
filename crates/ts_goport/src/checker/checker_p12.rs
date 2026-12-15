@@ -1322,9 +1322,7 @@ impl Checker {
 
     // Go: checker/checker.go:11267 checkSyntheticExpression
     pub fn check_synthetic_expression(&mut self, node: Node) -> TypeId {
-        // PORT: Go `node.AsSyntheticExpression().Type.(*Type)` is kept in the
-        // synthetic node slot and read with `synthetic_expression_type`.
-        let t: TypeId = node.synthetic_type();
+        let t = node.synthetic_type();
         if node.is_spread() {
             let number_type = self.number_type;
             return self.get_indexed_access_type(t, number_type);

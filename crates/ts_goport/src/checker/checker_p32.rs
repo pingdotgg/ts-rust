@@ -1101,9 +1101,8 @@ impl Checker {
             let index = declaration
                 .parent()
                 .elements()
-                .to_vec()
                 .iter()
-                .position(|&e| e == declaration)
+                .position(|e| e == declaration)
                 .map_or(-1, |i| i as i32);
             if index < 0 {
                 return TypeId::NIL;

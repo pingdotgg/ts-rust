@@ -90,11 +90,10 @@ impl Checker {
                     undefined_type,
                     pattern,
                 );
-                let index: i32 = pattern
+                let index = pattern
                     .elements()
-                    .to_vec()
                     .iter()
-                    .position(|&e| e == declaration)
+                    .position(|e| e == declaration)
                     .map_or(-1, |i| i as i32);
                 if has_dot_dot_dot_token(declaration) {
                     // If the parent is a tuple type, the rest element has a tuple type of the
@@ -898,9 +897,8 @@ impl Checker {
                     {
                         let index = parent
                             .parameters()
-                            .to_vec()
                             .iter()
-                            .position(|&p| p == declaration)
+                            .position(|p| p == declaration)
                             .map_or(-1, |i| i as i32);
                         let new_name = format!("arg{index}");
                         let type_name = declaration_name_to_string(declaration.name())

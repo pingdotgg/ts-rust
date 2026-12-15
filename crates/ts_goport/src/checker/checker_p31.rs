@@ -412,6 +412,28 @@ impl Checker {
                 }
                 if is_identifier(location) {
                     let parent = location.parent();
+                    // Identifiers in expression contexts are emitted, so we need to follow their referenced aliases and mark them as used
+                    // Some non-expression identifiers are also treated as expression identifiers for this purpose, eg, `a` in `b = {a}` or `q` in `import r = q`
+                    // This is the exception, rather than the rule - most non-expression identifiers are declaration names.
+                    // PERF: Go makes these tests after the tests below. All of
+                    // them only read the tree, and an identifier that fails has
+                    // no effect in Go, so the walk to the root runs only for
+                    // the names that get marked.
+                    if !is_expression_node(location) && !is_shorthand_property_assignment(parent)
+                        || !should_mark_identifier_alias_referenced(location)
+                    {
+                        return;
+                    }
+                    if is_property_access_or_qualified_name(parent) {
+                        let left = if is_property_access_expression(parent) {
+                            parent.expression()
+                        } else {
+                            parent.left()
+                        };
+                        if left != location {
+                            return; // Only mark the LHS (the RHS is a property lookup)
+                        }
+                    }
                     // A shorthand property with an object-assignment-initializer (e.g. `{ s = 5 }`) is only valid inside a
                     // destructuring assignment target. When it appears in an ordinary object literal expression, the checker
                     // checks the initializer and never resolves the property name, so resolving it here would report a spurious
@@ -514,25 +536,8 @@ impl Checker {
                             }
                         }
                     }
-                    // Identifiers in expression contexts are emitted, so we need to follow their referenced aliases and mark them as used
-                    // Some non-expression identifiers are also treated as expression identifiers for this purpose, eg, `a` in `b = {a}` or `q` in `import r = q`
-                    // This is the exception, rather than the rule - most non-expression identifiers are declaration names.
-                    if (is_expression_node(location) || is_shorthand_property_assignment(parent))
-                        && should_mark_identifier_alias_referenced(location)
-                    {
-                        if is_property_access_or_qualified_name(parent) {
-                            let left = if is_property_access_expression(parent) {
-                                parent.expression()
-                            } else {
-                                parent.left()
-                            };
-                            if left != location {
-                                return; // Only mark the LHS (the RHS is a property lookup)
-                            }
-                        }
-                        self.mark_identifier_alias_referenced(location);
-                        return;
-                    }
+                    self.mark_identifier_alias_referenced(location);
+                    return;
                 }
                 match location.kind() {
                     SyntaxKind::PropertyAccessExpression | SyntaxKind::QualifiedName => {
@@ -541,11 +546,11 @@ impl Checker {
                             // Names in an import type's qualifier (`ns.y` in `typeof import("./b").ns.y`) are exports of the imported module, not references to this file's imports
                             // (ts#64636, Go N' checker.go:28844)
                             // PERF: Go asks `isImportTypeQualifierPart` at each
-                            // node, and it climbs to the top of the QualifiedName chain each
-                            // time: the emit walk over an N-level name is O(N^3). Every node
-                            // in a chain has the answer of the chain top, and the loop reaches
-                            // the top unless it returns first, so the test runs only at the
-                            // top. Returns are Go's for every input.
+                            // node, and it climbs to the top of the QualifiedName
+                            // chain each time: O(N^3) for an N-level name. Every
+                            // node of a chain has the answer of its top, and the
+                            // loop reaches the top unless it returns first, so the
+                            // test runs only there.
                             if is_part_of_type_node(top_prop)
                                 || (!is_qualified_name(top_prop.parent())
                                     && is_import_type_qualifier_part(top_prop).is_some())
@@ -649,12 +654,10 @@ impl Checker {
     }
 
     // Go: checker/checker.go:29027 markPropertyAliasReferenced
-    // PERF: Go tests `isPartOfImportEqualsModuleReference` (a
-    // walk to the root) before the `left` test. Both only read the AST and
-    // return with no effect, so the cheap `left` test goes first: `this.x`
-    // and the outer accesses of `a.b.c` skip the walk. Returns and effects
-    // are Go's for every input; `getResolvedSymbol` and the rest keep Go's
-    // order.
+    // PERF: Go tests `isPartOfImportEqualsModuleReference` (a walk to the root)
+    // before the `left` test. Both only read the tree and return with no effect,
+    // so the cheap `left` test goes first: `this.x` and the outer accesses of
+    // `a.b.c` skip the walk.
     pub fn mark_property_alias_referenced(
         &mut self,
         location: Node, /*PropertyAccessExpression | QualifiedName*/

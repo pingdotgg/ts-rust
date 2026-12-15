@@ -139,9 +139,8 @@ impl Checker {
     /// `Name` of Go's string, or `None` when Go's `ok` is false. Equal texts
     /// give equal names, so `a`, `"a"`, `["a"]` and a computed name whose
     /// type is the literal "a" give one key, as Go's string does.
-    // PERF: An Identifier or PrivateIdentifier reads the name
-    // interned with its store slot (`text_name`): no text read and no
-    // intern. The other names intern Go's string.
+    // PERF: An identifier has its name: no text read and no intern. The other
+    // names intern Go's string.
     pub fn get_effective_property_name_key(&mut self, node: Node) -> Option<Name> {
         if matches!(
             node.kind(),

@@ -43,8 +43,6 @@ pub struct SharedFlow {
 // allocate its state on the heap; here each walk keeps its state on the
 // stack (`flow_walk`, `is_reachable_flow_node`, `is_post_super_flow_node`),
 // which starts as Go's reset state, so there is no free list and no `next`.
-// PERF: The `Rc<RefCell<FlowState>>` before it paid a borrow
-// flag test at each field read of each flow step and the free list moves.
 #[derive(Clone)]
 pub struct FlowState {
     pub reference: Node,
@@ -813,8 +811,6 @@ impl Checker {
         assume_true: bool,
     ) -> TypeId {
         let reference = f.reference;
-        // PERF: The operator kind is read once (Go reads the
-        // `OperatorToken.Kind` field for the switch and again for `operator`).
         let operator = expr.operator_token().kind();
         match operator {
             SyntaxKind::EqualsToken

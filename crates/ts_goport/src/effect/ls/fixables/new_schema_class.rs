@@ -39,7 +39,7 @@ fn run_new_schema_class_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<CodeAction>
             let cloned_args: Vec<Node> = m
                 .arguments
                 .iter()
-                .map(|&arg| f.deep_clone_node(arg))
+                .map(|arg| f.deep_clone_node(arg))
                 .collect();
 
             let replacement = f.new_call_expression(
