@@ -13,9 +13,11 @@ struct ObjectLiteralBuildState {
     in_destructuring_pattern: bool,
     properties_table: SymbolTable,
     properties_array: Vec<SymbolId>,
-    /// A name in `properties_table` is reserved: the name of a member is
-    /// missing, or an accessor has a computed one.
-    has_reserved_name: bool,
+    /// The order of `properties_table` can be another one than that of
+    /// `get_named_members`: a name in it is reserved (the name of a member is
+    /// missing, or an accessor has a computed one), or two members have the
+    /// same declarations.
+    not_in_order: bool,
     object_flags: ObjectFlags,
     pattern_with_computed_properties: bool,
     has_computed_string_property: bool,
@@ -203,7 +205,7 @@ impl Checker {
             in_destructuring_pattern,
             properties_table,
             properties_array: Vec::new(),
-            has_reserved_name: false,
+            not_in_order: false,
             object_flags: ObjectFlags::FRESH_LITERAL,
             pattern_with_computed_properties: false,
             has_computed_string_property: false,
@@ -252,6 +254,8 @@ impl Checker {
                     name_type = computed_name_type;
                 }
                 let prop = if name_type.is_some() {
+                    // `[+1]` and `"+1"` are one symbol of the binder, and two members here.
+                    st.not_in_order |= member.declarations().len() > 1;
                     self.new_symbol_ex(
                         SymbolFlags::PROPERTY | member.flags(),
                         self.get_property_name_from_type_as_name(name_type),
@@ -407,7 +411,7 @@ impl Checker {
                 }
             } else {
                 let name = member.name();
-                st.has_reserved_name |=
+                st.not_in_order |=
                     name == INTERNAL_SYMBOL_NAME_MISSING || name == INTERNAL_SYMBOL_NAME_COMPUTED;
                 st.properties_table.set(&self.heap, name, member);
             }
@@ -482,7 +486,7 @@ impl Checker {
         // Each member has its own entry, in the order of the literal. In a JS
         // file a member can have another declaration.
         let in_order = st.properties_table.slots() == st.properties_array.len()
-            && !st.has_reserved_name
+            && !st.not_in_order
             && !is_in_js_file(node);
         let result = self.new_anonymous_type_ex(
             node.symbol(),
