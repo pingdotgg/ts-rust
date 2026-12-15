@@ -154,15 +154,11 @@ impl Checker {
         if known.is_some() {
             return known;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let symbol = t.symbol();
         let members = self.get_members_of_symbol(symbol);
         // A call for `t` inside of the line above can be complete.
         let inner = self.get(slot);
-        if inner.is_some() && self.has_frames() {
-            self.end(frame);
-            return inner;
-        }
         let declared = DeclaredMembers::alloc(&self.heap);
         // A reentrant call sees what is there. As in Go that is an answer of
         // the inner call until there is a new one.
