@@ -22,12 +22,11 @@
 //! - the error of a limit shows: in Go a checker that knows more reaches it
 //!   later. Then all workers end at their next statement
 //!   (`Checker::is_stopped`);
-//! - the errors of a cycle depend on the order: a checker of Go can enter it in
-//!   another file first, or at another place (`is_same_backwards`,
-//!   `owners_agree`);
+//! - the errors of a cycle depend on the order: a checker of Go can enter it at
+//!   another place (`is_same_backwards`);
 //! - a file has other errors when Go checks it after another file, with the same
 //!   checker: the check of that file finds an error in this one, or it uses a
-//!   private member (`goes_before`);
+//!   private member (`owners_agree`);
 //! - a worker has a panic. The second check has it too, or the first one came
 //!   from the types of two workers that do not fit together.
 
@@ -636,8 +635,9 @@ impl Pass {
     }
 
     /// In a store: true when no file needs what the job of another file knows.
-    /// The errors of a cycle can have another place in Go. All other errors in
-    /// a file show in Go when the check of an earlier file finds them, too.
+    /// In Go an error in a file also shows when the check of an earlier file by
+    /// the same checker finds it. The checks of all other files come too late
+    /// or are not seen.
     fn owners_agree(&self, state: &State) -> bool {
         let places = std::cell::LazyCell::new(|| self.places_in_go());
         let goes_before = |a: usize, b: usize| {
@@ -646,9 +646,7 @@ impl Pass {
         };
         let name = |i: usize| source_file_file_name(self.files[i]);
         for &(job, file, code, pos) in &state.errors {
-            if !state.errors.contains(&(file, file, code, pos))
-                && (CYCLE_CODES.contains(&code) || goes_before(job, file))
-            {
+            if !state.errors.contains(&(file, file, code, pos)) && goes_before(job, file) {
                 Stats::add_redo(|| {
                     format!("{}: only {} met TS{code} at {pos}", name(file), name(job))
                 });
