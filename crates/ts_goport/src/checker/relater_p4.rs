@@ -826,10 +826,14 @@ impl Checker {
         } else {
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
-            let _ = self.set(
-                Related(kind, id),
-                RelationComparisonResult::FAILED | propagating_variance_flags,
-            );
+            // In a store the flags must not depend on who was the first, and a
+            // comparison that reports errors can look at more and get more flags.
+            if !(report_errors && self.has_frames()) {
+                let _ = self.set(
+                    Related(kind, id),
+                    RelationComparisonResult::FAILED | propagating_variance_flags,
+                );
+            }
             r.borrow_mut().relation_count -= 1;
             self.reset_maybe_stack(r, maybe_start, propagating_variance_flags, false);
         }
