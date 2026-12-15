@@ -18,7 +18,7 @@
 //! returns `CleanupDiagnosticContext`, and `cleanup.run(self)` restores it. Go
 //! runs the cleanup in a `defer`, so every return path below runs it.
 
-use crate::ast::visitor::{NodeVisitor, syntax_list_children};
+use crate::ast::visitor::NodeVisitor;
 use crate::checker::nodebuilder_types::SymbolTracker;
 use crate::declarations::SymbolTrackerSharedState;
 use crate::declarations::diagnostics::{
@@ -72,8 +72,8 @@ fn visit_cjs_export_assignments_in(
         let (_, cleanup) = tx.setup_diagnostic_context(expression);
         if get_assignment_declaration_kind(expression) == JSDeclarationKind::MODULE_EXPORTS {
             let current_source_file = tx.state.borrow().current_source_file;
-            if source_file_info(current_source_file)
-                .common_js_module_indicator
+            if source_file(current_source_file)
+                .common_js_module_indicator()
                 .is_some()
             {
                 let result = tx.transform_export_assignment(
@@ -112,8 +112,8 @@ fn visit_nested_expression_in(
             tx.transform_expando_assignment(expression);
         } else if kind == JSDeclarationKind::EXPORTS_PROPERTY {
             let current_source_file = tx.state.borrow().current_source_file;
-            if source_file_info(current_source_file)
-                .common_js_module_indicator
+            if source_file(current_source_file)
+                .common_js_module_indicator()
                 .is_some()
             {
                 let name = tx.get_name_expression_preferring_identifier(
@@ -126,8 +126,8 @@ fn visit_nested_expression_in(
             }
         } else if kind == JSDeclarationKind::OBJECT_DEFINE_PROPERTY_EXPORTS {
             let current_source_file = tx.state.borrow().current_source_file;
-            if source_file_info(current_source_file)
-                .common_js_module_indicator
+            if source_file(current_source_file)
+                .common_js_module_indicator()
                 .is_some()
             {
                 let name =
@@ -212,8 +212,8 @@ impl DeclarationTransformer {
         let mut input_nodes: Vec<Node> = input.declaration_list().declarations().nodes().to_vec();
         let mut extra_imports: Vec<Node> = Vec::new();
         let current_source_file = self.state.borrow().current_source_file;
-        if source_file_info(current_source_file)
-            .common_js_module_indicator
+        if source_file(current_source_file)
+            .common_js_module_indicator()
             .is_some()
         {
             let mut normal_declarations: Vec<Node> = Vec::new();
@@ -425,7 +425,10 @@ impl DeclarationTransformer {
             // and the Go node builder returns a nil slice when there are no
             // type parameters, so an empty Vec is Go nil.
             if !nodes.is_empty() {
-                type_parameters = self.factory().new_node_list_with_loc(&nodes, node.loc());
+                type_parameters = self
+                    .emit_context
+                    .factory()
+                    .new_node_list_with_loc(&nodes, node.loc());
             }
         }
 
@@ -715,11 +718,9 @@ impl DeclarationTransformer {
 
     // Go: transformers/declarations/transform.go:2612 DeclarationTransformer.transformJSDocTypeLiteral
     pub(crate) fn transform_js_doc_type_literal(&mut self, input: Node) -> Node {
-        let tags = input.js_doc_property_tags();
-        let members = with_tx_visitor(self, DeclarationTransformer::visit, |v| {
-            v.visit_slice_changed(tags.iter().copied())
-        })
-        .unwrap_or(tags);
+        let (members, _) = with_tx_visitor(self, DeclarationTransformer::visit, |v| {
+            v.visit_slice(&input.js_doc_property_tags())
+        });
         let ec = self.emit_context.clone();
         let f = ec.factory();
         let replacement = f.new_type_literal_node(f.new_node_list(&members));
@@ -833,10 +834,7 @@ impl DeclarationTransformer {
                     .iter()
                     .filter(|&m| is_not_declare_modifier(m))
                     .collect();
-                set_node_modifiers(
-                    node,
-                    self.emit_context.factory().new_modifier_list(&filtered),
-                );
+                node.set_modifiers(self.emit_context.factory().new_modifier_list(&filtered));
             }
         }
         node // no need to recur into children, only strip at top-level
@@ -1221,7 +1219,7 @@ impl DeclarationTransformer {
                         break;
                     }
                 }
-                host = n.syntax_children();
+                host = n.syntax_children().to_vec();
             } else if n.is_some() {
                 name = f.clone_node(n.name());
                 if n.modifiers().is_some() {

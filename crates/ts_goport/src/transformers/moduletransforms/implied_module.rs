@@ -2,7 +2,6 @@
 
 use super::commonjs_module::new_commonjs_module_transformer;
 use super::es_module::new_es_module_transformer;
-use super::utilities::is_declaration_file_of;
 use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
 use crate::transformers::transformer::{
@@ -59,7 +58,7 @@ impl ImpliedModuleTransformer {
 
     // Go: transformers/moduletransforms/impliedmodule.go:32 ImpliedModuleTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if is_declaration_file_of(node) {
+        if source_file_info(node).is_declaration_file {
             return node;
         }
 

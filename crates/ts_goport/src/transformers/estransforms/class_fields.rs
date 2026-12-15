@@ -303,7 +303,7 @@ impl ClassFieldsTransformer {
 
     // Go: transformers/estransforms/classfields.go:220 classFieldsTransformer.visitSourceFile
     pub(super) fn visit_source_file(&mut self, node: Node) -> Node {
-        if super::utilities::source_file_is_declaration_file(node) {
+        if source_file_info(node).is_declaration_file {
             return node;
         }
         let ec = self.ec();

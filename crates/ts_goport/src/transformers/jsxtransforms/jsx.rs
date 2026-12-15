@@ -114,29 +114,6 @@ impl TransformerVisit for JsxTransformer {
     }
 }
 
-/// Go `file.IsDeclarationFile`, `ast.IsExternalModule(file)` and
-/// `ast.IsExternalOrCommonJSModule(file)` for a parsed or factory SourceFile.
-// PORT: the crate helpers read `source_file_info`, which only exists for
-// parsed files. An earlier transformer can hand this one an updated (factory)
-// SourceFile, whose parser fields are a copy (Go `copyFrom`). Read them here
-// from whichever form the file has.
-fn source_file_module_facts(file: Node) -> (bool, bool, bool) {
-    if is_synthetic_node(file) {
-        return with_source_file_info(file, |d| {
-            (
-                d.is_declaration_file,
-                d.external_module_indicator.is_some(),
-                d.external_module_indicator.is_some() || d.common_js_module_indicator.is_some(),
-            )
-        });
-    }
-    (
-        source_file_info(file).is_declaration_file,
-        is_external_module(file),
-        is_external_or_common_js_module(file),
-    )
-}
-
 impl JsxTransformer {
     // Go: transformers/jsxtransforms/jsx.go:42 JSXTransformer.getCurrentFileNameExpression
     fn get_current_file_name_expression(&mut self) -> Node {
@@ -252,22 +229,13 @@ impl JsxTransformer {
 
     // Go: transformers/jsxtransforms/jsx.go:197 JSXTransformer.visitSourceFile
     fn visit_source_file(&mut self, file: Node) -> Node {
-        let (is_declaration_file, is_external, is_external_or_cjs) = source_file_module_facts(file);
-        if is_declaration_file {
+        if source_file_info(file).is_declaration_file {
             return file;
         }
 
         self.current_source_file = file;
-        // PORT: `get_jsx_implicit_import_base` reads the pragmas from
-        // `source_file_info`, which a factory SourceFile does not have. Its
-        // pragmas are a copy of the parsed file's (Go `copyFrom`), so read them
-        // from the parsed file.
-        let pragma_file = if is_synthetic_node(file) {
-            self.emit_context.most_original(file)
-        } else {
-            file
-        };
-        self.import_specifier = get_jsx_implicit_import_base(self.compiler_options, pragma_file);
+        self.import_specifier =
+            get_jsx_implicit_import_base(self.compiler_options, &source_file_info(file));
         self.filename_declaration = Node::NIL;
         self.utilized_implicit_runtime_imports.clear();
 
@@ -290,7 +258,7 @@ impl JsxTransformer {
         }
 
         if !self.utilized_implicit_runtime_imports.is_empty() {
-            if is_external {
+            if is_external_module(file) {
                 statements_updated = true;
                 let mut new_statements: Vec<Node> =
                     Vec::with_capacity(self.utilized_implicit_runtime_imports.len());
@@ -315,7 +283,7 @@ impl JsxTransformer {
                 for e in new_statements {
                     statements = self.insert_statement_after_custom_prologue(statements, e);
                 }
-            } else if is_external_or_cjs {
+            } else if is_external_or_common_js_module(file) {
                 statements_updated = true;
                 let mut new_statements: Vec<Node> =
                     Vec::with_capacity(self.utilized_implicit_runtime_imports.len());
@@ -762,17 +730,8 @@ impl JsxTransformer {
             let res = f.new_string_literal(decode_entities(node.text()), node.token_flags());
             set_node_loc(res, node.loc());
             // Preserve the original quote style (single vs double quotes)
-            // PORT: Go `res.AsStringLiteral().TokenFlags = node.AsStringLiteral().TokenFlags`
-            // writes the flags without the `NewStringLiteral` mask.
-            replace_node_data(
-                res,
-                crate::astdata::BoxedData::StringLiteral(Box::new(
-                    crate::astdata::StringLiteralData {
-                        text: res.text().to_string(),
-                        token_flags: crate::astdata::TokenFlags(node.token_flags().bits() as u32),
-                    },
-                )),
-            );
+            // `new_string_literal` masks the flags.
+            res.set_token_flags(node.token_flags());
             return res;
         }
         if node.kind() == SyntaxKind::JsxExpression {

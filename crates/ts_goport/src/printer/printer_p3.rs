@@ -1235,9 +1235,7 @@ impl Printer {
     pub(crate) fn emit_expression_statement(&mut self, node: Node) {
         let state = self.enter_node(node);
 
-        if self.current_source_file.is_some()
-            && source_file_script_kind(self.current_source_file) == ScriptKind::JSON
-        {
+        if self.current_source_file.is_some() && self.current_file.script_kind == ScriptKind::JSON {
             // !!! In strada, this was handled by an undefined parenthesizerRule, so this is a hack.
             self.emit_expression(node.expression(), OperatorPrecedence::COMMA);
         } else if is_immediately_invoked_function_expression_or_arrow_function(node.expression()) {
@@ -1258,7 +1256,7 @@ impl Printer {
         // Emit semicolon in non json files
         // or if json file that created synthesized expression(eg.define expression statement when --out and amd code generation)
         if self.current_source_file.is_nil()
-            || source_file_script_kind(self.current_source_file) != ScriptKind::JSON
+            || self.current_file.script_kind != ScriptKind::JSON
             || node_is_synthesized(node.expression())
         {
             self.write_trailing_semicolon();

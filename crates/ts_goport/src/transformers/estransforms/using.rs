@@ -4,7 +4,6 @@ use super::contract::{TransformOptions, TransformerBox};
 use super::named_evaluation::{is_named_evaluation, transform_named_evaluation};
 use super::utilities::{
     TxVisitors, convert_class_declaration_to_class_expression, impl_es_transformer,
-    source_file_is_declaration_file,
 };
 use crate::prelude::*;
 use crate::printer::{AutoGenerateOptions, EmitContext, EmitFlags, GeneratedIdentifierFlags};
@@ -77,7 +76,7 @@ impl UsingDeclarationTransformer {
 
     // Go: transformers/estransforms/using.go:54 usingDeclarationTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if source_file_is_declaration_file(node) {
+        if source_file_info(node).is_declaration_file {
             return node;
         }
 

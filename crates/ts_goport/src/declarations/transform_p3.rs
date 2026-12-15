@@ -11,7 +11,7 @@
 //! `tx.Visitor().Visit(n)` calls the callback directly, so it is
 //! `self.visit(n)`.
 
-use crate::ast::visitor::{NodeVisitor, syntax_list_children};
+use crate::ast::visitor::NodeVisitor;
 use crate::checker::nodebuilder_types::SymbolTracker;
 use crate::declarations::SymbolTrackerSharedState;
 use crate::declarations::diagnostics::{
@@ -21,6 +21,7 @@ use crate::declarations::diagnostics::{
 use crate::declarations::transform::{
     DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS, DECLARATION_EMIT_NODE_BUILDER_FLAGS,
     DeclarationTransformer, ThisPropertyAssignmentKey, get_this_property_assignment_key,
+    node_or_syntax_list_children,
 };
 use crate::declarations::util::{
     can_have_literal_initializer, can_produce_diagnostics, has_scope_marker,
@@ -70,11 +71,7 @@ impl DeclarationTransformer {
         }
         // Reuse the same name node so unique names resolve consistently with the class/export
         let ns_name = self.cjs_export_assignment_name;
-        let mut members: Vec<Node> = if content.kind() == SyntaxKind::SyntaxList {
-            content.syntax_children()
-        } else {
-            vec![content]
-        };
+        let mut members = node_or_syntax_list_children(content);
         let ec = self.emit_context.clone();
         let mut ns_mods: Vec<Node> = Vec::new();
         if self.needs_declare {

@@ -20,7 +20,7 @@ use super::transform_p3::is_common_js_alias_export;
 use super::util::{
     get_binding_name_visible, is_private_method_type_parameter, unwrap_parenthesized_expression,
 };
-use crate::ast::visitor::{NodeVisitor, syntax_list_children};
+use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
 use crate::printer::{
     AutoGenerateOptions, EmitSymbolTracker, GeneratedIdentifierFlags, SymbolAccessibilityResult,
@@ -175,8 +175,8 @@ impl DeclarationTransformer {
     // Go: transformers/declarations/transform.go:836 DeclarationTransformer.transformVariableDeclaration
     pub(super) fn transform_variable_declaration(&mut self, input: Node) -> Node {
         let current_source_file = self.state.borrow().current_source_file;
-        if source_file_info(current_source_file)
-            .common_js_module_indicator
+        if source_file(current_source_file)
+            .common_js_module_indicator()
             .is_some()
             && is_variable_declaration_initialized_to_require(input)
         {

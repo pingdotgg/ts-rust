@@ -385,7 +385,7 @@ impl ObjectRestSpreadTransformer {
         let ec = &self.emit_context;
         let f = ec.factory();
         let decls = if declarations.kind() == SyntaxKind::SyntaxList {
-            declarations.syntax_children()
+            declarations.syntax_children().to_vec()
         } else {
             vec![declarations]
         };
@@ -528,7 +528,7 @@ impl ObjectRestSpreadTransformer {
             let mut block = self.visit_node(node.block());
             if visited_bindings.is_some() {
                 let decls = if visited_bindings.kind() == SyntaxKind::SyntaxList {
-                    visited_bindings.syntax_children()
+                    visited_bindings.syntax_children().to_vec()
                 } else {
                     vec![visited_bindings]
                 };

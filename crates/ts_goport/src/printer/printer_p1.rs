@@ -125,23 +125,15 @@ pub use crate::sourcemap::generator::Generator as SourceMapGenerator;
 /// Go `sourcemap.SourceIndex`.
 pub use crate::sourcemap::generator::SourceIndex;
 
-/// Go `file.ScriptKind` of a parsed or factory SourceFile.
-// PORT: the printer prints transformed SourceFiles. Those are factory
-// (synthetic) nodes, and `source_file_info` only reads parsed files.
-pub(crate) fn source_file_script_kind(file: Node) -> ScriptKind {
-    if is_synthetic_node(file) {
-        return with_source_file_info(file, |d| d.script_kind);
-    }
-    source_file_info(file).script_kind
-}
-
-/// Go `file.IsDeclarationFile` of a parsed or factory SourceFile.
-// PORT: see `source_file_script_kind`.
-pub(crate) fn source_file_is_declaration_file(file: Node) -> bool {
-    if is_synthetic_node(file) {
-        return with_source_file_info(file, |d| d.is_declaration_file);
-    }
-    source_file_info(file).is_declaration_file
+/// What the printer reads of `Printer::current_source_file` while it prints.
+// PORT: Go reads the fields of `p.currentSourceFile`.
+#[derive(Clone, Default)]
+pub(crate) struct CurrentFile {
+    /// `emit_context.most_original(current_source_file)`.
+    pub(crate) original: Node,
+    pub(crate) text: FileText,
+    pub(crate) script_kind: ScriptKind,
+    pub(crate) is_declaration_file: bool,
 }
 
 // Go: printer/printer.go:117 Printer
@@ -150,7 +142,9 @@ pub struct Printer {
     pub print_handlers: PrintHandlers,
     pub options: PrinterOptions,
     pub(crate) emit_context: Rc<EmitContext>,
+    /// Set it with `enter_source_file`, which sets `current_file` too.
     pub(crate) current_source_file: Node,
+    pub(crate) current_file: CurrentFile,
     // PORT: a nil Go map is `None`. Go checks `uniqueHelperNames != nil`.
     pub(crate) unique_helper_names: Option<FxHashMap<String, Node>>,
     pub(crate) external_helpers_module_name: Node,
@@ -191,12 +185,6 @@ pub struct Printer {
     // states. `PrinterState` holds the states by value, so no arena is kept.
     // PORT: a nil Go map is `None`.
     pub id_to_symbol: Option<FxHashMap<Node, SymbolId>>,
-    // PERF: one-entry caches keyed by `current_source_file`. See
-    // `current_source_file_original` and `current_line_map`.
-    // `set_source_file` clears them.
-    pub(crate) current_original_cache: Cell<(Node, Node)>,
-    pub(crate) current_line_map_cache: Cell<(Node, &'static [i32])>,
-    pub(crate) current_text_cache: Cell<(Node, &'static str)>,
     pub(crate) skip_trivia_memo: SkipTriviaMemo,
 }
 
@@ -271,6 +259,7 @@ pub fn new_printer(
         options,
         emit_context: Rc::clone(&emit_context),
         current_source_file: Node::NIL,
+        current_file: CurrentFile::default(),
         unique_helper_names: None,
         external_helpers_module_name: Node::NIL,
         next_list_element_pos: 0,
@@ -294,9 +283,6 @@ pub fn new_printer(
         name_generator: NameGenerator::default(),
         name_generator_source_file: Rc::new(Cell::new(Node::NIL)),
         id_to_symbol: None,
-        current_original_cache: Cell::default(),
-        current_line_map_cache: Cell::default(),
-        current_text_cache: Cell::default(),
         skip_trivia_memo: SkipTriviaMemo::default(),
     };
     printer.name_generator.context = Some(Rc::clone(&emit_context));
@@ -423,87 +409,57 @@ impl Printer {
     /// the current source file (see `sync_name_generator`).
     // PORT: split field borrows, so the emit context `Rc` is not cloned.
     fn node_text_parts(&mut self) -> (NodeTextState<'_>, &mut NameGenerator) {
-        let current_original = self.current_source_file_original();
         self.name_generator_source_file
             .set(self.current_source_file);
         let state = NodeTextState {
             emit_context: &self.emit_context,
             current_source_file: self.current_source_file,
-            current_original,
+            current_original: self.current_file.original,
             target: self.options.target,
             skip_trivia_memo: &self.skip_trivia_memo,
         };
         (state, &mut self.name_generator)
     }
 
-    /// `emit_context.most_original(current_source_file)`.
-    // PERF: cached for one file in `current_original_cache`.
-    pub(crate) fn current_source_file_original(&self) -> Node {
-        let file = self.current_source_file;
-        let (cached_file, cached_original) = self.current_original_cache.get();
-        if cached_file == file && file.is_some() {
-            return cached_original;
+    /// Go `p.currentSourceFile = file`. Returns the old file, for
+    /// `leave_source_file`.
+    pub(crate) fn enter_source_file(&mut self, file: Node) -> (Node, CurrentFile) {
+        let mut current = CurrentFile::default();
+        if file == self.current_source_file {
+            current.clone_from(&self.current_file);
+        } else if file.is_some() {
+            current = with_source_file_info(file, |info| CurrentFile {
+                original: self.emit_context.most_original(file),
+                text: info.text.clone(),
+                script_kind: info.script_kind,
+                is_declaration_file: info.is_declaration_file,
+            });
         }
-        let original = self.emit_context.most_original(file);
-        self.current_original_cache.set((file, original));
-        original
+        (
+            std::mem::replace(&mut self.current_source_file, file),
+            std::mem::replace(&mut self.current_file, current),
+        )
+    }
+
+    pub(crate) fn leave_source_file(&mut self, saved: (Node, CurrentFile)) {
+        (self.current_source_file, self.current_file) = saved;
     }
 
     /// Go `p.currentSourceFile.Text()`.
-    // PERF: a static text is cached for one file in `current_text_cache`,
-    // so the comment reads of each node do no store lookup. The text of a
-    // freeable file version (textleak1) is read each time: the cache keeps
-    // no `FileText`.
     pub(crate) fn current_source_file_text(&self) -> FileText {
-        let file = self.current_source_file;
-        let (cached_file, cached_text) = self.current_text_cache.get();
-        if cached_file == file && file.is_some() {
-            return FileText::Static(cached_text);
-        }
-        let text = source_file_text(file);
-        if let Some(static_text) = text.as_static() {
-            self.current_text_cache.set((file, static_text));
-        }
-        text
+        self.current_file.text.clone()
     }
 
     /// Go `p.currentSourceFile.ECMALineMap()`.
-    // PERF: a transformed SourceFile is a synthetic node with the text of its
-    // most original parsed file. It reads the frozen line map of that file,
-    // as `set_source_map_source` does. `source_file_ecma_line_map` of the
-    // synthetic node would compute and leak a new map for each file. The
-    // result is cached for one file in `current_line_map_cache`.
-    // lsshells M3b: the map of a freeable file version is a pinned guard,
-    // which the cache does not keep.
+    // PORT: a transformed SourceFile has the text of its original, so it
+    // uses the line map of that file.
     pub(crate) fn current_line_map(&self) -> FileRef<[i32]> {
-        let file = self.current_source_file;
-        let (cached_file, cached_line_map) = self.current_line_map_cache.get();
-        if cached_file == file && file.is_some() {
-            return FileRef::Static(cached_line_map);
+        let original = self.current_file.original;
+        if is_source_file(original) {
+            debug_assert_eq!(source_file_text(original), self.current_file.text);
+            return source_file_ecma_line_map(original);
         }
-        let mut line_source = file;
-        if is_synthetic_node(file) {
-            let original = self.current_source_file_original();
-            if original.is_some() && !is_synthetic_node(original) && is_source_file(original) {
-                let text = source_file_text(file);
-                let original_text = source_file_text(original);
-                let same_text =
-                    std::ptr::eq::<str>(&*text, &*original_text) || text == original_text;
-                debug_assert!(
-                    same_text,
-                    "transformed SourceFile text differs from its original"
-                );
-                // Same line map only for the same text.
-                if same_text {
-                    line_source = original;
-                }
-            }
-        }
-        let line_map = source_file_ecma_line_map(line_source);
-        if let Some(static_map) = line_map.as_static() {
-            self.current_line_map_cache.set((file, static_map));
-        }
-        line_map
+        source_file_ecma_line_map(self.current_source_file)
     }
 }
 
@@ -614,10 +570,6 @@ fn get_literal_text_of_node_worker(
 // Go: printer/printer.go:230 getTextOfNode
 // PORT: free function form of the Printer method. See
 // `get_literal_text_of_node_worker`.
-// `Printer::write_factory_name_text` takes the `node.Text()` return of the
-// Identifier arm for a factory name. It uses the same two tests
-// (`has_auto_generate_info` and `can_use_source_file`). A change to this
-// function must change it too.
 fn get_text_of_node_worker(
     generator: &mut NameGenerator,
     state: NodeTextState<'_>,
@@ -625,9 +577,6 @@ fn get_text_of_node_worker(
     include_trivia: bool,
 ) -> Cow<'static, str> {
     let emit_context = state.emit_context;
-    // PERF: printfast1. Go reads `node.Kind` for `IsMemberName`,
-    // `IsStringLiteral` and the switch. A factory node reads its kind in
-    // the thread's arena, so the port reads it once.
     let kind = node.kind();
     if matches!(kind, SyntaxKind::Identifier | SyntaxKind::PrivateIdentifier)
         && emit_context.has_auto_generate_info(node)
@@ -646,7 +595,10 @@ fn get_text_of_node_worker(
 
     match kind {
         SyntaxKind::Identifier | SyntaxKind::PrivateIdentifier | SyntaxKind::JsxNamespacedName => {
-            if !can_use_source_file(current_source_file, node)
+            // Go: canUseSourceFile
+            if current_source_file.is_nil()
+                || node.parent().is_nil()
+                || node_is_synthesized(node)
                 || get_source_file_of_node(node) != state.current_original
             {
                 return Cow::Borrowed(node.text());
@@ -675,13 +627,6 @@ fn get_text_of_node_worker(
         include_trivia,
         state.skip_trivia_memo,
     )
-}
-
-/// Go `canUseSourceFile` of `getTextOfNode` (printer.go:241): the text of
-/// `node` can come from `current_source_file`. `get_text_of_node_worker`
-/// and `Printer::write_factory_name_text` both use it.
-fn can_use_source_file(current_source_file: Node, node: Node) -> bool {
-    current_source_file.is_some() && node.parent().is_some() && !node_is_synthesized(node)
 }
 
 /// Go `scanner.GetSourceTextOfNodeFromSourceFile` that borrows the source
@@ -1622,9 +1567,7 @@ impl Printer {
 
     // Go: printer/printer.go:876 shouldAllowTrailingComma
     pub(crate) fn should_allow_trailing_comma(&self, node: Node, list: NodeList) -> bool {
-        if self.current_source_file.is_nil()
-            || source_file_script_kind(self.current_source_file) == ScriptKind::JSON
-        {
+        if self.current_source_file.is_nil() || self.current_file.script_kind == ScriptKind::JSON {
             return false;
         }
 
@@ -1649,11 +1592,7 @@ impl Printer {
             | SyntaxKind::ImportAttributes => true,
             SyntaxKind::ClassExpression
             | SyntaxKind::ClassDeclaration
-            | SyntaxKind::InterfaceDeclaration => {
-                // PORT: Go compares `*NodeList` pointers. NodeList handles
-                // are compared by list identity.
-                same_node_list(list, node.type_parameter_list())
-            }
+            | SyntaxKind::InterfaceDeclaration => list == node.type_parameter_list(),
             SyntaxKind::FunctionDeclaration
             | SyntaxKind::FunctionExpression
             | SyntaxKind::MethodDeclaration => true,
@@ -1723,11 +1662,7 @@ impl Printer {
         }
 
         let state = self.enter_token_node(node, flags);
-        // PERF: printfast1. Go `writeTokenText(node.Kind, WriteKindKeyword,
-        // node.Pos())` and drops the result, the only use of the position.
-        // A factory node reads its position in the thread's arena, so the
-        // port writes the token text with no position read.
-        self.write_as(token_to_string(node.kind()), WriteKind::KEYWORD);
+        self.write_token_text(node.kind(), WriteKind::KEYWORD, node.pos());
         self.exit_token_node(node, state);
     }
 
@@ -1917,9 +1852,6 @@ impl Printer {
                 || self.current_source_file.is_nil()
                 || source_file_file_name(f) == source_file_file_name(self.current_source_file)
         });
-        if is_synthetic_node(node) && self.write_factory_name_text(node) {
-            return;
-        }
         let text = self.get_text_of_node_cow(node, false /*includeTrivia*/);
 
         let symbol = self
@@ -1931,47 +1863,6 @@ impl Printer {
             return;
         }
         self.write(&text);
-    }
-
-    /// `emitIdentifierText` of factory name `node` when Go `getTextOfNode`
-    /// (printer.go:230) gives `node.Text()`: the name has no auto-generate
-    /// record and Go `canUseSourceFile` is false. Writes the text of its
-    /// node data. False, with nothing written, in any other case.
-    // PERF: printfast1. `Node::text` of a factory name interns the text of
-    // its node data at each read (`scoped_node_text`). Go reads a field.
-    // Type text (`typeToString`) prints its names here.
-    // PORT: the tests are the ones of the Identifier arm of
-    // `get_text_of_node_worker` (`has_auto_generate_info`,
-    // `can_use_source_file`), so the two cannot differ.
-    fn write_factory_name_text(&mut self, node: Node) -> bool {
-        if !matches!(
-            node.kind(),
-            SyntaxKind::Identifier | SyntaxKind::PrivateIdentifier
-        ) || self.emit_context.has_auto_generate_info(node)
-            || can_use_source_file(self.current_source_file, node)
-        {
-            return false;
-        }
-        let symbol = self
-            .id_to_symbol
-            .as_ref()
-            .and_then(|id_to_symbol| id_to_symbol.get(&node).copied());
-        with_ast_data(node, |data| {
-            let text = match data {
-                crate::astdata::NodeData::Identifier(d) => d.text.as_str(),
-                crate::astdata::NodeData::PrivateIdentifier(d) => d.text.as_str(),
-                _ => return false,
-            };
-            // `Node::text` of an empty data text reads the store name.
-            if text.is_empty() {
-                return false;
-            }
-            match symbol {
-                Some(symbol) => self.write_symbol(text, symbol),
-                None => self.write(text),
-            }
-            true
-        })
     }
 
     // Go: printer/printer.go:1132 emitIdentifierName
@@ -2220,16 +2111,6 @@ impl Printer {
             SyntaxKind::StringLiteral => self.emit_string_literal(node),
             kind => panic!("unexpected ModuleName: {}", kind_string(kind)),
         }
-    }
-}
-
-// PORT: Go compares `*ast.NodeList` pointers. Two handles name the same list
-// when both are nil, or both point at the same list in the same file.
-fn same_node_list(a: NodeList, b: NodeList) -> bool {
-    match (a.list_ptr(), b.list_ptr()) {
-        (None, None) => true,
-        (Some(x), Some(y)) => a.file() == b.file() && x == y,
-        _ => false,
     }
 }
 

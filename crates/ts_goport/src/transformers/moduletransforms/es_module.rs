@@ -10,8 +10,7 @@
 
 use super::external_module_info::create_external_helpers_import_declaration_if_needed;
 use super::utilities::{
-    create_empty_imports, get_external_module_name_literal, is_declaration_file_of,
-    is_external_module_file, rewrite_module_specifier,
+    create_empty_imports, get_external_module_name_literal, rewrite_module_specifier,
 };
 use crate::ast::visitor::NodeVisitor;
 use crate::prelude::*;
@@ -84,8 +83,8 @@ impl ESModuleTransformer {
 
     // Go: transformers/moduletransforms/esmodule.go:58 ESModuleTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if is_declaration_file_of(node)
-            || !(is_external_module_file(node) || self.compiler_options.get_isolated_modules())
+        if source_file_info(node).is_declaration_file
+            || !(is_external_module(node) || self.compiler_options.get_isolated_modules())
         {
             return node;
         }
@@ -132,7 +131,7 @@ impl ESModuleTransformer {
             result = f.update_source_file(result, statement_list, node.end_of_file_token());
         }
 
-        if is_external_module_file(result)
+        if is_external_module(result)
             && self.compiler_options.get_emit_module_kind() != ModuleKind::PRESERVE
             && !result.statements().iter().any(is_external_module_indicator)
         {

@@ -1,5 +1,7 @@
 //! Port of Go `printer/syntheticfile.go`.
 
+use crate::frontend::parser::SourceFileParseOptions;
+use crate::frontend::tspath::Path;
 use crate::prelude::*;
 
 // Go: printer/syntheticfile.go:17 PrintAndPositionNode
@@ -52,25 +54,19 @@ pub fn print_and_position_node(
 // CreateSyntheticSourceFile wraps a positioned node in a synthetic source file
 // suitable for use with the formatter. The node must already have valid source
 // positions assigned (e.g. via PrintAndPositionNode or AssignPositionsToNode).
-// PORT: Go takes `parseOptions ast.SourceFileParseOptions`. The Rust
-// `NodeFactory::new_source_file` keeps only its file name and path, so this
-// takes those two. A factory SourceFile keeps `&'static` text, like the
-// leaked synthetic nodes, so the text is leaked.
 pub fn create_synthetic_source_file(
     factory: &NodeFactory,
     node: Node,
     text: &str,
-    file_name: &'static str,
-    path: &str,
+    parse_options: &SourceFileParseOptions,
 ) -> Node {
     let eof = factory.new_token(SyntaxKind::EndOfFile);
     set_node_loc(eof, TextRange::new(text.len() as i32, text.len() as i32));
-    // PORT: Go sets `statements.Loc` after `NewNodeList`. A list `Loc` is
-    // fixed when the list is made, so it is made with the loc.
     let statements =
         factory.new_node_list_with_loc(&[node], TextRange::new(node.pos(), node.end()));
-    let text: &'static str = Box::leak(text.to_string().into_boxed_str());
-    let synthetic_file = factory.new_source_file(file_name, path, text, statements, eof);
+    // The text goes with the memory of the node.
+    let file_text = FileText::new(text.to_string(), true);
+    let synthetic_file = factory.new_source_file(parse_options, file_text, statements, eof);
     set_node_loc(synthetic_file, TextRange::new(0, text.len() as i32));
     set_parent_in_children(synthetic_file);
     synthetic_file

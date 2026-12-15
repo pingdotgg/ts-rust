@@ -157,27 +157,14 @@ impl Printer {
         } else {
             let end = (start + count).min(length);
 
-            // PERF: printfast1. Go slices `children.Nodes` and reads
-            // `children.Loc`. A factory list gives its nodes and its range
-            // in one arena read, not one read per node.
-            let (nodes, children_loc) = match children.synthetic_list() {
-                Some(list) => crate::ast::synthetic_list_nodes_and_loc(list),
-                None => (children.nodes().to_vec(), children.loc()),
-            };
-            // Go `children.HasTrailingComma()` (ast.go:139) from the nodes
-            // and range read above.
-            let list_has_trailing_comma = nodes
-                .last()
-                .is_some_and(|last| last.end() < children_loc.end());
-            let has_trailing_comma =
-                self.has_trailing_comma(parent_node, children, list_has_trailing_comma);
+            let has_trailing_comma = self.has_trailing_comma(parent_node, children);
             self.emit_list_items(
                 emit,
                 parent_node,
-                &nodes[start as usize..end as usize],
+                &children.nodes()[start as usize..end as usize],
                 format,
                 has_trailing_comma,
-                children_loc,
+                children.loc(),
             );
         }
 
@@ -194,19 +181,11 @@ impl Printer {
     }
 
     // Go: printer/printer.go:4801 hasTrailingComma
-    // PERF: printfast1. The caller passes Go `children.HasTrailingComma()`
-    // (`list_has_trailing_comma`): `emit_list_range` has the nodes and range
-    // of the list, so it needs no second read of a factory list.
-    pub(crate) fn has_trailing_comma(
-        &mut self,
-        parent_node: Node,
-        children: NodeList,
-        list_has_trailing_comma: bool,
-    ) -> bool {
+    pub(crate) fn has_trailing_comma(&mut self, parent_node: Node, children: NodeList) -> bool {
         // NodeList.HasTrailingComma() is unreliable on transformed nodes as some nodes may have been removed. In the event
         // we believe we may need to emit a trailing comma, we must first look to the respective node list on the original
         // node first.
-        if !list_has_trailing_comma {
+        if !children.has_trailing_comma() {
             return false;
         }
 
@@ -540,17 +519,13 @@ impl Printer {
 
     // Go: printer/printer.go:5061 setSourceFile
     pub(crate) fn set_source_file(&mut self, source_file: Node) {
-        self.current_source_file = source_file;
-        // PERF: clear the one-entry caches of the current file (printer_p1).
-        self.current_original_cache.take();
-        self.current_line_map_cache.take();
-        self.current_text_cache.take();
+        self.enter_source_file(source_file);
         self.unique_helper_names = None;
         self.external_helpers_module_name = Node::NIL;
         if source_file.is_some() {
             if self
                 .emit_context
-                .emit_flags(self.emit_context.most_original(source_file))
+                .emit_flags(self.current_file.original)
                 .intersects(EmitFlags::EXTERNAL_HELPERS)
             {
                 self.unique_helper_names = Some(FxHashMap::default());
@@ -574,7 +549,7 @@ impl Printer {
         writer: Rc<RefCell<dyn EmitTextWriter>>,
         source_map_generator: Option<Rc<RefCell<SourceMapGenerator>>>,
     ) {
-        let saved_current_source_file = self.current_source_file;
+        let saved_source_file = (self.current_source_file, self.current_file.clone());
         let saved_writer = self.writer.clone();
         let saved_unique_helper_names = self.unique_helper_names.take();
         let saved_source_maps_disabled = self.source_maps_disabled;
@@ -717,7 +692,7 @@ impl Printer {
             }
         }
 
-        self.current_source_file = saved_current_source_file;
+        self.leave_source_file(saved_source_file);
         self.writer = saved_writer;
         self.unique_helper_names = saved_unique_helper_names;
         self.source_maps_disabled = saved_source_maps_disabled;
@@ -1090,7 +1065,7 @@ impl Printer {
         if !elided {
             if pos == 0
                 && self.current_source_file.is_some()
-                && source_file_is_declaration_file(self.current_source_file)
+                && self.current_file.is_declaration_file
             {
                 triple_slash = Tristate::False;
             }
@@ -1437,10 +1412,8 @@ impl Printer {
             return;
         }
 
-        // PORT: a transformed source file is a synthetic node. Go copies the
-        // text and line map of the original file into it. `get_ecma_line_starts`
-        // caches line maps by file index, and all synthetic nodes share one
-        // file index, so the line map comes from the original file here.
+        // PORT: a transformed SourceFile has the text of its original, so it
+        // uses the line map of that file (`current_line_map`).
         let line_source = match &source {
             SourceMapSource::Node(node) if is_synthetic_node(*node) => {
                 SourceMapSource::Node(self.emit_context.most_original(*node))

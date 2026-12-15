@@ -14,11 +14,7 @@ use super::external_module_info::{
     create_external_helpers_import_declaration_if_needed, get_export_needs_import_star_helper,
     get_import_needs_import_default_helper, get_import_needs_import_star_helper,
 };
-use super::utilities::{
-    common_js_module_indicator_of, external_module_indicator_of, get_external_module_name_literal,
-    is_declaration_file_of, is_effective_external_module_file, is_external_module_file,
-    rewrite_module_specifier,
-};
+use super::utilities::{get_external_module_name_literal, rewrite_module_specifier};
 use crate::ast::visitor::NodeVisitor;
 use crate::frontend::tspath;
 use crate::prelude::*;
@@ -342,8 +338,8 @@ impl CommonJSModuleTransformer {
 
     // Go: transformers/moduletransforms/commonjsmodule.go:230 CommonJSModuleTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if is_declaration_file_of(node)
-            || !(is_effective_external_module_file(node, self.compiler_options)
+        if source_file_info(node).is_declaration_file
+            || !(is_effective_external_module(node, self.compiler_options)
                 || node
                     .subtree_facts()
                     .intersects(SubtreeFacts::SUBTREE_CONTAINS_DYNAMIC_IMPORT))
@@ -370,16 +366,16 @@ impl CommonJSModuleTransformer {
         if tspath::file_extension_is_one_of(
             source_file_file_name(file),
             tspath::SUPPORTED_JS_EXTENSIONS_FLAT,
-        ) && common_js_module_indicator_of(file).is_some()
+        ) && source_file(file).common_js_module_indicator().is_some()
         {
-            let external_module_indicator = external_module_indicator_of(file);
+            let external_module_indicator = source_file_info(file).external_module_indicator;
             if external_module_indicator.is_nil()
                 || external_module_indicator.kind() == SyntaxKind::SourceFile
             {
                 return false;
             }
         }
-        if self.module_info().export_equals.is_nil() && is_external_module_file(file) {
+        if self.module_info().export_equals.is_nil() && is_external_module(file) {
             return true;
         }
         false

@@ -1264,9 +1264,8 @@ impl Printer {
 
     // Go: printer.go:4663 emitSourceFile
     pub(crate) fn emit_source_file(&mut self, node: Node) {
-        let saved_current_source_file = self.current_source_file;
+        let saved_source_file = self.enter_source_file(node);
         let saved_comments_disabled = self.comments_disabled;
-        self.current_source_file = node;
 
         self.write_line();
 
@@ -1275,10 +1274,9 @@ impl Printer {
         self.generate_all_names(statements);
 
         let mut index = 0;
-        let info = source_file_info(node);
         // PORT: Go `var state *commentState` starts nil; both branches assign it.
         let state;
-        if info.script_kind != ScriptKind::JSON {
+        if self.current_file.script_kind != ScriptKind::JSON {
             self.emit_shebang_if_needed(node);
             index = self.emit_prologue_directives(statements);
             if !self.writer().is_at_start_of_line() {
@@ -1286,7 +1284,7 @@ impl Printer {
             }
             state = self.emit_detached_comments_before_statement_list(node, statements.loc());
             self.emit_helpers(node);
-            if info.is_declaration_file {
+            if self.current_file.is_declaration_file {
                 self.emit_triple_slash_directives(node);
             }
         } else {
@@ -1304,7 +1302,7 @@ impl Printer {
         );
         self.pop_name_generation_scope(node);
         self.emit_detached_comments_after_statement_list(node, statements.loc(), state);
-        self.current_source_file = saved_current_source_file;
+        self.leave_source_file(saved_source_file);
         self.comments_disabled = saved_comments_disabled;
     }
 

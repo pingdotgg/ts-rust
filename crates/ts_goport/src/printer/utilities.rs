@@ -652,8 +652,8 @@ pub(crate) fn get_containing_node_array(node: Node) -> NodeList {
                 // infer type nodes have no associated type parameter list
             } else {
                 // Go `%#v` of a Kind (an int16 with no `GoString` method) is
-                // the number, which `SyntaxKind` keeps.
-                panic!("Unexpected TypeParameter parent: {}", parent.kind() as i16);
+                // the number.
+                panic!("Unexpected TypeParameter parent: {}", parent.kind().0);
             }
         }
 

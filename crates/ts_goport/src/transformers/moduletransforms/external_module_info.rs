@@ -1,6 +1,5 @@
 //! Port of Go `transformers/moduletransforms/externalmoduleinfo.go`.
 
-use super::utilities::is_effective_external_module_file;
 use crate::prelude::*;
 use crate::transformers::transformer::TransformReferenceResolver;
 use crate::transformers::utilities::is_local_name;
@@ -375,7 +374,7 @@ pub(crate) fn create_external_helpers_import_declaration_if_needed(
     has_import_default: bool,
 ) -> Node /*ImportDeclaration | ImportEqualsDeclaration*/ {
     if compiler_options.import_helpers.is_true()
-        && is_effective_external_module_file(source_file, compiler_options)
+        && is_effective_external_module(source_file, compiler_options)
     {
         let f = emit_context.factory();
         let module_kind = compiler_options.get_emit_module_kind();

@@ -1,9 +1,7 @@
 //! Port of Go `transformers/estransforms/async.go`.
 
 use super::contract::{TransformOptions, TransformerBox};
-use super::utilities::{
-    SuperAccessState, TxVisitors, impl_es_transformer, source_file_is_declaration_file,
-};
+use super::utilities::{SuperAccessState, TxVisitors, impl_es_transformer};
 use crate::prelude::*;
 use crate::printer::{
     ADVANCED_ASYNC_SUPER_HELPER, ASYNC_SUPER_HELPER, AutoGenerateOptions, EmitContext, EmitFlags,
@@ -72,7 +70,7 @@ fn optimistic_file_level() -> AutoGenerateOptions {
 impl AsyncTransformer {
     // Go: transformers/estransforms/async.go:46 asyncTransformer.visitSourceFile
     fn visit_source_file(&mut self, node: Node) -> Node {
-        if source_file_is_declaration_file(node) {
+        if source_file_info(node).is_declaration_file {
             return node;
         }
 

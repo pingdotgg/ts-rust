@@ -24,7 +24,7 @@ use super::util::{
 use crate::checker::nodebuilder_types::{InternalNodeBuilderFlags, NodeBuilderFlags};
 use crate::frontend::tspath;
 use crate::prelude::*;
-use crate::printer::{CommentRange, EmitContext, EmitResolver, SymbolAccessibilityResult};
+use crate::printer::{EmitContext, EmitResolver, SymbolAccessibilityResult};
 use crate::transformers::utilities::is_original_node_single_line;
 
 // Go: transformers/declarations/transform.go:23 ReferencedFilePair
@@ -468,12 +468,7 @@ impl DeclarationTransformer {
         let mut combined_statements =
             self.transform_and_replace_late_painted_statements(statements);
         combined_statements = self.append_cjs_exports(combined_statements);
-        // setTextRange
-        // PORT: a synthetic list fixes its `Loc` at creation, so Go
-        // `combinedStatements.Loc = statements.Loc` makes the list again. The
-        // list is always new here, so no other holder sees the change.
-        combined_statements =
-            self.factory().new_node_list_with_loc(&combined_statements.nodes(), statements.loc());
+        combined_statements.set_loc(statements.loc()); // setTextRange
         if is_external_or_common_js_module(node) {
             if is_in_js_file(node) {
                 let export_equals = {
@@ -500,9 +495,10 @@ impl DeclarationTransformer {
                 let marker = create_empty_exports(self.emit_context.factory().as_node_factory());
                 let mut new_list = combined_statements.nodes().to_vec();
                 new_list.push(marker);
-                // PORT: Go `NewNodeList(newList)` then `withMarker.Loc = combinedStatements.Loc`.
-                let with_marker = self.factory().new_node_list_with_loc(&new_list, combined_statements.loc());
-                combined_statements = with_marker;
+                combined_statements = self
+                    .emit_context
+                    .factory()
+                    .new_node_list_with_loc(&new_list, combined_statements.loc());
             }
         }
         // ts#64159 (transform.go:375): Go `tx.declarationFilePath.Directory()`.
@@ -587,7 +583,7 @@ impl DeclarationTransformer {
             if replacement.kind() == SyntaxKind::SyntaxList {
                 let children = replacement.syntax_children();
                 if !self.needs_scope_fix_marker || !self.result_has_external_module_indicator {
-                    for &elem in &children {
+                    for elem in children {
                         if needs_scope_marker(elem) {
                             self.needs_scope_fix_marker = true;
                         }
@@ -978,7 +974,7 @@ fn throw_diagnostic() -> GetSymbolAccessibilityDiagnostic {
 // Go: transformers/declarations/transform.go:315 nodeOrSyntaxListChildren
 pub(crate) fn node_or_syntax_list_children(node: Node) -> Vec<Node> {
     if is_syntax_list(node) {
-        return node.syntax_children();
+        return node.syntax_children().to_vec();
     }
     vec![node]
 }
