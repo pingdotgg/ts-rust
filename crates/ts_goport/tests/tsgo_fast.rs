@@ -445,3 +445,133 @@ export function get() {{ return options; }}
     }
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Functions and variables with inferred types of each form that a checker of
+/// `--fast` reads from the file of another checker.
+const INFERRED_TS: &str = r#"export interface Box<T> { value: T; next?: Box<T> }
+export type Pair<A, B> = [first: A, second?: B];
+export type Tagged<T> = { readonly tag: "t"; of: T } | { tag: "none" };
+export enum Color { Red, Green = "g" }
+export class Point {
+  constructor(public x: number, public y: number) {}
+  static origin() { return new Point(0, 0); }
+  move(by: number) { return { from: this.x, to: new Point(this.x + by, this.y) }; }
+}
+const flag = Math.random() > 0.5;
+export function literals() { return flag ? "yes" : flag ? 3 : 123n; }
+export function object() { return { a: 1, b: { c: "x" as const, list: [1, "2"] }, "d-e": undefined }; }
+export const made = object();
+export const nested = { inner: made, call: () => made.b, method(n: number) { return { n, made }; } };
+export function either() { return flag ? { kind: "a" as const, a: 1 } : { kind: "b" as const, b: Color.Green }; }
+export function box() { const b = nested.call(); return { b, box: undefined as Box<typeof b> | undefined }; }
+export function pair() { return undefined as unknown as Pair<Color, typeof Color.Red>; }
+export function tagged() { return undefined as unknown as Tagged<Pair<string, number>>; }
+export function generic<T extends string>(t: T) { return { t, tuple: [t, 1] as const }; }
+export function mapped() { return undefined as unknown as { readonly [K in "a" | "b"]?: K }; }
+export function functions() { return { arrow: (n: number, s?: string) => ({ n, s }), klass: Point }; }
+export function both() { return undefined as unknown as Point & { extra: () => void } & Tagged<1>; }
+export function* yields() { yield 1; yield "a"; }
+export async function later() { return either(); }
+function two<T>(t: T): [T, T] { return [t, t]; }
+export const twice = two({ x: 1 });
+export function same() { return undefined as unknown as (typeof twice)[0] | (typeof twice)[1]; }
+export type Deep<T> = { readonly [K in keyof T]: T[K] extends object ? Deep<T[K]> : T[K] };
+export type Wrap<T> = T extends string ? Box<Deep<{ t: T }>> : Box<T | number>;
+export function wrap<T>(t: T) { return { t, w: undefined as unknown as Wrap<T>, d: undefined as unknown as Deep<typeof made> }; }
+export const calls = [1, 2].map((n) => ({ n, made, twice }));
+export type Answer<T> = { json: T };
+declare function answer<T>(): Answer<T>;
+export function ask<T>() { return answer<T>(); }
+export function read<T>(answer: ReturnType<typeof ask<T>>) { return answer.json; }
+export type Half<T, U> = { a: U } | { b: U[] };
+export function half<T>(t: T) { return flag ? [1].map((n) => (m: 1) => n + m) : (h: Half<T[], null>) => t; }
+export interface Chain<T> { of: T; next?: Chain<T[]>; end(): T }
+export interface Link<T> { of: 1; next?: Link<T>; end(): T }
+export function chain() { return undefined as unknown as Chain<symbol>; }
+export function link<T>(l: Link<T>) { return l.end(); }
+export class Holder<T> { constructor(public held: Half<T[], null>) {} }
+export function holder() { return flag ? (n: number) => n : undefined as unknown as Holder<1>; }
+export declare const other: Holder<string>;
+export function second<F, T>(first: F, t: T) { return t; }
+export type Count<N, T extends N[] = []> = T["length"] extends N ? T : Count<N, [...T, N]>;
+"#;
+
+/// A cycle error stops the shared check: the checkers end one after the
+/// other, and the program is checked again.
+const CYCLE_TS: &str = "export function first() { return second(); }
+function second() { return Math.random() > 0.5 ? first() : 1; }
+";
+
+/// A checker of `--fast` prints an inferred type of another file as Go does:
+/// the errors of 12 files print each type, with the files split in several
+/// ways.
+#[test]
+fn inferred_types_are_those_of_go() {
+    let types = [
+        "literals()",
+        "object()",
+        "made",
+        "nested",
+        "nested.method(1)",
+        "either()",
+        "box()",
+        "pair()",
+        "tagged()",
+        "generic(\"g\")",
+        "mapped()",
+        "functions()",
+        "both()",
+        "yields()",
+        "later()",
+        "Point.origin().move(1)",
+        "twice",
+        "same()",
+        "wrap(\"w\")",
+        "wrap(a.made)",
+        "calls",
+        // No file but `a.ts` names the alias, and an inference reads it.
+        "read(a.ask<{ n: 1 }>())",
+        // Go prints the type parameter of `half`: its check gave `h` a type.
+        "half(1)",
+        // The inference stops where a type node made no `Chain`. Two errors.
+        "link(a.chain())",
+        // The union in `holder` gives `held` a type, so Go prints `T` again.
+        "second(a.holder(), a.other.held)",
+    ];
+    let mut files = vec![("a.ts".to_string(), INFERRED_TS.to_string())];
+    for i in 0..12 {
+        let mut text = String::from("import * as a from \"./a\";\n");
+        // The checker of an odd file does other work first, so it finds the
+        // types of the others.
+        for k in 0..i % 2 * 8 {
+            let n = 200 + i * 8 + k;
+            writeln!(text, "export const n{k}: a.Count<{n}>[\"length\"] = {n};").unwrap();
+        }
+        for k in 0..types.len() {
+            // Each file asks for the types in another order.
+            let k = (k * 7 + i) % types.len();
+            writeln!(text, "export const v{k}: never = a.{};", types[k]).unwrap();
+        }
+        files.push((format!("u{i}.ts"), text));
+    }
+    files.push((
+        "tsconfig.json".into(),
+        r#"{ "compilerOptions": { "noEmit": true, "strict": true, "skipLibCheck": true, "noErrorTruncation": true, "types": [], "lib": ["es2020"] } }"#.into(),
+    ));
+    for cycle in [false, true] {
+        if cycle {
+            files.push(("b.ts".into(), CYCLE_TS.into()));
+        }
+        let dir = scratch("shared", &files);
+        let want = stdout(&tsgo(&dir, &["--singleThreaded"], &[]));
+        let errors = 12 * (types.len() + 1) + if cycle { 2 } else { 0 };
+        assert_eq!(want.matches("error TS").count(), errors, "{want}");
+        for seed in 0..8 {
+            let split = format!("random:{seed}");
+            let vars = [("GOPORT_FAST_SPLIT", split.as_str())];
+            let output = tsgo(&dir, &["--fast", "--checkers", "8"], &vars);
+            assert_eq!(stdout(&output), want, "{split}, cycle: {cycle}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
