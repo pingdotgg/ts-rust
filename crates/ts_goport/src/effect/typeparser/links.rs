@@ -84,6 +84,17 @@ pub enum Topic {
     BoundType,
 }
 
+impl Topic {
+    /// The answer is about the program, a file or a declaration. It has no type
+    /// and no symbol.
+    fn is_of_program(self) -> bool {
+        matches!(
+            self,
+            Topic::PackageName | Topic::ModuleName | Topic::Version | Topic::TagOfDeclaration
+        )
+    }
+}
+
 /// A symbol, type, signature or node, and what it is asked for or in: another
 /// one, or a small number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -116,6 +127,16 @@ pub struct EffectLinks {
     /// The declared stability tags, with the numbers from 1; 0 is no tag.
     pub tags: Vec<ApiStabilityDependency>,
     pub packages: Option<Rc<[DiscoveredPackage]>>,
+}
+
+impl EffectLinks {
+    /// Keeps only what is the same for each file of the program.
+    pub fn forget_file(&mut self) {
+        self.table.retain(|key, _| key.topic.is_of_program());
+        self.type_at_location = LinkStore::default();
+        self.reference_symbol = LinkStore::default();
+        self.effect_context = LinkStore::default();
+    }
 }
 
 impl TypeParser<'_> {
