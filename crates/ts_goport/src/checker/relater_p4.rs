@@ -657,7 +657,8 @@ impl Checker {
             {
                 // We are elaborating errors and the cached result is a failure not due to a comparison overflow,
                 // so we will do the comparison again to generate an error message.
-                self.forget_private(Related(kind, id));
+                // The failure stays: Go answers with it when the comparison
+                // asks for the same types without a report.
             } else {
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE
@@ -713,7 +714,9 @@ impl Checker {
         if intersection_state == IntersectionState::NONE {
             self.note_call(Related(kind, id), Call::Related(source, target, kind));
         }
-        let frame = self.begin();
+        // The variances of a type inside of it can compare the same types with
+        // a new stack.
+        let frame = self.begin_fact(Related(kind, id));
         // PORT: one borrow for the stack pushes. The borrow is held across
         // isDeeplyNestedType, which cannot reach `r` (it is not in the
         // relater pool while in use).
