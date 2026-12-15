@@ -21,10 +21,14 @@ use crate::frontend::tspath;
 use crate::gostd::{Context, context};
 use crate::prelude::*;
 use std::borrow::Cow;
-use std::collections::VecDeque;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+#[cfg(not(target_family = "wasm"))]
+use std::{
+    collections::VecDeque,
+    sync::{Condvar, MutexGuard},
+};
 
 mod go_frontend;
 pub mod ls_program;
@@ -265,14 +269,56 @@ struct EmitPool {
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
+/// The jobs that wait for a thread of an emit pool.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+struct JobQueue {
+    state: Mutex<JobQueueState>,
+    /// A job came, or the queue closed.
+    changed: Condvar,
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+struct JobQueueState {
+    jobs: VecDeque<Job>,
+    closed: bool,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl JobQueue {
+    fn state(&self) -> MutexGuard<'_, JobQueueState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for the next job. `None`: the queue is closed and empty.
+    fn next(&self) -> Option<Job> {
+        let mut state = self
+            .changed
+            .wait_while(self.state(), |state| state.jobs.is_empty() && !state.closed)
+            .unwrap_or_else(PoisonError::into_inner);
+        state.jobs.pop_front()
+    }
+}
+
+/// The senders share it. The last one closes the queue.
+#[cfg(not(target_family = "wasm"))]
+struct JobQueueCloser(Arc<JobQueue>);
+
+#[cfg(not(target_family = "wasm"))]
+impl Drop for JobQueueCloser {
+    fn drop(&mut self) {
+        self.0.state().closed = true;
+        self.0.changed.notify_all();
+    }
+}
+
 /// Sends jobs to the emit pool of a program, from any thread. The threads of
 /// the pool end when every sender is gone and no job is left.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone)]
 pub struct EmitPoolSender {
-    jobs: Arc<Mutex<VecDeque<Job>>>,
-    /// One message for each job in `jobs`.
-    ready: std::sync::mpsc::Sender<()>,
+    queue: Arc<JobQueueCloser>,
     /// Each sender and each job holds the token. `send_checker_barrier` puts
     /// a value in it and gives the pool a new one, so the value drops when
     /// the emits that started before have ended.
@@ -315,11 +361,9 @@ impl EmitPoolSender {
             let _ = sender.send(result);
             drop(token);
         });
-        push(
-            &mut self.jobs.lock().unwrap_or_else(PoisonError::into_inner),
-            job,
-        );
-        self.ready.send(()).expect("emit thread stopped");
+        let queue = &self.queue.0;
+        push(&mut queue.state().jobs, job);
+        queue.changed.notify_one();
         EmitPoolJob(receiver)
     }
 }
@@ -387,41 +431,25 @@ pub fn set_emit_threads(count: Option<usize>) {
 /// Makes the emit pool of the current program with `count` threads.
 #[cfg(not(target_family = "wasm"))]
 fn create_emit_pool(count: usize) -> EmitPool {
-    let jobs: Arc<Mutex<VecDeque<Job>>> = Arc::default();
-    let (ready, receiver) = std::sync::mpsc::channel();
-    let receiver = Arc::new(Mutex::new(receiver));
+    let queue: Arc<JobQueue> = Arc::default();
     let threads = (0..count)
         .map(|index| {
             let seed = WorkerSeed::take();
-            let receiver = Arc::clone(&receiver);
-            let jobs = Arc::clone(&jobs);
+            let queue = Arc::clone(&queue);
             crate::core::GoThread::new()
                 .name(format!("emit-{index}"))
                 .stack_size(crate::gostd::stack::max_stack_size())
                 .spawn(move || {
                     seed.install();
-                    loop {
-                        // Hold the lock only to wait for a job.
-                        let ready = receiver
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .recv();
-                        if ready.is_err() {
-                            break;
-                        }
-                        let job = jobs
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .pop_front();
-                        job.expect("a message comes with a job")();
+                    while let Some(job) = queue.next() {
+                        job();
                     }
                 })
         })
         .collect();
     EmitPool {
         sender: EmitPoolSender {
-            jobs,
-            ready,
+            queue: Arc::new(JobQueueCloser(queue)),
             token: Arc::default(),
         },
         threads,
@@ -1106,7 +1134,7 @@ pub fn bind_all() {
 /// Go binder.go:375: Go's bind gives each class with private names its
 /// symbol id (`ast.GetSymbolId`) when it names the first private member.
 /// The port's names hold a class key instead
-/// (`get_symbol_name_for_private_identifier`), so this gives those ids after
+/// (`Binder::get_private_name`), so this gives those ids after
 /// the bind of `files`: in Go's `--singleThreaded` bind order,
 /// last-queued-first (core/workgroup.go:67), and in binder order in each
 /// file (`FileBindData::private_name_classes`). The port always takes this
@@ -3787,7 +3815,7 @@ fn get_declaration_diagnostics_worker(host: Rc<EmitHost>, file: Node) -> Vec<Dia
     let emit_context = new_emit_context_with_memory(NodeMemory::default());
     let emit_resolver = host.new_emit_resolver(emit_context);
     let mut transform =
-        crate::declarations::new_declaration_transformer(host, emit_resolver, options, "", "");
+        crate::declarations::new_declaration_transformer(host, emit_resolver, options, "");
     transform.transform_source_file_root(file);
     transform.get_diagnostics()
 }
@@ -4859,11 +4887,6 @@ impl<R> PendingCheckerJobs<R> {
             })
             .collect()
     }
-}
-
-/// The pool index of the checker for `file` (Go `fileAssociations[file]`).
-pub fn checker_index_of_file(file: Node) -> usize {
-    checker_index_for_file(file)
 }
 
 #[cfg(test)]
