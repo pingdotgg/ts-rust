@@ -1239,6 +1239,8 @@ pub struct Checker {
     /// The index and state of the flow walk skip (flow_skip.rs).
     pub flow_skip: crate::checker::flow_skip::FlowSkip,
     pub infer_memo: crate::checker::infer_memo::InferMemo,
+    /// What takes the place of "is this computed yet" (`shared_rules`).
+    pub(crate) shared_rules: crate::checker::shared_rules::SharedRules,
     /// PERF: not in Go. Counts the merges (`merge_symbol` and
     /// `record_merged_symbol`), so a memo of a merged symbol or of the flags
     /// a merge adds knows when to read them again (`MatchingReferenceMemo`,
@@ -1666,6 +1668,7 @@ impl Checker {
             matching_reference_memo: Default::default(),
             flow_skip: Default::default(),
             infer_memo: Default::default(),
+            shared_rules: crate::checker::shared_rules::SharedRules::from_env(),
             merge_version: 0,
             weak_bits_off: false,
             union_subset_answers: FxHashMap::default(),
