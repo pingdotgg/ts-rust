@@ -1597,11 +1597,7 @@ impl Checker {
             if self.flow_loop_stack.is_empty() {
                 return self.finish(frame, slot, result);
             }
-            if cached.is_nil() {
-                self.clear(slot);
-            } else {
-                self.set_unfinished(slot, cached);
-            }
+            self.put_back(slot, cached);
         }
         self.end(frame);
         if result == self.resolving_signature {

@@ -1064,6 +1064,7 @@ impl Checker {
     /// The fact has no value again, as when Go sets the slot to nil.
     #[inline]
     pub(crate) fn clear<S: Slot>(&mut self, slot: S) {
+        self.forget_private(slot);
         let _ = self.set(slot, S::Value::from_bits(0));
     }
 
@@ -1087,6 +1088,17 @@ impl Checker {
             self.depends_on(now);
         } else {
             let _ = slot.store(self, value);
+        }
+    }
+
+    /// The slot has the value again that `get` gave before `set_unfinished`,
+    /// in the same frame. An open value stays open.
+    #[inline]
+    pub(crate) fn put_back<S: Slot>(&mut self, slot: S, value: S::Value) {
+        if value.to_bits() == 0 {
+            self.clear(slot);
+        } else {
+            self.set_unfinished(slot, value);
         }
     }
 
