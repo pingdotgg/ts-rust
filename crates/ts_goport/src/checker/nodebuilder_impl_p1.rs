@@ -771,7 +771,7 @@ impl Checker {
         a == b
             || ta.symbol().is_some() && ta.symbol() == tb.symbol()
             || match (&ta.alias(), &tb.alias()) {
-                (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+                (x, y) => Rc::ptr_eq(x, y),
                 _ => false,
             }
     }

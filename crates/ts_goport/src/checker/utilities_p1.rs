@@ -922,8 +922,8 @@ impl Checker {
             {
                 let r1 = ty1.as_type_reference();
                 let r2 = ty2.as_type_reference();
-                let r1_target = r1.target;
-                let r2_target = r2.target;
+                let r1_target = r1.target();
+                let r2_target = r2.target();
                 if r1_target
                     .object_flags()
                     .intersects(ObjectFlags::TUPLE)
@@ -1111,8 +1111,8 @@ impl Checker {
                 return c;
             }
         } else if ty1.flags().intersects(TypeFlags::CONDITIONAL) {
-            let n1 = ty1.as_conditional_type().root().borrow().node;
-            let n2 = ty2.as_conditional_type().root().borrow().node;
+            let n1 = ty1.as_conditional_type().root().node;
+            let n2 = ty2.as_conditional_type().root().node;
             let c = self.compare_nodes(n1, n2);
             if c != 0 {
                 return c;
@@ -1653,7 +1653,7 @@ impl Checker {
 
 /// Go `getTypeNameSymbol` of a type already read from the arena.
 fn type_name_symbol(ty: TypeId) -> SymbolId {
-    if let Some(alias) = &ty.alias() {
+    if let alias = &ty.alias() {
         return alias.symbol;
     }
     if ty

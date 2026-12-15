@@ -26,12 +26,10 @@ pub struct ExpandoAssignmentInfo {
 // Go: binder/binder.go:50 Binder
 //
 // PORT: `bindFunc` (a cached closure over `b.bind`) is not stored; callers
-// use a closure over `self.bind` at the call site. `symbolArena` becomes
-// `symbols` (the shared `SymbolArena`, moved in for the duration of
-// binding). `flowNodeArena` becomes `flow_nodes`. `flowListArena` and
-// `singleDeclarationsArena` are not needed: `FlowList` is a
-// `Vec<FlowNodeId>` and declaration lists are `Vec<Node>`. The last five
-// fields are Rust-only storage for data Go writes onto nodes and the file.
+// use a closure over `self.bind` at the call site. `symbolArena`,
+// `flowNodeArena`, `flowListArena` and `singleDeclarationsArena` are `heap`.
+// The last five fields are Rust-only storage for data Go writes onto nodes
+// and the file.
 #[derive(Default)]
 pub struct Binder {
     pub file: Node,
@@ -58,11 +56,8 @@ pub struct Binder {
     pub seen_parse_error: bool,
     pub symbol_count: i32,
     pub not_const_enum_only_modules: FxHashSet<SymbolId>,
-    /// Go `symbolArena`. The program-wide symbol arena, moved in while binding.
-    pub symbols: SymbolArena,
-    /// Go `flowNodeArena`. Flow nodes of this file, indexed by
-    /// `FlowNodeId::local_index`.
-    pub flow_nodes: Vec<FlowNode>,
+    /// The memory of the symbols, tables and flow nodes of `file`.
+    pub heap: Bump,
     pub expando_assignments: Vec<ExpandoAssignmentInfo>,
 
     /// Rust-only: `Node::file_index` of `file`.
@@ -115,29 +110,31 @@ impl ActiveLabel {
     }
 }
 
-impl FlowNode {
+impl FlowNodeId {
     /// Go `flow.Node.AsFlowSwitchClauseData()`.
-    pub fn as_flow_switch_clause_data(&self) -> FlowSwitchClauseData {
+    pub fn as_flow_switch_clause_data(self) -> FlowSwitchClauseData {
         assert!(
-            self.flags.intersects(FlowFlags::SWITCH_CLAUSE),
+            self.flags().intersects(FlowFlags::SWITCH_CLAUSE),
             "not a switch clause flow node"
         );
+        let clauses = self.antecedents();
         FlowSwitchClauseData {
-            switch_statement: self.node,
-            clause_start: self.antecedents[0].0 as u32 as i32,
-            clause_end: self.antecedents[1].0 as u32 as i32,
+            switch_statement: self.node(),
+            clause_start: clauses[0].bits() as i32,
+            clause_end: clauses[1].bits() as i32,
         }
     }
 
     /// Go `flow.Node.AsFlowReduceLabelData()`.
-    pub fn as_flow_reduce_label_data(&self) -> FlowReduceLabelData {
+    pub fn as_flow_reduce_label_data(self) -> FlowReduceLabelData {
         assert!(
-            self.flags.intersects(FlowFlags::REDUCE_LABEL),
+            self.flags().intersects(FlowFlags::REDUCE_LABEL),
             "not a reduce label flow node"
         );
+        let data = self.antecedents();
         FlowReduceLabelData {
-            target: self.antecedents[0],
-            antecedents: self.antecedents[1..].to_vec(),
+            target: data[0],
+            antecedents: data.span(1, data.len()),
         }
     }
 }
@@ -145,22 +142,16 @@ impl FlowNode {
 // Go: binder/binder.go:95 BindSourceFile
 // Go: binder/binder.go:120 bindSourceFile
 //
-// PORT: `getBinder`/`putBinder` (a sync.Pool) are not needed. `symbols` is
-// the program-wide arena; it is moved into the binder and moved back when
-// binding ends. The binder writes the node records while it binds
-// (`NodeBindRecords`), and the install stores the rest of its output in the
-// file's `GoFile` `OnceCell`s (Go `file.BindOnce`). A file that is already
-// bound is skipped. The caller publishes what the file added to `symbols`
-// for the checkers' copies (`Lineage::add_file`).
-pub fn bind_source_file(file: Node, heap: &Bump) {
-    if crate::ast::go_file(file.file_index())
+// PORT: `getBinder`/`putBinder` (a sync.Pool) are not needed. The symbols,
+// tables and flow nodes go into a heap of the file (`FileBindData::heap`).
+// The binder writes the node records while it binds (`NodeBindRecords`). The
+// `OnceLock` of `GoFile::file_bind` is Go's `file.BindOnce`: threads can
+// bind different files at the same time, and a file that is bound is
+// skipped.
+pub fn bind_source_file(file: Node) {
+    crate::ast::go_file(file.file_index())
         .file_bind
-        .get()
-        .is_some()
-    {
-        return;
-    }
-    bind_source_file_detached(file, heap).install();
+        .get_or_init(|| bind_file(file));
 }
 
 /// The binder output of the nodes of the file being bound, written while it
@@ -173,16 +164,9 @@ pub fn bind_source_file(file: Node, heap: &Bump) {
 /// holds its flow node (the layout of `ast::bind_store_records`). The
 /// binder reads them back from there, as Go reads the node.
 ///
-/// A bind into a new arena (`bind_source_file_detached` from a parallel or
-/// `--singleThreaded` bind) writes the ids of that arena. `symbol_slots`
-/// lists the slots whose record got a symbol, so `BoundFile::remap` moves
-/// only those.
-///
-/// Until the install, a drop resets the records of the file
-/// (`BindRecords::reset`): a panic in the bind, or a bind that
-/// `program::bind_files_parallel` drops (it made thread-local state, or a
-/// file before it failed). A later bind of the file then finds the records
-/// as the parse left them.
+/// Until the end of the bind, a drop resets the records of the file
+/// (`BindRecords::reset`): a later bind of a file whose bind panicked then
+/// finds the records as the parse left them.
 // PERF: bindonce2. R214 kept this data in two zeroed u32 per node and a
 // 48-byte entry per node with data (`NodeBindBuilder`), and the install
 // walked every slot to write the records: 7.1% of VS Code st bind cycles
@@ -195,13 +179,14 @@ pub struct NodeBindRecords {
     /// file version until the install or the reset.
     parser_flags: FileRef<[NodeFlags]>,
     extras: Vec<NodeBindExtra>,
-    symbol_slots: Vec<u32>,
-    /// True from the start of the bind to the install.
+    /// True from the start of the bind to its end.
     pending: bool,
     /// Test builds only: the bind panics when it has written this many
     /// symbols (`TEST_PANIC_IN_BIND`).
     #[cfg(test)]
     panic_at_symbols: Option<usize>,
+    #[cfg(test)]
+    symbols_written: usize,
 }
 
 /// Test builds only: `Some((file, symbols))` makes the next bind of file
@@ -219,10 +204,11 @@ impl Default for NodeBindRecords {
             records: crate::ast::BindRecords::default(),
             parser_flags: FileRef::Static(&[]),
             extras: Vec::new(),
-            symbol_slots: Vec::new(),
             pending: false,
             #[cfg(test)]
             panic_at_symbols: None,
+            #[cfg(test)]
+            symbols_written: 0,
         }
     }
 }
@@ -252,11 +238,12 @@ impl NodeBindRecords {
             records,
             parser_flags,
             // About one node in 16 has extras (locals containers, exported
-            // declarations, function-like nodes) and one in 8 a symbol, so
-            // the lists do not grow by doubling. Capacity only.
+            // declarations, function-like nodes), so the list does not grow
+            // by doubling. Capacity only.
             extras: Vec::with_capacity(slots / 16 + 1),
-            symbol_slots: Vec::with_capacity(slots / 8 + 1),
             pending: true,
+            #[cfg(test)]
+            symbols_written: 0,
             #[cfg(test)]
             panic_at_symbols: {
                 let mut hook = TEST_PANIC_IN_BIND
@@ -282,20 +269,18 @@ impl NodeBindRecords {
     /// Go `node.DeclarationData().Symbol = symbol`.
     #[inline]
     fn set_symbol(&mut self, index: usize, symbol: SymbolId) {
-        // A slot that went from a symbol back to nil and on to a new one
-        // would be listed twice and move twice. The binder never writes nil.
-        assert!(symbol.is_some(), "binder wrote a nil symbol");
-        if self.records.set_symbol(index, symbol) {
-            self.symbol_slots
-                .push(u32::try_from(index).expect("slot index"));
-            #[cfg(test)]
-            if self.panic_at_symbols == Some(self.symbol_slots.len()) {
+        let new = self.records.set_symbol(index, symbol);
+        #[cfg(test)]
+        if new {
+            self.symbols_written += 1;
+            if self.panic_at_symbols == Some(self.symbols_written) {
                 panic!(
                     "test: a bind panics after it wrote {} symbols",
-                    self.symbol_slots.len()
+                    self.symbols_written
                 );
             }
         }
+        let _ = new;
     }
 
     /// The extras entry of node `index`, or `None` for a node with none.
@@ -319,7 +304,7 @@ impl NodeBindRecords {
             let flow_node = if word == 0 {
                 FlowNodeId::NIL
             } else {
-                FlowNodeId(((self.file as u64) << 32) | u64::from(word))
+                FlowNodeId::of(word)
             };
             self.extras.push(NodeBindExtra {
                 flow_node,
@@ -337,143 +322,37 @@ impl NodeBindRecords {
     /// Go `node.FlowNodeData().FlowNode = flow` for node `index`.
     #[inline]
     pub fn set_flow_node(&mut self, index: usize, flow: FlowNodeId) {
-        debug_assert!(
-            flow.is_nil() || flow.file_index() == self.file,
-            "flow node from another file"
-        );
         let word = self.records.bind_word(index);
         if word & crate::ast::BIND_EXTRA != 0 {
             self.extras[(word & !crate::ast::BIND_EXTRA) as usize - 1].flow_node = flow;
         } else {
-            // `bind_source_file_live` checks the flow node count.
-            debug_assert_eq!(flow.bits() as u32 & crate::ast::BIND_EXTRA, 0);
-            self.records.set_bind_word(index, flow.bits() as u32);
+            // The heap of a process stays under 2^31 units (16 GiB).
+            assert_eq!(flow.bits() & crate::ast::BIND_EXTRA, 0, "heap too large");
+            self.records.set_bind_word(index, flow.bits());
         }
     }
 
-    /// Moves the ids of a bind into a new arena to their place in the
-    /// program arena (`BoundFile::remap`): the symbols of the records that
-    /// got one, and the ids in the extras.
-    fn remap(&mut self, offsets: ArenaOffsets) {
-        self.records
-            .map_symbols(&self.symbol_slots, |symbol| offsets.symbol(symbol));
-        for extra in &mut self.extras {
-            extra.local_symbol = offsets.symbol(extra.local_symbol);
-            extra.locals = offsets.table(extra.locals);
-        }
-    }
-
-    /// Ends the bind for the install: the records stay, and the extras go to
-    /// the file's `FileNodeBind`.
+    /// Ends the bind: the records stay, and the extras go to the file's
+    /// `FileNodeBind`.
     fn finish(mut self) -> Vec<NodeBindExtra> {
         self.pending = false;
         std::mem::take(&mut self.extras)
     }
-
-    /// The compact form of the data, as the lib bind snapshot keeps it: the
-    /// data of each node read back from its record and extras entry. The
-    /// added flags are the record flags that are not parser flags.
-    fn compact(&self) -> NodeBindParts {
-        let flow_file = (self.file as u64) << 32;
-        let nodes = (0..self.records.len()).map(|index| {
-            let (symbol, flags, word) = self.records.node_fields(index)?;
-            let added_flags = flags.without(self.parser_flags[index]);
-            let data = match self.extra(index) {
-                Some(extra) => NodeBindData {
-                    symbol,
-                    local_symbol: extra.local_symbol,
-                    locals: extra.locals,
-                    next_container: extra.next_container,
-                    flow_node: extra.flow_node,
-                    end_flow_node: extra.end_flow_node,
-                    return_flow_node: extra.return_flow_node,
-                    added_flags,
-                },
-                None => NodeBindData {
-                    symbol,
-                    flow_node: if word == 0 {
-                        FlowNodeId::NIL
-                    } else {
-                        FlowNodeId(flow_file | u64::from(word))
-                    },
-                    added_flags,
-                    ..NodeBindData::default()
-                },
-            };
-            (data != NodeBindData::default()).then_some(data)
-        });
-        NodeBindParts::new(nodes, self.records.len())
-    }
 }
 
-/// The binder data of the nodes of one file as the bind hands it over
-/// (`BoundFile`): the records that a live bind wrote, or the compact form
-/// that the lib bind snapshot keeps, which the install writes into the
-/// node records (`ast::bind_store_records`).
-pub enum BoundNodes {
-    Written(NodeBindRecords),
-    Parts(NodeBindParts),
-}
-
-impl BoundNodes {
-    /// The compact form, as the lib bind snapshot keeps it.
-    #[must_use]
-    pub fn compact(&self) -> std::borrow::Cow<'_, NodeBindParts> {
-        match self {
-            BoundNodes::Written(nodes) => std::borrow::Cow::Owned(nodes.compact()),
-            BoundNodes::Parts(parts) => std::borrow::Cow::Borrowed(parts),
-        }
-    }
-}
-
-/// The binder output of one file before it is stored in its `GoFile`.
-pub struct BoundFile {
-    pub file: Node,
-    pub node_bind: BoundNodes,
-    pub flow_nodes: Vec<FlowNode>,
-    pub file_bind: FileBindData,
-}
-
-/// Binds `file` into `symbols` and returns the output without storing it.
-/// Parallel binding binds each file into its own arena with this, then
-/// moves the symbols into the program arena (`BoundFile::remap`).
-pub fn bind_source_file_detached(file: Node, heap: &Bump) -> BoundFile {
-    // PERF: r2-lib-bind-snapshot. A large bundled lib file (lib.dom) bound
-    // into a new arena loads its output from the embedded snapshot when the
-    // key matches, instead of binding. The output equals a live bind (see
-    // `lib_snapshot`). Any other file, or any mismatch, binds live.
-    if let Some(bound) = super::lib_snapshot::load(file, heap) {
-        return bound;
-    }
-    bind_source_file_live(file, heap)
-}
-
-/// `bind_source_file_detached` without the lib bind snapshot: always binds.
-/// The snapshot generator and its test use it for the live side.
-pub fn bind_source_file_live(file: Node, heap: &Bump) -> BoundFile {
+/// Go `bindSourceFile`: binds `file` and returns the output that is not in
+/// its nodes.
+fn bind_file(file: Node) -> FileBindData {
     let file_index = file.file_index();
+    let go_file = crate::ast::go_file(file_index);
     let parser_flags =
         crate::ast::file_version::go_file_ref!(file_index, 0, |g, _key| g.parser_flags[..]);
-    let node_count = parser_flags.len();
-    // PERF: U1 (e). A store file has counts from its slot kinds, made when
-    // it was frozen, so the flow nodes grow with no copy. Capacity only:
-    // the output does not change.
-    let flow_nodes = match frozen_store_bind_estimate(file_index) {
-        Some(flow_nodes) => Vec::with_capacity(flow_nodes),
-        None => Vec::new(),
-    };
     // From here a panic resets the records of the file (`NodeBindRecords`).
     let node_bind = NodeBindRecords::start(file_index, parser_flags);
-    // PERF: bind D. About one symbol per 8 nodes and one table per 16 (lib
-    // files have more), so the first arena chunk does not grow by doubling.
-    // Capacity only.
-    symbols.reserve_arena(node_count / 8 + 1, node_count / 16 + 1);
     let mut b = Binder {
         file,
         file_index,
-        symbols: std::mem::take(symbols),
         node_bind,
-        flow_nodes,
         version_links: crate::ast::version_child_links(file_index),
         frozen_ids: frozen_store_ids(file_index),
         ..Binder::default()
@@ -483,99 +362,25 @@ pub fn bind_source_file_live(file: Node, heap: &Bump) -> BoundFile {
     b.bind_deferred_expando_assignments();
     b.file_bind.symbol_count = b.symbol_count;
     b.file_bind.common_js_module_indicator = b.common_js_module_indicator;
-    *symbols = std::mem::take(&mut b.symbols);
     let Binder {
         node_bind,
-        file_bind,
-        flow_nodes,
+        mut file_bind,
+        heap,
         ..
     } = b;
-    // A record's `bind` word holds the low half of a flow node id, without
-    // `BIND_EXTRA` (R214 checked each record at the install).
+    file_bind.heap = heap;
     assert!(
-        flow_nodes.len() < crate::ast::BIND_EXTRA as usize,
-        "too many flow nodes in file {file_index}"
+        go_file
+            .node_bind
+            .set(FileNodeBind::new(node_bind.finish()))
+            .is_ok(),
+        "file already bound"
     );
-    BoundFile {
-        file,
-        node_bind: BoundNodes::Written(node_bind),
-        flow_nodes,
-        file_bind,
-    }
-}
-
-impl BoundFile {
-    /// Stores the output in the file's `GoFile` `OnceLock`s (Go
-    /// `file.BindOnce`). A live bind wrote the node records already
-    /// (`NodeBindRecords`), so this moves its extras into the
-    /// `FileNodeBind` of the file. A lib snapshot load writes the symbol,
-    /// the flow node and the added flags of each node into its record here
-    /// (`ast::bind_store_records`). The ids must be program ids already
-    /// (`remap`). A parallel bind installs each file on its bind thread, as
-    /// Go's `BindSourceFile` stores the output in the file on the goroutine
-    /// that binds it (`program::bind_files_parallel`).
-    pub fn install(self) {
-        let file = self.file.file_index();
-        let go_file = crate::ast::go_file(file);
-        assert!(go_file.node_bind.get().is_none(), "file already bound");
-        let extras = match self.node_bind {
-            BoundNodes::Written(nodes) => nodes.finish(),
-            BoundNodes::Parts(parts) => crate::ast::bind_store_records(
-                file,
-                parts
-                    .nodes()
-                    .map(|(index, entry, data)| (index, entry, Some(data), data.flow_node)),
-            ),
-        };
-        assert!(
-            go_file.node_bind.set(FileNodeBind::new(extras)).is_ok(),
-            "file already bound"
-        );
-        assert!(
-            go_file.flow_nodes.set(self.flow_nodes).is_ok(),
-            "file already bound"
-        );
-        assert!(
-            go_file.file_bind.set(self.file_bind).is_ok(),
-            "file already bound"
-        );
-    }
-
-    /// Moves the symbol and table ids of a file that was bound into its own
-    /// arena to their place in the program arena (see
-    /// `SymbolArena::append_file_arena`).
-    pub fn remap(&mut self, offsets: ArenaOffsets) {
-        match &mut self.node_bind {
-            BoundNodes::Written(nodes) => nodes.remap(offsets),
-            BoundNodes::Parts(parts) => {
-                for data in parts.entries_mut() {
-                    data.symbol = offsets.symbol(data.symbol);
-                    data.local_symbol = offsets.symbol(data.local_symbol);
-                    data.locals = offsets.table(data.locals);
-                }
-            }
-        }
-        let file_bind = &mut self.file_bind;
-        file_bind.global_exports = offsets.table(file_bind.global_exports);
-        file_bind.js_global_augmentations = offsets.table(file_bind.js_global_augmentations);
-        for module in &mut file_bind.pattern_ambient_modules {
-            module.symbol = offsets.symbol(module.symbol);
-        }
-    }
+    file_bind
 }
 
 /// Rust-only accessors for data Go stores on nodes, symbols and flow nodes.
 impl Binder {
-    /// Go `symbol` field reads: `self.sym(s).flags`.
-    pub fn sym(&self, symbol: SymbolId) -> SymbolId {
-        symbol
-    }
-
-    /// Go `symbol` field writes: `self.sym_mut(s).flags |= ...`.
-    pub fn sym_mut(&mut self, symbol: SymbolId) -> &mut Symbol {
-        symbol
-    }
-
     /// `NodeId::index()` of `node`, a node of the file being bound.
     #[inline]
     fn bind_index(&self, node: Node) -> usize {
@@ -746,28 +551,6 @@ impl Binder {
             .clear_flags(index, flags.without(parser_flags));
     }
 
-    /// Go `*ast.FlowNode` field reads.
-    pub fn flow(&self, flow: FlowNodeId) -> &FlowNode {
-        debug_assert!(flow.is_some(), "nil flow node dereference");
-        debug_assert_eq!(
-            flow.file_index(),
-            self.file_index,
-            "flow node from another file"
-        );
-        &self.flow_nodes[flow.local_index()]
-    }
-
-    /// Go `*ast.FlowNode` field writes.
-    pub fn flow_mut(&mut self, flow: FlowNodeId) -> &mut FlowNode {
-        debug_assert!(flow.is_some(), "nil flow node dereference");
-        debug_assert_eq!(
-            flow.file_index(),
-            self.file_index,
-            "flow node from another file"
-        );
-        &mut self.flow_nodes[flow.local_index()]
-    }
-
     /// Go `b.file.IsDeclarationFile`.
     pub fn file_is_declaration_file(&self) -> bool {
         with_source_file_info(self.file, |info| info.is_declaration_file)
@@ -875,10 +658,7 @@ impl Binder {
             // you have multiple 'vars' with the same name in the same container).  In this case
             // just add this node into the declarations list of the symbol.
             //
-            // PERF: one table lookup finds the symbol and the slot to store
-            // a new one; `new_symbol` does not change tables.
-            let (found, slot) = self.symbols.get_slot(symbol_table, &name);
-            symbol = found;
+            symbol = symbol_table.get(name);
             if symbol.is_nil() {
                 // Go `newSymbol(SymbolFlagsNone, name)`, the table write, the
                 // `SymbolFlagsReplaceableByMethod` flag, `addDeclarationToSymbol`
@@ -889,7 +669,7 @@ impl Binder {
                     SymbolFlags::NONE
                 };
                 symbol = self.new_declared_symbol(name, flags, node, includes, parent);
-                self.symbols.set_slot(slot, symbol);
+                symbol_table.set(&self.heap, name, symbol);
                 return symbol;
             } else if is_replaceable_by_method
                 && !symbol
@@ -1110,7 +890,6 @@ impl Binder {
                     containing_class,
                     name.text(),
                 ));
-                self.symbols.note_private_name(&private_name);
                 // PORT: Go gives the class symbol its id here
                 // (`ast.GetSymbolId`); `program::bind_all` gives it after
                 // the bind, in Go's bind order.
@@ -1539,12 +1318,9 @@ impl Binder {
 
     // Go: binder/binder.go:454 newFlowNode
     pub fn new_flow_node(&mut self, flags: FlowFlags) -> FlowNodeId {
-        let id = FlowNodeId::new(self.file_index, self.flow_nodes.len());
-        self.flow_nodes.push(FlowNode {
-            flags,
-            ..FlowNode::default()
-        });
-        id
+        let flow = FlowNodeId::alloc(&self.heap);
+        flow.set_flags(flags);
+        flow
     }
 
     // Go: binder/binder.go:460 newFlowNodeEx
@@ -1555,9 +1331,8 @@ impl Binder {
         antecedent: FlowNodeId,
     ) -> FlowNodeId {
         let result = self.new_flow_node(flags);
-        let flow = self.flow_mut(result);
-        flow.node = node;
-        flow.antecedent = antecedent;
+        result.set_node(node);
+        result.set_antecedent(antecedent);
         result
     }
 
@@ -1578,14 +1353,13 @@ impl Binder {
     pub fn create_reduce_label(
         &mut self,
         target: FlowNodeId,
-        antecedents: &[FlowNodeId],
+        antecedents: List<FlowNodeId>,
         antecedent: FlowNodeId,
     ) -> FlowNodeId {
         let result = self.new_flow_node_ex(FlowFlags::REDUCE_LABEL, Node::NIL, antecedent);
-        let mut data = Vec::with_capacity(antecedents.len() + 1);
-        data.push(target);
-        data.extend_from_slice(antecedents);
-        self.flow_mut(result).antecedents = data;
+        result.set_antecedents(List::build(&self.heap, antecedents.len() + 1, |i| {
+            if i == 0 { target } else { antecedents[i - 1] }
+        }));
         result
     }
 
@@ -1596,11 +1370,7 @@ impl Binder {
         antecedent: FlowNodeId,
         expression: Node,
     ) -> FlowNodeId {
-        if self
-            .flow(antecedent)
-            .flags
-            .intersects(FlowFlags::UNREACHABLE)
-        {
+        if antecedent.flags().intersects(FlowFlags::UNREACHABLE) {
             return antecedent;
         }
         if expression.is_nil() {
@@ -1656,10 +1426,13 @@ impl Binder {
     ) -> FlowNodeId {
         self.set_flow_node_referenced(antecedent);
         let result = self.new_flow_node_ex(FlowFlags::SWITCH_CLAUSE, switch_statement, antecedent);
-        self.flow_mut(result).antecedents = vec![
-            FlowNodeId(u64::from(clause_start as u32)),
-            FlowNodeId(u64::from(clause_end as u32)),
-        ];
+        result.set_antecedents(List::new(
+            &self.heap,
+            &[
+                FlowNodeId::of(clause_start as u32),
+                FlowNodeId::of(clause_end as u32),
+            ],
+        ));
         result
     }
 
@@ -1670,77 +1443,61 @@ impl Binder {
         self.new_flow_node_ex(FlowFlags::CALL, node, antecedent)
     }
 
-    // Go: binder/binder.go:520 newFlowList
-    //
-    // PORT: `*ast.FlowList` is a `Vec<FlowNodeId>`; nil is empty.
-    pub fn new_flow_list(&mut self, head: FlowNodeId, tail: &[FlowNodeId]) -> Vec<FlowNodeId> {
-        let mut result = Vec::with_capacity(tail.len() + 1);
-        result.push(head);
-        result.extend_from_slice(tail);
-        result
-    }
-
     // Go: binder/binder.go:527 combineFlowLists
     pub fn combine_flow_lists(
-        &mut self,
-        head: &[FlowNodeId],
-        tail: &[FlowNodeId],
-    ) -> Vec<FlowNodeId> {
+        &self,
+        head: List<FlowNodeId>,
+        tail: List<FlowNodeId>,
+    ) -> List<FlowNodeId> {
         if head.is_empty() {
-            return tail.to_vec();
+            return tail;
         }
-        let rest = self.combine_flow_lists(&head[1..], tail);
-        self.new_flow_list(head[0], &rest)
+        let n = head.len();
+        List::build(&self.heap, n + tail.len(), |i| {
+            if i < n { head[i] } else { tail[i - n] }
+        })
     }
 
     // Go: binder/binder.go:534 newSingleDeclaration
-    // PORT: returns `Declarations`, which holds one node inline, so no list
-    // is allocated.
-    pub fn new_single_declaration(&mut self, declaration: Node) -> Declarations {
-        Declarations::one(declaration)
+    pub fn new_single_declaration(&self, declaration: Node) -> List<Node> {
+        List::NIL.push(&self.heap, declaration)
     }
 
     // Go: binder/binder.go:538 setFlowNodeReferenced
-    //
-    // PORT: a package function in Go; a `Binder` method here because flow
-    // nodes live in `Binder::flow_nodes` while binding.
-    pub fn set_flow_node_referenced(&mut self, flow: FlowNodeId) {
-        let flow = self.flow_mut(flow);
+    pub fn set_flow_node_referenced(&self, flow: FlowNodeId) {
         // On first reference we set the Referenced flag, thereafter we set the Shared flag
-        if !flow.flags.intersects(FlowFlags::REFERENCED) {
-            flow.flags |= FlowFlags::REFERENCED;
-        } else {
-            flow.flags |= FlowFlags::SHARED;
-        }
+        let flags = flow.flags();
+        flow.set_flags(
+            flags
+                | if flags.intersects(FlowFlags::REFERENCED) {
+                    FlowFlags::SHARED
+                } else {
+                    FlowFlags::REFERENCED
+                },
+        );
     }
 
     // Go: binder/binder.go:547 addAntecedent
     pub fn add_antecedent(&mut self, label: FlowNodeId, antecedent: FlowNodeId) {
-        if self
-            .flow(antecedent)
-            .flags
-            .intersects(FlowFlags::UNREACHABLE)
-        {
+        if antecedent.flags().intersects(FlowFlags::UNREACHABLE) {
             return;
         }
         // If antecedent isn't already on the Antecedents list, add it to the end of the list
-        if self.flow(label).antecedents.contains(&antecedent) {
+        let antecedents = label.antecedents();
+        if antecedents.contains(&antecedent) {
             return;
         }
-        self.flow_mut(label).antecedents.push(antecedent);
+        label.set_antecedents(antecedents.push(&self.heap, antecedent));
         self.set_flow_node_referenced(antecedent);
     }
 
     // Go: binder/binder.go:567 finishFlowLabel
     pub fn finish_flow_label(&mut self, label: FlowNodeId) -> FlowNodeId {
-        let antecedents = &self.flow(label).antecedents;
-        if antecedents.is_empty() {
-            return self.unreachable_flow;
+        match *label.antecedents() {
+            [] => self.unreachable_flow,
+            [antecedent] => antecedent,
+            _ => label,
         }
-        if antecedents.len() == 1 {
-            return antecedents[0];
-        }
-        label
     }
 }
 
@@ -2317,7 +2074,7 @@ impl Binder {
                 self.declare_symbol(exports, container_symbol, node, flags, SymbolFlags::ALL);
             if node.is_export_equals() {
                 // Ensure export assignments have a ValueDeclaration set.
-                set_value_declaration(&self.heap, symbol, node);
+                set_value_declaration(symbol, node);
             }
         }
     }

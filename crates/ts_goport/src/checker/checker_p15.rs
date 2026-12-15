@@ -547,7 +547,7 @@ impl Checker {
         for right in self.get_properties_of_type(t) {
             let (right_flags, right_check_flags, right_name) = {
                 let r = right;
-                (r.flags, r.check_flags, r.name.clone())
+                (r.flags(), r.check_flags(), r.name())
             };
             if !right_flags.intersects(SymbolFlags::OPTIONAL)
                 && !right_check_flags.intersects(CheckFlags::PARTIAL)
@@ -1194,7 +1194,7 @@ impl Checker {
         } else if self.is_generic_tuple_type(t) {
             let element_types = self.get_element_types(t);
             for (i, s) in element_types.into_iter().enumerate() {
-                if t.target_tuple_type().element_infos[i]
+                if t.target_tuple_type().element_infos()[i]
                     .flags
                     .intersects(ElementFlags::VARIADIC)
                     && self.is_const_type_variable(s, depth)

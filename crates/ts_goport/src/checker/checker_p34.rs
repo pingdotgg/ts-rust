@@ -926,7 +926,7 @@ impl Checker {
                 return false;
             }
             return match &t.alias() {
-                alias => alias.symbol == awaited_symbol && alias.type_arguments.len() == 1,
+                alias => alias.symbol() == awaited_symbol && alias.type_arguments().len() == 1,
                 TypeAliasId::NIL => false,
             };
         }

@@ -404,9 +404,9 @@ impl Checker {
         let mut result = Ternary::TRUE;
         if self.is_tuple_type(target) {
             if self.is_array_or_tuple_type(source) {
-                if !target.target_tuple_type().readonly
+                if !target.target_tuple_type().readonly()
                     && (self.is_readonly_array_type(source)
-                        || self.is_tuple_type(source) && source.target_tuple_type().readonly)
+                        || self.is_tuple_type(source) && source.target_tuple_type().readonly())
                 {
                     return Ternary::FALSE;
                 }
@@ -415,24 +415,24 @@ impl Checker {
                 let source_rest: bool;
                 if self.is_tuple_type(source) {
                     source_rest = source.target_tuple_type()
-                        .combined_flags
+                        .combined_flags()
                         .intersects(ElementFlags::REST);
                 } else {
                     source_rest = true;
                 }
                 let target_has_rest_element = target.target_tuple_type()
-                    .combined_flags
+                    .combined_flags()
                     .intersects(ElementFlags::REST);
                 let target_has_variable_element = target.target_tuple_type()
-                    .combined_flags
+                    .combined_flags()
                     .intersects(ElementFlags::VARIABLE);
                 let source_min_length: i32;
                 if self.is_tuple_type(source) {
-                    source_min_length = source.target_tuple_type().min_length;
+                    source_min_length = source.target_tuple_type().min_length();
                 } else {
                     source_min_length = 0;
                 }
-                let target_min_length = target.target_tuple_type().min_length;
+                let target_min_length = target.target_tuple_type().min_length();
                 if !source_rest && source_arity < target_min_length {
                     if report_errors {
                         self.report_error(
@@ -481,7 +481,7 @@ impl Checker {
                 for source_position in 0..source_arity {
                     let source_flags: ElementFlags;
                     if self.is_tuple_type(source) {
-                        source_flags = source.target_tuple_type().element_infos
+                        source_flags = source.target_tuple_type().element_infos()
                             [source_position as usize]
                             .flags;
                     } else {
@@ -507,7 +507,7 @@ impl Checker {
                     }
                     let mut target_flags = ElementFlags::NONE;
                     if target_position >= 0 {
-                        target_flags = target.target_tuple_type().element_infos
+                        target_flags = target.target_tuple_type().element_infos()
                             [target_position as usize]
                             .flags;
                     }
@@ -604,7 +604,7 @@ impl Checker {
                 return result;
             }
             if target.target_tuple_type()
-                .combined_flags
+                .combined_flags()
                 .intersects(ElementFlags::VARIABLE)
             {
                 return Ternary::FALSE;
@@ -980,7 +980,7 @@ impl Checker {
          * - If the source an array then skip property elaborations if the target is a tuple.
          */
         if self.is_tuple_type(source) {
-            if source.target_tuple_type().readonly && self.is_mutable_array_or_tuple(target) {
+            if source.target_tuple_type().readonly() && self.is_mutable_array_or_tuple(target) {
                 if report_errors {
                     let source_str = self.type_to_string_exported(source);
                     let target_str = self.type_to_string_exported(target);

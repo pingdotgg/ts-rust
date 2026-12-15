@@ -269,10 +269,10 @@ impl Checker {
             let (root_node, root_check_type, root_extends_type, root_infer_type_parameters) = {
                 let r = root;
                 (
-                    r.node,
-                    r.check_type,
-                    r.extends_type,
-                    r.infer_type_parameters.clone(),
+                    r.node(),
+                    r.check_type(),
+                    r.extends_type(),
+                    r.infer_type_parameters(),
                 )
             };
             let actual_check_type = self.get_actual_type_variable(root_check_type);
@@ -403,7 +403,7 @@ impl Checker {
                         let new_root = false_type.as_conditional_type().root();
                         let (new_root_node, new_root_is_distributive, new_root_check_type) = {
                             let r = new_root;
-                            (r.node, r.is_distributive, r.check_type)
+                            (r.node(), r.is_distributive(), r.check_type())
                         };
                         if new_root_node.parent() == root_node
                             && (!new_root_is_distributive || new_root_check_type == root_check_type)
@@ -469,7 +469,7 @@ impl Checker {
             if alias.is_some() {
                 result.set_alias(alias);
             } else {
-                let root_alias = root.alias.clone();
+                let root_alias = root.alias();
                 let instantiated_alias = self.instantiate_type_alias(root_alias, mapper);
                 result.set_alias(instantiated_alias);
             }
@@ -500,9 +500,9 @@ impl Checker {
             let (outer_type_parameters, is_distributive, root_check_type) = {
                 let r = new_root;
                 (
-                    r.outer_type_parameters.clone(),
-                    r.is_distributive,
-                    r.check_type,
+                    r.outer_type_parameters(),
+                    r.is_distributive(),
+                    r.check_type(),
                 )
             };
             if !outer_type_parameters.is_empty() {
@@ -662,7 +662,7 @@ impl Checker {
         if t.as_conditional_type().resolved_true_type().is_nil() {
             let (true_type_node, mapper) = {
                 let d = t.as_conditional_type();
-                (d.root().borrow().node.true_type(), d.mapper())
+                (d.root().node.true_type(), d.mapper())
             };
             let true_type = self.get_type_from_type_node(true_type_node);
             let resolved = self.instantiate_type(true_type, mapper);
@@ -680,7 +680,7 @@ impl Checker {
         {
             let (false_type_node, mapper) = {
                 let d = t.as_conditional_type();
-                (d.root().borrow().node.false_type(), d.mapper())
+                (d.root().node.false_type(), d.mapper())
             };
             let false_type = self.get_type_from_type_node(false_type_node);
             let resolved = self.instantiate_type(false_type, mapper);
@@ -698,7 +698,7 @@ impl Checker {
         {
             let (true_type_node, combined_mapper) = {
                 let d = t.as_conditional_type();
-                (d.root().borrow().node.true_type(), d.combined_mapper())
+                (d.root().node.true_type(), d.combined_mapper())
             };
             let resolved = if combined_mapper.is_some() {
                 let true_type = self.get_type_from_type_node(true_type_node);
@@ -1153,7 +1153,7 @@ impl Checker {
         no_reductions: bool,
     ) -> TypeId {
         let length = self.get_type_reference_arity(t) - end_skip_count;
-        let element_infos: Vec<TupleElementInfo> = t.target_tuple_type().element_infos.clone();
+        let element_infos: Vec<TupleElementInfo> = t.target_tuple_type().element_infos();
         if index < length {
             let type_arguments = self.get_type_arguments(t);
             let mut element_types: Vec<TypeId> = Vec::new();
@@ -1183,7 +1183,7 @@ impl Checker {
 
     // Go: checker/checker.go:25423 getRestTypeOfTupleType
     pub fn get_rest_type_of_tuple_type(&mut self, t: TypeId) -> TypeId {
-        let fixed_length = t.target_tuple_type().fixed_length;
+        let fixed_length = t.target_tuple_type().fixed_length();
         self.get_element_type_of_slice_of_tuple_type(t, fixed_length, 0, false, false)
     }
 
@@ -1269,7 +1269,7 @@ impl Checker {
     pub fn is_generic_tuple_type(&self, t: TypeId) -> bool {
         self.is_tuple_type(t)
             && t.target_tuple_type()
-                .combined_flags
+                .combined_flags()
                 .intersects(ElementFlags::VARIADIC)
     }
 

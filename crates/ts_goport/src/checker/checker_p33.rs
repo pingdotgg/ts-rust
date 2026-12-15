@@ -172,10 +172,10 @@ impl Checker {
                     // If index is before any spread element and within the fixed part of the contextual tuple type, return
                     // the type of the contextual tuple element.
                     if (first_spread_index < 0 || index < first_spread_index)
-                        && index < t.target_tuple_type().fixed_length
+                        && index < t.target_tuple_type().fixed_length()
                     {
                         let type_arg = c.type_arguments_of(t)[index as usize];
-                        let is_optional = t.target_tuple_type().element_infos[index as usize]
+                        let is_optional = t.target_tuple_type().element_infos()[index as usize]
                             .flags
                             .intersects(ElementFlags::OPTIONAL);
                         return c.remove_missing_type(type_arg, is_optional);
@@ -189,7 +189,7 @@ impl Checker {
                     let mut fixed_end_length = 0;
                     if offset > 0
                         && t.target_tuple_type()
-                            .combined_flags
+                            .combined_flags()
                             .intersects(ElementFlags::VARIABLE)
                     {
                         fixed_end_length =
@@ -202,7 +202,7 @@ impl Checker {
                         return c.type_arguments_of(t)[(arity - offset) as usize];
                     }
                     // Return a union of the possible contextual element types with no subtype reduction.
-                    let mut tuple_index = t.target_tuple_type().fixed_length;
+                    let mut tuple_index = t.target_tuple_type().fixed_length();
                     if first_spread_index >= 0 {
                         tuple_index = tuple_index.min(first_spread_index);
                     }
@@ -348,8 +348,8 @@ impl Checker {
                 if spread_type.is_some() && self.is_tuple_type(spread_type) {
                     let element_types = self.get_element_types(spread_type);
                     for (i, t) in element_types.into_iter().enumerate() {
-                        let flags = spread_type.target_tuple_type().element_infos[i].flags;
-                        let labeled_declaration = spread_type.target_tuple_type().element_infos
+                        let flags = spread_type.target_tuple_type().element_infos()[i].flags;
+                        let labeled_declaration = spread_type.target_tuple_type().element_infos()
                             [i]
                             .labeled_declaration;
                         let mut synthetic_type = t;
@@ -1270,7 +1270,7 @@ impl Checker {
             && is_numeric_literal_name(name)
             && crate::jsnum::from_string(name) >= Number::new(0.0)
         {
-            let fixed_length = t.target_tuple_type().fixed_length;
+            let fixed_length = t.target_tuple_type().fixed_length();
             let rest_type = self.get_element_type_of_slice_of_tuple_type(
                 t,
                 fixed_length,

@@ -1115,7 +1115,7 @@ impl Checker {
                 let (s_dist, s_check, s_extends) = {
                     let d = source.as_conditional_type();
                     (
-                        d.root().borrow().is_distributive,
+                        d.root().is_distributive,
                         d.check_type(),
                         d.extends_type(),
                     )
@@ -1123,7 +1123,7 @@ impl Checker {
                 let (t_dist, t_check, t_extends) = {
                     let d = target.as_conditional_type();
                     (
-                        d.root().borrow().is_distributive,
+                        d.root().is_distributive,
                         d.check_type(),
                         d.extends_type(),
                     )
@@ -1277,25 +1277,25 @@ impl Checker {
         let target_alias = target.alias();
         if let (sa, ta) = (&source_alias, &target_alias) {
             if source_flags.intersects(TypeFlags::OBJECT | TypeFlags::CONDITIONAL)
-                && !sa.type_arguments.is_empty()
-                && sa.symbol == ta.symbol
+                && !sa.type_arguments().is_empty()
+                && sa.symbol() == ta.symbol()
                 && !(self.is_marker_type(source) || self.is_marker_type(target))
             {
-                let variances = self.get_alias_variances(sa.symbol);
+                let variances = self.get_alias_variances(sa.symbol());
                 if variances.is_empty() {
                     return Ternary::UNKNOWN;
                 }
-                let params = self.type_alias_links.get(sa.symbol).type_parameters.clone();
+                let params = self.type_alias_links.get(sa.symbol()).type_parameters.clone();
                 let min_params = self.get_min_type_argument_count(&params);
-                let node_is_in_js_file = is_in_js_file(sa.symbol.value_declaration());
+                let node_is_in_js_file = is_in_js_file(sa.symbol().value_declaration());
                 let source_types = self.fill_missing_type_arguments(
-                    &sa.type_arguments,
+                    &sa.type_arguments(),
                     &params,
                     min_params,
                     node_is_in_js_file,
                 );
                 let target_types = self.fill_missing_type_arguments(
-                    &ta.type_arguments,
+                    &ta.type_arguments(),
                     &params,
                     min_params,
                     node_is_in_js_file,
@@ -1321,7 +1321,7 @@ impl Checker {
         // For a generic type T and a type U that is assignable to T, [...U] is assignable to T, U is assignable to readonly [...T],
         // and U is assignable to [...T] when U is constrained to a mutable array or tuple type.
         if self.is_single_element_generic_tuple_type(source)
-            && !source.target_tuple_type().readonly
+            && !source.target_tuple_type().readonly()
         {
             let first = self.type_arguments_of(source)[0];
             result = self.is_related_to(
@@ -1336,7 +1336,7 @@ impl Checker {
             }
         }
         if self.is_single_element_generic_tuple_type(target) && {
-            let readonly = target.target_tuple_type().readonly;
+            let readonly = target.target_tuple_type().readonly();
             readonly || {
                 let base = self.get_base_constraint_or_type(source);
                 self.is_mutable_array_or_tuple(base)
@@ -1604,7 +1604,7 @@ impl Checker {
             // parameter in either of the result types, and the source isn't an instantiation of the same
             // conditional type (as happens when computing variance).
             // PORT: Go `inferTypeParameters == nil`; an empty Vec stands for nil.
-            let no_infer = c_root.borrow().infer_type_parameters.is_empty();
+            let no_infer = c_root.infer_type_parameters.is_empty();
             if no_infer
                 && !self.is_distribution_dependent(&c_root)
                 && !(source_flags.intersects(TypeFlags::CONDITIONAL)
@@ -1963,7 +1963,7 @@ impl Checker {
                 let (source_params, mut source_extends, s_check) = {
                     let d = source.as_conditional_type();
                     (
-                        d.root().borrow().infer_type_parameters.clone(),
+                        d.root().infer_type_parameters.clone(),
                         d.extends_type(),
                         d.check_type(),
                     )

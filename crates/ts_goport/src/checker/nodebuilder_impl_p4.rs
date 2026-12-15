@@ -83,7 +83,7 @@ impl Checker {
                 node_id: get_node_id(t.as_type_reference().node()),
             })
         } else if t_flags.intersects(TypeFlags::CONDITIONAL) {
-            let root_node = t.as_conditional_type().root().node;
+            let root_node = t.as_conditional_type().root().node();
             Some(CompositeSymbolIdentity {
                 is_constructor_node: false,
                 symbol_id: 0,
@@ -547,7 +547,7 @@ impl Checker {
                         let sym = alias.symbol();
                         let type_argument_nodes = self.map_to_type_nodes(
                             b,
-                            alias.type_arguments(),
+                            &alias.type_arguments(),
                             false, /*isBareList*/
                         );
                         if is_reserved_member_name(&sym.name())

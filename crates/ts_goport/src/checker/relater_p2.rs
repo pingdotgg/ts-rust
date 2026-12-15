@@ -1412,8 +1412,8 @@ impl Checker {
             let rest_type = self.get_type_of_symbol(last);
             if self.is_tuple_type(rest_type) {
                 let tuple = rest_type.target_tuple_type();
-                return length + tuple.fixed_length
-                    - if tuple.combined_flags.intersects(ElementFlags::VARIABLE) {
+                return length + tuple.fixed_length()
+                    - if tuple.combined_flags().intersects(ElementFlags::VARIABLE) {
                         0
                     } else {
                         1
@@ -1446,13 +1446,13 @@ impl Checker {
                 if self.is_tuple_type(rest_type) {
                     let tuple = rest_type.target_tuple_type();
                     let first_optional_index: i32 = tuple
-                        .element_infos
+                        .element_infos()
                         .iter()
                         .position(|info| !info.flags.intersects(ElementFlags::REQUIRED))
                         .map_or(-1, |i| i as i32);
                     let mut required_count = first_optional_index;
                     if first_optional_index < 0 {
-                        required_count = tuple.fixed_length;
+                        required_count = tuple.fixed_length();
                     }
                     if required_count > 0 {
                         min_argument_count = parameters_len as i32 - 1 + required_count;
@@ -1496,7 +1496,7 @@ impl Checker {
             let rest_type = self.get_type_of_symbol(last);
             return !self.is_tuple_type(rest_type)
                 || rest_type.target_tuple_type()
-                    .combined_flags
+                    .combined_flags()
                     .intersects(ElementFlags::VARIABLE);
         }
         false
@@ -1537,9 +1537,9 @@ impl Checker {
             let index = pos - param_count;
             if !self.is_tuple_type(rest_type)
                 || rest_type.target_tuple_type()
-                    .combined_flags
+                    .combined_flags()
                     .intersects(ElementFlags::VARIABLE)
-                || index < rest_type.target_tuple_type().fixed_length
+                || index < rest_type.target_tuple_type().fixed_length()
             {
                 let index_type = self.get_number_literal_type(crate::jsnum::Number(index as f64));
                 return self.get_indexed_access_type(rest_type, index_type);

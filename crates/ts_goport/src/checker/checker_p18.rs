@@ -509,7 +509,7 @@ impl Checker {
             s.set_flags(flags);
         }
         if symbol_flags.intersects(SymbolFlags::VALUE) {
-            set_value_declaration(&self.heap, symbol, member);
+            set_value_declaration(symbol, member);
         }
     }
 

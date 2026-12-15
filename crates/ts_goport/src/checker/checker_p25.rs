@@ -297,8 +297,8 @@ impl Checker {
         }
         result.set_alias(alias.clone());
         if let a = &alias {
-            if !a.type_arguments.is_empty() {
-                let flags = self.get_propagating_flags_of_types(&a.type_arguments, TypeFlags::NONE);
+            if !a.type_arguments().is_empty() {
+                let flags = self.get_propagating_flags_of_types(&a.type_arguments(), TypeFlags::NONE);
                 result.set_object_flags(result.object_flags() | flags);
             }
         }
@@ -554,8 +554,8 @@ impl Checker {
         //   type Keys<T> = { [K in keyof T]: K };
         //   type Foo<T extends any[]> = Keys<[string, string, ...T, string]>; // ["0", "1", ...Keys<T>, number]
         //
-        let element_infos = tuple_type.target_tuple_type().element_infos.clone();
-        let fixed_length = tuple_type.target_tuple_type().fixed_length;
+        let element_infos = tuple_type.target_tuple_type().element_infos();
+        let fixed_length = tuple_type.target_tuple_type().fixed_length();
         let mut fixed_mapper = m;
         if fixed_length != 0 {
             fixed_mapper = self.prepend_type_mapping(type_variable, tuple_type, m);
@@ -600,7 +600,7 @@ impl Checker {
             }
             new_element_types[i] = mapped;
         }
-        let tuple_readonly = tuple_type.target_tuple_type().readonly;
+        let tuple_readonly = tuple_type.target_tuple_type().readonly();
         let mapped_modifiers = self.get_mapped_type_modifiers(mapped_type);
         let new_readonly = get_modified_readonly_state(tuple_readonly, mapped_modifiers);
         if new_element_types.contains(&self.error_type) {
@@ -694,7 +694,7 @@ impl Checker {
     pub fn get_name_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         let (name_type_node, name_type, mapper) = {
             let m = t.as_mapped_type();
-            (m.declaration_name_type(), m.name_type(), m.mapper)
+            (m.declaration_name_type(), m.name_type(), m.mapper())
         };
         if name_type_node.is_nil() {
             return TypeId::NIL;

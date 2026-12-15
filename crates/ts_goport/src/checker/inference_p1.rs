@@ -614,7 +614,7 @@ impl Checker {
         // they name the same symbol.
         let same_alias = matches!(
             (&source.alias(), &target.alias()),
-            (sa, ta) if sa.symbol == ta.symbol
+            (sa, ta) if sa.symbol() == ta.symbol()
         );
         if same_alias {
             let (sa_empty, ta_empty) = (
@@ -1374,8 +1374,8 @@ impl Checker {
                     return false;
                 }
                 let m = modifiers;
-                if m.symbol.is_some()
-                    || m.flags.intersects(TypeFlags::INTERSECTION)
+                if m.symbol().is_some()
+                    || m.flags().intersects(TypeFlags::INTERSECTION)
                         && m.types().iter().any(|&t| t.symbol().is_some())
                 {
                     target = modifiers;
@@ -2040,7 +2040,7 @@ impl Checker {
                 // PERF: Go reads the element infos in place; the port reads
                 // their flags through `target_element_flags`, not a copy.
                 let target_element_flags =
-                    |c: &Checker, i: usize| target.target_tuple_type().element_infos[i].flags;
+                    |c: &Checker, i: usize| target.target_tuple_type().element_infos()[i].flags;
                 // When source and target are tuple types with the same structure (fixed, variadic, and rest are matched
                 // to the same kind in each position), simply infer between the element types.
                 if self.is_tuple_type(source)
@@ -2056,11 +2056,11 @@ impl Checker {
                 let mut end_length: i32 = 0;
                 if self.is_tuple_type(source) {
                     start_length = std::cmp::min(
-                        source.target_tuple_type().fixed_length,
-                        target.target_tuple_type().fixed_length,
+                        source.target_tuple_type().fixed_length(),
+                        target.target_tuple_type().fixed_length(),
                     );
                     if target.target_tuple_type()
-                        .combined_flags
+                        .combined_flags()
                         .intersects(ElementFlags::VARIABLE)
                     {
                         end_length = std::cmp::min(
@@ -2082,7 +2082,7 @@ impl Checker {
                 }
                 if !self.is_tuple_type(source)
                     || source_arity - start_length - end_length == 1
-                        && source.target_tuple_type().element_infos[start_length as usize]
+                        && source.target_tuple_type().element_infos()[start_length as usize]
                             .flags
                             .intersects(ElementFlags::REST)
                 {
@@ -2141,11 +2141,11 @@ impl Checker {
                                 if constraint.is_some()
                                     && self.is_tuple_type(constraint)
                                     && !constraint.target_tuple_type()
-                                        .combined_flags
+                                        .combined_flags()
                                         .intersects(ElementFlags::VARIABLE)
                                 {
                                     let implied_arity =
-                                        constraint.target_tuple_type().fixed_length;
+                                        constraint.target_tuple_type().fixed_length();
                                     let slice = self.slice_tuple_type(
                                         source,
                                         start_length,
@@ -2178,11 +2178,11 @@ impl Checker {
                                 if constraint.is_some()
                                     && self.is_tuple_type(constraint)
                                     && !constraint.target_tuple_type()
-                                        .combined_flags
+                                        .combined_flags()
                                         .intersects(ElementFlags::VARIABLE)
                                 {
                                     let implied_arity =
-                                        constraint.target_tuple_type().fixed_length;
+                                        constraint.target_tuple_type().fixed_length();
                                     let end_index = source_arity
                                         - get_end_element_count(
                                             target.target_tuple_type(),
@@ -2192,7 +2192,7 @@ impl Checker {
                                     if start_index >= start_length {
                                         let source_type_arguments = self.get_type_arguments(source);
                                         let source_element_infos: Vec<TupleElementInfo> =
-                                            source.target_tuple_type().element_infos
+                                            source.target_tuple_type().element_infos()
                                                 [start_index as usize..end_index as usize]
                                                 .to_vec();
                                         let trailing_slice = self.create_tuple_type_ex(

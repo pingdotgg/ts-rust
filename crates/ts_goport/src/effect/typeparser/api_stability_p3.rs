@@ -2623,7 +2623,7 @@ impl ApiStabilityAnalysis {
             && !self.alias_arguments_are_self(tp, Some(&alias))
             && api_stability_represented_surface_accepts_arguments(tp.checker, t)
         {
-            for &argument in alias.type_arguments() {
+            for *&argument in alias.type_arguments() {
                 if argument.is_nil() {
                     continue;
                 }

@@ -1158,11 +1158,11 @@ impl Checker {
             let (key_type, value_type, is_readonly, declaration, components) = {
                 let i = info;
                 (
-                    i.key_type,
-                    i.value_type,
-                    i.is_readonly,
-                    i.declaration,
-                    i.components.clone(),
+                    i.key_type(),
+                    i.value_type(),
+                    i.is_readonly(),
+                    i.declaration(),
+                    i.components(),
                 )
             };
             let widened_value_type = self.get_widened_type(value_type);

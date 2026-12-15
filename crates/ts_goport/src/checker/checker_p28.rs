@@ -1301,7 +1301,7 @@ impl Checker {
                     if ty.alias().is_some() || u.origin().is_some() {
                         includes |= TypeFlags::UNION;
                     }
-                    for &s in u.types.iter() {
+                    for &s in u.types().iter() {
                         add_type(self, &mut types, &mut includes, s);
                     }
                 } else {
@@ -1333,7 +1333,7 @@ impl Checker {
                         named_unions.push(t);
                     }
                 } else if origin.is_some() && origin_is_union {
-                    named_unions = self.add_named_unions(named_unions, origin.types());
+                    named_unions = self.add_named_unions(named_unions, &origin.types());
                 }
             }
         }
@@ -1504,7 +1504,7 @@ impl Checker {
                 .object_flags()
                 .intersects(ObjectFlags::IS_CONSTRAINED_TYPE_VARIABLE)
         {
-            let members = &ty.as_intersection_type().types;
+            let members = &ty.as_intersection_type().types();
             let index = if !members[0]
                 .flags()
                 .intersects(TypeFlags::TYPE_VARIABLE)

@@ -2257,7 +2257,7 @@ impl Checker {
         }
         if flags.intersects(TypeFlags::CONDITIONAL) {
             // The root object represents the origin of the conditional type
-            let node = t.as_conditional_type().root().node;
+            let node = t.as_conditional_type().root().node();
             return as_recursion_id(node);
         }
         as_recursion_id(t)

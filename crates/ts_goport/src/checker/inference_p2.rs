@@ -90,7 +90,7 @@ impl Checker {
             if !element_types.iter().all(|t| t.is_some()) {
                 return TypeId::NIL;
             }
-            let mut element_infos = source.target_tuple_type().element_infos.clone();
+            let mut element_infos = source.target_tuple_type().element_infos();
             if self
                 .get_mapped_type_modifiers(target)
                 .intersects(MappedTypeModifiers::INCLUDE_OPTIONAL)
@@ -105,7 +105,7 @@ impl Checker {
                     })
                     .collect();
             }
-            let readonly = source.target_tuple_type().readonly;
+            let readonly = source.target_tuple_type().readonly();
             return self.create_tuple_type_ex(&element_types, &element_infos, readonly);
         }
         // For all other object types we infer a new object type where the reverse mapping has been
@@ -472,10 +472,10 @@ impl Checker {
     pub fn tuple_types_definitely_unrelated(&self, source: TypeId, target: TypeId) -> bool {
         let s = source.target_tuple_type();
         let t = target.target_tuple_type();
-        !t.combined_flags.intersects(ElementFlags::VARIADIC) && t.min_length > s.min_length
-            || !t.combined_flags.intersects(ElementFlags::VARIABLE)
-                && (s.combined_flags.intersects(ElementFlags::VARIABLE)
-                    || t.fixed_length < s.fixed_length)
+        !t.combined_flags().intersects(ElementFlags::VARIADIC) && t.min_length() > s.min_length()
+            || !t.combined_flags().intersects(ElementFlags::VARIABLE)
+                && (s.combined_flags().intersects(ElementFlags::VARIABLE)
+                    || t.fixed_length() < s.fixed_length())
     }
 
     // Go: checker/inference.go:1213 isTupleTypeStructureMatching
@@ -483,8 +483,8 @@ impl Checker {
         if self.get_type_reference_arity(t1) != self.get_type_reference_arity(t2) {
             return false;
         }
-        let infos1 = &t1.target_tuple_type().element_infos;
-        let infos2 = &t2.target_tuple_type().element_infos;
+        let infos1 = &t1.target_tuple_type().element_infos();
+        let infos2 = &t2.target_tuple_type().element_infos();
         for (i, e) in infos1.iter().enumerate() {
             if (e.flags & ElementFlags::VARIABLE) != (infos2[i].flags & ElementFlags::VARIABLE) {
                 return false;
@@ -800,7 +800,7 @@ impl Checker {
             && st.symbol().is_some()
             && st.symbol() == tt.symbol()
             || match (&st.alias(), &tt.alias()) {
-                (Some(sa), Some(ta)) => !sa.type_arguments.is_empty() && sa.symbol == ta.symbol,
+                (sa, ta) => !sa.type_arguments.is_empty() && sa.symbol == ta.symbol,
                 _ => false,
             }
     }

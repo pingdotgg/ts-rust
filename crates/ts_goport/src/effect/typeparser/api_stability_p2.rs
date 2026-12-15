@@ -1264,7 +1264,7 @@ impl ApiStabilityAnalysis {
             if !self.alias_arguments_are_self(tp, Some(&alias))
                 && api_stability_represented_surface_accepts_arguments(tp.checker, t)
             {
-                for &argument in alias.type_arguments() {
+                for *&argument in alias.type_arguments() {
                     let child =
                         self.type_surface(tp, argument, ApiStabilityInspection::Shallow, subst);
                     surface.merge(child);

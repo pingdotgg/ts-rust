@@ -167,7 +167,7 @@ impl Checker {
         if combined_flags.intersects(ElementFlags::VARIADIC) {
             for (i, &e) in element_types.iter().enumerate() {
                 if i < element_infos.len()
-                    && element_infos[i].flags.intersects(ElementFlags::VARIADIC)
+                    && element_infos[i].flags().intersects(ElementFlags::VARIADIC)
                     && e
                         .flags()
                         .intersects(TypeFlags::NEVER | TypeFlags::UNION)
@@ -178,7 +178,7 @@ impl Checker {
                         .enumerate()
                         .map(|(i, &t)| {
                             if i < element_infos.len()
-                                && element_infos[i].flags.intersects(ElementFlags::VARIADIC)
+                                && element_infos[i].flags().intersects(ElementFlags::VARIADIC)
                             {
                                 t
                             } else {
@@ -284,7 +284,7 @@ impl TupleNormalizer {
                         return false;
                     }
                     // Spread variadic elements with tuple types into the resulting tuple.
-                    let spread_infos = t.target_tuple_type().element_infos.clone();
+                    let spread_infos = t.target_tuple_type().element_infos();
                     for (j, &s) in spread_types.iter().enumerate() {
                         self.add(c, s, spread_infos[j]);
                     }
@@ -442,12 +442,12 @@ impl Checker {
 
     // Go: checker/checker.go:24055 isMutableTupleType
     pub fn is_mutable_tuple_type(&self, t: TypeId) -> bool {
-        self.is_tuple_type(t) && !t.target_tuple_type().readonly
+        self.is_tuple_type(t) && !t.target_tuple_type().readonly()
     }
 
     // Go: checker/checker.go:24063 isSingleElementGenericTupleType
     pub fn is_single_element_generic_tuple_type(&self, t: TypeId) -> bool {
-        self.is_generic_tuple_type(t) && t.target_tuple_type().element_infos.len() == 1
+        self.is_generic_tuple_type(t) && t.target_tuple_type().element_infos().len() == 1
     }
 
     // Go: checker/checker.go:24067 isArrayOrTupleType
@@ -458,7 +458,7 @@ impl Checker {
     // Go: checker/checker.go:24071 isMutableArrayOrTuple
     pub fn is_mutable_array_or_tuple(&self, t: TypeId) -> bool {
         self.is_array_type(t) && !self.is_readonly_array_type(t)
-            || self.is_tuple_type(t) && !t.target_tuple_type().readonly
+            || self.is_tuple_type(t) && !t.target_tuple_type().readonly()
     }
 
     // Go: checker/checker.go:24075 getElementTypeOfArrayType

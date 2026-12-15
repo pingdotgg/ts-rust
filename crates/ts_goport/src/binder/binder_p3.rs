@@ -9,26 +9,13 @@ use crate::prelude::*;
 // nodes and flow nodes directly. The Rust `Binder` (defined in binder_p1)
 // writes the node records and holds the rest until `bind_source_file` fills
 // the `GoFile` cells:
-// - `self.flow_nodes: Vec<FlowNode>`, indexed by `FlowNodeId::local_index()`.
 // - `self.node_bind: NodeBindRecords`, indexed by `node.node_id().index()`.
 // - `self.file_bind: FileBindData` (bind diagnostics and the other file data).
-// - `self.symbols: SymbolArena` (Go `symbolArena`).
+// - `self.heap: Bump` (Go `symbolArena`, `flowNodeArena`).
 // - `self.active_label_list: Option<Rc<RefCell<ActiveLabel>>>`.
 // All direct access goes through the `p3_*` helpers below so a storage
 // mismatch is fixed in one place.
 impl Binder {
-    fn p3_flow_flags(&self, flow: FlowNodeId) -> FlowFlags {
-        self.flow_nodes[flow.local_index()].flags
-    }
-
-    fn p3_flow_antecedents(&self, flow: FlowNodeId) -> Vec<FlowNodeId> {
-        self.flow_nodes[flow.local_index()].antecedents.clone()
-    }
-
-    fn p3_set_flow_antecedents(&mut self, flow: FlowNodeId, antecedents: Vec<FlowNodeId>) {
-        self.flow_nodes[flow.local_index()].antecedents = antecedents;
-    }
-
     /// Writes the `flow_node` of a node: its record, or its extras entry
     /// (`NodeBindRecords::set_flow_node`).
     fn p3_set_node_flow(&mut self, node: Node, flow: FlowNodeId) {
@@ -406,16 +393,15 @@ impl Binder {
             // set of antecedents for the pre-finally label. As control flow analysis passes by a ReduceLabel
             // node, the pre-finally label is temporarily switched to the reduced antecedent set.
             let finally_label = self.create_branch_label();
-            let normal_exit_antecedents = self.p3_flow_antecedents(normal_exit_label);
-            let exception_antecedents = self.p3_flow_antecedents(exception_label);
-            let return_antecedents = self.p3_flow_antecedents(return_label);
-            let tail = self.combine_flow_lists(&exception_antecedents, &return_antecedents);
-            let combined = self.combine_flow_lists(&normal_exit_antecedents, &tail);
-            self.p3_set_flow_antecedents(finally_label, combined);
+            let normal_exit_antecedents = normal_exit_label.antecedents();
+            let exception_antecedents = exception_label.antecedents();
+            let return_antecedents = return_label.antecedents();
+            let tail = self.combine_flow_lists(exception_antecedents, return_antecedents);
+            finally_label
+                .set_antecedents(self.combine_flow_lists(normal_exit_antecedents, tail));
             self.current_flow = finally_label;
             self.bind(finally_block);
-            if self
-                .p3_flow_flags(self.current_flow)
+            if self.current_flow.flags()
                 .intersects(FlowFlags::UNREACHABLE)
             {
                 // If the end of the finally block is unreachable, the end of the entire try statement is unreachable.
@@ -426,7 +412,7 @@ impl Binder {
                 if self.current_return_target.is_some() && !return_antecedents.is_empty() {
                     let reduce = self.create_reduce_label(
                         finally_label,
-                        &return_antecedents,
+                        return_antecedents,
                         self.current_flow,
                     );
                     self.add_antecedent(self.current_return_target, reduce);
@@ -436,7 +422,7 @@ impl Binder {
                 if self.current_exception_target.is_some() && !exception_antecedents.is_empty() {
                     let reduce = self.create_reduce_label(
                         finally_label,
-                        &exception_antecedents,
+                        exception_antecedents,
                         self.current_flow,
                     );
                     self.add_antecedent(self.current_exception_target, reduce);
@@ -447,7 +433,7 @@ impl Binder {
                 if !normal_exit_antecedents.is_empty() {
                     self.current_flow = self.create_reduce_label(
                         finally_label,
-                        &normal_exit_antecedents,
+                        normal_exit_antecedents,
                         self.current_flow,
                     );
                 } else {
@@ -517,8 +503,7 @@ impl Binder {
             let clause = clauses.get(i);
             self.bind(clause);
             fallthrough_flow = self.current_flow;
-            if !self
-                .p3_flow_flags(self.current_flow)
+            if !self.current_flow.flags()
                 .intersects(FlowFlags::UNREACHABLE)
                 && i != clauses.len() - 1
             {
@@ -1398,11 +1383,6 @@ impl Binder {
     }
 
     // Go: binder/binder.go:2542 addDeclarationToSymbol
-    // PERF: one `&mut Symbol` for the whole function, as Go writes the fields
-    // of one struct (5 to 7 arena lookups before). The single declaration is
-    // pushed in place: built in a local and stored, the 16-byte list went
-    // through the stack with two 8-byte stores and one 16-byte load (a store
-    // forwarding stall on every new symbol).
     pub fn add_declaration_to_symbol(
         &mut self,
         symbol: SymbolId,
@@ -1416,7 +1396,7 @@ impl Binder {
         // `core.AppendIfUnique`. A push on the empty list makes the same
         // single declaration (`new_single_declaration`).
         if !s.declarations().contains(&node) {
-            s.declarations().push(node);
+            s.set_declarations(s.declarations().push(&self.heap, node));
         }
         // On merge of const enum module with class or function, reset const enum only flag (namespaces will already recalculate)
         if s.flags().intersects(SymbolFlags::CONST_ENUM_ONLY_MODULE)
@@ -1440,9 +1420,6 @@ impl Binder {
     /// node, includes)` and `symbol.Parent = parent`: `declare_symbol_ex`
     /// for a name that its table does not hold yet. The caller writes the
     /// table.
-    // PERF: parsefast1 item 2. The symbol is pushed with all its fields, as
-    // Go writes the fields of one struct, and not made empty and then
-    // written field by field through the arena.
     pub(crate) fn new_declared_symbol(
         &mut self,
         name: Name,
@@ -1467,14 +1444,10 @@ impl Binder {
         } else {
             Node::NIL
         };
-        let symbol = self.symbols.push_symbol(Symbol {
-            flags,
-            name,
-            declarations,
-            value_declaration,
-            parent,
-            ..Symbol::default()
-        });
+        let symbol = SymbolId::new(&self.heap, flags, name);
+        symbol.set_declarations(declarations);
+        symbol.set_value_declaration(value_declaration);
+        symbol.set_parent(parent);
         if const_enum_reset {
             self.not_const_enum_only_modules.insert(symbol);
         }
@@ -1484,7 +1457,7 @@ impl Binder {
 }
 
 // Go: binder/binder.go:2560 SetValueDeclaration
-pub fn set_value_declaration(heap: &Bump, symbol: SymbolId, node: Node) {
+pub fn set_value_declaration(symbol: SymbolId, node: Node) {
     if takes_value_declaration(symbol.value_declaration(), node) {
         symbol.set_value_declaration(node);
     }

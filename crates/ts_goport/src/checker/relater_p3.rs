@@ -30,7 +30,7 @@ impl Checker {
             let rest_parameter = parameters[param_count as usize];
             let rest_type = self.get_type_of_symbol(rest_parameter);
             if self.is_tuple_type(rest_type) {
-                let element_infos = rest_type.target_tuple_type().element_infos.clone();
+                let element_infos = rest_type.target_tuple_type().element_infos();
                 let index = pos - param_count;
                 if (index as usize) < element_infos.len() {
                     return element_infos[index as usize].labeled_declaration;
@@ -78,7 +78,7 @@ impl Checker {
             }
             let (combined_flags, fixed_length) = {
                 let tuple = rest_type.target_tuple_type();
-                (tuple.combined_flags, tuple.fixed_length)
+                (tuple.combined_flags(), tuple.fixed_length())
             };
             if combined_flags.intersects(ElementFlags::VARIABLE) {
                 return self.slice_tuple_type(rest_type, fixed_length, 0);
@@ -89,7 +89,7 @@ impl Checker {
 
     // Go: checker/relater.go:1915 sliceTupleType
     pub fn slice_tuple_type(&mut self, t: TypeId, index: i32, end_skip_count: i32) -> TypeId {
-        let fixed_length = t.target_tuple_type().fixed_length;
+        let fixed_length = t.target_tuple_type().fixed_length();
         let end_index = self.get_type_reference_arity(t) - end_skip_count.max(0);
         if index > fixed_length {
             let rest_array_type = self.get_rest_array_type_of_tuple_type(t);
@@ -103,7 +103,7 @@ impl Checker {
         }
         let type_arguments = self.get_type_arguments(t);
         let element_infos =
-            t.target_tuple_type().element_infos[index as usize..end_index as usize].to_vec();
+            t.target_tuple_type().element_infos()[index as usize..end_index as usize].to_vec();
         self.create_tuple_type_ex(
             &type_arguments[index as usize..end_index as usize],
             &element_infos,
@@ -113,12 +113,12 @@ impl Checker {
 
     // Go: checker/relater.go:1930 getKnownKeysOfTupleType
     pub fn get_known_keys_of_tuple_type(&mut self, t: TypeId) -> TypeId {
-        let fixed_length = t.target_tuple_type().fixed_length;
+        let fixed_length = t.target_tuple_type().fixed_length();
         let mut keys: Vec<TypeId> = Vec::with_capacity(fixed_length as usize + 1);
         for i in 0..fixed_length {
             keys.push(self.get_string_literal_type(&i.to_string()));
         }
-        let array_type = if t.target_tuple_type().readonly {
+        let array_type = if t.target_tuple_type().readonly() {
             self.global_readonly_array_type
         } else {
             self.global_array_type
@@ -171,7 +171,7 @@ impl Checker {
         let rest_type = self.get_type_of_symbol(rest_parameter);
         if self.is_tuple_type(rest_type) {
             let index = pos - param_count;
-            let element_info = rest_type.target_tuple_type().element_infos[index as usize];
+            let element_info = rest_type.target_tuple_type().element_infos()[index as usize];
             return self.get_tuple_element_label(element_info, rest_parameter, index);
         }
         rest_parameter.name().to_string()

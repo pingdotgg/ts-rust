@@ -114,7 +114,7 @@ impl Checker {
                 if access_node.is_some()
                     && self.every_type(object_type, &mut |c: &mut Checker, t: TypeId| {
                         !t.target_tuple_type()
-                            .combined_flags
+                            .combined_flags()
                             .intersects(ElementFlags::VARIABLE)
                     })
                     && !access_flags.intersects(AccessFlags::ALLOW_MISSING)
@@ -1114,8 +1114,8 @@ impl Checker {
             // We substitute constraints for variadic elements only when the constraints are array types or
             // non-variadic tuple types as we want to avoid further (possibly unbounded) recursion.
             let element_types = self.get_element_types(t);
-            let element_infos = t.target_tuple_type().element_infos.clone();
-            let readonly = t.target_tuple_type().readonly;
+            let element_infos = t.target_tuple_type().element_infos();
+            let readonly = t.target_tuple_type().readonly();
             let mut new_elements: Vec<TypeId> = Vec::with_capacity(element_types.len());
             for (i, &v) in element_types.iter().enumerate() {
                 let mut new_element = v;
@@ -1375,7 +1375,7 @@ impl Checker {
         rest_symbol: SymbolId,
     ) -> Vec<SymbolId> {
         let element_types = self.get_type_arguments(rest_type);
-        let element_infos = rest_type.target_tuple_type().element_infos.clone();
+        let element_infos = rest_type.target_tuple_type().element_infos();
         let associated_names =
             self.get_uniq_associated_names_from_tuple_type(rest_type, rest_symbol);
         let mut expanded: Vec<SymbolId> =
@@ -1414,7 +1414,7 @@ impl Checker {
         t: TypeId,
         rest_symbol: SymbolId,
     ) -> Vec<String> {
-        let element_infos = t.target_tuple_type().element_infos.clone();
+        let element_infos = t.target_tuple_type().element_infos();
         let mut names: Vec<String> = vec![String::new(); element_infos.len()];
         let mut counters: FxHashMap<String, i32> = FxHashMap::default();
         for (i, info) in element_infos.iter().enumerate() {
@@ -1708,7 +1708,7 @@ impl Checker {
             let index = if index_type.flags().intersects(TypeFlags::NUMBER) {
                 0
             } else {
-                object_type.target_tuple_type().fixed_length
+                object_type.target_tuple_type().fixed_length()
             };
             let element_type = self.get_element_type_of_slice_of_tuple_type(
                 object_type,

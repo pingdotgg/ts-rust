@@ -107,7 +107,7 @@ impl Checker {
     pub fn pad_tuple_type(&mut self, t: TypeId, pattern: Node) -> TypeId {
         let pattern_elements = pattern.elements();
         if t.target_tuple_type()
-            .combined_flags
+            .combined_flags()
             .intersects(ElementFlags::VARIABLE)
             || self.get_type_reference_arity(t) as usize >= pattern_elements.len()
         {
@@ -115,7 +115,7 @@ impl Checker {
         }
         let mut element_types: Vec<TypeId> = self.get_element_types(t).to_vec();
         let mut element_infos: Vec<TupleElementInfo> =
-            t.target_tuple_type().element_infos.clone();
+            t.target_tuple_type().element_infos();
         let mut i = self.get_type_reference_arity(t) as usize;
         while i < pattern_elements.len() {
             let e = pattern_elements.get(i);
@@ -138,7 +138,7 @@ impl Checker {
             }
             i += 1;
         }
-        let readonly = t.target_tuple_type().readonly;
+        let readonly = t.target_tuple_type().readonly();
         self.create_tuple_type_ex(&element_types, &element_infos, readonly)
     }
 
@@ -835,7 +835,7 @@ impl Checker {
             // likely doesn't need to exist.
             let (is_distributive, root_check_type, check_type, d_mapper) = {
                 let d = t.as_conditional_type();
-                let root = d.root().borrow();
+                let root = d.root();
                 (
                     root.is_distributive,
                     root.check_type,
@@ -1438,8 +1438,8 @@ impl KeyBuilder {
     pub fn write_alias(&mut self, alias: TypeAliasId) {
         if let alias = alias {
             self.write_byte(1);
-            self.write_symbol(alias.symbol);
-            self.write_types(&alias.type_arguments);
+            self.write_symbol(alias.symbol());
+            self.write_types(&alias.type_arguments());
         } else {
             self.write_byte(0);
         }

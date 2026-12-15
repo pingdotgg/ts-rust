@@ -760,7 +760,7 @@ impl Checker {
                 // Pseudo-tuples come from `as const` array literals, so they only ever have required elements.
                 // If the target tuple has optional, rest, or variadic elements, the structures can't match.
                 if undefined_stripped.target_tuple_type()
-                    .combined_flags
+                    .combined_flags()
                     .intersects(ElementFlags::NON_REQUIRED)
                 {
                     return false;

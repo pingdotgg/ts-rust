@@ -895,7 +895,7 @@ impl Checker {
         let e = nb_e(b);
         let (declaration, mapped_mapper) = {
             let mapped = t.as_mapped_type();
-            (mapped.declaration(), mapped.mapper)
+            (mapped.declaration(), mapped.mapper())
         };
         let mut readonly_token = Node::NIL;
         if declaration.readonly_token().is_some() {
@@ -1776,7 +1776,7 @@ impl Checker {
             // Lookup the label from the individual tuple passed in before falling back to the signature `rest` parameter name
             // TODO: getTupleElementLabel can no longer fail, investigate if this lack of falliability meaningfully changes output
             let name = associated_names[i].clone();
-            let flags = target.as_tuple_type().element_infos()[i].flags;
+            let flags = target.as_tuple_type().element_infos()[i].flags();
             let check_flags = if flags.intersects(ElementFlags::VARIABLE) {
                 CheckFlags::REST_PARAMETER
             } else if flags.intersects(ElementFlags::OPTIONAL) {

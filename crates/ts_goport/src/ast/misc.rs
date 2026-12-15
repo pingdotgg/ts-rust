@@ -1610,16 +1610,15 @@ pub fn type_node_precedence_of_kind(n: Node, kind: SyntaxKind) -> TypePrecedence
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// flow.go (FlowFlags consts are in `crate::flags`; `FlowNode` is in
-// `crate::core`, with `antecedents: Vec<FlowNodeId>` in place of Go `FlowList`)
+// flow.go (FlowFlags consts are in `crate::flags`; `FlowNode` is
+// `core::FlowNodeId`, with a list in place of Go `FlowList`)
 // ---------------------------------------------------------------------------
 
 /// Go `ast.FlowSwitchClauseData` (synthetic AST node for
 /// `FlowFlags::SWITCH_CLAUSE`).
 /// PORT: Go wraps this in a synthetic `*Node` of `KindUnknown` stored in
-/// `FlowNode.Node`. `core::FlowNode.node` is a handle into parsed files and
-/// cannot hold a synthetic node, so this is a plain value. The owner of the
-/// flow node storage decides where it lives.
+/// `FlowNode.Node`. Here it is a plain value, which
+/// `FlowNodeId::as_flow_switch_clause_data` makes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FlowSwitchClauseData {
     pub switch_statement: Node,
@@ -1652,25 +1651,11 @@ impl FlowSwitchClauseData {
 
 /// Go `ast.FlowReduceLabelData` (synthetic AST node for
 /// `FlowFlags::REDUCE_LABEL`).
-/// PORT: plain value, like `FlowSwitchClauseData`. Go `*FlowList` becomes
-/// `Vec<FlowNodeId>` in the same order.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+/// PORT: plain value, like `FlowSwitchClauseData`.
+#[derive(Clone, Copy, Debug)]
 pub struct FlowReduceLabelData {
-    pub target: FlowNodeId,           // Target label
-    pub antecedents: Vec<FlowNodeId>, // Temporary antecedent list
-}
-
-// Go: ast/flow.go:81 NewFlowReduceLabelData
-// PORT: returns the data value instead of a synthetic `*Node` (see the struct).
-#[must_use]
-pub fn new_flow_reduce_label_data(
-    target: FlowNodeId,
-    antecedents: Vec<FlowNodeId>,
-) -> FlowReduceLabelData {
-    FlowReduceLabelData {
-        target,
-        antecedents,
-    }
+    pub target: FlowNodeId,            // Target label
+    pub antecedents: Span<FlowNodeId>, // Temporary antecedent list
 }
 
 // ---------------------------------------------------------------------------

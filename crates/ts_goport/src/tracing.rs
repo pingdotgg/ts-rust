@@ -1243,7 +1243,7 @@ fn build_type_descriptor(
     // Alias type arguments
     // Go: checker/tracer.go:104 AliasTypeArguments
     if let alias = &t.alias() {
-        desc.alias_type_arguments = map_type_ids(alias.type_arguments());
+        desc.alias_type_arguments = map_type_ids(&alias.type_arguments());
     }
 
     // Index type (keyof)
@@ -1267,12 +1267,12 @@ fn build_type_descriptor(
         desc.conditional_check_type = opt_id(data.check_type());
         desc.conditional_extends_type = opt_id(data.extends_type());
         desc.conditional_true_type = Some(if data.resolved_true_type().is_some() {
-            i64::from(data.resolved_true_type().0)
+            i64::from(data.resolved_true_type().bits())
         } else {
             -1
         });
         desc.conditional_false_type = Some(if data.resolved_false_type().is_some() {
-            i64::from(data.resolved_false_type().0)
+            i64::from(data.resolved_false_type().bits())
         } else {
             -1
         });
@@ -1292,7 +1292,7 @@ fn build_type_descriptor(
     let mut reference_node = Node::NIL;
     if flags.intersects(TypeFlags::OBJECT) && object_flags.intersects(ObjectFlags::REFERENCE) {
         let data = t.as_type_reference();
-        desc.instantiated_type = opt_id(data.target);
+        desc.instantiated_type = opt_id(data.target());
         desc.type_arguments = map_type_ids(&data.resolved_type_arguments());
         reference_node = data.node();
     }

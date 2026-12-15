@@ -179,6 +179,7 @@ dependencies = [
 name = "goport_util"
 version = "7.0.0-dev"
 dependencies = [
+ "goport_cell",
  "indexmap",
  "lzma-rust2",
  "memchr",

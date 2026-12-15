@@ -1134,16 +1134,16 @@ impl Checker {
             let props = self.get_properties_of_type(u);
             for &prop in props.iter() {
                 let symbol = prop;
-                match counts.entry(symbol.name.id()) {
+                match counts.entry(symbol.name().id()) {
                     indexmap::map::Entry::Occupied(entry) => {
                         let entry = entry.into_mut();
                         entry.0 += 1;
-                        if entry.1 && symbol.value_declaration != entry.2 {
+                        if entry.1 && symbol.value_declaration() != entry.2 {
                             entry.1 = self.is_public_method(prop);
                         }
                     }
                     indexmap::map::Entry::Vacant(entry) => {
-                        entry.insert((1, self.is_public_method(prop), symbol.value_declaration));
+                        entry.insert((1, self.is_public_method(prop), symbol.value_declaration()));
                     }
                 }
             }
@@ -2175,7 +2175,7 @@ impl Checker {
             if *count == 3 {
                 let mut symbol = t.symbol();
                 if let alias = &t.alias() {
-                    symbol = alias.symbol;
+                    symbol = alias.symbol();
                 }
                 if symbol.is_some() && {
                     let name = &symbol.name();
@@ -2314,7 +2314,7 @@ impl Checker {
 
     // Go: checker/checker.go:22727 isNonGenericTopLevelType
     pub fn is_non_generic_top_level_type(&self, t: TypeId) -> bool {
-        if let Some(alias) = t.alias() {
+        if let alias = t.alias() {
             if alias.type_arguments.is_empty() {
                 let mut declaration = get_declaration_of_kind(
                     alias.symbol,

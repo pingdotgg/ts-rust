@@ -8,8 +8,7 @@
 //!   nodes: Go `node.Symbol`, `node.Flags` and `FlowNodeData().FlowNode` in the
 //!   node records, `node.Locals`, `EndFlowNode` and the other fields in its
 //!   extras (`node_symbol`, `node_locals`, `add_node_flags`, ...).
-//! - `flow_node_arena: Vec<FlowNode>` indexed by `FlowNodeId::local_index()`.
-//! - `symbol_arena` (Go `symbolArena`): the `SymbolArena` (owned or `&mut`).
+//! - `heap: Bump` (Go `symbolArena`, `flowNodeArena`).
 //! - `common_js_module_indicator: Node` (Go `file.CommonJSModuleIndicator`, set by the binder).
 //! The small module-private helpers below read and write that state.
 
@@ -24,16 +23,6 @@ use crate::prelude::*;
 #[inline]
 fn node_flags(b: &Binder, node: Node) -> NodeFlags {
     b.node_flags(node)
-}
-
-fn flow_data(b: &Binder, flow: FlowNodeId) -> &FlowNode {
-    debug_assert!(flow.is_some(), "nil flow node dereference");
-    &b.flow_nodes[flow.local_index()]
-}
-
-fn flow_data_mut(b: &mut Binder, flow: FlowNodeId) -> &mut FlowNode {
-    debug_assert!(flow.is_some(), "nil flow node dereference");
-    &mut b.flow_nodes[flow.local_index()]
 }
 
 /// Go `ast.GetExports(symbol)`: creates the table on first use.
@@ -282,7 +271,7 @@ impl Binder {
             let exports = binder_get_exports(self, container_symbol);
             let symbol =
                 self.declare_symbol(exports, container_symbol, node, flags, SymbolFlags::NONE);
-            set_value_declaration(&self.heap, symbol, node);
+            set_value_declaration(symbol, node);
         }
     }
 
@@ -1141,7 +1130,7 @@ impl Binder {
                     ContainerFlags::IS_FUNCTION_EXPRESSION
                         | ContainerFlags::IS_OBJECT_LITERAL_OR_CLASS_EXPRESSION_METHOD_OR_ACCESSOR,
                 ) {
-                    flow_data_mut(self, flow_start).node = node;
+                    flow_start.set_node(node);
                 }
             }
             // We create a return control flow graph for IIFEs and constructors. For constructors
@@ -1163,8 +1152,9 @@ impl Binder {
                 node,
                 NodeFlags::REACHABILITY_AND_EMIT_FLAGS | NodeFlags::CONTAINS_THIS,
             );
-            if !flow_data(self, self.current_flow)
-                .flags
+            if !self
+                .current_flow
+                .flags()
                 .intersects(FlowFlags::UNREACHABLE)
                 && container_flags.intersects(ContainerFlags::IS_FUNCTION_LIKE)
             {

@@ -489,7 +489,7 @@ impl Checker {
         }
         {
             let ty = t;
-            let d = &mut ty.as_object_type().structured;
+            let d = &mut ty.as_object_type();
             let (signatures, call_signature_count) =
                 (d.signatures_list(), d.call_signature_count());
             d.set_signatures(signatures, call_signature_count, index_infos.into());
@@ -507,7 +507,7 @@ impl Checker {
         {
             let signatures = self.get_signatures_of_symbol(symbol);
             let ty = t;
-            let d = &mut ty.as_object_type().structured;
+            let d = &mut ty.as_object_type();
             let call_signature_count = signatures.len() as i32;
             let index_infos = d.index_infos_list();
             d.set_signatures(signatures.into(), call_signature_count, index_infos);
@@ -523,7 +523,7 @@ impl Checker {
                 construct_signatures = self.get_default_construct_signatures(class_type);
             }
             let ty = t;
-            let d = &mut ty.as_object_type().structured;
+            let d = &mut ty.as_object_type();
             let mut signatures = d.signatures().to_vec();
             signatures.extend(construct_signatures);
             let (call_signature_count, index_infos) =
@@ -1153,7 +1153,7 @@ impl Checker {
         } else if flags.intersects(TypeFlags::CONDITIONAL) {
             let (is_distributive, root_check_type) = {
                 let root = t.as_conditional_type().root();
-                (root.is_distributive, root.check_type)
+                (root.is_distributive(), root.check_type())
             };
             if is_distributive {
                 let check_type = t.as_conditional_type().check_type();

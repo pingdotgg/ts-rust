@@ -348,7 +348,7 @@ impl Checker {
             target.set_flags(target.flags() | merged_flags);
             let source_value_declaration = source.value_declaration();
             if source_value_declaration.is_some() {
-                set_value_declaration(&self.heap, target, source_value_declaration);
+                set_value_declaration(target, source_value_declaration);
             }
             let source_declarations = source.declarations();
             let target_declarations = &mut target.declarations();
