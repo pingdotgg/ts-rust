@@ -143,16 +143,16 @@ goes away when the port moves to a newer pin. tsc-rs 0.4.0 to 0.8.0 used the 202
 
 Three switches make some projects faster. They are off by default.
 
-- **`--fast`** (or `GOPORT_FAST=1`) turns on the last switch and more checkers. It runs one
+- **`--fast`** (or `GOPORT_FAST=1`) turns on more checkers. It runs one
   checker per core, up to 16 and fewer for a small program, but never fewer than Go's 4
   (`--checkers N` still sets the count, and `tsc -b` keeps 4). The cores are the ones that the
   process can use (CPU affinity and cgroup limits). The checkers share out the files while they
   check, so no checker waits while there is work. What a checker reports about a file can depend
   on the files that it checked before, also in Go (zod, below). When `--fast` sees a sign of that,
   it checks the program again as the default mode does. So its output is the same on every run and
-  on every machine, and equal to the output without `--fast`, except where the never order changes
-  the work (see its bullet below). A run that checks again takes longer than one without
-  `--fast`. `--fast` is an option of the compiler command line only (as in Go, `-b` must come
+  on every machine, and equal to the output without `--fast`. A run that checks again takes longer
+  than one without `--fast`.
+  `--fast` is an option of the compiler command line only (as in Go, `-b` must come
   first). `GOPORT_FAST=1` also turns on fast mode in the language server (`--lsp`) and the API
   server (`--api`). There and with `-b`, each checker keeps the files of Go's split, so the
   output equals `tsgo --checkers N` for the chosen N. On 16 vCPU Blacksmith
@@ -169,7 +169,7 @@ Three switches make some projects faster. They are off by default.
 - **`GOPORT_FAST_NEVER_ORDER=1`** checks some intersection types in a faster order (mongodb's
   test project: 8.9 s to 1.6 s). The `--extendedDiagnostics` counts are then lower than Go's.
   Diagnostics and emit stay the same as Go's, except near the TS2589 limit (5,000,000 type
-  instantiations): there, a TS2589 that Go reports can go away.
+  instantiations): there, a TS2589 that Go reports can go away. `--fast` does not turn it on.
 
 ## Conformance
 

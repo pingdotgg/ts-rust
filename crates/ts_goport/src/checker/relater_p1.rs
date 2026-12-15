@@ -350,6 +350,8 @@ pub struct Relation {
     templates: FlatMap<(u32, u32), TemplateResults>,
     /// The number of `TemplateResults::failed` bits.
     failed_templates: usize,
+    /// The results that `Checker::managed_attributes` did not make again.
+    pub skipped: usize,
 }
 
 /// A bit for each target.
@@ -439,8 +441,11 @@ impl Relation {
 
     // Go: checker/relater.go:113 Relation.size
     pub fn size(&self) -> i32 {
-        (self.plain.used + self.plain_wide.len() + self.generic.len() + self.failed_templates)
-            as i32
+        (self.plain.used
+            + self.plain_wide.len()
+            + self.generic.len()
+            + self.failed_templates
+            + self.skipped) as i32
     }
 }
 
