@@ -25,7 +25,8 @@ tool uses to read the test cases. The binary must have `--features noembed`, as 
   --out DIR       results (default ~/fuzz/<seed>)
   --kinds K=N,..  the share of each kind of block: batch (30 changed cases in one program), case (one case with its own
                   options and files), gen (random typed code), emit (random syntax, js emit only), project (random
-                  packages and imports), big (long lists of types, members, cases and overloads)
+                  packages and imports), big (long lists of types, members, cases and overloads), clean (gen and batch
+                  without the statements that have an error: valid code, mostly for the fast modes)
   -j N            worker processes (default: the core count)
   --modes M,..    only these modes
   --probe TSC --switches NAME,NAME=VALUE,..
@@ -50,9 +51,11 @@ difference), or stops with a panic, or needs more than 20 seconds, and in the fa
 depends on the number of checkers.
 """
 import argparse
+import bisect
 import collections
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import posixpath
@@ -2638,40 +2641,86 @@ class Fuzz:
                 o["module"] = o["moduleResolution"]
             self.semantic(rng, files, valid(rng, o), "case")
 
-    def block_gen(self, rng):
+    def modules(self, rng):
         """Modules of random code. Some of them import names of each other."""
+        files, made = {}, []
+        tsx = rng.random() < 0.1
+        for k in range(rng.randint(8, 36)):
+            g = Gen(rng)
+            head = []
+            for stem, o in rng.sample(made, min(len(made), rng.choice([0, 0, 1, 2]))):
+                for name in rng.sample(sorted(o.arity), min(len(o.arity), rng.randint(1, 3))):
+                    mine = f"{name}_{stem}"
+                    head.append(f"import {{ {name} as {mine} }} from \"./{stem}\";")
+                    g.arity[mine] = o.arity[name]
+                    for of, to in ((o.types, g.types), (o.values, g.values), (o.classes, g.classes)):
+                        if name in of:
+                            to.append(mine)
+            text = "\n".join([*head, g.module(rng.choice([4, 8, 12, 20]))])
+            if made and rng.random() < 0.15:  # a circular import
+                stem, o = choose(rng, made)
+                if g.arity:
+                    name = choose(rng, sorted(g.arity))
+                    files[stem + ".ts"] = f"import {{ {name} as z{k} }} from \"./g{k:02}\";\n{files[stem + '.ts']}export const y{k} = z{k}; export type Y{k} = z{k};\n"
+            if rng.random() < 0.25:
+                text = change(rng, text, self.pool, rng.choice([1, 1, 2]))
+            files[f"g{k:02}.ts"] = text
+            made.append((f"g{k:02}", g))
+        return {n + "x": t for n, t in files.items()} if tsx else files
+
+    def block_gen(self, rng):
         for _ in range(4):
-            files, made = {}, []
-            tsx = rng.random() < 0.1
-            for k in range(rng.randint(8, 36)):
-                g = Gen(rng)
-                head = []
-                for stem, o in rng.sample(made, min(len(made), rng.choice([0, 0, 1, 2]))):
-                    for name in rng.sample(sorted(o.arity), min(len(o.arity), rng.randint(1, 3))):
-                        mine = f"{name}_{stem}"
-                        head.append(f"import {{ {name} as {mine} }} from \"./{stem}\";")
-                        g.arity[mine] = o.arity[name]
-                        for of, to in ((o.types, g.types), (o.values, g.values), (o.classes, g.classes)):
-                            if name in of:
-                                to.append(mine)
-                text = "\n".join([*head, g.module(rng.choice([4, 8, 12, 20]))])
-                if made and rng.random() < 0.15:  # a circular import
-                    stem, o = choose(rng, made)
-                    if g.arity:
-                        name = choose(rng, sorted(g.arity))
-                        files[stem + ".ts"] = f"import {{ {name} as z{k} }} from \"./g{k:02}\";\n{files[stem + '.ts']}export const y{k} = z{k}; export type Y{k} = z{k};\n"
-                if rng.random() < 0.25:
-                    text = change(rng, text, self.pool, rng.choice([1, 1, 2]))
-                files[f"g{k:02}.ts"] = text
-                made.append((f"g{k:02}", g))
-            if tsx:
-                files = {n + "x": t for n, t in files.items()}
+            files = self.modules(rng)
             o = random_options(rng)
             o.pop("isolatedModules", None), o.pop("verbatimModuleSyntax", None)
             go = self.semantic(rng, files, o, "gen")
             if go and self.stopped(go):  # a change made a syntax error: again without these files
                 bad = {at[0] for at, _ in diagnostics(go.out)[0]}
                 self.semantic(rng, {n: t for n, t in files.items() if n not in bad}, o, "gen")
+
+    def block_clean(self, rng):
+        """Code without errors: the statements with an error go away until Go finds none. The fast modes must give the
+        output of Go for it, whatever checker gets a file."""
+        for _ in range(4):
+            files = self.modules(rng) if rng.random() < 0.6 else {
+                n: t for k in range(rng.randint(15, 40)) for n, t in self.changed(rng, choose(rng, self.pool.batch), f"c{k:03}", False, False).items()}
+            o = {k: v for k, v in random_options(rng).items() if k not in (
+                "noUnusedLocals", "noUnusedParameters", "erasableSyntaxOnly", "verbatimModuleSyntax", "isolatedModules", "noEmit")
+                and (k != "isolatedDeclarations" or rng.random() < 0.2)}
+            o = valid(rng, {**o, "declaration": True, "outDir": "out"})
+            found = True
+            for n in range(12):
+                program = Program(files, o)
+                self.lab.write(program)
+                go = self.lab.ask("go", program, "default")
+                found = go.state != "ok" or diagnostics(go.out)[0]
+                if go.state != "ok" or not found:
+                    break
+                files = self.without(files, found, n)
+            if not found:
+                self.stats["clean lines"] += sum(t.count("\n") for t in files.values())
+                for mode in ("split", "split", "split", "fast", "default"):
+                    self.compare(rng, program, mode, "clean")
+
+    @staticmethod
+    def without(files, found, n):
+        """The files without the statements that have an error: first the inner statements, later those of the file."""
+        places, out = collections.defaultdict(set), dict(files)
+        for (name, line, column, _), _ in found:
+            places[name].add((line, column))
+        for name in places.keys() & files.keys():
+            s, lines = Source(files[name]), [0, *(m.end() for m in re.finditer("\n", files[name]))]
+            starts = list(itertools.accumulate((len(a) + len(b) for a, b in zip(s.lead, s.text)), initial=0))
+            starts = [a + len(b) for a, b in zip(starts, s.lead)]
+            cuts = set()
+            for line, column in places[name]:
+                i = max(0, bisect.bisect_right(starts, lines[min(line, len(lines)) - 1] + column - 1) - 1)
+                inside = [g for g, end in s.close.items() if s.text[g] == "{" and g < i < end] if n < 4 else ()
+                cuts |= {(a, b) for a, b in s.parts(max(inside, default=-1)) if a <= i < b}
+            out[name] = s.edit(*((a, b, "") for a, b in cuts))
+            if not re.search(r"\b(?:import|export)\b", out[name]):
+                out[name] += "\nexport {};\n"
+        return out
 
     def block_emit(self, rng):
         """Modules with all kinds of syntax, and only the emit of js files, without lib files. Most have type errors."""
