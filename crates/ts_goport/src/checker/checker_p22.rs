@@ -157,10 +157,20 @@ impl Checker {
         let frame = self.begin();
         let symbol = t.symbol();
         let members = self.get_members_of_symbol(symbol);
+        // A call for `t` inside of the line above can be complete.
+        let inner = self.get(slot);
+        if inner.is_some() && self.has_frames() {
+            self.end(frame);
+            return inner;
+        }
         let declared = DeclaredMembers::alloc(&self.heap);
-        // A reentrant call sees what is there.
+        // A reentrant call sees what is there. As in Go that is an answer of
+        // the inner call until there is a new one.
         self.set_unfinished(slot, declared);
         declared.set_members(members);
+        declared.set_call_signatures(inner.call_signatures());
+        declared.set_construct_signatures(inner.construct_signatures());
+        declared.set_index_infos(inner.index_infos());
         let call_signatures = self.get_signatures_of_symbol(members.get(INTERNAL_SYMBOL_NAME_CALL));
         declared.set_call_signatures(self.list(&call_signatures));
         let construct_signatures =
