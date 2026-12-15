@@ -2028,10 +2028,10 @@ type U1 = (A | SvelteProgram) & (B | Box<string>) & ({ p: 1 } | SvelteShorthandA
         types
     }
 
-    /// Go's order is not transitive between instantiation expression types
-    /// and a spread of one of them: Go compares the first by expression, and
-    /// the spread by symbol, and it has the symbol of its source. No merge
-    /// runs then, and the members of a union are the list of Go's sort.
+    /// Go compares two instantiation expression types by expression. It
+    /// compares one of them and a spread, which can have its symbol, by
+    /// symbol. So Go's order can have a cycle. No merge runs then, and a
+    /// union has the list of Go's sort.
     #[test]
     fn spread_of_an_instantiation_expression_is_sorted_as_go() {
         const SPREAD: &str = r#"
