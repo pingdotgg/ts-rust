@@ -1480,12 +1480,15 @@ impl Checker {
                 }
                 if self.is_context_sensitive(node) {
                     // The signature gets these from the context. Until then it
-                    // can be seen without them.
+                    // can be seen without them, also as a member of the type.
                     let gets_more = contextual_signature.is_some()
                         && (contextual_signature.this_parameter().is_some()
                             || !contextual_signature.type_parameters().is_empty());
+                    let members = ObjectFlags::MEMBERS_RESOLVED;
                     if gets_more {
-                        self.infer_memo.open();
+                        self.infer_memo.open_record(signature.bits());
+                        self.infer_memo.open_record(symbol_type.bits());
+                        symbol_type.set_object_flags(symbol_type.object_flags().without(members));
                     }
                     if contextual_signature.is_some() {
                         let inference_context = self.get_inference_context(node);
@@ -1524,7 +1527,9 @@ impl Checker {
                         self.assign_non_contextual_parameter_types(signature);
                     }
                     if gets_more {
-                        self.infer_memo.close();
+                        symbol_type.set_object_flags(symbol_type.object_flags() | members);
+                        self.infer_memo.close_record();
+                        self.infer_memo.close_record();
                         if !is_new {
                             lazy::change();
                         }

@@ -1050,6 +1050,11 @@ impl Checker {
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) {
         let flags = t.flags();
         let object_flags = t.object_flags();
+        // An open anonymous type is that of a function whose signature gets
+        // more from the context. It has members.
+        if object_flags.intersects(ObjectFlags::ANONYMOUS) && self.infer_memo.read(t.bits()) {
+            return;
+        }
         self.members_in_progress += 1;
         let shows_part = object_flags.intersects(SHOWS_PART);
         if shows_part {

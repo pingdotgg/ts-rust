@@ -468,6 +468,7 @@ impl Checker {
     pub fn get_signature_from_declaration(&mut self, declaration: Node) -> SignatureId {
         let resolved = self.linked_signature(declaration);
         if resolved.is_some() {
+            self.infer_memo.read(resolved.bits());
             return resolved;
         }
         // PORT: Go `declaration.Parameters()` dereferences nil for a node

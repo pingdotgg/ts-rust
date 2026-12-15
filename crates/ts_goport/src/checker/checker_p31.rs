@@ -221,10 +221,13 @@ impl Checker {
         if t.object_flags()
             .intersects(ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED)
         {
+            self.infer_memo.read(t.bits());
             return self.cached_types.get(&key).copied().unwrap_or_default();
         }
         t.set_object_flags(t.object_flags() | ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED);
-        let base = self.show_partly(|c| c.compute_single_base(t));
+        self.infer_memo.open_record(t.bits());
+        let base = self.compute_single_base(t);
+        self.infer_memo.close_record();
         if base.is_some() {
             self.cached_types.insert(key, base);
         }

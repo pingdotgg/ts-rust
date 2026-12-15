@@ -75,9 +75,9 @@ pub struct InferMemo {
     pub checked_expressions: u32,
     /// The computations that are open (`open`).
     pub partial: u32,
-    /// The signatures that show no type predicate while their body is asked
-    /// for one. Such a body can have much work, so this is not `partial`.
-    pub open_predicates: Vec<SignatureId>,
+    /// The types and signatures that show only a part now, but whose
+    /// computation does much other work (`open_record`).
+    open_records: Vec<u32>,
     asked: std::cell::Cell<u32>,
 }
 
@@ -99,6 +99,26 @@ impl InferMemo {
     pub fn close(&mut self) {
         self.partial -= 1;
         lazy::touch();
+    }
+
+    /// `open` for one type or signature: only the work that reads it (`read`)
+    /// is not kept.
+    pub fn open_record(&mut self, record: u32) {
+        self.open_records.push(record);
+    }
+
+    pub fn close_record(&mut self) {
+        self.open_records.pop();
+    }
+
+    /// Notes a read of `record`. True when it is open.
+    #[inline]
+    pub fn read(&self, record: u32) -> bool {
+        let is_open = self.open_records.contains(&record);
+        if is_open {
+            lazy::touch();
+        }
+        is_open
     }
 
     /// Drops all when a value was replaced.
