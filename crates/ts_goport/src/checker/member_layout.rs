@@ -134,14 +134,59 @@ pub(super) struct LayoutBase {
     properties: List<SymbolId>,
 }
 
+/// The named members of a declared table, in the order of the table.
+#[derive(Clone, Copy, Default)]
+pub(super) struct NamedMembers {
+    symbols: List<SymbolId>,
+    /// The place in `MemberLayouts::answers` of the first 32 symbols, for a
+    /// mapper that maps only `this`. The next ones follow, and then those for
+    /// all other mappers.
+    answers: u32,
+}
+
+/// What Go `instantiateSymbol` does with 32 of the named members.
+#[derive(Clone, Copy, Default)]
+struct Answers {
+    /// The members with a final answer.
+    known: u32,
+    /// Those of them that each instantiation shares.
+    shared: u32,
+}
+
+/// The ids of the new symbols of a type, in the order of the symbols.
+#[derive(Default)]
+struct NewIds {
+    first: u32,
+    len: u32,
+    /// All of them, when they do not follow each other.
+    list: Vec<u32>,
+}
+
+impl NewIds {
+    fn add(&mut self, id: u32, n: u32) {
+        if self.len == 0 {
+            self.first = id;
+        }
+        if self.list.is_empty() && id != self.first + self.len {
+            self.list.extend(self.first..self.first + self.len);
+        }
+        if !self.list.is_empty() {
+            self.list.extend(id..id + n);
+        }
+        self.len += n;
+    }
+}
+
 /// The layouts of one checker (Go `memberLayoutCache`), and the reused
 /// buffers of `create_member_layout`.
 #[derive(Default)]
 pub(crate) struct MemberLayouts {
     by_key: HashIndex,
-    /// The named members of a declared table that has this number of
-    /// entries, in the order of the table. Late binding can add entries.
-    named: PairMap<SymbolTable, u32, List<SymbolId>>,
+    /// The place in `named_members`, by the declared table and its number of
+    /// entries. Late binding can add entries.
+    named: PairMap<SymbolTable, u32, u32>,
+    named_members: Vec<NamedMembers>,
+    answers: Vec<Answers>,
     origins: Vec<u32>,
     places: FxHashMap<Name, u32>,
 }
@@ -424,13 +469,13 @@ impl LazyMembers {
 // The parts of `resolve_object_type_members`.
 impl Checker {
     /// The named members of a declared table, in the order of the table.
-    pub(super) fn declared_named_members(&mut self, declared: SymbolTable) -> List<SymbolId> {
+    pub(super) fn declared_named_members(&mut self, declared: SymbolTable) -> NamedMembers {
         if declared.is_nil() {
-            return List::NIL;
+            return NamedMembers::default();
         }
         let count = declared.slots() as u32;
-        if let Some(named) = self.member_layouts.named.get(declared, count) {
-            return named;
+        if let Some(place) = self.member_layouts.named.get(declared, count) {
+            return self.member_layouts.named_members[place as usize];
         }
         let mut named = Vec::with_capacity(declared.slots());
         for (id, symbol) in declared {
@@ -438,8 +483,16 @@ impl Checker {
                 named.push(symbol);
             }
         }
-        let named = self.list(&named);
-        self.member_layouts.named.insert(declared, count, named);
+        let layouts = &mut self.member_layouts;
+        let named = NamedMembers {
+            symbols: List::new(&self.heap, &named),
+            answers: layouts.answers.len() as u32,
+        };
+        let answers = layouts.answers.len() + named.symbols.len().div_ceil(32) * 2;
+        layouts.answers.resize(answers, Answers::default());
+        let place = layouts.named_members.len() as u32;
+        layouts.named.insert(declared, count, place);
+        layouts.named_members.push(named);
         named
     }
 
@@ -451,40 +504,71 @@ impl Checker {
     // PORT: an answer can change later, when the type of a member is known.
     pub(super) fn new_lazy_members(
         &mut self,
-        named: List<SymbolId>,
+        named: NamedMembers,
         mapper: MapperId,
     ) -> LazyMembers {
-        let mut ids: SmallVec<[u32; 32]> = SmallVec::new();
-        let words: SmallVec<[u32; 4]> = named
-            .chunks(32)
-            .map(|symbols| {
-                let mut bits = 0;
+        let mut ids = NewIds::default();
+        let mut words: SmallVec<[u32; 4]> = SmallVec::new();
+        let mut place = named.answers as usize;
+        if !mapper.maps_this_only() {
+            place += named.symbols.len().div_ceil(32);
+        }
+        for symbols in named.symbols.chunks(32) {
+            let mut answers = self.member_layouts.answers[place];
+            let all = u32::MAX >> (32 - symbols.len());
+            if answers.known == all {
+                // PERF: soon most answers are final. Then this looks at no
+                // member.
+                let n = (all ^ answers.shared).count_ones();
+                self.take_symbol_ids(n, |id, n| ids.add(id, n));
+            } else {
                 for (i, &symbol) in symbols.iter().enumerate() {
-                    if self.is_unaffected_by_instantiation(symbol, mapper) {
-                        bits |= 1 << i;
-                    } else {
-                        ids.push(self.take_symbol_id());
+                    let bit = 1 << i;
+                    if answers.known & bit == 0 {
+                        let (shared, known) = self.shares_member(symbol, mapper);
+                        answers.shared |= bit * u32::from(shared);
+                        answers.known |= bit * u32::from(known);
+                    }
+                    if answers.shared & bit == 0 {
+                        ids.add(self.take_symbol_id(), 1);
                     }
                 }
-                bits
-            })
-            .collect();
-        self.symbol_count += ids.len() as u32;
+                self.member_layouts.answers[place] = answers;
+            }
+            #[cfg(debug_assertions)]
+            for (i, &symbol) in symbols.iter().enumerate() {
+                let shared = self.is_unaffected_by_instantiation(symbol, mapper);
+                assert_eq!(shared, answers.shared >> i & 1 != 0, "{:?}", symbol.name());
+            }
+            words.push(answers.shared);
+            place += 1;
+        }
+        self.symbol_count += ids.len;
         let lazy = LazyMembers::alloc(&self.heap);
         lazy.set_mapper(mapper);
-        if let (Some(&first), Some(&last)) = (ids.first(), ids.last()) {
-            lazy.set_first_id(first);
-            // A declared member took its own id between two of them, or
-            // another checker has the block of ids after this one.
-            if last - first != ids.len() as u32 - 1 {
-                lazy.set_ids(self.list(&ids));
-            }
+        lazy.set_first_id(ids.first);
+        // A declared member took its own id between two of them, or another
+        // checker has the block of ids after this one.
+        if !ids.list.is_empty() {
+            lazy.set_ids(self.list(&ids.list));
         }
         if let Some((&first, more)) = words.split_first() {
             lazy.set_shared(first);
             lazy.set_more_shared(self.list(more));
         }
         lazy
+    }
+
+    /// Does `instantiateSymbol` give back `symbol` itself? And is that final?
+    fn shares_member(&mut self, symbol: SymbolId, mapper: MapperId) -> (bool, bool) {
+        let shared = self.is_unaffected_by_instantiation(symbol, mapper);
+        // The answer can change while a type of the symbol is not known.
+        let links = self.value_symbol_links_without_id(symbol);
+        let is_final = shared
+            || links.resolved_type().is_some()
+                && (!symbol.flags().intersects(SymbolFlags::SET_ACCESSOR)
+                    || links.write_type().is_some());
+        (shared, is_final)
     }
 
     /// Go `getPropertiesOfType(t)` for the base type `t`.
@@ -512,10 +596,10 @@ impl Checker {
         t: TypeId,
         source: TypeId,
         lazy: LazyMembers,
-        named: List<SymbolId>,
+        named: NamedMembers,
         bases: &[LayoutBase],
     ) {
-        lazy.set_layout(self.member_layout(source, named, bases));
+        lazy.set_layout(self.member_layout(source, named.symbols, bases));
         lazy.set_bases(List::build(&self.heap, bases.len(), |i| bases[i].lazy));
         t.set_has_lazy_members(true);
         LazyMembers::store(t.bits(), MEMBERS, lazy);

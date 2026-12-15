@@ -3,7 +3,7 @@
 //! and index info lookup, structured member resolution, base types, and
 //! signature instantiation.
 
-use crate::checker::member_layout::{LayoutBase, LazyMembers};
+use crate::checker::member_layout::{LayoutBase, LazyMembers, NamedMembers};
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::borrow::Cow;
@@ -1115,7 +1115,7 @@ impl Checker {
         let mut construct_signatures = resolved.declared_construct_signatures();
         let mut index_infos = resolved.declared_index_infos();
         let mut mapper = MapperId::NIL;
-        let mut named_members = List::NIL;
+        let mut named_members = NamedMembers::default();
         let mut lazy = LazyMembers::NIL;
         if *type_parameters != *type_arguments {
             mapper = self.new_type_mapper_shared(type_parameters, type_arguments);
