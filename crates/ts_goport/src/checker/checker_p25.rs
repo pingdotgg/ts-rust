@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+use crate::checker::recheck::Call;
 use crate::prelude::*;
 use goport_cell::fact::Fact;
 use smallvec::SmallVec;
@@ -98,6 +100,11 @@ impl Checker {
             new_mapper = self.combine_type_mappers(new_mapper, m);
         }
         if target_object_flags.intersects(ObjectFlags::MAPPED) {
+            #[cfg(debug_assertions)]
+            self.note_call(
+                Instantiation(key),
+                Call::ObjectType(target, new_mapper, new_alias),
+            );
             let frame = self.begin();
             result = self.instantiate_mapped_type(target, new_mapper, new_alias);
             result = self.finish(frame, Instantiation(key), result);
@@ -377,9 +384,14 @@ impl Checker {
             let slot = Instantiation(key);
             let mut result = self.get(slot);
             if result.is_nil() {
-                let frame = self.begin();
                 let new_mapper =
                     self.new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
+                #[cfg(debug_assertions)]
+                self.note_call(
+                    slot,
+                    Call::ConditionalType(t, new_mapper, for_constraint, alias),
+                );
+                let frame = self.begin();
                 let check_type = root.check_type();
                 let mut distribution_type = TypeId::NIL;
                 if root.is_distributive() {

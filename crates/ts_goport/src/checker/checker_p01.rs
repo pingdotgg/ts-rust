@@ -1162,6 +1162,8 @@ pub struct Checker {
     /// Fast mode: the types whose variances the outermost computation of the
     /// stack has found so far (`share_variances`).
     pub variance_group: Vec<SymbolId>,
+    #[cfg(debug_assertions)]
+    pub(crate) recheck: Option<Box<super::recheck::Recheck>>,
     pub call_resolution_stack: Vec<Node>,
     /// Go `*int`; nil is `None`.
     pub apparent_argument_count: Option<i32>,
@@ -1405,6 +1407,10 @@ impl Checker {
             resolution_start: 0,
             variance_stack: Vec::new(),
             variance_group: Vec::new(),
+            #[cfg(debug_assertions)]
+            recheck: (crate::fast_mode::store())
+                .then(super::recheck::Recheck::new)
+                .flatten(),
             call_resolution_stack: Vec::new(),
             apparent_argument_count: None,
             last_get_combined_node_flags_node: Node::NIL,

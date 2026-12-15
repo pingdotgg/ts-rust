@@ -1432,6 +1432,10 @@ impl Checker {
         if let Some(tracer) = self.tracer {
             tracer.record_type(t);
         }
+        #[cfg(debug_assertions)]
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_type(t);
+        }
     }
 
     /// A Go slice with the elements of `items`; nil when there are none.

@@ -315,6 +315,11 @@ impl Pass {
             .map(|diagnostic| (me, diagnostic.file, diagnostic.code, diagnostic.pos))
             .collect();
         let found_globals = checker.get_global_diagnostics();
+        // The process can end when the last file has its result.
+        #[cfg(debug_assertions)]
+        if depends_on_order || self.lock().open == 1 {
+            checker.recheck_facts();
+        }
         // The later work of the file is for the checker that has its types.
         with_tables(|tables| {
             let checkers = tables

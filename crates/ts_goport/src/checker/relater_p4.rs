@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+use crate::checker::recheck::Call;
 use crate::prelude::*;
 
 // Port of typescript-go `internal/checker/relater.go` lines 2796-3902.
@@ -708,6 +710,10 @@ impl Checker {
                 self.depends_on(time);
                 return Ternary::MAYBE;
             }
+        }
+        #[cfg(debug_assertions)]
+        if intersection_state == IntersectionState::NONE {
+            self.note_call(Related(kind, id), Call::Related(source, target, kind));
         }
         let frame = self.begin();
         // PORT: one borrow for the stack pushes. The borrow is held across

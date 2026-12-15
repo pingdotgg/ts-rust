@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+use crate::checker::recheck::Call;
 use crate::prelude::*;
 
 impl Checker {
@@ -176,6 +178,8 @@ impl Checker {
         let slot = Intersection(get_intersection_key(&type_set, flags, alias));
         let mut result = self.get(slot);
         if result.is_nil() {
+            #[cfg(debug_assertions)]
+            self.note_call(slot, Call::Intersection(types.to_vec(), flags, alias));
             let frame = self.begin();
             if includes.intersects(TypeFlags::UNION) {
                 let reduced = self.intersect_unions_of_primitive_types(&mut type_set);

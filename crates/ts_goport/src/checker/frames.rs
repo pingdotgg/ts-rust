@@ -121,8 +121,16 @@ macro_rules! slot_kinds {
         }
 
         impl Place {
+            #[cfg(debug_assertions)]
+            pub(super) fn kind_name(self) -> &'static str {
+                match self {
+                    Self::Field(_) => "Field",
+                    $(Self::$kind(_) => stringify!($kind),)*
+                }
+            }
+
             /// The value goes to its slot. Gives back what the slot has now.
-            fn store(self, c: &mut Checker, value: u32) -> u32 {
+            pub(super) fn store(self, c: &mut Checker, value: u32) -> u32 {
                 fn to<S: Slot>(slot: S, c: &mut Checker, value: u32) -> u32 {
                     slot.store(c, Word::from_bits(value)).to_bits()
                 }
@@ -815,7 +823,7 @@ impl Checker {
         {
             let private = self.frames.pop();
             if private.is_finished() {
-                let _ = private.place.store(self, private.value);
+                self.publish(private);
             }
         }
     }
@@ -858,8 +866,44 @@ impl Checker {
             if private.low < start {
                 self.frames.add(private);
             } else {
-                let _ = private.place.store(self, private.value);
+                self.publish(private);
             }
+        }
+    }
+
+    fn publish(&mut self, private: Private) {
+        #[cfg(debug_assertions)]
+        self.note_final(private.place, private.code, true);
+        let _ = private.place.store(self, private.value);
+    }
+
+    /// For `recheck_facts`.
+    #[cfg(debug_assertions)]
+    fn note_final(&mut self, place: Place, code: u64, in_group: bool) {
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_final(place, code, in_group);
+        }
+    }
+
+    /// For `recheck_facts`: a statement whose private values nobody needs.
+    #[cfg(debug_assertions)]
+    pub(super) fn alone<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
+        let statement = self.begin_statement();
+        let older = statement.older;
+        let result = compute(self);
+        self.end_statement(statement);
+        while self.frames.privates.len() > older {
+            self.frames.pop();
+        }
+        result
+    }
+
+    /// For `recheck_facts`: the arguments of the computation of a slot whose
+    /// key is a hash.
+    #[cfg(debug_assertions)]
+    pub(crate) fn note_call<S: Slot>(&mut self, slot: S, call: super::recheck::Call) {
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_call(slot.code(), call);
         }
     }
 
@@ -1003,6 +1047,10 @@ impl Checker {
             "a private value hides behind a final one: {:?}",
             slot.place()
         );
+        #[cfg(debug_assertions)]
+        if value.to_bits() != 0 {
+            self.note_final(slot.place(), slot.code(), false);
+        }
         slot.store(self, value)
     }
 

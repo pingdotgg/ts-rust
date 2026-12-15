@@ -3,6 +3,8 @@
 //! type alias references, declared types of symbols, enum member values,
 //! and array/tuple type nodes).
 
+#[cfg(debug_assertions)]
+use crate::checker::recheck::Call;
 use crate::jsnum::Number;
 use crate::prelude::*;
 use goport_cell::atom::Known;
@@ -673,6 +675,11 @@ impl Checker {
         ));
         let mut instantiation = self.get(slot);
         if instantiation.is_nil() {
+            #[cfg(debug_assertions)]
+            self.note_call(
+                slot,
+                Call::TypeAlias(symbol, type_arguments.to_vec(), alias),
+            );
             let frame = self.begin();
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
             let filled = self.fill_missing_type_arguments(

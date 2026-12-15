@@ -2,6 +2,8 @@
 //! type constructors, literal types, widening helpers, `mapType` and union
 //! type construction and reduction.
 
+#[cfg(debug_assertions)]
+use crate::checker::recheck::Call;
 use crate::checker::relater_p3::{TemplateLiteralEnds, text_ends};
 use crate::checker::union_runs::INCLUDES_FRESH_LITERAL;
 use crate::jsnum::{Number, PseudoBigInt};
@@ -406,6 +408,10 @@ impl Checker {
     ) -> SignatureId {
         self.signature_count += 1;
         let sig = SignatureId::alloc(&self.heap);
+        #[cfg(debug_assertions)]
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_signature(sig);
+        }
         sig.set_id(self.signature_count);
         sig.set_flags(flags);
         sig.set_declaration(declaration);
@@ -1046,6 +1052,11 @@ impl Checker {
             };
             let mut t = self.get(UnionOfUnion(key));
             if t.is_nil() {
+                #[cfg(debug_assertions)]
+                self.note_call(
+                    UnionOfUnion(key),
+                    Call::Union(types.to_vec(), union_reduction, alias),
+                );
                 let frame = self.begin();
                 t = self.get_union_type_worker(
                     types,
@@ -1522,6 +1533,8 @@ impl Checker {
             types.extend_from_slice(&cached);
             return true;
         }
+        #[cfg(debug_assertions)]
+        self.note_call(slot, Call::Subtypes(types.to_vec(), has_object_types));
         let frame = self.begin();
         let done = self.remove_subtypes_worker(types, has_object_types);
         if !done {

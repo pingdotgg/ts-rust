@@ -237,6 +237,9 @@ pub struct Links {
     source_files: Vec<SourceFileLinks>,
     enum_members: Vec<EvaluatorResult>,
     containers: Vec<ContainingSymbolLinks>,
+    /// Each symbol whose links the checker has, for `recheck_facts`.
+    #[cfg(debug_assertions)]
+    pub(super) symbols: std::cell::RefCell<Vec<SymbolId>>,
 }
 
 /// The index of `symbol` in `Links::others`. Nil has one too: 0 is no index.
@@ -263,6 +266,8 @@ impl Default for Links {
             source_files: Vec::new(),
             enum_members: Vec::new(),
             containers: Vec::new(),
+            #[cfg(debug_assertions)]
+            symbols: std::cell::RefCell::default(),
         }
     }
 }
@@ -339,6 +344,8 @@ impl Links {
     #[cold]
     #[inline(never)]
     fn take(&self, heap: &Bump, symbol: SymbolId) -> ValueSymbolLinks {
+        #[cfg(debug_assertions)]
+        self.note(symbol);
         let state = self.state - HAS_ID;
         if symbol.is_some()
             && symbol.links_state() == 0
@@ -363,10 +370,19 @@ impl Links {
         links
     }
 
+    #[cfg(debug_assertions)]
+    fn note(&self, symbol: SymbolId) {
+        if super::recheck::settings().is_some() && symbol.is_some() {
+            self.symbols.borrow_mut().push(symbol);
+        }
+    }
+
     /// `symbol` is a new symbol of this checker. PERF: `of` needs no
     /// compare-and-swap for it.
     #[inline]
     fn own(&self, symbol: SymbolId) {
+        #[cfg(debug_assertions)]
+        self.note(symbol);
         symbol.links().set_state(self.state - HAS_ID);
     }
 
@@ -374,6 +390,8 @@ impl Links {
     /// of `ids`.
     #[inline]
     fn own_value(&self, symbol: SymbolId, id: u32) -> ValueSymbolLinks {
+        #[cfg(debug_assertions)]
+        self.note(symbol);
         let links = symbol.links();
         links.set_id(id);
         links.set_state(self.state);

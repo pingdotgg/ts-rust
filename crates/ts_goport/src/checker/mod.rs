@@ -71,6 +71,8 @@ pub mod nodebuilder_scopes;
 pub mod nodebuilder_types;
 pub mod printer_impl;
 pub mod pseudo_type_node_builder;
+#[cfg(debug_assertions)]
+pub mod recheck;
 pub mod relater_p1;
 pub mod relater_p2;
 pub mod relater_p3;
