@@ -269,6 +269,7 @@ impl Checker {
     fn close_resolution_cycle(&mut self, start: usize) {
         self.note_cycle(start);
         self.never_final();
+        self.changes_older(self.type_resolutions[start].time);
         for resolution in &mut self.type_resolutions[start..] {
             resolution.result = false;
         }
