@@ -298,7 +298,9 @@ heap_struct! {
         decorator_signature, set_decorator_signature: SignatureId = 12; // Signature for decorator as if invoked by the runtime
     }
 
-    /// The place of `EnumMemberLinks` in its list (`links.rs`).
+    // Go: checker/types.go:470 EnumMemberLinks
+    /// The place of the constant value of an enum member in its list
+    /// (`Checker::enum_member_value`).
     pub struct EnumMemberPlace: (12) {
         place, set_place: u32 = 8;
     }
@@ -320,14 +322,6 @@ pub enum FlowStep {
     /// The walk comes up from the type of this `MappedType` node, which has
     /// no name type.
     Mapped { parent: Node },
-}
-
-// Links for enum members
-
-// Go: checker/types.go:470 EnumMemberLinks
-#[derive(Clone, Default)]
-pub struct EnumMemberLinks {
-    pub value: EvaluatorResult, // Constant value of enum member
 }
 
 // SourceFile links
