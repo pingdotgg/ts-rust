@@ -383,11 +383,12 @@ impl Links {
         symbol.links().set_state(self.state - HAS_ID);
     }
 
-    /// Go `symbolLinkStore.Get` of a new symbol of this checker.
+    /// Go `symbolLinkStore.Get` of a new symbol of this checker, with an id
+    /// of `ids`.
     #[inline]
-    fn own_value(&self, symbol: SymbolId) -> ValueSymbolLinks {
+    fn own_value(&self, symbol: SymbolId, id: u32) -> ValueSymbolLinks {
         let links = symbol.links();
-        links.set_id(self.ids.next_id());
+        links.set_id(id);
         links.set_state(self.state);
         links
     }
@@ -486,7 +487,24 @@ impl Checker {
     /// Go `valueSymbolLinks.Get` of a symbol that this checker made just now.
     #[inline]
     pub(crate) fn new_value_symbol_links(&self, symbol: SymbolId) -> ValueSymbolLinks {
-        self.links.own_value(symbol)
+        self.new_value_symbol_links_with_id(symbol, self.take_symbol_id())
+    }
+
+    /// `new_value_symbol_links` with an id that `take_symbol_id` gave.
+    #[inline]
+    pub(crate) fn new_value_symbol_links_with_id(
+        &self,
+        symbol: SymbolId,
+        id: u32,
+    ) -> ValueSymbolLinks {
+        self.links.own_value(symbol, id)
+    }
+
+    /// The id that the next new symbol gets. For a symbol that is made later
+    /// than in Go: call this where Go makes it.
+    #[inline]
+    pub(crate) fn take_symbol_id(&self) -> u32 {
+        self.links.ids.next_id()
     }
 
     /// Notes that `symbol` is a new symbol of this checker.
@@ -670,7 +688,7 @@ mod tests {
         links.value(&heap, first);
         links.value(&heap, second);
         links.value(&heap, first);
-        links.own_value(new);
+        links.own_value(new, links.ids.next_id());
         links.of(&heap, memo);
         assert_eq!(memo.go_id(), 0, "the memo read gave none");
         let explicit = get_symbol_id(global);

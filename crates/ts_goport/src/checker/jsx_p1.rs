@@ -416,8 +416,12 @@ impl Checker {
             }
         }
         let mut discriminant_members: Vec<SymbolId> = Vec::new();
+        let own_properties = self.get_reduced_apparent_type(contextual_type) == contextual_type;
         for s in self.get_properties_of_type(contextual_type) {
-            let keep = if !s.flags().intersects(SymbolFlags::OPTIONAL) || node.symbol().is_nil() {
+            let keep = if !s.flags().intersects(SymbolFlags::OPTIONAL)
+                || own_properties && is_known_non_discriminant(s)
+                || node.symbol().is_nil()
+            {
                 false
             } else {
                 let element = node.parent().parent();

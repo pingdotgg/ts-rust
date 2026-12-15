@@ -2,6 +2,7 @@
 //!
 //! PORT: Go scanner/utilities.go is ported in `crate::scanner_util` only.
 pub mod comment_ranges;
+pub mod names;
 pub mod regexp;
 pub mod scanner_p1;
 pub mod scanner_p2;

@@ -13,7 +13,6 @@
 
 use crate::gostd::debug::unexpected_kind;
 use crate::prelude::*;
-use crate::printer::*;
 
 //
 // Signature elements

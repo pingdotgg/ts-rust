@@ -777,6 +777,7 @@ mod tests {
         assert_eq!(size_of::<Pair>(), 4);
         assert!(Pair::NIL.is_nil() && Pair::NIL.other().is_nil() && Pair::NIL.items().is_empty());
         assert_eq!(Pair::NIL.text().as_str(), "");
+        let _one = crate::heap::ONE_TEST.lock();
         let heap = Bump::new();
         let a = Pair::alloc(&heap);
         let b = Pair::alloc(&heap);
@@ -816,12 +817,14 @@ mod tests {
     #[test]
     #[should_panic(expected = "the len is 3 but the index is 3")]
     fn index_past_the_end_panics() {
+        let _one = crate::heap::ONE_TEST.lock();
         let heap = Bump::new();
         let _ = List::new(&heap, &[1u32, 2, 3])[3];
     }
 
     #[test]
     fn a_dropped_owner_gives_its_chunks_back_as_zeros() {
+        let _one = crate::heap::ONE_TEST.lock();
         let heap = Bump::new();
         for i in 0..10_000 {
             let pair = Pair::alloc(&heap);

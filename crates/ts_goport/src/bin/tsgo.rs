@@ -695,6 +695,7 @@ fn drop_go_signals() {
 /// limit goes up to one below the hard limit
 /// (`gostd::rlimit::raise_open_file_limit`), and fd 1 is checked for
 /// `O_NONBLOCK`, as Go `os.NewFile` does at start (`stdio::init`).
+/// Not Go: `set_data_limit_to_commit_limit`.
 /// Returns the thrown signals and SIGHUP, for which the main thread waits
 /// on a pipe (`wait_go_signals`). Go throws in the signal handler, with no
 /// thread. None when they cannot be registered.
@@ -705,6 +706,7 @@ fn go_runtime_start() -> Option<GoSignals> {
     ts_goport::gostd::rlimit::raise_open_file_limit();
     #[cfg(target_os = "linux")]
     {
+        set_data_limit_to_commit_limit();
         drop_go_signals();
         let thrown = GO_THROWN.iter().map(|(signal, _)| signal.as_raw());
         let hup = (!hup_ignored()).then_some(signal_hook::consts::SIGHUP);
@@ -714,6 +716,36 @@ fn go_runtime_start() -> Option<GoSignals> {
     }
     #[cfg(not(target_os = "linux"))]
     None
+}
+
+/// With `vm.overcommit_memory=2`, Linux counts a whole thread stack when the
+/// thread starts, and all processes together get no more than the commit
+/// limit. A few stacks of 1 GiB reach it, and then no thread can start. A
+/// data limit counts the same memory, and `gostd::stack` makes the stacks
+/// smaller under one. So the commit limit becomes the data limit of this
+/// process. It takes nothing away: the system refuses more in any case.
+/// PORT: not in Go. A goroutine stack grows, so Go starts small.
+#[cfg(target_os = "linux")]
+fn set_data_limit_to_commit_limit() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let mode = std::fs::read("/proc/sys/vm/overcommit_memory");
+    if !mode.is_ok_and(|mode| mode.starts_with(b"2")) {
+        return;
+    }
+    let Ok(info) = std::fs::read_to_string("/proc/meminfo") else {
+        return;
+    };
+    let kib = info.lines().find_map(|line| {
+        let value = line.strip_prefix("CommitLimit:")?.strip_suffix("kB")?;
+        value.trim().parse::<u64>().ok()
+    });
+    let limit = getrlimit(Resource::Data);
+    if let Some(bytes) = kib.map(|kib| kib << 10)
+        && limit.current.is_none_or(|current| bytes < current)
+    {
+        let current = Some(bytes);
+        let _ = setrlimit(Resource::Data, Rlimit { current, ..limit });
+    }
 }
 
 /// The signals that `go_runtime_start` registers (Linux), or none.
@@ -805,6 +837,8 @@ fn exit(code: i32) -> ! {
         let _ = std::io::stdout().flush();
         let _ = std::io::stderr().flush();
         send_code(worker, code);
+    } else {
+        ts_goport::alloc::unmap_after_exit();
     }
     #[cfg(windows)]
     windows_exit::hand_off(code);

@@ -2,7 +2,6 @@
 
 use std::cell::Cell;
 
-use super::DeclarationEmitHost;
 use super::diagnostics::{
     GetIsolatedDeclarationError, GetSymbolAccessibilityDiagnostic, create_diagnostic_for_node,
     create_get_isolated_declaration_errors,
@@ -338,7 +337,7 @@ impl SymbolTracker for SymbolTrackerImpl {
     // Go: transformers/declarations/tracker.go:123 SymbolTrackerImpl.ReportNonlocalAugmentation
     fn report_nonlocal_augmentation(
         &self,
-        c: &mut Checker,
+        _c: &mut Checker,
         containing_file: Node,
         parent_symbol: SymbolId,
         augmenting_symbol: SymbolId,

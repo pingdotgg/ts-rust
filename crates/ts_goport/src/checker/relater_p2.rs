@@ -3,6 +3,9 @@
 
 use crate::prelude::*;
 use goport_cell::map::HMap;
+use smallvec::{SmallVec, smallvec};
+
+use super::checker_p21::{augment_filter_add_members, augment_filter_bits, augment_filter_has};
 
 impl Checker {
     // Go: checker/relater.go:909 findBestTypeForInvokable
@@ -201,6 +204,67 @@ impl Checker {
         SymbolId::NIL
     }
 
+    /// The walk of Go `getUnmatchedProperty` for `properties_related_to`,
+    /// with the property of `source` for each property of `target` that the
+    /// last loop there reads. `Err`: the unmatched property. A nil property
+    /// of `source` is one that Go looks up only in the last loop.
+    ///
+    /// PERF: Go looks a required property up in both loops. And a JSX element
+    /// has some attributes where its props type has hundreds of optional
+    /// properties: the filter drops most of them without a lookup.
+    pub fn pair_properties(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        require_optional_properties: bool,
+    ) -> Result<SmallVec<[(SymbolId, SymbolId); 16]>, SymbolId> {
+        let mut pairs = SmallVec::new();
+        let target_props = self.get_properties_of_type(target);
+        let mut filter = None;
+        for target_prop in target_props {
+            let mut source_prop = SymbolId::NIL;
+            if require_optional_properties
+                || !target_prop.flags().intersects(SymbolFlags::OPTIONAL)
+                    && !target_prop.check_flags().intersects(CheckFlags::PARTIAL)
+            {
+                // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
+                if !self.is_static_private_identifier_property(target_prop) {
+                    source_prop = self.get_property_of_type(source, target_prop.name());
+                    if source_prop.is_nil() {
+                        return Err(target_prop);
+                    }
+                }
+            } else if filter
+                .get_or_insert_with(|| self.property_name_filter(source, target_props.len()))
+                .is_some_and(|filter| {
+                    !augment_filter_has(&filter, augment_filter_bits(&target_prop.name()))
+                })
+            {
+                continue;
+            }
+            pairs.push((target_prop, source_prop));
+        }
+        Ok(pairs)
+    }
+
+    /// The names that `get_property_of_type` can find in `t`. None when a
+    /// lookup that finds nothing can change the state of the checker, and
+    /// when `t` has so many members that the filter costs more than the
+    /// `count` lookups.
+    fn property_name_filter(&self, t: TypeId, count: usize) -> Option<[u64; 4]> {
+        let object_flags = t.object_flags() & (ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::MAPPED);
+        if !t.flags().intersects(TypeFlags::OBJECT)
+            || object_flags != ObjectFlags::MEMBERS_RESOLVED
+            || self.members_in_progress != 0
+            || t.layout_members().len() >= count
+        {
+            return None;
+        }
+        let mut filter = self.augment_filters.all?;
+        augment_filter_add_members(&mut filter, t);
+        Some(filter)
+    }
+
     // PORT: Go package function; it makes a list, so it is a `Checker` method.
     // Go `collections.Set[string]` is `FxHashSet<Name>`.
     // Go: checker/relater.go:1008 excludeProperties
@@ -231,6 +295,22 @@ impl Checker {
     }
 }
 
+/// True when `is_discriminant_property_key` is known to be false for the
+/// property `prop` of a union type. Not in Go.
+// PERF: a component type has hundreds of optional properties, and only some
+// are discriminants. The flags answer with no name lookup.
+pub fn is_known_non_discriminant(prop: SymbolId) -> bool {
+    let flags = prop.check_flags();
+    !flags.intersects(CheckFlags::SYNTHETIC_PROPERTY)
+        || flags.intersects(CheckFlags::IS_DISCRIMINANT_COMPUTED)
+            && !flags.intersects(CheckFlags::IS_DISCRIMINANT)
+}
+
+// The answers in `Checker::undefined_answers`; 0 is not known.
+const NO_PROPERTY: u64 = 1;
+const MATCH: u64 = 2;
+const MISMATCH: u64 = 3;
+
 // PORT: Go interface `Discriminator`. The Go implementations hold a
 // `*Checker`; here the checker is passed to `matches` instead. Go `int`
 // indexes are `i32`.
@@ -244,6 +324,11 @@ pub trait Discriminator {
     fn name(&self, c: &Checker, index: i32) -> Name;
     /// True if index-th discriminator matches the given type
     fn matches(&mut self, c: &mut Checker, index: i32, t: TypeId) -> bool;
+    /// Not in Go: true if `matches` tests `undefined` for this index, so the
+    /// answer depends only on the type (`Checker::undefined_answers`).
+    fn is_undefined(&self, _index: i32) -> bool {
+        false
+    }
 }
 
 // PORT: Go `TypeDiscriminator{c, props, isRelatedTo}`. The `c` field is
@@ -525,7 +610,7 @@ impl Checker {
         discriminator: &mut dyn Discriminator,
     ) -> TypeId {
         let types = target.types();
-        let mut include: Vec<Ternary> = vec![Ternary::FALSE; types.len()];
+        let mut include: SmallVec<[Ternary; 16]> = smallvec![Ternary::FALSE; types.len()];
         for (i, &t) in types.iter().enumerate() {
             if !t.flags().intersects(TypeFlags::PRIMITIVE) && {
                 let reduced = self.get_reduced_type(t);
@@ -543,18 +628,51 @@ impl Checker {
             // constituent. The name does not change in this loop, so it is
             // read once.
             let name = discriminator.name(self, n);
+            // PERF: most items are optional properties that a JSX element
+            // does not give, and each element of a component asks the same
+            // for them (Sentry: 11.2 M answers, 10,000 distinct). A repeat
+            // of Go's calls finds the property type and the relation result
+            // that the first call stored, so the answer can be kept, except
+            // when the first call saw a circularity (`mark`) or a member
+            // table that is not complete.
+            let keep = discriminator.is_undefined(n);
+            let known = match keep {
+                true => self.undefined_answers.get(&(target, name)).copied(),
+                false => None,
+            }
+            .unwrap_or(0);
+            let mut answers = known;
             for i in 0..types.len() {
-                if include[i] != Ternary::FALSE {
+                if include[i] == Ternary::FALSE {
+                    continue;
+                }
+                let mut answer = if i < 32 { answers >> (2 * i) & 3 } else { 0 };
+                if answer == 0 {
+                    let mark = self.const_type_variable_memo.mark;
                     let target_type =
                         self.get_type_of_property_or_index_signature_of_type(types[i], &name);
-                    if target_type.is_some() {
-                        if discriminator.matches(self, n, target_type) {
-                            matched = true;
-                        } else {
-                            include[i] = Ternary::MAYBE;
-                        }
+                    answer = if target_type.is_nil() {
+                        NO_PROPERTY
+                    } else if discriminator.matches(self, n, target_type) {
+                        MATCH
+                    } else {
+                        MISMATCH
+                    };
+                    if i < 32
+                        && self.members_in_progress == 0
+                        && self.const_type_variable_memo.mark == mark
+                    {
+                        answers |= answer << (2 * i);
                     }
                 }
+                match answer {
+                    MATCH => matched = true,
+                    MISMATCH => include[i] = Ternary::MAYBE,
+                    _ => {}
+                }
+            }
+            if keep && answers != known {
+                self.undefined_answers.insert((target, name), answers);
             }
             // Turn each Ternary.Maybe into Ternary.False if there was a match. Otherwise, revert to Ternary.True.
             for i in 0..types.len() {
@@ -713,6 +831,21 @@ impl Checker {
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
         let links = self.variance_links(symbol);
+        // PERF: in fast mode a checker takes the variances that another checker
+        // of the program computed. They are the same in each checker: Go
+        // restarts a circular computation from its smallest symbol for that
+        // (see below).
+        let shared = crate::fast_mode::enabled()
+            && self.tracer.is_none()
+            && !symbol.declarations().is_empty();
+        if shared && links.variances().is_nil() {
+            let declaration = symbol.declarations()[0];
+            let variances =
+                crate::program::with_shared_variances(|all| all.get(&declaration).cloned());
+            if let Some(variances) = variances {
+                links.set_variances(self.list_non_nil(&variances));
+            }
+        }
         if links.variances().is_nil() {
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
@@ -830,6 +963,12 @@ impl Checker {
                 // Store the results unless a restarted computation has already stored them.
                 if links.variances().is_empty() {
                     links.set_variances(self.list_non_nil(&variances));
+                    if shared {
+                        let declaration = symbol.declarations()[0];
+                        crate::program::with_shared_variances(|all| {
+                            all.insert(declaration, variances)
+                        });
+                    }
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -843,7 +982,10 @@ impl Checker {
             }
             drop(trace);
         }
-        links.variances()
+        let variances = links.variances();
+        // An open computation can show an empty list.
+        self.infer_memo.unsettled += u32::from(variances.is_empty());
+        variances
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.

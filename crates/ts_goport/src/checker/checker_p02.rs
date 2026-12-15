@@ -1228,11 +1228,10 @@ impl Checker {
 
     // Go: checker/checker.go:1800 getSuggestedLibForNonExistentName
     pub fn get_suggested_lib_for_non_existent_name(&mut self, name: &str) -> String {
-        let feature_map = get_feature_map();
-        if let Some(type_features) = feature_map.get(name) {
-            return type_features[0].lib.to_string();
-        }
-        String::new()
+        get_feature_map_entries(name)
+            .next()
+            .map(|entry| entry.lib.to_string())
+            .unwrap_or_default()
     }
 
     // Go: checker/checker.go:1808 getSuggestedSymbolForNonexistentSymbol
