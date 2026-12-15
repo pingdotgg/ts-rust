@@ -10,23 +10,17 @@
 //!   names are checked for duplicates unless `AllowDuplicateNames` is set or
 //!   the arshaler disabled the namespace.
 //! - `UnmarshalerFrom` stands in for both Go `json.UnmarshalerFrom` and the
-//!   v2 default arshalers. The impls for `String`, `bool`, `f64` and
-//!   `FxHashMap<String, V>` follow the v2 default arshalers (null gives the
-//!   zero value, a kind mismatch is an error, maps merge into the existing map).
-//! - `MarshalerTo` stands in for the v2 default marshalers of the value kinds
-//!   the compiler marshals (strings, booleans, slices and ordered maps).
+//!   v2 default arshalers, and `MarshalerTo` for the marshalers. Each type
+//!   with a shape has both: `json_shape` reads and writes the values of all
+//!   types, `json_map` the maps, `json_union` has parts of the unions.
 //!
 //! PORT: without legacy flags every v2 unmarshal error is fatal
-//! (`isFatalError`), so every impl returns the first error. The decoder's
+//! (`isFatalError`), so every reader returns the first error. The decoder's
 //! errors are Go's `jsontext.SyntacticError` texts (prefix, JSON pointer and
-//! offset), which the LSP and the API show (`SyntaxErr`). Most unmarshal
-//! errors of the impls in this file are not the v2 texts; no caller shows
-//! them. The exceptions are the ones the LSP and the API show: a kind
-//! mismatch of a string, a boolean or a number is a v2 `SemanticError`
-//! (`json_ext::unmarshal_kind_error`), and `json_unmarshal_decode` gives a
-//! method's plain error the Go type (as the v2 arshaler of a type with a
-//! method does). `json_ext` has the v2 `SemanticError` texts for the LSP and
-//! API types.
+//! offset, `SyntaxErr`), and a value of a wrong kind gives the text of the v2
+//! `SemanticError` (`json_ext`): the LSP and the API show both. A plain error
+//! of a method gets the Go type, as the v2 arshaler of a type with a method
+//! does (`json_ext::wrap_method_error`).
 
 use crate::frontend::json_shape::{self, Json, Shaped};
 use crate::frontend::prelude::*;
@@ -981,6 +975,15 @@ pub(crate) fn unquote_pointer_name(quoted: &[u8]) -> String {
         .unwrap_or_default()
 }
 
+/// The text of the object name `quoted` that `read_value` gave, to compare it
+/// with a field name.
+pub(super) fn unquote_name(quoted: &[u8]) -> Cow<'_, str> {
+    match std::str::from_utf8(quoted) {
+        Ok(text) if !text.contains('\\') => Cow::Borrowed(&text[1..text.len() - 1]),
+        _ => Cow::Owned(unquote_pointer_name(quoted)),
+    }
+}
+
 // The pointer token of the object name `quoted` (`unquote_pointer_name`).
 fn pointer_token_of_name(quoted: &[u8]) -> String {
     escape_pointer_token(&unquote_pointer_name(quoted))
@@ -1436,32 +1439,39 @@ pub fn append_json_quote_port_form_list(enc: &mut String, list: &[impl AsRef<str
     enc.push(']');
 }
 
+/// The first byte of the port form's `GO_STRING_MARKER` (U+FDD0: EF B7 90).
+const MARKER_LEAD: u8 = 0xEF;
+
+/// The index of the first byte of `b` at or after `i` that JSON text cannot
+/// hold as it is, or that can start a unit of the port form: a control
+/// character, `"`, `\` or `MARKER_LEAD`.
+fn next_escape(b: &[u8], mut i: usize) -> Option<usize> {
+    const ONES: u64 = u64::MAX / 0xFF;
+    // The high bit of each byte of `x` that is less than `n` (at most 0x80).
+    // A byte above such a byte can have it too, so only the lowest is right.
+    let less = |x: u64, n: u8| x.wrapping_sub(ONES * u64::from(n)) & !x & (ONES << 7);
+    let equal = |x: u64, c: u8| less(x ^ (ONES * u64::from(c)), 1);
+    // PERF: tests 8 bytes at once.
+    while let Some(word) = b[i..].first_chunk() {
+        let x = u64::from_le_bytes(*word);
+        let found = less(x, b' ') | equal(x, b'"') | equal(x, b'\\') | equal(x, MARKER_LEAD);
+        if found != 0 {
+            return Some(i + found.trailing_zeros() as usize / 8);
+        }
+        i += 8;
+    }
+    (i..b.len()).find(|&i| b[i] < b' ' || matches!(b[i], b'"' | b'\\' | MARKER_LEAD))
+}
+
 // Go: jsonwire/encode.go:65 AppendQuote: copies runs of bytes that need no escape.
 fn append_json_quote_with(enc: &mut String, s: &str, replace_invalid: bool) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    // GO_STRING_MARKER (U+FDD0) is EF B7 90. 0xEF is always a lead byte.
-    const MARKER: &[u8] = "\u{FDD0}".as_bytes();
-    // PERF: most text needs no escape. A block of 64 bytes is tested at once:
-    // the fold has no exit, so it compiles to vector compares.
-    const BLOCK: usize = 64;
     let bytes = s.as_bytes();
     enc.reserve(s.len() + 2); // Go: slices.Grow(dst, len(src)+2)
     enc.push('"');
     let mut run = 0; // first byte not yet copied
-    let mut i = 0;
-    let mut tested = 0; // end of the last tested block
-    while i < bytes.len() {
-        if i >= tested {
-            tested = i + BLOCK;
-            if let Some(block) = bytes.get(i..tested)
-                && !block.iter().fold(false, |found, &b| {
-                    found | (b < 0x20) | (b == b'"') | (b == b'\\') | (b == MARKER[0])
-                })
-            {
-                i = tested;
-                continue;
-            }
-        }
+    let mut next = 0; // first byte not yet tested
+    while let Some(i) = next_escape(bytes, next) {
         let b = bytes[i];
         let escape = match b {
             b'"' => "\\\"",
@@ -1471,38 +1481,44 @@ fn append_json_quote_with(enc: &mut String, s: &str, replace_invalid: bool) {
             b'\n' => "\\n",
             b'\r' => "\\r",
             b'\t' => "\\t",
-            b if b < 0x20 => "\\u00",
-            b if b == MARKER[0] && bytes[i..].starts_with(MARKER) => "",
-            _ => {
-                i += 1;
+            MARKER_LEAD if !s[i..].starts_with('\u{FDD0}') => {
+                next = i + 1;
                 continue;
             }
+            MARKER_LEAD => "",
+            _ => "\\u00",
         };
         enc.push_str(&s[run..i]); // i is a char boundary: b is ASCII or a lead byte
         enc.push_str(escape);
-        if escape.is_empty() {
-            // The marker: same unit handling as the old code.
+        next = i + 1;
+        if b == MARKER_LEAD {
+            // A unit of the port form.
             let (unit, size) = go_unit_at(s, i);
+            next = i + size;
             match unit {
                 GoUnit::InvalidByte(_) | GoUnit::Surrogate(_) if replace_invalid => {
                     for _ in 0..unit.go_len() {
                         enc.push(char::REPLACEMENT_CHARACTER);
                     }
                 }
-                _ => enc.push_str(&s[i..i + size]),
+                _ => enc.push_str(&s[i..next]),
             }
-            i += size; // old code: skip c, then chars.next() when size > 3
-        } else {
-            if escape.len() > 2 {
-                enc.push(char::from(HEX[usize::from(b >> 4)]));
-                enc.push(char::from(HEX[usize::from(b & 0xF)]));
-            }
-            i += 1;
+        } else if escape.len() > 2 {
+            enc.push(char::from(HEX[usize::from(b >> 4)]));
+            enc.push(char::from(HEX[usize::from(b & 0xF)]));
         }
-        run = i;
+        run = next;
     }
     enc.push_str(&s[run..]);
     enc.push('"');
+}
+
+/// Whether the JSON text `s` has a U+FFFD, which `append_json_quote` also
+/// writes for text that is not valid, or a unit of the port form.
+#[must_use]
+pub fn has_replaced_text(s: &str) -> bool {
+    memchr::memchr_iter(MARKER_LEAD, s.as_bytes())
+        .any(|i| s[i..].starts_with([char::REPLACEMENT_CHARACTER, '\u{FDD0}']))
 }
 
 // Go: json/json.go:11 allowInvalid
