@@ -309,8 +309,7 @@ impl Checker {
 
     // Go: checker/flow.go:2047 getEffectsSignature
     pub fn get_effects_signature(&mut self, node: Node) -> SignatureId {
-        let links = self.signature_links(node);
-        let mut signature = links.effects_signature();
+        let mut signature = self.find_signature_links(node).effects_signature();
         if signature.is_nil() {
             // flowskip1 verify: an effect site (flow_skip.rs).
             self.flow_skip.effects += 1;
@@ -356,7 +355,7 @@ impl Checker {
             if !(signature.is_some() && self.has_type_predicate_or_never_return_type(signature)) {
                 signature = self.unknown_signature;
             }
-            links.set_effects_signature(signature);
+            self.signature_links(node).set_effects_signature(signature);
         }
         if signature == self.unknown_signature {
             return SignatureId::NIL;

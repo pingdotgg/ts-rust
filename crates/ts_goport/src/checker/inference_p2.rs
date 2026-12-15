@@ -300,7 +300,7 @@ impl Checker {
             );
             inferred_prop.set_declarations(prop.declarations());
             // Go reads the links of `inferredProp` (the left side) first.
-            let value_links = self.value_symbol_links(inferred_prop);
+            let value_links = self.new_value_symbol_links(inferred_prop);
             let name_type = self.value_symbol_links(prop).name_type();
             value_links.set_name_type(&self.heap, name_type);
             let links = self.reverse_mapped_symbol_links(inferred_prop);

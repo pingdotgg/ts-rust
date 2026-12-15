@@ -16,53 +16,27 @@ impl Checker {
         alias: TypeAliasId,
     ) -> TypeId {
         let t_object_flags = t.object_flags();
-        let declaration = if t_object_flags
-            .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
-        {
-            // Deferred type reference or instantiation expression
-            t.node()
-        } else {
-            t.symbol().declarations()[0]
-        };
-        let links = self.type_node_links(declaration);
-        let mut outer_type_parameters = links.outer_type_parameters();
-        let target = if t_object_flags.intersects(ObjectFlags::REFERENCE) {
+        let is_reference = t_object_flags.intersects(ObjectFlags::REFERENCE);
+        let target = if is_reference {
             // Deferred type reference
-            self.linked_type(declaration)
+            self.linked_type(t.node())
         } else if t_object_flags.intersects(ObjectFlags::INSTANTIATED) {
             t.target()
         } else {
             t
         };
+        // PERF: the target keeps the list of its declaration, so most calls
+        // do not read the symbol, the declaration and the links.
+        let mut outer_type_parameters = if is_reference {
+            List::NIL
+        } else {
+            target.instantiation_parameters()
+        };
         if outer_type_parameters.is_nil() {
-            // The first time an anonymous type is instantiated we compute and store a list of the type
-            // parameters that are in scope (and therefore potentially referenced). For type literals that
-            // aren't the right hand side of a generic type alias declaration we optimize by reducing the
-            // set of type parameters to those that are possibly referenced in the literal.
-            let mut type_parameters =
-                self.get_outer_type_parameters(declaration, true /*includeThisTypes*/);
-            if target.alias().type_arguments().is_empty() {
-                if t_object_flags
-                    .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
-                {
-                    type_parameters
-                        .retain(|&tp| self.is_type_parameter_possibly_referenced(tp, declaration));
-                } else if target
-                    .symbol()
-                    .flags()
-                    .intersects(SymbolFlags::METHOD | SymbolFlags::TYPE_LITERAL)
-                {
-                    let declarations = t.symbol().declarations();
-                    type_parameters.retain(|&tp| {
-                        declarations
-                            .iter()
-                            .any(|&d| self.is_type_parameter_possibly_referenced(tp, d))
-                    });
-                }
+            outer_type_parameters = self.outer_type_parameters_of_declaration(t, target);
+            if !is_reference {
+                target.set_instantiation_parameters(outer_type_parameters);
             }
-            // An empty list is not nil, so the walk runs once per declaration.
-            outer_type_parameters = self.list_non_nil(&type_parameters);
-            links.set_outer_type_parameters(outer_type_parameters);
         }
         if outer_type_parameters.is_empty() {
             return t;
@@ -160,6 +134,53 @@ impl Checker {
             }
         }
         result
+    }
+
+    /// The part of Go `getObjectTypeInstantiation` that finds the type
+    /// parameters of the declaration of `t`, whose target is `target`.
+    fn outer_type_parameters_of_declaration(&mut self, t: TypeId, target: TypeId) -> List<TypeId> {
+        let t_object_flags = t.object_flags();
+        let declaration = if t_object_flags
+            .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
+        {
+            // Deferred type reference or instantiation expression
+            t.node()
+        } else {
+            t.symbol().declarations()[0]
+        };
+        let links = self.type_node_links(declaration);
+        let mut outer_type_parameters = links.outer_type_parameters();
+        if outer_type_parameters.is_nil() {
+            // The first time an anonymous type is instantiated we compute and store a list of the type
+            // parameters that are in scope (and therefore potentially referenced). For type literals that
+            // aren't the right hand side of a generic type alias declaration we optimize by reducing the
+            // set of type parameters to those that are possibly referenced in the literal.
+            let mut type_parameters =
+                self.get_outer_type_parameters(declaration, true /*includeThisTypes*/);
+            if target.alias().type_arguments().is_empty() {
+                if t_object_flags
+                    .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
+                {
+                    type_parameters
+                        .retain(|&tp| self.is_type_parameter_possibly_referenced(tp, declaration));
+                } else if target
+                    .symbol()
+                    .flags()
+                    .intersects(SymbolFlags::METHOD | SymbolFlags::TYPE_LITERAL)
+                {
+                    let declarations = t.symbol().declarations();
+                    type_parameters.retain(|&tp| {
+                        declarations
+                            .iter()
+                            .any(|&d| self.is_type_parameter_possibly_referenced(tp, d))
+                    });
+                }
+            }
+            // An empty list is not nil, so the walk runs once per declaration.
+            outer_type_parameters = self.list_non_nil(&type_parameters);
+            links.set_outer_type_parameters(outer_type_parameters);
+        }
+        outer_type_parameters
     }
 
     // Go: checker/checker.go:22929 isTypeParameterPossiblyReferenced

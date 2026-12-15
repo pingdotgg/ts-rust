@@ -570,7 +570,7 @@ impl Checker {
             let parent = first_value_declaration.symbol().parent();
             result.set_parent(parent);
         }
-        let links = self.value_symbol_links(result);
+        let links = self.new_value_symbol_links(result);
         links.set_containing_type(&self.heap, containing_type);
         links.set_name_type(&self.heap, name_type);
         if prop_types.len() > 2 {
@@ -654,7 +654,7 @@ impl Checker {
         symbol.set_parent(source.parent());
         symbol.set_value_declaration(source.value_declaration());
         // Go reads the links of `symbol` before those of `source`.
-        let links = self.value_symbol_links(symbol);
+        let links = self.new_value_symbol_links(symbol);
         links.set_resolved_type(t);
         links.set_target(source);
         let source_name_type = self.value_symbol_links(source).name_type();
