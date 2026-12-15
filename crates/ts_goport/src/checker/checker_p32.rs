@@ -231,15 +231,28 @@ impl Checker {
             .iter()
             .position(|t| t.flags().intersects(TypeFlags::NEVER | TypeFlags::UNION));
         if let Some(union_index) = union_index {
+            // PERF: instantiations ask for the same cross product again
+            // (Sentry: 20,469 calls, 146 distinct). Go makes each text and
+            // looks its type up again, which finds the same types and makes
+            // no new one. So the map also keeps these results, but no error:
+            // Go reports it on each call.
+            let key = get_template_type_key(texts, types);
+            if let Some(&t) = self.template_literal_types.get(&key) {
+                return t;
+            }
             if !self.check_cross_product_union(types) {
                 return self.error_type;
             }
-            return self.map_type(types[union_index], &mut |c: &mut Checker, t: TypeId| {
+            let result = self.map_type(types[union_index], &mut |c: &mut Checker, t: TypeId| {
                 // Go: core.ReplaceElement(types, unionIndex, t)
                 let mut replaced = types.to_vec();
                 replaced[union_index] = t;
                 c.get_template_literal_type(texts, &replaced)
             });
+            if result != self.error_type {
+                self.template_literal_types.insert(key, result);
+            }
+            return result;
         }
         if types.contains(&self.wildcard_type) {
             return self.wildcard_type;
