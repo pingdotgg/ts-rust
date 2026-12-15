@@ -413,8 +413,9 @@ impl InferenceStack {
             let prev_entry = self.entries[prev as usize];
             if prev_entry.id == id {
                 entry.prev = prev;
+                // `inference_stack_ids` has made the heights.
                 entry.steps =
-                    prev_entry.steps + u32::from(t.id() >= self.types[prev as usize].id());
+                    prev_entry.steps + u32::from(t.number() >= self.types[prev as usize].number());
             }
         }
         self.types.push(t);
@@ -2668,13 +2669,13 @@ mod tests {
         let mut last = 0;
         for (&t, entry) in stack.types.iter().zip(&stack.entries) {
             if entry.id == probe {
-                if t.id() >= last {
+                if t.number() >= last {
                     count += 1;
                     if count >= max_depth {
                         return true;
                     }
                 }
-                last = t.id();
+                last = t.number();
             }
         }
         false

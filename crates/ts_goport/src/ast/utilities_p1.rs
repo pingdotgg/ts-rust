@@ -44,15 +44,21 @@ pub fn get_symbol_id(symbol: SymbolId) -> u64 {
 
 /// `id`, or for tests with `GOPORT_SCRAMBLE=<seed>` a random number for it
 /// (one to one, from 1 to 2^31 - 1).
+#[inline(always)]
 fn scrambled(id: u32) -> u32 {
-    static SEED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    let seed = *SEED.get_or_init(|| {
+    static SEED: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
         let seed = std::env::var("GOPORT_SCRAMBLE");
         seed.map_or(0, |seed| seed.parse().unwrap_or(0))
     });
-    if seed == 0 {
-        return id;
+    match *SEED {
+        0 => id,
+        seed => random_id(id, seed),
     }
+}
+
+#[cold]
+#[inline(never)]
+fn random_id(id: u32, seed: u32) -> u32 {
     let mix = |id: u32| {
         let mut x = (id ^ seed.wrapping_mul(0x9E37_79B9)) & !BLOCK_ID;
         for _ in 0..2 {

@@ -550,15 +550,24 @@ impl TypeId {
 
     // Go: checker/types.go:827 (*Type).Id
     /// The name of this type in keys, trace files and the API. Two types never
-    /// have the same one. It has no order: with heights it is the handle.
+    /// have the same one. It has no order: with heights it is the handle, or a
+    /// random number in a test (`SharedRules::place`).
     #[inline(always)]
     pub fn id(self) -> u32 {
         let number = self.number();
         if number.wrapping_sub(1) < Self::IS_HEIGHT - 1 {
             number
         } else {
-            self.bits()
+            self.id_from_handle()
         }
+    }
+
+    #[inline(never)]
+    fn id_from_handle(self) -> u32 {
+        if self.is_nil() {
+            return 0;
+        }
+        crate::checker::shared_rules::SharedRules::from_env().place(self.bits())
     }
 
     /// A new type of `kind`, all fields but the kind zero. Only the checker
