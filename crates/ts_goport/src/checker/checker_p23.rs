@@ -977,7 +977,7 @@ impl Checker {
                     args![symbol_string, type_string],
                 );
             }
-            self.end(frame);
+            self.end_known(frame, links.resolved_type());
         }
         self.get(links.resolved_type())
     }
