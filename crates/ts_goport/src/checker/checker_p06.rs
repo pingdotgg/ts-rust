@@ -1180,7 +1180,7 @@ impl Checker {
     pub fn check_import_attributes_expression(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let symbol = self.new_symbol(
                 SymbolFlags::OBJECT_LITERAL,
                 INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES,

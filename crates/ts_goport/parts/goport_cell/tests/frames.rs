@@ -544,6 +544,60 @@ fn threads_agree_on_the_values_of_random_programs() {
     }
 }
 
+/// Fact 0 has no mark that says "this is being computed". It asks for fact 1,
+/// which asks for fact 0 again. With one thread the outer computation of fact
+/// 0 is the last one that writes its value. So no thread may see the inner
+/// value, which only the unfinished fact 1 has given.
+#[test]
+fn a_value_does_not_go_out_inside_of_a_computation_of_the_same_place() {
+    const THREADS: usize = 4;
+    for _ in 0..if cfg!(miri) { 5 } else { 2_000 } {
+        let heap = Bump::new();
+        let slots: [Slot; 2] = std::array::from_fn(|_| Slot::alloc(&heap));
+        let start = Barrier::new(THREADS);
+        let run = || {
+            let heap = Bump::new();
+            let make = |number| {
+                let thing = Thing::alloc(&heap);
+                thing.set_number(number);
+                thing.bits()
+            };
+            let mut frames = Frames::<usize>::new(true);
+            start.wait();
+            frames.begin_place(1);
+            frames.begin();
+            frames.put_unfinished(2, 1, make(1));
+            if slots[0].word_fact().ready().is_none_or(Thing::is_nil) {
+                frames.begin_place(1);
+                assert_ne!(frames.get(2), 0);
+                let inner = make(100);
+                frames.put(1, 0, inner);
+                assert!(frames.end().is_none());
+                assert_eq!(frames.get(1), inner);
+                frames.put(2, 1, make(1));
+                assert!(frames.end().is_none(), "a part of fact 0 went out");
+            } else {
+                frames.end();
+            }
+            frames.put(1, 0, make(0));
+            let group = frames.end().map_or(Vec::new(), |group| group.values);
+            let mut writes: Vec<Write> = (group.iter())
+                .map(|it| slots[it.place].word_fact().with(Thing::of(it.value)))
+                .collect();
+            commit(&mut writes);
+            heap
+        };
+        // The heaps live as long as the values in the slots.
+        let _heaps: Vec<Bump> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..THREADS).map(|_| scope.spawn(run)).collect();
+            (threads.into_iter())
+                .map(|thread| thread.join().unwrap())
+                .collect()
+        });
+        assert_eq!(slots.map(|slot| slot.word().number()), [0, 1]);
+    }
+}
+
 /// A long run: see the start of the file.
 #[test]
 #[ignore = "it takes as long as you say"]

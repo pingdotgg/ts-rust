@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+use crate::checker::recheck::Call;
 use crate::prelude::*;
 use goport_cell::fact::Fact;
 use smallvec::SmallVec;
@@ -98,10 +100,18 @@ impl Checker {
         if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) && m.is_some() {
             new_mapper = self.combine_type_mappers(new_mapper, m);
         }
+        // PORT: Go sets the flags after the type is in its map. Other threads
+        // must not find it without them: they would compute them in another way.
         if target_object_flags.intersects(ObjectFlags::MAPPED) {
-            let frame = self.begin();
+            #[cfg(debug_assertions)]
+            self.note_call(
+                Instantiation(key),
+                Call::ObjectType(target, new_mapper, new_alias),
+            );
+            let frame = self.begin_fact(Instantiation(key));
             result = self.instantiate_mapped_type(target, new_mapper, new_alias);
-            result = self.finish(frame, Instantiation(key), result);
+            self.carry_type_variable_flags(result, &type_arguments);
+            self.finish(frame, Instantiation(key), result)
         } else {
             // No frame: the new type depends on its key only.
             result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
@@ -109,8 +119,13 @@ impl Checker {
             } else {
                 self.instantiate_anonymous_type(target, new_mapper, new_alias)
             };
-            result = self.set(Instantiation(key), result);
+            self.carry_type_variable_flags(result, &type_arguments);
+            self.set(Instantiation(key), result)
         }
+    }
+
+    /// The last part of Go `getObjectTypeInstantiation`.
+    fn carry_type_variable_flags(&mut self, result: TypeId, type_arguments: &[TypeId]) {
         if result.flags().intersects(TypeFlags::OBJECT_FLAGS_TYPE)
             && !result
                 .object_flags()
@@ -142,7 +157,6 @@ impl Checker {
                 result.add_object_flags(extra, self.has_frames());
             }
         }
-        result
     }
 
     /// The part of Go `getObjectTypeInstantiation` that finds the type
@@ -378,9 +392,14 @@ impl Checker {
             let slot = Instantiation(key);
             let mut result = self.get(slot);
             if result.is_nil() {
-                let frame = self.begin();
                 let new_mapper =
                     self.new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
+                #[cfg(debug_assertions)]
+                self.note_call(
+                    slot,
+                    Call::ConditionalType(t, new_mapper, for_constraint, alias),
+                );
+                let frame = self.begin_fact(slot);
                 let check_type = root.check_type();
                 let mut distribution_type = TypeId::NIL;
                 if root.is_distributive() {
@@ -1114,7 +1133,7 @@ impl Checker {
     pub fn get_type_from_this_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let t = self.get_this_type(node);
             linked = t;
             linked = self.finish(frame, NodeType(node), linked);
@@ -1162,7 +1181,7 @@ impl Checker {
         }
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let t = self.check_expression(node.literal());
             let resolved = self.get_regular_type_of_literal_type(t);
             linked = resolved;
@@ -1178,7 +1197,7 @@ impl Checker {
     ) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             // Deferred resolution of members is handled by resolveObjectTypeMembers
             let alias = self.get_alias_for_type_node(node);
             let sym = node.symbol();
@@ -1200,7 +1219,7 @@ impl Checker {
     pub fn get_type_from_indexed_access_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let object_type = self.get_type_from_type_node(node.object_type());
             let index_type = self.get_type_from_type_node(node.index_type());
             let potential_alias = self.get_alias_for_type_node(node);
@@ -1221,7 +1240,7 @@ impl Checker {
     pub fn get_type_from_type_operator_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let arg_type = node.type_();
             let resolved = match node.operator() {
                 SyntaxKind::KeyOfKeyword => {
@@ -1276,7 +1295,7 @@ impl Checker {
         // result and returns it, which is what Go reads back from the links.
         let cached = self.linked_type(node);
         if cached.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             // Cache both the resolved symbol and the resolved type. The resolved symbol is needed when we check the
             // type reference in checkTypeReferenceNode.
             // handle LS queries on the `const` in `x as const` by resolving to the type of `x`

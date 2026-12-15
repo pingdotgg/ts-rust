@@ -1574,6 +1574,8 @@ impl Checker {
     // PERF: out of line, so the cached hit needs no stack frame.
     #[inline(never)]
     fn get_resolved_symbol_slow(&mut self, node: Node) -> SymbolId {
+        // A name does not depend on what its reader has read before.
+        let frame = self.begin();
         let mut symbol = SymbolId::NIL;
         if !node_is_missing(node) {
             // PERF: the resolver builds the Go
@@ -1593,7 +1595,9 @@ impl Checker {
         } else {
             self.unknown_symbol
         };
-        self.link_symbol(node, resolved)
+        let resolved = self.link_symbol(node, resolved);
+        self.end(frame);
+        resolved
     }
 
     // Go: checker/checker.go:14171 getResolvedSymbolOrNil

@@ -1101,7 +1101,7 @@ impl Checker {
         if resolved.is_some() {
             return resolved;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(Members(t));
         let resolved = self.new_members(t);
         let flags = t.flags();
         let object_flags = t.object_flags();

@@ -43,7 +43,7 @@ impl Checker {
     pub fn get_type_from_named_tuple_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let resolved = if node.dot_dot_dot_token().is_some() {
                 self.get_type_from_rest_type_node(node)
             } else {
@@ -107,7 +107,7 @@ impl Checker {
     pub fn get_type_from_union_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -130,7 +130,7 @@ impl Checker {
     pub fn get_type_from_intersection_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let alias = self.get_alias_for_type_node(node);
             let nodes = node.types().nodes();
             let mut types: Vec<TypeId> = Vec::with_capacity(nodes.len());
@@ -169,7 +169,7 @@ impl Checker {
     pub fn get_type_from_template_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let spans = node.template_spans().nodes();
             let mut texts: Vec<String> = vec![String::new(); spans.len() + 1];
             let mut types: Vec<TypeId> = vec![TypeId::NIL; spans.len()];
@@ -208,7 +208,7 @@ impl Checker {
     pub fn get_type_from_conditional_type_node(&mut self, node: Node) -> TypeId {
         let mut resolved = self.linked_type(node);
         if resolved.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let check_type = self.get_type_from_type_node(node.check_type());
             let alias = self.get_alias_for_type_node(node);
             let mut outer_type_parameters =
@@ -689,7 +689,7 @@ impl Checker {
     pub fn get_type_from_infer_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let symbol = self.get_symbol_of_declaration(node.type_parameter());
             let resolved = self.get_declared_type_of_type_parameter(symbol);
             linked = resolved;
@@ -702,7 +702,7 @@ impl Checker {
     pub fn get_type_from_import_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             linked = self.get_type_from_import_type_node_worker(node);
             linked = self.finish(frame, NodeType(node), linked);
         }
@@ -1442,6 +1442,10 @@ impl Checker {
         ));
         if let Some(tracer) = self.tracer {
             tracer.record_type(t);
+        }
+        #[cfg(debug_assertions)]
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_type(t);
         }
     }
 

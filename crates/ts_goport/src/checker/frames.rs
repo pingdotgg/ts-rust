@@ -149,6 +149,23 @@ macro_rules! slot_kinds {
         }
 
         impl Place {
+            #[cfg(debug_assertions)]
+            pub(super) fn kind_name(self) -> &'static str {
+                match self {
+                    Self::Field(_) => "Field",
+                    $(Self::$kind(_) => stringify!($kind),)*
+                }
+            }
+
+            /// `Slot::store`, for `recheck_facts`.
+            #[cfg(debug_assertions)]
+            pub(super) fn store(self, c: &mut Checker, value: u32) {
+                match self {
+                    Self::Field(fact) => fact.init(value),
+                    $(Self::$kind(slot) => slot.store(c, Word::from_bits(value)),)*
+                }
+            }
+
             /// `Slot::load`, or 0.
             fn load(self, c: &Checker) -> u32 {
                 fn from<S: Slot>(slot: S, c: &Checker) -> u32 {
@@ -808,6 +825,18 @@ impl Checker {
         Frame(())
     }
 
+    /// As `begin`, for a fact whose computation can ask for the same fact again
+    /// and Go has no mark for that. Go computes it once more, and the value of
+    /// the outer computation comes last and stays. So the inner one is a part
+    /// of the outer one.
+    #[inline(always)]
+    pub(crate) fn begin_fact<S: Slot>(&mut self, slot: S) -> Frame {
+        if self.has_frames() {
+            self.frames.values.begin_place(slot.code());
+        }
+        Frame(())
+    }
+
     /// The computation ends with the value of the fact. Gives back the value
     /// that the slot has now, as `set`.
     #[inline(always)]
@@ -868,8 +897,47 @@ impl Checker {
         }
         for private in values {
             private.place.complete(self, private.value);
+            #[cfg(debug_assertions)]
+            self.note_final(private.place, private.code, true);
         }
         true
+    }
+
+    /// For `recheck_facts`.
+    #[cfg(debug_assertions)]
+    fn note_final(&mut self, place: Place, code: u64, in_group: bool) {
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_final(place, code, in_group);
+        }
+    }
+
+    /// For `recheck_facts`: `second` is dropped, because the slot has `first`.
+    #[cfg(debug_assertions)]
+    fn note_twice(&mut self, code: u64, first: u32, second: u32, in_group: bool) {
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_twice(code, first, second, in_group);
+        }
+    }
+
+    /// For `recheck_facts`: the arguments of the computation of a slot whose
+    /// key is a hash.
+    #[cfg(debug_assertions)]
+    pub(crate) fn note_call<S: Slot>(&mut self, slot: S, call: super::recheck::Call) {
+        if let Some(recheck) = &mut self.recheck {
+            recheck.note_call(slot.code(), call);
+        }
+    }
+
+    /// For `recheck_facts`: a statement whose private values nobody needs.
+    /// No other computation runs.
+    #[cfg(debug_assertions)]
+    pub(super) fn alone<T>(&mut self, compute: impl FnOnce(&mut Self) -> T) -> T {
+        let statement = self.frames.values.begin_statement(false);
+        let result = compute(self);
+        let _ = self.end_statement(statement);
+        self.frames.drop_private_values();
+        self.lose_memos();
+        result
     }
 
     /// The start of the first checker is over. Each checker of Go has these
@@ -883,6 +951,13 @@ impl Checker {
 
     #[cold]
     fn lose(&mut self, group: Group<Place>, head: Option<Place>) {
+        #[cfg(debug_assertions)]
+        for private in &group.values {
+            let first = private.place.load(self);
+            if first != 0 {
+                self.note_twice(private.code, first, private.value, true);
+            }
+        }
         // Else the caller goes on with the value of the other thread.
         if head.is_none_or(|head| head.load(self) == 0) {
             let known = (group.values.iter()).map(|private| private.place.load(self) != 0);
@@ -1072,6 +1147,8 @@ impl Checker {
         let known = self.get_final(slot);
         let values = &mut self.frames.values;
         if known.to_bits() != 0 && !values.has(slot.code()) {
+            #[cfg(debug_assertions)]
+            self.note_twice(slot.code(), known.to_bits(), value.to_bits(), true);
             return known;
         }
         values.put(slot.code(), slot.place(), value.to_bits());
@@ -1093,12 +1170,19 @@ impl Checker {
 
     #[inline(never)]
     fn publish_one<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
+        #[cfg(debug_assertions)]
+        if value.to_bits() != 0 {
+            self.note_final(slot.place(), slot.code(), false);
+        }
         // Go computes some facts each time (`check_property_access_...`), so
         // there can be a value for types that were not complete.
         if self.frames.values.may_have(slot.code()) {
             self.frames.values.drop_all(slot.code());
         }
-        slot.publish(self, value)
+        let winner = slot.publish(self, value);
+        #[cfg(debug_assertions)]
+        self.note_twice(slot.code(), winner.to_bits(), value.to_bits(), false);
+        winner
     }
 
     /// The fact has no value again, as when Go sets the slot to nil.

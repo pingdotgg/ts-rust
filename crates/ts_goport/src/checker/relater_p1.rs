@@ -356,6 +356,10 @@ pub struct Relation {
     store: Option<Arc<StoreResults>>,
     /// The results of this checker that `StoreResults::size` does not have.
     new_results: usize,
+    /// For `recheck_facts`: a key that has no result, and the result that it
+    /// gets then.
+    #[cfg(debug_assertions)]
+    pub(super) again: Option<(RelationKey, RelationComparisonResult)>,
 }
 
 /// The plain results that all checkers of a store have together.
@@ -455,6 +459,12 @@ impl Relation {
     // Go: checker/relater.go:102 Relation.get
     #[inline]
     pub fn get(&self, key: RelationKey) -> RelationComparisonResult {
+        #[cfg(debug_assertions)]
+        if let Some((again, result)) = self.again
+            && again == key
+        {
+            return result;
+        }
         match key {
             RelationKey::Plain(key) => self.get_plain(key),
             RelationKey::Generic(key) => self.generic.get(key).unwrap_or_default(),
@@ -484,6 +494,13 @@ impl Relation {
         key: RelationKey,
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
+        #[cfg(debug_assertions)]
+        if let Some((again, first)) = &mut self.again
+            && *again == key
+        {
+            *first = result;
+            return result;
+        }
         match key {
             RelationKey::Plain(key) => self.set_plain(key, result),
             RelationKey::Generic(key) => {

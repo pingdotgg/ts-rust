@@ -26,15 +26,15 @@
 //! In both cases the caches that keep values with their `low` must drop those
 //! that are not final.
 //!
+//! A statement that is lost many times runs with `keep`: all its values stay
+//! private, so it comes to an end.
+//!
 //! # Values that are never final
 //!
 //! A computation that stops at a limit or reports an error is never final. Its
 //! values are in no commit, so nobody would see that another thread has
 //! published other ones for the same places. The statement can then have read
 //! both: `first_mixed` finds that, and the statement is lost.
-//!
-//! A statement that is lost many times runs with `keep`: all its values stay
-//! private, so it comes to an end.
 //!
 //! # Without threads
 //!
@@ -94,6 +94,8 @@ struct Running {
     outer: Time,
     /// The number of private values that are older.
     older: usize,
+    /// The code of its place, or 0 (`begin_place`).
+    code: u64,
 }
 
 /// A statement between `begin_statement` and `end_statement`.
@@ -137,10 +139,17 @@ pub struct Frames<P> {
     /// The start of the newest computation.
     time: Time,
     running: Vec<Running>,
+    /// How many running computations have a code with this `mark`.
+    // PERF: almost always there is none, and nothing looks at `running`.
+    marks: [u16; 256],
     /// The private values, oldest first.
     privates: Vec<Private<P>>,
     /// The newest private value of each chain: its number from 1, or 0.
     heads: Vec<u32>,
+}
+
+fn mark(code: u64) -> usize {
+    (code.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56) as usize
 }
 
 impl<P: Copy + PartialEq> Frames<P> {
@@ -156,6 +165,7 @@ impl<P: Copy + PartialEq> Frames<P> {
             reads: Cell::new(0),
             time: if on { 0 } else { FINAL },
             running: Vec::new(),
+            marks: [0; 256],
             privates: Vec::new(),
             heads: vec![0; CHAINS],
         }
@@ -205,13 +215,49 @@ impl<P: Copy + PartialEq> Frames<P> {
     /// At the 4 billionth one.
     #[inline]
     pub fn begin(&mut self) {
+        self.begin_with(0);
+    }
+
+    #[inline]
+    fn begin_with(&mut self, code: u64) {
         self.time += 1;
         assert!(self.time != FINAL, "too many computations");
         self.running.push(Running {
             start: self.time,
             outer: self.low.replace(self.first_low),
             older: self.privates.len(),
+            code,
         });
+    }
+
+    /// As `begin`, for a computation of the place with this code that can ask
+    /// for the same place again. With one thread the outer computation is the
+    /// last one that writes the value. So the inner one is a part of it: its
+    /// value does not go out before.
+    ///
+    /// # Panics
+    ///
+    /// See `begin`.
+    pub fn begin_place(&mut self, code: u64) {
+        let outer = if self.marks[mark(code)] == 0 {
+            None
+        } else {
+            self.running.iter().find(|outer| outer.code == code)
+        };
+        let start = outer.map_or(FINAL, |outer| outer.start);
+        self.marks[mark(code)] += 1;
+        self.begin_with(code);
+        self.depends_on(start);
+    }
+
+    /// Takes the running computation from the stack.
+    #[inline]
+    fn pop(&mut self) -> Running {
+        let running = self.running.pop().expect("a computation runs");
+        if running.code != 0 {
+            self.marks[mark(running.code)] -= 1;
+        }
+        running
     }
 
     /// The start of the running computation.
@@ -232,11 +278,12 @@ impl<P: Copy + PartialEq> Frames<P> {
             start,
             outer,
             older,
-        } = self.running.pop().expect("a computation runs");
+            ..
+        } = self.pop();
         let low = self.low.replace(outer);
         if low == FINAL {
             debug_assert!(
-                self.privates[older..].iter().all(|made| made.low < start),
+                (self.privates[older..].iter()).all(|made| made.value == 0 || made.low < start),
                 "a statement has left a final value"
             );
             return None;
@@ -332,7 +379,8 @@ impl<P: Copy + PartialEq> Frames<P> {
             start,
             outer,
             mut older,
-        } = self.running.pop().expect("a statement runs");
+            ..
+        } = self.pop();
         let low = self.low.replace(outer);
         self.first_low = statement.outer_first_low;
         self.mixed = statement.outer_mixed;

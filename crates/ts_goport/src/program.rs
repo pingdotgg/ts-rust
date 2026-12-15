@@ -2716,13 +2716,12 @@ fn create_checkers() -> CheckerPool {
 
 /// True when the checkers of the current program are workers of a store
 /// (`checker/worker.rs`). Only when the check of the files is all that the
-/// process does with them: what comes after it (emit, declarations, build
-/// info) asks a checker about facts that a worker forgets with the file.
+/// process does with them: what comes after it (emit, build info) asks a
+/// checker about facts that a worker forgets with the file.
 pub(crate) fn uses_store() -> bool {
     let options = options();
     crate::fast_mode::store()
         && options.no_emit.is_true()
-        && !options.get_emit_declarations()
         && !options.is_incremental()
         // These print or collect what each checker does.
         && crate::tracing::get().is_none()
@@ -3253,7 +3252,7 @@ fn start_checker_group_do(
 /// (`emitter::program_emit::early_emit_options_allow`): an emit job goes to
 /// the checker of its file when it is sent. Loading thread only.
 pub(crate) fn checkers_share_files() -> bool {
-    crate::fast_mode::shares_files() && !options().no_check.is_true() && checker_count() > 1
+    crate::fast_mode::shares_files_among(checker_count()) && !options().no_check.is_true()
 }
 
 // ---------------------------------------------------------------------------

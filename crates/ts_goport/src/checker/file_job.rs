@@ -118,6 +118,10 @@ impl FileJob {
 impl Checker {
     /// The job of `file` starts.
     pub(crate) fn begin_file(&mut self, file: Node) {
+        #[cfg(debug_assertions)]
+        {
+            self.recheck = super::recheck::Recheck::new();
+        }
         let errors = self.start_errors.iter();
         self.job = FileJob::with_errors(errors.filter(|error| error.file == file));
     }

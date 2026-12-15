@@ -856,6 +856,7 @@ impl Checker {
             } else {
                 ObjectFlags::INTERFACE
             };
+            // Other threads must not see the type without its type parameters.
             let frame = self.begin();
             t = self.new_object_type(kind, symbol);
             self.set_unfinished(declared_type, t);

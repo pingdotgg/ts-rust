@@ -414,6 +414,8 @@ impl ResolvedMembers {
     #[inline]
     pub fn clear_weak_bits(self) {
         self.set_weak_known(false);
+        // `put_is_weak` does not clear it.
+        self.set_is_weak(false);
     }
 
     /// Sets the signatures and index infos.
