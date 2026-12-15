@@ -16,6 +16,7 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use crate::frontend::scanner::scanner_ls::get_scanner_for_source_file;
+use crate::frontend::scanner::scanner_p1::{TEXT_TO_KEYWORD, TEXT_TO_PUNCTUATION, text_to_keyword};
 use crate::gostd::strings::equal_fold_runes;
 use crate::gostd::unicode;
 use crate::prelude::*;
@@ -758,173 +759,6 @@ pub fn compare_booleans(a: bool, b: bool) -> i32 {
 // ---------------------------------------------------------------------------
 // scanner/scanner.go
 // ---------------------------------------------------------------------------
-
-/// Go `textToKeyword` map, in Go source order.
-static TEXT_TO_KEYWORD: &[(&str, SyntaxKind)] = &[
-    ("abstract", SyntaxKind::AbstractKeyword),
-    ("accessor", SyntaxKind::AccessorKeyword),
-    ("any", SyntaxKind::AnyKeyword),
-    ("as", SyntaxKind::AsKeyword),
-    ("asserts", SyntaxKind::AssertsKeyword),
-    ("assert", SyntaxKind::AssertKeyword),
-    ("bigint", SyntaxKind::BigIntKeyword),
-    ("boolean", SyntaxKind::BooleanKeyword),
-    ("break", SyntaxKind::BreakKeyword),
-    ("case", SyntaxKind::CaseKeyword),
-    ("catch", SyntaxKind::CatchKeyword),
-    ("class", SyntaxKind::ClassKeyword),
-    ("continue", SyntaxKind::ContinueKeyword),
-    ("const", SyntaxKind::ConstKeyword),
-    ("constructor", SyntaxKind::ConstructorKeyword),
-    ("debugger", SyntaxKind::DebuggerKeyword),
-    ("declare", SyntaxKind::DeclareKeyword),
-    ("default", SyntaxKind::DefaultKeyword),
-    ("defer", SyntaxKind::DeferKeyword),
-    ("delete", SyntaxKind::DeleteKeyword),
-    ("do", SyntaxKind::DoKeyword),
-    ("else", SyntaxKind::ElseKeyword),
-    ("enum", SyntaxKind::EnumKeyword),
-    ("export", SyntaxKind::ExportKeyword),
-    ("extends", SyntaxKind::ExtendsKeyword),
-    ("false", SyntaxKind::FalseKeyword),
-    ("finally", SyntaxKind::FinallyKeyword),
-    ("for", SyntaxKind::ForKeyword),
-    ("from", SyntaxKind::FromKeyword),
-    ("function", SyntaxKind::FunctionKeyword),
-    ("get", SyntaxKind::GetKeyword),
-    ("if", SyntaxKind::IfKeyword),
-    ("immediate", SyntaxKind::ImmediateKeyword),
-    ("implements", SyntaxKind::ImplementsKeyword),
-    ("import", SyntaxKind::ImportKeyword),
-    ("in", SyntaxKind::InKeyword),
-    ("infer", SyntaxKind::InferKeyword),
-    ("instanceof", SyntaxKind::InstanceOfKeyword),
-    ("interface", SyntaxKind::InterfaceKeyword),
-    ("intrinsic", SyntaxKind::IntrinsicKeyword),
-    ("is", SyntaxKind::IsKeyword),
-    ("keyof", SyntaxKind::KeyOfKeyword),
-    ("let", SyntaxKind::LetKeyword),
-    ("module", SyntaxKind::ModuleKeyword),
-    ("namespace", SyntaxKind::NamespaceKeyword),
-    ("never", SyntaxKind::NeverKeyword),
-    ("new", SyntaxKind::NewKeyword),
-    ("null", SyntaxKind::NullKeyword),
-    ("number", SyntaxKind::NumberKeyword),
-    ("object", SyntaxKind::ObjectKeyword),
-    ("package", SyntaxKind::PackageKeyword),
-    ("private", SyntaxKind::PrivateKeyword),
-    ("protected", SyntaxKind::ProtectedKeyword),
-    ("public", SyntaxKind::PublicKeyword),
-    ("override", SyntaxKind::OverrideKeyword),
-    ("out", SyntaxKind::OutKeyword),
-    ("readonly", SyntaxKind::ReadonlyKeyword),
-    ("require", SyntaxKind::RequireKeyword),
-    ("global", SyntaxKind::GlobalKeyword),
-    ("return", SyntaxKind::ReturnKeyword),
-    ("satisfies", SyntaxKind::SatisfiesKeyword),
-    ("set", SyntaxKind::SetKeyword),
-    ("source", SyntaxKind::SourceKeyword),
-    ("static", SyntaxKind::StaticKeyword),
-    ("string", SyntaxKind::StringKeyword),
-    ("super", SyntaxKind::SuperKeyword),
-    ("switch", SyntaxKind::SwitchKeyword),
-    ("symbol", SyntaxKind::SymbolKeyword),
-    ("this", SyntaxKind::ThisKeyword),
-    ("throw", SyntaxKind::ThrowKeyword),
-    ("true", SyntaxKind::TrueKeyword),
-    ("try", SyntaxKind::TryKeyword),
-    ("type", SyntaxKind::TypeKeyword),
-    ("typeof", SyntaxKind::TypeOfKeyword),
-    ("undefined", SyntaxKind::UndefinedKeyword),
-    ("unique", SyntaxKind::UniqueKeyword),
-    ("unknown", SyntaxKind::UnknownKeyword),
-    ("using", SyntaxKind::UsingKeyword),
-    ("var", SyntaxKind::VarKeyword),
-    ("void", SyntaxKind::VoidKeyword),
-    ("while", SyntaxKind::WhileKeyword),
-    ("with", SyntaxKind::WithKeyword),
-    ("yield", SyntaxKind::YieldKeyword),
-    ("async", SyntaxKind::AsyncKeyword),
-    ("await", SyntaxKind::AwaitKeyword),
-    ("of", SyntaxKind::OfKeyword),
-];
-
-/// Go `textToToken` punctuation entries. Go merges `textToKeyword` into the
-/// same map; lookups here check both tables.
-static TEXT_TO_PUNCTUATION: &[(&str, SyntaxKind)] = &[
-    ("{", SyntaxKind::OpenBraceToken),
-    ("}", SyntaxKind::CloseBraceToken),
-    ("(", SyntaxKind::OpenParenToken),
-    (")", SyntaxKind::CloseParenToken),
-    ("[", SyntaxKind::OpenBracketToken),
-    ("]", SyntaxKind::CloseBracketToken),
-    (".", SyntaxKind::DotToken),
-    ("...", SyntaxKind::DotDotDotToken),
-    (";", SyntaxKind::SemicolonToken),
-    (",", SyntaxKind::CommaToken),
-    ("<", SyntaxKind::LessThanToken),
-    (">", SyntaxKind::GreaterThanToken),
-    ("<=", SyntaxKind::LessThanEqualsToken),
-    (">=", SyntaxKind::GreaterThanEqualsToken),
-    ("==", SyntaxKind::EqualsEqualsToken),
-    ("!=", SyntaxKind::ExclamationEqualsToken),
-    ("===", SyntaxKind::EqualsEqualsEqualsToken),
-    ("!==", SyntaxKind::ExclamationEqualsEqualsToken),
-    ("=>", SyntaxKind::EqualsGreaterThanToken),
-    ("+", SyntaxKind::PlusToken),
-    ("-", SyntaxKind::MinusToken),
-    ("**", SyntaxKind::AsteriskAsteriskToken),
-    ("*", SyntaxKind::AsteriskToken),
-    ("/", SyntaxKind::SlashToken),
-    ("%", SyntaxKind::PercentToken),
-    ("++", SyntaxKind::PlusPlusToken),
-    ("--", SyntaxKind::MinusMinusToken),
-    ("<<", SyntaxKind::LessThanLessThanToken),
-    ("</", SyntaxKind::LessThanSlashToken),
-    (">>", SyntaxKind::GreaterThanGreaterThanToken),
-    (">>>", SyntaxKind::GreaterThanGreaterThanGreaterThanToken),
-    ("&", SyntaxKind::AmpersandToken),
-    ("|", SyntaxKind::BarToken),
-    ("^", SyntaxKind::CaretToken),
-    ("!", SyntaxKind::ExclamationToken),
-    ("~", SyntaxKind::TildeToken),
-    ("&&", SyntaxKind::AmpersandAmpersandToken),
-    ("||", SyntaxKind::BarBarToken),
-    ("?", SyntaxKind::QuestionToken),
-    ("??", SyntaxKind::QuestionQuestionToken),
-    ("?.", SyntaxKind::QuestionDotToken),
-    (":", SyntaxKind::ColonToken),
-    ("=", SyntaxKind::EqualsToken),
-    ("+=", SyntaxKind::PlusEqualsToken),
-    ("-=", SyntaxKind::MinusEqualsToken),
-    ("*=", SyntaxKind::AsteriskEqualsToken),
-    ("**=", SyntaxKind::AsteriskAsteriskEqualsToken),
-    ("/=", SyntaxKind::SlashEqualsToken),
-    ("%=", SyntaxKind::PercentEqualsToken),
-    ("<<=", SyntaxKind::LessThanLessThanEqualsToken),
-    (">>=", SyntaxKind::GreaterThanGreaterThanEqualsToken),
-    (
-        ">>>=",
-        SyntaxKind::GreaterThanGreaterThanGreaterThanEqualsToken,
-    ),
-    ("&=", SyntaxKind::AmpersandEqualsToken),
-    ("|=", SyntaxKind::BarEqualsToken),
-    ("^=", SyntaxKind::CaretEqualsToken),
-    ("||=", SyntaxKind::BarBarEqualsToken),
-    ("&&=", SyntaxKind::AmpersandAmpersandEqualsToken),
-    ("??=", SyntaxKind::QuestionQuestionEqualsToken),
-    ("@", SyntaxKind::AtToken),
-    ("#", SyntaxKind::HashToken),
-    ("`", SyntaxKind::BacktickToken),
-];
-
-/// Go `textToKeyword[text]`: returns `SyntaxKind::Unknown` (Go zero value)
-/// on a miss.
-// PERF: the ported scanner's copy is a match on the same table, which does
-// not hash the text.
-fn text_to_keyword(text: &str) -> SyntaxKind {
-    crate::frontend::scanner::scanner_p1::text_to_keyword(text)
-}
 
 // Go: scanner/scanner.go:2213 GetIdentifierToken
 pub fn get_identifier_token(str: &str) -> SyntaxKind {
@@ -1852,7 +1686,7 @@ mod tests {
     };
     use super::{
         LevenshteinBuffers, get_spelling_suggestion_for_strings,
-        get_spelling_suggestion_with_max_candidate_count, levenshtein_with_max,
+        get_spelling_suggestion_with_max_candidate_count, levenshtein_with_max, unicode,
     };
 
     /// Go (WTF-8) bytes of a rune, as Go `EncodeJSStringRune` writes it.
@@ -2643,17 +2477,13 @@ mod tests {
         }
     }
 
-    /// Every kind from FirstKeyword to LastKeyword has its text in both
-    /// keyword tables, as in Go `textToKeyword`. The LS keyword completions
+    /// Every kind from FirstKeyword to LastKeyword has its text in the
+    /// keyword table, as in Go `textToKeyword`. The LS keyword completions
     /// read each of these kinds through `token_to_string`, so a kind without
     /// text gives an item with an empty label.
     #[test]
     fn every_keyword_kind_has_its_text() {
-        use super::{SyntaxKind, TEXT_TO_KEYWORD, string_to_token, token_to_string};
-        assert_eq!(
-            TEXT_TO_KEYWORD,
-            crate::frontend::scanner::scanner_p1::TEXT_TO_KEYWORD
-        );
+        use super::{SyntaxKind, string_to_token, token_to_string};
         for i in SyntaxKind::FIRST_KEYWORD as u16..=SyntaxKind::LAST_KEYWORD as u16 {
             let kind = SyntaxKind::try_from(i).expect("keyword kind");
             let text = token_to_string(kind);
