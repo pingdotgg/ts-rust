@@ -700,8 +700,8 @@ impl TreeEncoder<'_> {
     fn visit(&mut self, node: Node) {
         let kind = node.kind();
         let data = self.node_data(node, kind);
-        let current_index =
-            self.add_entry(node, u32::from(kind.0), node.loc(), data, node.flags().0);
+        let flags = node.flags().without(NodeFlags::NOT_IN_GO);
+        let current_index = self.add_entry(node, u32::from(kind.0), node.loc(), data, flags.0);
         if let Some(index) = self.node_index_map.get_mut(&node) {
             *index = current_index;
         }

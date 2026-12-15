@@ -1320,6 +1320,10 @@ impl Checker {
 
     // Go: checker/checker.go:25524 getConditionalFlowTypeOfType
     pub fn get_conditional_flow_type_of_type(&mut self, t: TypeId, mut node: Node) -> TypeId {
+        // PERF: the loop finds something only in these two places.
+        if !may_be_in(node, NodeFlags::IN_TRUE_OR_MAPPED_TYPE) {
+            return t;
+        }
         let mut constraints: SmallVec<[TypeId; 4]> = SmallVec::new();
         let mut covariant = true;
         while node.is_some() && !is_statement(node) && !is_js_doc(node) {

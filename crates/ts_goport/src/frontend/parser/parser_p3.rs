@@ -263,6 +263,8 @@ impl<'a> Parser<'a> {
         self.identifier_count = self.identifier_count.wrapping_add(1);
         if text.0 == goport_cell::known!("await") {
             self.statement_has_await_identifier = true;
+        } else if text == "arguments" {
+            self.has_arguments_identifier = true;
         }
         self.factory.new_identifier_of(text)
     }
@@ -499,7 +501,11 @@ impl<'a> Parser<'a> {
                 self.parse_expected(SyntaxKind::QuestionToken);
             }
         }
-        let type_node = self.parse_type_annotation();
+        let type_node = self.do_in_context(
+            NodeFlags::IN_TRUE_OR_MAPPED_TYPE,
+            true,
+            Self::parse_type_annotation,
+        );
         self.parse_semicolon();
         let members = self.parse_list(ParsingContext::TypeMembers, &mut Self::parse_type_member);
         self.parse_expected(SyntaxKind::CloseBraceToken);
@@ -967,7 +973,11 @@ impl<'a> Parser<'a> {
         // We parse any expression (including a comma expression). But the grammar
         // says that only an assignment expression is allowed, so the grammar checker
         // will error if it sees a comma expression.
-        let expression = self.parse_expression_allow_in();
+        let expression = self.do_in_context(
+            NodeFlags::IN_TYPE_OR_PROPERTY,
+            true,
+            Self::parse_expression_allow_in,
+        );
         self.parse_expected(SyntaxKind::CloseBracketToken);
         let result = self.factory.new_computed_property_name(expression);
         self.finish_node(result, pos)
@@ -1153,7 +1163,11 @@ impl<'a> Parser<'a> {
     // Go: parser/parser.go:3651 parseTypeLiteral
     pub fn parse_type_literal(&mut self) -> Node {
         let pos = self.node_pos();
-        let members = self.parse_object_type_members();
+        let members = self.do_in_context(
+            NodeFlags::IN_TYPE_OR_PROPERTY,
+            true,
+            Self::parse_object_type_members,
+        );
         let node = self.factory.new_type_literal_node(members);
         self.finish_node(node, pos)
     }
@@ -1571,7 +1585,7 @@ impl<'a> Parser<'a> {
         let pos = self.node_pos();
         self.parse_expected(SyntaxKind::AtToken);
         let expression = self.do_in_context(
-            NodeFlags::DECORATOR_CONTEXT,
+            NodeFlags::DECORATOR_CONTEXT | NodeFlags::IN_TYPE_OR_PROPERTY,
             true,
             &mut Self::parse_decorator_expression,
         );

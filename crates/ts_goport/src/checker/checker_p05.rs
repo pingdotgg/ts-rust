@@ -1168,8 +1168,7 @@ impl Checker {
             if !t.signatures().is_empty() {
                 let result = self.new_object_type(ObjectFlags::ANONYMOUS, t.symbol());
                 result.set_object_flags(result.object_flags() | ObjectFlags::MEMBERS_RESOLVED);
-                result.set_members(self.get_members(t));
-                result.set_properties(self.get_properties(t));
+                result.share_members(t);
                 return result;
             }
         } else if t.flags().intersects(TypeFlags::INTERSECTION) {
@@ -1207,13 +1206,16 @@ impl Checker {
         }
         // PORT: Go iterates a map (random order); IndexMap keeps insertion order.
         let mut not_implemented_info: IndexMap<Node, MemberInfo> = IndexMap::new();
-        'base_property_check: for base_property in self.get_properties_of_type(base_type) {
-            let base = self.get_target_symbol(base_property);
+        // PERF: this needs the target of each member, and a member has the
+        // same target as the symbol that declares it.
+        let base_properties = self.lazy_properties_of_type(base_type);
+        'base_property_check: for (i, declared) in base_properties.declared().enumerate() {
+            let base = self.get_target_symbol(declared);
             if base.flags().intersects(SymbolFlags::PROTOTYPE) {
                 continue;
             }
             let base_name = base.name();
-            let base_symbol = self.get_property_of_object_type(t, base_name);
+            let base_symbol = self.get_declared_property_of_object_type(t, base_name);
             if base_symbol.is_nil() {
                 continue;
             }
@@ -1253,6 +1255,7 @@ impl Checker {
                             .get(&derived_class_decl)
                             .map(|info| info.missed_properties.clone())
                             .unwrap_or_default();
+                        let base_property = self.property_at(base_properties, i, declared);
                         missed_properties.push(self.symbol_to_string(base_property));
                         not_implemented_info.insert(
                             derived_class_decl,

@@ -581,7 +581,8 @@ impl Checker {
         let kept = CheckFlags::READONLY
             | CheckFlags::LATE
             | CheckFlags::OPTIONAL_PARAMETER
-            | CheckFlags::REST_PARAMETER;
+            | CheckFlags::REST_PARAMETER
+            | CheckFlags::PLAIN_DECLARATIONS;
         let result = self.new_symbol_ex(
             s.flags(),
             s.name(),

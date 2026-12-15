@@ -4003,6 +4003,8 @@ fn get_suggestion_diagnostics_with_checker(
     file_checker: &mut Checker,
     source_file: Node,
 ) -> Vec<Diagnostic> {
+    // `Checker::check_unmatched_js_doc_parameters` makes no suggestions there.
+    assert!(is_multi_program(), "suggestions in a one-program process");
     if skip_type_checking(source_file, false) {
         return Vec::new();
     }

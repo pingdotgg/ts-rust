@@ -114,6 +114,9 @@ pub struct SourceFileInfo {
     /// True when the parse made an enum declaration
     /// (`emitter::js_emit_needs_checker`). Not in Go.
     pub has_enum_declaration: bool,
+    /// True when the parse made an identifier with the text `arguments`
+    /// (`Checker::check_unmatched_js_doc_parameters`). Not in Go.
+    pub has_arguments_identifier: bool,
 }
 
 impl SourceFileInfo {

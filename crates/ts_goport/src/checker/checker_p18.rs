@@ -250,13 +250,21 @@ impl Checker {
         symbol: SymbolId,
         resolution_kind: MembersOrExportsResolutionKind,
     ) -> SymbolTable {
+        let is_static = resolution_kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS;
+        // PERF: only a dynamic name can be late-bound, and the binder saw all
+        // names. Then this does not read each member.
+        let has_dynamic_members = !symbol
+            .check_flags()
+            .intersects(CheckFlags::NO_DYNAMIC_MEMBERS);
+        if !is_static && !has_dynamic_members {
+            return self.combine_symbol_tables(symbol.members(), SymbolTable::NIL);
+        }
         let table = self
             .members_and_exports_links(symbol)
             .table(resolution_kind);
         let mut resolved = self.get(table);
         if resolved.is_nil() {
             let frame = self.begin();
-            let is_static = resolution_kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS;
             let mut early_symbols = symbol.exports();
             if !is_static {
                 early_symbols = symbol.members();
@@ -268,7 +276,12 @@ impl Checker {
             self.infer_memo.partial += 1;
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
-            for decl in symbol.declarations() {
+            let declarations = if has_dynamic_members {
+                symbol.declarations()
+            } else {
+                List::NIL
+            };
+            for decl in declarations {
                 for member in get_members_of_declaration(decl) {
                     if is_static == has_static_modifier(member) {
                         if self.has_late_bindable_name(member) {

@@ -728,7 +728,7 @@ impl Checker {
     // reads its `StructuredType`. Callers resolve members first as Go does.
     pub fn is_empty_resolved_type(&self, t: TypeId) -> bool {
         t != self.any_function_type
-            && !t.has_properties()
+            && t.properties().is_empty()
             && t.signatures().is_empty()
             && t.index_infos().is_empty()
     }
@@ -1199,10 +1199,10 @@ impl Checker {
         {
             origin = self.new_index_type(t, IndexFlags::NONE);
         }
-        let props = self.get_properties_of_type(t);
+        let props = self.lazy_properties_of_type(t);
         let index_infos = self.get_index_infos_of_type(t);
         let mut types: Vec<TypeId> = Vec::with_capacity(props.len() + index_infos.len());
-        for prop in props {
+        for prop in props.declared() {
             let prop_type = self.get_literal_type_from_property(prop, include, false);
             types.push(prop_type);
         }
@@ -1231,7 +1231,7 @@ impl Checker {
     ) -> TypeId {
         if include_non_public
             || !self
-                .get_declaration_modifier_flags_from_symbol(prop)
+                .get_accessibility_from_symbol(prop)
                 .intersects(ModifierFlags::NON_PUBLIC_ACCESSIBILITY_MODIFIER)
         {
             let late_bound = self.get_late_bound_symbol(prop);
@@ -1269,6 +1269,11 @@ impl Checker {
         if is_computed_property_name(name) {
             let t = self.check_computed_property_name(name);
             return self.get_regular_type_of_literal_type(t);
+        }
+        if is_identifier(name) {
+            // PERF: an identifier has its name, so this hashes no text. It is
+            // never `INTERNAL_SYMBOL_NAME_MISSING`.
+            return self.get_string_literal_type(name.text_name());
         }
         let property_name = get_property_name_for_property_name_node(name);
         if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {

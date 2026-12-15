@@ -64,7 +64,7 @@ impl Checker {
         // it has one or more properties and is of a partially inferable type.
         let string_type = self.string_type;
         if !(self.get_index_info_of_type(source, string_type).is_some()
-            || !self.get_properties_of_type(source).is_empty()
+            || !self.lazy_properties_of_type(source).is_empty()
                 && self.is_partially_inferable_type(source))
         {
             return TypeId::NIL;

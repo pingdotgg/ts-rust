@@ -363,6 +363,54 @@ pub fn debug_handle(name: &str, bits: u32, f: &mut std::fmt::Formatter<'_>) -> s
     write!(f, "{name}#{bits}")
 }
 
+// ── Column ────────────────────────────────────────────────────────────
+
+/// The elements of a `List`, or the values of a `NameMap` from which nothing
+/// is removed, in order.
+// PERF: a loop over it reads one word for each value, for both.
+#[derive(Clone, Copy)]
+pub struct Column<T> {
+    object: u32,
+    /// The bytes before the first value, and from one value to the next.
+    first: u32,
+    step: u32,
+    len: u32,
+    value: PhantomData<fn() -> T>,
+}
+
+impl<T: Word> Column<T> {
+    #[inline(always)]
+    pub(crate) fn new(object: u32, first: usize, step: usize, len: usize) -> Self {
+        Self {
+            object,
+            first: first as u32,
+            step: step as u32,
+            len: len as u32,
+            value: PhantomData,
+        }
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn len(self) -> usize {
+        self.len as usize
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    #[inline(always)]
+    pub fn iter(self) -> impl Iterator<Item = T> + Clone {
+        (0..self.len as usize).map(move |i| {
+            let offset = self.first as usize + i * self.step as usize;
+            T::from_bits(raw::load32(self.object, offset))
+        })
+    }
+}
+
 // ── List ──────────────────────────────────────────────────────────────
 
 /// Go `[]T` that is not written again after it is made, for a `T` that a
@@ -485,6 +533,15 @@ impl<T: Scalar> List<T> {
         }
         raw::store32(h, 0, n as u32);
         Self(h, PhantomData)
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn column(self) -> Column<T>
+    where
+        T: Word,
+    {
+        Column::new(self.0, Self::FIRST, T::SIZE, self.len())
     }
 
     /// The elements. Private, as the slice must not outlive the owner of the
