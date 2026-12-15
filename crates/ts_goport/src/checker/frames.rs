@@ -1059,6 +1059,15 @@ impl Frames {
     }
 }
 
+/// What `Checker::end_emit` needs of `begin_emit`.
+pub(crate) struct EmitStatement {
+    statement: Statement,
+    /// `FileJob::changes` at the start.
+    changes: u32,
+    /// `FileJob::visible` at the start.
+    visible: FxHashMap<Node, bool>,
+}
+
 // PERF: in exact mode each call here is one test and at most one store. What
 // frames need is in functions of its own, so the callers stay small. Such a
 // function has a path without a call for a value that is final at once: it
@@ -1555,6 +1564,32 @@ impl Checker {
             }
             Stats::add(|stats| &stats.undone_errors, self.job.undo(mark));
         }
+    }
+
+    /// `run_statement` in two parts, for the transforms of an emit: they borrow
+    /// the checker for each question. `round`: how many times they were lost.
+    pub(crate) fn begin_emit(&mut self, round: usize) -> EmitStatement {
+        if self.frames.values.is_idle() {
+            self.job.keep_changes();
+        }
+        self.job.emits = true;
+        EmitStatement {
+            changes: self.job.changes(),
+            visible: self.job.visible.clone(),
+            statement: self.frames.values.begin_statement(round == 10),
+        }
+    }
+
+    /// False when the statement is lost: the transforms must run again.
+    pub(crate) fn end_emit(&mut self, emit: EmitStatement) -> bool {
+        self.job.emits = false;
+        let is_good =
+            self.end_quiet_statement(&emit.statement) || !self.end_statement(emit.statement);
+        if !is_good {
+            self.job.undo(emit.changes);
+            self.job.visible = emit.visible;
+        }
+        is_good
     }
 
     /// False when the statement has read or left something that is not final.

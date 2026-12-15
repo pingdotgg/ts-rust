@@ -1284,7 +1284,7 @@ impl Checker {
                 // (because the const enum value will not be inlined), or if (2) the alias is an export
                 // of a const enum declaration that will be preserved.
                 // PERF: A marked alias needs no test: they have no effect, and one walks to the root.
-                if !self.find_alias_symbol_links(symbol).referenced()
+                if !self.is_alias_marked(symbol)
                     && (self.compiler_options.get_isolated_modules()
                         || self.compiler_options.should_preserve_const_enums()
                             && is_export_or_export_expression(location)
@@ -1300,14 +1300,28 @@ impl Checker {
         }
     }
 
+    /// Go `aliasSymbolLinks.Get(symbol).referenced`: the aliases after it are
+    /// marked, too.
+    // In a store another thread can have marked this one now, and not the
+    // aliases after it. The emit of a file needs all marks, so it only trusts
+    // the ones that it has made itself.
+    fn is_alias_marked(&self, symbol: SymbolId) -> bool {
+        if self.has_frames() && self.job.emits {
+            return self.job.marked_aliases.contains(&symbol);
+        }
+        self.find_alias_symbol_links(symbol).referenced()
+    }
+
     // When an alias symbol is referenced, we need to mark the entity it references as referenced and in turn repeat that until
     // we reach a non-alias or an exported entity (which is always considered referenced). We do this by checking the target of
     // the alias as an expression (which recursively takes us back here if the target references another alias).
     // Go: checker/checker.go:29448 markAliasSymbolAsReferenced
     pub fn mark_alias_symbol_as_referenced(&mut self, symbol: SymbolId) {
-        let links = self.alias_symbol_links(symbol);
-        if !links.referenced() {
-            links.set_referenced(true);
+        if !self.is_alias_marked(symbol) {
+            self.alias_symbol_links(symbol).set_referenced(true);
+            if self.has_frames() && self.job.emits {
+                self.job.marked_aliases.insert(symbol);
+            }
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_nil() {
                 panic!("Unexpected nil in markAliasSymbolAsReferenced");

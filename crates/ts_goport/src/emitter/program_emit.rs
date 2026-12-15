@@ -194,6 +194,12 @@ fn emit_results_with(
         target.force_dts_emit(),
         target.force_js_emit(),
     );
+    let files: Vec<_> = (source_files.iter())
+        .map(|&file| (file, target.clone()))
+        .collect();
+    if let Some(results) = emit_with_store(&files) {
+        return results;
+    }
     let pooled = start_emit_files_with_pool(&source_files, |_| target.clone(), wrap)
         .map(PendingPoolEmit::wait);
     match pooled {
@@ -821,8 +827,18 @@ fn transform_file(
 }
 
 impl FilePrint {
+    /// The context of the transforms, when nothing prints them.
+    fn into_context(self) -> Rc<EmitContext> {
+        EmitContext::from_print_tables(self.tables)
+    }
+
     /// Prints and writes the outputs, and frees the nodes of the transforms.
     fn run(self) -> EmitResult {
+        self.print().finish()
+    }
+
+    /// `run` without the end of the emit: the emitter can keep the outputs.
+    fn print(self) -> Emitter {
         let Self {
             mut emitter,
             outputs,
@@ -845,11 +861,69 @@ impl FilePrint {
                 }
             }
         }
-        let spare_memory = emitter.spare_memory.clone();
-        let result = emitter.finish();
-        spare_memory.end_emit_context(&emit_context);
-        result
+        emitter.spare_memory.end_emit_context(&emit_context);
+        emitter
     }
+}
+
+/// PORT: not in Go. A file whose outputs are printed and not written: the emit
+/// of a program with a store (`crate::program::file_jobs`).
+pub struct PrintedFile(Emitter);
+
+impl PrintedFile {
+    /// The transforms and the prints of `source_file`, in the job of the file
+    /// on a worker of the store.
+    // The transforms are a statement of the checker (`Checker::begin_emit`).
+    // When it is lost, the answers that they got can be wrong, so they run
+    // again.
+    pub(crate) fn new(source_file: Node, target: &EmitterOptions) -> Self {
+        let mut round = 0;
+        loop {
+            let emit = crate::program::with_worker_checker(|checker| checker.begin_emit(round));
+            let mut print = transform_file(source_file, target, None);
+            // A panic has left the statement open. It goes on in `print`.
+            if matches!(print.outputs.last(), Some(Transformed::Panicked(_)))
+                || crate::program::with_worker_checker(|checker| checker.end_emit(emit))
+            {
+                print.emitter.keep_outputs();
+                return Self(print.print());
+            }
+            target.spare_memory.end_emit_context(&print.into_context());
+            round += 1;
+        }
+    }
+
+    /// True when these are the outputs that an emit of the file with `target`
+    /// makes.
+    pub(crate) fn is_for(&self, target: &EmitterOptions) -> bool {
+        self.0.emit_only == target.emit_only && self.0.force_emit == target.force_emit
+    }
+
+    /// Writes the outputs, and ends the emit of the file.
+    fn write(self, target: &EmitterOptions) -> EmitResult {
+        self.0.write_kept(target.write_file.clone())
+    }
+}
+
+/// PORT: not in Go. The emit of `files` (each with its target) in a program
+/// with a store: the workers print the files that the jobs of the check have
+/// not printed, then they write all outputs. One result per file. None when the
+/// program has no store, or not any more: then nothing is written.
+fn emit_with_store(files: &[(Node, EmitterOptions)]) -> Option<Vec<EmitResult>> {
+    if !crate::program::uses_store() {
+        return None;
+    }
+    let printed = crate::program::print_files(files)?;
+    let targets: Vec<EmitterOptions> = files.iter().map(|(_, target)| target.clone()).collect();
+    let count = printed.len();
+    let files: Vec<_> = printed.into_iter().map(|file| Mutex::new(Some(file))).collect();
+    let write = move |at: usize| {
+        let file = files[at].lock().unwrap_or_else(PoisonError::into_inner).take();
+        file.expect("each file is written once").write(&targets[at])
+    };
+    Some(wait_emit_jobs(|| {
+        crate::program::run_on_workers(count, write)
+    }))
 }
 
 /// What the emit pool did in this process (`emit_pool_counts`).

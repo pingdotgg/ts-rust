@@ -61,6 +61,20 @@ pub struct Emitter {
     /// runs it (`program_emit`). Go runs it before the d.ts part, in the same
     /// emitter (`add_js_part`).
     pub js_part: Option<EmitPoolJob<EmitResult>>,
+    /// PORT: not in Go. The outputs that wait for `write_kept`
+    /// (`keep_outputs`).
+    kept: Option<Vec<Output>>,
+}
+
+/// One printed output of a file.
+struct Output {
+    file_name: String,
+    text: String,
+    /// The place of its source map comment. None for a source map.
+    source_map_url_pos: Option<i32>,
+    /// The name in the error of a failed write. For a source map it is the
+    /// file of which this is the map.
+    error_name: String,
 }
 
 // Go: compiler/emitter.go:57 declarationTransformer (#4712)
@@ -109,7 +123,23 @@ impl Emitter {
             write_file: target.write_file.clone(),
             spare_memory: target.spare_memory.clone(),
             js_part: None,
+            kept: None,
         }
+    }
+
+    /// PORT: not in Go. The outputs stay here until `write_kept`.
+    pub(super) fn keep_outputs(&mut self) {
+        self.kept = Some(Vec::new());
+    }
+
+    /// Writes the outputs that `keep_outputs` has kept, in Go's order, and ends
+    /// the emit of the file.
+    pub(super) fn write_kept(mut self, write_file: Option<WriteFile>) -> EmitResult {
+        self.write_file = write_file;
+        for output in self.kept.take().unwrap_or_default() {
+            self.write_output(output);
+        }
+        self.finish()
     }
 
     // Go: compiler/emitter.go:46 emitter.emit
@@ -499,28 +529,13 @@ impl Emitter {
 
             // Write the source map
             if !source_map_file_path.is_empty() {
-                let source_map = generator.borrow_mut().string();
-                // #4699: the source map write gets the source file too.
-                let result = self.write_text(
-                    source_map_file_path,
-                    &source_map,
-                    &mut WriteFileData {
-                        source_file: self.source_file,
-                        ..WriteFileData::default()
-                    },
-                );
-                match result {
-                    Err(err) => {
-                        self.emitter_diagnostics.add(new_compiler_diagnostic(
-                            diag::Could_not_write_file_0_Colon_1,
-                            args![js_file_path, err],
-                        ));
-                    }
-                    Ok(()) => self
-                        .emit_result
-                        .emitted_files
-                        .push(source_map_file_path.to_string()),
-                }
+                let text = generator.borrow_mut().string();
+                self.add_output(Output {
+                    file_name: source_map_file_path.to_string(),
+                    text,
+                    source_map_url_pos: None,
+                    error_name: js_file_path.to_string(),
+                });
             }
         } else {
             writer.write_line();
@@ -531,29 +546,45 @@ impl Emitter {
         if options.emit_bom.is_true() {
             text = add_utf8_byte_order_mark(text);
         }
+        self.add_output(Output {
+            file_name: js_file_path.to_string(),
+            text,
+            source_map_url_pos: Some(source_map_url_pos),
+            error_name: js_file_path.to_string(),
+        });
+    }
+
+    fn add_output(&mut self, mut output: Output) {
+        match &mut self.kept {
+            Some(kept) => {
+                output.text.shrink_to_fit();
+                kept.push(output);
+            }
+            None => self.write_output(output),
+        }
+    }
+
+    /// The writes of Go `printSourceFile`.
+    fn write_output(&mut self, output: Output) {
         let mut data = WriteFileData {
-            source_map_url_pos,
-            build_info: None,
-            diagnostics: self.emitter_diagnostics.get_diagnostics(),
-            skipped_dts_write: false,
+            // #4699: the source map write gets the source file too.
             source_file: self.source_file,
+            ..WriteFileData::default()
         };
-        let result = self.write_text(js_file_path, &text, &mut data);
-        let skipped_dts_write = data.skipped_dts_write;
-        match result {
+        if let Some(source_map_url_pos) = output.source_map_url_pos {
+            data.source_map_url_pos = source_map_url_pos;
+            data.diagnostics = self.emitter_diagnostics.get_diagnostics();
+        }
+        match self.write_text(&output.file_name, &output.text, &mut data) {
             Err(err) => {
                 self.emitter_diagnostics.add(new_compiler_diagnostic(
                     diag::Could_not_write_file_0_Colon_1,
-                    args![js_file_path, err],
+                    args![output.error_name, err],
                 ));
             }
-            Ok(()) => {
-                if !skipped_dts_write {
-                    self.emit_result
-                        .emitted_files
-                        .push(js_file_path.to_string());
-                }
-            }
+            // Go does not read the flag of a source map.
+            Ok(()) if data.skipped_dts_write && output.source_map_url_pos.is_some() => {}
+            Ok(()) => self.emit_result.emitted_files.push(output.file_name),
         }
     }
 

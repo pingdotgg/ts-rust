@@ -155,6 +155,12 @@ impl Checker {
         }
     }
 
+    /// The errors of the start that are in no file.
+    pub(crate) fn start_global_diagnostics(&self) -> Vec<Diagnostic> {
+        let errors = self.start_errors.iter();
+        errors.filter(|error| error.file.is_nil()).cloned().collect()
+    }
+
     /// The start is over, and this checker is a worker from now on.
     pub(crate) fn end_start(&mut self) {
         // The filters are for all workers, so they must be there now.

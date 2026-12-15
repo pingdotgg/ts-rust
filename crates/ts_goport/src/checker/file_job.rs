@@ -44,6 +44,16 @@ pub struct FileJob {
     /// Each list of statements is checked from its end
     /// (`Pass::is_same_backwards`).
     pub backwards: bool,
+    /// The outputs of the file are made now (`Checker::begin_emit`). Go does
+    /// that after the check of all files, so nobody sees an error of it.
+    pub emits: bool,
+    /// In a store: Go `DeclarationLinks.isVisible`. A name that another file
+    /// exports makes a declaration visible, and it must not depend on time if
+    /// this file sees that (`Checker::visibility`).
+    pub(super) visible: FxHashMap<Node, bool>,
+    /// In a store: the aliases that this emit has marked
+    /// (`Checker::mark_alias_symbol_as_referenced`).
+    pub(super) marked_aliases: FxHashSet<SymbolId>,
 }
 
 /// The step that takes back one change of a job.

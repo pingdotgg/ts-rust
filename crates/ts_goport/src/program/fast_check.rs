@@ -22,9 +22,11 @@ use std::cmp::Reverse;
 use std::collections::VecDeque;
 use std::sync::Condvar;
 
+use super::file_jobs::FileJobs;
 use super::file_queue::FileQueue;
 use super::*;
 use crate::checker::store_stats::Stats;
+use crate::emitter::program_emit::PrintedFile;
 use crate::gostd::slices::stable_sort_by;
 
 /// Checks one file with a checker.
@@ -184,10 +186,13 @@ pub(super) struct Pass {
     position: Vec<Option<usize>>,
     /// The work of each file.
     weights: Vec<u64>,
-    /// The declaration diagnostics follow (`noEmit` with `declaration`).
+    /// The declaration diagnostics follow (`noEmit` or `noEmitOnError` with
+    /// `declaration`).
     declarations: bool,
     /// The checkers are workers of one start.
     workers: bool,
+    /// The emit that follows the check of a file in its job.
+    pub(super) emit: Option<OfThreads<FileJobs<PrintedFile>>>,
     state: Mutex<State>,
     /// Signals that every file has its result, or `State::stopped`.
     done: Condvar,
@@ -273,6 +278,10 @@ impl Pass {
                 for &i in &all {
                     results[i] = None;
                 }
+                position.fill(None);
+                for &i in &all {
+                    position[files[i].file_index()] = Some(i);
+                }
                 FileQueue::fixed(all, files.len())
             } else {
                 FileQueue::new(all, weights.clone(), &imports, split.queues.len())
@@ -280,8 +289,10 @@ impl Pass {
             queues.clear();
         }
         Pass {
-            declarations: options().no_emit.is_true() && options().get_emit_declarations(),
+            declarations: (options().no_emit.is_true() || options().no_emit_on_error.is_true())
+                && options().get_emit_declarations(),
             workers,
+            emit: None,
             state: Mutex::new(State {
                 kept,
                 left: queues
@@ -388,6 +399,10 @@ impl Pass {
             let mut state = self.lock();
             state.panic = Some(panic);
             self.stop(&mut state);
+            drop(state);
+            if let Some(emit) = &self.emit {
+                emit.fail();
+            }
         }
     }
 
@@ -405,12 +420,16 @@ impl Pass {
                 self.check_file(me, checker, i, check, true);
             });
             self.check_declarations(file);
+            self.emit_file(file);
             with_checker_at(me, |checker| {
                 checker.end_file();
                 for other in &mut more {
                     std::mem::swap(checker, other);
                 }
             });
+        }
+        if let Some(emit) = &self.emit {
+            emit.run_rest(me, |file| self.position[file.file_index()].is_some());
         }
         // Their heaps hold objects that the others use.
         std::mem::forget(more);
@@ -422,6 +441,23 @@ impl Pass {
     fn check_declarations(&self, file: Node) {
         if self.declarations && !self.lock().has_errors {
             get_declaration_diagnostics_for_file(file);
+        }
+    }
+
+    /// Prints the outputs of `file` in its job, after its check.
+    fn emit_file(&self, file: Node) {
+        let Some(emit) = &self.emit else {
+            return;
+        };
+        let state = self.lock();
+        if state.stopped {
+            return;
+        }
+        // Then nothing is emitted (Go `HandleNoEmitOptions`).
+        let skip = state.has_errors && options().no_emit_on_error.is_true();
+        drop(state);
+        if !emit.run_in_job(file, skip) {
+            self.stop(&mut self.lock());
         }
     }
 
@@ -574,9 +610,11 @@ impl Pass {
         if self.workers {
             Stats::print();
         }
-        if !is_good {
+        drop(state);
+        if !is_good || (self.emit.as_ref()).is_some_and(|emit| !emit.wait()) {
             return None;
         }
+        let mut state = self.lock();
         let results = state.results.iter_mut();
         Some(
             results

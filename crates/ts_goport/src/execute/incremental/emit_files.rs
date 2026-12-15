@@ -228,16 +228,13 @@ impl<'a> EmitFilesHandler<'a> {
                 |handler| handler.send_emit_batch(&queued, options).wait(),
             )
         } else {
-            // Go `GetDeclarationDiagnostics(ctx, affectedFile)`. Send every
-            // job first, then wait for each in order.
-            let jobs: Vec<_> = queued
-                .iter()
-                .map(|&(.., affected_file)| send_declaration_diagnostics_job(affected_file))
-                .collect();
-            jobs.into_iter()
-                .map(|job| EmitResult {
+            // Go `GetDeclarationDiagnostics(ctx, affectedFile)`.
+            let files: Vec<Node> = queued.iter().map(|&(.., file)| file).collect();
+            get_declaration_diagnostics_by_file(&files)
+                .into_iter()
+                .map(|diagnostics| EmitResult {
                     emit_skipped: true,
-                    diagnostics: sort_and_deduplicate_diagnostics(job.wait()),
+                    diagnostics: sort_and_deduplicate_diagnostics(diagnostics),
                     ..EmitResult::default()
                 })
                 .collect()
