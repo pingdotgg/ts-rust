@@ -658,7 +658,8 @@ impl Checker {
             } else {
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE
-                        | RelationComparisonResult::REPORTS_UNRELIABLE);
+                        | RelationComparisonResult::REPORTS_UNRELIABLE
+                        | RelationComparisonResult::READS_ORDER);
                 if report_errors && entry.intersects(RelationComparisonResult::OVERFLOW) {
                     let source_string = self.type_to_string_exported(source);
                     let target_string = self.type_to_string_exported(target);
@@ -759,7 +760,7 @@ impl Checker {
             (maybe_start, save_expanding_flags, rb.expanding_flags)
         };
         let save_reliability_flags = self.reliability_flags;
-        self.reliability_flags = RelationComparisonResult::NONE;
+        self.reliability_flags = expanding_flags.reads_order();
         // Go `defer tr.Push(...)()` in the else branch: the event ends when
         // the function returns.
         let mut _trace: Option<crate::tracing::Pop> = None;
@@ -832,7 +833,8 @@ impl Checker {
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
             let mut rb = r.borrow_mut();
-            self.relation_of(rb.kind).borrow_mut().set(
+            self.set_relation(
+                rb.kind,
                 id,
                 RelationComparisonResult::FAILED | propagating_variance_flags,
             );
@@ -863,6 +865,12 @@ impl Checker {
                     RelationComparisonResult::SUCCEEDED | propagating_variance_flags,
                 );
                 rb.relation_count -= 1;
+            }
+            drop(relation);
+            if propagating_variance_flags.intersects(RelationComparisonResult::READS_ORDER) {
+                let keys = rb.maybe_keys[maybe_start..].iter();
+                self.relations_of_file
+                    .extend(keys.map(|&key| (rb.kind, key)));
             }
         } else if rb.maybe_keys.len() > maybe_start + 1 {
             // The relation gets no result for the pairs above the first one.

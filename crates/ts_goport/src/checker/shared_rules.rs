@@ -119,9 +119,24 @@ impl ExpandingFlags {
         ExpandingFlags(self.0 << 2)
     }
 
+    fn has_unsure(self) -> bool {
+        self.0 & (3 << 2) != 0
+    }
+
     /// Not in Go. `SOURCE` or `TARGET` is set only because it was unsure for
     /// too many levels (`Checker::nesting`).
     pub const CUT: ExpandingFlags = ExpandingFlags(16);
+
+    /// Not in Go. Another order of the types can give other flags
+    /// (`RelationComparisonResult::READS_ORDER`).
+    const READS_ORDER: ExpandingFlags = ExpandingFlags(32);
+
+    /// `RelationComparisonResult::READS_ORDER` when it is set here.
+    #[inline]
+    #[must_use]
+    pub fn reads_order(self) -> RelationComparisonResult {
+        RelationComparisonResult(u32::from(self.0 & Self::READS_ORDER.0) >> 3)
+    }
 
     /// True when only the files that were checked before decide if this is
     /// `BOTH`. The caller goes on, and a result that Go does not have with
@@ -131,6 +146,15 @@ impl ExpandingFlags {
     pub fn is_unsure(self) -> bool {
         self.0 > 3 && self.0 & 3 != 3 && (self.0 | self.0 >> 2) & 3 == 3
     }
+}
+
+impl RelationComparisonResult {
+    /// Not in Go. The result needed the order of types that another file can
+    /// make first, or a value that only this file asked for. It goes up to the
+    /// outer comparisons as `REPORTS_UNRELIABLE` does. Such a result is only
+    /// for the check of this file (`Checker::set_relation`): the check of only
+    /// the next file would find it with its own order.
+    pub const READS_ORDER: RelationComparisonResult = RelationComparisonResult(4);
 }
 
 impl InferencePriority {
@@ -323,6 +347,46 @@ impl Checker {
             t.set_resolved_base_constraint(constraint);
             t.set_base_constraint_depth(depth);
         }
+        for (kind, key) in std::mem::take(&mut self.relations_of_file) {
+            let mut relation = self.relation_of(kind).borrow_mut();
+            relation.set(key, RelationComparisonResult::NONE);
+        }
+        self.infer_memo.start_file();
+    }
+
+    /// Stores the result of a comparison (relater.go:3183 and 3206).
+    #[inline]
+    pub fn set_relation(
+        &mut self,
+        kind: RelationKind,
+        key: RelationKey,
+        result: RelationComparisonResult,
+    ) {
+        self.relation_of(kind).borrow_mut().set(key, result);
+        if result.intersects(RelationComparisonResult::READS_ORDER) {
+            self.relations_of_file.push((kind, key));
+        }
+    }
+
+    /// This file asked for the restrictive form of `t`, which is `result`
+    /// (checker.go:25064). When `t` has no other form, this takes its
+    /// distributive constraint away. What another file compared before still
+    /// has it.
+    #[cold]
+    #[inline(never)]
+    pub fn ask_restrictive_form(&mut self, t: TypeId, result: TypeId) {
+        if self.restrictive_in_file.insert(result)
+            && result == t
+            && t.flags().intersects(TypeFlags::CONDITIONAL)
+            && !self.is_of_this_file(t)
+        {
+            let constraint = t
+                .as_conditional_type()
+                .resolved_constraint_of_distributive();
+            if constraint.is_some() && constraint != self.no_constraint_type {
+                self.first_decides();
+            }
+        }
     }
 
     /// Did the check of the current file make `t`? A check of only this file
@@ -420,11 +484,11 @@ impl Checker {
         }
         let t = stack[stack.len() - 1];
         let nesting = match is_nested {
-            true if self.file_start == 0 => Nesting::Yes,
+            true if !self.shared_rules.nesting => Nesting::Yes,
             true => self.nesting(t, stack, max_depth),
             false => Nesting::No,
         };
-        match nesting {
+        let nested = match nesting {
             Nesting::Yes => side,
             Nesting::Cut => side | ExpandingFlags::CUT,
             Nesting::Unsure => side.unsure(),
@@ -438,7 +502,12 @@ impl Checker {
                 side.unsure()
             }
             Nesting::No => ExpandingFlags::NONE,
+        };
+        if is_nested && self.shared_rules.nesting || nested.has_unsure() {
+            self.reliability_flags |= RelationComparisonResult::READS_ORDER;
+            return nested | ExpandingFlags::READS_ORDER;
         }
+        nested
     }
 
     /// The end of the test for 10 levels of one conditional type
@@ -447,9 +516,10 @@ impl Checker {
     #[cold]
     #[inline(never)]
     pub fn is_nested_conditional(&mut self, stack: &[TypeId]) -> bool {
-        if self.file_start == 0 {
+        if !self.shared_rules.nesting {
             return true;
         }
+        self.reliability_flags |= RelationComparisonResult::READS_ORDER;
         let nesting = self.nesting(stack[stack.len() - 1], stack, 10);
         if matches!(nesting, Nesting::Unsure | Nesting::Cut) {
             self.first_decides();
@@ -481,6 +551,9 @@ impl Checker {
                 same.push(t);
             }
         }
+        if same.len() < max_depth {
+            return Nesting::No;
+        }
         let (mut lowest, mut highest) = (1, 1);
         // A type that is newer than one some steps before it: one of the steps
         // between them goes up.
@@ -492,7 +565,7 @@ impl Checker {
                 counted = i;
             }
         }
-        if same.is_empty() || highest < max_depth {
+        if highest < max_depth {
             Nesting::No
         } else if lowest >= max_depth {
             Nesting::Yes

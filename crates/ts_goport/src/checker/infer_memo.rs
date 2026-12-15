@@ -25,7 +25,8 @@
 //!   computation does much other work, only the work that reads the part is
 //!   not kept (`open_record`, `read`).
 //! - It made nothing in the heap, instantiated nothing, checked no
-//!   expression and set no reliability flag. All types, symbols, signatures,
+//!   expression and set no reliability flag of Go. With `READS_ORDER` it is
+//!   kept for the check of this file. All types, symbols, signatures,
 //!   mappers and their lists live in the heap. It took no type id either: a
 //!   kept union call takes one for the origin type that Go makes
 //!   (`UnionCalls`).
@@ -73,16 +74,20 @@ impl FlatKey for ActionKey {
 pub struct InferMemo {
     /// The key of a walk to the inferences after it (`push_inferences`). An
     /// empty list: it changed nothing.
-    walks: FxHashMap<Box<[u32]>, Box<[u32]>>,
+    walks: FxHashMap<Box<[u32]>, Walk>,
     /// The buffer of the last key of `walks`.
     key: Vec<u32>,
-    /// A call to the calls that its action made: a range of `calls`.
-    actions: ClearMap<ActionKey, (u32, u32)>,
+    /// A call to the calls that its action made: a range of `calls`, and
+    /// `READS_ORDER` or nothing.
+    actions: ClearMap<ActionKey, (u32, u32, RelationComparisonResult)>,
     calls: Vec<InferenceCall>,
     /// The runs of `calls` that are open.
     replays: u32,
     /// The `lazy::changes` of `walks` and `actions`.
     changes: u64,
+    /// One of `walks` or `actions` is only for this file
+    /// (`RelationComparisonResult::READS_ORDER`).
+    is_of_file: bool,
     /// Calls of `infer_from_types`.
     pub steps: u32,
     /// A checked expression can read and write any state.
@@ -95,7 +100,29 @@ pub struct InferMemo {
     asked: std::cell::Cell<u32>,
 }
 
+#[derive(Debug)]
+struct Walk {
+    after: Box<[u32]>,
+    /// `READS_ORDER` or nothing.
+    reads_order: RelationComparisonResult,
+}
+
 impl InferMemo {
+    /// The check of a new file begins.
+    pub fn start_file(&mut self) {
+        if std::mem::take(&mut self.is_of_file) {
+            self.clear();
+        }
+    }
+
+    fn clear(&mut self) {
+        self.walks.clear();
+        self.actions.clear();
+        if self.replays == 0 {
+            self.calls.clear();
+        }
+    }
+
     /// Notes that an action reads the inferences or changes the state of the
     /// walk.
     #[inline]
@@ -141,11 +168,7 @@ impl InferMemo {
         let changes = lazy::changes();
         if self.changes != changes {
             self.changes = changes;
-            self.walks.clear();
-            self.actions.clear();
-            if self.replays == 0 {
-                self.calls.clear();
-            }
+            self.clear();
         }
     }
 }
@@ -219,7 +242,8 @@ impl Checker {
         ]);
         let inferences = key.len();
         self.push_inferences(n, &mut key);
-        if let Some(after) = self.infer_memo.walks.get(&key[..]) {
+        if let Some(Walk { after, reads_order }) = self.infer_memo.walks.get(&key[..]) {
+            self.reliability_flags |= *reads_order;
             if !after.is_empty() {
                 let infos = &mut self.inference_contexts[n.index()].inferences;
                 let mut words = after.iter().copied();
@@ -246,14 +270,21 @@ impl Checker {
         self.infer_from_types(s, source, target);
         if self.infer_memo.steps.wrapping_sub(steps) >= MIN_STEPS
             && mark == self.infer_memo_mark()
-            && self.reliability_flags == RelationComparisonResult::NONE
+            && !self
+                .reliability_flags
+                .intersects(RelationComparisonResult::REPORTS_MASK)
         {
             let mut after = Vec::new();
             self.push_inferences(n, &mut after);
             if after[..] == key[inferences..] {
                 after.clear();
             }
-            self.infer_memo.walks.insert(key[..].into(), after.into());
+            let walk = Walk {
+                after: after.into(),
+                reads_order: self.reliability_flags,
+            };
+            self.infer_memo.is_of_file |= walk.reads_order != RelationComparisonResult::NONE;
+            self.infer_memo.walks.insert(key[..].into(), walk);
         }
         self.reliability_flags |= flags;
         self.infer_memo.key = key;
@@ -284,7 +315,8 @@ impl Checker {
         let caller = n.open_action.take();
         self.infer_memo.forget_changed();
         let action_key = ActionKey(key, action as usize);
-        if let Some((start, end)) = self.infer_memo.actions.get(&action_key) {
+        if let Some((start, end, reads_order)) = self.infer_memo.actions.get(&action_key) {
+            self.reliability_flags |= reads_order;
             self.infer_memo.replays += 1;
             // What the kept action read does not change before the last call:
             // only a computation that was open then can replace it, and that
@@ -303,12 +335,16 @@ impl Checker {
             n.open_action = Some(self.action_mark());
             action(self, n, key.source, key.target);
             if n.open_action == Some(self.action_mark())
-                && self.reliability_flags == RelationComparisonResult::NONE
+                && !self
+                    .reliability_flags
+                    .intersects(RelationComparisonResult::REPORTS_MASK)
             {
+                let reads_order = self.reliability_flags;
                 let memo = &mut self.infer_memo;
+                memo.is_of_file |= reads_order != RelationComparisonResult::NONE;
                 let first = memo.calls.len() as u32;
                 memo.calls.extend_from_slice(&n.calls[start..]);
-                let calls = (first, memo.calls.len() as u32);
+                let calls = (first, memo.calls.len() as u32, reads_order);
                 memo.actions.insert(action_key, calls);
             }
             n.calls.truncate(start);
