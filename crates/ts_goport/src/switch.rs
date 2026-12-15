@@ -1,7 +1,8 @@
 //! What a wasm module does not have, so that its code is not in the module:
 //! - the debug switches of the port: environment variables with a name that
 //!   starts with `GOPORT_`. On wasm each switch is a constant;
-//! - threads (`OfThreads`).
+//! - threads. Nothing can start one, so `Threads` and `OfThreads` have no
+//!   value on wasm: the compiler knows that no code that has one can run.
 
 /// The value of the switch `name`. `None` on wasm.
 #[inline]
@@ -28,25 +29,48 @@ macro_rules! read_once {
     };
 }
 
-/// An `Arc` of what the threads of a pool share. Nothing can start a thread
-/// on wasm, so the type has no value there: the compiler knows that no code
-/// for the pool can run.
+/// A field of a struct that only a program with threads makes.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy, Default)]
+pub struct Threads;
+
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy)]
+pub enum Threads {}
+
+#[cfg(target_family = "wasm")]
+impl Default for Threads {
+    fn default() -> Self {
+        unreachable!("wasm has no threads")
+    }
+}
+
+/// An `Arc` of what the threads of a pool share.
 #[cfg(not(target_family = "wasm"))]
 pub type OfThreads<T> = std::sync::Arc<T>;
 
 #[cfg(target_family = "wasm")]
 pub struct OfThreads<T> {
-    never: std::convert::Infallible,
+    never: Threads,
     data: std::marker::PhantomData<T>,
 }
 
 #[cfg(target_family = "wasm")]
 impl<T> OfThreads<T> {
-    /// # Panics
-    ///
-    /// Always.
     pub fn new(_: T) -> Self {
-        unreachable!("wasm has no threads")
+        Self::default()
+    }
+
+    pub fn ptr_eq(this: &Self, _: &Self) -> bool {
+        match this.never {}
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl<T> Default for OfThreads<T> {
+    fn default() -> Self {
+        let never = Threads::default();
+        match never {}
     }
 }
 

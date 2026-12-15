@@ -1,6 +1,7 @@
 //! Port of module/cache.go.
 
 use crate::frontend::prelude::*;
+use crate::switch::{OfThreads, Threads};
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -323,7 +324,7 @@ pub struct Caches {
 pub struct AheadLink {
     /// The answers of the resolve-ahead workers of this load. `None` when
     /// no worker runs; the load then only records its keys.
-    pub answers: Option<Arc<SharedResolutionCache>>,
+    pub answers: Option<OfThreads<SharedResolutionCache>>,
     /// Checks the calls of a worker answer for a key on the loader's file
     /// system and replays their side effects. False: a call gives another
     /// answer there, and the loader resolves the key itself.
@@ -341,6 +342,7 @@ pub struct AheadLink {
     /// The package scope of each directory that the load asked for, by
     /// directory (`Caches::package_scope_ahead`).
     pub scopes: RefCell<FxHashMap<String, Option<PackageScope>>>,
+    pub threads: Threads,
 }
 
 /// The keys of the previous load, which the resolve-ahead workers resolve
@@ -881,6 +883,7 @@ struct AheadThread {
     /// Whether a directory exists now on the worker's file system, with
     /// no log (`begin_ahead_thread`).
     directory_exists: Rc<dyn Fn(&str) -> bool>,
+    threads: Threads,
 }
 
 thread_local! {
@@ -912,6 +915,7 @@ pub fn begin_ahead_thread(
             package_jsons: FxHashMap::default(),
             kept,
             directory_exists,
+            threads: Threads::default(),
         });
     });
 }
@@ -1137,6 +1141,7 @@ pub struct WorkerPackageJsonReads {
     /// for its metadata (Go `loadSourceFileMetaData`, which the loader runs
     /// in Go): the lookups then carry their reads, for the loader's cache.
     pub attach: Cell<bool>,
+    threads: Threads,
 }
 
 /// The first read of one package.json by the parse workers of a load (Go
@@ -1263,7 +1268,7 @@ pub struct PackageJsonCacheEntry<'e> {
 /// A resolver's link to a `SharedResolutionCache`.
 #[derive(Clone)]
 pub struct SharedResolutionLink {
-    pub cache: Arc<SharedResolutionCache>,
+    pub cache: OfThreads<SharedResolutionCache>,
     /// True for a parse worker's resolver: it stores each answer it makes.
     /// The loader's resolver only reads, so its serial path does no extra
     /// copies.
@@ -1926,7 +1931,7 @@ mod tests {
             "{expected:?}"
         );
 
-        let shared = Arc::new(SharedResolutionCache::default());
+        let shared = OfThreads::new(SharedResolutionCache::default());
         std::thread::scope(|scope| {
             for names in NAMES.chunks(3) {
                 let link = SharedResolutionLink {

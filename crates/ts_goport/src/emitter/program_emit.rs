@@ -18,6 +18,7 @@ use crate::frontend::tspath::{Path, has_extension, path_is_relative, to_path};
 use crate::printer::emit_context::{ParseEmitNodes, PrintTables};
 use crate::program::EmitHost;
 use crate::sourcemap::generator::RawSourceMap;
+use crate::switch::Threads;
 
 // Go: compiler/program.go:1873 WriteFileData
 #[derive(Clone, Debug, Default)]
@@ -714,7 +715,11 @@ fn start_emit_files_with_pool(
         // First, so that the trees that wait take little memory.
         pool.send_first(move || wrap(&|| print.take().expect("a file prints once").run()))
     });
-    Some(PendingPoolEmit { jobs, checker })
+    Some(PendingPoolEmit {
+        jobs,
+        checker,
+        threads: Threads::default(),
+    })
 }
 
 /// wasm has one thread, so no emit pool.
@@ -732,6 +737,7 @@ struct PendingPoolEmit {
     /// The job of each file. `None`: its checker thread makes the job.
     jobs: Vec<Option<EmitPoolJob<EmitResult>>>,
     checker: PendingCheckerJobs<EmitPoolJob<EmitResult>>,
+    threads: Threads,
 }
 
 impl PendingPoolEmit {

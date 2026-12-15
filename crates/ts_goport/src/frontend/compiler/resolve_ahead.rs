@@ -35,6 +35,7 @@
 // the port's loader resolves on one thread (contract 10).
 
 use crate::frontend::prelude::*;
+use crate::switch::{OfThreads, Threads};
 use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -322,7 +323,7 @@ impl ResolveAhead {
                     known_files: Arc::default(),
                     closed: AtomicBool::new(false),
                     left: AtomicUsize::new(0),
-                    answers: Arc::new(SharedResolutionCache::default()),
+                    answers: OfThreads::new(SharedResolutionCache::default()),
                     view: host.view,
                     stats: Arc::default(),
                     config: config.clone(),
@@ -354,6 +355,7 @@ impl ResolveAhead {
             cursor: Cell::new(0),
             stats: Cell::new(AheadStats::default()),
             scopes: RefCell::default(),
+            threads: Threads::default(),
         });
         if mode() == Mode::Force
             && let Some((job, workers)) = job.as_ref().zip(Workers::get())
@@ -857,7 +859,7 @@ struct Job {
     closed: AtomicBool,
     /// The workers that left this job.
     left: AtomicUsize,
-    answers: Arc<SharedResolutionCache>,
+    answers: OfThreads<SharedResolutionCache>,
     view: WorkerView,
     /// The OS lookups of the workers, as the host's per-snapshot cache
     /// keeps the loader's.

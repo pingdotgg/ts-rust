@@ -12,6 +12,7 @@ use crate::contentmapper::{
 use crate::frontend::prelude::*;
 use crate::gostd::{GoError, errors};
 use crate::spanmap::{MappingError, MappingErrorKind};
+use crate::switch::OfThreads;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
@@ -84,7 +85,7 @@ pub struct FileLoader {
 
     /// The resolution cache that `resolver` shares with the parse workers
     /// (`SharedResolutionCache`), when the program shares one.
-    pub shared_resolution: Option<Arc<SharedResolutionCache>>,
+    pub shared_resolution: Option<OfThreads<SharedResolutionCache>>,
     /// The lookup logs of the worker answers that the load took
     /// (`FileLoad`), by the address of each log: each is noted once
     /// (`note_worker_logs`). The shared cache holds every such log during the
@@ -360,7 +361,8 @@ pub fn process_all_program_files(
                 by_root: loader.host.stat_cache().is_none(),
             });
             loader.shared_resolution = Some(shared);
-        } else if !single_threaded
+        } else if !cfg!(target_family = "wasm")
+            && !single_threaded
             && super::resolve_ahead::mode() != super::resolve_ahead::Mode::Off
             && workers_resolve_imports(&compiler_options)
             && !loader.opts.skip_module_resolution

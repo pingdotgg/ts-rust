@@ -2258,7 +2258,7 @@ struct WorkerResolveConfig {
     extra_extensions: Vec<String>,
     /// The cache that the loader's resolver reads (`FileLoader::shared_resolution`).
     /// `None`: the worker answers are only hints for the parse queue.
-    shared: Option<Arc<SharedResolutionCache>>,
+    shared: Option<OfThreads<SharedResolutionCache>>,
     /// The project references of the files in `redirects`: config name
     /// and options.
     references: Vec<(String, CompilerOptions)>,
@@ -2288,7 +2288,7 @@ impl WorkerResolveConfig {
     /// before the loader keeps it (`early_shared_resolution`).
     fn of_loader_with(
         loader: &FileLoader,
-        shared: Option<Arc<SharedResolutionCache>>,
+        shared: Option<OfThreads<SharedResolutionCache>>,
     ) -> Option<Self> {
         let options = loader.opts.config.compiler_options();
         // PORT: see `skip_module_resolution` and `create_module_resolver` in
@@ -2354,7 +2354,7 @@ impl WorkerResolveConfig {
             typings_location: String::new(),
             project_name: String::new(),
             extra_extensions: Vec::new(),
-            shared: Some(Arc::default()),
+            shared: Some(OfThreads::default()),
             references: Vec::new(),
             redirects: FxHashMap::default(),
             prep: load_prep_enabled(),
@@ -2365,7 +2365,7 @@ impl WorkerResolveConfig {
     /// fields and the same shared resolution cache.
     fn same(&self, other: &Self) -> bool {
         let shared = match (&self.shared, &other.shared) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (Some(a), Some(b)) => OfThreads::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
         shared
@@ -3108,7 +3108,9 @@ fn early_roots_enabled() -> bool {
 /// loader makes a new cache. When `parse` stops a pool that gave its cache
 /// here, it waits for the workers (`PrefetchPool::discard`).
 // PORT: not in Go (see `start_default_lib_prefetch`).
-pub(crate) fn early_shared_resolution(loader: &FileLoader) -> Option<Arc<SharedResolutionCache>> {
+pub(crate) fn early_shared_resolution(
+    loader: &FileLoader,
+) -> Option<OfThreads<SharedResolutionCache>> {
     EARLY_POOL.with(|early| {
         let mut early = early.borrow_mut();
         let pool = early.as_ref()?;
@@ -4215,7 +4217,7 @@ struct WorkerFs {
     /// The file system of the worker's resolver: it keeps the text of each
     /// package.json that it reads and the load has no read of yet
     /// (`note_worker_package_json_read`, `SharedResolutionCache::has_package_json_read`).
-    keep_package_jsons: Option<Arc<SharedResolutionCache>>,
+    keep_package_jsons: Option<OfThreads<SharedResolutionCache>>,
 }
 
 impl Fs for WorkerFs {

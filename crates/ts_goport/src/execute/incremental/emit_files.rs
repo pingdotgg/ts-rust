@@ -888,7 +888,7 @@ fn flush_writes(
     }
     let files: Vec<&mut [BufferedWrite]> =
         writes.chunk_by_mut(|a, b| a.source == b.source).collect();
-    let threads = if FLUSH_ON_THIS_THREAD.get() {
+    let threads = if FLUSH_ON_THIS_THREAD.get() || cfg!(target_family = "wasm") {
         1
     } else {
         MAX_FLUSH_THREADS
@@ -928,20 +928,24 @@ fn flush_writes(
             }
         }
     };
-    std::thread::scope(|scope| {
-        // Port-only threads: the caller writes too, so a thread that cannot
-        // start leaves its files to the threads that run (no exit, as for
-        // the parse and config prefetch threads).
-        for _ in 1..threads {
-            if std::thread::Builder::new()
-                .spawn_scoped(scope, &work)
-                .is_err()
-            {
-                break;
-            }
-        }
+    if threads == 1 {
         work();
-    });
+    } else {
+        std::thread::scope(|scope| {
+            // Port-only threads: the caller writes too, so a thread that cannot
+            // start leaves its files to the threads that run (no exit, as for
+            // the parse and config prefetch threads).
+            for _ in 1..threads {
+                if std::thread::Builder::new()
+                    .spawn_scoped(scope, &work)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            work();
+        });
+    }
     let failures = failures
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
