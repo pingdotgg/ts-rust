@@ -657,7 +657,6 @@ impl Checker {
             {
                 // We are elaborating errors and the cached result is a failure not due to a comparison overflow,
                 // so we will do the comparison again to generate an error message.
-                self.forget_private(Related(kind, id));
             } else {
                 self.reliability_flags |= entry
                     & (RelationComparisonResult::REPORTS_UNMEASURABLE
