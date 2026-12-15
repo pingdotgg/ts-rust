@@ -979,13 +979,50 @@ impl Checker {
 
     // Go: checker/checker.go:13866 isConstContext
     pub fn is_const_context(&mut self, node: Node) -> bool {
+        self.is_const_context_ex(node, &mut None)
+    }
+
+    // PERF: Go walks up again from each child of an object or array literal.
+    // Here the entry of the literal keeps the answer.
+    fn is_const_context_ex(
+        &mut self,
+        node: Node,
+        contextual_type: &mut Option<TypeId>,
+    ) -> bool {
+        let popped = &self.popped_contextual_info;
+        if popped.node == node && popped.is_settled && popped.is_const_context.is_some() {
+            return popped.is_const_context == Some(true);
+        }
+        let Some(index) = self.cached_contextual_info(node) else {
+            return self.is_const_context_worker(node, contextual_type);
+        };
+        if let Some(answer) = self.contextual_infos[index].is_const_context {
+            return answer;
+        }
+        let effects = self.effects();
+        let answer = self.is_const_context_worker(node, contextual_type);
+        if self.effects() == effects {
+            self.contextual_infos[index].is_const_context = Some(answer);
+        }
+        answer
+    }
+
+    /// Sets `contextual_type` when it gets the contextual type of `node`, and
+    /// the next request would give the same (see `effects`).
+    fn is_const_context_worker(
+        &mut self,
+        node: Node,
+        contextual_type: &mut Option<TypeId>,
+    ) -> bool {
         let parent = node.parent();
         if is_const_assertion(parent) || is_inline_import_attributes(node) {
             return true;
         }
         if self.is_valid_const_assertion_argument(node) {
-            let contextual_type = self.get_contextual_type(node, ContextFlags::NONE);
-            if self.is_const_type_variable(contextual_type, 0) {
+            let effects = self.effects();
+            let t = self.get_contextual_type(node, ContextFlags::NONE);
+            *contextual_type = (self.effects() == effects).then_some(t);
+            if self.is_const_type_variable(t, 0) {
                 return true;
             }
         }
@@ -1466,12 +1503,17 @@ impl Checker {
         check_mode: CheckMode,
     ) -> TypeId {
         let t = self.check_expression_ex(node, check_mode);
-        if self.is_const_context(node) {
+        // PERF: Go gets the contextual type of a literal in isConstContext and here again.
+        let mut contextual_type = None;
+        if self.is_const_context_ex(node, &mut contextual_type) {
             self.get_regular_type_of_literal_type(t)
         } else if checker_is_type_assertion(node) {
             t
         } else {
-            let contextual_type = self.get_contextual_type(node, ContextFlags::NONE);
+            let contextual_type = match contextual_type {
+                Some(t) => t,
+                None => self.get_contextual_type(node, ContextFlags::NONE),
+            };
             let instantiated =
                 self.instantiate_contextual_type(contextual_type, node, ContextFlags::NONE);
             self.get_widened_literal_like_type_for_contextual_type(t, instantiated)

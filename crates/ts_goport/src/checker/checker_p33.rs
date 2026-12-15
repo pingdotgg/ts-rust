@@ -1215,7 +1215,31 @@ impl Checker {
     // Return the contextual type for a given expression node. During overload resolution, a contextual type may temporarily
     // be "pushed" onto a node using the contextualType property.
     // Go: checker/checker.go:31330 getApparentTypeOfContextualType
+    // PERF: Go computes it again for each child of an object or array literal.
+    // Here the entry of the literal keeps it.
     pub fn get_apparent_type_of_contextual_type(
+        &mut self,
+        node: Node,
+        context_flags: ContextFlags,
+    ) -> TypeId {
+        let Some(index) = self
+            .cached_contextual_info(node)
+            .filter(|_| context_flags == ContextFlags::NONE)
+        else {
+            return self.get_apparent_type_of_contextual_type_worker(node, context_flags);
+        };
+        let mut t = self.contextual_infos[index].apparent_type;
+        if t.is_nil() {
+            let effects = self.effects();
+            t = self.get_apparent_type_of_contextual_type_worker(node, context_flags);
+            if self.effects() == effects {
+                self.contextual_infos[index].apparent_type = t;
+            }
+        }
+        t
+    }
+
+    fn get_apparent_type_of_contextual_type_worker(
         &mut self,
         node: Node,
         context_flags: ContextFlags,

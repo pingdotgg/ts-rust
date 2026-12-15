@@ -53,19 +53,64 @@ impl Checker {
 
     // Go: checker/checker.go:31516 pushCachedContextualType
     pub fn push_cached_contextual_type(&mut self, node: Node) {
+        let effects = self.effects();
         let t = self.get_contextual_type(node, ContextFlags::NONE);
         self.push_contextual_type(node, t, true /*isCache*/);
+        let is_settled = self.effects() == effects;
+        self.contextual_infos.last_mut().unwrap().is_settled = is_settled;
     }
 
     // Go: checker/checker.go:31520 pushContextualType
     pub fn push_contextual_type(&mut self, node: Node, t: TypeId, is_cache: bool) {
-        self.contextual_infos
-            .push(ContextualInfo { node, t, is_cache });
+        self.contextual_infos.push(ContextualInfo {
+            node,
+            t,
+            is_cache,
+            ..Default::default()
+        });
+        self.popped_contextual_info = ContextualInfo::default();
     }
 
     // Go: checker/checker.go:31524 popContextualType
     pub fn pop_contextual_type(&mut self) {
-        self.contextual_infos.pop();
+        let info = self.contextual_infos.pop().unwrap_or_default();
+        self.popped_contextual_info = if info.is_cache {
+            info
+        } else {
+            ContextualInfo::default()
+        };
+    }
+
+    /// PERF, not in Go: what an evaluation can make, count or fail to cache.
+    /// When this is equal before and after an evaluation, the evaluation read
+    /// only settled data: with the same contextual types and inference
+    /// contexts on the stacks, the next one gives the same answer and has no
+    /// effect. So it does not have to run.
+    #[inline]
+    pub(crate) fn effects(&self) -> ([u32; 5], u64) {
+        (
+            [
+                self.type_count,
+                self.symbol_count,
+                self.signature_count,
+                self.total_instantiation_count,
+                self.flow_invocation_count as u32,
+            ],
+            // A type resolution that found a circularity moves this mark.
+            self.const_type_variable_memo.mark,
+        )
+    }
+
+    /// PERF, not in Go: the index of the cached entry of `node`, when the
+    /// stacks are as they were at its push: nothing is above it but the cached
+    /// entry of a child that is checked now.
+    pub(crate) fn cached_contextual_info(&self, node: Node) -> Option<usize> {
+        let infos = &self.contextual_infos;
+        (0..infos.len())
+            .rev()
+            .take(2)
+            .take_while(|&i| infos[i].is_cache)
+            .find(|&i| infos[i].node == node)
     }
 
     // Go: checker/checker.go:31530 findContextualNode

@@ -681,6 +681,11 @@ impl Checker {
         if index >= 0 {
             return self.contextual_infos[index as usize].t;
         }
+        // PERF: Go gets the type of an object or array literal again after its check.
+        let popped = &self.popped_contextual_info;
+        if popped.node == node && popped.is_settled && context_flags == ContextFlags::NONE {
+            return popped.t;
+        }
         let parent = node.parent();
         if parent.is_nil() {
             // An API client can ask for the source file. Go reads `parent.Kind`.

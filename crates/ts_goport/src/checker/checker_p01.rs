@@ -70,6 +70,11 @@ pub struct ContextualInfo {
     pub node: Node,
     pub t: TypeId,
     pub is_cache: bool,
+    /// PERF, not in Go: the answers of a cached entry that can be given
+    /// again (see `Checker::effects`). `is_settled` is true when `t` is one.
+    pub is_settled: bool,
+    pub is_const_context: Option<bool>,
+    pub apparent_type: TypeId,
 }
 
 // InferenceContextInfo
@@ -1111,6 +1116,9 @@ pub struct Checker {
     pub flow_node_post_super: FxHashMap<FlowNodeId, bool>,
     pub renamed_binding_elements_in_types: Vec<Node>,
     pub contextual_infos: Vec<ContextualInfo>,
+    /// PERF, not in Go: the cached entry that the last change of
+    /// `contextual_infos` popped, or the zero value.
+    pub popped_contextual_info: ContextualInfo,
     pub inference_context_infos: Vec<InferenceContextInfo>,
     pub awaited_type_stack: Vec<TypeId>,
     pub reverse_mapped_source_stack: Vec<TypeId>,
@@ -1537,6 +1545,7 @@ impl Checker {
             flow_node_post_super: FxHashMap::default(),
             renamed_binding_elements_in_types: Vec::new(),
             contextual_infos: Vec::new(),
+            popped_contextual_info: ContextualInfo::default(),
             inference_context_infos: Vec::new(),
             awaited_type_stack: Vec::new(),
             reverse_mapped_source_stack: Vec::new(),
