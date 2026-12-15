@@ -446,7 +446,6 @@ impl FinishPanic {
         if let Some(panic) = payload.downcast_ref::<crate::core::GoPanic>() {
             return FinishPanic::Go(crate::core::GoPanic {
                 message: panic.message.clone(),
-                go_type: panic.go_type,
                 repanicked: panic.repanicked,
                 recovered_before: panic.recovered_before.clone(),
                 fault_address: panic.fault_address,
