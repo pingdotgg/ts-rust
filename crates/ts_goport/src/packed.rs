@@ -32,6 +32,10 @@ pub static LOCALE_PARSE_TABLES: &[u8] =
 pub static LOCALE_MATCH_TABLES: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/locale_match.bin"));
 
+/// The subtags of a language tag, for `locale/valid.rs`, packed.
+#[cfg(any(test, target_family = "wasm"))]
+pub static KNOWN_SUBTAGS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/known_subtags.bin"));
+
 /// The lines of `effect/rules/outdated_api_db.txt` that have a hint, packed.
 pub static OUTDATED_APIS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/outdated_apis.bin"));
 

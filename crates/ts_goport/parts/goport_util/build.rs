@@ -12,7 +12,8 @@
 //!   `src/frontend/scanner/unicode_property_names.rs`, for
 //!   `src/frontend/scanner/unicode_properties.rs`.
 //! - `locale_parse.bin` and `locale_match.bin`: the tables of
-//!   `src/locale/tables.rs`, for `src/locale.rs`.
+//!   `src/locale/tables.rs`, for `src/locale.rs`. `known_subtags.bin` has only
+//!   which subtags there are, for `src/locale/valid.rs`.
 //! - `outdated_apis.bin`: `src/effect/rules/outdated_api_db.txt`, for
 //!   `src/effect/rules/outdated_api_db.rs`.
 //! - `norm_nfc.bin` and `norm_nfkc.bin`: the tables of
@@ -383,13 +384,22 @@ fn pack_locale_tables() {
     use locale_tables::*;
     rerun_if_changed("locale/tables.rs");
     let mut out = Vec::new();
-    for table in [LANG, SCRIPT, REGION_ISO, LANG_NO_INDEX, SUPPRESS_SCRIPT] {
+    for table in [
+        LANG,
+        SCRIPT,
+        REGION_ISO,
+        LANG_NO_INDEX,
+        ALT_LANG_ISO3,
+        ALT_REGION_ISO3,
+        SUPPRESS_SCRIPT,
+    ] {
         write_bytes(&mut out, table);
     }
     write_rows(&mut out, ALIAS_MAP, |&(from, to)| [from, to]);
     write_rows(&mut out, ALIAS_TYPES, |&kind| [kind as u16]);
     write_rows(&mut out, M49, |&code| [code as u16]);
     write_rows(&mut out, FROM_M49, |&code| [code]);
+    write_rows(&mut out, M49_INDEX, |&index| [index]);
     write_int(&mut out, VARIANT_INDEX.len());
     for &(variant, index) in VARIANT_INDEX {
         write_text(&mut out, variant);
@@ -417,6 +427,63 @@ fn pack_locale_tables() {
         [a, b, c.into(), d.into(), distance.into()]
     });
     write_out("locale_match.bin", &pack(&out));
+
+    pack_known_subtags();
+}
+
+/// Packs the subtags that Go knows, for `src/locale/valid.rs`: the languages,
+/// the scripts and the regions as numbers, and the variants in Go's order.
+fn pack_known_subtags() {
+    use locale_tables::*;
+    /// `number` of `src/locale/valid.rs`. Some rows are not a code.
+    fn number(code: &[u8]) -> Option<u32> {
+        let digit = |byte: &u8| (byte | 32).checked_sub(b'a').filter(|&digit| digit < 26);
+        let mut code = code.iter();
+        code.try_fold(2, |n, byte| Some(n * 26 + u32::from(digit(byte)?)))
+    }
+    fn write_codes(out: &mut Vec<u8>, codes: impl IntoIterator<Item = u32>) {
+        let mut codes: Vec<u32> = codes.into_iter().collect();
+        codes.sort_unstable();
+        codes.dedup();
+        let runs = codes.chunk_by(|a, b| a + 1 == *b);
+        write_ranges(
+            out,
+            &runs
+                .map(|run| (run[0], run[run.len() - 1]))
+                .collect::<Vec<_>>(),
+        );
+    }
+    // A row has a code of two letters and the end of its code of three letters.
+    // A language without the short code has all three letters and a 0.
+    let long = |row: &[u8]| number(&[row[0], row[2], row[3]]);
+    let mut out = Vec::new();
+
+    let rows = LANG.chunks(4).flat_map(|row| {
+        let first = if row[3] == 0 { &row[..3] } else { &row[..2] };
+        [number(first), long(row)]
+    });
+    let more = ALT_LANG_ISO3.chunks(4).map(|row| number(&row[..3]));
+    let others = (0..26 * 26 * 26).filter(|&n| LANG_NO_INDEX[n / 8] >> (n % 8) & 1 != 0);
+    let others = others.map(|n| 2 * 26 * 26 * 26 + n as u32);
+    write_codes(&mut out, rows.chain(more).flatten().chain(others));
+
+    write_codes(&mut out, SCRIPT.chunks(4).filter_map(number));
+
+    let rows = REGION_ISO.chunks(4);
+    let rows = rows.flat_map(|row| [number(&row[..2]), long(row)]);
+    let more = ALT_REGION_ISO3.chunks(3).map(number);
+    let digits = M49_INDEX.windows(2).enumerate().flat_map(|(i, range)| {
+        let rows = &FROM_M49[range[0].into()..range[1].into()];
+        rows.iter()
+            .map(move |row| i as u32 * 128 + u32::from(row >> 9))
+    });
+    write_codes(&mut out, rows.chain(more).flatten().chain(digits));
+
+    let mut variants = VARIANT_INDEX.to_vec();
+    variants.sort_by_key(|&(_, index)| index);
+    let variants: Vec<&str> = variants.iter().map(|&(variant, _)| variant).collect();
+    write_text(&mut out, &variants.join(" "));
+    write_out("known_subtags.bin", &pack(&out));
 }
 
 /// The entries `(lo, hi, stride)` of a Go `RangeTable`.
