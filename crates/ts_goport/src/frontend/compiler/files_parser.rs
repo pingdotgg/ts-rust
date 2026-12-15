@@ -651,6 +651,11 @@ impl FilesParser {
     fn run_queue(&mut self, loader: &FileLoader, mut pool: Option<&mut PrefetchPool>) {
         loop {
             while let Some(index) = self.queue.pop() {
+                // It was queued for the job of one name of the file, and now
+                // waits for the job of a name with other case.
+                if self.data[index].waits {
+                    continue;
+                }
                 if self.single_threaded {
                     self.run_queued(loader, index);
                 } else {
