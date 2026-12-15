@@ -25,7 +25,7 @@ use crate::alloc::{Allocator, Shared};
 use crate::control::{Group, Tag, TagSliceExt};
 use crate::scopeguard::{ScopeGuard, guard};
 use core::hash::{BuildHasher, Hash};
-use core::mem::offset_of;
+use core::mem::{ManuallyDrop, MaybeUninit, offset_of, transmute};
 use core::ptr::{self, NonNull};
 
 /// What the shared code must know about the elements of a table. The program has one or two of
@@ -50,8 +50,11 @@ impl Elem {
         let TableLayout { size, ctrl_align } = TableLayout::new::<T>();
         assert!(size <= u32::MAX as usize && ctrl_align <= u32::MAX as usize);
         Self {
+            // Pointers to all sized types have the same ABI.
             drop: if T::NEEDS_DROP {
-                Some(|ptr| unsafe { ptr.cast::<T>().drop_in_place() })
+                Some(unsafe {
+                    transmute::<unsafe fn(*mut T), unsafe fn(*mut u8)>(ptr::drop_in_place::<T>)
+                })
             } else {
                 None
             },
@@ -144,6 +147,17 @@ impl RawTableInner {
                     self.record_item_insert_at(index, old, Tag::full(hash));
                     (self.elem_ptr(index, elem).add(elem.value as usize), false)
                 }
+            }
+        }
+    }
+
+    /// Writes a value to its place. When there is an old one, it goes to `value`.
+    unsafe fn put_value(place: *mut u8, value: *mut u8, size: usize, found: bool) {
+        unsafe {
+            if found {
+                ptr::swap_nonoverlapping(place, value, size);
+            } else {
+                ptr::copy_nonoverlapping(value, place, size);
             }
         }
     }
@@ -277,6 +291,33 @@ where
     }
 }
 
+/// Puts a key and a value in the table. `true` when the table had the key: it keeps its own key, and
+/// the old value is now at `value`. The caller must not drop the key, nor the value after `false`.
+unsafe fn insert_key<K, S>(
+    table: &mut RawTableInner,
+    key: *mut K,
+    value: *mut u8,
+    value_size: usize,
+    elem: &Elem,
+) -> bool
+where
+    K: Hash + Eq,
+    S: BuildHasher,
+{
+    unsafe {
+        let (place, found) = find_or_take_key::<K, S>(table, &*key, elem);
+        RawTableInner::put_value(place, value, value_size, found);
+        if found {
+            key.drop_in_place();
+        } else {
+            let elem_ptr = place.sub(elem.value as usize);
+            let place = elem_ptr.add(elem.key as usize).cast::<K>();
+            place.copy_from_nonoverlapping(key, 1);
+        }
+        found
+    }
+}
+
 /// The hash of the key and its value. When that is null, the table has room for one element.
 unsafe fn entry_of_key<K, S>(table: &mut RawTableInner, key: &K, elem: &Elem) -> (u64, *mut u8)
 where
@@ -359,15 +400,27 @@ impl<K, V, A: Allocator> RawTable<(K, V), A> {
         K: Hash + Eq,
         S: BuildHasher,
     {
+        if size_of::<(K, V)>() <= 16 && !<(K, V)>::NEEDS_DROP {
+            // The hot maps have such elements. A typed write is faster, and not larger.
+            return unsafe {
+                let (place, found) = find_or_take_key::<K, S>(&mut self.table, &key, Self::ELEM);
+                let place = place.cast::<V>();
+                if found {
+                    return Some(place.replace(value));
+                }
+                (&raw mut (*Self::elem_of(place.cast())).0).write(key);
+                place.write(value);
+                None
+            };
+        }
+        let mut key = ManuallyDrop::new(key);
+        let mut value = MaybeUninit::new(value);
         unsafe {
-            let (place, found) = find_or_take_key::<K, S>(&mut self.table, &key, Self::ELEM);
-            let place = place.cast::<V>();
-            if found {
-                return Some(place.replace(value));
-            }
-            (&raw mut (*Self::elem_of(place.cast())).0).write(key);
-            place.write(value);
-            None
+            let key = &raw mut *key;
+            let place = value.as_mut_ptr().cast();
+            let size = size_of::<V>();
+            insert_key::<K, S>(&mut self.table, key, place, size, Self::ELEM)
+                .then(|| value.assume_init())
         }
     }
 

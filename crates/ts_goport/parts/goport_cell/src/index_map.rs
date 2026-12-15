@@ -28,7 +28,7 @@ use std::borrow::Borrow;
 use std::fmt;
 use std::hash::{BuildHasher, Hash};
 use std::marker::PhantomData;
-use std::mem::{ManuallyDrop, MaybeUninit, needs_drop, offset_of};
+use std::mem::{ManuallyDrop, MaybeUninit, needs_drop, offset_of, transmute};
 use std::ops::Index;
 use std::ptr::{self, NonNull};
 
@@ -413,9 +413,11 @@ impl<K, V> IndexMap<K, V> {
         assert!(layout.size() <= u32::MAX as usize && layout.align() <= align_of::<u128>());
         &Elem {
             drop: if needs_drop::<(K, V)>() {
-                // SAFETY: `Core` calls it once for each entry.
+                // SAFETY: pointers to all sized types have the same ABI.
                 #[allow(unsafe_code)]
-                Some(|ptr| unsafe { ptr.cast::<(K, V)>().drop_in_place() })
+                Some(unsafe {
+                    transmute::<unsafe fn(*mut (K, V)), unsafe fn(*mut u8)>(ptr::drop_in_place)
+                })
             } else {
                 None
             },
