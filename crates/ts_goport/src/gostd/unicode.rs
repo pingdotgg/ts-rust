@@ -200,16 +200,10 @@ type CaseRange = (u32, u32, [i32; 2]);
 static CASE_RANGES: LazyLock<Vec<CaseRange>> = LazyLock::new(|| {
     let packed = include_bytes!(concat!(env!("OUT_DIR"), "/case_ranges.bin"));
     let mut reader = Reader(packed);
-    let ranges = reader.ranges();
-    // A delta is written as twice its size, with the sign in the low bit.
-    let mut delta = || {
-        let n = reader.int();
-        (n >> 1) as i32 * if n & 1 == 0 { 1 } else { -1 }
-    };
-    let deltas = ranges
-        .into_iter()
-        .map(|(lo, hi)| (lo, hi, [delta(), delta()]));
-    deltas.collect()
+    let ranges = reader.ranges().into_iter();
+    ranges
+        .map(|(lo, hi)| (lo, hi, [reader.signed(), reader.signed()]))
+        .collect()
 });
 
 // Go: unicode/letter.go:211 lookupCaseRange

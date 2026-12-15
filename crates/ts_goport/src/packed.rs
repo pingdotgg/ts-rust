@@ -7,6 +7,9 @@
 //! LZMA decoder for the libs (`frontend/bundled/embed.rs`), and no deflate.
 // PORT: not in Go.
 
+/// The identifier and case tables of `scanner_util.rs`, packed.
+pub static SCANNER_TABLES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/scanner.bin"));
+
 /// The bytes of `packed`: their number (4 bytes, little endian) and a raw
 /// deflate stream.
 #[cfg(not(target_family = "wasm"))]
@@ -59,6 +62,13 @@ impl Reader {
             }
             shift += 7;
         }
+    }
+
+    /// A signed number: twice its size, and the sign in the low bit.
+    pub fn signed(&mut self) -> i32 {
+        let n = self.int();
+        let size = (n >> 1) as i32;
+        if n & 1 == 0 { size } else { -size }
     }
 
     /// Sorted ranges (first, last): their number, and for each one its

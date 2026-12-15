@@ -5,6 +5,8 @@
 //!   each ended by NUL.
 //! - `unicode.bin`: the categories, the scripts and the folding tables of
 //!   `src/gostd/unicode_tables.rs`, for `src/gostd/unicode.rs`.
+//! - `scanner.bin`: the tables of `src/scanner_util/identifier_tables.rs` and
+//!   `js_case_tables.rs`, for `src/scanner_util.rs`.
 //! - `norm_nfc.bin` and `norm_nfkc.bin`: the tables of
 //!   `src/gostd/norm.rs`.
 //!
@@ -19,8 +21,14 @@
 //! much of lib.dom.d.ts. Native builds embed the libs as they are.
 
 mod catalog_texts;
-/// Go's Unicode tables as Rust statics (62 KB). Only this script and the
-/// tests of the crate compile them.
+
+// Generated tables of Go as Rust statics. Only this script and tests compile
+// the tables; the crates read the packs.
+#[path = "../../src/scanner_util/identifier_tables.rs"]
+mod identifier_tables;
+#[allow(dead_code)]
+#[path = "../../src/scanner_util/js_case_tables.rs"]
+mod js_case_tables;
 #[allow(dead_code)]
 #[path = "../../src/gostd/unicode_tables.rs"]
 mod unicode_tables;
@@ -36,6 +44,7 @@ fn main() {
     pack_diagnostic_texts("catalog.rs", "diagnostic_texts.bin");
     pack_diagnostic_texts("effect_catalog.rs", "effect_texts.bin");
     pack_unicode_tables();
+    pack_scanner_tables();
     pack_norm_tables();
     if is_wasm() && std::env::var_os("CARGO_FEATURE_NOEMBED").is_none() {
         pack_libs();
@@ -87,7 +96,7 @@ fn pack_unicode_tables() {
     use unicode_tables::{
         CASE_ORBIT, CASE_RANGES, CATEGORIES, CATEGORY_ALIASES, FOLD_CATEGORY, FOLD_SCRIPT, SCRIPTS,
     };
-    println!("cargo:rerun-if-changed=../../src/gostd/unicode_tables.rs");
+    rerun_if_changed("gostd/unicode_tables.rs");
     let mut out = Vec::new();
     // Every other category is a union of categories with two-letter names.
     let categories = CATEGORIES.iter().copied();
@@ -99,7 +108,7 @@ fn pack_unicode_tables() {
     write_int(&mut out, FOLD_CATEGORY.len() + FOLD_SCRIPT.len());
     for (name, table) in FOLD_CATEGORY.iter().chain(FOLD_SCRIPT) {
         write_text(&mut out, name);
-        write_ranges(&mut out, &ranges(code_points(table)));
+        write_ranges(&mut out, &ranges(range_table(table)));
     }
     write_int(&mut out, CATEGORY_ALIASES.len());
     for (alias, category) in CATEGORY_ALIASES {
@@ -118,7 +127,7 @@ fn pack_unicode_tables() {
     write_ranges(&mut out, &ranges);
     for (_, _, [upper, lower, _title]) in CASE_RANGES {
         for delta in [upper, lower] {
-            write_int(&mut out, delta.unsigned_abs() << 1 | u32::from(*delta < 0));
+            write_signed(&mut out, *delta);
         }
     }
     write_out("case_ranges.bin", &out);
@@ -130,7 +139,7 @@ fn write_partition<'a>(out: &mut Vec<u8>, sets: impl Iterator<Item = (&'a str, &
     let mut names = vec![""];
     let mut set_of = vec![0; 0x11_0000];
     for (name, table) in sets {
-        for r in code_points(table) {
+        for r in code_points(range_table(table)) {
             assert_eq!(set_of[r as usize], 0, "{r:#x} is in {name} and another set");
             set_of[r as usize] = names.len();
         }
@@ -148,19 +157,53 @@ fn write_partition<'a>(out: &mut Vec<u8>, sets: impl Iterator<Item = (&'a str, &
     }
 }
 
-fn code_points(table: &RangeTable) -> impl Iterator<Item = u32> {
-    let r16 = table
-        .r16
-        .iter()
-        .map(|&(lo, hi, stride)| (lo.into(), hi.into(), stride.into()));
-    let ranges = r16.chain(table.r32.iter().copied());
-    ranges.flat_map(|(lo, hi, stride): (u32, u32, u32)| (lo..=hi).step_by(stride as usize))
+fn pack_scanner_tables() {
+    use identifier_tables::{
+        UNICODE_CASE_IGNORABLE_RANGES, UNICODE_CASED_RANGES, UNICODE_ES_NEXT_IDENTIFIER_PART,
+        UNICODE_ES_NEXT_IDENTIFIER_START,
+    };
+    use js_case_tables::{CASE_RANGES, SPECIAL_CASE_MAPPINGS};
+    rerun_if_changed("scanner_util/identifier_tables.rs");
+    rerun_if_changed("scanner_util/js_case_tables.rs");
+    let mut out = Vec::new();
+    for table in [
+        UNICODE_ES_NEXT_IDENTIFIER_START,
+        UNICODE_ES_NEXT_IDENTIFIER_PART,
+        UNICODE_CASED_RANGES,
+        UNICODE_CASE_IGNORABLE_RANGES,
+    ] {
+        write_ranges(&mut out, &ranges(table.iter().copied()));
+    }
+    let ranges: Vec<_> = CASE_RANGES.iter().map(|&(lo, hi, ..)| (lo, hi)).collect();
+    write_ranges(&mut out, &ranges);
+    for &(_, _, lower, upper) in CASE_RANGES {
+        write_signed(&mut out, lower);
+        write_signed(&mut out, upper);
+    }
+    write_int(&mut out, SPECIAL_CASE_MAPPINGS.len());
+    for &(code, lower, upper) in SPECIAL_CASE_MAPPINGS {
+        write_int(&mut out, code);
+        write_text(&mut out, lower);
+        write_text(&mut out, upper);
+    }
+    write_out("scanner.bin", &pack(&out));
 }
 
-/// Sorted code points as ranges (first, last).
-fn ranges(code_points: impl Iterator<Item = u32>) -> Vec<(u32, u32)> {
+/// The entries `(lo, hi, stride)` of a Go `RangeTable`.
+fn range_table(table: &RangeTable) -> impl Iterator<Item = (u32, u32, u32)> {
+    let r16 = table.r16.iter();
+    r16.map(|&(lo, hi, stride)| (lo.into(), hi.into(), stride.into()))
+        .chain(table.r32.iter().copied())
+}
+
+fn code_points(table: impl Iterator<Item = (u32, u32, u32)>) -> impl Iterator<Item = u32> {
+    table.flat_map(|(lo, hi, stride)| (lo..=hi).step_by(stride as usize))
+}
+
+/// The code points of a sorted table as ranges (first, last).
+fn ranges(table: impl Iterator<Item = (u32, u32, u32)>) -> Vec<(u32, u32)> {
     let mut ranges: Vec<(u32, u32)> = Vec::new();
-    for r in code_points {
+    for r in code_points(table) {
         match ranges.last_mut() {
             Some(last) if last.1 + 1 == r => last.1 = r,
             _ => ranges.push((r, r)),
@@ -181,12 +224,19 @@ fn pack_norm_tables() {
     write_out("norm_nfkc.bin", &pack(&tables("nfkc")));
 }
 
-/// The file `path` of `crates/ts_goport/src`.
-fn read_source(path: &str) -> Vec<u8> {
+/// The path of file `path` of `crates/ts_goport/src`. A change of the file
+/// runs this script again.
+fn rerun_if_changed(path: &str) -> PathBuf {
     let path = PathBuf::from(env("CARGO_MANIFEST_DIR"))
         .join("../../src")
         .join(path);
     println!("cargo:rerun-if-changed={}", path.display());
+    path
+}
+
+/// The file `path` of `crates/ts_goport/src`.
+fn read_source(path: &str) -> Vec<u8> {
+    let path = rerun_if_changed(path);
     std::fs::read(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
 }
 
@@ -204,6 +254,11 @@ fn write_int(out: &mut Vec<u8>, n: impl TryInto<u32>) {
         n >>= 7;
     }
     out.push(n as u8);
+}
+
+/// Writes a number as `packed::Reader::signed` reads it.
+fn write_signed(out: &mut Vec<u8>, n: i32) {
+    write_int(out, n.unsigned_abs() << 1 | u32::from(n < 0));
 }
 
 /// Writes a text as `packed::Reader::text` reads it.
