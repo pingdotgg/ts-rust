@@ -3295,6 +3295,14 @@ fn collect_checker_diagnostics_from_files(
 // Go: compiler/program.go:772 GetSyntacticDiagnostics
 pub fn get_syntactic_diagnostics(source_file: Node) -> Vec<Diagnostic> {
     let options = &prog().options;
+    // PERF: mostly no file has one. This test reads less of each file.
+    if source_file.is_nil()
+        && !prog()
+            .source_files()
+            .any(|file| has_syntactic_diagnostics(&file, options))
+    {
+        return Vec::new();
+    }
     collect_diagnostics(source_file, &mut |file| {
         let info = source_file_info(file);
         let mut diags: Vec<Diagnostic> = info
@@ -4207,10 +4215,12 @@ pub fn instantiation_count() -> i32 {
 // Go nil `files` is `None` (#4699). `is_compiler_program` is the Go type
 // assertion `program.(*Program)`: true for a plain program, false for an
 // incremental one.
+// PERF: Go passes `GetBindDiagnostics` and drops its list, so a caller passes
+// the bind here.
 pub fn get_diagnostics_of_any_program(
     files: Option<&[Node]>,
     skip_no_emit_check_for_dts_diagnostics: bool,
-    get_bind_diagnostics: &mut dyn FnMut(Node) -> Vec<Diagnostic>,
+    bind_source_files: &mut dyn FnMut(),
     get_semantic_diagnostics: &mut dyn FnMut(Node) -> Vec<Diagnostic>,
     get_global_diagnostics: &mut dyn FnMut() -> Vec<Diagnostic>,
     get_declaration_diagnostics: &mut dyn FnMut(Node) -> Vec<Diagnostic>,
@@ -4256,7 +4266,7 @@ pub fn get_diagnostics_of_any_program(
         all_diagnostics.extend(get_program_diagnostics());
 
         // Do binding early so we can track the time.
-        append_diagnostics_for_all_files(files, &mut Vec::new(), get_bind_diagnostics);
+        bind_source_files();
 
         if options.list_files_only.is_false_or_unknown() {
             all_diagnostics.extend(get_global_diagnostics());
