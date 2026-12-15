@@ -161,7 +161,7 @@ fn parse_result_with(
     // them with the file now so they are reported against it.
     for diagnostic in &result.diagnostics {
         let mut diagnostic = diagnostic.clone();
-        diagnostic.set_file(source_file.root);
+        diagnostic.set_file(source_file.root, Name::from(&virtual_file_name).as_str());
         source_file.info.diagnostics.push(diagnostic);
     }
     let source_file = source_file.register();

@@ -735,7 +735,8 @@ impl<'a> Parser<'a> {
         }
         collect_external_module_references(&self.factory, self.source_text, root, &mut info);
         if is_in_js_file(node) {
-            info.js_diagnostics = attach_file_to_diagnostics(self.js_diagnostics.clone(), root);
+            info.js_diagnostics =
+                attach_file_to_diagnostics(self.js_diagnostics.clone(), root, &self.opts.file_name);
         }
         (root, info)
     }
@@ -761,8 +762,10 @@ impl<'a> Parser<'a> {
         };
         self.process_pragmas_into_fields(&mut info);
         let diagnostics = self.diagnostics.borrow().diagnostics.clone();
-        info.diagnostics = attach_file_to_diagnostics(diagnostics, root);
-        info.jsdoc_diagnostics = attach_file_to_diagnostics(self.jsdoc_diagnostics.clone(), root);
+        let file_name = &self.opts.file_name;
+        info.diagnostics = attach_file_to_diagnostics(diagnostics, root, file_name);
+        info.jsdoc_diagnostics =
+            attach_file_to_diagnostics(self.jsdoc_diagnostics.clone(), root, file_name);
         set_node_flags(root, root.flags() | self.source_flags);
         // Go: parser/parser.go:484 slices.SortFunc(p.reparsedClones, ast.CompareNodePositions)
         crate::gostd::slices::sort_func(&mut self.reparsed_clones, |a, b| {

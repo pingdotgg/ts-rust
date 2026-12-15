@@ -15,10 +15,8 @@
 //!   recursion through `v.VisitEachChild`). Keep callback state in
 //!   `Cell`/`RefCell` or in `ctx`.
 //! - Go has exported and unexported methods with the same name (`VisitNode`
-//!   and `visitNode`). The exported ones keep the plain snake names
-//!   (`visit_node`, `visit_nodes`, `visit_modifiers`,
-//!   `visit_embedded_statement`), as the printer plan's contract gives them.
-//!   The unexported hook-aware ones get a `_hooked` suffix.
+//!   and `visitNode`). The unexported ones, which call the hooks, get a
+//!   `_hooked` suffix here.
 
 use super::factory::NodeSlots;
 use super::node::hook;
@@ -116,9 +114,6 @@ pub struct NodeVisitor<'a, C = ()> {
     /// PORT: state that Go callbacks capture. See the module comment.
     pub ctx: C,
 }
-
-/// The plan name for `NodeVisitor`.
-pub type Visitor<'a, C = ()> = NodeVisitor<'a, C>;
 
 // Go: ast/visitor.go:28 NewNodeVisitor
 // PORT: Go takes a nilable func; set `visit` to `None` after creation for a
@@ -245,7 +240,7 @@ impl<'a, C> NodeVisitor<'a, C> {
             return nodes;
         }
 
-        if let Some(result) = self.visit_slice_changed(nodes.nodes().iter()) {
+        if let Some(result) = self.visit_slice_changed(&nodes.nodes()) {
             return self.factory().new_node_list_with_loc(&result, nodes.loc());
         }
 
@@ -266,7 +261,7 @@ impl<'a, C> NodeVisitor<'a, C> {
             return nodes;
         }
 
-        if let Some(result) = self.visit_slice_changed(nodes.nodes().iter()) {
+        if let Some(result) = self.visit_slice_changed(&nodes.nodes()) {
             return self
                 .factory()
                 .new_modifier_list_with_loc(&result, nodes.loc());
@@ -284,71 +279,40 @@ impl<'a, C> NodeVisitor<'a, C> {
     ///   - If v.Visit returns a different Node than the input, a new slice will be generated and returned.
     ///   - If v.Visit returns a SyntaxList Node, then the children of that node will be merged into the output and a new slice will be returned.
     // PORT: an unchanged result is a copy of the input, not the same slice.
-    // `visit_slice_changed` gives `None` instead of that copy.
     pub fn visit_slice(&mut self, nodes: &[Node]) -> (Vec<Node>, bool) {
-        match self.visit_slice_changed(nodes.iter().copied()) {
+        match self.visit_slice_changed(nodes) {
             Some(updated) => (updated, true),
             None => (nodes.to_vec(), false),
         }
     }
 
-    /// Go `VisitSlice` over any node sequence (a `&[Node]` or a
-    /// `NodeSlice`). `None` means "not changed": Go returns the input slice,
-    /// so the caller keeps its own input and nothing is copied.
-    // PORT: the body of Go `VisitSlice` (ast/visitor.go:138).
-    // PERF: `nodes` is read in place. The clone of the iterator rereads the
-    // unchanged prefix only when a node changes (Go `slices.Clone(nodes[:i])`).
-    pub fn visit_slice_changed<I>(&mut self, nodes: I) -> Option<Vec<Node>>
-    where
-        I: Iterator<Item = Node> + Clone,
-    {
-        if self.visit.is_none() {
-            return None;
-        }
-
-        let prefix = nodes.clone();
-        let mut rest = nodes;
-        let mut i = 0;
-        while let Some(node) = rest.next() {
+    /// The body of `visit_slice`. `None` means "not changed".
+    fn visit_slice_changed(&mut self, nodes: &[Node]) -> Option<Vec<Node>> {
+        let mut updated: Option<Vec<Node>> = None;
+        for (i, &node) in nodes.iter().enumerate() {
+            // A callback can set `visit` to nil.
             if self.visit.is_none() {
+                if let Some(updated) = &mut updated {
+                    updated.extend_from_slice(&nodes[i..]);
+                }
                 break;
             }
-
-            let mut visited = self.call_visit(node);
-            if visited.is_nil() || visited != node {
-                let mut updated: Vec<Node> = Vec::with_capacity(prefix.size_hint().0);
-                updated.extend(prefix.take(i));
-
-                loop {
-                    // finish prior loop
-                    if visited.is_nil() {
-                        // do nothing
-                    } else if visited.kind() == SyntaxKind::SyntaxList {
-                        updated.extend(visited.syntax_children());
-                    } else {
-                        updated.push(visited);
-                    }
-
-                    // loop over remaining elements
-                    let Some(next) = rest.next() else {
-                        break;
-                    };
-
-                    if self.visit.is_some() {
-                        visited = self.call_visit(next);
-                    } else {
-                        updated.push(next);
-                        updated.extend(rest);
-                        break;
-                    }
-                }
-
-                return Some(updated);
+            let visited = self.call_visit(node);
+            if updated.is_none() && visited == node && visited.is_some() {
+                continue;
             }
-            i += 1;
+            let updated = updated.get_or_insert_with(|| {
+                let mut updated = Vec::with_capacity(nodes.len());
+                updated.extend_from_slice(&nodes[..i]);
+                updated
+            });
+            if visited.kind() == SyntaxKind::SyntaxList {
+                updated.extend(visited.syntax_children());
+            } else if visited.is_some() {
+                updated.push(visited);
+            }
         }
-
-        None
+        updated
     }
 
     // Go: ast/visitor.go:186 VisitEachChild
@@ -370,7 +334,7 @@ impl<'a, C> NodeVisitor<'a, C> {
             if nodes.len() == 1 {
                 nodes.get(0)
             } else {
-                let list = self.factory().new_node_list(&nodes.to_vec());
+                let list = self.factory().new_node_list(&nodes);
                 self.factory().new_block(list, true /*multiLine*/)
             }
         };

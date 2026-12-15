@@ -1357,11 +1357,18 @@ pub fn is_reserved_word(token: SyntaxKind) -> bool {
 // Go: parser/parser.go:6451 attachFileToDiagnostics
 // PORT: Go sets the file on shared diagnostic pointers and returns the same
 // slice. Rust diagnostics are owned, so the vector is taken and returned.
-pub fn attach_file_to_diagnostics(mut diagnostics: Vec<Diagnostic>, file: Node) -> Vec<Diagnostic> {
-    for d in &mut diagnostics {
-        d.set_file(file);
-        for r in &mut d.related_information {
-            r.set_file(file);
+pub fn attach_file_to_diagnostics(
+    mut diagnostics: Vec<Diagnostic>,
+    file: Node,
+    file_name: &str,
+) -> Vec<Diagnostic> {
+    if !diagnostics.is_empty() {
+        let name = Name::from(file_name).as_str();
+        for d in &mut diagnostics {
+            d.set_file(file, name);
+            for r in &mut d.related_information {
+                r.set_file(file, name);
+            }
         }
     }
     diagnostics

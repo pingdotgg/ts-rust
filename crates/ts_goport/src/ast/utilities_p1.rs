@@ -139,22 +139,6 @@ pub fn position_is_synthesized(pos: i32) -> bool {
     pos < 0
 }
 
-// Go: ast/utilities.go:138 FindLastVisibleNode
-pub fn find_last_visible_node(nodes: &[Node]) -> Node {
-    let mut from_end = 1usize;
-    while from_end <= nodes.len()
-        && nodes[nodes.len() - from_end]
-            .flags()
-            .intersects(NodeFlags::REPARSED)
-    {
-        from_end += 1;
-    }
-    if from_end <= nodes.len() {
-        return nodes[nodes.len() - from_end];
-    }
-    Node::NIL
-}
-
 // Go: ast/utilities.go:149 NodeKindIs
 pub fn node_kind_is(node: Node, kinds: &[SyntaxKind]) -> bool {
     kinds.contains(&node.kind())
@@ -202,17 +186,6 @@ pub fn is_destructuring_assignment(node: Node) -> bool {
             || kind == SyntaxKind::ArrayLiteralExpression;
     }
     false
-}
-
-// Go: ast/utilities.go:189 IsObjectBindingOrAssignmentElement
-pub fn is_object_binding_or_assignment_element(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::BindingElement
-            | SyntaxKind::PropertyAssignment
-            | SyntaxKind::ShorthandPropertyAssignment
-            | SyntaxKind::SpreadAssignment
-    )
 }
 
 // Go: ast/utilities.go:200 IsArrayBindingOrAssignmentElement
@@ -500,7 +473,7 @@ pub fn is_optional_chain(node: Node) -> bool {
             | SyntaxKind::ElementAccessExpression
             | SyntaxKind::CallExpression
             | SyntaxKind::NonNullExpression
-    ) && !node.parser_flags(NodeFlags::OPTIONAL_CHAIN).is_empty()
+    ) && node.flags().intersects(NodeFlags::OPTIONAL_CHAIN)
 }
 
 // Go: ast/utilities.go:406 getQuestionDotToken
@@ -613,12 +586,6 @@ fn is_unary_expression_kind(kind: SyntaxKind) -> bool {
     }
 }
 
-// Determines whether a node is a UnaryExpression based only on its kind.
-// Go: ast/utilities.go:479 IsUnaryExpression
-pub fn is_unary_expression(node: Node) -> bool {
-    is_unary_expression_kind(skip_partially_emitted_expressions(node).kind())
-}
-
 // Go: ast/utilities.go:483 isExpressionKind
 fn is_expression_kind(kind: SyntaxKind) -> bool {
     match kind {
@@ -677,73 +644,19 @@ pub fn is_access_expression(node: Node) -> bool {
     )
 }
 
-/// A fixed set of `SyntaxKind`s, one bit per kind, built at compile time.
-// PERF: the hot kind tests below (`is_statement`, `is_function_like`,
-// `is_private_identifier_class_element_declaration`) are one table load and
-// one bit test, not a chain of compares. The answers are the same as the Go
-// `switch` statements, whose kind lists are kept here in Go order.
-#[derive(Clone, Copy)]
-struct KindSet([u64; 8]);
-
-// `KindSet::contains` masks the word index with `& 7`, so 8 words (512 bits)
-// must cover every kind. The mask removes the bounds check.
-const _: () = assert!(SyntaxKind::COUNT <= 512);
-
-impl KindSet {
-    const fn of(kinds: &[SyntaxKind]) -> Self {
-        Self::EMPTY.with(kinds)
-    }
-
-    const EMPTY: Self = Self([0; 8]);
-
-    /// This set plus `kinds`.
-    const fn with(mut self, kinds: &[SyntaxKind]) -> Self {
-        let mut i = 0;
-        while i < kinds.len() {
-            let k = kinds[i].0 as usize;
-            self.0[k >> 6] |= 1 << (k & 63);
-            i += 1;
-        }
-        self
-    }
-
-    #[inline]
-    const fn contains(&self, kind: SyntaxKind) -> bool {
-        let k = kind.0 as usize;
-        self.0[(k >> 6) & 7] & (1 << (k & 63)) != 0
-    }
-}
-
-// The kinds of Go `isFunctionLikeDeclarationKind` (ast/utilities.go:483).
-const FUNCTION_LIKE_DECLARATION_KIND_LIST: &[SyntaxKind] = &[
-    SyntaxKind::FunctionDeclaration,
-    SyntaxKind::MethodDeclaration,
-    SyntaxKind::Constructor,
-    SyntaxKind::GetAccessor,
-    SyntaxKind::SetAccessor,
-    SyntaxKind::FunctionExpression,
-    SyntaxKind::ArrowFunction,
-];
-
-static FUNCTION_LIKE_DECLARATION_KINDS: KindSet = KindSet::of(FUNCTION_LIKE_DECLARATION_KIND_LIST);
-
-// The kinds of Go `IsFunctionLikeKind` (ast/utilities.go:503): these kinds,
-// then the function-like declaration kinds.
-static FUNCTION_LIKE_KINDS: KindSet = KindSet::of(&[
-    SyntaxKind::MethodSignature,
-    SyntaxKind::CallSignature,
-    SyntaxKind::JsDocSignature,
-    SyntaxKind::ConstructSignature,
-    SyntaxKind::IndexSignature,
-    SyntaxKind::FunctionType,
-    SyntaxKind::ConstructorType,
-])
-.with(FUNCTION_LIKE_DECLARATION_KIND_LIST);
-
 // Go: ast/utilities.go:532 isFunctionLikeDeclarationKind
 #[inline]
 pub fn is_function_like_declaration_kind(kind: SyntaxKind) -> bool {
-    FUNCTION_LIKE_DECLARATION_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::FunctionDeclaration
+            | SyntaxKind::MethodDeclaration
+            | SyntaxKind::Constructor
+            | SyntaxKind::GetAccessor
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::FunctionExpression
+            | SyntaxKind::ArrowFunction
+    )
 }
 
 // Determines if a node is function-like (but is not a signature declaration)
@@ -756,7 +669,16 @@ pub fn is_function_like_declaration(node: Node) -> bool {
 // Go: ast/utilities.go:552 IsFunctionLikeKind
 #[inline]
 pub fn is_function_like_kind(kind: SyntaxKind) -> bool {
-    FUNCTION_LIKE_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::MethodSignature
+            | SyntaxKind::CallSignature
+            | SyntaxKind::JsDocSignature
+            | SyntaxKind::ConstructSignature
+            | SyntaxKind::IndexSignature
+            | SyntaxKind::FunctionType
+            | SyntaxKind::ConstructorType
+    ) || is_function_like_declaration_kind(kind)
 }
 
 // Determines if a node is function- or signature-like.
@@ -812,20 +734,10 @@ pub fn is_method_or_accessor(node: Node) -> bool {
     )
 }
 
-// The kinds of `IsPropertyDeclaration || IsMethodOrAccessor` in Go
-// `IsPrivateIdentifierClassElementDeclaration` (ast/utilities.go:562).
-static PRIVATE_IDENTIFIER_CLASS_ELEMENT_KINDS: KindSet = KindSet::of(&[
-    SyntaxKind::PropertyDeclaration,
-    SyntaxKind::MethodDeclaration,
-    SyntaxKind::GetAccessor,
-    SyntaxKind::SetAccessor,
-]);
-
 // Go: ast/utilities.go:611 IsPrivateIdentifierClassElementDeclaration
 #[inline]
 pub fn is_private_identifier_class_element_declaration(node: Node) -> bool {
-    // PERF: one kind lookup for `IsPropertyDeclaration || IsMethodOrAccessor`.
-    PRIVATE_IDENTIFIER_CLASS_ELEMENT_KINDS.contains(node.kind())
+    (is_property_declaration(node) || is_method_or_accessor(node))
         && is_private_identifier(node.name())
 }
 
@@ -903,30 +815,26 @@ pub fn is_jsx_attribute_like(node: Node) -> bool {
     is_jsx_attribute(node) || is_jsx_spread_attribute(node)
 }
 
-// The kinds of Go `isDeclarationStatementKind` (ast/utilities.go:628).
-const DECLARATION_STATEMENT_KIND_LIST: &[SyntaxKind] = &[
-    SyntaxKind::FunctionDeclaration,
-    SyntaxKind::MissingDeclaration,
-    SyntaxKind::ClassDeclaration,
-    SyntaxKind::InterfaceDeclaration,
-    SyntaxKind::TypeAliasDeclaration,
-    SyntaxKind::JsTypeAliasDeclaration,
-    SyntaxKind::EnumDeclaration,
-    SyntaxKind::ModuleDeclaration,
-    SyntaxKind::ImportDeclaration,
-    SyntaxKind::JsImportDeclaration,
-    SyntaxKind::ImportEqualsDeclaration,
-    SyntaxKind::ExportDeclaration,
-    SyntaxKind::ExportAssignment,
-    SyntaxKind::NamespaceExportDeclaration,
-];
-
-static DECLARATION_STATEMENT_KINDS: KindSet = KindSet::of(DECLARATION_STATEMENT_KIND_LIST);
-
 // Go: ast/utilities.go:677 isDeclarationStatementKind
 #[inline]
 fn is_declaration_statement_kind(kind: SyntaxKind) -> bool {
-    DECLARATION_STATEMENT_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::FunctionDeclaration
+            | SyntaxKind::MissingDeclaration
+            | SyntaxKind::ClassDeclaration
+            | SyntaxKind::InterfaceDeclaration
+            | SyntaxKind::TypeAliasDeclaration
+            | SyntaxKind::JsTypeAliasDeclaration
+            | SyntaxKind::EnumDeclaration
+            | SyntaxKind::ModuleDeclaration
+            | SyntaxKind::ImportDeclaration
+            | SyntaxKind::JsImportDeclaration
+            | SyntaxKind::ImportEqualsDeclaration
+            | SyntaxKind::ExportDeclaration
+            | SyntaxKind::ExportAssignment
+            | SyntaxKind::NamespaceExportDeclaration
+    )
 }
 
 // Determines whether a node is a DeclarationStatement. Ideally this does not use Parent pointers, but it may use them
@@ -938,40 +846,31 @@ pub fn is_declaration_statement(node: Node) -> bool {
     is_declaration_statement_kind(node.kind())
 }
 
-// The kinds of Go `isStatementKindButNotDeclarationKind` (ast/utilities.go:657).
-const STATEMENT_BUT_NOT_DECLARATION_KIND_LIST: &[SyntaxKind] = &[
-    SyntaxKind::BreakStatement,
-    SyntaxKind::ContinueStatement,
-    SyntaxKind::DebuggerStatement,
-    SyntaxKind::DoStatement,
-    SyntaxKind::ExpressionStatement,
-    SyntaxKind::EmptyStatement,
-    SyntaxKind::ForInStatement,
-    SyntaxKind::ForOfStatement,
-    SyntaxKind::ForStatement,
-    SyntaxKind::IfStatement,
-    SyntaxKind::LabeledStatement,
-    SyntaxKind::ReturnStatement,
-    SyntaxKind::SwitchStatement,
-    SyntaxKind::ThrowStatement,
-    SyntaxKind::TryStatement,
-    SyntaxKind::VariableStatement,
-    SyntaxKind::WhileStatement,
-    SyntaxKind::WithStatement,
-    SyntaxKind::NotEmittedStatement,
-];
-
-static STATEMENT_BUT_NOT_DECLARATION_KINDS: KindSet =
-    KindSet::of(STATEMENT_BUT_NOT_DECLARATION_KIND_LIST);
-
-// The two statement kind lists together, for `is_statement`.
-static STATEMENT_KINDS: KindSet =
-    KindSet::of(STATEMENT_BUT_NOT_DECLARATION_KIND_LIST).with(DECLARATION_STATEMENT_KIND_LIST);
-
 // Go: ast/utilities.go:706 isStatementKindButNotDeclarationKind
 #[inline]
 fn is_statement_kind_but_not_declaration_kind(kind: SyntaxKind) -> bool {
-    STATEMENT_BUT_NOT_DECLARATION_KINDS.contains(kind)
+    matches!(
+        kind,
+        SyntaxKind::BreakStatement
+            | SyntaxKind::ContinueStatement
+            | SyntaxKind::DebuggerStatement
+            | SyntaxKind::DoStatement
+            | SyntaxKind::ExpressionStatement
+            | SyntaxKind::EmptyStatement
+            | SyntaxKind::ForInStatement
+            | SyntaxKind::ForOfStatement
+            | SyntaxKind::ForStatement
+            | SyntaxKind::IfStatement
+            | SyntaxKind::LabeledStatement
+            | SyntaxKind::ReturnStatement
+            | SyntaxKind::SwitchStatement
+            | SyntaxKind::ThrowStatement
+            | SyntaxKind::TryStatement
+            | SyntaxKind::VariableStatement
+            | SyntaxKind::WhileStatement
+            | SyntaxKind::WithStatement
+            | SyntaxKind::NotEmittedStatement
+    )
 }
 
 // Determines whether a node is a Statement that is not also a Declaration. Ideally this does not use Parent pointers,
@@ -991,7 +890,9 @@ pub fn is_statement_but_not_declaration(node: Node) -> bool {
 #[inline]
 pub fn is_statement(node: Node) -> bool {
     let kind = node.kind();
-    STATEMENT_KINDS.contains(kind) || kind == SyntaxKind::Block && is_block_statement(node)
+    is_statement_kind_but_not_declaration_kind(kind)
+        || is_declaration_statement_kind(kind)
+        || is_block_statement(node)
 }
 
 // Determines whether a node is a BlockStatement. If parents are available, this ensures the Block is
@@ -1028,7 +929,7 @@ pub fn is_function_block(node: Node) -> bool {
 
 // Go: ast/utilities.go:766 IsBlockOrCatchScoped
 pub fn is_block_or_catch_scoped(declaration: Node) -> bool {
-    !get_combined_parser_flags(declaration, NodeFlags::BLOCK_SCOPED).is_empty()
+    get_combined_node_flags(declaration).intersects(NodeFlags::BLOCK_SCOPED)
         || is_catch_clause_variable_declaration_or_binding_element(declaration)
 }
 
@@ -1232,36 +1133,12 @@ fn walk_to_source_file(mut node: Node) -> Node {
     Node::NIL
 }
 
-// Go: ast/utilities.go:926 newParentInChildrenSetter
-// PORT: Go keeps `parent` in a closure state and recurses through
-// `node.ForEachChild(state.visit)`. Rust carries the same state in a
-// struct. Go pools the closure with `sync.Pool`; that is only an
-// allocation cache, so it is not ported.
-struct ParentInChildrenSetter {
-    parent: Node,
-}
-
-impl ParentInChildrenSetter {
-    fn visit(&mut self, node: Node) -> bool {
-        if self.parent.is_some() {
-            set_node_parent(node, self.parent);
-        }
-        let save_parent = self.parent;
-        self.parent = node;
-        node.for_each_child(|child| self.visit(child));
-        self.parent = save_parent;
-        false
-    }
-}
-
-fn new_parent_in_children_setter() -> ParentInChildrenSetter {
-    ParentInChildrenSetter { parent: Node::NIL }
-}
-
 // Go: ast/utilities.go:948 SetParentInChildren
 pub fn set_parent_in_children(node: Node) {
-    let mut f = new_parent_in_children_setter();
-    f.visit(node);
+    node.each_child(|child| {
+        child.set_parent(node);
+        set_parent_in_children(child);
+    });
 }
 
 #[cfg(test)]

@@ -3162,11 +3162,13 @@ impl LanguageService {
             if pos == position {
                 continue;
             }
-            if !unique_names.contains(name) && is_identifier_text(name, LanguageVariant::STANDARD) {
-                unique_names.insert(name.clone());
+            if !unique_names.contains(*name)
+                && is_identifier_text(name, LanguageVariant::STANDARD)
+            {
+                unique_names.insert(name.to_string());
                 sorted_entries.push(CompletionItem {
                     completion_item: lsproto::CompletionItem {
-                        label: name.clone(),
+                        label: name.to_string(),
                         kind: Some(lsproto::CompletionItemKind::TEXT),
                         sort_text: Some(SORT_TEXT_JAVASCRIPT_IDENTIFIERS.to_string()),
                         commit_characters: Some(Vec::new()),

@@ -1511,7 +1511,7 @@ impl Checker {
                 }
             } else if is_enum_member(declaration) {
                 let (name, ok) = try_get_text_of_property_name(declaration.name());
-                return (Cow::Owned(name), ok);
+                return (Cow::Borrowed(name), ok);
             }
         }
         (Cow::Borrowed(""), false)

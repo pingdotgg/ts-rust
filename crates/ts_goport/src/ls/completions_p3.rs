@@ -835,7 +835,7 @@ pub fn filter_class_members_list(
 
         let existing_name = get_property_name_for_property_name_node(member.name());
         if !existing_name.is_empty() {
-            existing_member_names.insert(existing_name);
+            existing_member_names.insert(existing_name.to_string());
         }
     }
 

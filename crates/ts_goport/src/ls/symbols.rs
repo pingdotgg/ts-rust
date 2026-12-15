@@ -172,7 +172,7 @@ struct DocumentSymbolsVisitor<'a> {
     ctx: &'a Context,
     file: Node,
     symbols: Vec<DocSymbol>,
-    expando_targets: FxHashSet<String>,
+    expando_targets: FxHashSet<&'static str>,
 }
 
 // PORT: the saved state that the Go `startNode` closure captures for the
@@ -180,7 +180,7 @@ struct DocumentSymbolsVisitor<'a> {
 struct EndNode {
     node: Node,
     name: Node,
-    save_expando_targets: FxHashSet<String>,
+    save_expando_targets: FxHashSet<&'static str>,
     save_symbols: Vec<DocSymbol>,
 }
 
@@ -857,7 +857,7 @@ pub fn provide_workspace_symbols(
             if score >= 0 {
                 for &declaration in declarations {
                     infos.push(DeclarationInfo {
-                        name: name.clone(),
+                        name: name.to_string(),
                         declaration,
                         match_score: score,
                     });
@@ -875,7 +875,7 @@ pub fn provide_workspace_symbols(
         let container = get_container_node(info.declaration);
         let mut container_name: Option<String> = None;
         if container.is_some() {
-            container_name = str_ptr_to(&get_declaration_name(container));
+            container_name = str_ptr_to(get_declaration_name(container));
         }
         // Use the name node's span so that VS selects just the symbol name (matching
         // the TS5 navto behaviour). GetNameOfDeclaration is always non-nil here because

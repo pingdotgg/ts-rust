@@ -1463,7 +1463,7 @@ impl Checker {
             return Vec::new();
         }
         if !contextual_type.flags().intersects(TypeFlags::UNION) {
-            let symbol = self.get_property_of_type(contextual_type, &name);
+            let symbol = self.get_property_of_type(contextual_type, name);
             if symbol.is_some() {
                 return vec![symbol];
             }
@@ -1483,7 +1483,7 @@ impl Checker {
         // core.MapNonNil
         let mut discriminated_property_symbols = Vec::new();
         for &t in &filtered_types {
-            let symbol = self.get_property_of_type(t, &name);
+            let symbol = self.get_property_of_type(t, name);
             if symbol.is_some() {
                 discriminated_property_symbols.push(symbol);
             }
@@ -1492,7 +1492,7 @@ impl Checker {
             && (discriminated_property_symbols.is_empty()
                 || discriminated_property_symbols.len() == contextual_type.types().len())
         {
-            let symbol = self.get_property_of_type(contextual_type, &name);
+            let symbol = self.get_property_of_type(contextual_type, name);
             if symbol.is_some() {
                 return vec![symbol];
             }
@@ -1502,7 +1502,7 @@ impl Checker {
             // core.MapNonNil
             let mut result = Vec::new();
             for t in contextual_type.types() {
-                let symbol = self.get_property_of_type(t, &name);
+                let symbol = self.get_property_of_type(t, name);
                 if symbol.is_some() {
                     result.push(symbol);
                 }

@@ -1222,7 +1222,7 @@ impl Checker {
             let t = self.check_computed_property_name(name);
             return self.get_regular_type_of_literal_type(t);
         }
-        let property_name = property_name_text(name);
+        let property_name = get_property_name_for_property_name_node(name);
         if property_name != INTERNAL_SYMBOL_NAME_MISSING.as_str() {
             return self.get_string_literal_type(property_name);
         }

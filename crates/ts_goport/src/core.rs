@@ -104,6 +104,9 @@ pub struct FileBindData {
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
     pub file: Node,
+    /// The name of `file`, "" for nil. The compares read it: a checker of the
+    /// API can keep a diagnostic longer than the file version lives.
+    pub file_name: &'static str,
     pub pos: i32,
     pub end: i32,
     pub code: i32,

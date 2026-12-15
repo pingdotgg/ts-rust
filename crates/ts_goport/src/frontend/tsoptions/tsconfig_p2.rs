@@ -1688,7 +1688,7 @@ fn set_content_mapper_diagnostic_location(
     node: Node,
 ) -> Diagnostic {
     if source_file.is_some() && node.is_some() {
-        diagnostic.set_file(source_file);
+        diagnostic.set_file(source_file, source_file_file_name(source_file));
         diagnostic.set_location(TextRange::new(
             skip_trivia(&source_file_text(source_file), node.pos()),
             node.end(),
@@ -1709,9 +1709,8 @@ pub fn for_each_property_assignment<T>(
         if !is_property_assignment(property) {
             continue;
         }
-        if let Some(prop_name) = try_get_property_name_text(property.name())
-            && (prop_name == key || key2.first().is_some_and(|key2| prop_name == *key2))
-        {
+        let (prop_name, ok) = try_get_text_of_property_name(property.name());
+        if ok && (prop_name == key || key2.first().is_some_and(|key2| prop_name == *key2)) {
             return callback(property);
         }
     }
