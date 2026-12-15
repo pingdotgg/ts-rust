@@ -432,8 +432,8 @@ impl Checker {
             return list;
         }
         let list = self.list_non_nil(&class_type.local_type_parameters());
-        self.class_local_type_parameters.insert(class_type, list);
-        list
+        self.class_local_type_parameters
+            .insert(&self.heap, class_type, list)
     }
 
     // Go `core.Same(source.typeParameters, target.typeParameters)`: same
@@ -503,7 +503,7 @@ impl Checker {
     // Go: checker/checker.go:25893 getStringLiteralType
     pub fn get_string_literal_type(&mut self, value: impl Into<Name>) -> TypeId {
         let value = value.into();
-        if let Some(&t) = self.string_literal_types.get(&value) {
+        if let Some(t) = self.string_literal_types.get(value) {
             return t;
         }
         let t = self.new_literal_type(
@@ -511,58 +511,35 @@ impl Checker {
             Some(LiteralValue::String(value)),
             TypeId::NIL,
         );
-        self.string_literal_types.insert(value, t);
-        t
+        self.string_literal_types.insert(&self.heap, value, t)
     }
 
     // Go: checker/checker.go:25902 getNumberLiteralType
     pub fn get_number_literal_type(&mut self, value: Number) -> TypeId {
-        // NaN cannot be used as a Go map key because NaN != NaN in IEEE 754,
-        // so Go map lookups for NaN always miss. Cache NaN type separately.
-        if value.is_nan() {
-            if self.nan_type.is_nil() {
-                self.nan_type = self.new_literal_type(
-                    TypeFlags::NUMBER_LITERAL,
-                    Some(LiteralValue::Number(value)),
-                    TypeId::NIL,
-                );
-            }
-            return self.nan_type;
-        }
         let key = NumberKey::from(value);
-        let mut t = self
-            .number_literal_types
-            .get(&key)
-            .copied()
-            .unwrap_or_default();
-        if t.is_nil() {
-            t = self.new_literal_type(
-                TypeFlags::NUMBER_LITERAL,
-                Some(LiteralValue::Number(value)),
-                TypeId::NIL,
-            );
-            self.number_literal_types.insert(key, t);
+        if let Some(t) = self.number_literal_types.get(key) {
+            return t;
         }
-        t
+        let t = self.new_literal_type(
+            TypeFlags::NUMBER_LITERAL,
+            Some(LiteralValue::Number(value)),
+            TypeId::NIL,
+        );
+        self.number_literal_types.insert(&self.heap, key, t)
     }
 
     // Go: checker/checker.go:25919 getBigIntLiteralType
     pub fn get_big_int_literal_type(&mut self, value: PseudoBigInt) -> TypeId {
         let key = PseudoBigIntKey::from(&value);
-        let mut t = self
-            .bigint_literal_types
-            .get(&key)
-            .copied()
-            .unwrap_or_default();
-        if t.is_nil() {
-            t = self.new_literal_type(
-                TypeFlags::BIG_INT_LITERAL,
-                Some(LiteralValue::PseudoBigInt(value)),
-                TypeId::NIL,
-            );
-            self.bigint_literal_types.insert(key, t);
+        if let Some(t) = self.bigint_literal_types.get(key) {
+            return t;
         }
-        t
+        let t = self.new_literal_type(
+            TypeFlags::BIG_INT_LITERAL,
+            Some(LiteralValue::PseudoBigInt(value)),
+            TypeId::NIL,
+        );
+        self.bigint_literal_types.insert(&self.heap, key, t)
     }
 
     // text is a valid bigint string excluding a trailing `n`, but including a possible prefix `-`.
@@ -628,46 +605,21 @@ impl Checker {
         enum_symbol: SymbolId,
         symbol: SymbolId,
     ) -> TypeId {
-        let flags;
-        match &value {
-            LiteralValue::String(_) => {
-                flags = TypeFlags::ENUM_LITERAL | TypeFlags::STRING_LITERAL;
-            }
-            LiteralValue::Number(v) => {
-                flags = TypeFlags::ENUM_LITERAL | TypeFlags::NUMBER_LITERAL;
-                // NaN cannot be used as a Go map key because NaN != NaN in IEEE 754,
-                // so Go map lookups for NaN always miss. Cache NaN enum types separately by enum symbol.
-                if v.is_nan() {
-                    let mut t = self
-                        .enum_nan_literal_types
-                        .get(&enum_symbol)
-                        .copied()
-                        .unwrap_or_default();
-                    if t.is_nil() {
-                        t = self.new_literal_type(flags, Some(value.clone()), TypeId::NIL);
-                        t.set_symbol(symbol);
-                        self.enum_nan_literal_types.insert(enum_symbol, t);
-                    }
-                    return t;
-                }
-            }
+        let kind = match &value {
+            LiteralValue::String(_) => TypeFlags::STRING_LITERAL,
+            LiteralValue::Number(_) => TypeFlags::NUMBER_LITERAL,
             _ => panic!("Unhandled case in getEnumLiteralType"),
-        }
+        };
         let key = EnumLiteralKey {
             enum_symbol,
             value: LiteralValueKey::from(&value),
         };
-        let mut t = self
-            .enum_literal_types
-            .get(&key)
-            .copied()
-            .unwrap_or_default();
-        if t.is_nil() {
-            t = self.new_literal_type(flags, Some(value), TypeId::NIL);
-            t.set_symbol(symbol);
-            self.enum_literal_types.insert(key, t);
+        if let Some(t) = self.enum_literal_types.get(key) {
+            return t;
         }
-        t
+        let t = self.new_literal_type(TypeFlags::ENUM_LITERAL | kind, Some(value), TypeId::NIL);
+        t.set_symbol(symbol);
+        self.enum_literal_types.insert(&self.heap, key, t)
     }
 
     // Go: checker/checker.go:25981 isLiteralType
@@ -1230,28 +1182,27 @@ impl Checker {
             return types[0];
         }
         let key = get_union_key(types, origin, alias);
-        let mut t = self.union_types.get(&key).copied().unwrap_or_default();
-        if t.is_nil() {
-            let propagating = self.get_propagating_flags_of_types(types, TypeFlags::NULLABLE);
-            t = self.new_union_type(precomputed_object_flags | propagating, types);
-            t.as_union_type().set_origin(origin);
-            t.set_alias(alias);
-            if types.len() == 2
-                && types[0].flags().intersects(TypeFlags::BOOLEAN_LITERAL)
-                && types[1].flags().intersects(TypeFlags::BOOLEAN_LITERAL)
-            {
-                t.set_flags(t.flags() | TypeFlags::BOOLEAN);
-            }
-            self.union_types.insert(key, t);
+        if let Some(t) = self.union_types.get(key) {
+            return t;
         }
-        t
+        let propagating = self.get_propagating_flags_of_types(types, TypeFlags::NULLABLE);
+        let t = self.new_union_type(precomputed_object_flags | propagating, types);
+        t.as_union_type().set_origin(origin);
+        t.set_alias(alias);
+        if types.len() == 2
+            && types[0].flags().intersects(TypeFlags::BOOLEAN_LITERAL)
+            && types[1].flags().intersects(TypeFlags::BOOLEAN_LITERAL)
+        {
+            t.set_flags(t.flags() | TypeFlags::BOOLEAN);
+        }
+        self.union_types.insert(&self.heap, key, t)
     }
 
     // Go: checker/checker.go:26358 UnionTypes
     // PORT: Go returns `iter.Seq[*Type]` over the map values; this returns
     // them as a `Vec` (map order, like Go).
     pub fn union_types(&self) -> Vec<TypeId> {
-        self.union_types.values().copied().collect()
+        self.union_types.own().values().copied().collect()
     }
 
     // Go: checker/checker.go:26362 addTypesToUnion
