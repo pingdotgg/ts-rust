@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 mod go_frontend;
-pub(crate) use go_frontend::cached_lazy_js_doc;
+pub(crate) use go_frontend::{cached_lazy_js_doc, resolve_lazy_js_doc};
 pub mod ls_program;
 
 // ---------------------------------------------------------------------------
@@ -179,129 +179,6 @@ pub struct SourceOutputAndProjectReference {
     /// PORT: Go shares one `*ParsedCommandLine` between the entries of a
     /// referenced project, so this is an `Arc`.
     pub resolved: Arc<ResolvedProjectReference>,
-}
-
-/// Go `ast.SourceFile` fields set by the parser and the program.
-///
-/// The fields that walk the tree (external module indicator, imports, ...)
-/// are in `LateSourceFileInfo`, reached through `Deref`. The Go frontend
-/// sets both parts when it builds the file (`go_frontend`).
-// PORT: the program sets Go `SourceFile.Metadata` and the default library
-// flag, and program versions that share a file version can differ in them,
-// so they are in `VersionTables::file_meta`.
-pub struct SourceFileInfo {
-    pub file_name: String,
-    pub path: String,
-    pub is_declaration_file: bool,
-    pub language_variant: LanguageVariant,
-    pub script_kind: ScriptKind,
-    pub pragmas: Vec<Pragma>,
-    pub check_js_directive: Option<CheckJsDirective>,
-    pub referenced_files: Vec<FileReference>,
-    pub type_reference_directives: Vec<FileReference>,
-    pub lib_reference_directives: Vec<FileReference>,
-    pub comment_directives: Vec<CommentDirective>,
-    // PERF: the diagnostic lists of a static file borrow the parsed file of
-    // the Go frontend instead of copying it. The publish of the file keeps
-    // that parse for good (see `go_files_of_unpublished_stores`). A freeable
-    // file version (lsshells M3b) keeps no parse and owns copies, which are
-    // freed with it.
-    pub diagnostics: KeptData<[Diagnostic]>,
-    pub js_diagnostics: KeptData<[Diagnostic]>,
-    pub jsdoc_diagnostics: KeptData<[Diagnostic]>,
-    /// True when a JSDoc cache miss means "not parsed" (Go parses lazily).
-    pub has_lazy_js_doc: bool,
-    /// Go `ParseOptions().ExternalModuleIndicatorOptions`. With the name,
-    /// path and script kind, the parse options that a lazy JSDoc parse
-    /// reads (`resolve_lazy_js_doc`).
-    external_module_indicator_options: ExternalModuleIndicatorOptions,
-    late: OnceLock<LateSourceFileInfo>,
-}
-
-/// A parse list that a `SourceFileInfo` keeps (lsshells M3b): borrowed for
-/// good from the parse that a static publish keeps (or leaked), or owned by
-/// the `GoFile` of a freeable file version. It derefs to the list.
-pub enum KeptData<T: ?Sized + 'static> {
-    Borrowed(&'static T),
-    Owned(Box<T>),
-}
-
-impl<T: ?Sized + 'static> Deref for KeptData<T> {
-    type Target = T;
-
-    #[inline]
-    fn deref(&self) -> &T {
-        match self {
-            KeptData::Borrowed(value) => value,
-            KeptData::Owned(value) => value,
-        }
-    }
-}
-
-impl Deref for SourceFileInfo {
-    type Target = LateSourceFileInfo;
-
-    fn deref(&self) -> &LateSourceFileInfo {
-        self.late
-            .get()
-            .expect("SourceFileInfo tree fields read before they are set")
-    }
-}
-
-/// Go `ast.SourceFile` fields that need the installed tree.
-pub struct LateSourceFileInfo {
-    pub file_index: usize,
-    pub external_module_indicator: Node,
-    // PERF: like the diagnostic lists, `reparsed_clones` and `jsdoc_cache`
-    // of a static file borrow the kept parse; a freeable file version owns
-    // copies. The JSDoc cache has one list per host node, so a copy costs
-    // one allocation per entry.
-    pub reparsed_clones: KeptData<[Node]>,
-    pub imports: Vec<Node>,
-    pub module_augmentations: Vec<Node>,
-    pub ambient_module_names: Vec<String>,
-    pub uses_uri_style_node_core_modules: Tristate,
-    /// Go `SourceFile.jsdocCache`: parsed JSDoc nodes by host node.
-    pub jsdoc_cache: KeptData<FxHashMap<Node, Vec<Node>>>,
-    post_bind: OnceLock<PostBindInfo>,
-}
-
-/// The JSDoc cache of a file with no eager entries.
-static EMPTY_JSDOC_CACHE: FxHashMap<Node, Vec<Node>> =
-    FxHashMap::with_hasher(rustc_hash::FxBuildHasher);
-
-/// Go `ast.SourceFile` fields that the binder sets but that live on the
-/// SourceFile in Go.
-pub struct PostBindInfo {
-    pub common_js_module_indicator: Node,
-}
-
-static NOT_BOUND: PostBindInfo = PostBindInfo {
-    common_js_module_indicator: Node::NIL,
-};
-
-impl Deref for LateSourceFileInfo {
-    type Target = PostBindInfo;
-
-    // PORT: Go `SourceFile.CommonJSModuleIndicator` is set by the binder
-    // (binder.go:924-943). The Rust binder stores it in `FileBindData`.
-    // Before the file is bound the value is nil and not cached.
-    fn deref(&self) -> &PostBindInfo {
-        if let Some(info) = self.post_bind.get() {
-            return info;
-        }
-        let indicator = crate::ast::with_go_file(self.file_index, |file| {
-            file.file_bind
-                .get()
-                .map(|file_bind| file_bind.common_js_module_indicator)
-        });
-        let Some(common_js_module_indicator) = indicator else {
-            return &NOT_BOUND;
-        };
-        self.post_bind.get_or_init(|| PostBindInfo {
-            common_js_module_indicator,
-        })
-    }
 }
 
 /// The threads that join the workers of the checker pools that
@@ -2167,15 +2044,6 @@ fn get_emit_syntax_for_usage_location_worker(
 // program options when there are no project references, which is always the
 // case here.
 // ---------------------------------------------------------------------------
-
-/// Lazy JSDoc of `node` in `file`, whose info is `info` (Go
-/// `SourceFile.resolveJSDoc`). It needs no program: like Go's
-/// `SourceFile`, the file has its parser inputs. The api, for example,
-/// encodes a leased source file (api/session.go encodeLeasedSourceFile,
-/// ts#64434) outside any program.
-pub fn resolve_lazy_js_doc(file: Node, info: &SourceFileInfo, node: Node) -> &'static [Node] {
-    go_frontend::resolve_lazy_js_doc(file, info, node)
-}
 
 // Go: compiler/program.go:146 FileExists
 // Go: ls/autoimport/aliasresolver.go:174 FileExists (unimplemented)

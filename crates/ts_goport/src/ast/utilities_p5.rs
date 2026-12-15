@@ -113,18 +113,10 @@ pub fn is_callee_worker(
 }
 
 // Go: ast/utilities.go:3815 IsRightSideOfQualifiedNameOrPropertyAccess
-// PERF: noderef1 G1. The parent and its kind and name are read through
-// one view (`NodeRef`).
 pub fn is_right_side_of_qualified_name_or_property_access(node: Node) -> bool {
-    is_right_side_of_qualified_name_or_property_access_of(node, NodeRef::new(node).parent())
-}
-
-/// `is_right_side_of_qualified_name_or_property_access(node)`, where
-/// `parent` is the view of the parent of `node`.
-#[inline]
-pub fn is_right_side_of_qualified_name_or_property_access_of(node: Node, parent: NodeRef) -> bool {
+    let parent = node.parent();
     match parent.kind() {
-        SyntaxKind::QualifiedName => return parent.node().right() == node,
+        SyntaxKind::QualifiedName => return parent.right() == node,
         SyntaxKind::PropertyAccessExpression => return parent.name() == node,
         SyntaxKind::MetaProperty => return parent.name() == node,
         _ => {}
@@ -178,10 +170,6 @@ pub fn index_of_node(nodes: NodeSlice, node: Node) -> i32 {
     // PORT: Go slices.BinarySearchFunc returns the first position whose element
     // compares >= target. This lower-bound search keeps that exact position
     // without copying the list.
-    // PERF: deferbody1. Go `CompareNodePositions` reads the target's `Loc` as
-    // a field at each step; here that read was a registry lookup, so it is
-    // read once. The comparison is `compare_node_positions`. Go compares
-    // nothing in an empty list, so a nil `node` gives -1 there, not a panic.
     if nodes.is_empty() {
         return -1;
     }
@@ -232,8 +220,8 @@ pub fn is_initialized_property(member: Node) -> bool {
 
 // Go: ast/utilities.go:3886 IsTrivia
 pub fn is_trivia(token: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_TRIVIA_TOKEN as u16) <= (token as u16)
-        && (token as u16) <= (SyntaxKind::LAST_TRIVIA_TOKEN as u16)
+    SyntaxKind::FIRST_TRIVIA_TOKEN <= token
+        && token <= SyntaxKind::LAST_TRIVIA_TOKEN
 }
 
 // Go: ast/utilities.go:3890 HasDecorators
@@ -654,8 +642,8 @@ pub fn has_inferred_type(node: Node) -> bool {
 
 // Go: ast/utilities.go:4246 IsKeyword
 pub fn is_keyword(token: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_KEYWORD as u16) <= (token as u16)
-        && (token as u16) <= (SyntaxKind::LAST_KEYWORD as u16)
+    SyntaxKind::FIRST_KEYWORD <= token
+        && token <= SyntaxKind::LAST_KEYWORD
 }
 
 // Go: ast/utilities.go:4250 IsNonContextualKeyword
@@ -790,8 +778,8 @@ pub fn get_first_constructor_with_body(node: Node) -> Node {
 // Returns true for nodes that are considered executable for the purposes of unreachable code detection.
 // Go: ast/utilities.go:4351 IsPotentiallyExecutableNode
 pub fn is_potentially_executable_node(node: Node) -> bool {
-    if (SyntaxKind::FIRST_STATEMENT as u16) <= (node.kind() as u16)
-        && (node.kind() as u16) <= (SyntaxKind::LAST_STATEMENT as u16)
+    if SyntaxKind::FIRST_STATEMENT <= node.kind()
+        && node.kind() <= SyntaxKind::LAST_STATEMENT
     {
         if is_variable_statement(node) {
             let declaration_list = node.declaration_list();

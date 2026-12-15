@@ -27,18 +27,14 @@ use crate::frontend::prelude::*;
 // Go: jsdoc.go:19 parseJSDocForNode
 /// Lazily parses the JSDoc of `node` in a TS file. Go calls it on the first
 /// `Node.JSDoc()` access for a non-JS source file.
-// PORT: Go reads the parse options, text and script kind from `sourceFile`.
-// The caller passes them, because the Rust source file data is not a Go
-// `ast.SourceFile`. The file store is frozen after the parse, so the parser
-// uses the synthetic factory target for these nodes (Go allocates them on
-// the heap like any other node). Go `getParser`/`putParser` pooling is not
-// ported.
+// PORT: the caller passes the parse options, text and script kind of the
+// file. Go `getParser`/`putParser` pooling is not ported.
 pub fn parse_js_doc_for_node(
     opts: &SourceFileParseOptions,
     source_text: &str,
     script_kind: ScriptKind,
     node: Node,
-) -> Vec<Node> {
+) -> NodeSlice {
     let jsdoc_cut_text = std::cell::OnceCell::new();
     let mut p = new_parser();
     p.initialize_state(opts, source_text, script_kind);
@@ -46,7 +42,7 @@ pub fn parse_js_doc_for_node(
     p.factory = NodeFactory::new();
     let ranges = get_js_doc_comment_ranges(&p.factory, Vec::new(), node, p.source_text);
     if ranges.is_empty() {
-        return Vec::new();
+        return NodeSlice::NIL;
     }
     let mut jsdoc: Vec<Node> = Vec::with_capacity(ranges.len());
     let mut pos = node.pos();
@@ -58,7 +54,7 @@ pub fn parse_js_doc_for_node(
             pos = parsed.end();
         }
     }
-    jsdoc
+    p.factory.new_node_slice(&jsdoc)
 }
 
 /// Go `jsdocState`.

@@ -907,6 +907,12 @@ impl Drop for Bump {
     }
 }
 
+impl std::fmt::Debug for Pages {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pages({})", self.owner)
+    }
+}
+
 impl Drop for Pages {
     fn drop(&mut self) {
         let mut chunk = self.chunks;

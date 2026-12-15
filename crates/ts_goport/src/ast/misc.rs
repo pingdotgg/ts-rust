@@ -1660,141 +1660,41 @@ pub struct FlowReduceLabelData {
 // functionflags.go (FunctionFlags consts are in `crate::flags`)
 // ---------------------------------------------------------------------------
 
-/// Go `*ast.BodyBase` of a node (`body_data`), with the node's kind.
-#[derive(Clone, Copy, Debug)]
-pub struct BodyData {
-    pub kind: SyntaxKind,
-    pub asterisk_token: Node,
-    pub body: Node,
-}
-
-/// The fields of Go `*ast.ParameterDeclaration` that the grammar and arity
-/// checks read (`parameter_parts`).
-#[derive(Clone, Copy, Debug)]
-pub struct ParameterParts {
-    pub dot_dot_dot_token: Node,
-    pub question_token: Node,
-    pub initializer: Node,
-}
-
-/// Go `nil` for an optional child id of the node data of a node in `file`.
-fn child_node(file: usize, id: Option<crate::astdata::NodeId>) -> Node {
-    id.map_or(Node::NIL, |id| Node::new(file, id))
-}
-
-// Go: ast_generated.go:11585 BodyData (read by ast/functionflags.go:13 GetFunctionFlags)
-/// Go `node.BodyData()`: the kind, `AsteriskToken` and `Body` of a node that
-/// embeds `BodyBase`, from one node data load. `None` for any other node (Go
-/// `BodyData()` is nil).
-// PERF: portonly1 item 3. `get_function_flags` read the kind, the asterisk
-// and the body with one lookup each. Go reads one struct.
-// PORT: here, not in `node.rs`: `node.rs` is a key source of the lib blobs.
+// Go: ast_generated.go:11585 BodyData
+/// True for the kinds that embed Go `BodyBase` (Go `node.BodyData() != nil`).
 #[must_use]
-pub fn body_data(node: Node) -> Option<BodyData> {
-    use crate::ast::synthetic::with_data;
-    use crate::astdata::NodeData;
-    let file = node.file_index();
-    let parts = |kind, asterisk, body| {
-        Some(BodyData {
-            kind,
-            asterisk_token: child_node(file, asterisk),
-            body: child_node(file, body),
-        })
-    };
-    let data = with_data!(node, |d| match d {
-        NodeData::FunctionDeclaration(d) => {
-            parts(SyntaxKind::FunctionDeclaration, d.asterisk_token, d.body)
-        }
-        NodeData::MethodDeclaration(d) => {
-            parts(SyntaxKind::MethodDeclaration, d.asterisk_token, d.body)
-        }
-        NodeData::ConstructorDeclaration(d) => {
-            parts(SyntaxKind::Constructor, d.asterisk_token, d.body)
-        }
-        NodeData::GetAccessorDeclaration(d) => {
-            parts(SyntaxKind::GetAccessor, d.asterisk_token, d.body)
-        }
-        NodeData::SetAccessorDeclaration(d) => {
-            parts(SyntaxKind::SetAccessor, d.asterisk_token, d.body)
-        }
-        NodeData::FunctionExpression(d) => {
-            parts(
-                SyntaxKind::FunctionExpression,
-                d.asterisk_token,
-                Some(d.body),
-            )
-        }
-        NodeData::ArrowFunction(d) => {
-            parts(SyntaxKind::ArrowFunction, d.asterisk_token, Some(d.body))
-        }
-        NodeData::ModuleDeclaration(d) => {
-            parts(SyntaxKind::ModuleDeclaration, d.asterisk_token, d.body)
-        }
-        _ => None,
-    });
-    debug_assert!(
-        data.is_none_or(|d| d.kind == node.kind()
-            && d.body == node.body()
-            && d.asterisk_token == node.asterisk_token()),
-        "body data"
-    );
-    data
-}
-
-// Go: ast/ast_generated.go:12389 AsParameterDeclaration (its DotDotDotToken,
-// QuestionToken and Initializer fields)
-/// Go `node.AsParameterDeclaration()`: its `DotDotDotToken`, `QuestionToken`
-/// and `Initializer`, from one node data load. `None` when the node data is
-/// not a parameter declaration.
-// PERF: portonly1 item 3. `check_grammar_parameter_list` and
-// `is_arity_smaller` read the three fields of each parameter with one lookup
-// each. Go reads one struct.
-// PORT: here, not in `node.rs`: `node.rs` is a key source of the lib blobs.
-#[must_use]
-pub fn parameter_parts(node: Node) -> Option<ParameterParts> {
-    use crate::ast::synthetic::with_data;
-    use crate::astdata::NodeData;
-    let file = node.file_index();
-    let parts = with_data!(node, |d| match d {
-        NodeData::ParameterDeclaration(d) => Some(ParameterParts {
-            dot_dot_dot_token: child_node(file, d.dot_dot_dot_token),
-            question_token: child_node(file, d.question_token),
-            initializer: child_node(file, d.initializer),
-        }),
-        _ => None,
-    });
-    debug_assert!(
-        parts.is_none_or(|p| p.dot_dot_dot_token == node.dot_dot_dot_token()
-            && p.question_token == node.question_token()
-            && p.initializer == node.initializer()),
-        "parameter parts"
-    );
-    parts
+pub fn has_body_data(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::FunctionDeclaration
+            | SyntaxKind::MethodDeclaration
+            | SyntaxKind::Constructor
+            | SyntaxKind::GetAccessor
+            | SyntaxKind::SetAccessor
+            | SyntaxKind::FunctionExpression
+            | SyntaxKind::ArrowFunction
+            | SyntaxKind::ModuleDeclaration
+    )
 }
 
 // Go: ast/functionflags.go:13 GetFunctionFlags
-// PERF: portonly1 item 3. Go reads `node.BodyData()` once (functionflags.go:17)
-// and then its `AsteriskToken` and `Body` fields. `body_data` reads the kind,
-// the asterisk and the body with one node data load, not one lookup each.
 #[must_use]
 pub fn get_function_flags(node: Node) -> FunctionFlags {
     if node.is_nil() {
         return FunctionFlags::INVALID;
     }
-    // Go `node.BodyData()` is non-nil exactly for the kinds that embed
-    // `BodyBase` (FunctionDeclaration, MethodDeclaration, Constructor,
-    // Get/SetAccessor, FunctionExpression, ArrowFunction, ModuleDeclaration).
-    let Some(data) = body_data(node) else {
+    let kind = node.kind();
+    if !has_body_data(kind) {
         return FunctionFlags::INVALID;
-    };
+    }
     let mut flags = FunctionFlags::NORMAL;
-    match data.kind {
+    match kind {
         SyntaxKind::FunctionDeclaration
         | SyntaxKind::FunctionExpression
         | SyntaxKind::MethodDeclaration
         | SyntaxKind::ArrowFunction => {
             // Go: generator check, then `fallthrough` to the ArrowFunction case.
-            if data.kind != SyntaxKind::ArrowFunction && data.asterisk_token.is_some() {
+            if kind != SyntaxKind::ArrowFunction && node.asterisk_token().is_some() {
                 flags |= FunctionFlags::GENERATOR;
             }
             if has_syntactic_modifier(node, ModifierFlags::ASYNC) {
@@ -1803,7 +1703,7 @@ pub fn get_function_flags(node: Node) -> FunctionFlags {
         }
         _ => {}
     }
-    if data.body.is_nil() {
+    if node.body().is_nil() {
         flags |= FunctionFlags::INVALID;
     }
     flags
@@ -1972,6 +1872,40 @@ impl PositionMap {
 // ast_generated.go As* type assertions
 // ---------------------------------------------------------------------------
 
+/// The name of the Go struct that holds the data of a node of kind `kind`.
+#[must_use]
+pub fn go_data_name(kind: SyntaxKind) -> String {
+    let name = kind.as_str();
+    match kind {
+        SyntaxKind::ForInStatement | SyntaxKind::ForOfStatement => "ForInOrOfStatement",
+        SyntaxKind::JsDocParameterTag | SyntaxKind::JsDocPropertyTag => {
+            "JSDocParameterOrPropertyTag"
+        }
+        SyntaxKind::CaseClause | SyntaxKind::DefaultClause => "CaseOrDefaultClause",
+        SyntaxKind::ObjectBindingPattern | SyntaxKind::ArrayBindingPattern => "BindingPattern",
+        SyntaxKind::TypeAssertionExpression => "TypeAssertion",
+        SyntaxKind::NamedTupleMember | SyntaxKind::TemplateLiteralTypeSpan => name,
+        SyntaxKind::Parameter
+        | SyntaxKind::TypeParameter
+        | SyntaxKind::Constructor
+        | SyntaxKind::GetAccessor
+        | SyntaxKind::SetAccessor
+        | SyntaxKind::CallSignature
+        | SyntaxKind::ConstructSignature
+        | SyntaxKind::IndexSignature
+        | SyntaxKind::MethodSignature
+        | SyntaxKind::PropertySignature => return format!("{name}Declaration"),
+        _ if kind.is_keyword_type() => "KeywordTypeNode",
+        _ if kind.is_keyword_expression() => "KeywordExpression",
+        _ if (SyntaxKind::FIRST_TYPE_NODE..=SyntaxKind::LAST_TYPE_NODE).contains(&kind) => {
+            return format!("{name}Node");
+        }
+        _ if kind.is_token() => "Token",
+        _ => name,
+    }
+    .to_owned()
+}
+
 /// Go `node.AsX()` on a node whose data is not an `X`: the type assertion
 /// `n.data.(*X)` panics with the Go runtime text, for example
 /// `interface conversion: ast.nodeData is *ast.CatchClause, not
@@ -1984,7 +1918,7 @@ pub fn go_node_as_panic(node: Node, go_type: &str) -> ! {
     if node.is_nil() {
         crate::core::go_nil_dereference();
     }
-    let have = crate::ast::synthetic::with_ast_data(node, |d| d.schema_name());
+    let have = go_data_name(node.kind());
     crate::core::go_panic(format!(
         "interface conversion: ast.nodeData is *ast.{have}, not *ast.{go_type}"
     ))

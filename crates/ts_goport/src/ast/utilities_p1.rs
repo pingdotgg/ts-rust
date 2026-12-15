@@ -1,23 +1,15 @@
 //! Port of typescript-go `internal/ast/utilities.go` lines 1-905.
 
 use crate::prelude::*;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 // Atomic ids
 
-// PORT: Go's `nextNodeBlockId` has no port: node link stores give no node
-// ids (their ids reach no output).
-static NEXT_NODE_ID: AtomicU64 = AtomicU64::new(0);
+// PORT: `Node::id` gives the node ids of Go `GetNodeId` (`get_node_id`).
 static NEXT_SYMBOL_ID: AtomicU32 = AtomicU32::new(0);
 /// Go `nextSymbolBlockId`: the start of the next block of symbol ids that a
 /// link store takes (`SymbolIdGenerator`).
 static NEXT_SYMBOL_BLOCK_ID: AtomicU32 = AtomicU32::new(0);
-
-/// The ids that `get_node_id` gave, by the low bits of the node. Go keeps
-/// the id in the node.
-static NODE_IDS: [Mutex<FxHashMap<Node, u64>>; 64] =
-    [const { Mutex::new(FxHashMap::with_hasher(rustc_hash::FxBuildHasher)) }; 64];
 
 // Go: ast/utilities.go:49 BlockIdOffset
 /// The first block id. A block id is always 15 digits long, and the text
@@ -29,16 +21,6 @@ const BLOCK_ID_SIZE: u32 = 256;
 /// `SymbolId::go_id` holds the block id `BLOCK_ID_OFFSET + n` as
 /// `BLOCK_ID | n`.
 const BLOCK_ID: u32 = 1 << 31;
-
-// Go: ast/utilities.go:24 GetNodeId
-// PORT: Go `ast.NodeId` is a `uint64`; returned here as `u64`.
-pub fn get_node_id(node: Node) -> u64 {
-    let mut ids = NODE_IDS[node.node_id().index() % NODE_IDS.len()]
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    *ids.entry(node)
-        .or_insert_with(|| NEXT_NODE_ID.fetch_add(1, Ordering::Relaxed) + 1)
-}
 
 // Go: ast/utilities.go:36 GetSymbolId
 // PORT: Go `ast.SymbolId` is a `uint64`; returned here as `u64`.
@@ -113,13 +95,10 @@ pub fn get_exports(heap: &Bump, symbol: SymbolId) -> SymbolTable {
 
 // Determines if a node is missing (either `nil` or empty)
 // Go: ast/utilities.go:115 NodeIsMissing
-// PERF: noderef1 G1. The loc and the kind are read through one view
-// (`NodeRef`).
 pub fn node_is_missing(node: Node) -> bool {
     if node.is_nil() {
         return true;
     }
-    let node = NodeRef::new(node);
     let loc = node.loc();
     loc.pos() == loc.end() && loc.pos() >= 0 && node.kind() != SyntaxKind::EndOfFile
 }
@@ -180,18 +159,13 @@ pub fn is_modifier_like(node: Node) -> bool {
 
 // Go: ast/utilities.go:161 IsCompoundAssignment
 pub fn is_compound_assignment(token: SyntaxKind) -> bool {
-    (token as u16) >= (SyntaxKind::FIRST_COMPOUND_ASSIGNMENT as u16)
-        && (token as u16) <= (SyntaxKind::LAST_COMPOUND_ASSIGNMENT as u16)
+    token >= SyntaxKind::FIRST_COMPOUND_ASSIGNMENT
+        && token <= SyntaxKind::LAST_COMPOUND_ASSIGNMENT
 }
 
 /// The fields of a BinaryExpression, read once: Go `node.AsBinaryExpression()`
 /// and its fields, plus `OperatorToken.Kind`. The binder reads them through
 /// this view (`Binder::binary_view`) in `bind` and passes it on.
-// PERF: binderview1 (cliperf1 rank 4a). Each accessor read (`left`,
-// `operator_token`, `right`, `type_`) looks the node up again: about 45
-// instructions and 2 file block lookups, and the binder made about 7
-// `operator_token` reads per BinaryExpression. A view loads the node data
-// once and resolves the child ids with no lookup (`FrozenIds`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BinaryView {
     pub left: Node,
@@ -203,43 +177,9 @@ pub struct BinaryView {
 }
 
 impl BinaryView {
-    /// The view of BinaryExpression `node`. `ids` is `frozen_store_ids` of
-    /// the file of `node` (a caller that reads many nodes of one file reads
-    /// it once). A node with no published data (synthetic, unpublished or
-    /// of a freeable file version), or no `ids`, reads each field with its
-    /// accessor. Panics as the accessors do when `node` is no
-    /// BinaryExpression.
-    #[inline]
-    #[must_use]
-    pub fn with_ids(node: Node, ids: Option<FrozenIds>) -> Self {
-        let view = match (frozen_store_ast_node(node), ids) {
-            (Some(crate::astdata::NodeData::BinaryExpression(d)), Some(ids)) => {
-                let operator_token = ids.node(d.operator_token);
-                BinaryView {
-                    left: ids.node(d.left),
-                    operator_token,
-                    operator: operator_token.kind(),
-                    right: ids.node(d.right),
-                    type_: d.type_.map_or(Node::NIL, |id| ids.node(id)),
-                }
-            }
-            _ => Self::read(node),
-        };
-        debug_assert_eq!(view, Self::read(node), "binary view of {node:?}");
-        view
-    }
-
-    /// `with_ids` with the ids of the file of `node`.
     #[inline]
     #[must_use]
     pub fn new(node: Node) -> Self {
-        Self::with_ids(node, frozen_store_ids(node.file_index()))
-    }
-
-    /// The view from the field accessors.
-    #[cold]
-    #[inline(never)]
-    fn read(node: Node) -> Self {
         let operator_token = node.operator_token();
         BinaryView {
             left: node.left(),
@@ -275,8 +215,7 @@ pub fn is_assignment_expression(node: Node, exclude_compound_assignment: bool) -
 }
 
 // Go: ast/utilities.go:174 GetRightMostAssignedExpression
-pub fn get_right_most_assigned_expression(node: Node) -> Node {
-    let mut node = node;
+pub fn get_right_most_assigned_expression(mut node: Node) -> Node {
     while is_assignment_expression(node, false /*excludeCompoundAssignment*/) {
         node = node.right();
     }
@@ -321,7 +260,6 @@ pub fn is_array_binding_or_assignment_element(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:215 IsBindingPattern
-// PERF: noderef1 G3. One kind read, inline.
 #[inline]
 pub fn is_binding_pattern(node: Node) -> bool {
     matches!(
@@ -348,14 +286,10 @@ pub fn is_assignment_target(node: Node) -> bool {
 // Returns the BinaryExpression, PrefixUnaryExpression, PostfixUnaryExpression, or ForInOrOfStatement that references
 // the given node as an assignment target
 // Go: ast/utilities.go:233 GetAssignmentTarget
-// PERF: U4 (CH7). A step inside a published store reads the parent and its
-// kind with one store lookup (`frozen_store_parent_kind`).
-// PERF: deferbody1. Most calls end at the first step, at a parent kind that
-// the walk does not handle (a call, a property access, a statement). That
-// step is inline at the caller; the walk is out of line.
 #[inline(always)]
 pub fn get_assignment_target(node: Node) -> Node {
-    let (parent, parent_kind) = assignment_target_parent(node);
+    let parent = node.parent();
+    let parent_kind = parent.kind();
     match parent_kind {
         SyntaxKind::BinaryExpression
         | SyntaxKind::PrefixUnaryExpression
@@ -373,31 +307,10 @@ pub fn get_assignment_target(node: Node) -> Node {
     }
 }
 
-/// Go `node.Parent` and `node.Parent.Kind`: one store lookup for a parent in
-/// the same published store (`frozen_store_parent_kind`).
-#[inline(always)]
-fn assignment_target_parent(node: Node) -> (Node, SyntaxKind) {
-    match frozen_store_parent_kind(node) {
-        Some(parent_and_kind) => parent_and_kind,
-        None => node_parent_and_kind_slow(node),
-    }
-}
-
-/// `node.Parent` and its kind, read one by one: a parent in another store,
-/// a nil parent (its kind read panics, as Go does) or a node that is not in
-/// a published store.
-#[cold]
-#[inline(never)]
-fn node_parent_and_kind_slow(node: Node) -> (Node, SyntaxKind) {
-    let parent = node.parent();
-    (parent, parent.kind())
-}
-
 /// The walk of `get_assignment_target` from `node`, whose parent `parent`
 /// of kind `parent_kind` the caller has read.
 #[inline(never)]
-fn get_assignment_target_from(node: Node, parent: Node, parent_kind: SyntaxKind) -> Node {
-    let mut node = node;
+fn get_assignment_target_from(mut node: Node, parent: Node, parent_kind: SyntaxKind) -> Node {
     let (mut parent, mut parent_kind) = (parent, parent_kind);
     loop {
         match parent_kind {
@@ -452,7 +365,8 @@ fn get_assignment_target_from(node: Node, parent: Node, parent_kind: SyntaxKind)
             }
             _ => return Node::NIL,
         }
-        (parent, parent_kind) = assignment_target_parent(node);
+        parent = node.parent();
+        parent_kind = parent.kind();
     }
 }
 
@@ -479,8 +393,7 @@ pub fn is_logical_or_coalescing_assignment_expression(expr: Node) -> bool {
 }
 
 // Go: ast/utilities.go:293 IsLogicalExpression
-pub fn is_logical_expression(node: Node) -> bool {
-    let mut node = node;
+pub fn is_logical_expression(mut node: Node) -> bool {
     loop {
         if node.kind() == SyntaxKind::ParenthesizedExpression {
             node = node.expression();
@@ -516,7 +429,6 @@ pub fn is_member_name(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:324 IsEntityName
-// PERF: noderef1 G3. One kind read, inline.
 #[inline]
 pub fn is_entity_name(node: Node) -> bool {
     matches!(
@@ -588,7 +500,6 @@ pub fn is_string_literal_like(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:380 IsStringOrNumericLiteralLike
-// PERF: binderview1. The kind is read once (see `is_access_expression`).
 pub fn is_string_or_numeric_literal_like(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -610,13 +521,7 @@ pub fn is_signed_numeric_literal(node: Node) -> bool {
 
 // Determines if a node is part of an OptionalChain
 // Go: ast/utilities.go:393 IsOptionalChain
-// PERF: U4 (CH7). The kind test comes first (both tests are pure, so the
-// result is the same) and `OPTIONAL_CHAIN` is a parser bit
-// (`Node::parser_flags`), so most nodes load neither their flags nor their
-// binder data.
-// PERF: noderef1 G2. The kind and the flags through one view (`NodeRef`).
 pub fn is_optional_chain(node: Node) -> bool {
-    let node = NodeRef::new(node);
     matches!(
         node.kind(),
         SyntaxKind::PropertyAccessExpression
@@ -714,9 +619,6 @@ fn is_left_hand_side_expression_kind(kind: SyntaxKind) -> bool {
 
 // Determines whether a node is a LeftHandSideExpression based only on its kind.
 // Go: ast/utilities.go:460 IsLeftHandSideExpression
-// PERF: binderview1. The kind is read once. Only a PartiallyEmittedExpression
-// is an outer expression of `OEK_PARTIALLY_EMITTED_EXPRESSIONS`, so any other
-// node is its own `SkipPartiallyEmittedExpressions`.
 pub fn is_left_hand_side_expression(node: Node) -> bool {
     let kind = node.kind();
     if kind != SyntaxKind::PartiallyEmittedExpression {
@@ -796,8 +698,6 @@ pub fn is_iteration_statement(node: Node, look_in_labeled_statements: bool) -> b
 
 // Determines if a node is a property or element access expression
 // Go: ast/utilities.go:528 IsAccessExpression
-// PERF: binderview1. The kind is read once: a kind read is a store lookup
-// that the compiler does not merge with a second one.
 pub fn is_access_expression(node: Node) -> bool {
     matches!(
         node.kind(),
@@ -828,7 +728,7 @@ impl KindSet {
     const fn with(mut self, kinds: &[SyntaxKind]) -> Self {
         let mut i = 0;
         while i < kinds.len() {
-            let k = kinds[i] as usize;
+            let k = kinds[i].0 as usize;
             self.0[k >> 6] |= 1 << (k & 63);
             i += 1;
         }
@@ -837,7 +737,7 @@ impl KindSet {
 
     #[inline]
     const fn contains(&self, kind: SyntaxKind) -> bool {
-        let k = kind as usize;
+        let k = kind.0 as usize;
         self.0[(k >> 6) & 7] & (1 << (k & 63)) != 0
     }
 }
@@ -1118,25 +1018,14 @@ pub fn is_statement_but_not_declaration(node: Node) -> bool {
 // Go: ast/utilities.go:744 IsStatement
 #[inline]
 pub fn is_statement(node: Node) -> bool {
-    is_statement_ref(NodeRef::new(node))
-}
-
-/// `is_statement` on the view of the node.
-// PERF: one lookup for `isStatementKindButNotDeclarationKind(kind) ||
-// isDeclarationStatementKind(kind)`. Neither list holds `Block`. noderef1
-// G2: the Block test reads the parent through the view (`NodeRef`).
-#[inline]
-pub fn is_statement_ref(node: NodeRef) -> bool {
     let kind = node.kind();
-    STATEMENT_KINDS.contains(kind) || kind == SyntaxKind::Block && is_block_statement_ref(node)
+    STATEMENT_KINDS.contains(kind) || kind == SyntaxKind::Block && is_block_statement(node)
 }
 
 // Determines whether a node is a BlockStatement. If parents are available, this ensures the Block is
 // not part of a `try` statement, `catch` clause, or the Block-like body of a function
 // Go: ast/utilities.go:751 isBlockStatement
-// PERF: noderef1 G2. The node and its parent are read through one view
-// (`NodeRef`): one registry lookup, where the Go reads made eight.
-fn is_block_statement_ref(node: NodeRef) -> bool {
+fn is_block_statement(node: Node) -> bool {
     if node.kind() != SyntaxKind::Block {
         return false;
     }
@@ -1155,12 +1044,10 @@ fn is_block_statement_ref(node: NodeRef) -> bool {
 
 // Determines whether a node is the Block-like body of a function by walking the parent of the node
 // Go: ast/utilities.go:762 IsFunctionBlock
-// PERF: noderef1 G2. One view (`NodeRef`) for the node and its parent.
 pub fn is_function_block(node: Node) -> bool {
     if node.is_nil() {
         return false;
     }
-    let node = NodeRef::new(node);
     node.kind() == SyntaxKind::Block && {
         let parent = node.parent();
         parent.is_some() && is_function_like_kind(parent.kind())
@@ -1168,8 +1055,6 @@ pub fn is_function_block(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:766 IsBlockOrCatchScoped
-// PERF: lsshells M3 repair. `BLOCK_SCOPED` has no binder bit, so the walk
-// reads no binder data (`get_combined_parser_flags`).
 pub fn is_block_or_catch_scoped(declaration: Node) -> bool {
     !get_combined_parser_flags(declaration, NodeFlags::BLOCK_SCOPED).is_empty()
         || is_catch_clause_variable_declaration_or_binding_element(declaration)
@@ -1205,8 +1090,8 @@ pub fn is_type_node_kind(kind: SyntaxKind) -> bool {
         | SyntaxKind::JsDocVariadicType => return true,
         _ => {}
     }
-    (kind as u16) >= (SyntaxKind::FIRST_TYPE_NODE as u16)
-        && (kind as u16) <= (SyntaxKind::LAST_TYPE_NODE as u16)
+    kind >= SyntaxKind::FIRST_TYPE_NODE
+        && kind <= SyntaxKind::LAST_TYPE_NODE
 }
 
 // Go: ast/utilities.go:800 IsTypeNode
@@ -1216,8 +1101,8 @@ pub fn is_type_node(node: Node) -> bool {
 
 // Go: ast/utilities.go:804 IsJSDocKind
 pub fn is_js_doc_kind(kind: SyntaxKind) -> bool {
-    (SyntaxKind::FIRST_JS_DOC_NODE as u16) <= (kind as u16)
-        && (kind as u16) <= (SyntaxKind::LAST_JS_DOC_NODE as u16)
+    SyntaxKind::FIRST_JS_DOC_NODE <= kind
+        && kind <= SyntaxKind::LAST_JS_DOC_NODE
 }
 
 // Go: ast/utilities.go:808 IsJSDocTypeAssertion
@@ -1282,9 +1167,6 @@ pub fn is_outer_expression(node: Node, kinds: OuterExpressionKinds) -> bool {
         SyntaxKind::PartiallyEmittedExpression => {
             return kinds.intersects(OuterExpressionKinds::OEK_PARTIALLY_EMITTED_EXPRESSIONS);
         }
-        // PERF: binderview1. With neither the assignment nor the comma bit in
-        // `kinds` the answer is false for every operator, so the operator
-        // token is not read (`skip_partially_emitted_expressions`).
         SyntaxKind::BinaryExpression
             if kinds.intersects(
                 OuterExpressionKinds::OEK_ASSIGNMENTS | OuterExpressionKinds::OEK_COMMA,
@@ -1307,8 +1189,7 @@ pub fn is_outer_expression(node: Node, kinds: OuterExpressionKinds) -> bool {
 
 // Descends into an expression, skipping past "outer expressions" of the provided kinds
 // Go: ast/utilities.go:866 SkipOuterExpressions
-pub fn skip_outer_expressions(node: Node, kinds: OuterExpressionKinds) -> Node {
-    let mut node = node;
+pub fn skip_outer_expressions(mut node: Node, kinds: OuterExpressionKinds) -> Node {
     while is_outer_expression(node, kinds) {
         if is_binary_expression(node) {
             node = node.right();
@@ -1326,8 +1207,7 @@ pub fn skip_parentheses(node: Node) -> Node {
 }
 
 // Go: ast/utilities.go:882 SkipTypeParentheses
-pub fn skip_type_parentheses(node: Node) -> Node {
-    let mut node = node;
+pub fn skip_type_parentheses(mut node: Node) -> Node {
     while is_parenthesized_type_node(node) {
         node = node.type_();
     }
@@ -1344,8 +1224,7 @@ pub fn skip_partially_emitted_expressions(node: Node) -> Node {
 
 // Walks up the parents of a parenthesized expression to find the containing node
 // Go: ast/utilities.go:894 WalkUpParenthesizedExpressions
-pub fn walk_up_parenthesized_expressions(node: Node) -> Node {
-    let mut node = node;
+pub fn walk_up_parenthesized_expressions(mut node: Node) -> Node {
     while node.is_some() && node.kind() == SyntaxKind::ParenthesizedExpression {
         node = node.parent();
     }
@@ -1354,8 +1233,7 @@ pub fn walk_up_parenthesized_expressions(node: Node) -> Node {
 
 // Walks up the parents of a parenthesized type to find the containing node
 // Go: ast/utilities.go:902 WalkUpParenthesizedTypes
-pub fn walk_up_parenthesized_types(node: Node) -> Node {
-    let mut node = node;
+pub fn walk_up_parenthesized_types(mut node: Node) -> Node {
     while node.is_some() && node.kind() == SyntaxKind::ParenthesizedType {
         node = node.parent();
     }
@@ -1364,25 +1242,20 @@ pub fn walk_up_parenthesized_types(node: Node) -> Node {
 
 // Walks up the parents of a node to find the containing SourceFile
 // Go: ast/utilities.go:910 GetSourceFileOfNode
-// PORT: a frozen store node whose parent walk ends at its store root gets
-// that root in O(1) (`ast::store::frozen_source_file_of_node`). Other nodes
-// (synthetic nodes, nodes before the freeze) walk the parents like Go.
+// PERF: no walk for a node of a static file: it is in the memory of the file.
 pub fn get_source_file_of_node(node: Node) -> Node {
-    if let Some(root) = frozen_source_file_of_node(node) {
-        debug_assert_eq!(root, walk_to_source_file(node));
-        return root;
+    if let Some(file) = static_go_file(node.file_index()) {
+        debug_assert_eq!(walk_to_source_file(node), file.root);
+        return file.root;
     }
     walk_to_source_file(node)
 }
 
 /// The Go `GetSourceFileOfNode` parent walk.
-// PERF: noderef1 G2. Through views (`NodeRef`): no registry lookup for a
-// parent in the same store.
-fn walk_to_source_file(node: Node) -> Node {
-    let mut node = NodeRef::new(node);
+fn walk_to_source_file(mut node: Node) -> Node {
     while node.is_some() {
         if node.kind() == SyntaxKind::SourceFile {
-            return node.node();
+            return node;
         }
         node = node.parent();
     }
@@ -1401,7 +1274,7 @@ struct ParentInChildrenSetter {
 impl ParentInChildrenSetter {
     fn visit(&mut self, node: Node) -> bool {
         if self.parent.is_some() {
-            crate::ast::synthetic::set_node_parent(node, self.parent);
+            set_node_parent(node, self.parent);
         }
         let save_parent = self.parent;
         self.parent = node;
@@ -1440,67 +1313,5 @@ mod symbol_id_tests {
         assert!(id < u64::from(BLOCK_ID));
         assert_eq!(ids.get_symbol_id(named), id);
         assert_eq!(ids.get_symbol_id(symbol()), block + 1);
-    }
-}
-
-#[cfg(test)]
-mod binary_view_tests {
-    use super::*;
-
-    /// binderview1: a `BinaryView` holds what the field accessors read:
-    /// before the publish (the accessor path), after it in an alias-free
-    /// store (`FrozenIds::Direct`) and in a store with an alias slot (a
-    /// synthetic right operand, `FrozenIds::Records`), and with no ids. Its
-    /// build takes the store build lock (`crate::test_lock`).
-    #[test]
-    fn binary_view_reads_what_the_accessors_read() {
-        let plain = new_file_store("/binaryview/a.ts", "x = y;");
-        let aliased = new_file_store("/binaryview/b.ts", "x + s;");
-        let make = |file: usize, operator: SyntaxKind, right: Node| {
-            let f = NodeFactory::for_file(file);
-            let left = f.new_identifier("x");
-            let operator_token = f.new_token(operator);
-            f.new_binary_expression(ModifierList::NIL, left, Node::NIL, operator_token, right)
-        };
-        let a = make(
-            plain,
-            SyntaxKind::EqualsToken,
-            NodeFactory::for_file(plain).new_identifier("y"),
-        );
-        let b = make(
-            aliased,
-            SyntaxKind::PlusToken,
-            NodeFactory::new().new_identifier("s"),
-        );
-        let check = |when: &str| {
-            for n in [a, b] {
-                let operator_token = n.operator_token();
-                let read = BinaryView {
-                    left: n.left(),
-                    operator_token,
-                    operator: operator_token.kind(),
-                    right: n.right(),
-                    type_: n.type_(),
-                };
-                assert_eq!(BinaryView::new(n), read, "{when}");
-                assert_eq!(BinaryView::with_ids(n, None), read, "{when}");
-            }
-        };
-        check("built");
-        freeze_file_store(plain);
-        freeze_file_store(aliased);
-        crate::program::publish_parsed_files("/");
-        assert!(frozen_store_ast_node(a).is_some(), "a is published");
-        assert!(matches!(
-            frozen_store_ids(plain),
-            Some(FrozenIds::Direct { .. })
-        ));
-        assert!(matches!(
-            frozen_store_ids(aliased),
-            Some(FrozenIds::Records { .. })
-        ));
-        check("published");
-        assert_eq!(BinaryView::new(a).operator, SyntaxKind::EqualsToken);
-        assert_eq!(BinaryView::new(b).operator, SyntaxKind::PlusToken);
     }
 }

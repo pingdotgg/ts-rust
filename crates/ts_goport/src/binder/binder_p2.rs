@@ -83,21 +83,6 @@ impl Binder {
     }
 }
 
-/// Go `node.BodyData() != nil`: kinds that embed `ast.BodyBase`.
-fn has_body_data(node: Node) -> bool {
-    matches!(
-        node.kind(),
-        SyntaxKind::FunctionDeclaration
-            | SyntaxKind::MethodDeclaration
-            | SyntaxKind::Constructor
-            | SyntaxKind::GetAccessor
-            | SyntaxKind::SetAccessor
-            | SyntaxKind::FunctionExpression
-            | SyntaxKind::ArrowFunction
-            | SyntaxKind::ModuleDeclaration
-    )
-}
-
 impl Binder {
     // Go: binder/binder.go:914 bindFunctionExpression
     pub fn bind_function_expression(&mut self, node: Node) {
@@ -1156,7 +1141,7 @@ impl Binder {
                 .intersects(FlowFlags::UNREACHABLE)
                 && container_flags.intersects(ContainerFlags::IS_FUNCTION_LIKE)
             {
-                if has_body_data(node) && node_is_present(node.body()) {
+                if has_body_data(node.kind()) && node_is_present(node.body()) {
                     self.add_node_flags(node, NodeFlags::HAS_IMPLICIT_RETURN);
                     if self.has_explicit_return {
                         self.add_node_flags(node, NodeFlags::HAS_EXPLICIT_RETURN);

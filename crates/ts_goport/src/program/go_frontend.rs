@@ -157,19 +157,17 @@ impl ProjectReferenceCopies {
 thread_local! {
     /// Go `SourceFile.jsdocCache` entries added by lazy JSDoc parses on this
     /// thread. PORT: the parsed file is shared and read only, so the lazy
-    /// entries live here. The slices are leaked to give `NodeSlice` a static
-    /// borrow. The parsed nodes are synthetic nodes of this thread, so each
-    /// thread keeps its own entries (see `WorkerSeed`). The entries of a
+    /// entries live here (see `WorkerSeed`). The entries of a
     /// dead file version go, and so do its JSDoc nodes (a file scope,
     /// `resolve_lazy_js_doc`).
-    static LAZY_JSDOC: RefCell<PerFileMap<&'static [Node]>> = const { RefCell::new(PerFileMap::new()) };
+    static LAZY_JSDOC: RefCell<PerFileMap<NodeSlice>> = const { RefCell::new(PerFileMap::new()) };
     /// The file system of a checker worker thread (Go `host.FS()` without
     /// the cache; the program's `HostFsCache` caches its answers).
     static WORKER_FS: Rc<dyn Fs> = bundled::wrap_fs(osvfs_fs());
 }
 
 /// The lazy JSDoc entries of this thread, to seed a checker worker.
-pub(super) fn lazy_jsdoc_seed() -> PerFileMap<&'static [Node]> {
+pub(super) fn lazy_jsdoc_seed() -> PerFileMap<NodeSlice> {
     LAZY_JSDOC.with(|cache| {
         let mut cache = cache.borrow_mut();
         // The copy has no entries of dead file versions.
@@ -184,7 +182,7 @@ pub(super) fn lazy_jsdoc_count() -> usize {
 }
 
 /// Installs the entries of `lazy_jsdoc_seed` on a new checker worker.
-pub(super) fn install_lazy_jsdoc_seed(seed: PerFileMap<&'static [Node]>) {
+pub(super) fn install_lazy_jsdoc_seed(seed: PerFileMap<NodeSlice>) {
     LAZY_JSDOC.with(|cache| *cache.borrow_mut() = seed);
 }
 
@@ -738,50 +736,32 @@ pub(super) fn publish_parsed_files(cwd: &str) {
 
 // Go: ast/ast.go:2672 (*SourceFile).resolveJSDoc (slow path; the caller
 // has checked the parser cache) and parser/jsdoc.go:19 parseJSDocForNode
-/// The lazy JSDoc of `node` in published file `file`, whose info is
-/// `info`. The result is cached in `LAZY_JSDOC`.
-// PORT: as in Go, the parser inputs come from the file itself: Go
-// `ParseOptions()` (the name, path and module indicator options of
-// `info`), `ScriptKind` and `Text()` (the store text). So every file that
-// a node handle can read parses its JSDoc, with or without a program: a
-// file of the current program, of an alias resolver program, or of a
-// released program version that only the parse cache keeps (editfuzz2
-// P2-1, which reached `unported!` when no live program had the file).
-pub(super) fn resolve_lazy_js_doc(
-    file: Node,
-    info: &SourceFileInfo,
-    node: Node,
-) -> &'static [Node] {
-    if let Some(jsdocs) = cached_lazy_js_doc(node) {
+/// The lazy JSDoc of `node` in the parsed file `file`, cached in
+/// `LAZY_JSDOC`. It needs no program: the parser inputs come from the file,
+/// as in Go.
+pub(crate) fn resolve_lazy_js_doc(file: Node, node: Node) -> NodeSlice {
+    if let Some(jsdocs) = LAZY_JSDOC.with(|cache| cache.borrow().get(&node).copied()) {
         return jsdocs;
     }
-    let parse_options = SourceFileParseOptions {
-        file_name: info.file_name.clone(),
-        path: GoPath(info.path.clone()),
-        external_module_indicator_options: info.external_module_indicator_options,
-    };
-    let text = crate::ast::file_store_text(file.file_index());
-    // The cache outlives program versions and keeps the nodes as long as
-    // `node` lives: they belong to its file version, or to the thread.
-    let _file = crate::ast::enter_file_synthetic_owner(node);
-    let jsdocs: &'static [Node] = Box::leak(
-        crate::frontend::parser::parse_js_doc_for_node(
-            &parse_options,
-            &text,
-            info.script_kind,
-            node,
-        )
-        .into_boxed_slice(),
+    // The cache keeps the nodes as long as `node` lives: they belong to its
+    // file, or to the thread.
+    let _owner = crate::ast::enter_file_synthetic_owner(node);
+    let info = crate::ast::source_file_info(file);
+    let jsdocs = crate::frontend::parser::parse_js_doc_for_node(
+        &info.parse_options,
+        info.text.as_str(),
+        info.script_kind,
+        node,
     );
     LAZY_JSDOC.with(|cache| cache.borrow_mut().write().insert(node, jsdocs));
     jsdocs
 }
 
 /// The entry that `resolve_lazy_js_doc` cached for `node` on this thread,
-/// or `None`. It never parses (Go `EagerJSDoc` reads `jsdocCache`, which
-/// holds such entries; `Node::eager_js_doc`).
-pub(crate) fn cached_lazy_js_doc(node: Node) -> Option<&'static [Node]> {
-    LAZY_JSDOC.with(|cache| cache.borrow().get(&node).copied())
+/// or nil. It never parses (Go `EagerJSDoc` reads `jsdocCache`, which holds
+/// such entries; `Node::eager_js_doc`).
+pub(crate) fn cached_lazy_js_doc(node: Node) -> NodeSlice {
+    LAZY_JSDOC.with(|cache| cache.borrow().get(&node).copied().unwrap_or(NodeSlice::NIL))
 }
 
 // Go: compiler/program.go:146 FileExists (the Go frontend program)

@@ -80,20 +80,13 @@ pub fn get_pragma_from_source_file(file: Node, name: &str) -> Option<FileRef<Pra
     if file.is_nil() {
         return None;
     }
-    let info = source_file_info(file);
+    let file = source_file(file);
     // Last one wins.
-    let index = info
+    let index = file
         .pragmas
         .iter()
         .rposition(|pragma| pragma.name == name)?;
-    Some(match info {
-        FileRef::Static(info) => FileRef::Static(&info.pragmas[index]),
-        FileRef::Pinned { version, .. } => FileRef::Pinned {
-            version,
-            key: index,
-            get: |version, index| &version.go_file().info.pragmas[index],
-        },
-    })
+    Some(file.part(index, |file, index| &file.pragmas[index]))
 }
 
 // Go: ast/utilities.go:2942 GetPragmaArgument
@@ -110,8 +103,7 @@ pub fn get_pragma_argument(pragma: Option<&Pragma>, name: &str) -> String {
 // Of the form: `const x = require("x")` or `const { x } = require("x")` or with `var` or `let`
 // The variable must not be exported and must not have a type annotation, even a jsdoc one.
 // The initializer must be a call to `require` with a string literal or a string literal-like argument.
-pub fn is_variable_declaration_initialized_to_require(node: Node) -> bool {
-    let mut node = node;
+pub fn is_variable_declaration_initialized_to_require(mut node: Node) -> bool {
     if node.kind() == SyntaxKind::BindingElement {
         node = node.parent().parent();
     }
@@ -212,8 +204,7 @@ pub fn is_plain_js_file(file: Node, check_js: Tristate) -> bool {
 }
 
 // Go: ast/utilities.go:3022 GetLeftmostAccessExpression
-pub fn get_leftmost_access_expression(expr: Node) -> Node {
-    let mut expr = expr;
+pub fn get_leftmost_access_expression(mut expr: Node) -> Node {
     while is_access_expression(expr) {
         expr = expr.expression();
     }
@@ -323,9 +314,8 @@ pub fn node_has_kind(node: Node, kind: SyntaxKind) -> bool {
 
 // Go: ast/utilities.go:3108 IsContextualKeyword
 pub fn is_contextual_keyword(token: SyntaxKind) -> bool {
-    // PORT: compare discriminants; crate::astdata::SyntaxKind does not derive Ord.
-    SyntaxKind::FIRST_CONTEXTUAL_KEYWORD as u16 <= token as u16
-        && token as u16 <= SyntaxKind::LAST_CONTEXTUAL_KEYWORD as u16
+    SyntaxKind::FIRST_CONTEXTUAL_KEYWORD <= token
+        && token <= SyntaxKind::LAST_CONTEXTUAL_KEYWORD
 }
 
 // Go: ast/utilities.go:3112 IsThisInTypeQuery
@@ -333,10 +323,9 @@ pub fn is_this_in_type_query(node: Node) -> bool {
     if !is_this_identifier(node) {
         return false;
     }
-    // PERF: noderef1 G1. The parents are read through views (`NodeRef`).
-    let mut node = NodeRef::new(node);
+    let mut node = node;
     let mut parent = node.parent();
-    while parent.kind() == SyntaxKind::QualifiedName && parent.node().left() == node.node() {
+    while parent.kind() == SyntaxKind::QualifiedName && parent.left() == node {
         node = parent;
         parent = node.parent();
     }
@@ -592,8 +581,7 @@ pub fn is_identifier_in_non_emitting_heritage_clause(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:3268 isPartOfPossiblyValidTypeOrAbstractComputedPropertyName
-pub fn is_part_of_possibly_valid_type_or_abstract_computed_property_name(node: Node) -> bool {
-    let mut node = node;
+pub fn is_part_of_possibly_valid_type_or_abstract_computed_property_name(mut node: Node) -> bool {
     while node_kind_is(
         node,
         &[SyntaxKind::Identifier, SyntaxKind::PropertyAccessExpression],
@@ -738,9 +726,8 @@ pub fn is_string_text_containing_node(node: Node) -> bool {
 
 // Go: ast/utilities.go:3358 IsTemplateLiteralKind
 pub fn is_template_literal_kind(kind: SyntaxKind) -> bool {
-    // PORT: compare discriminants; crate::astdata::SyntaxKind does not derive Ord.
-    SyntaxKind::FIRST_TEMPLATE_TOKEN as u16 <= kind as u16
-        && kind as u16 <= SyntaxKind::LAST_TEMPLATE_TOKEN as u16
+    SyntaxKind::FIRST_TEMPLATE_TOKEN <= kind
+        && kind <= SyntaxKind::LAST_TEMPLATE_TOKEN
 }
 
 // Go: ast/utilities.go:3362 IsTemplateLiteralToken
@@ -1084,7 +1071,7 @@ pub fn replace_modifiers(factory: &NodeFactory, node: Node, modifier_array: Modi
     }
     panic!(
         "Node that does not have modifiers tried to have modifier replaced: {}",
-        node.kind() as i32
+        i32::from(node.kind().0)
     )
 }
 

@@ -256,7 +256,7 @@ impl Node {
     /// The published file that holds this node. The guard keeps a freeable
     /// file version while it lives (`go_file`).
     #[must_use]
-    pub fn go_file(self) -> FileRef<GoFile> {
+    pub fn go_file(self) -> FileRef<SourceFile> {
         go_file(self.file_index())
     }
 }

@@ -194,10 +194,6 @@ pub fn get_import_type_node_literal(node: Node) -> Node {
 }
 
 // Go: ast/utilities.go:2046 IsExpressionNode
-pub fn is_expression_node(node: Node) -> bool {
-    is_expression_node_ref(NodeRef::new(node))
-}
-
 /// The kind test of Go `IsJSDocLinkLike` (`is_js_doc_link_like`).
 #[inline]
 fn is_js_doc_link_like_kind(kind: SyntaxKind) -> bool {
@@ -207,10 +203,7 @@ fn is_js_doc_link_like_kind(kind: SyntaxKind) -> bool {
     )
 }
 
-/// `is_expression_node` on the view of the node.
-// PERF: noderef1 G1. The node and its parents are read through views
-// (`NodeRef`): one registry lookup per node, not one per field read.
-pub fn is_expression_node_ref(node: NodeRef) -> bool {
+pub fn is_expression_node(node: Node) -> bool {
     match node.kind() {
         SyntaxKind::SuperKeyword
         | SyntaxKind::NullKeyword
@@ -250,13 +243,13 @@ pub fn is_expression_node_ref(node: NodeRef) -> bool {
         SyntaxKind::MetaProperty => {
             // `import.<phase>` in `import.<phase>(...)` is not an expression
             let parent = node.parent();
-            !is_import_call(parent.node()) || parent.expression() != node.node()
+            !is_import_call(parent) || parent.expression() != node
         }
         SyntaxKind::ExpressionWithTypeArguments => {
             node.parent().kind() != SyntaxKind::HeritageClause
         }
         SyntaxKind::QualifiedName => {
-            let mut node = node;
+    let mut node = node;
             let mut parent = node.parent();
             while parent.kind() == SyntaxKind::QualifiedName {
                 node = parent;
@@ -266,13 +259,13 @@ pub fn is_expression_node_ref(node: NodeRef) -> bool {
             parent_kind == SyntaxKind::TypeQuery
                 || is_js_doc_link_like_kind(parent_kind)
                 || parent_kind == SyntaxKind::JsDocNameReference
-                || is_jsx_tag_name_of(node.node(), parent)
+                || is_jsx_tag_name(node)
         }
         SyntaxKind::PrivateIdentifier => {
             let parent = node.parent();
             parent.kind() == SyntaxKind::BinaryExpression
-                && parent.node().left() == node.node()
-                && parent.node().operator_token().kind() == SyntaxKind::InKeyword
+                && parent.left() == node
+                && parent.operator_token().kind() == SyntaxKind::InKeyword
         }
         SyntaxKind::Identifier => {
             let parent = node.parent();
@@ -280,30 +273,25 @@ pub fn is_expression_node_ref(node: NodeRef) -> bool {
             if parent_kind == SyntaxKind::TypeQuery
                 || is_js_doc_link_like_kind(parent_kind)
                 || parent_kind == SyntaxKind::JsDocNameReference
-                || is_jsx_tag_name_of(node.node(), parent)
+                || is_jsx_tag_name(node)
             {
                 return true;
             }
             // Go `fallthrough` into the literal case.
-            is_in_expression_context_of(node.node(), parent)
+            is_in_expression_context(node)
         }
         SyntaxKind::NumericLiteral
         | SyntaxKind::BigIntLiteral
         | SyntaxKind::StringLiteral
         | SyntaxKind::NoSubstitutionTemplateLiteral
-        | SyntaxKind::ThisKeyword => is_in_expression_context_of(node.node(), node.parent()),
+        | SyntaxKind::ThisKeyword => is_in_expression_context(node),
         _ => false,
     }
 }
 
 // Go: ast/utilities.go:2081 IsInExpressionContext
 pub fn is_in_expression_context(node: Node) -> bool {
-    is_in_expression_context_of(node, NodeRef::new(node).parent())
-}
-
-/// `is_in_expression_context(node)`, where `parent` is the view of the
-/// parent of `node`.
-pub fn is_in_expression_context_of(node: Node, parent: NodeRef) -> bool {
+    let parent = node.parent();
     match parent.kind() {
         SyntaxKind::VariableDeclaration
         | SyntaxKind::Parameter
@@ -330,8 +318,8 @@ pub fn is_in_expression_context_of(node: Node, parent: NodeRef) -> bool {
         SyntaxKind::ForStatement => {
             let initializer = parent.initializer();
             initializer == node && initializer.kind() != SyntaxKind::VariableDeclarationList
-                || parent.node().condition() == node
-                || parent.node().incrementor() == node
+                || parent.condition() == node
+                || parent.incrementor() == node
         }
         SyntaxKind::ForInStatement | SyntaxKind::ForOfStatement => {
             let initializer = parent.initializer();
@@ -343,37 +331,24 @@ pub fn is_in_expression_context_of(node: Node, parent: NodeRef) -> bool {
         | SyntaxKind::JsxSpreadAttribute
         | SyntaxKind::SpreadAssignment => true,
         SyntaxKind::ExpressionWithTypeArguments => {
-            parent.expression() == node && !is_part_of_type_node(parent.node())
+            parent.expression() == node && !is_part_of_type_node(parent)
         }
         SyntaxKind::ShorthandPropertyAssignment => {
-            parent.node().object_assignment_initializer() == node
+            parent.object_assignment_initializer() == node
         }
         SyntaxKind::FunctionExpression | SyntaxKind::ClassExpression => {
             // The name of a function or class expression is a declaration name, not an expression.
             parent.name() != node
         }
-        _ => is_expression_node_ref(parent),
+        _ => is_expression_node(parent),
     }
 }
 
 // Go: ast/utilities.go:2110 IsPartOfTypeNode
-// PERF: noderef1 G2. The node and its parents are read through views
-// (`NodeRef`): one registry lookup for the node, none for a parent in its
-// store.
 pub fn is_part_of_type_node(node: Node) -> bool {
-    let node = NodeRef::new(node);
-    is_part_of_type_node_of(node, node.kind())
-}
-
-/// `is_part_of_type_node` of the view `node` whose kind `kind` the caller
-/// has read already.
-// PERF: deferbody1. `for_each_yield_expression` reads the kind of each node
-// it walks; Go `IsPartOfTypeNode` reads the same `node.Kind` field again,
-// which here was one more registry lookup and kind load per node.
-pub fn is_part_of_type_node_of(node: NodeRef, kind: SyntaxKind) -> bool {
-    debug_assert_eq!(kind, node.kind());
-    if (kind as u16) >= (SyntaxKind::FIRST_TYPE_NODE as u16)
-        && (kind as u16) <= (SyntaxKind::LAST_TYPE_NODE as u16)
+    let kind = node.kind();
+    if kind >= SyntaxKind::FIRST_TYPE_NODE
+        && kind <= SyntaxKind::LAST_TYPE_NODE
     {
         return true;
     }
@@ -395,7 +370,7 @@ pub fn is_part_of_type_node_of(node: NodeRef, kind: SyntaxKind) -> bool {
             return node.parent().kind() != SyntaxKind::VoidExpression;
         }
         SyntaxKind::ExpressionWithTypeArguments => {
-            return is_part_of_type_expression_with_type_arguments(node.node());
+            return is_part_of_type_expression_with_type_arguments(node);
         }
         SyntaxKind::TypeParameter => {
             return matches!(
@@ -406,20 +381,20 @@ pub fn is_part_of_type_node_of(node: NodeRef, kind: SyntaxKind) -> bool {
         SyntaxKind::Identifier => {
             let parent = node.parent();
             match parent.kind() {
-                SyntaxKind::QualifiedName if parent.node().right() == node.node() => {
-                    return is_part_of_type_node_in_parent_of(parent.node(), parent.parent());
+                SyntaxKind::QualifiedName if parent.right() == node => {
+                    return is_part_of_type_node_in_parent(parent);
                 }
-                SyntaxKind::PropertyAccessExpression if parent.name() == node.node() => {
-                    return is_part_of_type_node_in_parent_of(parent.node(), parent.parent());
+                SyntaxKind::PropertyAccessExpression if parent.name() == node => {
+                    return is_part_of_type_node_in_parent(parent);
                 }
                 _ => {}
             }
-            return is_part_of_type_node_in_parent_of(node.node(), parent);
+            return is_part_of_type_node_in_parent(node);
         }
         SyntaxKind::QualifiedName
         | SyntaxKind::PropertyAccessExpression
         | SyntaxKind::ThisKeyword => {
-            return is_part_of_type_node_in_parent_of(node.node(), node.parent());
+            return is_part_of_type_node_in_parent(node);
         }
         _ => {}
     }
@@ -428,18 +403,13 @@ pub fn is_part_of_type_node_of(node: NodeRef, kind: SyntaxKind) -> bool {
 
 // Go: ast/utilities.go:2141 isPartOfTypeNodeInParent
 pub fn is_part_of_type_node_in_parent(node: Node) -> bool {
-    is_part_of_type_node_in_parent_of(node, NodeRef::new(node).parent())
-}
-
-/// `is_part_of_type_node_in_parent(node)`, where `parent` is the view of
-/// the parent of `node`.
-fn is_part_of_type_node_in_parent_of(node: Node, parent: NodeRef) -> bool {
+    let parent = node.parent();
     let parent_kind = parent.kind();
     if parent_kind == SyntaxKind::TypeQuery {
         return false;
     }
     if parent_kind == SyntaxKind::ImportType {
-        return !parent.node().is_type_of();
+        return !parent.is_type_of();
     }
 
     // Do not recursively call isPartOfTypeNode on the parent. In the example:
@@ -448,17 +418,17 @@ fn is_part_of_type_node_in_parent_of(node: Node, parent: NodeRef) -> bool {
     //
     // Calling isPartOfTypeNode would consider the qualified name A.B a type node.
     // Only C and A.B.C are type nodes.
-    if (parent_kind as u16) >= (SyntaxKind::FIRST_TYPE_NODE as u16)
-        && (parent_kind as u16) <= (SyntaxKind::LAST_TYPE_NODE as u16)
+    if parent_kind >= SyntaxKind::FIRST_TYPE_NODE
+        && parent_kind <= SyntaxKind::LAST_TYPE_NODE
     {
         return true;
     }
     match parent_kind {
         SyntaxKind::ExpressionWithTypeArguments => {
-            return is_part_of_type_expression_with_type_arguments(parent.node());
+            return is_part_of_type_expression_with_type_arguments(parent);
         }
         SyntaxKind::TypeParameter => {
-            return node == parent.node().constraint();
+            return node == parent.constraint();
         }
         SyntaxKind::VariableDeclaration
         | SyntaxKind::Parameter
@@ -481,9 +451,7 @@ fn is_part_of_type_node_in_parent_of(node: Node, parent: NodeRef) -> bool {
         SyntaxKind::CallExpression
         | SyntaxKind::NewExpression
         | SyntaxKind::TaggedTemplateExpression => {
-            // PERF: deferbody1. Go `slices.Contains` reads the list in place;
-            // `to_vec` made a heap copy of it for each test.
-            return parent.node().type_arguments().iter().any(|a| a == node);
+            return parent.type_arguments().iter().any(|a| a == node);
         }
         _ => {}
     }
@@ -513,8 +481,8 @@ pub fn is_js_doc_link_like(node: Node) -> bool {
 
 // Go: ast/utilities.go:2186 IsJSDocTag
 pub fn is_js_doc_tag(node: Node) -> bool {
-    (node.kind() as u16) >= (SyntaxKind::FIRST_JS_DOC_TAG_NODE as u16)
-        && (node.kind() as u16) <= (SyntaxKind::LAST_JS_DOC_TAG_NODE as u16)
+    node.kind() >= SyntaxKind::FIRST_JS_DOC_TAG_NODE
+        && node.kind() <= SyntaxKind::LAST_JS_DOC_TAG_NODE
 }
 
 // Go: ast/utilities.go:2190 IsSuperCall
@@ -523,13 +491,7 @@ pub fn is_super_call(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:2194 IsImportCall
-// PERF: portonly1 item 5. Go reads `node.Kind`, `Expression()` and `e.Kind`
-// as fields. Here the call's kind and expression come from one view of the
-// node (`NodeRef`: the kinds and child columns), and `e`'s kind is read once:
-// `IsImportPhaseMetaProperty` is false at once unless `e` is a MetaProperty
-// (`is_import_meta_property` tests that first).
 pub fn is_import_call(node: Node) -> bool {
-    let node = NodeRef::new(node);
     if node.kind() != SyntaxKind::CallExpression {
         return false;
     }
@@ -663,8 +625,8 @@ pub fn try_get_property_name_text(name: Node) -> Option<std::borrow::Cow<'static
 
 // Go: ast/utilities.go:2277 IsJSDocNode
 pub fn is_js_doc_node(node: Node) -> bool {
-    (node.kind() as u16) >= (SyntaxKind::FIRST_JS_DOC_NODE as u16)
-        && (node.kind() as u16) <= (SyntaxKind::LAST_JS_DOC_NODE as u16)
+    node.kind() >= SyntaxKind::FIRST_JS_DOC_NODE
+        && node.kind() <= SyntaxKind::LAST_JS_DOC_NODE
 }
 
 // Go: ast/utilities.go:2281 IsNonWhitespaceToken
@@ -697,12 +659,9 @@ pub fn get_new_target_container(node: Node) -> Node {
 }
 
 // Go: ast/utilities.go:2300 GetEnclosingBlockScopeContainer
-// PERF: checkid1. Each node and its parent are read through views
-// (`find_ancestor_ref`); the parent is read only for a `Block`, the one
-// kind whose test reads it. Same tests as `is_block_scope`.
 pub fn get_enclosing_block_scope_container(node: Node) -> Node {
-    find_ancestor_ref(node.parent(), |current: NodeRef| {
-        is_block_scope_kind(current.kind(), || current.parent().kind_or_unknown())
+    find_ancestor(node.parent(), |current| {
+        is_block_scope(current, current.parent())
     })
 }
 
@@ -1224,7 +1183,6 @@ pub fn is_const_assertion(node: Node) -> bool {
 static CONST_NAME: std::sync::LazyLock<Name> = std::sync::LazyLock::new(|| Name::from("const"));
 
 // Go: ast/utilities.go:2602 IsConstTypeReference
-// PERF: U1 (a). Compares name ids (`Node::text_is`), with no text load.
 pub fn is_const_type_reference(node: Node) -> bool {
     is_type_reference_node(node)
         && node.type_arguments().len() == 0
@@ -1514,7 +1472,7 @@ pub fn get_node_at_position(file: Node, position: i32, include_js_doc: bool) -> 
 
 // Go: ast/utilities.go:2813 nodeContainsPosition
 pub fn node_contains_position(node: Node, position: i32) -> bool {
-    (node.kind() as u16) >= (SyntaxKind::FIRST_NODE as u16)
+    node.kind() >= SyntaxKind::FIRST_NODE
         && node.pos() <= position
         && (position < node.end() || position == node.end() && node.kind() == SyntaxKind::EndOfFile)
 }
@@ -1591,7 +1549,7 @@ impl CursorLevel {
         for index in self.skip..self.children.len() {
             let child = self.children[index];
             let kind = child.kind();
-            let dead = if (kind as u16) < (SyntaxKind::FIRST_NODE as u16) {
+            let dead = if kind < SyntaxKind::FIRST_NODE {
                 true
             } else {
                 let loc = child.loc();

@@ -347,7 +347,7 @@ impl<'a> Generator<'a> {
         output.push_str(
             r#"/// Go `ast.Kind`: the kinds of tokens and nodes. A number with names, not an
 /// enum, so a node read gives a kind without a check. `match` works on it.
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
 pub struct SyntaxKind(pub u16);
 
