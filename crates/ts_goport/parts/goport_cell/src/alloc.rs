@@ -646,6 +646,50 @@ unsafe impl GlobalAlloc for Alloc {
     }
 }
 
+/// Drops a list and frees its memory now.
+///
+/// A plain drop does the same, but not in the wasm module, where a drop frees
+/// nothing (`Alloc::dealloc`). There, use this for a list that is large or
+/// that each project of a build makes.
+#[inline]
+pub fn give_back<T>(list: Vec<T>) {
+    #[cfg(target_family = "wasm")]
+    {
+        let mut list = std::mem::ManuallyDrop::new(list);
+        list.clear();
+        let block = list.spare_capacity_mut();
+        let layout = Layout::for_value(block);
+        if layout.size() != 0 {
+            // SAFETY: this is the whole block of the list, and nothing uses
+            // the list again.
+            unsafe { free_now(block.as_mut_ptr().cast(), layout) };
+        }
+    }
+    #[cfg(not(target_family = "wasm"))]
+    drop(list);
+}
+
+/// Frees a block of the global allocator now, also in the wasm module.
+///
+/// # Safety
+///
+/// As `GlobalAlloc::dealloc`.
+#[cfg(not(target_pointer_width = "64"))]
+pub(crate) unsafe fn free_now(p: *mut u8, layout: Layout) {
+    #[cfg(target_family = "wasm")]
+    {
+        let kind = kind(granule_of(p)).load(Relaxed) as usize;
+        // A block of another allocator has no kind. The tests of `ts_wasm`
+        // have one that counts.
+        if kind != 0 {
+            // SAFETY: as this function.
+            return unsafe { small::free(p, kind) };
+        }
+    }
+    // SAFETY: as this function.
+    unsafe { std::alloc::dealloc(p, layout) }
+}
+
 /// The same allocator for the C library of a static binary. Without these
 /// names, the linker adds the one of musl (8 KB) or of wasi-libc (11 KB).
 /// Not in the tests: they count what they use.
