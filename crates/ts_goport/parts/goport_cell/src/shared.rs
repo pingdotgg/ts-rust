@@ -59,8 +59,8 @@ use std::sync::{Mutex, PoisonError};
 const SHARD_BITS: u32 = if cfg!(miri) { 1 } else { 6 };
 const SHARDS: usize = 1 << SHARD_BITS;
 
-/// The home slots of the first array of a shard.
-const FIRST_PRIVATE: u32 = 8;
+/// The home slots of the first array.
+const FIRST_PRIVATE: u32 = 16;
 const FIRST_SHARED: u32 = if cfg!(miri) { 2 } else { 64 };
 
 /// A slot of `HandleSet` is `hash << 32 | handle`, and 0 when it is empty.
@@ -156,6 +156,9 @@ fn is_end<const WIDE: bool>(at: u32) -> bool {
 // ── Shards ────────────────────────────────────────────────────────────
 
 /// What `HandleSet` and `PairMap` share.
+///
+/// A private table has one array, which all shards show to the reads. So it
+/// seldom gets a larger one, and a small table is small.
 // PERF: inserts write `used`, so it is not in the cache lines of `arrays`,
 // which each read needs.
 #[repr(C, align(64))]
@@ -218,9 +221,21 @@ impl Shards {
         }
     }
 
+    /// The array for a read.
     #[inline(always)]
     fn array(&self, m: u32) -> Array {
-        Array(self.arrays[shard(m)].load(Acquire))
+        self.array_of(shard(m))
+    }
+
+    #[inline(always)]
+    fn array_of(&self, s: usize) -> Array {
+        Array(self.arrays[s].load(Acquire))
+    }
+
+    /// The shard for a write.
+    #[inline(always)]
+    fn shard(&self, m: u32) -> usize {
+        if self.shared { shard(m) } else { 0 }
     }
 
     /// Changes a word of a slot from `old` to `new`. Returns the value before:
@@ -314,9 +329,15 @@ impl Shards {
         let slots = self.allocate::<WIDE>(homes + tail);
         let new = Array(u64::from(slots) << 32 | u64::from(homes.leading_zeros() + 1));
         self.copy::<WIDE>(s, old, end, new);
-        self.arrays[s].store(new.0, Release);
+        if self.shared {
+            self.arrays[s].store(new.0, Release);
+            return true;
+        }
+        for array in &self.arrays {
+            array.store(new.0, Release);
+        }
         let bytes = end as usize * width::<WIDE>();
-        if !self.shared && bytes >= LARGE {
+        if bytes >= LARGE {
             heap::discard(old, bytes);
         }
         true
@@ -503,8 +524,9 @@ impl Shards {
     fn insert(&self, hash: u32, same: &mut dyn FnMut(u32) -> bool, candidate: u32) -> u32 {
         assert!(candidate != NIL, "a set entry is nil");
         let m = mix(hash);
+        let s = self.shard(m);
         'array: loop {
-            let array = self.array(m);
+            let array = self.array_of(s);
             let mut at = array.home_slot::<false>(m);
             while array.slots() != NIL {
                 let entry = raw::load64_acquire(at, 0);
@@ -516,7 +538,7 @@ impl Shards {
                     }
                     let new = u64::from(hash) << 32 | u64::from(candidate);
                     if self.put(at, 0, 0, new) == 0 {
-                        self.count::<false>(shard(m), array, at);
+                        self.count::<false>(s, array, at);
                         return candidate;
                     }
                     // Another thread has the slot now: look at its entry.
@@ -527,13 +549,13 @@ impl Shards {
                         return handle;
                     }
                     // `same` can have added to this set.
-                    if self.array(m) != array {
+                    if self.array_of(s) != array {
                         continue 'array;
                     }
                 }
                 at = slot::<false>(at, 1);
             }
-            self.make_room::<false>(shard(m), array);
+            self.make_room::<false>(s, array);
         }
     }
 }
@@ -640,8 +662,9 @@ impl Shards {
     fn write(&self, key: u64, value: u32, rule: Rule) -> u32 {
         assert!(key != 0, "a map key is nil");
         let m = mix_pair(key);
+        let s = self.shard(m);
         loop {
-            let array = self.array(m);
+            let array = self.array_of(s);
             let mut at = array.home_slot::<true>(m);
             while array.slots() != NIL {
                 let mut found = raw::load64(at, 0);
@@ -657,13 +680,13 @@ impl Shards {
                         break;
                     };
                     if found == 0 {
-                        self.count::<true>(shard(m), array, at);
+                        self.count::<true>(s, array, at);
                     }
                     return value;
                 }
                 at = slot::<true>(at, 1);
             }
-            self.make_room::<true>(shard(m), array);
+            self.make_room::<true>(s, array);
         }
     }
 
