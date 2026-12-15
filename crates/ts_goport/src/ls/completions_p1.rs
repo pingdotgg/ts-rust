@@ -1251,11 +1251,9 @@ impl LanguageService {
         if is_literal_expected {
             let mut types: Vec<TypeId> = Vec::new();
             if contextual_type_or_constraint.is_some()
-                && s.type_checker.ty(contextual_type_or_constraint).is_union()
+                && contextual_type_or_constraint.is_union()
             {
-                types = s
-                    .type_checker
-                    .ty(contextual_type_or_constraint)
+                types = contextual_type_or_constraint
                     .types()
                     .to_vec();
             } else if contextual_type_or_constraint.is_some() {
@@ -1263,8 +1261,8 @@ impl LanguageService {
             }
             // Go: core.MapNonNil (a nil value is dropped)
             for t in types {
-                if is_literal(s.type_checker, t) && !s.type_checker.ty(t).is_enum_literal() {
-                    if let Some(value) = s.type_checker.ty(t).as_literal_type().value() {
+                if is_literal(s.type_checker, t) && !t.is_enum_literal() {
+                    if let Some(value) = t.as_literal_type().value() {
                         literals.push(value.clone());
                     }
                 }
@@ -1358,7 +1356,7 @@ impl GetCompletionDataState<'_> {
         insert_question_dot: bool,
         insert_await: bool,
     ) {
-        let symbol_id = get_symbol_id(&self.type_checker.symbols, symbol);
+        let symbol_id = get_symbol_id(symbol);
         if insert_await && self.seen_property_symbols.insert(symbol_id) {
             self.symbol_to_origin_info_map.insert(
                 (self.symbols.len() - 1) as i32,
@@ -1383,8 +1381,8 @@ impl GetCompletionDataState<'_> {
 
     // Go: ls/completions.go:805 getCompletionData.addSymbolSortInfo
     fn add_symbol_sort_info(&mut self, symbol: SymbolId) {
-        let symbol_id = get_symbol_id(&self.type_checker.symbols, symbol);
-        if is_static_property(&self.type_checker.symbols, symbol) {
+        let symbol_id = get_symbol_id(symbol);
+        if is_static_property(symbol) {
             self.symbol_to_sort_text_map
                 .insert(symbol_id, SORT_TEXT_LOCAL_DECLARATION_PRIORITY.to_string());
         }
@@ -1402,7 +1400,7 @@ impl GetCompletionDataState<'_> {
         // If this is e.g. [Symbol.iterator], add a completion for `Symbol`.
         // Go: core.FirstNonNil
         let mut computed_property_name = Node::NIL;
-        for decl in self.type_checker.sym(symbol).declarations.iter().copied() {
+        for decl in symbol.declarations().iter().copied() {
             let name = get_name_of_declaration(decl);
             if name.is_some() && name.kind() == SyntaxKind::ComputedPropertyName {
                 computed_property_name = name;
@@ -1427,7 +1425,7 @@ impl GetCompletionDataState<'_> {
             let mut first_accessible_symbol_id: u64 = 0;
             if first_accessible_symbol.is_some() {
                 first_accessible_symbol_id =
-                    get_symbol_id(&self.type_checker.symbols, first_accessible_symbol);
+                    get_symbol_id(first_accessible_symbol);
             }
             if first_accessible_symbol_id != 0
                 && self
@@ -1439,13 +1437,13 @@ impl GetCompletionDataState<'_> {
                     first_accessible_symbol_id,
                     SORT_TEXT_GLOBALS_OR_KEYWORDS.to_string(),
                 );
-                let module_symbol = self.type_checker.sym(first_accessible_symbol).parent;
+                let module_symbol = first_accessible_symbol.parent();
                 // PORT: the Go `||` chain, split so the last test runs only
                 // when the first two are false.
                 let mut not_module_export = module_symbol.is_nil()
                     || !self.type_checker.is_external_module_symbol(module_symbol);
                 if !not_module_export {
-                    let name = self.type_checker.sym(first_accessible_symbol).name.as_str();
+                    let name = first_accessible_symbol.name().as_str();
                     not_module_export = self
                         .type_checker
                         .try_get_member_in_module_exports_and_properties(name, module_symbol)
@@ -1580,10 +1578,8 @@ impl GetCompletionDataState<'_> {
             let symbol = self.type_checker.get_symbol_at_location_exported(node);
             if symbol.is_some() {
                 let symbol = self.type_checker.skip_alias(symbol);
-                if self
-                    .type_checker
-                    .sym(symbol)
-                    .flags
+                if symbol
+                    .flags()
                     .intersects(SymbolFlags::MODULE | SymbolFlags::ENUM)
                 {
                     let value_access_node = if is_import_type { node } else { node.parent() };
@@ -1596,7 +1592,7 @@ impl GetCompletionDataState<'_> {
                             );
                         }
                         let is_valid_value_access = |c: &mut Checker, s: SymbolId| -> bool {
-                            let name = c.sym(s).name.as_str();
+                            let name = s.name().as_str();
                             c.is_valid_property_access_exported(value_access_node, name)
                         };
                         let is_valid_type_access = |c: &mut Checker, s: SymbolId| -> bool {
@@ -1607,7 +1603,7 @@ impl GetCompletionDataState<'_> {
                         let is_valid_access;
                         if is_namespace_name {
                             // At `namespace N.M/**/`, if this is the only declaration of `M`, don't include `M` as a completion.
-                            let exported = self.type_checker.sym(exported_symbol);
+                            let exported = exported_symbol;
                             is_valid_access = exported.flags.intersects(SymbolFlags::NAMESPACE)
                                 && !exported
                                     .declarations
@@ -1636,10 +1632,8 @@ impl GetCompletionDataState<'_> {
                     // If the module is merged with a value, we must get the type of the class and add its properties (for inherited static methods).
                     if !is_type_location
                         && !self.inside_js_doc_tag_type_expression
-                        && self
-                            .type_checker
-                            .sym(symbol)
-                            .declarations
+                        && symbol
+                            .declarations()
                             .iter()
                             .any(|decl| {
                                 decl.kind() != SyntaxKind::SourceFile
@@ -1760,12 +1754,12 @@ impl GetCompletionDataState<'_> {
 
         let mut existing_member_names: FxHashSet<&'static str> = FxHashSet::default();
         for member in existing_members {
-            existing_member_names.insert(self.type_checker.sym(member).name.as_str());
+            existing_member_names.insert(member.name().as_str());
         }
 
         // Go: core.Filter
         for member in members {
-            if !existing_member_names.contains(self.type_checker.sym(member).name.as_str()) {
+            if !existing_member_names.contains(member.name().as_str()) {
                 self.symbols.push(member);
             }
         }
@@ -1926,17 +1920,15 @@ impl GetCompletionDataState<'_> {
 
             // Set sort texts.
             for &member in &filtered_members {
-                let symbol_id = get_symbol_id(&self.type_checker.symbols, member);
-                if spread_member_names.contains(self.type_checker.sym(member).name.as_str()) {
+                let symbol_id = get_symbol_id(member);
+                if spread_member_names.contains(member.name().as_str()) {
                     self.symbol_to_sort_text_map.insert(
                         symbol_id,
                         SORT_TEXT_MEMBER_DECLARED_BY_SPREAD_ASSIGNMENT.to_string(),
                     );
                 }
-                if self
-                    .type_checker
-                    .sym(member)
-                    .flags
+                if member
+                    .flags()
                     .intersects(SymbolFlags::OPTIONAL)
                 {
                     if !self.symbol_to_sort_text_map.contains_key(&symbol_id) {
@@ -1953,7 +1945,6 @@ impl GetCompletionDataState<'_> {
                     let (display_name, _) = get_completion_entry_display_name_for_symbol(
                         self.file,
                         self.preferences,
-                        &self.type_checker.symbols,
                         member,
                         None, /*origin*/
                         CompletionKind::OBJECT_PROPERTY_DECLARATION,
@@ -2165,7 +2156,7 @@ impl GetCompletionDataState<'_> {
         // Go: core.Filter
         let mut uniques: Vec<SymbolId> = Vec::new();
         for symbol in exports {
-            let name = symbol_name(&self.type_checker.symbols, symbol);
+            let name = symbol_name(symbol);
             if name != INTERNAL_SYMBOL_NAME_DEFAULT && !existing.contains(name.as_str()) {
                 uniques.push(symbol);
             }
@@ -2213,7 +2204,7 @@ impl GetCompletionDataState<'_> {
         // Go: core.Filter
         let mut uniques: Vec<SymbolId> = Vec::new();
         for symbol in self.type_checker.get_apparent_properties(attributes_type) {
-            if !existing.contains(symbol_name(&self.type_checker.symbols, symbol).as_str()) {
+            if !existing.contains(symbol_name(symbol).as_str()) {
                 uniques.push(symbol);
             }
         }
@@ -2255,18 +2246,15 @@ impl GetCompletionDataState<'_> {
         let local_symbol = locals_container.symbol();
         let mut local_exports = SymbolTable::NIL;
         if local_symbol.is_some() {
-            local_exports = self.type_checker.sym(local_symbol).exports;
+            local_exports = local_symbol.exports();
         }
         // PORT: Go map order is random; the table keeps insertion order.
-        for (name, symbol) in self.type_checker.symbols.entries(locals_container.locals()) {
+        for (name, symbol) in locals_container.locals().iter() {
             self.symbols.push(symbol);
-            if self
-                .type_checker
-                .symbols
-                .get_name(local_exports, &name)
+            if local_exports.get(&name)
                 .is_some()
             {
-                let symbol_id = get_symbol_id(&self.type_checker.symbols, symbol);
+                let symbol_id = get_symbol_id(symbol);
                 self.symbol_to_sort_text_map
                     .insert(symbol_id, SORT_TEXT_OPTIONAL_MEMBER.to_string());
             }
@@ -2366,7 +2354,7 @@ impl GetCompletionDataState<'_> {
             for base_type_node in base_type_nodes {
                 let t = self.type_checker.get_type_at_location(base_type_node);
                 if class_element_modifier_flags.intersects(ModifierFlags::STATIC) {
-                    let t_symbol = self.type_checker.ty(t).symbol;
+                    let t_symbol = t.symbol();
                     if t_symbol.is_some() {
                         let symbol_type = self
                             .type_checker
@@ -2394,7 +2382,7 @@ impl GetCompletionDataState<'_> {
             self.symbols.extend(filtered);
             // PORT: Go `range` reads the slice once; iterate a copy.
             for (index, symbol) in self.symbols.clone().into_iter().enumerate() {
-                let declaration = self.type_checker.sym(symbol).value_declaration;
+                let declaration = symbol.value_declaration();
                 if declaration.is_some()
                     && is_class_element(declaration)
                     && declaration.name().is_some()
@@ -2451,19 +2439,17 @@ impl GetCompletionDataState<'_> {
         self.symbols.extend(filtered_symbols.iter().copied());
         // Set sort texts.
         for symbol in filtered_symbols {
-            let symbol_id = get_symbol_id(&self.type_checker.symbols, symbol);
+            let symbol_id = get_symbol_id(symbol);
             if spread_member_names
-                .contains(symbol_name(&self.type_checker.symbols, symbol).as_str())
+                .contains(symbol_name(symbol).as_str())
             {
                 self.symbol_to_sort_text_map.insert(
                     symbol_id,
                     SORT_TEXT_MEMBER_DECLARED_BY_SPREAD_ASSIGNMENT.to_string(),
                 );
             }
-            if self
-                .type_checker
-                .sym(symbol)
-                .flags
+            if symbol
+                .flags()
                 .intersects(SymbolFlags::OPTIONAL)
             {
                 if !self.symbol_to_sort_text_map.contains_key(&symbol_id) {
@@ -2564,12 +2550,10 @@ impl GetCompletionDataState<'_> {
         }
         // PORT: Go `range` reads the slice once; iterate a copy.
         for (index, symbol) in self.symbols.clone().into_iter().enumerate() {
-            let symbol_id = get_symbol_id(&self.type_checker.symbols, symbol);
+            let symbol_id = get_symbol_id(symbol);
             if !self.type_checker.is_arguments_symbol(symbol)
-                && !self
-                    .type_checker
-                    .sym(symbol)
-                    .declarations
+                && !symbol
+                    .declarations()
                     .iter()
                     .any(|&decl| get_source_file_of_node(decl) == self.file)
             {
@@ -2577,17 +2561,13 @@ impl GetCompletionDataState<'_> {
                     .insert(symbol_id, SORT_TEXT_GLOBALS_OR_KEYWORDS.to_string());
             }
             if type_only_alias_needs_promotion
-                && !self
-                    .type_checker
-                    .sym(symbol)
-                    .flags
+                && !symbol
+                    .flags()
                     .intersects(SymbolFlags::VALUE)
             {
                 // Go: core.Find
-                let type_only_alias_declaration = self
-                    .type_checker
-                    .sym(symbol)
-                    .declarations
+                let type_only_alias_declaration = symbol
+                    .declarations()
                     .iter()
                     .copied()
                     .find(|&decl| is_type_only_import_declaration(decl))
@@ -2620,7 +2600,7 @@ impl GetCompletionDataState<'_> {
                 && !is_probably_global_type(this_type, self.file, self.type_checker)
             {
                 for symbol in get_properties_for_completion(this_type, self.type_checker) {
-                    let symbol_id = get_symbol_id(&self.type_checker.symbols, symbol);
+                    let symbol_id = get_symbol_id(symbol);
                     self.symbols.push(symbol);
                     self.symbol_to_origin_info_map.insert(
                         (self.symbols.len() - 1) as i32,

@@ -43,16 +43,16 @@ impl TypeParser<'_> {
         if resolved.is_nil() {
             return None;
         }
-        if (call_arguments.len() as i32) < self.checker.sig(resolved).min_argument_count()
-            || (call_arguments.len() > self.checker.sig(resolved).parameters().len()
-                && !self.checker.sig(resolved).has_rest_parameter())
+        if (call_arguments.len() as i32) < resolved.min_argument_count()
+            || (call_arguments.len() > resolved.parameters().len()
+                && !resolved.has_rest_parameter())
         {
             return None;
         }
 
         let resolved_declaration = {
             let raw = raw_signature(self.checker, resolved);
-            self.checker.sig(raw).declaration()
+            raw.declaration()
         };
         let mut resolved_symbol = SymbolId::NIL;
         if resolved_declaration.is_some() {
@@ -73,7 +73,7 @@ impl TypeParser<'_> {
         if call_arguments.len() == 2 {
             let last = call_arguments.len() - 1;
             let mut prefer_first = false;
-            let params = self.checker.sig(resolved).parameters().to_vec();
+            let params = resolved.parameters().to_vec();
             if !params.is_empty() {
                 prefer_first = is_likely_self_parameter(self.checker, params[0]);
             }
@@ -107,7 +107,7 @@ impl TypeParser<'_> {
                 if resolved_symbol.is_some() {
                     let candidate_declaration = {
                         let raw = raw_signature(self.checker, candidate);
-                        self.checker.sig(raw).declaration()
+                        raw.declaration()
                     };
                     if candidate_declaration.is_nil() {
                         continue;
@@ -137,7 +137,7 @@ impl TypeParser<'_> {
                 if let Some(matched) = &matched
                     && matched.subject_index != subject_index as i32
                 {
-                    let resolved_parameters = self.checker.sig(resolved).parameters().to_vec();
+                    let resolved_parameters = resolved.parameters().to_vec();
                     if (matched.subject_index as usize) < resolved_parameters.len()
                         && is_likely_self_parameter(
                             self.checker,
@@ -177,7 +177,7 @@ pub fn matches_pipeable_signature(
     if data_first.is_nil() || candidate.is_nil() {
         return false;
     }
-    let params = c.sig(data_first).parameters().to_vec();
+    let params = data_first.parameters().to_vec();
     if subject_index < 0 || subject_index as usize >= params.len() {
         return false;
     }
@@ -206,17 +206,17 @@ pub fn matches_pipeable_signature(
 
 // Go: typeparser/data_first_signature.go argumentTypesMatchParameters
 pub fn argument_types_match_parameters(c: &mut Checker, args: &[TypeId], sig: SignatureId) -> bool {
-    if sig.is_nil() || (args.len() as i32) < c.sig(sig).min_argument_count() {
+    if sig.is_nil() || (args.len() as i32) < sig.min_argument_count() {
         return false;
     }
-    let params = c.sig(sig).parameters().to_vec();
+    let params = sig.parameters().to_vec();
     if params.is_empty() {
         return args.is_empty();
     }
-    if args.len() > params.len() && !c.sig(sig).has_rest_parameter() {
+    if args.len() > params.len() && !sig.has_rest_parameter() {
         return false;
     }
-    let has_type_parameters = !c.sig(sig).type_parameters().is_empty();
+    let has_type_parameters = !sig.type_parameters().is_empty();
     for (i, &arg_type) in args.iter().enumerate() {
         let mut param_index = i;
         if param_index >= params.len() {
@@ -247,16 +247,16 @@ pub fn candidate_accepts_subject(
     }
     for returned in c.get_signatures_of_type_exported(candidate_return, SignatureKind::CALL) {
         if returned.is_nil()
-            || c.sig(returned).parameters().len() != 1
-            || c.sig(returned).has_rest_parameter()
+            || returned.parameters().len() != 1
+            || returned.has_rest_parameter()
         {
             continue;
         }
-        let returned_parameter = c.sig(returned).parameters()[0];
+        let returned_parameter = returned.parameters()[0];
         let parameter_type = c.get_type_of_symbol_exported(returned_parameter);
         if type_accepts_argument(c, subject_type, parameter_type)
-            || (!c.sig(candidate).type_parameters().is_empty()
-                || !c.sig(returned).type_parameters().is_empty())
+            || (!candidate.type_parameters().is_empty()
+                || !returned.type_parameters().is_empty())
                 && has_compatible_call_shape(c, subject_type, parameter_type)
         {
             return true;
@@ -284,7 +284,7 @@ pub fn type_accepts_argument(c: &mut Checker, argument: TypeId, parameter: TypeI
     if argument.is_nil() || parameter.is_nil() {
         return false;
     }
-    if c.ty(parameter)
+    if parameter
         .flags()
         .intersects(TypeFlags::TYPE_PARAMETER)
     {
@@ -303,8 +303,8 @@ pub fn same_shallow_type_origin(c: &mut Checker, left: TypeId, right: TypeId) ->
         return false;
     }
 
-    let left_object_flags = c.ty(left).object_flags();
-    let right_object_flags = c.ty(right).object_flags();
+    let left_object_flags = left.object_flags();
+    let right_object_flags = right.object_flags();
     if left_object_flags.intersects(ObjectFlags::REFERENCE)
         || right_object_flags.intersects(ObjectFlags::REFERENCE)
     {
@@ -313,34 +313,34 @@ pub fn same_shallow_type_origin(c: &mut Checker, left: TypeId, right: TypeId) ->
         {
             return false;
         }
-        let left_target = c.ty(left).target();
-        let right_target = c.ty(right).target();
+        let left_target = left.target();
+        let right_target = right.target();
         if left_target == right_target {
             return true;
         }
-        let left_target_symbol = c.ty(left_target).symbol();
-        let right_target_symbol = c.ty(right_target).symbol();
+        let left_target_symbol = left_target.symbol();
+        let right_target_symbol = right_target.symbol();
         return same_symbol_reference(c, left_target_symbol, right_target_symbol);
     }
 
-    let left_alias = c.ty(left).alias();
-    let right_alias = c.ty(right).alias();
+    let left_alias = left.alias();
+    let right_alias = right.alias();
     if left_alias.is_some() || right_alias.is_some() {
         return match (left_alias, right_alias) {
-            (Some(left_alias), Some(right_alias)) => {
+            (left_alias, right_alias) => {
                 same_symbol_reference(c, left_alias.symbol(), right_alias.symbol())
             }
             _ => false,
         };
     }
 
-    let left_symbol = c.ty(left).symbol();
-    let right_symbol = c.ty(right).symbol();
+    let left_symbol = left.symbol();
+    let right_symbol = right.symbol();
     if left_symbol.is_some() || right_symbol.is_some() {
         return same_symbol_reference(c, left_symbol, right_symbol);
     }
 
-    c.ty(left).flags() == c.ty(right).flags() && c.ty(left).flags().intersects(TypeFlags::SINGLETON)
+    left.flags() == right.flags() && left.flags().intersects(TypeFlags::SINGLETON)
 }
 
 // Go: typeparser/data_first_signature.go sameSymbolReference
@@ -359,7 +359,7 @@ pub fn derive_pipeable_signature_from_data_first(
     if sig.is_nil() {
         return SignatureId::NIL;
     }
-    let params = c.sig(sig).parameters().to_vec();
+    let params = sig.parameters().to_vec();
     if subject_index < 0 || subject_index as usize >= params.len() {
         return SignatureId::NIL;
     }
@@ -381,8 +381,8 @@ pub fn derive_pipeable_signature_from_data_first(
     if inner_fn_type.is_nil() {
         return SignatureId::NIL;
     }
-    let type_parameters = c.sig(sig).type_parameters().to_vec();
-    let this_parameter = c.sig(sig).this_parameter();
+    let type_parameters = sig.type_parameters().to_vec();
+    let this_parameter = sig.this_parameter();
     c.new_call_signature(
         &type_parameters,
         this_parameter,
@@ -398,9 +398,8 @@ pub fn is_likely_self_parameter(c: &Checker, sym: SymbolId) -> bool {
     if sym.is_nil() {
         return false;
     }
-    let name: String = c
-        .sym(sym)
-        .name
+    let name: String = sym
+        .name()
         .as_str()
         .chars()
         .map(crate::gostd::unicode::to_lower)

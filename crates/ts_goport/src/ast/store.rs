@@ -961,7 +961,7 @@ impl NodeRecord {
         if symbol.is_some() {
             let up = self.up.load(Ordering::Relaxed);
             self.up.store(
-                (up & 0xffff_ffff) | (u64::from(symbol.0) << 32),
+                (up & 0xffff_ffff) | (u64::from(symbol.bits()) << 32),
                 Ordering::Relaxed,
             );
         }
@@ -5755,10 +5755,10 @@ pub fn bind_store_records<'d>(
         );
         let record = &records[index];
         assert!(
-            flow.is_nil() || flow.0 & !0xffff_ffff == flow_file,
+            flow.is_nil() || flow.bits() & !0xffff_ffff == flow_file,
             "flow node of slot {index} of file {file} is in another file"
         );
-        let flow_word = flow.0 as u32;
+        let flow_word = flow.bits() as u32;
         assert_eq!(
             flow_word & BIND_EXTRA,
             0,
@@ -5865,7 +5865,7 @@ impl BindRecords {
         assert!(record.is_node(), "binder data on slot {index}, not a node");
         let up = record.up.load(Ordering::Relaxed);
         record.up.store(
-            (up & 0xffff_ffff) | (u64::from(symbol.0) << 32),
+            (up & 0xffff_ffff) | (u64::from(symbol.bits()) << 32),
             Ordering::Relaxed,
         );
         up >> 32 == 0
@@ -5932,7 +5932,7 @@ impl BindRecords {
             let up = record.up.load(Ordering::Relaxed);
             let symbol = f(SymbolId((up >> 32) as u32));
             record.up.store(
-                (up & 0xffff_ffff) | (u64::from(symbol.0) << 32),
+                (up & 0xffff_ffff) | (u64::from(symbol.bits()) << 32),
                 Ordering::Relaxed,
             );
         }

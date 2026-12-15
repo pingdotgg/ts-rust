@@ -65,10 +65,8 @@ pub fn analyze_catch_die_to_or_die(tp: &mut TypeParser<'_>, sf: Node) -> Vec<Cat
                     let input_effect = tp.strict_effect_type(input_type);
                     if let Some(input_effect) = input_effect
                         && input_effect.e.is_some()
-                        && !tp
-                            .checker
-                            .ty(input_effect.e)
-                            .flags
+                        && !input_effect.e
+                            .flags()
                             .intersects(TypeFlags::NEVER)
                     {
                         matches.push(CatchDieToOrDieMatch {

@@ -139,7 +139,7 @@ impl Checker {
         let symbol = chain[index as usize];
         // Go keys the list by `ast.GetSymbolId(symbol)`, which gives the
         // symbol its global id (`get_symbol_id`).
-        get_symbol_id(&self.symbols, symbol);
+        get_symbol_id(symbol);
         {
             let b = b.borrow();
             let mut ctx = b.ctx.borrow_mut();
@@ -191,9 +191,8 @@ impl Checker {
     ) -> Vec<SymbolId> {
         // Try to get qualified name if the symbol is not a type parameter and there is an enclosing declaration.
         let mut chain: Vec<SymbolId> = Vec::new();
-        let is_type_parameter = self
-            .sym(symbol)
-            .flags
+        let is_type_parameter = symbol
+            .flags()
             .intersects(SymbolFlags::TYPE_PARAMETER);
         let (has_enclosing, flags, internal_flags) = {
             let b = b.borrow();
@@ -260,7 +259,7 @@ impl Checker {
                 let mut parent_specifiers: Vec<SortedSymbolNamePair> =
                     Vec::with_capacity(parents.len());
                 for parent in parents {
-                    let declarations = self.sym(parent).declarations.clone();
+                    let declarations = parent.declarations();
                     if declarations
                         .iter()
                         .any(|&d| has_non_global_augmentation_external_module_symbol(d))
@@ -290,11 +289,9 @@ impl Checker {
                         yield_module_symbol,
                     );
                     if !parent_chain.is_empty() {
-                        let exports = self.sym(parent).exports;
+                        let exports = parent.exports();
                         if exports.is_some() {
-                            let exported = self
-                                .symbols
-                                .get(exports, INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
+                            let exported = exports.get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
                             if exported.is_some()
                                 && self
                                     .get_symbol_if_same_reference(exported, symbol)
@@ -326,7 +323,7 @@ impl Checker {
         if !accessible_symbol_chain.is_empty() {
             return accessible_symbol_chain;
         }
-        let symbol_flags = self.sym(symbol).flags;
+        let symbol_flags = symbol.flags();
         // If this is the last part of outputting the symbol, always output. The cases apply only to parent symbols.
         if end_of_chain
             // If a parent symbol is an anonymous type, don't write it.
@@ -335,9 +332,8 @@ impl Checker {
             // If a parent symbol is an external module, don't write it. (We prefer just `x` vs `"foo/bar".x`.)
             if !end_of_chain
                 && !yield_module_symbol
-                && self
-                    .sym(symbol)
-                    .declarations
+                && symbol
+                    .declarations()
                     .iter()
                     .any(|&d| has_non_global_augmentation_external_module_symbol(d))
             {
@@ -392,9 +388,9 @@ impl Checker {
                 self.get_import_attributes_type_for_module_specifier(original_module_specifier);
         }
 
-        let mut file = get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::SourceFile);
+        let mut file = get_declaration_of_kind(symbol, SyntaxKind::SourceFile);
         if file.is_nil() {
-            let declarations = self.sym(symbol).declarations.clone();
+            let declarations = symbol.declarations();
             let mut equivalent_symbol = SymbolId::NIL;
             for d in declarations {
                 let s = self.get_file_symbol_if_file_symbol_export_equals_container(d, symbol);
@@ -405,18 +401,16 @@ impl Checker {
             }
             if equivalent_symbol.is_some() {
                 file = get_declaration_of_kind(
-                    &self.symbols,
                     equivalent_symbol,
                     SyntaxKind::SourceFile,
                 );
             }
         }
 
-        let symbol_name = self.sym(symbol).name.clone();
+        let symbol_name = symbol.name();
         if file.is_nil() {
-            let declaration = self
-                .sym(symbol)
-                .declarations
+            let declaration = symbol
+                .declarations()
                 .iter()
                 .copied()
                 .find(|&d| is_module_with_string_literal_name(d))
@@ -458,7 +452,7 @@ impl Checker {
                 };
             }
             return ModuleSpecifierResult {
-                specifier: source_file_file_name(get_source_file_of_module(&self.symbols, symbol))
+                specifier: source_file_file_name(get_source_file_of_module(symbol))
                     .to_string(),
                 import_attributes_type: TypeId::NIL,
             };
@@ -645,7 +639,7 @@ impl Checker {
         // PORT: Go `strings.Compare` on the names; the port form compares the
         // same way for these names.
         crate::gostd::slices::stable_sort_by(&mut properties, |&x, &y| {
-            self.sym(x).name.as_str().cmp(self.sym(y).name.as_str())
+            x.name().as_str().cmp(y.name().as_str())
         });
         let e = nb_e(b);
         let f = &e.factory;
@@ -665,11 +659,10 @@ impl Checker {
             ); // `"resolution-mode": "value"`
         }
         for property in properties {
-            let name = self.sym(property).name.as_str().to_string();
+            let name = property.name().as_str().to_string();
             let property_type = self.get_type_of_symbol(property);
-            if !self
-                .ty(property_type)
-                .flags
+            if !property_type
+                .flags()
                 .intersects(TypeFlags::STRING_LITERAL)
             {
                 continue;
@@ -788,12 +781,11 @@ impl Checker {
         let enclosing = nb_enclosing_declaration(b);
         let result = self.resolve_name(enclosing, name, SymbolFlags::TYPE, None, false, false);
         if result.is_some()
-            && self
-                .sym(result)
-                .flags
+            && result
+                .flags()
                 .intersects(SymbolFlags::TYPE_PARAMETER)
         {
-            return result != self.ty(type_parameter).symbol;
+            return result != type_parameter.symbol();
         }
         false
     }
@@ -813,7 +805,7 @@ impl Checker {
                 return cached;
             }
         }
-        let tp_symbol = self.ty(type_parameter).symbol;
+        let tp_symbol = type_parameter.symbol();
         let mut result = self.symbol_to_name(
             b,
             tp_symbol,
@@ -823,8 +815,8 @@ impl Checker {
         if !is_identifier(result) {
             return nb_e(b).factory.new_identifier("(Missing type parameter)");
         }
-        if tp_symbol.is_some() && !self.sym(tp_symbol).declarations.is_empty() {
-            let decl = self.sym(tp_symbol).declarations[0];
+        if tp_symbol.is_some() && !tp_symbol.declarations().is_empty() {
+            let decl = tp_symbol.declarations()[0];
             if decl.is_some() && is_type_parameter_declaration(decl) {
                 result = self.set_text_range(b, result, decl.name());
             }
@@ -891,7 +883,7 @@ impl Checker {
         &mut self,
         mapped: TypeId,
     ) -> bool {
-        let target = self.ty(mapped).as_mapped_type().object.target;
+        let target = mapped.as_mapped_type().target();
         target.is_some()
             && !self.is_mapped_type_homomorphic(mapped)
             && self.is_mapped_type_homomorphic(target)
@@ -899,11 +891,11 @@ impl Checker {
 
     // Go: checker/nodebuilderimpl.go:1544 createMappedTypeNodeFromType
     pub fn create_mapped_type_node_from_type(&mut self, b: &Nb, t: TypeId) -> Node {
-        debug_assert!(self.ty(t).flags.intersects(TypeFlags::OBJECT));
+        debug_assert!(t.flags().intersects(TypeFlags::OBJECT));
         let e = nb_e(b);
         let (declaration, mapped_mapper) = {
-            let mapped = self.ty(t).as_mapped_type();
-            (mapped.declaration(), mapped.object.mapper)
+            let mapped = t.as_mapped_type();
+            (mapped.declaration(), mapped.mapper)
         };
         let mut readonly_token = Node::NIL;
         if declaration.readonly_token().is_some() {
@@ -925,7 +917,7 @@ impl Checker {
         if needs_modifier_preserving_wrapper {
             let modifiers_type = self.get_modifiers_type_from_mapped_type(t);
             needs_modifier_preserving_wrapper =
-                !self.ty(modifiers_type).flags.intersects(TypeFlags::UNKNOWN);
+                !modifiers_type.flags().intersects(TypeFlags::UNKNOWN);
         }
         if needs_modifier_preserving_wrapper {
             needs_modifier_preserving_wrapper =
@@ -933,14 +925,13 @@ impl Checker {
         }
         if needs_modifier_preserving_wrapper {
             let constraint_type = self.get_constraint_type_from_mapped_type(t);
-            let mut keyof_constrained = self
-                .ty(constraint_type)
-                .flags
+            let mut keyof_constrained = constraint_type
+                .flags()
                 .intersects(TypeFlags::TYPE_PARAMETER);
             if keyof_constrained {
                 let constraint_type = self.get_constraint_type_from_mapped_type(t);
                 let constraint = self.get_constraint_of_type_parameter(constraint_type);
-                keyof_constrained = self.ty(constraint).flags.intersects(TypeFlags::INDEX);
+                keyof_constrained = constraint.flags().intersects(TypeFlags::INDEX);
             }
             needs_modifier_preserving_wrapper = !keyof_constrained;
         }
@@ -954,7 +945,7 @@ impl Checker {
                 let new_symbol = self.new_symbol(SymbolFlags::TYPE_PARAMETER, "T");
                 let new_constraint_param = self.new_type_parameter(new_symbol);
                 let name = self.type_parameter_to_name(b, new_constraint_param);
-                let target = self.ty(t).target();
+                let target = t.target();
                 new_type_variable = e.factory.new_type_reference_node(name, NodeList::NIL);
                 let target_template = self.get_template_type_from_mapped_type(target);
                 let target_type_parameter = self.get_type_parameter_from_mapped_type(target);
@@ -1046,9 +1037,8 @@ impl Checker {
                 self.instantiate_type(raw_constraint_type_from_declaration, mapped_mapper);
 
             let mut original_constraint_node = Node::NIL;
-            if !self
-                .ty(original_constraint)
-                .flags
+            if !original_constraint
+                .flags()
                 .intersects(TypeFlags::UNKNOWN)
             {
                 original_constraint_node = self.type_to_type_node(b, original_constraint);
@@ -1108,8 +1098,8 @@ impl Checker {
     ) -> Node {
         let e = nb_e(b);
         let (kind, parameter_name_text, pt) = {
-            let p = self.pred(predicate);
-            (p.kind, p.parameter_name.clone(), p.t)
+            let p = predicate;
+            (p.kind(), p.parameter_name(), p.type_())
         };
         let mut asserts_modifier = Node::NIL;
         if kind == TypePredicateKind::ASSERTS_IDENTIFIER || kind == TypePredicateKind::ASSERTS_THIS
@@ -1183,7 +1173,7 @@ impl Checker {
         symbol: SymbolId,
     ) -> Vec<Node> {
         let target_symbol = self.get_target_symbol(symbol);
-        let target_flags = self.sym(target_symbol).flags;
+        let target_flags = target_symbol.flags();
         if target_flags.intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE | SymbolFlags::ALIAS)
         {
             let mut results = Vec::new();
@@ -1194,7 +1184,7 @@ impl Checker {
             return results;
         } else if target_flags.intersects(SymbolFlags::FUNCTION) {
             let mut results = Vec::new();
-            let value_declaration = self.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             for param in self.get_type_parameters_from_declaration(value_declaration) {
                 results.push(self.type_parameter_to_declaration(b, param));
             }
@@ -1208,12 +1198,12 @@ impl Checker {
     // Checker method here.
     pub fn get_effective_parameter_declaration(&self, symbol: SymbolId) -> Node {
         let parameter_declaration =
-            get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::Parameter);
+            get_declaration_of_kind(symbol, SyntaxKind::Parameter);
         if parameter_declaration.is_some() {
             return parameter_declaration;
         }
-        if !self.sym(symbol).flags.intersects(SymbolFlags::TRANSIENT) {
-            return get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::JsDocParameterTag);
+        if !symbol.flags().intersects(SymbolFlags::TRANSIENT) {
+            return get_declaration_of_kind(symbol, SyntaxKind::JsDocParameterTag);
         }
         Node::NIL
     }
@@ -1252,7 +1242,7 @@ impl Checker {
                 modifiers = e.factory.new_modifier_list(&clones);
             }
         }
-        let check_flags = self.sym(parameter_symbol).check_flags;
+        let check_flags = parameter_symbol.check_flags();
         let is_rest = parameter_declaration.is_some() && is_rest_parameter(parameter_declaration)
             || check_flags.intersects(CheckFlags::REST_PARAMETER);
         let mut dot_dot_dot_token = Node::NIL;
@@ -1280,7 +1270,7 @@ impl Checker {
             parameter_type_node,
             Node::NIL, // initializer
         );
-        let name_len = go_len(&self.sym(parameter_symbol).name) as i32;
+        let name_len = go_len(&parameter_symbol.name()) as i32;
         nb_add_approximate_length(b, name_len + 3);
         parameter_node
     }
@@ -1293,7 +1283,7 @@ impl Checker {
         parameter_declaration: Node,
     ) -> Node {
         if parameter_declaration.is_nil() || parameter_declaration.name().is_nil() {
-            let name = self.sym(parameter_symbol).name.clone();
+            let name = parameter_symbol.name();
             return self.nb_new_identifier(b, &name, parameter_symbol);
         }
 
@@ -1414,8 +1404,8 @@ impl Checker {
     ) -> Node {
         let e = nb_e(b);
         let (kind, parameter_name_text, pt) = {
-            let p = self.pred(type_predicate);
-            (p.kind, p.parameter_name.clone(), p.t)
+            let p = type_predicate;
+            (p.kind(), p.parameter_name(), p.type_())
         };
         let asserts_modifier = if kind == TypePredicateKind::ASSERTS_THIS
             || kind == TypePredicateKind::ASSERTS_IDENTIFIER
@@ -1455,17 +1445,17 @@ impl Checker {
         // Usually a signature contributes a few more characters than this, but 3 is the minimum
 
         let (sig_target, sig_mapper, sig_type_parameters, sig_parameters, sig_flags) = {
-            let s = self.sig(signature);
+            let s = signature;
             (
-                s.target,
-                s.mapper,
-                s.type_parameters.clone(),
-                s.parameters.clone(),
-                s.flags,
+                s.target(),
+                s.mapper(),
+                s.type_parameters(),
+                s.parameters(),
+                s.flags(),
             )
         };
         let target_type_parameters = if sig_target.is_some() {
-            self.sig(sig_target).type_parameters.clone()
+            sig_target.type_parameters()
         } else {
             Vec::new()
         };
@@ -1489,9 +1479,8 @@ impl Checker {
         // If the expanded parameter list had a variadic in a non-trailing position, don't expand it
         let has_non_trailing_rest = expanded_params.iter().any(|&p| {
             p != expanded_params[expanded_params.len() - 1]
-                && self
-                    .sym(p)
-                    .check_flags
+                && p
+                    .check_flags()
                     .intersects(CheckFlags::REST_PARAMETER)
         });
         let source_params = if has_non_trailing_rest {
@@ -1679,7 +1668,7 @@ impl Checker {
         sig: SignatureId,
         skip_union_expanding: bool,
     ) -> Vec<Vec<SymbolId>> {
-        let sig_parameters = self.sig(sig).parameters.clone();
+        let sig_parameters = sig.parameters();
         if self.signature_has_rest_parameter(sig) {
             let rest_index = sig_parameters.len() - 1;
             let rest_symbol = sig_parameters[rest_index];
@@ -1693,21 +1682,16 @@ impl Checker {
                     rest_symbol,
                 )];
             } else if !skip_union_expanding
-                && self.ty(rest_type).flags.intersects(TypeFlags::UNION)
-                && self
-                    .ty(rest_type)
+                && rest_type.flags().intersects(TypeFlags::UNION)
+                && rest_type
                     .as_union_type()
-                    .union_or_intersection
-                    .types
+                    .types()
                     .iter()
                     .all(|&t| self.is_tuple_type(t))
             {
-                let types = self
-                    .ty(rest_type)
+                let types = rest_type
                     .as_union_type()
-                    .union_or_intersection
-                    .types
-                    .clone();
+                    .types();
                 return types
                     .into_iter()
                     .map(|t| {
@@ -1733,8 +1717,8 @@ impl Checker {
         t: TypeId,
         rest_symbol: SymbolId,
     ) -> Vec<String> {
-        let target = self.ty(t).target();
-        let element_infos = self.ty(target).as_tuple_type().element_infos.clone();
+        let target = t.target();
+        let element_infos = target.as_tuple_type().element_infos();
         let mut names: Vec<String> = element_infos
             .iter()
             .enumerate()
@@ -1786,13 +1770,13 @@ impl Checker {
         let element_types = self.get_type_arguments(rest_type);
         let associated_names =
             self.get_expanded_parameters_uniq_associated_names(rest_type, rest_symbol);
-        let target = self.ty(rest_type).target();
+        let target = rest_type.target();
         let mut rest_params: Vec<SymbolId> = Vec::with_capacity(element_types.len());
         for (i, &t) in element_types.iter().enumerate() {
             // Lookup the label from the individual tuple passed in before falling back to the signature `rest` parameter name
             // TODO: getTupleElementLabel can no longer fail, investigate if this lack of falliability meaningfully changes output
             let name = associated_names[i].clone();
-            let flags = self.ty(target).as_tuple_type().element_infos[i].flags;
+            let flags = target.as_tuple_type().element_infos()[i].flags;
             let check_flags = if flags.intersects(ElementFlags::VARIABLE) {
                 CheckFlags::REST_PARAMETER
             } else if flags.intersects(ElementFlags::OPTIONAL) {
@@ -1808,7 +1792,7 @@ impl Checker {
                 t
             };
             self.value_symbol_links
-                .get_by_id(&self.symbols, symbol)
+                .get_by_id(symbol)
                 .resolved_type = resolved_type;
             rest_params.push(symbol);
         }
@@ -1820,8 +1804,8 @@ impl Checker {
     // Go: checker/nodebuilderimpl.go:2086 tryGetThisParameterDeclaration
     fn try_get_this_parameter_declaration(&mut self, b: &Nb, signature: SignatureId) -> Node {
         let (this_parameter, declaration) = {
-            let s = self.sig(signature);
-            (s.this_parameter, s.declaration)
+            let s = signature;
+            (s.this_parameter(), s.declaration())
         };
         if this_parameter.is_some() {
             return self.symbol_to_parameter_declaration(b, this_parameter, false);
@@ -1860,13 +1844,13 @@ impl Checker {
         }
         let mut return_type_node = Node::NIL;
 
-        let declaration = self.sig(signature).declaration;
+        let declaration = signature.declaration();
         let return_type;
         if declaration.is_some() && !node_is_synthesized(declaration) {
             let symbol = self.get_symbol_of_declaration(declaration);
             // Go keys the map by `ast.GetSymbolId(symbol)`, which gives the
             // symbol its global id (`get_symbol_id`).
-            get_symbol_id(&self.symbols, symbol);
+            get_symbol_id(symbol);
             let cached = b
                 .borrow()
                 .ctx
@@ -1895,7 +1879,7 @@ impl Checker {
                 let declaration_symbol = self.get_symbol_of_declaration(declaration);
                 let restore = self.add_symbol_type_to_context(b, declaration_symbol, return_type);
                 let pc = b.borrow().pc.clone();
-                let mut pt = Some(pc.get_return_type_of_signature(&self.symbols, declaration));
+                let mut pt = Some(pc.get_return_type_of_signature(declaration));
                 let report_fallback = !b.borrow().ctx.borrow().suppress_report_inference_fallback;
                 let equivalent = match &pt {
                     Some(p) => self.pseudo_type_equivalent_to_type(
@@ -1974,8 +1958,8 @@ impl Checker {
         type_node: Node,
     ) -> Vec<Node> {
         let (components, is_readonly) = {
-            let info = self.index_info(index_info);
-            (info.components.clone(), info.is_readonly)
+            let info = index_info;
+            (info.components(), info.is_readonly())
         };
         if !components.is_empty() {
             // Index info is derived from object or class computed property names (plus explicit named members) - we can clone those instead of writing out the result computed index signature
@@ -2055,8 +2039,8 @@ impl Checker {
     ) -> Node {
         let name = self.get_name_from_index_info(index_info);
         let (key_type, value_type, is_readonly) = {
-            let info = self.index_info(index_info);
-            (info.key_type, info.value_type, info.is_readonly)
+            let info = index_info;
+            (info.key_type(), info.value_type(), info.is_readonly())
         };
         let indexer_type_node = self.type_to_type_node(b, key_type);
 

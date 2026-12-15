@@ -19,7 +19,7 @@ impl TypeParser<'_> {
             return TypeId(cached.get());
         }
         let t = self.get_type_at_location_uncached(node);
-        *self.links().type_at_location.get(node) = CachedId::new(t.0);
+        *self.links().type_at_location.get(node) = CachedId::new(t.bits());
         t
     }
 

@@ -194,7 +194,7 @@ impl TypeParser<'_> {
         if resolved.is_nil() {
             return TypeId::NIL;
         }
-        let params = self.checker.sig(resolved).parameters().to_vec();
+        let params = resolved.parameters().to_vec();
         if trailing_start_index >= params.len() {
             return TypeId::NIL;
         }
@@ -210,9 +210,7 @@ impl TypeParser<'_> {
         if first_pipe_call_sigs.is_empty() {
             return TypeId::NIL;
         }
-        let pipe_input_params = self
-            .checker
-            .sig(first_pipe_call_sigs[0])
+        let pipe_input_params = first_pipe_call_sigs[0]
             .parameters()
             .to_vec();
         if pipe_input_params.is_empty() {

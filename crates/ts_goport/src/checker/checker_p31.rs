@@ -15,7 +15,7 @@ impl Checker {
     ) -> TypeId {
         // T[A | B] -> T[A] | T[B] (reading)
         // T[A | B] -> T[A] & T[B] (writing)
-        if self.ty(index_type).flags.intersects(TypeFlags::UNION) {
+        if index_type.flags().intersects(TypeFlags::UNION) {
             let types = self.map_constituents(index_type, &mut |c, t| {
                 let indexed = c.get_indexed_access_type(object_type, t);
                 c.get_simplified_type(indexed, writing)
@@ -38,7 +38,7 @@ impl Checker {
         // (T | U)[K] -> T[K] | U[K] (reading)
         // (T | U)[K] -> T[K] & U[K] (writing)
         // (T & U)[K] -> T[K] & U[K]
-        let object_flags = self.ty(object_type).flags;
+        let object_flags = object_type.flags();
         if object_flags.intersects(TypeFlags::UNION)
             || object_flags.intersects(TypeFlags::INTERSECTION)
                 && !self.should_defer_index_type(object_type, IndexFlags::NONE)
@@ -47,9 +47,8 @@ impl Checker {
                 let indexed = c.get_indexed_access_type(t, index_type);
                 c.get_simplified_type(indexed, writing)
             });
-            if self
-                .ty(object_type)
-                .flags
+            if object_type
+                .flags()
                 .intersects(TypeFlags::INTERSECTION)
                 || writing
             {
@@ -80,15 +79,15 @@ impl Checker {
 
     // Go: checker/checker.go:28631 getSimplifiedConditionalTypeWorker
     pub fn get_simplified_conditional_type_worker(&mut self, t: TypeId, writing: bool) -> TypeId {
-        let check_type = self.ty(t).as_conditional_type().check_type;
-        let extends_type = self.ty(t).as_conditional_type().extends_type;
+        let check_type = t.as_conditional_type().check_type();
+        let extends_type = t.as_conditional_type().extends_type();
         let true_type = self.get_true_type_from_conditional_type(t);
         let false_type = self.get_false_type_from_conditional_type(t);
         // Simplifications for types of the form `T extends U ? T : never` and `T extends U ? never : T`.
-        if self.ty(false_type).flags.intersects(TypeFlags::NEVER)
+        if false_type.flags().intersects(TypeFlags::NEVER)
             && self.get_actual_type_variable(true_type) == self.get_actual_type_variable(check_type)
         {
-            if self.ty(check_type).flags.intersects(TypeFlags::ANY) || {
+            if check_type.flags().intersects(TypeFlags::ANY) || {
                 let source = self.get_restrictive_instantiation(check_type);
                 let target = self.get_restrictive_instantiation(extends_type);
                 self.is_type_assignable_to(source, target)
@@ -97,17 +96,17 @@ impl Checker {
             } else if self.is_intersection_empty(check_type, extends_type) {
                 return self.never_type;
             }
-        } else if self.ty(true_type).flags.intersects(TypeFlags::NEVER)
+        } else if true_type.flags().intersects(TypeFlags::NEVER)
             && self.get_actual_type_variable(false_type)
                 == self.get_actual_type_variable(check_type)
         {
-            if !self.ty(check_type).flags.intersects(TypeFlags::ANY) && {
+            if !check_type.flags().intersects(TypeFlags::ANY) && {
                 let source = self.get_restrictive_instantiation(check_type);
                 let target = self.get_restrictive_instantiation(extends_type);
                 self.is_type_assignable_to(source, target)
             } {
                 return self.never_type;
-            } else if self.ty(check_type).flags.intersects(TypeFlags::ANY)
+            } else if check_type.flags().intersects(TypeFlags::ANY)
                 || self.is_intersection_empty(check_type, extends_type)
             {
                 return self.get_simplified_type(false_type, writing);
@@ -122,7 +121,7 @@ impl Checker {
         let intersected = self.intersect_types(type1, type2);
         let never_type = self.never_type;
         let u = self.get_union_type(&[intersected, never_type]);
-        self.ty(u).flags.intersects(TypeFlags::NEVER)
+        u.flags().intersects(TypeFlags::NEVER)
     }
 
     // Go: checker/checker.go:28658 getSimplifiedTypeOrConstraint
@@ -144,7 +143,7 @@ impl Checker {
         if reduced != t {
             return reduced;
         }
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION)
+        if t.flags().intersects(TypeFlags::INTERSECTION)
             && self.should_normalize_intersection(t)
         {
             // Normalization handles cases like
@@ -155,7 +154,7 @@ impl Checker {
             // T[K] & {} | T[K] & null
             // PORT: Go `core.SameMap` + `core.Same`: the result differs only
             // when some element was changed by the mapping.
-            let count = self.ty(t).types().len();
+            let count = t.types().len();
             if let Some(normalized_types) =
                 self.map_stored_types_if_changed(t, count, Checker::type_at, &mut |c, u| {
                     c.get_normalized_type(u, writing)
@@ -171,12 +170,12 @@ impl Checker {
     pub fn should_normalize_intersection(&mut self, t: TypeId) -> bool {
         let mut has_instantiable = false;
         let mut has_nullable_or_empty = false;
-        for i in 0..self.ty(t).types().len() {
+        for i in 0..t.types().len() {
             let t = self.type_at(t, i);
             has_instantiable =
-                has_instantiable || self.ty(t).flags.intersects(TypeFlags::INSTANTIABLE);
+                has_instantiable || t.flags().intersects(TypeFlags::INSTANTIABLE);
             has_nullable_or_empty = has_nullable_or_empty
-                || self.ty(t).flags.intersects(TypeFlags::NULLABLE)
+                || t.flags().intersects(TypeFlags::NULLABLE)
                 || self.is_empty_anonymous_object_type(t);
             if has_instantiable && has_nullable_or_empty {
                 return true;
@@ -191,14 +190,14 @@ impl Checker {
         // PORT: Go `core.SameMap` + `core.Same`.
         let mut normalized_elements: Vec<TypeId> = Vec::with_capacity(elements.len());
         for &e in &elements {
-            if self.ty(e).flags.intersects(TypeFlags::SIMPLIFIABLE) {
+            if e.flags().intersects(TypeFlags::SIMPLIFIABLE) {
                 normalized_elements.push(self.get_simplified_type(e, writing));
             } else {
                 normalized_elements.push(e);
             }
         }
         if elements[..] != normalized_elements[..] {
-            let target = self.ty(t).target();
+            let target = t.target();
             return self.create_normalized_tuple_type(target, &normalized_elements);
         }
         t
@@ -206,13 +205,12 @@ impl Checker {
 
     // Go: checker/checker.go:28712 getSingleBaseForNonAugmentingSubtype
     pub fn get_single_base_for_non_augmenting_subtype(&mut self, t: TypeId) -> TypeId {
-        if !self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE) {
+        if !t.object_flags().intersects(ObjectFlags::REFERENCE) {
             return TypeId::NIL;
         }
-        let target = self.ty(t).target();
-        if !self
-            .ty(target)
-            .object_flags
+        let target = t.target();
+        if !target
+            .object_flags()
             .intersects(ObjectFlags::CLASS_OR_INTERFACE)
         {
             return TypeId::NIL;
@@ -221,15 +219,14 @@ impl Checker {
             kind: CachedTypeKind::EQUIVALENT_BASE_TYPE,
             type_id: t,
         };
-        if self
-            .ty(t)
-            .object_flags
+        if t
+            .object_flags()
             .intersects(ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED)
         {
             return self.cached_types.get(&key).copied().unwrap_or_default();
         }
-        self.ty_mut(t).object_flags |= ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED;
-        if self.ty(target).object_flags.intersects(ObjectFlags::CLASS) {
+        t.set_object_flags(t.object_flags() | ObjectFlags::IDENTICAL_BASE_TYPE_CALCULATED);
+        if target.object_flags().intersects(ObjectFlags::CLASS) {
             let base_type_node = self.get_base_type_node_of_class(target);
             // A base type expression may circularly reference the class itself (e.g. as an argument to function call), so we only
             // check for base types specified as simple qualified names.
@@ -244,15 +241,14 @@ impl Checker {
         if bases.len() != 1 {
             return TypeId::NIL;
         }
-        let symbol = self.ty(t).symbol;
+        let symbol = t.symbol();
         let members = self.get_members_of_symbol(symbol);
-        if self.symbols.len(members) != 0 {
+        if members.len() != 0 {
             // If the interface has any members, they may subtype members in the base, so we should do a full structural comparison
             return TypeId::NIL;
         }
         let instantiated_base: TypeId;
-        let type_parameters = self
-            .ty(target)
+        let type_parameters = target
             .as_interface_type()
             .type_parameters()
             .to_vec();
@@ -279,7 +275,7 @@ impl Checker {
 
     // Go: checker/checker.go:28752 getModifiersTypeFromMappedType
     pub fn get_modifiers_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).as_mapped_type().modifiers_type.is_nil() {
+        if t.as_mapped_type().modifiers_type().is_nil() {
             let modifiers_type: TypeId;
             if self.is_mapped_type_with_keyof_constraint_declaration(t) {
                 // If the constraint declaration is a 'keyof T' node, the modifiers type is T. We check
@@ -287,56 +283,53 @@ impl Checker {
                 // 'keyof T' to a literal union type and we can't recover T from that type.
                 let constraint_declaration = self.get_constraint_declaration_for_mapped_type(t);
                 let from_node = self.get_type_from_type_node(constraint_declaration.type_());
-                let mapper = self.ty(t).as_object_type().mapper;
+                let mapper = t.as_object_type().mapper();
                 modifiers_type = self.instantiate_type(from_node, mapper);
             } else {
                 // Otherwise, get the declared constraint type, and if the constraint type is a type parameter,
                 // get the constraint of that type parameter. If the resulting type is an indexed type 'keyof T',
                 // the modifiers type is T. Otherwise, the modifiers type is unknown.
-                let declaration = self.ty(t).as_mapped_type().declaration();
+                let declaration = t.as_mapped_type().declaration();
                 let declared_type = self.get_type_from_mapped_type_node(declaration);
                 let constraint = self.get_constraint_type_from_mapped_type(declared_type);
                 let mut extended_constraint = constraint;
                 if constraint.is_some()
-                    && self
-                        .ty(constraint)
-                        .flags
+                    && constraint
+                        .flags()
                         .intersects(TypeFlags::TYPE_PARAMETER)
                 {
                     let constraint = self.get_non_distributed_type_parameter(constraint);
                     extended_constraint = self.get_constraint_of_type_parameter(constraint);
                 }
                 if extended_constraint.is_some()
-                    && self
-                        .ty(extended_constraint)
-                        .flags
+                    && extended_constraint
+                        .flags()
                         .intersects(TypeFlags::INDEX)
                 {
-                    let index_target = self.ty(extended_constraint).as_index_type().target;
-                    let mapper = self.ty(t).as_object_type().mapper;
+                    let index_target = extended_constraint.as_index_type().target();
+                    let mapper = t.as_object_type().mapper();
                     modifiers_type = self.instantiate_type(index_target, mapper);
                 } else {
                     modifiers_type = self.unknown_type;
                 }
             }
-            self.ty_mut(t).as_mapped_type_mut().modifiers_type = modifiers_type;
+            t.as_mapped_type().set_modifiers_type(modifiers_type);
         }
-        self.ty(t).as_mapped_type().modifiers_type
+        t.as_mapped_type().modifiers_type()
     }
 
     // Go: checker/checker.go:28780 extractTypesOfKind
     pub fn extract_types_of_kind(&mut self, t: TypeId, kind: TypeFlags) -> TypeId {
         self.filter_type(t, &mut |c: &mut Checker, t: TypeId| {
-            c.ty(t).flags.intersects(kind)
+            t.flags().intersects(kind)
         })
     }
 
     // Go: checker/checker.go:28784 getRegularTypeOfObjectLiteral
     pub fn get_regular_type_of_object_literal(&mut self, t: TypeId) -> TypeId {
         if !(self.is_object_literal_type(t)
-            && self
-                .ty(t)
-                .object_flags
+            && t
+                .object_flags()
                 .intersects(ObjectFlags::FRESH_LITERAL))
         {
             return t;
@@ -356,13 +349,13 @@ impl Checker {
         });
         // PORT: Go `resolved` is the StructuredType embedded in `t`, so
         // `resolved.flags`/`resolved.objectFlags` are `t`'s flags.
-        let symbol = self.ty(t).symbol;
+        let symbol = t.symbol();
         let (call_signatures, construct_signatures, index_infos) = {
-            let resolved = self.ty(t).as_structured_type();
+            let resolved = t.as_structured_type();
             (
                 resolved.call_signatures().to_vec(),
                 resolved.construct_signatures().to_vec(),
-                resolved.index_infos_list(),
+                resolved.index_infos(),
             )
         };
         let regular = self.new_anonymous_type(
@@ -372,11 +365,10 @@ impl Checker {
             &construct_signatures,
             &index_infos,
         );
-        let resolved_flags = self.ty(t).flags;
-        let resolved_object_flags = self.ty(t).object_flags;
-        self.ty_mut(regular).flags = resolved_flags;
-        self.ty_mut(regular).object_flags |=
-            resolved_object_flags.without(ObjectFlags::FRESH_LITERAL | ObjectFlags::WEAK_BITS);
+        let resolved_flags = t.flags();
+        let resolved_object_flags = t.object_flags();
+        regular.set_flags(resolved_flags);
+        regular.set_object_flags(regular.object_flags() | resolved_object_flags.without(ObjectFlags::FRESH_LITERAL | ObjectFlags::WEAK_BITS));
         self.cached_types.insert(key, regular);
         regular
     }
@@ -387,7 +379,7 @@ impl Checker {
         t: TypeId,
         f: &mut dyn FnMut(&mut Checker, TypeId) -> TypeId,
     ) -> SymbolTable {
-        let members = self.symbols.new_table();
+        let members = SymbolTable::new(&self.heap);
         for property in self.get_properties_of_object_type(t) {
             let mut property = property;
             let original = self.get_type_of_symbol(property);
@@ -395,8 +387,8 @@ impl Checker {
             if updated != original {
                 property = self.create_symbol_with_type(property, updated);
             }
-            let name = self.sym(property).name.clone();
-            self.symbols.set(members, name, property);
+            let name = property.name();
+            members.set(&self.heap, name, property);
         }
         members
     }
@@ -842,7 +834,7 @@ impl Checker {
         }
         if !(prop.is_some()
             && (self.is_const_enum_or_const_enum_only_module(prop)
-                || self.sym(prop).flags.intersects(SymbolFlags::ENUM_MEMBER)
+                || prop.flags().intersects(SymbolFlags::ENUM_MEMBER)
                     && location.parent().kind() == SyntaxKind::EnumMember))
         {
             self.mark_alias_referenced(parent_symbol, location);
@@ -936,9 +928,8 @@ impl Checker {
             self.symbol_referenced(jsx_factory_sym, SymbolFlags::ALL);
             // If react/jsxFactory symbol is alias, mark it as referenced
             if self.can_collect_symbol_alias_accessibility_data
-                && self
-                    .sym(jsx_factory_sym)
-                    .flags
+                && jsx_factory_sym
+                    .flags()
                     .intersects(SymbolFlags::ALIAS)
                 && self
                     .get_type_only_alias_declaration(jsx_factory_sym)
@@ -1006,15 +997,15 @@ impl Checker {
             if symbol.is_some()
                 && (symbol == self.undefined_symbol
                     || symbol == self.global_this_symbol
-                    || !self.sym(symbol).declarations.is_empty()
+                    || !symbol.declarations().is_empty()
                         && is_global_source_file(get_declaration_container(
-                            self.sym(symbol).declarations[0],
+                            symbol.declarations()[0],
                         )))
             {
                 // Do nothing, non-local symbol
             } else {
                 let mut target = symbol;
-                if target.is_some() && self.sym(target).flags.intersects(SymbolFlags::ALIAS) {
+                if target.is_some() && target.flags().intersects(SymbolFlags::ALIAS) {
                     target = self.resolve_alias(target);
                 }
                 if target.is_nil() || self.get_symbol_flags(target).intersects(SymbolFlags::VALUE) {
@@ -1210,7 +1201,7 @@ impl Checker {
                     other_kind = SyntaxKind::GetAccessor;
                 }
                 let symbol = self.get_symbol_of_declaration(node);
-                let other_accessor = get_declaration_of_kind(&self.symbols, symbol, other_kind);
+                let other_accessor = get_declaration_of_kind(symbol, other_kind);
                 let mut annotation = self.get_annotated_accessor_type_node(node);
                 if annotation.is_nil() && other_accessor.is_some() {
                     annotation = self.get_annotated_accessor_type_node(other_accessor);
@@ -1341,7 +1332,7 @@ impl Checker {
         if !self.can_collect_symbol_alias_accessibility_data {
             return;
         }
-        if is_non_local_alias(&self.symbols, symbol, SymbolFlags::VALUE /*excludes*/)
+        if is_non_local_alias(symbol, SymbolFlags::VALUE /*excludes*/)
             && !is_in_type_query(location)
         {
             let target = self.resolve_alias(symbol);
@@ -1447,7 +1438,7 @@ impl Checker {
             false, /*excludeGlobals*/
         );
 
-        if root_symbol.is_some() && self.sym(root_symbol).flags.intersects(SymbolFlags::ALIAS) {
+        if root_symbol.is_some() && root_symbol.flags().intersects(SymbolFlags::ALIAS) {
             if self.can_collect_symbol_alias_accessibility_data
                 && self.symbol_is_value(root_symbol)
                 && {
@@ -1461,9 +1452,8 @@ impl Checker {
                 && self.compiler_options.get_isolated_modules()
                 && self.compiler_options.get_emit_module_kind() >= ModuleKind::ES2015
                 && !self.symbol_is_value(root_symbol)
-                && !self
-                    .sym(root_symbol)
-                    .declarations
+                && !root_symbol
+                    .declarations()
                     .iter()
                     .any(|&d| is_type_only_import_or_export_declaration(d))
             {
@@ -1476,7 +1466,7 @@ impl Checker {
                     args![],
                 );
                 let mut alias_declaration = Node::NIL;
-                for &decl in &self.sym(root_symbol).declarations {
+                for &decl in &root_symbol.declarations() {
                     if is_alias_symbol_declaration(decl) {
                         alias_declaration = decl;
                         break;
@@ -1579,7 +1569,7 @@ impl Checker {
         if self.is_type_any(then_function) {
             return TypeId::NIL;
         }
-        let mut then_signatures = SharedList::default();
+        let mut then_signatures = List::NIL;
         if then_function.is_some() {
             then_signatures = self.get_signatures_of_type(then_function, SignatureKind::CALL);
         }
@@ -1646,7 +1636,7 @@ impl Checker {
             value_types.push(self.get_type_of_first_parameter_of_signature(signature));
         }
         let result =
-            self.get_union_type_ex(&value_types, UnionReduction::SUBTYPE, None, TypeId::NIL);
+            self.get_union_type_ex(&value_types, UnionReduction::SUBTYPE, TypeAliasId::NIL, TypeId::NIL);
         self.cached_types.insert(key, result);
         result
     }

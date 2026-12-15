@@ -338,12 +338,12 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
 
         let mut new_properties: Vec<Node> = Vec::new();
         for symbol in elements {
-            let symbol_name = self.checker.sym(symbol).name.as_str();
+            let symbol_name = symbol.name().as_str();
             if !is_identifier_text(symbol_name, LanguageVariant::STANDARD) {
                 continue;
             }
             // skip symbols that already have a variable declaration
-            let value_declaration = self.checker.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             if value_declaration.is_some() && is_variable_declaration(value_declaration) {
                 continue;
             }
@@ -480,9 +480,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         }
         // Can't use typeof on unique symbols
         if variable_type.is_some()
-            && self
-                .checker
-                .ty(variable_type)
+            && variable_type
                 .flags()
                 .intersects(TypeFlags::UNIQUE_ES_SYMBOL)
         {
@@ -715,7 +713,7 @@ fn find_expando_function(ch: &mut Checker, node: Node) -> Node {
     let properties = ch.get_properties_of_type_exported(target_type);
     let mut found = false;
     for p in properties {
-        let value_declaration = ch.sym(p).value_declaration;
+        let value_declaration = p.value_declaration();
         if value_declaration == expando_declaration
             || value_declaration == expando_declaration.parent()
         {
@@ -727,12 +725,12 @@ fn find_expando_function(ch: &mut Checker, node: Node) -> Node {
         return Node::NIL;
     }
 
-    let symbol = ch.ty(target_type).symbol();
-    if symbol.is_nil() || ch.sym(symbol).value_declaration.is_nil() {
+    let symbol = target_type.symbol();
+    if symbol.is_nil() || symbol.value_declaration().is_nil() {
         return Node::NIL;
     }
 
-    let fn_ = ch.sym(symbol).value_declaration;
+    let fn_ = symbol.value_declaration();
     if (is_function_expression(fn_) || is_arrow_function(fn_))
         && is_variable_declaration(fn_.parent())
     {
@@ -1254,7 +1252,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                     .checker
                     .get_type_predicate_of_signature_exported(signature);
                 if type_predicate.is_some() {
-                    let predicate_type = self.checker.pred(type_predicate).type_();
+                    let predicate_type = type_predicate.type_();
                     if predicate_type.is_nil() {
                         return Node::NIL;
                     }
@@ -1263,9 +1261,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
                         enclosing_decl = self.source_file;
                     }
                     let mut flags = DECLARATION_EMIT_NODE_BUILDER_FLAGS;
-                    if self
-                        .checker
-                        .ty(predicate_type)
+                    if predicate_type
                         .flags()
                         .intersects(TypeFlags::UNIQUE_ES_SYMBOL)
                     {
@@ -1333,9 +1329,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         if (is_variable_declaration(node)
             || (is_property_declaration(node)
                 && has_syntactic_modifier(node, ModifierFlags::STATIC | ModifierFlags::READONLY)))
-            && self
-                .checker
-                .ty(t)
+            && t
                 .flags()
                 .intersects(TypeFlags::UNIQUE_ES_SYMBOL)
         {
@@ -1680,9 +1674,7 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
             return Node::NIL;
         }
         if is_type_reference_node(type_node)
-            && self
-                .checker
-                .ty(t)
+            && t
                 .object_flags()
                 .intersects(ObjectFlags::REFERENCE)
         {
@@ -1707,7 +1699,6 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
         // and collect symbols that need to be imported
         let (reference_type_node, importable_symbols) =
             autoimport::try_get_auto_importable_reference_from_type_node(
-                &self.checker.symbols,
                 type_node,
                 &id_to_symbol,
             );
@@ -1728,16 +1719,15 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: TypeId) -> i32 {
     if type_args.is_empty() {
         return 0;
     }
-    let target = ch.ty(t).target();
+    let target = t.target();
     // PORT: Go `target.AsInterfaceType()` returns nil for other types; the
     // Option form of the Rust accessor is `data.as_interface_type()`.
-    if target.is_nil() || ch.ty(target).data.as_interface_type().is_none() {
+    if target.is_nil() || target.data().as_interface_type().is_none() {
         return type_args.len() as i32;
     }
     let (type_params, local_type_params) = {
-        let interface_type = ch
-            .ty(target)
-            .data
+        let interface_type = target
+            .data()
             .as_interface_type()
             .expect("interface type");
         (
@@ -1782,11 +1772,11 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: TypeId) -> i32 {
 // typeParamHasDefault checks if a type parameter has a default type declaration.
 // PORT: `ch` is added to read the type and symbol arenas.
 fn type_param_has_default(ch: &Checker, tp: TypeId) -> bool {
-    let sym = ch.ty(tp).symbol();
+    let sym = tp.symbol();
     if sym.is_nil() {
         return false;
     }
-    for &decl in ch.sym(sym).declarations.iter() {
+    for &decl in sym.declarations().iter() {
         if is_type_parameter_declaration(decl) && decl.default_type().is_some() {
             return true;
         }
@@ -1985,13 +1975,13 @@ impl<'a> IsolatedDeclarationsFixer<'a> {
     // addSymbolToExistingImport finds the existing import declaration for the symbol's module
     // and adds the symbol name to the named imports.
     fn add_symbol_to_existing_import(&mut self, sym: SymbolId) {
-        if sym.is_nil() || self.checker.sym(sym).parent.is_nil() {
+        if sym.is_nil() || sym.parent().is_nil() {
             return;
         }
 
         // Find the module specifier for this symbol
-        let module_symbol = self.checker.sym(sym).parent;
-        let symbol_name = self.checker.sym(sym).name.as_str();
+        let module_symbol = sym.parent();
+        let symbol_name = sym.name().as_str();
 
         // Walk the source file's import declarations to find the one importing from the same module
         for stmt in self.source_file.statements().iter() {

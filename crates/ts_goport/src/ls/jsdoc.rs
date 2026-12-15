@@ -25,7 +25,7 @@ pub fn get_symbol_documentation_comment(c: &mut Checker, symbol: SymbolId) -> St
     }
     let mut parts: Vec<String> = Vec::new();
     let mut seen: FxHashSet<Node> = FxHashSet::default();
-    let declarations = c.sym(symbol).declarations.clone();
+    let declarations = symbol.declarations();
     for decl in declarations.iter().copied() {
         if decl.is_nil() {
             continue;
@@ -61,7 +61,7 @@ pub fn get_symbol_js_doc_tags(c: &Checker, symbol: SymbolId) -> Vec<JSDocTagInfo
     }
     let mut infos: Vec<JSDocTagInfo> = Vec::new();
     let mut seen: FxHashSet<Node> = FxHashSet::default();
-    for decl in c.sym(symbol).declarations.iter().copied() {
+    for decl in symbol.declarations().iter().copied() {
         if decl.is_nil() {
             continue;
         }
@@ -242,7 +242,7 @@ pub fn get_js_doc_or_tag(
             if object_type.is_some() {
                 let prop = c.get_property_of_type_exported(object_type, name.text());
                 if prop.is_some() {
-                    let declarations = c.sym(prop).declarations.clone();
+                    let declarations = prop.declarations();
                     for d in declarations {
                         let jsdoc = get_js_doc(d);
                         if jsdoc.is_some() {
@@ -261,9 +261,8 @@ pub fn get_js_doc_or_tag(
             || is_constructor_declaration(node)
             || is_construct_signature_declaration(node)
         {
-            let first_signature = c
-                .sym(symbol)
-                .declarations
+            let first_signature = symbol
+                .declarations()
                 .iter()
                 .copied()
                 .find(|&d| is_function_like(d))
@@ -278,7 +277,7 @@ pub fn get_js_doc_or_tag(
         if is_class_or_interface_like(node.parent()) {
             let is_static = has_static_modifier(node);
             let class_type = c.get_declared_type_of_symbol_exported(node.parent().symbol());
-            let symbol_name = c.sym(symbol).name.as_str();
+            let symbol_name = symbol.name().as_str();
             if is_static {
                 // For static members, use the checker's base constructor type resolution.
                 // This correctly handles intersection constructor types from mixins
@@ -288,7 +287,7 @@ pub fn get_js_doc_or_tag(
                 let static_base_type = c.get_apparent_type_exported(base_constructor_type);
                 let prop = c.get_property_of_type_exported(static_base_type, symbol_name);
                 if prop.is_some() {
-                    let prop_value_declaration = c.sym(prop).value_declaration;
+                    let prop_value_declaration = prop.value_declaration();
                     if prop_value_declaration.is_some() && seen_symbols.insert(prop) {
                         let js_doc = get_js_doc_or_tag(c, prop_value_declaration, seen_symbols);
                         if js_doc.is_some() {
@@ -300,7 +299,7 @@ pub fn get_js_doc_or_tag(
                 for base_type in c.get_base_types_exported(class_type) {
                     let prop = c.get_property_of_type_exported(base_type, symbol_name);
                     if prop.is_some() {
-                        let prop_value_declaration = c.sym(prop).value_declaration;
+                        let prop_value_declaration = prop.value_declaration();
                         if prop_value_declaration.is_some() && seen_symbols.insert(prop) {
                             let js_doc = get_js_doc_or_tag(c, prop_value_declaration, seen_symbols);
                             if js_doc.is_some() {

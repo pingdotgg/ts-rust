@@ -146,10 +146,10 @@ fn analyze_prefer_unsafe_constructor_node(
     if eff.a.is_nil() {
         return None;
     }
-    if eff.e.is_nil() || !tp.checker.ty(eff.e).flags.intersects(TypeFlags::NEVER) {
+    if eff.e.is_nil() || !eff.e.flags().intersects(TypeFlags::NEVER) {
         return None;
     }
-    if eff.r.is_nil() || !tp.checker.ty(eff.r).flags.intersects(TypeFlags::NEVER) {
+    if eff.r.is_nil() || !eff.r.flags().intersects(TypeFlags::NEVER) {
         return None;
     }
 
@@ -159,13 +159,13 @@ fn analyze_prefer_unsafe_constructor_node(
     }
     // Use the resolved export name: a named import may alias the local identifier
     // (e.g. `import { make as makeScope }`), and the sibling lives under the export name.
-    let name = tp.checker.sym(sym).name.to_string();
+    let name = sym.name().to_string();
     if name.is_empty() || name.ends_with("Unsafe") {
         return None;
     }
 
     let unsafe_name = name.clone() + "Unsafe";
-    let declarations = tp.checker.sym(sym).declarations.clone();
+    let declarations = sym.declarations();
     for decl in declarations.iter().copied() {
         if decl.is_nil() {
             continue;
@@ -270,9 +270,9 @@ fn unsafe_sibling_matches_call(
         // Relate the applicable signature alone: calling the sibling where
         // `(constructor params) => <success type>` is expected. This instantiates
         // generic siblings against the concrete argument and result types.
-        let sig_type_parameters = tp.checker.sig(sig).type_parameters().to_vec();
-        let sig_this_parameter = tp.checker.sig(sig).this_parameter();
-        let sig_parameters = tp.checker.sig(sig).parameters().to_vec();
+        let sig_type_parameters = sig.type_parameters().to_vec();
+        let sig_this_parameter = sig.this_parameter();
+        let sig_parameters = sig.parameters().to_vec();
         let sig_return_type = tp.checker.get_return_type_of_signature_exported(sig);
         let sig_fn_type = tp.checker.new_function_type(
             &sig_type_parameters,
@@ -280,7 +280,7 @@ fn unsafe_sibling_matches_call(
             &sig_parameters,
             sig_return_type,
         );
-        let resolved_parameters = tp.checker.sig(resolved).parameters().to_vec();
+        let resolved_parameters = resolved.parameters().to_vec();
         let expected =
             tp.checker
                 .new_function_type(&[], SymbolId::NIL, &resolved_parameters, success_type);
@@ -292,7 +292,7 @@ fn unsafe_sibling_matches_call(
         // accepted on the relation above alone: every *Unsafe sibling in the pinned
         // effect package mirrors its constructor's instantiation, and the real
         // exceptions are all rejected by the argument or relation checks.
-        if tp.checker.sig(sig).type_parameters().is_empty() {
+        if sig.type_parameters().is_empty() {
             let ret = tp.checker.get_return_type_of_signature_exported(sig);
             if !returns_mutually_assignable(tp.checker, ret, success_type) {
                 continue;
@@ -308,9 +308,9 @@ fn unsafe_sibling_matches_call(
 /// accepted by its parameter (falling back to the constraint for type parameters).
 // Go: rules/prefer_unsafe_constructor.go signatureAcceptsArguments
 fn signature_accepts_arguments(tp: &mut TypeParser<'_>, sig: SignatureId, args: &[Node]) -> bool {
-    let params = tp.checker.sig(sig).parameters().to_vec();
-    let min_argument_count = tp.checker.sig(sig).min_argument_count();
-    let has_rest_parameter = tp.checker.sig(sig).has_rest_parameter();
+    let params = sig.parameters().to_vec();
+    let min_argument_count = sig.min_argument_count();
+    let has_rest_parameter = sig.has_rest_parameter();
     if (args.len() as i32) < min_argument_count {
         return false;
     }
@@ -341,7 +341,7 @@ fn signature_accepts_arguments(tp: &mut TypeParser<'_>, sig: SignatureId, args: 
 /// paramType is expected, treating unconstrained type parameters as accepting anything.
 // Go: rules/prefer_unsafe_constructor.go typeAcceptsArgumentValue
 fn type_accepts_argument_value(c: &mut Checker, arg_type: TypeId, param_type: TypeId) -> bool {
-    if c.ty(param_type).flags.intersects(TypeFlags::TYPE_PARAMETER) {
+    if param_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
         let constraint = c.get_constraint_of_type_parameter_exported(param_type);
         return constraint.is_nil() || type_accepts_argument_value(c, arg_type, constraint);
     }
@@ -362,7 +362,7 @@ fn returns_mutually_assignable(c: &mut Checker, ret: TypeId, success_type: TypeI
 /// resolveAliasedSymbol follows import/export aliases to the original symbol.
 // Go: rules/prefer_unsafe_constructor.go resolveAliasedSymbol
 fn resolve_aliased_symbol(c: &mut Checker, mut sym: SymbolId) -> SymbolId {
-    while sym.is_some() && c.sym(sym).flags.intersects(SymbolFlags::ALIAS) {
+    while sym.is_some() && sym.flags().intersects(SymbolFlags::ALIAS) {
         sym = c.get_aliased_symbol(sym);
     }
     sym

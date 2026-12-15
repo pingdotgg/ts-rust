@@ -18,33 +18,33 @@ use crate::prelude::*;
 // symbol is passed in. The result is the SourceFile node (`Node::NIL` for
 // Go nil).
 #[must_use]
-pub fn get_source_file_of_symbol(symbols: &SymbolArena, symbol: SymbolId) -> Node {
+pub fn get_source_file_of_symbol( symbol: SymbolId) -> Node {
     go_assert!(symbol.is_some(), "Expected a symbol");
-    let mut s = symbols.sym(symbol);
-    if s.flags.intersects(SymbolFlags::TRANSIENT) {
+    let mut s = symbol;
+    if s.flags().intersects(SymbolFlags::TRANSIENT) {
         return Node::NIL;
     }
-    if s.declarations.is_empty() {
+    if s.declarations().is_empty() {
         // A class's implicit prototype has no declaration of its own.
         go_assert!(
-            s.flags.intersects(SymbolFlags::PROTOTYPE),
+            s.flags().intersects(SymbolFlags::PROTOTYPE),
             "File-bound symbol has no declarations"
         );
         go_assert!(
-            s.parent.is_some() && symbols.sym(s.parent).flags.intersects(SymbolFlags::CLASS),
+            s.parent().is_some() && s.parent().flags().intersects(SymbolFlags::CLASS),
             "Prototype has no declaring class"
         );
-        s = symbols.sym(s.parent);
+        s = s.parent();
         go_assert!(
-            !s.flags.intersects(SymbolFlags::TRANSIENT),
+            !s.flags().intersects(SymbolFlags::TRANSIENT),
             "Prototype parent is not file-bound"
         );
         go_assert!(
-            !s.declarations.is_empty(),
+            !s.declarations().is_empty(),
             "Prototype parent has no declarations"
         );
     }
-    let file = get_source_file_of_node(s.declarations[0]);
+    let file = get_source_file_of_node(s.declarations()[0]);
     go_assert!(file.is_some(), "File-bound declaration has no source file");
     file
 }
@@ -71,9 +71,9 @@ impl Symbol {
     // PORT: Go follows `s.ExportSymbol` directly; here the arena that owns the
     // export symbol is passed in.
     #[must_use]
-    pub fn combined_local_and_export_symbol_flags(&self, symbols: &SymbolArena) -> SymbolFlags {
+    pub fn combined_local_and_export_symbol_flags(&self,) -> SymbolFlags {
         if self.export_symbol.is_some() {
-            return self.flags | symbols.sym(self.export_symbol).flags;
+            return self.flags | self.export_symbol.flags();
         }
         self.flags
     }
@@ -116,8 +116,8 @@ pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: &str = "module.exports";
 
 // Go: ast/symbol.go:195 SymbolName
 #[must_use]
-pub fn symbol_name(symbols: &SymbolArena, symbol: SymbolId) -> String {
-    symbol_name_str(symbols, symbol).to_string()
+pub fn symbol_name( symbol: SymbolId) -> String {
+    symbol_name_str(symbol).to_string()
 }
 
 /// `symbol_name` as the interned text, with no new String.
@@ -125,14 +125,14 @@ pub fn symbol_name(symbols: &SymbolArena, symbol: SymbolId) -> String {
 // only read the text (the node builder's `len(ast.SymbolName(...))`) use
 // this.
 #[must_use]
-pub fn symbol_name_str(symbols: &SymbolArena, symbol: SymbolId) -> &'static str {
-    let s = symbols.sym(symbol);
-    if s.value_declaration.is_some()
-        && is_private_identifier_class_element_declaration(s.value_declaration)
+pub fn symbol_name_str( symbol: SymbolId) -> &'static str {
+    let s = symbol;
+    if s.value_declaration().is_some()
+        && is_private_identifier_class_element_declaration(s.value_declaration())
     {
-        return s.value_declaration.name().text();
+        return s.value_declaration().name().text();
     }
-    s.name.as_str()
+    s.name().as_str()
 }
 
 // Go: ast/symbol.go:203 EscapeAllInternalSymbolNames

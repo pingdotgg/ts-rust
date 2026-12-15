@@ -68,7 +68,7 @@ pub fn get_module_specifiers_with_info(
         };
     }
 
-    let module_source_file = get_source_file_of_module(checker.symbols(), module_symbol);
+    let module_source_file = get_source_file_of_module(module_symbol);
     if module_source_file.is_nil() {
         return ModuleSpecifiersResult::default();
     }
@@ -137,7 +137,7 @@ fn try_get_module_name_from_ambient_module(
     module_symbol: SymbolId,
     checker: &mut dyn CheckerShape,
 ) -> AmbientModuleInfo {
-    let declarations = checker.symbols().sym(module_symbol).declarations.clone();
+    let declarations = module_symbol.declarations();
     for decl in &declarations {
         if is_module_with_string_literal_name(*decl)
             && (!is_module_augmentation_external(*decl)
@@ -174,14 +174,11 @@ fn try_get_module_name_from_ambient_module(
         }
 
         let symbols = checker.symbols();
-        let sym = symbols.get(
-            symbols.sym(possible_container.symbol()).exports,
-            INTERNAL_SYMBOL_NAME_EXPORT_EQUALS,
-        );
+        let sym = possible_container.symbol().exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
         if sym.is_nil() {
             continue;
         }
-        let export_assignment_decl = symbols.sym(sym).value_declaration;
+        let export_assignment_decl = sym.value_declaration();
         if export_assignment_decl.is_nil()
             || export_assignment_decl.kind() != SyntaxKind::ExportAssignment
         {
@@ -191,10 +188,8 @@ fn try_get_module_name_from_ambient_module(
         if export_symbol.is_nil() {
             continue;
         }
-        if checker
-            .symbols()
-            .sym(export_symbol)
-            .flags
+        if export_symbol
+            .flags()
             .intersects(SymbolFlags::ALIAS)
         {
             export_symbol = checker.get_aliased_symbol(export_symbol);

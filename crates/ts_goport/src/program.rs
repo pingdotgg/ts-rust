@@ -1797,7 +1797,7 @@ impl Lineage {
             go_file.version().is_some()
         };
         self.add_file(file.file_index(), freeable, |symbols| {
-            bind_source_file(file, symbols);
+            bind_source_file(file, heap);
         });
     }
 }
@@ -1828,7 +1828,7 @@ pub fn lineage_for_checker() -> SymbolArena {
 /// `*ast.Symbol` of any bound file to any checker (api/session.go:2439), and
 /// the checker reads its declarations, `node.Symbol()` and `node.Locals()`.
 // PERF: one atomic load when the copy is current.
-pub fn catch_up_checker(symbols: &mut SymbolArena) {
+pub fn catch_up_checker(heap: &Bump) {
     let generation = LINEAGE_GENERATION.load(std::sync::atomic::Ordering::Acquire);
     if symbols.lineage_seen().generation == generation {
         return;
@@ -1844,9 +1844,9 @@ pub fn catch_up_checker(symbols: &mut SymbolArena) {
 // (aliasresolver.go:83-91), and the checker reads its symbols at once. Here
 // the resolver binds the file into the binder lineage, after the checker
 // copied it, so the checker first adds the new lineage chunks.
-pub fn catch_up_alias_resolver_checker(symbols: &mut SymbolArena) {
+pub fn catch_up_alias_resolver_checker(heap: &Bump) {
     if state().alias_resolver {
-        catch_up_checker(symbols);
+        catch_up_checker(heap);
     }
 }
 
@@ -1894,7 +1894,7 @@ pub fn bind_all() {
             // (`Lineage::add_file`).
             Arc::clone(&lineage.symbols)
         });
-        give_private_name_class_ids(&symbols, &unbound, program.single_threaded());
+        give_private_name_class_ids(&unbound, program.single_threaded());
         // Every program file is bound now, by this program or an earlier
         // one (a kept parse): mark the program bound, so its include
         // processor reads the bound CommonJS indicator from here on
@@ -1922,7 +1922,7 @@ pub fn bind_all() {
 /// `--singleThreaded` program) this thread first takes the ids of the last
 /// one-checker pool (`CheckerPool::carry_symbol_ids`), as the pool would
 /// when it is made, so the ids count on from the last program as in Go.
-fn give_private_name_class_ids(symbols: &SymbolArena, files: &[Node], carry: bool) {
+fn give_private_name_class_ids( files: &[Node], carry: bool) {
     let has_classes = |file: &Node| {
         crate::ast::go_file(file.file_index())
             .file_bind
@@ -1941,7 +1941,7 @@ fn give_private_name_class_ids(symbols: &SymbolArena, files: &[Node], carry: boo
             continue;
         };
         for &class in &bind.private_name_classes {
-            crate::ast::get_symbol_id(symbols, class.symbol());
+            crate::ast::get_symbol_id(class.symbol());
         }
     }
 }
@@ -3417,7 +3417,7 @@ pub fn bind_file_outside_program(file: Node) {
         Arc::clone(&lineage.symbols)
     });
     if unbound {
-        give_private_name_class_ids(&symbols, &[file], false);
+        give_private_name_class_ids(&[file], false);
     }
 }
 
@@ -7269,8 +7269,7 @@ mod tests {
                 let locals: Vec<Vec<(String, u32)>> = program
                     .source_files()
                     .map(|file| {
-                        symbols
-                            .iter(file.root.locals())
+                        file.root.locals().iter()
                             .map(|(name, symbol)| (name.to_string(), symbol.0))
                             .collect()
                     })
@@ -7404,7 +7403,7 @@ mod tests {
                         bind.private_name_classes
                             .iter()
                             .map(|class| {
-                                let id = crate::ast::get_symbol_id(&symbols, class.symbol());
+                                let id = crate::ast::get_symbol_id(class.symbol());
                                 (class.name().text().to_string(), id - start)
                             })
                             .collect()

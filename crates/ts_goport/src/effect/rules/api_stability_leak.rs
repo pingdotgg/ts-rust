@@ -96,8 +96,8 @@ fn sorted_api_stability_exports(ctx: &mut RuleContext<'_, '_>, module: SymbolId)
             return std::cmp::Ordering::Less;
         }
         crate::scanner_util::compare_go_strings(
-            c.sym(left).name.as_str(),
-            c.sym(right).name.as_str(),
+            left.name().as_str(),
+            right.name().as_str(),
         )
     });
     exports
@@ -192,11 +192,8 @@ impl ApiStabilityWalker {
         if symbol.is_nil() {
             return;
         }
-        if ctx
-            .tp
-            .checker
-            .sym(symbol)
-            .flags
+        if symbol
+            .flags()
             .intersects(SymbolFlags::MODULE)
         {
             self.inspect_module(ctx, symbol);
@@ -363,7 +360,7 @@ fn api_stability_export_display_name(
     ctx: &mut RuleContext<'_, '_>,
     export_symbol: SymbolId,
 ) -> String {
-    let name = ctx.tp.checker.sym(export_symbol).name.to_string();
+    let name = export_symbol.name().to_string();
     let Some(pkg) = ctx.tp.package_json_for_source_file(ctx.source_file) else {
         return name;
     };
@@ -388,7 +385,7 @@ fn api_stability_export_display_name(
 /// export, preferring a local declaration and falling back to the `export * from`
 /// declaration that forwards it.
 fn api_stability_export_location(ctx: &mut RuleContext<'_, '_>, export_symbol: SymbolId) -> Node {
-    let declarations: Vec<Node> = ctx.tp.checker.sym(export_symbol).declarations.to_vec();
+    let declarations: Vec<Node> = export_symbol.declarations().to_vec();
     for declaration in declarations {
         if declaration.is_nil() || get_source_file_of_node(declaration) != ctx.source_file {
             continue;
@@ -455,19 +452,19 @@ fn api_stability_export_declaration_forwards(
             return false;
         }
         let mut module_symbol = c.get_symbol_at_location_exported(module_specifier);
-        if module_symbol.is_some() && c.sym(module_symbol).flags.intersects(SymbolFlags::ALIAS) {
+        if module_symbol.is_some() && module_symbol.flags().intersects(SymbolFlags::ALIAS) {
             module_symbol = c.get_aliased_symbol(module_symbol);
         }
         if module_symbol.is_nil() {
             return false;
         }
-        let name = c.sym(export_symbol).name.clone();
+        let name = export_symbol.name();
         let exported = c.try_get_member_in_module_exports_and_properties(&name, module_symbol);
         return exported.is_some()
             && c.get_symbol_if_same_reference(exported, export_symbol)
                 .is_some();
     }
-    let export_name = c.sym(export_symbol).name.clone();
+    let export_name = export_symbol.name();
     match export_clause.kind() {
         SyntaxKind::NamespaceExport => {
             let name = export_clause.name();
@@ -576,7 +573,7 @@ fn api_stability_symbol_is_internal_body(
         return false;
     }
     let mut found = false;
-    let declarations: Vec<Node> = ctx.tp.checker.sym(symbol).declarations.to_vec();
+    let declarations: Vec<Node> = symbol.declarations().to_vec();
     for declaration in declarations {
         if declaration.is_nil() || !api_stability_declaration_in_files(declaration, &files) {
             continue;
@@ -623,7 +620,7 @@ fn api_stability_symbol_is_module_export(
         return false;
     }
     let c = &mut *ctx.tp.checker;
-    let name = c.sym(symbol).name.clone();
+    let name = symbol.name();
     let exported = c.try_get_member_in_module_exports_and_properties(&name, module);
     c.get_symbol_if_same_reference(exported, symbol).is_some()
 }
@@ -678,8 +675,8 @@ fn api_stability_declaration_path_is_internal(
 
 /// Go `slices.ContainsFunc(symbol.Declarations, ast.IsAliasSymbolDeclaration)`.
 fn api_stability_has_alias_symbol_declaration(c: &Checker, symbol: SymbolId) -> bool {
-    c.sym(symbol)
-        .declarations
+    symbol
+        .declarations()
         .iter()
         .any(|&declaration| is_alias_symbol_declaration(declaration))
 }
@@ -699,11 +696,8 @@ fn api_stability_import_target_is_internal(
     visiting: &mut InternalVisiting,
 ) -> bool {
     if symbol.is_nil()
-        || !ctx
-            .tp
-            .checker
-            .sym(symbol)
-            .flags
+        || !symbol
+            .flags()
             .intersects(SymbolFlags::ALIAS)
     {
         return false;
@@ -763,11 +757,8 @@ fn api_stability_import_equals_target_is_internal(
     visiting: &mut InternalVisiting,
 ) -> bool {
     if symbol.is_nil()
-        || !ctx
-            .tp
-            .checker
-            .sym(symbol)
-            .flags
+        || !symbol
+            .flags()
             .intersects(SymbolFlags::ALIAS)
     {
         return false;
@@ -884,7 +875,7 @@ fn api_stability_declaration_modules(
         return Vec::new();
     }
     let mut modules: Vec<SymbolId> = Vec::new();
-    let declarations: Vec<Node> = ctx.tp.checker.sym(symbol).declarations.to_vec();
+    let declarations: Vec<Node> = symbol.declarations().to_vec();
     for declaration in declarations {
         if declaration.is_nil() {
             continue;
@@ -928,11 +919,8 @@ fn api_stability_aliased_target_is_internal(
     visiting: &mut InternalVisiting,
 ) -> bool {
     if symbol.is_nil()
-        || !ctx
-            .tp
-            .checker
-            .sym(symbol)
-            .flags
+        || !symbol
+            .flags()
             .intersects(SymbolFlags::ALIAS)
     {
         return false;
@@ -978,7 +966,7 @@ fn api_stability_module_source_files(c: &Checker, module: SymbolId) -> Vec<Node>
         return Vec::new();
     }
     let mut files: Vec<Node> = Vec::new();
-    for &declaration in &c.sym(module).declarations {
+    for &declaration in &module.declarations() {
         if declaration.is_nil() {
             continue;
         }
@@ -1008,7 +996,7 @@ fn api_stability_module_export_statements(c: &Checker, module: SymbolId) -> Vec<
         return Vec::new();
     }
     let mut statements: Vec<Node> = Vec::new();
-    for &declaration in &c.sym(module).declarations {
+    for &declaration in &module.declarations() {
         if declaration.is_nil() {
             continue;
         }
@@ -1076,7 +1064,7 @@ fn api_stability_module_of_entity(ctx: &mut RuleContext<'_, '_>, entity: Node) -
     if module.is_nil() {
         return SymbolId::NIL;
     }
-    if c.sym(module).flags.intersects(SymbolFlags::ALIAS) {
+    if module.flags().intersects(SymbolFlags::ALIAS) {
         module = c.get_aliased_symbol(module);
     }
     if module.is_nil() || api_stability_module_source_files(c, module).is_empty() {
@@ -1105,13 +1093,13 @@ fn api_stability_reexport_location(ctx: &mut RuleContext<'_, '_>, export_symbol:
         if module_symbol.is_nil() {
             continue;
         }
-        if c.sym(module_symbol).flags.intersects(SymbolFlags::ALIAS) {
+        if module_symbol.flags().intersects(SymbolFlags::ALIAS) {
             module_symbol = c.get_aliased_symbol(module_symbol);
         }
         if module_symbol.is_nil() {
             continue;
         }
-        let name = c.sym(export_symbol).name.clone();
+        let name = export_symbol.name();
         let exported = c.try_get_member_in_module_exports_and_properties(&name, module_symbol);
         if exported.is_some()
             && c.get_symbol_if_same_reference(exported, export_symbol)

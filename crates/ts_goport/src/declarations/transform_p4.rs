@@ -870,9 +870,8 @@ impl DeclarationTransformer {
         // PORT: `symbol.Flags` of a binder symbol, read from the program's
         // binder symbols (`program::bound_symbols`).
         if symbol.is_nil()
-            || !crate::program::bound_symbols()
-                .sym(symbol)
-                .flags
+            || !symbol
+                .flags()
                 .intersects(SymbolFlags::ASSIGNMENT)
         {
             return;

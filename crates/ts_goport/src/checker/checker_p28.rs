@@ -228,9 +228,9 @@ impl Checker {
     ) -> ObjectFlags {
         let mut result = ObjectFlags::NONE;
         for &t in types {
-            let ty = self.ty(t);
-            if !ty.flags.intersects(exclude_kinds) {
-                result |= ty.object_flags;
+            let ty = t;
+            if !ty.flags().intersects(exclude_kinds) {
+                result |= ty.object_flags();
             }
         }
         result & ObjectFlags::PROPAGATING_FLAGS
@@ -430,43 +430,43 @@ impl Checker {
 
     // Go: checker/checker.go:25861 getRegularTypeOfLiteralType
     pub fn get_regular_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::FRESHABLE) {
-            return self.ty(t).as_literal_type().regular_type;
+            return t.as_literal_type().regular_type();
         }
         if flags.intersects(TypeFlags::UNION) {
-            if self.ty(t).as_union_type().regular_type.is_nil() {
+            if t.as_union_type().regular_type().is_nil() {
                 let regular = self.map_type(t, &mut |c: &mut Checker, t: TypeId| {
                     c.get_regular_type_of_literal_type(t)
                 });
-                self.ty_mut(t).as_union_type_mut().regular_type = regular;
+                t.as_union_type().set_regular_type(regular);
             }
-            return self.ty(t).as_union_type().regular_type;
+            return t.as_union_type().regular_type();
         }
         t
     }
 
     // Go: checker/checker.go:25875 getFreshTypeOfLiteralType
     pub fn get_fresh_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::FRESHABLE) {
-            if self.ty(t).as_literal_type().fresh_type.is_nil() {
-                let value = self.ty(t).as_literal_type().value.clone();
+            if t.as_literal_type().fresh_type().is_nil() {
+                let value = t.as_literal_type().literal_value();
                 let f = self.new_literal_type(flags, value, t);
-                let symbol = self.ty(t).symbol;
-                self.ty_mut(f).symbol = symbol;
-                self.ty_mut(f).as_literal_type_mut().fresh_type = f;
-                self.ty_mut(t).as_literal_type_mut().fresh_type = f;
+                let symbol = t.symbol();
+                f.set_symbol(symbol);
+                f.as_literal_type().set_fresh_type(f);
+                t.as_literal_type().set_fresh_type(f);
             }
-            return self.ty(t).as_literal_type().fresh_type;
+            return t.as_literal_type().fresh_type();
         }
         t
     }
 
     // Go: checker/checker.go:25889 isFreshLiteralType
     pub fn is_fresh_literal_type(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        ty.flags.intersects(TypeFlags::FRESHABLE) && ty.as_literal_type().fresh_type == t
+        let ty = t;
+        ty.flags().intersects(TypeFlags::FRESHABLE) && ty.as_literal_type().fresh_type() == t
     }
 
     // Go: checker/checker.go:25893 getStringLiteralType
@@ -550,7 +550,7 @@ impl Checker {
     // the value use it to skip the `String` clone.
     // Go: checker/checker.go:25934 getStringLiteralValue
     pub fn get_string_literal_value_ref(&self, t: TypeId) -> &str {
-        match self.ty(t).as_literal_type().value.as_ref() {
+        match t.as_literal_type().literal_value().as_ref() {
             Some(LiteralValue::String(s)) => s,
             _ => panic!("interface conversion: interface {{}} is not string"),
         }
@@ -560,9 +560,9 @@ impl Checker {
     // a value with no `scanner_util::GO_STRING_MARKER`, so the value is its own
     // Go bytes and needs no `go_string_bytes`. Computed once per type.
     pub fn string_literal_go_plain(&self, t: TypeId) -> bool {
-        let literal = self.ty(t).as_literal_type();
+        let literal = t.as_literal_type();
         *literal
-            .go_plain
+            .go_plain()
             .get_or_init(|| match literal.value.as_ref() {
                 Some(LiteralValue::String(s)) => !crate::scanner_util::contains_go_string_marker(s),
                 _ => false,
@@ -571,7 +571,7 @@ impl Checker {
 
     // Go: checker/checker.go:25938 getNumberLiteralValue
     pub fn get_number_literal_value(&self, t: TypeId) -> Number {
-        match self.ty(t).as_literal_type().value.as_ref() {
+        match t.as_literal_type().literal_value().as_ref() {
             Some(LiteralValue::Number(n)) => *n,
             _ => panic!("interface conversion: interface {{}} is not jsnum.Number"),
         }
@@ -579,7 +579,7 @@ impl Checker {
 
     // Go: checker/checker.go:25942 getBigIntLiteralValue
     pub fn get_big_int_literal_value(&self, t: TypeId) -> PseudoBigInt {
-        match self.ty(t).as_literal_type().value.as_ref() {
+        match t.as_literal_type().literal_value().as_ref() {
             Some(LiteralValue::PseudoBigInt(v)) => v.clone(),
             _ => panic!("interface conversion: interface {{}} is not jsnum.PseudoBigInt"),
         }
@@ -587,7 +587,7 @@ impl Checker {
 
     // Go: checker/checker.go:25946 getBooleanLiteralValue
     pub fn get_boolean_literal_value(&self, t: TypeId) -> bool {
-        match self.ty(t).as_literal_type().value.as_ref() {
+        match t.as_literal_type().literal_value().as_ref() {
             Some(LiteralValue::Bool(b)) => *b,
             _ => panic!("interface conversion: interface {{}} is not bool"),
         }
@@ -617,7 +617,7 @@ impl Checker {
                         .unwrap_or_default();
                     if t.is_nil() {
                         t = self.new_literal_type(flags, Some(value.clone()), TypeId::NIL);
-                        self.ty_mut(t).symbol = symbol;
+                        t.set_symbol(symbol);
                         self.enum_nan_literal_types.insert(enum_symbol, t);
                     }
                     return t;
@@ -636,7 +636,7 @@ impl Checker {
             .unwrap_or_default();
         if t.is_nil() {
             t = self.new_literal_type(flags, Some(value), TypeId::NIL);
-            self.ty_mut(t).symbol = symbol;
+            t.set_symbol(symbol);
             self.enum_literal_types.insert(key, t);
         }
         t
@@ -644,12 +644,12 @@ impl Checker {
 
     // Go: checker/checker.go:25981 isLiteralType
     pub fn is_literal_type(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::BOOLEAN) {
+        let ty = t;
+        if ty.flags().intersects(TypeFlags::BOOLEAN) {
             return true;
         }
-        if ty.flags.intersects(TypeFlags::UNION) {
-            if ty.flags.intersects(TypeFlags::ENUM_LITERAL) {
+        if ty.flags().intersects(TypeFlags::UNION) {
+            if ty.flags().intersects(TypeFlags::ENUM_LITERAL) {
                 return true;
             }
             return ty.types().iter().all(|&u| self.is_unit_type(u));
@@ -659,15 +659,14 @@ impl Checker {
 
     // Go: checker/checker.go:25994 isNeitherUnitTypeNorNever
     pub fn is_neither_unit_type_nor_never(&self, t: TypeId) -> bool {
-        !self
-            .ty(t)
-            .flags
+        !t
+            .flags()
             .intersects(TypeFlags::UNIT | TypeFlags::NEVER)
     }
 
     // Go: checker/checker.go:25998 isUnitType
     pub fn is_unit_type(&self, t: TypeId) -> bool {
-        self.ty(t).flags.intersects(TypeFlags::UNIT)
+        t.flags().intersects(TypeFlags::UNIT)
     }
 
     // Go: checker/checker.go:26002 isUnitLikeType
@@ -675,12 +674,10 @@ impl Checker {
         // Intersections that reduce to 'never' (e.g. 'T & null' where 'T extends {}') are not unit types.
         let t = self.get_base_constraint_or_type(t);
         // Scan intersections such that tagged literal types are considered unit types.
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            return self
-                .ty(t)
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            return t
                 .as_intersection_type()
-                .union_or_intersection
-                .types
+                .types()
                 .iter()
                 .any(|&u| self.is_unit_type(u));
         }
@@ -689,12 +686,10 @@ impl Checker {
 
     // Go: checker/checker.go:26012 extractUnitType
     pub fn extract_unit_type(&self, t: TypeId) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            let u = self
-                .ty(t)
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            let u = t
                 .as_intersection_type()
-                .union_or_intersection
-                .types
+                .types()
                 .iter()
                 .copied()
                 .find(|&u| self.is_unit_type(u))
@@ -708,7 +703,7 @@ impl Checker {
 
     // Go: checker/checker.go:26022 getBaseTypeOfLiteralType
     pub fn get_base_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::ENUM_LIKE) {
             return self.get_base_type_of_enum_like_type(t);
         } else if flags.intersects(
@@ -731,7 +726,7 @@ impl Checker {
     // of returning their enum base type (which depends on the types of other literals in the enum).
     // Go: checker/checker.go:26042 getBaseTypeOfLiteralTypeForComparison
     pub fn get_base_type_of_literal_type_for_comparison(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(
             TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL | TypeFlags::STRING_MAPPING,
         ) {
@@ -752,10 +747,10 @@ impl Checker {
 
     // Go: checker/checker.go:26058 getBaseTypeOfEnumLikeType
     pub fn get_base_type_of_enum_like_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
-        let symbol = self.ty(t).symbol;
+        let flags = t.flags();
+        let symbol = t.symbol();
         if flags.intersects(TypeFlags::ENUM_LIKE)
-            && self.sym(symbol).flags.intersects(SymbolFlags::ENUM_MEMBER)
+            && symbol.flags().intersects(SymbolFlags::ENUM_MEMBER)
         {
             let parent = self.get_parent_of_symbol(symbol);
             return self.get_declared_type_of_symbol(parent);
@@ -781,7 +776,7 @@ impl Checker {
 
     // Go: checker/checker.go:26075 getWidenedLiteralType
     pub fn get_widened_literal_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::ENUM_LIKE) && self.is_fresh_literal_type(t) {
             return self.get_base_type_of_enum_like_type(t);
         } else if flags.intersects(TypeFlags::STRING_LITERAL) && self.is_fresh_literal_type(t) {
@@ -802,7 +797,7 @@ impl Checker {
 
     // Go: checker/checker.go:26093 getWidenedUniqueESSymbolType
     pub fn get_widened_unique_es_symbol_type(&mut self, t: TypeId) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
             return self.es_symbol_type;
         } else if flags.intersects(TypeFlags::UNION) {
@@ -834,9 +829,9 @@ impl Checker {
         contextual_type: TypeId,
     ) -> bool {
         if contextual_type.is_some() {
-            let contextual_flags = self.ty(contextual_type).flags;
+            let contextual_flags = contextual_type.flags();
             if contextual_flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-                return (0..self.ty(contextual_type).types().len()).any(|i| {
+                return (0..contextual_type.types().len()).any(|i| {
                     let t = self.type_at(contextual_type, i);
                     self.is_literal_of_contextual_type(candidate_type, t)
                 });
@@ -884,9 +879,9 @@ impl Checker {
         &mut self,
         t: TypeId,
         f: &mut dyn FnMut(&mut Checker, TypeId) -> TypeId,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::UNION) && alias.is_some() {
+        if t.flags().intersects(TypeFlags::UNION) && alias.is_some() {
             let mapped = self.map_constituents(t, f);
             return self.get_union_type_ex(&mapped, UnionReduction::LITERAL, alias, TypeId::NIL);
         }
@@ -909,15 +904,15 @@ impl Checker {
         f: &mut dyn FnMut(&mut Checker, TypeId) -> TypeId,
         no_reductions: bool,
     ) -> TypeId {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::NEVER) {
             return t;
         }
         if !flags.intersects(TypeFlags::UNION) {
             return f(self, t);
         }
-        let origin = self.ty(t).as_union_type().origin;
-        let owner = if origin.is_some() && self.ty(origin).flags.intersects(TypeFlags::UNION) {
+        let origin = t.as_union_type().origin();
+        let owner = if origin.is_some() && origin.flags().intersects(TypeFlags::UNION) {
             origin
         } else {
             t
@@ -932,11 +927,11 @@ impl Checker {
         // `extend_from_slice` on a `SmallVec` costs a memmove and a memcpy
         // call. Go keeps spilled sets on a free list; a port of that list
         // measured slower than these stack sets, so the port has none.
-        let count = self.ty(owner).types().len();
+        let count = owner.types().len();
         let mut mapped_types: Option<TypeSet> = None;
         for i in 0..count {
             let s = self.type_at(owner, i);
-            let mapped = if self.ty(s).flags.intersects(TypeFlags::UNION) {
+            let mapped = if s.flags().intersects(TypeFlags::UNION) {
                 self.map_type_ex(s, f, no_reductions)
             } else {
                 f(self, s)
@@ -947,7 +942,7 @@ impl Checker {
                 }
             } else if mapped != s {
                 let mut list = TypeSet::with_capacity(count);
-                list.extend(self.ty(owner).types()[..i].iter().copied());
+                list.extend(owner.types()[..i].iter().copied());
                 if mapped.is_some() {
                     list.push(mapped);
                 }
@@ -966,7 +961,7 @@ impl Checker {
             return self.get_union_type_ex(
                 &mapped_types,
                 reduction,
-                None,        /*alias*/
+                TypeAliasId::NIL,        /*alias*/
                 TypeId::NIL, /*origin*/
             );
         }
@@ -981,7 +976,7 @@ impl Checker {
         union_reduction: UnionReduction,
     ) -> TypeId {
         if is_union {
-            return self.get_union_type_ex(types, union_reduction, None, TypeId::NIL);
+            return self.get_union_type_ex(types, union_reduction, TypeAliasId::NIL, TypeId::NIL);
         }
         self.get_intersection_type(types)
     }
@@ -991,7 +986,7 @@ impl Checker {
         self.get_union_type_ex(
             types,
             UnionReduction::LITERAL,
-            None,        /*alias*/
+            TypeAliasId::NIL,        /*alias*/
             TypeId::NIL, /*origin*/
         )
     }
@@ -1008,7 +1003,7 @@ impl Checker {
         &mut self,
         types: &[TypeId],
         union_reduction: UnionReduction,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
         origin: TypeId,
     ) -> TypeId {
         if types.is_empty() {
@@ -1020,11 +1015,11 @@ impl Checker {
         // We optimize for the common case of unioning a union type with some other type (such as `undefined`).
         if types.len() == 2
             && origin.is_nil()
-            && (self.ty(types[0]).flags.intersects(TypeFlags::UNION)
-                || self.ty(types[1]).flags.intersects(TypeFlags::UNION))
+            && (types[0].flags().intersects(TypeFlags::UNION)
+                || types[1].flags().intersects(TypeFlags::UNION))
         {
-            let mut id1 = self.ty(types[0]).id;
-            let mut id2 = self.ty(types[1]).id;
+            let mut id1 = types[0].id();
+            let mut id2 = types[1].id();
             if id1 > id2 {
                 std::mem::swap(&mut id1, &mut id2);
             }
@@ -1032,7 +1027,7 @@ impl Checker {
                 id1,
                 id2,
                 r: union_reduction,
-                a: self.get_alias_key(alias.as_deref()),
+                a: self.get_alias_key(alias),
             };
             let mut t = self
                 .union_of_union_types
@@ -1064,11 +1059,11 @@ impl Checker {
         &mut self,
         types: &[TypeId],
         union_reduction: UnionReduction,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
         let call = UnionCall {
             reduction: union_reduction,
-            alias: alias.as_deref(),
+            alias: alias,
             types,
         };
         let hash = call.hash();
@@ -1088,7 +1083,7 @@ impl Checker {
         &mut self,
         types: &[TypeId],
         union_reduction: UnionReduction,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
         origin: TypeId,
     ) -> TypeId {
         let mut origin = origin;
@@ -1177,7 +1172,7 @@ impl Checker {
                 let mut in_named = false;
                 for (i, &u) in named_unions.iter().enumerate() {
                     if named_keys[i].is_empty() {
-                        named_keys[i] = self.union_sort_keys(self.ty(u).types());
+                        named_keys[i] = self.union_sort_keys(&u.types());
                     }
                     if self.search_keyed_types(&named_keys[i], key, t).1 {
                         in_named = true;
@@ -1188,14 +1183,14 @@ impl Checker {
                     reduced_types.push(t);
                 }
             }
-            if alias.is_none() && named_unions.len() == 1 && reduced_types.is_empty() {
+            if alias.is_nil() && named_unions.len() == 1 && reduced_types.is_empty() {
                 return named_unions[0];
             }
             // We create a denormalized origin type only when the union was created from one or more named unions
             // (unions with alias symbols or origins) and when there is no overlap between those named unions.
             let mut named_types_count = 0;
             for &u in &named_unions {
-                named_types_count += self.ty(u).types().len();
+                named_types_count += u.types().len();
             }
             if named_types_count + reduced_types.len() == type_set.len() {
                 for &t in &named_unions {
@@ -1224,7 +1219,7 @@ impl Checker {
         &mut self,
         types: &[TypeId],
         precomputed_object_flags: ObjectFlags,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
         origin: TypeId,
     ) -> TypeId {
         if types.is_empty() {
@@ -1233,24 +1228,22 @@ impl Checker {
         if types.len() == 1 {
             return types[0];
         }
-        let key = self.get_union_key(types, origin, alias.as_deref());
+        let key = self.get_union_key(types, origin, alias);
         let mut t = self.union_types.get(&key).copied().unwrap_or_default();
         if t.is_nil() {
             let propagating = self.get_propagating_flags_of_types(types, TypeFlags::NULLABLE);
             t = self.new_union_type(precomputed_object_flags | propagating, types);
-            self.ty_mut(t).as_union_type_mut().origin = origin;
-            self.ty_mut(t).alias = alias;
+            t.as_union_type().set_origin(origin);
+            t.set_alias(alias);
             if types.len() == 2
-                && self
-                    .ty(types[0])
-                    .flags
+                && types[0]
+                    .flags()
                     .intersects(TypeFlags::BOOLEAN_LITERAL)
-                && self
-                    .ty(types[1])
-                    .flags
+                && types[1]
+                    .flags()
                     .intersects(TypeFlags::BOOLEAN_LITERAL)
             {
-                self.ty_mut(t).flags |= TypeFlags::BOOLEAN;
+                t.set_flags(t.flags() | TypeFlags::BOOLEAN);
             }
             self.union_types.insert(key, t);
         }
@@ -1270,8 +1263,8 @@ impl Checker {
         let mut includes = TypeFlags::NONE;
         // PORT: Go closure `addType`; it reads the checker and grows `types` and `includes`.
         fn add_type(c: &Checker, types: &mut TypeSet, includes: &mut TypeFlags, t: TypeId) {
-            let flags = c.ty(t).flags;
-            let object_flags = c.ty(t).object_flags;
+            let flags = t.flags();
+            let object_flags = t.object_flags();
             // We ignore 'never' types in unions
             if flags.intersects(TypeFlags::NEVER) {
                 return;
@@ -1302,13 +1295,13 @@ impl Checker {
         let mut last_type = TypeId::NIL;
         for &t in source_types {
             if t != last_type {
-                if self.ty(t).flags.intersects(TypeFlags::UNION) {
-                    let ty = self.ty(t);
+                if t.flags().intersects(TypeFlags::UNION) {
+                    let ty = t;
                     let u = ty.as_union_type();
-                    if ty.alias.is_some() || u.origin.is_some() {
+                    if ty.alias().is_some() || u.origin().is_some() {
                         includes |= TypeFlags::UNION;
                     }
-                    for &s in u.union_or_intersection.types.iter() {
+                    for &s in u.types.iter() {
                         add_type(self, &mut types, &mut includes, s);
                     }
                 } else {
@@ -1330,17 +1323,17 @@ impl Checker {
     pub fn add_named_unions(&self, named_unions: Vec<TypeId>, types: &[TypeId]) -> Vec<TypeId> {
         let mut named_unions = named_unions;
         for &t in types {
-            let ty = self.ty(t);
-            if ty.flags.intersects(TypeFlags::UNION) {
-                let origin = ty.as_union_type().origin;
+            let ty = t;
+            if ty.flags().intersects(TypeFlags::UNION) {
+                let origin = ty.as_union_type().origin();
                 let origin_is_union =
-                    origin.is_some() && self.ty(origin).flags.intersects(TypeFlags::UNION);
-                if ty.alias.is_some() || origin.is_some() && !origin_is_union {
+                    origin.is_some() && origin.flags().intersects(TypeFlags::UNION);
+                if ty.alias().is_some() || origin.is_some() && !origin_is_union {
                     if !named_unions.contains(&t) {
                         named_unions.push(t);
                     }
                 } else if origin.is_some() && origin_is_union {
-                    named_unions = self.add_named_unions(named_unions, self.ty(origin).types());
+                    named_unions = self.add_named_unions(named_unions, origin.types());
                 }
             }
         }
@@ -1359,7 +1352,7 @@ impl Checker {
         while i > 0 {
             i -= 1;
             let t = types[i];
-            let flags = self.ty(t).flags;
+            let flags = t.flags();
             let remove = flags.intersects(
                 TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL | TypeFlags::STRING_MAPPING,
             ) && includes.intersects(TypeFlags::STRING)
@@ -1373,7 +1366,7 @@ impl Checker {
                     && flags.intersects(TypeFlags::UNDEFINED)
                     && includes.intersects(TypeFlags::VOID)
                 || self.is_fresh_literal_type(t)
-                    && self.contains_type(types, self.ty(t).as_literal_type().regular_type);
+                    && self.contains_type(types, t.as_literal_type().regular_type());
             if remove {
                 types.remove(i);
             }
@@ -1403,7 +1396,7 @@ impl Checker {
             while i > 0 {
                 i -= 1;
                 let t = types[i];
-                if !self.ty(t).flags.intersects(TypeFlags::STRING_LITERAL) {
+                if !t.flags().intersects(TypeFlags::STRING_LITERAL) {
                     continue;
                 }
                 candidates.clear();
@@ -1423,19 +1416,18 @@ impl Checker {
         t: TypeId,
         template: TypeId,
     ) -> bool {
-        if self
-            .ty(template)
-            .flags
+        if template
+            .flags()
             .intersects(TypeFlags::TEMPLATE_LITERAL)
         {
             // PERF (chkmid1): most pairs fail the start and end text test,
             // so it runs before the template and the comparer are cloned.
-            if self.ty(t).flags.intersects(TypeFlags::STRING_LITERAL)
+            if t.flags().intersects(TypeFlags::STRING_LITERAL)
                 && self.string_literal_misses_template_literal_ends(t, template)
             {
                 return false;
             }
-            let template_literal = self.ty(template).as_template_literal_type().clone();
+            let template_literal = template.as_template_literal_type().clone();
             let comparer = self.compare_types_assignable.clone();
             return self.is_type_matched_by_template_literal_type(
                 t,
@@ -1506,16 +1498,15 @@ impl Checker {
     // IsConstrainedTypeVariable it returns (types[index], types[1-index]),
     // where index is 0 when types[0] is a type variable and 1 otherwise.
     fn constrained_type_variable_parts_p28(&self, t: TypeId) -> Option<(TypeId, TypeId)> {
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::INTERSECTION)
+        let ty = t;
+        if ty.flags().intersects(TypeFlags::INTERSECTION)
             && ty
-                .object_flags
+                .object_flags()
                 .intersects(ObjectFlags::IS_CONSTRAINED_TYPE_VARIABLE)
         {
-            let members = &ty.as_intersection_type().union_or_intersection.types;
-            let index = if !self
-                .ty(members[0])
-                .flags
+            let members = &ty.as_intersection_type().types;
+            let index = if !members[0]
+                .flags()
                 .intersects(TypeFlags::TYPE_VARIABLE)
             {
                 1
@@ -1547,7 +1538,7 @@ impl Checker {
         let mut has_empty_object = false;
         if has_object_types {
             for &t in types.iter() {
-                if self.ty(t).flags.intersects(TypeFlags::OBJECT) && !self.is_generic_mapped_type(t)
+                if t.flags().intersects(TypeFlags::OBJECT) && !self.is_generic_mapped_type(t)
                 {
                     self.resolve_structured_type_members(t);
                     if self.is_empty_resolved_type(t) {
@@ -1563,7 +1554,7 @@ impl Checker {
         while i > 0 {
             i -= 1;
             let source = types[i];
-            let source_flags = self.ty(source).flags;
+            let source_flags = source.flags();
             if has_empty_object || source_flags.intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE) {
                 // A type parameter with a union constraint may be a subtype of some union, but not a subtype of the
                 // individual constituents of that union. For example, `T extends A | B` is a subtype of `A | B`, but not
@@ -1571,7 +1562,7 @@ impl Checker {
                 // type parameter is a subtype of a union of all the other types.
                 if source_flags.intersects(TypeFlags::TYPE_PARAMETER) {
                     let base = self.get_base_constraint_or_type(source);
-                    if self.ty(base).flags.intersects(TypeFlags::UNION) {
+                    if base.flags().intersects(TypeFlags::UNION) {
                         let never = self.never_type;
                         let others: Vec<TypeId> = types
                             .iter()
@@ -1635,13 +1626,13 @@ impl Checker {
                         }
                         count += 1;
                         if key_property.is_some()
-                            && self.ty(target).flags.intersects(
+                            && target.flags().intersects(
                                 TypeFlags::OBJECT
                                     | TypeFlags::INTERSECTION
                                     | TypeFlags::INSTANTIABLE_NON_PRIMITIVE,
                             )
                         {
-                            let name = self.sym(key_property).name.clone();
+                            let name = key_property.name();
                             let t = self.get_type_of_property_of_type(target, &name);
                             if t.is_some()
                                 && self.is_unit_type(t)
@@ -1652,20 +1643,18 @@ impl Checker {
                         }
                         if (source == self.empty_object_type
                             || source == self.unknown_empty_object_type)
-                            && self.ty(target).symbol.is_some()
+                            && target.symbol().is_some()
                             && self.is_empty_anonymous_object_type(target)
                         {
                             continue;
                         }
                         let relation = self.strict_subtype_relation.clone();
                         if self.is_type_related_to(source, target, &relation)
-                            && (!self
-                                .ty(self.get_target_type(source))
-                                .object_flags
+                            && (!self.get_target_type(source)
+                                .object_flags()
                                 .intersects(ObjectFlags::CLASS)
-                                || !self
-                                    .ty(self.get_target_type(target))
-                                    .object_flags
+                                || !self.get_target_type(target)
+                                    .object_flags()
                                     .intersects(ObjectFlags::CLASS)
                                 || self.is_type_derived_from(source, target))
                         {
@@ -1709,11 +1698,11 @@ impl UnionCall<'_> {
         // compares the alias exactly.
         h.write_u32(self.alias.map_or(u32::MAX, |alias| alias.symbol.0));
         for t in self.alias_type_arguments() {
-            h.write_u32(t.0);
+            h.write_u32(t.bits());
         }
         h.write_usize(self.types.len());
         for t in self.types {
-            h.write_u32(t.0);
+            h.write_u32(t.bits());
         }
         h.finish()
     }

@@ -4,11 +4,11 @@
 
 use super::{FlowFlags, Node};
 use crate::flags::{CheckFlags, SymbolFlags};
-use goport_cell::atom::{Atom, hash_text};
+use goport_cell::atom::Atom;
 use goport_cell::heap::Bump;
-use goport_cell::list::{List, Scalar};
+use goport_cell::list::List;
 use goport_cell::table::{NameMap, NameMapIter};
-use goport_cell::{heap_struct, scalar_newtype, word};
+use goport_cell::{heap_struct, scalar_newtype};
 
 // ── Name ──────────────────────────────────────────────────────────────
 
@@ -80,10 +80,9 @@ impl Name {
 }
 
 impl std::hash::Hash for Name {
-    // Hashes like the text, so `Borrow<str>` lookups stay correct.
     #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.as_str().hash(state);
+        state.write_u32(self.id());
     }
 }
 
@@ -106,12 +105,6 @@ impl std::ops::Deref for Name {
     type Target = str;
     #[inline]
     fn deref(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl std::borrow::Borrow<str> for Name {
-    fn borrow(&self) -> &str {
         self.as_str()
     }
 }
@@ -212,31 +205,63 @@ impl std::fmt::Debug for SymbolTable {
     }
 }
 
-/// A key of a table lookup: a `Name`, or a text that no lookup interns.
-pub trait TableKey {
-    /// `None` when no table can have the key.
-    fn atom(self) -> Option<Atom>;
+/// A key of a table lookup: a `Name`, or a text that the lookup does not
+/// intern.
+#[derive(Clone, Copy, Debug)]
+pub enum TableKey<'a> {
+    Name(Name),
+    Text(&'a str),
 }
-impl TableKey for Name {
+
+impl<'a> TableKey<'a> {
+    /// The text of the key.
+    #[must_use]
+    pub fn text(self) -> &'a str {
+        match self {
+            TableKey::Name(name) => name.as_str(),
+            TableKey::Text(text) => text,
+        }
+    }
+
+    /// The name of the key, or `None` when no table can have it.
+    #[inline]
+    #[must_use]
+    pub fn name(self) -> Option<Name> {
+        match self {
+            TableKey::Name(name) => Some(name),
+            TableKey::Text(text) => Name::find(text),
+        }
+    }
+}
+
+impl From<Name> for TableKey<'_> {
     #[inline(always)]
-    fn atom(self) -> Option<Atom> {
-        Some(self.0)
+    fn from(name: Name) -> Self {
+        TableKey::Name(name)
     }
 }
-impl TableKey for &Name {
+impl From<&Name> for TableKey<'_> {
     #[inline(always)]
-    fn atom(self) -> Option<Atom> {
-        Some(self.0)
+    fn from(name: &Name) -> Self {
+        TableKey::Name(*name)
     }
 }
-impl TableKey for &str {
-    fn atom(self) -> Option<Atom> {
-        Atom::get(self)
+impl<'a> From<&'a str> for TableKey<'a> {
+    #[inline(always)]
+    fn from(text: &'a str) -> Self {
+        TableKey::Text(text)
     }
 }
-impl TableKey for &String {
-    fn atom(self) -> Option<Atom> {
-        Atom::get(self)
+impl<'a> From<&'a String> for TableKey<'a> {
+    #[inline(always)]
+    fn from(text: &'a String) -> Self {
+        TableKey::Text(text)
+    }
+}
+impl<'a> From<&'a std::borrow::Cow<'_, str>> for TableKey<'a> {
+    #[inline(always)]
+    fn from(text: &'a std::borrow::Cow<'_, str>) -> Self {
+        TableKey::Text(text)
     }
 }
 
@@ -277,14 +302,17 @@ impl SymbolTable {
     /// Go `table[name]`: the symbol, or nil.
     #[inline]
     #[must_use]
-    pub fn get(self, name: impl TableKey) -> SymbolId {
-        name.atom().map_or(SymbolId::NIL, |name| self.0.get(name))
+    pub fn get<'a>(self, name: impl Into<TableKey<'a>>) -> SymbolId {
+        match name.into().name() {
+            Some(name) => self.0.get(name.0),
+            None => SymbolId::NIL,
+        }
     }
 
     /// Go `_, ok := table[name]`.
     #[inline]
     #[must_use]
-    pub fn contains(self, name: impl TableKey) -> bool {
+    pub fn contains<'a>(self, name: impl Into<TableKey<'a>>) -> bool {
         self.get(name).is_some()
     }
 
@@ -296,9 +324,9 @@ impl SymbolTable {
     }
 
     /// Go `delete(table, name)`.
-    pub fn delete(self, name: impl TableKey) {
-        if let Some(name) = name.atom() {
-            self.0.remove(name);
+    pub fn delete<'a>(self, name: impl Into<TableKey<'a>>) {
+        if let Some(name) = name.into().name() {
+            self.0.remove(name.0);
         }
     }
 

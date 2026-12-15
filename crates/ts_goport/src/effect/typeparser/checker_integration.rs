@@ -30,19 +30,19 @@ pub fn get_non_primitive_type(c: &Checker) -> TypeId {
 // Go: shim/checker/integration.go GetMappedTypeConstraintType
 /// ConstraintType returns only the already-resolved constraint of a mapped type.
 pub fn get_mapped_type_constraint_type(c: &Checker, t: TypeId) -> TypeId {
-    c.ty(t).as_mapped_type().constraint_type
+    t.as_mapped_type().constraint_type()
 }
 
 // Go: shim/checker/integration.go GetMappedTypeNameType
 /// NameType returns only the already-resolved remapped key type of a mapped type.
 pub fn get_mapped_type_name_type(c: &Checker, t: TypeId) -> TypeId {
-    c.ty(t).as_mapped_type().name_type
+    t.as_mapped_type().name_type()
 }
 
 // Go: shim/checker/integration.go GetMappedTypeTemplateType
 /// TemplateType returns only the already-resolved mapped property value type.
 pub fn get_mapped_type_template_type(c: &Checker, t: TypeId) -> TypeId {
-    c.ty(t).as_mapped_type().template_type
+    t.as_mapped_type().template_type()
 }
 
 // Go: shim/checker/integration.go GetResolvedConditionalTypeBranch
@@ -52,26 +52,26 @@ pub fn get_mapped_type_template_type(c: &Checker, t: TypeId) -> TypeId {
 /// the conditional, so callers that only inspect represented components can read
 /// a resolved branch without risking recursive instantiation.
 pub fn get_resolved_conditional_type_branch(c: &Checker, t: TypeId, true_branch: bool) -> TypeId {
-    if t.is_nil() || !c.ty(t).flags().intersects(TypeFlags::CONDITIONAL) {
+    if t.is_nil() || !t.flags().intersects(TypeFlags::CONDITIONAL) {
         return TypeId::NIL;
     }
-    let d = c.ty(t).as_conditional_type();
+    let d = t.as_conditional_type();
     if true_branch {
-        return d.resolved_true_type;
+        return d.resolved_true_type();
     }
-    d.resolved_false_type
+    d.resolved_false_type()
 }
 
 // Go: shim/checker/integration.go GetConditionalTypeBranchNode
 /// GetConditionalTypeBranchNode returns the declared true or false branch node of
 /// a conditional type without reading or evaluating the branch type.
 pub fn get_conditional_type_branch_node(c: &Checker, t: TypeId, true_branch: bool) -> Node {
-    if t.is_nil() || !c.ty(t).flags().intersects(TypeFlags::CONDITIONAL) {
+    if t.is_nil() || !t.flags().intersects(TypeFlags::CONDITIONAL) {
         return Node::NIL;
     }
-    let d = c.ty(t).as_conditional_type();
+    let d = t.as_conditional_type();
     // PORT: Go `root == nil` cannot happen: the root is not optional here.
-    let node = d.root.borrow().node;
+    let node = d.root().borrow().node;
     if node.is_nil() {
         return Node::NIL;
     }
@@ -111,12 +111,12 @@ pub fn get_conditional_type_branch_type(c: &Checker, t: TypeId, true_branch: boo
 /// whose arguments have not been materialized returns nil.
 pub fn get_resolved_type_arguments(c: &Checker, t: TypeId) -> Vec<TypeId> {
     if t.is_nil()
-        || !c.ty(t).flags().intersects(TypeFlags::OBJECT)
-        || !c.ty(t).object_flags().intersects(ObjectFlags::REFERENCE)
+        || !t.flags().intersects(TypeFlags::OBJECT)
+        || !t.object_flags().intersects(ObjectFlags::REFERENCE)
     {
         return Vec::new();
     }
-    c.ty(t).as_type_reference().resolved_type_arguments.to_vec()
+    t.as_type_reference().resolved_type_arguments().to_vec()
 }
 
 // Go: shim/checker/integration.go GetResolvedTypeOfSymbolIfMaterialized
@@ -146,7 +146,7 @@ pub fn get_resolved_declared_type_of_symbol_if_materialized(
     if symbol.is_nil() {
         return TypeId::NIL;
     }
-    let flags = c.sym(symbol).flags;
+    let flags = symbol.flags();
     if flags.intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE | SymbolFlags::ALIAS) {
         if let Some(links) = c.declared_type_links.try_get(symbol) {
             return links.declared_type;
@@ -173,7 +173,7 @@ pub fn get_declared_index_infos_of_symbol(c: &mut Checker, symbol: SymbolId) -> 
         return Vec::new();
     }
     let mut infos = Vec::new();
-    let symbol_declarations: Vec<Node> = c.sym(symbol).declarations.to_vec();
+    let symbol_declarations: Vec<Node> = symbol.declarations().to_vec();
     for symbol_declaration in symbol_declarations {
         if symbol_declaration.is_nil() {
             continue;
@@ -235,7 +235,7 @@ pub fn get_resolved_return_type_of_signature_if_materialized(
     if signature.is_nil() {
         return TypeId::NIL;
     }
-    c.sig(signature).resolved_return_type
+    signature.resolved_return_type()
 }
 
 // Go: shim/checker/integration.go GetResolvedConstraintOfTypeParameterIfMaterialized
@@ -245,10 +245,10 @@ pub fn get_resolved_return_type_of_signature_if_materialized(
 /// A nil result means the declared constraint annotation is still unresolved, so
 /// callers can inspect the declaration without forcing it.
 pub fn get_resolved_constraint_of_type_parameter_if_materialized(c: &Checker, t: TypeId) -> TypeId {
-    if t.is_nil() || !c.ty(t).flags().intersects(TypeFlags::TYPE_PARAMETER) {
+    if t.is_nil() || !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
         return TypeId::NIL;
     }
-    let constraint = c.ty(t).as_type_parameter().constraint;
+    let constraint = t.as_type_parameter().constraint();
     if constraint.is_nil()
         || constraint == c.no_constraint_type
         || constraint == c.circular_constraint_type
@@ -263,10 +263,10 @@ pub fn get_resolved_constraint_of_type_parameter_if_materialized(c: &Checker, t:
 /// the checker has already computed for a type parameter, or nil when it has
 /// not been materialized or when the checker recorded that there is no default.
 pub fn get_resolved_default_from_type_parameter_if_materialized(c: &Checker, t: TypeId) -> TypeId {
-    if t.is_nil() || !c.ty(t).flags().intersects(TypeFlags::TYPE_PARAMETER) {
+    if t.is_nil() || !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
         return TypeId::NIL;
     }
-    let default_type = c.ty(t).as_type_parameter().resolved_default_type;
+    let default_type = t.as_type_parameter().resolved_default_type();
     if default_type.is_nil()
         || default_type == c.no_constraint_type
         || default_type == c.circular_constraint_type
@@ -287,18 +287,17 @@ pub fn get_resolved_base_types_of_type_if_materialized(
     t: TypeId,
 ) -> (Vec<TypeId>, bool) {
     if t.is_nil()
-        || !c
-            .ty(t)
+        || !t
             .object_flags()
             .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::TUPLE)
     {
         return (Vec::new(), false);
     }
-    let data = c.ty(t).as_interface_type();
-    if !data.base_types_resolved {
+    let data = t.as_interface_type();
+    if !data.base_types_resolved() {
         return (Vec::new(), false);
     }
-    (data.resolved_base_types.to_vec(), true)
+    (data.resolved_base_types().to_vec(), true)
 }
 
 // Go: shim/checker/integration.go GetResolvedMembersOfTypeIfMaterialized
@@ -309,15 +308,14 @@ pub fn get_resolved_base_types_of_type_if_materialized(
 /// would instantiate index annotations and inherited members.
 pub fn get_resolved_members_of_type_if_materialized(c: &Checker, t: TypeId) -> (SymbolTable, bool) {
     if t.is_nil()
-        || !c.ty(t).flags().intersects(TypeFlags::OBJECT)
-        || !c
-            .ty(t)
+        || !t.flags().intersects(TypeFlags::OBJECT)
+        || !t
             .object_flags()
             .intersects(ObjectFlags::MEMBERS_RESOLVED)
     {
         return (SymbolTable::NIL, false);
     }
-    (c.ty(t).as_structured_type().members, true)
+    (t.as_structured_type().members(), true)
 }
 
 // Go: shim/checker/integration.go GetResolvedSignaturesOfTypeIfMaterialized
@@ -331,15 +329,14 @@ pub fn get_resolved_signatures_of_type_if_materialized(
     kind: SignatureKind,
 ) -> (Vec<SignatureId>, bool) {
     if t.is_nil()
-        || !c.ty(t).flags().intersects(TypeFlags::OBJECT)
-        || !c
-            .ty(t)
+        || !t.flags().intersects(TypeFlags::OBJECT)
+        || !t
             .object_flags()
             .intersects(ObjectFlags::MEMBERS_RESOLVED)
     {
         return (Vec::new(), false);
     }
-    let data = c.ty(t).as_structured_type();
+    let data = t.as_structured_type();
     if kind == SignatureKind::CALL {
         return (data.call_signatures().to_vec(), true);
     }
@@ -356,15 +353,14 @@ pub fn get_resolved_index_infos_of_type_if_materialized(
     t: TypeId,
 ) -> (Vec<IndexInfoId>, bool) {
     if t.is_nil()
-        || !c.ty(t).flags().intersects(TypeFlags::OBJECT)
-        || !c
-            .ty(t)
+        || !t.flags().intersects(TypeFlags::OBJECT)
+        || !t
             .object_flags()
             .intersects(ObjectFlags::MEMBERS_RESOLVED)
     {
         return (Vec::new(), false);
     }
-    (c.ty(t).as_structured_type().index_infos().to_vec(), true)
+    (t.as_structured_type().index_infos().to_vec(), true)
 }
 
 // Go: shim/checker/integration.go GetInstantiatedSymbolMapper
@@ -374,9 +370,8 @@ pub fn get_resolved_index_infos_of_type_if_materialized(
 /// forward without evaluating a recursive alias member.
 pub fn get_instantiated_symbol_mapper(c: &Checker, symbol: SymbolId) -> MapperId {
     if symbol.is_nil()
-        || !c
-            .sym(symbol)
-            .check_flags
+        || !symbol
+            .check_flags()
             .intersects(CheckFlags::INSTANTIATED)
     {
         return MapperId::NIL;
@@ -434,5 +429,5 @@ pub fn is_alias_resolution_failed(c: &Checker, symbol: SymbolId) -> bool {
 /// store by the symbol's id, which gives the symbol a block id on the first
 /// read (ts#64711). `try_get_by_id` is that read: it gives the id, as Go does.
 fn materialized_value_symbol_links(c: &Checker, symbol: SymbolId) -> Option<&ValueSymbolLinks> {
-    c.value_symbol_links.try_get_by_id(&c.symbols, symbol)
+    c.value_symbol_links.try_get_by_id(symbol)
 }

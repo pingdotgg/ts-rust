@@ -135,7 +135,7 @@ impl TypeParser<'_> {
         if node.kind() == SyntaxKind::Identifier && !is_declaration_name(node) {
             sym = self.resolve_constant_alias_symbol(sym);
         }
-        *self.links().reference_symbol.get(node) = CachedId::new(sym.0);
+        *self.links().reference_symbol.get(node) = CachedId::new(sym.bits());
         sym
     }
 
@@ -148,7 +148,7 @@ impl TypeParser<'_> {
             }
             seen.insert(sym);
 
-            let declaration_node = self.checker.sym(sym).value_declaration;
+            let declaration_node = sym.value_declaration();
             if declaration_node.is_nil()
                 || declaration_node.kind() != SyntaxKind::VariableDeclaration
                 || declaration_node.parent().is_nil()
@@ -220,7 +220,7 @@ impl TypeParser<'_> {
         desc: &PackageSourceFileDescriptor,
         member_name: &str,
     ) -> bool {
-        let declarations = self.checker.sym(sym).declarations.to_vec();
+        let declarations = sym.declarations().to_vec();
         for decl in declarations {
             if decl.is_nil() {
                 continue;
@@ -264,7 +264,7 @@ impl TypeParser<'_> {
             return false;
         }
 
-        let declarations = self.checker.sym(sym).declarations.to_vec();
+        let declarations = sym.declarations().to_vec();
         for decl in declarations {
             if decl.is_nil() {
                 continue;

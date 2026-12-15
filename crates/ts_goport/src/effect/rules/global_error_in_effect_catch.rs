@@ -69,7 +69,7 @@ fn check_global_error_in_effect_catch(
         return None;
     }
 
-    let params = ctx.tp.checker.sig(sig).parameters().to_vec();
+    let params = sig.parameters().to_vec();
     if params.is_empty() {
         return None;
     }

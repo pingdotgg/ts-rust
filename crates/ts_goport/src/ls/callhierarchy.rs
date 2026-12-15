@@ -410,7 +410,7 @@ pub fn find_implementation(c: &mut Checker, node: Node) -> Node {
     if is_function_declaration(node) || is_method_declaration(node) {
         let symbol = get_symbol_of_call_hierarchy_declaration(c, node);
         if symbol.is_some() {
-            let value_declaration = c.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             if value_declaration.is_some()
                 && is_function_like_declaration(value_declaration)
                 && value_declaration.body().is_some()
@@ -433,10 +433,10 @@ pub fn find_all_initial_declarations(c: &mut Checker, node: Node) -> Vec<Node> {
 
     let symbol = get_symbol_of_call_hierarchy_declaration(c, node);
     // PORT: Go tests `symbol.Declarations == nil`; an empty list is the same here.
-    if symbol.is_nil() || c.sym(symbol).declarations.is_empty() {
+    if symbol.is_nil() || symbol.declarations().is_empty() {
         return Vec::new();
     }
-    let symbol_declarations: Vec<Node> = c.sym(symbol).declarations.to_vec();
+    let symbol_declarations: Vec<Node> = symbol.declarations().to_vec();
 
     // Go: callhierarchy.go:349 declKey
     struct DeclKey {
@@ -598,10 +598,10 @@ pub fn resolve_call_hierarchy_declaration(
         if !following_symbol {
             let mut symbol = c.get_symbol_at_location_exported(location);
             if symbol.is_some() {
-                if c.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+                if symbol.flags().intersects(SymbolFlags::ALIAS) {
                     symbol = c.get_aliased_symbol(symbol);
                 }
-                let value_declaration = c.sym(symbol).value_declaration;
+                let value_declaration = symbol.value_declaration();
                 if value_declaration.is_some() {
                     following_symbol = true;
                     location = value_declaration;

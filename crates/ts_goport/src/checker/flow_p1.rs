@@ -25,7 +25,7 @@ impl Checker {
     // Go: checker/flow.go:28 newFlowType
     pub fn new_flow_type(&mut self, t: TypeId, incomplete: bool) -> FlowType {
         let mut t = t;
-        if incomplete && self.ty(t).flags.intersects(TypeFlags::NEVER) {
+        if incomplete && t.flags().intersects(TypeFlags::NEVER) {
             t = self.silent_never_type;
         }
         FlowType { t, incomplete }
@@ -239,9 +239,8 @@ impl Checker {
         // we give type 'any[]' to 'x' instead of using the type determined by control flow analysis such that operations
         // on empty arrays are possible without implicit any errors and new element types can be inferred without
         // type mismatch errors.
-        let result_type = if self
-            .ty(evolved_type)
-            .object_flags
+        let result_type = if evolved_type
+            .object_flags()
             .intersects(ObjectFlags::EVOLVING_ARRAY)
             && self.is_evolving_array_operation_target(reference)
         {
@@ -252,11 +251,11 @@ impl Checker {
         // PERF: chkA. The parent of `reference` and its kind are read once.
         if result_type == self.unreachable_never_type
             || node_parent_and_kind(reference).1 == SyntaxKind::NonNullExpression
-                && !self.ty(result_type).flags.intersects(TypeFlags::NEVER)
+                && !result_type.flags().intersects(TypeFlags::NEVER)
                 && {
                     let with_facts =
                         self.get_type_with_facts(result_type, TypeFacts::NE_UNDEFINED_OR_NULL);
-                    self.ty(with_facts).flags.intersects(TypeFlags::NEVER)
+                    with_facts.flags().intersects(TypeFlags::NEVER)
                 }
         {
             return declared_type;
@@ -515,7 +514,7 @@ impl Checker {
             if is_in_compound_like_assignment(node) {
                 t = self.get_base_type_of_literal_type(t);
             }
-            if self.ty(t).flags.intersects(TypeFlags::UNION) {
+            if t.flags().intersects(TypeFlags::UNION) {
                 let assigned = self.get_initial_or_assigned_type(f, node);
                 return FlowType {
                     t: self.get_assignment_reduced_type(t, assigned),
@@ -609,14 +608,14 @@ impl Checker {
         if signature.is_some() {
             let predicate = self.get_type_predicate_of_signature(signature);
             if predicate.is_some()
-                && (self.pred(predicate).kind == TypePredicateKind::ASSERTS_THIS
-                    || self.pred(predicate).kind == TypePredicateKind::ASSERTS_IDENTIFIER)
+                && (predicate.kind() == TypePredicateKind::ASSERTS_THIS
+                    || predicate.kind() == TypePredicateKind::ASSERTS_IDENTIFIER)
             {
                 let flow_type = self.get_type_at_flow_node(f, flow_data.antecedent);
                 let t = self.finalize_evolving_array_type(flow_type.t);
                 let (pred_kind, pred_t, pred_parameter_index) = {
-                    let p = self.pred(predicate);
-                    (p.kind, p.t, p.parameter_index)
+                    let p = predicate;
+                    (p.kind(), p.type_(), p.parameter_index())
                 };
                 let arguments = flow_data.node.arguments();
                 let narrowed_type = if pred_t.is_some() {
@@ -645,7 +644,7 @@ impl Checker {
                 return self.new_flow_type(narrowed_type, flow_type.incomplete);
             }
             let return_type = self.get_return_type_of_signature(signature);
-            if self.ty(return_type).flags.intersects(TypeFlags::NEVER) {
+            if return_type.flags().intersects(TypeFlags::NEVER) {
                 return FlowType {
                     t: self.unreachable_never_type,
                     incomplete: false,
@@ -665,7 +664,7 @@ impl Checker {
         assume_true: bool,
     ) -> TypeId {
         let mut t = t;
-        let predicate_t = self.pred(predicate).t;
+        let predicate_t = predicate.type_();
         // Don't narrow from 'any' if the predicate type is exactly 'Object' or 'Function'
         if predicate_t.is_some()
             && !(self.is_type_any(t)
@@ -735,7 +734,7 @@ impl Checker {
         flow_data: &FlowNode,
     ) -> FlowType {
         let flow_type = self.get_type_at_flow_node(f, flow_data.antecedent);
-        if self.ty(flow_type.t).flags.intersects(TypeFlags::NEVER) {
+        if flow_type.t.flags().intersects(TypeFlags::NEVER) {
             return flow_type;
         }
         // If we have an antecedent type (meaning we're reachable in some way), we first
@@ -809,7 +808,7 @@ impl Checker {
                     if !self.is_matching_flow_reference(f, expr) && self.inline_level < 5 {
                         let symbol = self.get_resolved_symbol(expr);
                         if self.is_constant_variable(symbol) {
-                            let declaration = self.sym(symbol).value_declaration;
+                            let declaration = symbol.value_declaration();
                             if declaration.is_some()
                                 && is_variable_declaration(declaration)
                                 && declaration.type_().is_nil()
@@ -944,8 +943,8 @@ impl Checker {
                 }
             }
             if predicate.is_some()
-                && (self.pred(predicate).kind == TypePredicateKind::THIS
-                    || self.pred(predicate).kind == TypePredicateKind::IDENTIFIER)
+                && (predicate.kind() == TypePredicateKind::THIS
+                    || predicate.kind() == TypePredicateKind::IDENTIFIER)
             {
                 return self.narrow_type_by_type_predicate(
                     f,
@@ -1173,7 +1172,7 @@ impl Checker {
         assume_true: bool,
     ) -> TypeId {
         let mut assume_true = assume_true;
-        if self.ty(t).flags.intersects(TypeFlags::ANY) {
+        if t.flags().intersects(TypeFlags::ANY) {
             return t;
         }
         if operator == SyntaxKind::ExclamationEqualsToken
@@ -1184,7 +1183,7 @@ impl Checker {
         let value_type = self.get_type_of_expression(value);
         let double_equals = operator == SyntaxKind::EqualsEqualsToken
             || operator == SyntaxKind::ExclamationEqualsToken;
-        let value_flags = self.ty(value_type).flags;
+        let value_flags = value_type.flags();
         if value_flags.intersects(TypeFlags::NULLABLE) {
             if !self.strict_null_checks {
                 return t;
@@ -1210,7 +1209,7 @@ impl Checker {
         }
         if assume_true {
             if !double_equals
-                && (self.ty(t).flags.intersects(TypeFlags::UNKNOWN)
+                && (t.flags().intersects(TypeFlags::UNKNOWN)
                     || self.some_type(t, &mut |c, t| c.is_empty_anonymous_object_type(t)))
             {
                 if value_flags.intersects(TypeFlags::PRIMITIVE | TypeFlags::NON_PRIMITIVE)
@@ -1349,7 +1348,7 @@ impl Checker {
                 return self.narrow_type_by_type_facts(t, implied, TypeFacts::TYPEOF_EQ_SYMBOL);
             }
             "object" => {
-                if self.ty(t).flags.intersects(TypeFlags::ANY) {
+                if t.flags().intersects(TypeFlags::ANY) {
                     return t;
                 }
                 let non_primitive_type = self.non_primitive_type;
@@ -1363,7 +1362,7 @@ impl Checker {
                 return self.get_union_type(&[object_part, null_part]);
             }
             "function" => {
-                if self.ty(t).flags.intersects(TypeFlags::ANY) {
+                if t.flags().intersects(TypeFlags::ANY) {
                     return t;
                 }
                 let implied = self.global_function_type;
@@ -1413,7 +1412,7 @@ impl Checker {
     ) -> TypeId {
         if (operator == SyntaxKind::EqualsEqualsEqualsToken
             || operator == SyntaxKind::ExclamationEqualsEqualsToken)
-            && self.ty(t).flags.intersects(TypeFlags::UNION)
+            && t.flags().intersects(TypeFlags::UNION)
         {
             let key_property_name = self.get_key_property_name(t);
             if !key_property_name.is_empty() {
@@ -1475,8 +1474,8 @@ impl Checker {
             if discriminant_type.is_nil() {
                 discriminant_type = c.unknown_type;
             }
-            !c.ty(discriminant_type).flags.intersects(TypeFlags::NEVER)
-                && !c.ty(narrowed_prop_type).flags.intersects(TypeFlags::NEVER)
+            !discriminant_type.flags().intersects(TypeFlags::NEVER)
+                && !narrowed_prop_type.flags().intersects(TypeFlags::NEVER)
                 && c.are_types_comparable(narrowed_prop_type, discriminant_type)
         })
     }
@@ -1552,12 +1551,12 @@ impl Checker {
         // that defines the same set of properties as class `A`, in that case they are structurally the same
         // type, but when you do something like `instanceOfA.constructor === B` it will return false.
         let (source_flags, source_object_flags, source_symbol) = {
-            let s = self.ty(source);
-            (s.flags, s.object_flags, s.symbol)
+            let s = source;
+            (s.flags(), s.object_flags(), s.symbol())
         };
         let (target_flags, target_object_flags, target_symbol) = {
-            let t = self.ty(target);
-            (t.flags, t.object_flags, t.symbol)
+            let t = target;
+            (t.flags(), t.object_flags(), t.symbol())
         };
         if source_flags.intersects(TypeFlags::OBJECT)
             && source_object_flags.intersects(ObjectFlags::CLASS)
@@ -1621,10 +1620,10 @@ impl Checker {
             predicate = self.get_type_predicate_of_signature(signature);
         }
         if predicate.is_some()
-            && self.pred(predicate).kind == TypePredicateKind::IDENTIFIER
-            && self.pred(predicate).parameter_index == 0
+            && predicate.kind() == TypePredicateKind::IDENTIFIER
+            && predicate.parameter_index() == 0
         {
-            let predicate_t = self.pred(predicate).t;
+            let predicate_t = predicate.type_();
             return self.get_narrowed_type(t, predicate_t, assume_true, true /*checkDerived*/);
         }
         let global_function_type = self.global_function_type;
@@ -1638,7 +1637,7 @@ impl Checker {
             && (instance_type == self.global_object_type
                 || instance_type == self.global_function_type)
             || !assume_true
-                && !(self.ty(instance_type).flags.intersects(TypeFlags::OBJECT)
+                && !(instance_type.flags().intersects(TypeFlags::OBJECT)
                     && !self.is_empty_anonymous_object_type(instance_type))
         {
             return t;
@@ -1654,7 +1653,7 @@ impl Checker {
         assume_true: bool,
         check_derived: bool,
     ) -> TypeId {
-        if !self.ty(t).flags.intersects(TypeFlags::UNION) {
+        if !t.flags().intersects(TypeFlags::UNION) {
             return self.get_narrowed_type_worker(t, candidate, assume_true, check_derived);
         }
         let key = NarrowedTypeKey {
@@ -1687,7 +1686,7 @@ impl Checker {
             if check_derived {
                 return self.filter_type(t, &mut |c, t| !c.is_type_derived_from(t, candidate));
             }
-            if self.ty(t).flags.intersects(TypeFlags::UNKNOWN) {
+            if t.flags().intersects(TypeFlags::UNKNOWN) {
                 t = self.unknown_union_type;
             }
             let true_type = self.get_narrowed_type(
@@ -1697,7 +1696,7 @@ impl Checker {
             let filtered = self.filter_type(t, &mut |c, t| !c.is_type_subset_of(t, true_type));
             return self.recombine_unknown_type(filtered);
         }
-        if self.ty(t).flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
+        if t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {
             return candidate;
         }
         if t == candidate {
@@ -1706,7 +1705,7 @@ impl Checker {
         // We first attempt to filter the current type, narrowing constituents as appropriate and removing
         // constituents that are unrelated to the candidate.
         let mut key_property_name = String::new();
-        if self.ty(t).flags.intersects(TypeFlags::UNION) {
+        if t.flags().intersects(TypeFlags::UNION) {
             key_property_name = self.get_key_property_name(t);
         }
         let outer_t = t;
@@ -1746,7 +1745,7 @@ impl Checker {
                 }
                 c.never_type
             });
-            if !c.ty(directly_related).flags.intersects(TypeFlags::NEVER) {
+            if !directly_related.flags().intersects(TypeFlags::NEVER) {
                 return directly_related;
             }
             // If no constituents are directly related, create intersections for any generic constituents that
@@ -1771,7 +1770,7 @@ impl Checker {
         });
         // If filtering produced a non-empty type, return that. Otherwise, pick the most specific of the two
         // based on assignability, or as a last resort produce an intersection.
-        if !self.ty(narrowed_type).flags.intersects(TypeFlags::NEVER) {
+        if !narrowed_type.flags().intersects(TypeFlags::NEVER) {
             return narrowed_type;
         } else if self.is_type_subtype_of(candidate, t) {
             return candidate;

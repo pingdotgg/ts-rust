@@ -18,6 +18,8 @@ pub use crate::program::*;
 pub use crate::pseudochecker;
 pub use crate::scanner_util::*;
 pub use crate::unported;
+pub use goport_cell::heap::Bump;
+pub use goport_cell::list::{List, Span};
 pub use indexmap::{IndexMap, IndexSet};
 pub use rustc_hash::{FxHashMap, FxHashSet};
 pub use std::cell::RefCell;

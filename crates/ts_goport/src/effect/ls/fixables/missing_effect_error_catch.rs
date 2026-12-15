@@ -61,10 +61,7 @@ fn run_missing_effect_error_catch_fix(ctx: &mut FixableContext<'_, '_>) -> Vec<C
         let node_end_pos = error_expr.end();
 
         // Offer catch/catchAll only when expected error type is `never`.
-        if ctx
-            .tp
-            .checker
-            .ty(m.expected_error_type)
+        if m.expected_error_type
             .flags()
             .intersects(TypeFlags::NEVER)
             && FixCandidate::is_replaced_by(&catch_candidate, node_start_pos, node_end_pos)
@@ -159,16 +156,14 @@ fn collect_literal_missing_error_tags(
             tag_type = tp.get_type_of_property_by_name(missing_type, "_tag");
         }
         if tag_type.is_nil()
-            || !tp
-                .checker
-                .ty(tag_type)
+            || !tag_type
                 .flags()
                 .intersects(TypeFlags::STRING_LITERAL)
         {
             return None;
         }
         let Some(LiteralValue::String(tag_value)) =
-            tp.checker.ty(tag_type).as_literal_type().value()
+            tag_type.as_literal_type().value()
         else {
             return None;
         };

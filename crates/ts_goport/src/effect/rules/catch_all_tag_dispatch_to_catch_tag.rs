@@ -170,7 +170,7 @@ fn analyze_catch_all_tag_dispatch_handler(
 
 pub fn literal_tagged_union_tags(tp: &mut TypeParser<'_>, node: Node) -> (FxHashSet<String>, bool) {
     let type_ = tp.get_type_at_location(node);
-    if type_.is_nil() || !tp.checker.ty(type_).flags().intersects(TypeFlags::UNION) {
+    if type_.is_nil() || !type_.flags().intersects(TypeFlags::UNION) {
         return (FxHashSet::default(), false);
     }
     let mut tags: FxHashSet<String> = FxHashSet::default();
@@ -185,15 +185,13 @@ pub fn literal_tagged_union_tags(tp: &mut TypeParser<'_>, node: Node) -> (FxHash
             tag_type = tp.get_type_of_property_by_name(member, "_tag");
         }
         if tag_type.is_nil()
-            || !tp
-                .checker
-                .ty(tag_type)
+            || !tag_type
                 .flags()
                 .intersects(TypeFlags::STRING_LITERAL)
         {
             return (FxHashSet::default(), false);
         }
-        let Some(LiteralValue::String(tag)) = tp.checker.ty(tag_type).as_literal_type().value()
+        let Some(LiteralValue::String(tag)) = tag_type.as_literal_type().literal_value()
         else {
             return (FxHashSet::default(), false);
         };

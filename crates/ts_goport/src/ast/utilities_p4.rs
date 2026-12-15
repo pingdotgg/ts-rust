@@ -272,10 +272,9 @@ pub fn is_exclusively_type_only_import_or_export(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:3074 GetClassLikeDeclarationOfSymbol
-pub fn get_class_like_declaration_of_symbol(symbols: &SymbolArena, symbol: SymbolId) -> Node {
-    symbols
-        .sym(symbol)
-        .declarations
+pub fn get_class_like_declaration_of_symbol( symbol: SymbolId) -> Node {
+    symbol
+        .declarations()
         .iter()
         .copied()
         .find(|&d| is_class_like(d))
@@ -1113,19 +1112,18 @@ pub fn is_external_module_augmentation(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:3693 GetSourceFileOfModule
-pub fn get_source_file_of_module(symbols: &SymbolArena, module: SymbolId) -> Node {
-    let mut declaration = symbols.sym(module).value_declaration;
+pub fn get_source_file_of_module( module: SymbolId) -> Node {
+    let mut declaration = module.value_declaration();
     if declaration.is_nil() {
-        declaration = get_non_augmentation_declaration(symbols, module);
+        declaration = get_non_augmentation_declaration(module);
     }
     get_source_file_of_node(declaration)
 }
 
 // Go: ast/utilities.go:3701 GetNonAugmentationDeclaration
-pub fn get_non_augmentation_declaration(symbols: &SymbolArena, symbol: SymbolId) -> Node {
-    symbols
-        .sym(symbol)
-        .declarations
+pub fn get_non_augmentation_declaration( symbol: SymbolId) -> Node {
+    symbol
+        .declarations()
         .iter()
         .copied()
         .find(|&d| !is_external_module_augmentation(d) && !is_global_scope_augmentation(d))

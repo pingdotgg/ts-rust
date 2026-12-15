@@ -12,7 +12,7 @@ impl Checker {
         kind: SignatureKind,
     ) -> TypeId {
         if !self.get_signatures_of_type(source, kind).is_empty() {
-            for i in 0..self.ty(union_target).types().len() {
+            for i in 0..union_target.types().len() {
                 let t = self.type_at(union_target, i);
                 if !self.get_signatures_of_type(t, kind).is_empty() {
                     return t;
@@ -26,35 +26,32 @@ impl Checker {
     // Go: checker/relater.go:916 findMostOverlappyType
     pub fn find_most_overlappy_type(&mut self, source: TypeId, union_target: TypeId) -> TypeId {
         let mut best_match = TypeId::NIL;
-        if !self
-            .ty(source)
-            .flags
+        if !source
+            .flags()
             .intersects(TypeFlags::PRIMITIVE | TypeFlags::INSTANTIABLE_PRIMITIVE)
         {
             let mut matching_count: i32 = 0;
-            let types = self.ty(union_target).types_list();
+            let types = union_target.types();
             for target in types {
-                if !self
-                    .ty(target)
-                    .flags
+                if !target
+                    .flags()
                     .intersects(TypeFlags::PRIMITIVE | TypeFlags::INSTANTIABLE_PRIMITIVE)
                 {
                     let source_index = self.get_index_type(source);
                     let target_index = self.get_index_type(target);
                     let overlap = self.get_intersection_type(&[source_index, target_index]);
-                    if self.ty(overlap).flags.intersects(TypeFlags::INDEX) {
+                    if overlap.flags().intersects(TypeFlags::INDEX) {
                         // perfect overlap of keys
                         return target;
                     } else if self.is_unit_type(overlap)
-                        || self.ty(overlap).flags.intersects(TypeFlags::UNION)
+                        || overlap.flags().intersects(TypeFlags::UNION)
                     {
                         // We only want to account for literal types otherwise.
                         // If we have a union of index types, it seems likely that we
                         // needed to elaborate between two generic mapped types anyway.
                         let mut length: i32 = 1;
-                        if self.ty(overlap).flags.intersects(TypeFlags::UNION) {
-                            length = self
-                                .ty(overlap)
+                        if overlap.flags().intersects(TypeFlags::UNION) {
+                            length = overlap
                                 .types()
                                 .iter()
                                 .filter(|&&t| self.is_unit_type(t))
@@ -77,15 +74,14 @@ impl Checker {
         source: TypeId,
         union_target: TypeId,
     ) -> TypeId {
-        if self
-            .ty(source)
-            .object_flags
+        if source
+            .object_flags()
             .intersects(ObjectFlags::OBJECT_LITERAL)
             && self.some_type(union_target, &mut |c: &mut Checker, t: TypeId| {
                 c.is_array_like_type(t)
             })
         {
-            for i in 0..self.ty(union_target).types().len() {
+            for i in 0..union_target.types().len() {
                 let t = self.type_at(union_target, i);
                 if !self.is_array_like_type(t) {
                     return t;
@@ -180,8 +176,8 @@ impl Checker {
                 continue;
             }
             let (target_prop_flags, target_prop_check_flags, target_prop_name) = {
-                let s = self.sym(target_prop);
-                (s.flags, s.check_flags, s.name.clone())
+                let s = target_prop;
+                (s.flags(), s.check_flags(), s.name())
             };
             if require_optional_properties
                 || !target_prop_flags.intersects(SymbolFlags::OPTIONAL)
@@ -195,9 +191,9 @@ impl Checker {
                     }
                 } else if match_discriminant_properties {
                     let target_type = self.get_type_of_symbol(target_prop);
-                    if self.ty(target_type).flags.intersects(TypeFlags::UNIT) {
+                    if target_type.flags().intersects(TypeFlags::UNIT) {
                         let source_type = self.get_type_of_symbol(source_prop);
-                        if !(self.ty(source_type).flags.intersects(TypeFlags::ANY) || {
+                        if !(source_type.flags().intersects(TypeFlags::ANY) || {
                             let a = self.get_regular_type_of_literal_type(source_type);
                             let b = self.get_regular_type_of_literal_type(target_type);
                             a == b
@@ -221,16 +217,16 @@ impl Checker {
     // excluded, instead of copying it.
     pub fn exclude_properties(
         &self,
-        properties: SharedList<SymbolId>,
+        properties: List<SymbolId>,
         excluded_properties: &FxHashSet<String>,
-    ) -> SharedList<SymbolId> {
+    ) -> List<SymbolId> {
         if excluded_properties.is_empty() || properties.is_empty() {
             return properties;
         }
         let mut reduced: Vec<SymbolId> = Vec::new();
         let mut excluded = false;
         for (i, &prop) in properties.iter().enumerate() {
-            if !excluded_properties.contains(self.sym(prop).name.as_str()) {
+            if !excluded_properties.contains(prop.name().as_str()) {
                 if excluded {
                     reduced.push(prop);
                 }
@@ -278,13 +274,13 @@ impl<'a> Discriminator for TypeDiscriminator<'a> {
 
     // Go: checker/relater.go:1040 TypeDiscriminator.name
     fn name(&self, c: &Checker, index: i32) -> Name {
-        c.sym(self.props[index as usize]).name.clone()
+        self.props[index as usize].name()
     }
 
     // Go: checker/relater.go:1044 TypeDiscriminator.matches
     fn matches(&mut self, c: &mut Checker, index: i32, t: TypeId) -> bool {
         let prop_type = c.get_type_of_symbol(self.props[index as usize]);
-        for &s in c.ty(prop_type).distributed().iter() {
+        for &s in prop_type.distributed().iter() {
             if (self.is_related_to)(c, s, t) != Ternary::FALSE {
                 return true;
             }
@@ -302,10 +298,9 @@ impl Checker {
         target: TypeId,
         is_related_to: &mut dyn FnMut(&mut Checker, TypeId, TypeId) -> Ternary,
     ) -> TypeId {
-        if self.ty(target).flags.intersects(TypeFlags::UNION)
-            && self
-                .ty(source)
-                .flags
+        if target.flags().intersects(TypeFlags::UNION)
+            && source
+                .flags()
                 .intersects(TypeFlags::INTERSECTION | TypeFlags::OBJECT)
         {
             let m = self.get_matching_union_constituent_for_type(target, source);
@@ -338,7 +333,7 @@ impl Checker {
     ) -> Vec<SymbolId> {
         let mut result: Vec<SymbolId> = Vec::new();
         for &source_property in source_properties {
-            let name = self.sym(source_property).name.clone();
+            let name = source_property.name();
             if self.is_discriminant_property_key(target, TableKey::Name(&name)) {
                 result.push(source_property);
             }
@@ -360,37 +355,33 @@ impl Checker {
     // PERF: a caller that holds the `Name` passes it, so the union property
     // lookups in each constituent compare name ids, not texts.
     pub fn is_discriminant_property_key(&mut self, t: TypeId, name: TableKey<'_>) -> bool {
-        if t.is_some() && self.ty(t).flags.intersects(TypeFlags::UNION) {
+        if t.is_some() && t.flags().intersects(TypeFlags::UNION) {
             let prop = self.get_union_or_intersection_property_key(
                 t, name, false, /*skipObjectFunctionPropertyAugment*/
             );
             if prop.is_some()
-                && self
-                    .sym(prop)
-                    .check_flags
+                && prop
+                    .check_flags()
                     .intersects(CheckFlags::SYNTHETIC_PROPERTY)
             {
-                if !self
-                    .sym(prop)
-                    .check_flags
+                if !prop
+                    .check_flags()
                     .intersects(CheckFlags::IS_DISCRIMINANT_COMPUTED)
                 {
-                    self.sym_mut(prop).check_flags |= CheckFlags::IS_DISCRIMINANT_COMPUTED;
-                    if self
-                        .sym(prop)
-                        .check_flags
+                    prop.set_check_flags(prop.check_flags() | CheckFlags::IS_DISCRIMINANT_COMPUTED);
+                    if prop
+                        .check_flags()
                         .contains(CheckFlags::NON_UNIFORM_AND_LITERAL)
                         && {
                             let prop_type = self.get_type_of_symbol(prop);
                             !self.is_generic_type(prop_type)
                         }
                     {
-                        self.sym_mut(prop).check_flags |= CheckFlags::IS_DISCRIMINANT;
+                        prop.set_check_flags(prop.check_flags() | CheckFlags::IS_DISCRIMINANT);
                     }
                 }
-                return self
-                    .sym(prop)
-                    .check_flags
+                return prop
+                    .check_flags()
                     .intersects(CheckFlags::IS_DISCRIMINANT);
             }
         }
@@ -419,17 +410,17 @@ impl Checker {
     // an empty string if no such discriminant property exists.
     // Go: checker/relater.go:1111 getKeyPropertyName
     pub fn get_key_property_name(&mut self, t: TypeId) -> String {
-        if self.ty(t).as_union_type().key_property_name.is_empty() {
+        if t.as_union_type().key_property_name().is_empty() {
             let (key_property_name, constituent_map) = self.compute_key_property_name_and_map(t);
-            let u = self.ty_mut(t).as_union_type_mut();
-            u.key_property_name = key_property_name;
+            let u = t.as_union_type();
+            u.set_key_property_name(key_property_name);
             u.constituent_map = constituent_map;
         }
-        let u = self.ty(t).as_union_type();
-        if u.key_property_name == INTERNAL_SYMBOL_NAME_MISSING {
+        let u = t.as_union_type();
+        if u.key_property_name() == INTERNAL_SYMBOL_NAME_MISSING {
             return String::new();
         }
-        u.key_property_name.clone()
+        u.key_property_name()
     }
 
     // Given a union type for which getKeyPropertyName returned a non-empty string, return the constituent
@@ -437,10 +428,9 @@ impl Checker {
     // Go: checker/relater.go:1124 getConstituentTypeForKeyType
     pub fn get_constituent_type_for_key_type(&mut self, t: TypeId, key_type: TypeId) -> TypeId {
         let key = self.get_regular_type_of_literal_type(key_type);
-        let result = self
-            .ty(t)
+        let result = t
             .as_union_type()
-            .constituent_map
+            .constituent_map()
             .as_ref()
             .and_then(|m| m.get(&key).copied())
             .unwrap_or(TypeId::NIL);
@@ -455,11 +445,10 @@ impl Checker {
         &mut self,
         t: TypeId,
     ) -> (String, Option<FxHashMap<TypeId, TypeId>>) {
-        let types = self.ty(t).types_list();
+        let types = t.types();
         if types.len() < 10
-            || self
-                .ty(t)
-                .object_flags
+            || t
+                .object_flags()
                 .intersects(ObjectFlags::PRIMITIVE_UNION)
             || types
                 .iter()
@@ -483,23 +472,22 @@ impl Checker {
     // PORT: Go package function; reads type data, so it is a `Checker` method.
     // Go: checker/relater.go:1148 isObjectOrInstantiableNonPrimitive
     pub fn is_object_or_instantiable_non_primitive(&self, t: TypeId) -> bool {
-        self.ty(t)
-            .flags
+        t
+            .flags()
             .intersects(TypeFlags::OBJECT | TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
     }
 
     // Go: checker/relater.go:1152 getKeyPropertyCandidateName
     pub fn get_key_property_candidate_name(&mut self, types: &[TypeId]) -> String {
         for &t in types {
-            if self
-                .ty(t)
-                .flags
+            if t
+                .flags()
                 .intersects(TypeFlags::OBJECT | TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
             {
                 for p in self.get_properties_of_type(t) {
                     let p_type = self.get_type_of_symbol(p);
                     if self.is_unit_type(p_type) {
-                        return self.sym(p).name.to_string();
+                        return p.name().to_string();
                     }
                 }
             }
@@ -520,7 +508,7 @@ impl Checker {
         let mut types_by_key: FxHashMap<TypeId, TypeId> = FxHashMap::default();
         let mut count: usize = 0;
         for &t in types {
-            if self.ty(t).flags.intersects(
+            if t.flags().intersects(
                 TypeFlags::OBJECT | TypeFlags::INTERSECTION | TypeFlags::INSTANTIABLE_NON_PRIMITIVE,
             ) {
                 let discriminant = self.get_type_of_property_of_type(t, key_property_name);
@@ -528,7 +516,7 @@ impl Checker {
                     return None;
                 }
                 let mut duplicate = false;
-                for &d in self.ty(discriminant).distributed().iter() {
+                for &d in discriminant.distributed().iter() {
                     let key = self.get_regular_type_of_literal_type(d);
                     let existing = types_by_key.get(&key).copied().unwrap_or(TypeId::NIL);
                     if existing.is_nil() {
@@ -555,12 +543,12 @@ impl Checker {
         target: TypeId,
         discriminator: &mut dyn Discriminator,
     ) -> TypeId {
-        let types = self.ty(target).types_list();
+        let types = target.types();
         let mut include: Vec<Ternary> = vec![Ternary::FALSE; types.len()];
         for (i, &t) in types.iter().enumerate() {
-            if !self.ty(t).flags.intersects(TypeFlags::PRIMITIVE) && {
+            if !t.flags().intersects(TypeFlags::PRIMITIVE) && {
                 let reduced = self.get_reduced_type(t);
-                !self.ty(reduced).flags.intersects(TypeFlags::NEVER)
+                !reduced.flags().intersects(TypeFlags::NEVER)
             } {
                 include[i] = Ternary::TRUE;
             }
@@ -606,8 +594,8 @@ impl Checker {
                 }
             }
             let filtered =
-                self.get_union_type_ex(&filtered_types, UnionReduction::NONE, None, TypeId::NIL);
-            if !self.ty(filtered).flags.intersects(TypeFlags::NEVER) {
+                self.get_union_type_ex(&filtered_types, UnionReduction::NONE, TypeAliasId::NIL, TypeId::NIL);
+            if !filtered.flags().intersects(TypeFlags::NEVER) {
                 return filtered;
             }
         }
@@ -620,7 +608,7 @@ impl Checker {
             let result = self.filter_type(union_type, &mut |c: &mut Checker, t: TypeId| {
                 c.is_non_primitive_type(t)
             });
-            if !self.ty(result).flags.intersects(TypeFlags::NEVER) {
+            if !result.flags().intersects(TypeFlags::NEVER) {
                 return result;
             }
         }
@@ -630,7 +618,7 @@ impl Checker {
     // PORT: Go package function; reads type data, so it is a `Checker` method.
     // Go: checker/relater.go:1266 isNonPrimitiveType
     pub fn is_non_primitive_type(&self, t: TypeId) -> bool {
-        !self.ty(t).flags.intersects(TypeFlags::PRIMITIVE)
+        !t.flags().intersects(TypeFlags::PRIMITIVE)
     }
 
     // Go: checker/relater.go:1270 getTypeNamesForErrorDisplay
@@ -640,17 +628,17 @@ impl Checker {
         right: TypeId,
     ) -> (String, String) {
         let mut left_str: String;
-        let left_symbol = self.ty(left).symbol;
+        let left_symbol = left.symbol();
         if self.symbol_value_declaration_is_context_sensitive(left_symbol) {
-            let decl = self.sym(left_symbol).value_declaration;
+            let decl = left_symbol.value_declaration();
             left_str = self.type_to_string_enclosing(left, decl);
         } else {
             left_str = self.type_to_string_exported(left);
         }
         let mut right_str: String;
-        let right_symbol = self.ty(right).symbol;
+        let right_symbol = right.symbol();
         if self.symbol_value_declaration_is_context_sensitive(right_symbol) {
-            let decl = self.sym(right_symbol).value_declaration;
+            let decl = right_symbol.value_declaration();
             right_str = self.type_to_string_enclosing(right, decl);
         } else {
             right_str = self.type_to_string_exported(right);
@@ -677,7 +665,7 @@ impl Checker {
         if symbol.is_nil() {
             return false;
         }
-        let value_declaration = self.sym(symbol).value_declaration;
+        let value_declaration = symbol.value_declaration();
         value_declaration.is_some()
             && is_expression(value_declaration)
             && !self.is_context_sensitive(value_declaration)
@@ -688,15 +676,14 @@ impl Checker {
         // Okay, yes, 'boolean' is a union of 'true | false', but that's not useful
         // in error reporting scenarios. If you need to use this function but that detail matters,
         // feel free to add a flag.
-        if self.ty(t).flags.intersects(TypeFlags::BOOLEAN) {
+        if t.flags().intersects(TypeFlags::BOOLEAN) {
             return false;
         }
-        if self
-            .ty(t)
-            .flags
+        if t
+            .flags()
             .intersects(TypeFlags::UNION_OR_INTERSECTION)
         {
-            for i in 0..self.ty(t).types().len() {
+            for i in 0..t.types().len() {
                 let s = self.type_at(t, i);
                 if self.type_could_have_top_level_singleton_types(s) {
                     return true;
@@ -704,38 +691,38 @@ impl Checker {
             }
             return false;
         }
-        if self.ty(t).flags.intersects(TypeFlags::INSTANTIABLE) {
+        if t.flags().intersects(TypeFlags::INSTANTIABLE) {
             let constraint = self.get_constraint_of_type(t);
             if constraint.is_some() && constraint != t {
                 return self.type_could_have_top_level_singleton_types(constraint);
             }
         }
         self.is_unit_type(t)
-            || self.ty(t).flags.intersects(TypeFlags::TEMPLATE_LITERAL)
-            || self.ty(t).flags.intersects(TypeFlags::STRING_MAPPING)
+            || t.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
+            || t.flags().intersects(TypeFlags::STRING_MAPPING)
     }
 
     // Go: checker/relater.go:1317 getVariances
-    pub fn get_variances(&mut self, t: TypeId) -> SharedList<VarianceFlags> {
+    pub fn get_variances(&mut self, t: TypeId) -> List<VarianceFlags> {
         // Arrays and tuples are known to be covariant, no need to spend time computing this.
         if t == self.global_array_type
             || t == self.global_readonly_array_type
-            || self.ty(t).object_flags.intersects(ObjectFlags::TUPLE)
+            || t.object_flags().intersects(ObjectFlags::TUPLE)
         {
             return self.array_variances.clone();
         }
-        let symbol = self.ty(t).symbol;
+        let symbol = t.symbol();
         // PORT: the cached result is returned before the type parameters are
         // copied; `get_variances_worker` would return the same list.
         if self.variance_links.has(symbol) {
             return self.variance_links.get(symbol).variances.clone();
         }
-        let type_parameters = self.ty(t).as_interface_type().type_parameters().to_vec();
+        let type_parameters = t.as_interface_type().type_parameters().to_vec();
         self.get_variances_worker(symbol, &type_parameters)
     }
 
     // Go: checker/relater.go:1325 getAliasVariances
-    pub fn get_alias_variances(&mut self, symbol: SymbolId) -> SharedList<VarianceFlags> {
+    pub fn get_alias_variances(&mut self, symbol: SymbolId) -> List<VarianceFlags> {
         let type_parameters = self.type_alias_links.get(symbol).type_parameters.clone();
         self.get_variances_worker(symbol, &type_parameters)
     }
@@ -757,7 +744,7 @@ impl Checker {
         &mut self,
         symbol: SymbolId,
         type_parameters: &[TypeId],
-    ) -> SharedList<VarianceFlags> {
+    ) -> List<VarianceFlags> {
         if !self.variance_links.has(symbol) {
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
@@ -796,7 +783,7 @@ impl Checker {
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
                 if !self.variance_links.has(symbol) {
-                    self.variance_links.get(symbol).variances = SharedList::default();
+                    self.variance_links.get(symbol).variances = List::NIL;
                 }
             } else {
                 let save_resolution_start = self.resolution_start;
@@ -927,12 +914,12 @@ impl Checker {
             return t;
         }
         let result: TypeId;
-        if self.sym(symbol).flags.intersects(SymbolFlags::TYPE_ALIAS) {
+        if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
             let type_parameters = self.type_alias_links.get(symbol).type_parameters.clone();
             let type_arguments = self.instantiate_types(&type_parameters, mapper);
-            result = self.get_type_alias_instantiation(symbol, &type_arguments, None);
+            result = self.get_type_alias_instantiation(symbol, &type_arguments, TypeAliasId::NIL);
         } else {
-            let type_parameters = self.ty(t).as_interface_type().type_parameters().to_vec();
+            let type_parameters = t.as_interface_type().type_parameters().to_vec();
             let type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.create_type_reference(t, &type_arguments);
         }
@@ -948,9 +935,9 @@ impl Checker {
     // Go: checker/relater.go:1466 getTypeParameterModifiers
     pub fn get_type_parameter_modifiers(&mut self, tp: TypeId) -> ModifierFlags {
         let mut flags = ModifierFlags::default();
-        let symbol = self.ty(tp).symbol;
+        let symbol = tp.symbol();
         if symbol.is_some() {
-            let declarations = self.sym(symbol).declarations.clone();
+            let declarations = symbol.declarations();
             for &d in declarations.iter() {
                 flags |= d.modifier_flags();
             }
@@ -968,7 +955,7 @@ impl Checker {
     ) -> bool {
         for (i, &v) in variances.iter().enumerate() {
             if v & VarianceFlags::VARIANCE_MASK == VarianceFlags::COVARIANT
-                && self.ty(type_arguments[i]).flags.intersects(TypeFlags::VOID)
+                && type_arguments[i].flags().intersects(TypeFlags::VOID)
             {
                 return true;
             }
@@ -1055,7 +1042,7 @@ impl Checker {
         }
         // PORT: Go `core.Same` compares slice identity (same length and same
         // backing array), not the elements. See `same_signature_type_parameters`.
-        if !self.sig(source).type_parameters.is_empty()
+        if !source.type_parameters().is_empty()
             && !self.same_signature_type_parameters(source, target)
         {
             target = self.get_canonical_signature(target);
@@ -1080,7 +1067,7 @@ impl Checker {
             );
         }
         let mut kind = SyntaxKind::Unknown;
-        let target_declaration = self.sig(target).declaration;
+        let target_declaration = target.declaration();
         if target_declaration.is_some() {
             kind = target_declaration.kind();
         }
@@ -1251,8 +1238,8 @@ impl Checker {
                         error_reporter.as_deref_mut().map(|r| r as ErrorReporter),
                         compare_types.clone(),
                     );
-                } else if self.pred(target_type_predicate).kind == TypePredicateKind::IDENTIFIER
-                    || self.pred(target_type_predicate).kind == TypePredicateKind::THIS
+                } else if target_type_predicate.kind() == TypePredicateKind::IDENTIFIER
+                    || target_type_predicate.kind() == TypePredicateKind::THIS
                 {
                     if report_errors {
                         let source_str = self.signature_to_string(source);
@@ -1288,9 +1275,9 @@ impl Checker {
                     // method. The markers are elided in the final diagnostic chain and never actually reported.
                     let message: &'static crate::diagnostics::Message;
                     let source_is_construct =
-                        self.sig(source).flags.intersects(SignatureFlags::CONSTRUCT);
-                    if self.sig(source).parameters.is_empty()
-                        && self.sig(target).parameters.is_empty()
+                        source.flags().intersects(SignatureFlags::CONSTRUCT);
+                    if source.parameters().is_empty()
+                        && target.parameters().is_empty()
                     {
                         message = if source_is_construct {
                             diag::Construct_signatures_with_no_arguments_have_incompatible_return_types_0_and_1
@@ -1323,9 +1310,9 @@ impl Checker {
         mut error_reporter: Option<ErrorReporter>,
         compare_types: TypeComparer,
     ) -> Ternary {
-        let source_pred = self.pred(source).clone();
-        let target_pred = self.pred(target).clone();
-        if source_pred.kind != target_pred.kind {
+        let source_pred = source.clone();
+        let target_pred = target.clone();
+        if source_pred.kind() != target_pred.kind() {
             if report_errors {
                 let reporter = error_reporter.as_deref_mut().expect("call of nil func");
                 reporter(self, diag::A_this_based_type_guard_is_not_compatible_with_a_parameter_based_type_guard, args![]);
@@ -1339,16 +1326,16 @@ impl Checker {
             }
             return Ternary::FALSE;
         }
-        if source_pred.kind == TypePredicateKind::IDENTIFIER
-            || source_pred.kind == TypePredicateKind::ASSERTS_IDENTIFIER
+        if source_pred.kind() == TypePredicateKind::IDENTIFIER
+            || source_pred.kind() == TypePredicateKind::ASSERTS_IDENTIFIER
         {
-            if source_pred.parameter_index != target_pred.parameter_index {
+            if source_pred.parameter_index() != target_pred.parameter_index() {
                 if report_errors {
                     let reporter = error_reporter.as_deref_mut().expect("call of nil func");
                     reporter(
                         self,
                         diag::Parameter_0_is_not_in_the_same_position_as_parameter_1,
-                        args![source_pred.parameter_name, target_pred.parameter_name],
+                        args![source_pred.parameter_name(), target_pred.parameter_name()],
                     );
                     let source_str = self.type_predicate_to_string(source);
                     let target_str = self.type_predicate_to_string(target);
@@ -1361,10 +1348,10 @@ impl Checker {
                 return Ternary::FALSE;
             }
         }
-        let related: Ternary = if source_pred.t == target_pred.t {
+        let related: Ternary = if source_pred.type_() == target_pred.type_() {
             Ternary::TRUE
-        } else if source_pred.t.is_some() && target_pred.t.is_some() {
-            compare_types(self, source_pred.t, target_pred.t, report_errors)
+        } else if source_pred.type_().is_some() && target_pred.type_().is_some() {
+            compare_types(self, source_pred.type_(), target_pred.type_(), report_errors)
         } else {
             Ternary::FALSE
         };
@@ -1384,30 +1371,29 @@ impl Checker {
     // Returns true if `s` is `(...args: A) => R` where `A` is `any`, `any[]`, `never`, or `never[]`, and `R` is `any` or `unknown`.
     // Go: checker/relater.go:1708 isTopSignature
     pub fn is_top_signature(&mut self, s: SignatureId) -> bool {
-        let this_parameter = self.sig(s).this_parameter;
-        if self.sig(s).type_parameters.is_empty()
+        let this_parameter = s.this_parameter();
+        if s.type_parameters().is_empty()
             && (this_parameter.is_nil() || {
                 let this_type = self.get_type_of_parameter(this_parameter);
                 self.is_type_any(this_type)
             })
-            && self.sig(s).parameters.len() == 1
+            && s.parameters().len() == 1
             && self.signature_has_rest_parameter(s)
         {
-            let first_parameter = self.sig(s).parameters[0];
+            let first_parameter = s.parameters()[0];
             let param_type = self.get_type_of_parameter(first_parameter);
             let rest_type = if self.is_array_type(param_type) {
                 self.type_arguments_of(param_type)[0]
             } else {
                 param_type
             };
-            return self
-                .ty(rest_type)
-                .flags
+            return rest_type
+                .flags()
                 .intersects(TypeFlags::ANY | TypeFlags::NEVER)
                 && {
                     let return_type = self.get_return_type_of_signature(s);
-                    self.ty(return_type)
-                        .flags
+                    return_type
+                        .flags()
                         .intersects(TypeFlags::ANY_OR_UNKNOWN)
                 };
         }
@@ -1420,12 +1406,12 @@ impl Checker {
     // latter example, the effective rest type is [...string[], boolean].
     // Go: checker/relater.go:1726 getParameterCount
     pub fn get_parameter_count(&mut self, signature: SignatureId) -> i32 {
-        let length = self.sig(signature).parameters.len() as i32;
+        let length = signature.parameters().len() as i32;
         if self.signature_has_rest_parameter(signature) {
-            let last = self.sig(signature).parameters[(length - 1) as usize];
+            let last = signature.parameters()[(length - 1) as usize];
             let rest_type = self.get_type_of_symbol(last);
             if self.is_tuple_type(rest_type) {
-                let tuple = self.target_tuple_type(rest_type);
+                let tuple = rest_type.target_tuple_type();
                 return length + tuple.fixed_length
                     - if tuple.combined_flags.intersects(ElementFlags::VARIABLE) {
                         0
@@ -1451,14 +1437,14 @@ impl Checker {
         let strong_arity_for_untyped_js =
             flags & MinArgumentCountFlags::STRONG_ARITY_FOR_UNTYPED_JS;
         let void_is_non_optional = flags & MinArgumentCountFlags::VOID_IS_NON_OPTIONAL;
-        if void_is_non_optional.0 != 0 || self.sig(signature).resolved_min_argument_count == -1 {
+        if void_is_non_optional.0 != 0 || signature.resolved_min_argument_count() == -1 {
             let mut min_argument_count: i32 = -1;
             if self.signature_has_rest_parameter(signature) {
-                let parameters_len = self.sig(signature).parameters.len();
-                let last = self.sig(signature).parameters[parameters_len - 1];
+                let parameters_len = signature.parameters().len();
+                let last = signature.parameters()[parameters_len - 1];
                 let rest_type = self.get_type_of_symbol(last);
                 if self.is_tuple_type(rest_type) {
-                    let tuple = self.target_tuple_type(rest_type);
+                    let tuple = rest_type.target_tuple_type();
                     let first_optional_index: i32 = tuple
                         .element_infos
                         .iter()
@@ -1475,14 +1461,13 @@ impl Checker {
             }
             if min_argument_count == -1 {
                 if strong_arity_for_untyped_js.0 == 0
-                    && self
-                        .sig(signature)
-                        .flags
+                    && signature
+                        .flags()
                         .intersects(SignatureFlags::IS_UNTYPED_SIGNATURE_IN_JS_FILE)
                 {
                     return 0;
                 }
-                min_argument_count = self.sig(signature).min_argument_count;
+                min_argument_count = signature.min_argument_count();
             }
             if void_is_non_optional.0 != 0 {
                 return min_argument_count;
@@ -1491,27 +1476,26 @@ impl Checker {
             while i >= 0 {
                 let t = self.get_type_at_position(signature, i);
                 if !self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
-                    c.ty(t).flags.intersects(TypeFlags::VOID)
+                    t.flags().intersects(TypeFlags::VOID)
                 }) {
                     break;
                 }
                 min_argument_count = i;
                 i -= 1;
             }
-            self.sig_mut(signature).resolved_min_argument_count = min_argument_count;
+            signature.set_resolved_min_argument_count(min_argument_count);
         }
-        self.sig(signature).resolved_min_argument_count
+        signature.resolved_min_argument_count()
     }
 
     // Go: checker/relater.go:1782 hasEffectiveRestParameter
     pub fn has_effective_rest_parameter(&mut self, signature: SignatureId) -> bool {
         if self.signature_has_rest_parameter(signature) {
-            let parameters_len = self.sig(signature).parameters.len();
-            let last = self.sig(signature).parameters[parameters_len - 1];
+            let parameters_len = signature.parameters().len();
+            let last = signature.parameters()[parameters_len - 1];
             let rest_type = self.get_type_of_symbol(last);
             return !self.is_tuple_type(rest_type)
-                || self
-                    .target_tuple_type(rest_type)
+                || rest_type.target_tuple_type()
                     .combined_flags
                     .intersects(ElementFlags::VARIABLE);
         }
@@ -1529,7 +1513,7 @@ impl Checker {
 
     // Go: checker/relater.go:1798 tryGetTypeAtPosition
     pub fn try_get_type_at_position(&mut self, signature: SignatureId, pos: i32) -> TypeId {
-        let param_count = self.sig(signature).parameters.len() as i32
+        let param_count = signature.parameters().len() as i32
             - if self.signature_has_rest_parameter(signature) {
                 1
             } else {
@@ -1541,22 +1525,21 @@ impl Checker {
             if pos < 0 {
                 crate::core::go_panic(format!("runtime error: index out of range [{pos}]"));
             }
-            let parameter = self.sig(signature).parameters[pos as usize];
+            let parameter = signature.parameters()[pos as usize];
             return self.get_type_of_parameter(parameter);
         }
         if self.signature_has_rest_parameter(signature) {
             // We want to return the value undefined for an out of bounds parameter position,
             // so we need to check bounds here before calling getIndexedAccessType (which
             // otherwise would return the type 'undefined').
-            let rest_parameter = self.sig(signature).parameters[param_count as usize];
+            let rest_parameter = signature.parameters()[param_count as usize];
             let rest_type = self.get_type_of_symbol(rest_parameter);
             let index = pos - param_count;
             if !self.is_tuple_type(rest_type)
-                || self
-                    .target_tuple_type(rest_type)
+                || rest_type.target_tuple_type()
                     .combined_flags
                     .intersects(ElementFlags::VARIABLE)
-                || index < self.target_tuple_type(rest_type).fixed_length
+                || index < rest_type.target_tuple_type().fixed_length
             {
                 let index_type = self.get_number_literal_type(crate::jsnum::Number(index as f64));
                 return self.get_indexed_access_type(rest_type, index_type);
@@ -1621,10 +1604,7 @@ impl Checker {
                 flags = ElementFlags::VARIADIC;
             }
             let labeled_declaration = self.get_nameable_declaration_at_position(source, position);
-            infos[i] = TupleElementInfo {
-                flags,
-                labeled_declaration,
-            };
+            infos[i] = TupleElementInfo::new(&self.heap, flags, labeled_declaration);
         }
         self.create_tuple_type_ex(&types, &infos, readonly)
     }

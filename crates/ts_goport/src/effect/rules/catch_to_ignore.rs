@@ -135,18 +135,18 @@ fn is_void_like_effect_success(c: &Checker, t: TypeId) -> bool {
     if t.is_nil() {
         return false;
     }
-    let flags = c.ty(t).flags;
+    let flags = t.flags();
     if flags.intersects(TypeFlags::VOID_LIKE | TypeFlags::NEVER) {
         return true;
     }
     if !flags.intersects(TypeFlags::UNION) {
         return false;
     }
-    let types = c.ty(t).types();
+    let types = t.types();
     if types.is_empty() {
         return false;
     }
-    for &member in types {
+    for *&member in types {
         if !is_void_like_effect_success(c, member) {
             return false;
         }

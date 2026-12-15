@@ -107,7 +107,7 @@ impl Checker {
     // Go: checker/checker.go:2200 getTypeOnlyAliasDeclaration
     // Return the type-only declaration node (if any) for the given alias symbol (non-transitively)
     pub fn get_type_only_alias_declaration(&mut self, symbol: SymbolId) -> Node {
-        if self.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        if symbol.flags().intersects(SymbolFlags::ALIAS) {
             self.resolve_alias(symbol);
             return self.alias_symbol_links.get(symbol).type_only_declaration;
         }
@@ -123,8 +123,8 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> Node {
         let mut symbol = symbol;
-        while self.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
-            && !self.sym(symbol).flags.intersects(meaning)
+        while symbol.flags().intersects(SymbolFlags::ALIAS)
+            && !symbol.flags().intersects(meaning)
         {
             let resolved = self.resolve_alias(symbol);
             let type_only_declaration = self.alias_symbol_links.get(symbol).type_only_declaration;
@@ -139,7 +139,7 @@ impl Checker {
     // Go: checker/checker.go:2222 getImmediateAliasedSymbol
     pub fn get_immediate_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId {
         debug_assert!(
-            self.sym(symbol).flags.intersects(SymbolFlags::ALIAS),
+            symbol.flags().intersects(SymbolFlags::ALIAS),
             "Should only get Alias here."
         );
         if self
@@ -206,13 +206,13 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> SymbolId {
         if meaning.intersects(SymbolFlags::ALL) {
-            let found = self.symbols.get(symbols, name);
+            let found = symbols.get(name);
             let symbol = self.get_merged_symbol(found);
             if symbol.is_some() {
-                if self.sym(symbol).flags.intersects(meaning) {
+                if symbol.flags().intersects(meaning) {
                     return symbol;
                 }
-                if self.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+                if symbol.flags().intersects(SymbolFlags::ALIAS) {
                     let target_flags = self.get_symbol_flags(symbol);
                     // `targetFlags` will be `SymbolFlags.All` if an error occurred in alias resolution; this avoids cascading errors
                     if target_flags.intersects(meaning) {
@@ -762,7 +762,7 @@ impl Checker {
                 let symbol = self.resolve_js_doc_member_name(name.left());
                 if symbol.is_some() {
                     let mut t = TypeId::NIL;
-                    if self.sym(symbol).flags.intersects(SymbolFlags::VALUE) {
+                    if symbol.flags().intersects(SymbolFlags::VALUE) {
                         let symbol_type = self.get_type_of_symbol(symbol);
                         let proto = self.get_property_of_type(symbol_type, "prototype");
                         if proto.is_some() {
@@ -881,9 +881,8 @@ impl Checker {
                 let is_alias_without_object_type = is_type_or_js_type_alias_declaration(parent)
                     && {
                         let declared = self.get_declared_type_of_symbol(symbol);
-                        !self
-                            .ty(declared)
-                            .object_flags
+                        !declared
+                            .object_flags()
                             .intersects(ObjectFlags::ANONYMOUS | ObjectFlags::MAPPED)
                     };
                 if is_alias_without_object_type {
@@ -1241,7 +1240,7 @@ impl Checker {
         // Grammar checking
         self.check_grammar_modifiers(node);
         node.for_each_child(&mut |child: Node| self.check_source_element(child));
-        if self.symbols.len(node.locals()) != 0 {
+        if node.locals().len() != 0 {
             self.register_for_unused_identifiers_check(node);
         }
     }
@@ -1424,8 +1423,8 @@ impl Checker {
             // TypeScript 1.0 spec (April 2014): 8.4.3
             // Accessors for the same member name must specify the same accessibility.
             let symbol = self.get_symbol_of_declaration(node);
-            let getter = get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::GetAccessor);
-            let setter = get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::SetAccessor);
+            let getter = get_declaration_of_kind(symbol, SyntaxKind::GetAccessor);
+            let setter = get_declaration_of_kind(symbol, SyntaxKind::SetAccessor);
             if getter.is_some()
                 && setter.is_some()
                 && !self

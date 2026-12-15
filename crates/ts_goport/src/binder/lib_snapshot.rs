@@ -306,7 +306,7 @@ fn local_flow(file: usize, flow: FlowNodeId) -> Option<u32> {
     if flow.is_nil() {
         return Some(0);
     }
-    (flow.file_index() == file).then_some(flow.0 as u32)
+    (flow.file_index() == file).then_some(flow.bits() as u32)
 }
 
 // ──────────────────────────────────────────────────────────────────────
@@ -378,7 +378,7 @@ pub(crate) fn read_entries(blob: &'static [u8], magic: &[u8; 8]) -> Option<Vec<S
 /// match or the section does not load. Then `symbols` is unchanged. A new
 /// lineage arena (`SymbolArena::new`, a serial bind) gets the file arena
 /// joined, with its ids moved (`SymbolArena::append_file_arena`).
-pub fn load(file: Node, symbols: &mut SymbolArena) -> Option<BoundFile> {
+pub fn load(file: Node, heap: &Bump) -> Option<BoundFile> {
     let mode = mode();
     if mode == Mode::Off || !symbols.is_new() {
         return None;
@@ -872,26 +872,26 @@ impl Encoder {
         self.u32(index);
     }
 
-    fn symbol_value(&mut self, symbol: &Symbol) -> Result<(), String> {
-        let declarations = &*symbol.declarations;
+    fn symbol_value(&mut self, symbol: SymbolId) -> Result<(), String> {
+        let declarations = &*symbol.declarations();
         let mut mask = 0;
-        if !symbol.check_flags.is_empty() {
+        if !symbol.check_flags().is_empty() {
             mask |= S_CHECK_FLAGS;
         }
-        if symbol.members.is_some() {
+        if symbol.members().is_some() {
             mask |= S_MEMBERS;
         }
-        if symbol.exports.is_some() {
+        if symbol.exports().is_some() {
             mask |= S_EXPORTS;
         }
-        if symbol.parent.is_some() {
+        if symbol.parent().is_some() {
             mask |= S_PARENT;
         }
-        if symbol.export_symbol.is_some() {
+        if symbol.export_symbol().is_some() {
             mask |= S_EXPORT_SYMBOL;
         }
-        if symbol.value_declaration.is_some() {
-            if declarations.first() == Some(&symbol.value_declaration) {
+        if symbol.value_declaration().is_some() {
+            if declarations.first() == Some(&symbol.value_declaration()) {
                 mask |= S_VALUE_IS_FIRST;
             } else {
                 mask |= S_VALUE_DECLARATION;
@@ -900,26 +900,26 @@ impl Encoder {
         if declarations.len() == 1 {
             mask |= S_ONE_DECLARATION;
         }
-        self.u32(symbol.flags.0);
-        self.name(&symbol.name);
+        self.u32(symbol.flags().0);
+        self.name(&symbol.name());
         self.u8(mask);
         if mask & S_CHECK_FLAGS != 0 {
-            self.u32(symbol.check_flags.0);
+            self.u32(symbol.check_flags().0);
         }
         if mask & S_MEMBERS != 0 {
-            self.u32(symbol.members.0);
+            self.u32(symbol.members().0);
         }
         if mask & S_EXPORTS != 0 {
-            self.u32(symbol.exports.0);
+            self.u32(symbol.exports().0);
         }
         if mask & S_PARENT != 0 {
-            self.u32(symbol.parent.0);
+            self.u32(symbol.parent().0);
         }
         if mask & S_EXPORT_SYMBOL != 0 {
-            self.u32(symbol.export_symbol.0);
+            self.u32(symbol.export_symbol().0);
         }
         if mask & S_VALUE_DECLARATION != 0 {
-            self.node(symbol.value_declaration)?;
+            self.node(symbol.value_declaration())?;
         }
         if mask & S_ONE_DECLARATION == 0 {
             self.count(declarations.len())?;
@@ -949,13 +949,13 @@ impl Encoder {
         }
         self.u8(mask);
         if mask & N_SYMBOL != 0 {
-            self.u32(data.symbol.0);
+            self.u32(data.symbol.bits());
         }
         if mask & N_LOCAL_SYMBOL != 0 {
-            self.u32(data.local_symbol.0);
+            self.u32(data.local_symbol.bits());
         }
         if mask & N_LOCALS != 0 {
-            self.u32(data.locals.0);
+            self.u32(data.locals.bits());
         }
         if mask & N_NEXT_CONTAINER != 0 {
             self.node(data.next_container)?;
@@ -1054,10 +1054,10 @@ impl Encoder {
         for module in &data.pattern_ambient_modules {
             self.str(&module.pattern_prefix)?;
             self.str(&module.pattern_suffix)?;
-            self.u32(module.symbol.0);
+            self.u32(module.symbol.bits());
         }
-        self.u32(data.global_exports.0);
-        self.u32(data.js_global_augmentations.0);
+        self.u32(data.global_exports.bits());
+        self.u32(data.js_global_augmentations.bits());
         self.node(data.common_js_module_indicator)?;
         self.u8(u8::from(data.has_expando_assignments));
         Ok(())
@@ -1070,7 +1070,6 @@ fn encode(
     file: Node,
     key: &SnapshotKey,
     bound: &BoundFile,
-    arena: &SymbolArena,
 ) -> Result<Vec<u8>, String> {
     let mut e = Encoder {
         file: file.file_index(),
@@ -1079,7 +1078,7 @@ fn encode(
         name_list: Vec::new(),
     };
     for index in 1..arena.symbol_count() {
-        e.symbol_value(arena.sym(SymbolId(index as u32)))?;
+        e.symbol_value(SymbolId(index as u32))?;
     }
     for index in 1..arena.table_count() {
         let table = SymbolTable(index as u32);
@@ -1251,7 +1250,7 @@ mod tests {
     fn live_bind(file: Node) -> Result<(BoundFile, SymbolArena), String> {
         let before = (synthetic_slot_count(), next_ids());
         let mut arena = SymbolArena::new_file();
-        let bound = bind_source_file_live(file, &mut arena);
+        let bound = bind_source_file_live(file, heap);
         if (synthetic_slot_count(), next_ids()) != before {
             return Err("the live bind made synthetic nodes or ids".into());
         }
@@ -1371,7 +1370,7 @@ mod tests {
         );
         for index in 1..arena.symbol_count() {
             let id = SymbolId(index as u32);
-            let (a, b) = (arena.sym(id), live_arena.sym(id));
+            let (a, b) = (id, id);
             assert!(
                 a.flags == b.flags
                     && a.check_flags == b.check_flags

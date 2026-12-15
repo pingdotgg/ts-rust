@@ -711,7 +711,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "index out of range [3] with length 3")]
+    #[should_panic(expected = "the len is 3 but the index is 3")]
     fn index_past_the_end_panics() {
         let heap = Bump::new();
         let _ = List::new(&heap, &[1u32, 2, 3])[3];

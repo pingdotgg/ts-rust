@@ -40,13 +40,13 @@ impl Checker {
         module_name: &str,
     ) {
         let mut local_symbol = SymbolId::NIL;
-        let locals = self.sym(module_symbol).value_declaration.locals();
+        let locals = module_symbol.value_declaration().locals();
         if locals.is_some() {
-            local_symbol = self.symbols.get(locals, name.text());
+            local_symbol = locals.get(name.text());
         }
-        let exports = self.sym(module_symbol).exports;
+        let exports = module_symbol.exports();
         if local_symbol.is_some() {
-            let exported_equals_symbol = self.symbols.get(exports, &*EXPORT_EQUALS_NAME);
+            let exported_equals_symbol = exports.get(&*EXPORT_EQUALS_NAME);
             if exported_equals_symbol.is_some() {
                 if self
                     .get_symbol_if_same_reference(exported_equals_symbol, local_symbol)
@@ -67,7 +67,7 @@ impl Checker {
             } else {
                 // PORT: Go `findInMap(exports, ...)` over the symbol table values.
                 let mut exported_symbol = SymbolId::NIL;
-                for symbol in self.symbols.values(exports) {
+                for symbol in exports.values() {
                     if self
                         .get_symbol_if_same_reference(symbol, local_symbol)
                         .is_some()
@@ -90,7 +90,7 @@ impl Checker {
                         args![module_name, declaration_name],
                     )
                 };
-                let declarations = self.sym(local_symbol).declarations.clone();
+                let declarations = local_symbol.declarations();
                 for (i, decl) in declarations.iter().enumerate() {
                     let message = if i == 0 {
                         diag::X_0_is_declared_here
@@ -214,7 +214,7 @@ impl Checker {
     pub fn get_target_of_alias_like_expression(&mut self, expression: Node) -> SymbolId {
         if is_class_expression(expression) {
             let t = self.check_expression_cached(expression);
-            return self.ty(t).symbol;
+            return t.symbol();
         }
         if !is_entity_name(expression) && !is_entity_name_expression(expression) {
             return SymbolId::NIL;
@@ -439,7 +439,7 @@ impl Checker {
         if module_symbol.is_nil() {
             return Node::NIL;
         }
-        let decl = get_declaration_of_kind(&self.symbols, module_symbol, SyntaxKind::SourceFile);
+        let decl = get_declaration_of_kind(module_symbol, SyntaxKind::SourceFile);
         if decl.is_nil() {
             return Node::NIL;
         }
@@ -557,7 +557,7 @@ impl Checker {
             // PORT: an autoimport alias resolver reads and binds the file
             // now; the checker's arena then adds its symbols.
             if source_file.is_some() {
-                crate::program::catch_up_alias_resolver_checker(&mut self.symbols);
+                crate::program::catch_up_alias_resolver_checker(&self.heap);
             }
         }
 
@@ -1039,13 +1039,8 @@ impl Checker {
             }
 
             if !candidates.is_empty() {
-                let augmentation = self
-                    .symbols
-                    .get(self.pattern_ambient_module_augmentations, module_reference);
-                let augmentation_target = self.symbols.get(
-                    self.pattern_ambient_module_augmentation_targets,
-                    module_reference,
-                );
+                let augmentation = self.pattern_ambient_module_augmentations.get(module_reference);
+                let augmentation_target = self.pattern_ambient_module_augmentation_targets.get(module_reference);
 
                 if candidates.len() == 1 {
                     let merged_candidate = self.get_merged_symbol(candidates[0].symbol);
@@ -1292,7 +1287,7 @@ impl Checker {
         if !self.ambient_modules_once {
             self.ambient_modules_once = true;
             let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
-            for (sym, global) in self.symbols.iter(self.globals) {
+            for (sym, global) in self.globals.iter() {
                 if is_ambient_module_symbol_name(sym) {
                     self.ambient_modules.push(global);
                     seen.insert(global);
@@ -1315,9 +1310,7 @@ impl Checker {
         dont_resolve_alias: bool,
     ) -> SymbolId {
         if module_symbol.is_some() {
-            let export_equals_symbol = self
-                .symbols
-                .get(self.sym(module_symbol).exports, &*EXPORT_EQUALS_NAME);
+            let export_equals_symbol = module_symbol.exports().get(&*EXPORT_EQUALS_NAME);
             let export_equals = self.resolve_symbol_ex(export_equals_symbol, dont_resolve_alias);
             if export_equals.is_some() {
                 return self.get_merged_symbol(export_equals);
@@ -1342,7 +1335,6 @@ impl Checker {
         let mut symbol =
             self.resolve_external_module_symbol(module_symbol, true /*dontResolveAlias*/);
         if is_non_local_alias(
-            &self.symbols,
             symbol,
             SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
         ) {
@@ -1381,9 +1373,8 @@ impl Checker {
                     );
                 }
 
-                let target_file = self
-                    .sym(module_symbol)
-                    .declarations
+                let target_file = module_symbol
+                    .declarations()
                     .iter()
                     .copied()
                     .find(|d| is_source_file(*d))
@@ -1431,7 +1422,7 @@ impl Checker {
                         .is_some()
                     || is_esm_cjs_ref
                 {
-                    let module_type = if self.ty(typ).flags.intersects(TypeFlags::STRUCTURED_TYPE) {
+                    let module_type = if typ.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
                         self.get_type_with_synthetic_default_import_type(
                             typ,
                             symbol,
@@ -1439,7 +1430,7 @@ impl Checker {
                             reference,
                         )
                     } else {
-                        let parent = self.sym(symbol).parent;
+                        let parent = symbol.parent();
                         self.create_default_property_wrapper_for_module(
                             symbol,
                             parent,
@@ -1526,9 +1517,8 @@ impl Checker {
                     return cached;
                 }
             }
-            let file = self
-                .sym(original_symbol)
-                .declarations
+            let file = original_symbol
+                .declarations()
                 .iter()
                 .copied()
                 .find(|d| is_source_file(*d))
@@ -1543,15 +1533,15 @@ impl Checker {
             if has_synthetic_default {
                 let anonymous_symbol =
                     self.new_symbol(SymbolFlags::TYPE_LITERAL, INTERNAL_SYMBOL_NAME_TYPE);
-                let declarations = self.sym(original_symbol).declarations.clone();
-                self.sym_mut(anonymous_symbol).declarations = declarations;
+                let declarations = original_symbol.declarations();
+                anonymous_symbol.set_declarations(declarations);
                 let default_containing_object = self.create_default_property_wrapper_for_module(
                     symbol,
                     original_symbol,
                     anonymous_symbol,
                 );
                 self.value_symbol_links
-                    .get_by_id(&self.symbols, anonymous_symbol)
+                    .get_by_id(anonymous_symbol)
                     .resolved_type = default_containing_object;
                 if self.is_valid_spread_type(t) {
                     synthetic_type = self.get_spread_type(
@@ -1595,15 +1585,14 @@ impl Checker {
         }
         // project includes symbol named 'require' - make sure that it is ambient and local non-alias
         if resolved_require.is_nil()
-            || self
-                .sym(resolved_require)
-                .flags
+            || resolved_require
+                .flags()
                 .intersects(SymbolFlags::ALIAS)
         {
             return false;
         }
 
-        let resolved_flags = self.sym(resolved_require).flags;
+        let resolved_flags = resolved_require.flags();
         let target_declaration_kind = if resolved_flags.intersects(SymbolFlags::FUNCTION) {
             SyntaxKind::FunctionDeclaration
         } else if resolved_flags.intersects(SymbolFlags::VARIABLE) {
@@ -1613,7 +1602,7 @@ impl Checker {
         };
         if target_declaration_kind != SyntaxKind::Unknown {
             let decl =
-                get_declaration_of_kind(&self.symbols, resolved_require, target_declaration_kind);
+                get_declaration_of_kind(resolved_require, target_declaration_kind);
             // function/variable declaration should be ambient
             return decl.is_some() && decl.flags().intersects(NodeFlags::AMBIENT);
         }
@@ -1627,23 +1616,22 @@ impl Checker {
         original_symbol: SymbolId,
         anonymous_symbol: SymbolId,
     ) -> TypeId {
-        let member_table = self.symbols.new_table();
+        let member_table = SymbolTable::new(&self.heap);
         let new_symbol = self.new_symbol(SymbolFlags::ALIAS, INTERNAL_SYMBOL_NAME_DEFAULT);
-        self.sym_mut(new_symbol).parent = original_symbol;
+        new_symbol.set_parent(original_symbol);
         let name_type = self.get_string_literal_type("default");
         self.value_symbol_links
-            .get_by_id(&self.symbols, new_symbol)
+            .get_by_id(new_symbol)
             .name_type = name_type;
         let alias_target = self.resolve_symbol(symbol);
         self.alias_symbol_links.get(new_symbol).alias_target = alias_target;
-        self.symbols
-            .set(member_table, INTERNAL_SYMBOL_NAME_DEFAULT, new_symbol);
+        member_table.set(&self.heap, INTERNAL_SYMBOL_NAME_DEFAULT, new_symbol);
         let mut anonymous_symbol = anonymous_symbol;
         if anonymous_symbol.is_nil() && original_symbol.is_some() {
             anonymous_symbol =
                 self.new_symbol(SymbolFlags::OBJECT_LITERAL, INTERNAL_SYMBOL_NAME_OBJECT);
-            let declarations = self.sym(original_symbol).declarations.clone();
-            self.sym_mut(anonymous_symbol).declarations = declarations;
+            let declarations = original_symbol.declarations();
+            anonymous_symbol.set_declarations(declarations);
         }
         self.new_anonymous_type(anonymous_symbol, member_table, &[], &[], &[])
     }
@@ -1656,36 +1644,36 @@ impl Checker {
         reference_parent: Node,
     ) -> SymbolId {
         let (flags, name) = {
-            let s = self.sym(symbol);
-            (s.flags, s.name.clone())
+            let s = symbol;
+            (s.flags(), s.name())
         };
         let result = self.new_symbol(flags, &name);
-        let declarations = self.sym(symbol).declarations.clone();
-        let value_declaration = self.sym(symbol).value_declaration;
-        let (symbol_members, symbol_exports) = (self.sym(symbol).members, self.sym(symbol).exports);
-        let members = maps_clone_p17(&mut self.symbols, symbol_members);
-        let exports = maps_clone_p17(&mut self.symbols, symbol_exports);
-        let parent = self.sym(symbol).parent;
+        let declarations = symbol.declarations();
+        let value_declaration = symbol.value_declaration();
+        let (symbol_members, symbol_exports) = (symbol.members(), symbol.exports());
+        let members = maps_clone_p17(&self.heap, symbol_members);
+        let exports = maps_clone_p17(&self.heap, symbol_exports);
+        let parent = symbol.parent();
         {
-            let r = self.sym_mut(result);
-            r.declarations = declarations;
-            r.value_declaration = value_declaration;
-            r.members = members;
-            r.exports = exports;
-            r.parent = parent;
+            let r = result;
+            r.set_declarations(declarations);
+            r.set_value_declaration(value_declaration);
+            r.set_members(members);
+            r.set_exports(exports);
+            r.set_parent(parent);
         }
         let links = self.export_type_links.get(result);
         links.target = symbol;
         links.originating_import = reference_parent;
         self.resolve_structured_type_members(module_type);
         let (resolved_members, resolved_index_infos) = {
-            let st = self.ty(module_type).as_structured_type();
-            (st.members, st.index_infos_list())
+            let st = module_type.as_structured_type();
+            (st.members(), st.index_infos())
         };
         let resolved_type =
             self.new_anonymous_type(result, resolved_members, &[], &[], &resolved_index_infos);
         self.value_symbol_links
-            .get_by_id(&self.symbols, result)
+            .get_by_id(result)
             .resolved_type = resolved_type;
         result
     }
@@ -1797,10 +1785,10 @@ impl Checker {
                         );
                         let alias = self.get_merged_symbol(resolved_alias);
                         if alias.is_some()
-                            && self.sym(alias).name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
+                            && alias.name() == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                         {
                             // resolve typedefs exported from commonjs, stored on the module symbol
-                            symbol = self.sym(alias).parent;
+                            symbol = alias.parent();
                         }
                     }
                     if symbol.is_nil() && message.is_some() {
@@ -1854,7 +1842,7 @@ impl Checker {
         if symbol.is_some() && symbol != self.unknown_symbol {
             if !node_is_synthesized(name)
                 && is_entity_name(name)
-                && (self.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
+                && (symbol.flags().intersects(SymbolFlags::ALIAS)
                     || name.parent().is_some()
                         && name.parent().kind() == SyntaxKind::ExportAssignment)
             {
@@ -1864,9 +1852,9 @@ impl Checker {
                 );
             }
             // We know a symbol with the given meaning exists along the alias chain, so resolve until we find it.
-            while !self.sym(symbol).flags.intersects(meaning)
+            while !symbol.flags().intersects(meaning)
                 && !dont_resolve_alias
-                && self.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
+                && symbol.flags().intersects(SymbolFlags::ALIAS)
             {
                 symbol = self.resolve_alias(symbol);
             }
@@ -1877,8 +1865,8 @@ impl Checker {
 
 // PORT: Go `maps.Clone(table)` on an `ast.SymbolTable`. A nil map clones to
 // nil; otherwise a new table with the same entries.
-fn maps_clone_p17(symbols: &mut SymbolArena, table: SymbolTable) -> SymbolTable {
-    symbols.clone_table(table)
+fn maps_clone_p17(heap: &Bump, table: SymbolTable) -> SymbolTable {
+    table.copy(heap)
 }
 
 /// Go `tspath` names that this unit and `declarations` use.

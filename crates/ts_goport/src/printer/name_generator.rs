@@ -663,11 +663,10 @@ fn is_unique_local_name(name: &str, container: Node) -> bool {
         let locals = node.locals();
         if locals.is_some() {
             // We conservatively include alias symbols to cover cases where they're emitted as locals
-            let local = symbols.get(locals, name);
+            let local = locals.get(name);
             if local.is_some()
-                && symbols
-                    .sym(local)
-                    .flags
+                && local
+                    .flags()
                     .intersects(SymbolFlags::VALUE | SymbolFlags::EXPORT_VALUE | SymbolFlags::ALIAS)
             {
                 return false;

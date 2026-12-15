@@ -13,6 +13,9 @@ use crate::diagnostics::Message;
 use crate::gostd::Context;
 use crate::jsnum::{Number, PseudoBigInt};
 use crate::prelude::*;
+use goport_cell::heap::Bump;
+use goport_cell::list::List;
+use goport_cell::map::HMap;
 use std::sync::LazyLock;
 
 // Go: checker/checker.go:53 TypeSystemEntity
@@ -332,10 +335,7 @@ pub struct InferenceContextRare {
     /// Type mapper for inferences from return types of outer function (if any)
     pub outer_return_mapper: MapperId,
     /// Inferred type parameters for function result
-    pub inferred_type_parameters: Vec<TypeId>,
-    // PORT: slice identity of `inferred_type_parameters` (see
-    // `Signature::type_parameters_origin`); 0 while the list is empty.
-    pub inferred_type_parameters_origin: u32,
+    pub inferred_type_parameters: List<TypeId>,
     pub intra_expression_inference_sites: Vec<IntraExpressionInferenceSite>,
 }
 
@@ -358,18 +358,10 @@ impl InferenceContext {
 
     /// Go `n.inferredTypeParameters`.
     #[must_use]
-    pub fn inferred_type_parameters(&self) -> &[TypeId] {
+    pub fn inferred_type_parameters(&self) -> List<TypeId> {
         self.rare
             .as_ref()
-            .map_or(&[], |r| &r.inferred_type_parameters)
-    }
-
-    /// The slice identity of `inferred_type_parameters` (0 while empty).
-    #[must_use]
-    pub fn inferred_type_parameters_origin(&self) -> u32 {
-        self.rare
-            .as_ref()
-            .map_or(0, |r| r.inferred_type_parameters_origin)
+            .map_or(List::NIL, |r| r.inferred_type_parameters)
     }
 
     /// Go `n.intraExpressionInferenceSites`.
@@ -830,7 +822,7 @@ impl ActiveMapperCache {
 impl FlatKey for TypeId {
     #[inline]
     fn flat_hash(&self) -> u64 {
-        let x = u64::from(self.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let x = u64::from(self.bits()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         x ^ (x >> 32)
     }
 }
@@ -868,11 +860,9 @@ pub struct Checker {
     pub type_count: u32,
     pub symbol_count: u32,
     pub signature_count: u32,
-    // PORT: counter for `Signature::type_parameters_origin`, and the origin
-    // of each class's `LocalTypeParameters()` slice (Go returns the same
-    // slice on every call).
-    pub type_parameters_origin_count: u32,
-    pub class_type_parameters_origins: FxHashMap<TypeId, u32>,
+    /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
+    /// every call (`class_local_type_parameters`).
+    pub class_local_type_parameters: HMap<TypeId, List<TypeId>>,
     pub total_instantiation_count: u32,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
@@ -912,13 +902,10 @@ pub struct Checker {
     // ts#64649, Go N' checker.go:893
     pub emit_resolver_links: crate::checker::emit_resolver_p1::EmitResolverLinks,
     pub was_canceled: bool,
-    pub array_variances: SharedList<VarianceFlags>,
+    pub array_variances: List<VarianceFlags>,
     pub globals: SymbolTable,
     pub evaluate: Evaluator,
-    // PORT: perf (tcsplit1). Go keys on the value. Here the key is the
-    // FxHash of the value, and the types of a bucket hold the values (see
-    // `get_string_literal_type_cow`).
-    pub string_literal_types: FxHashMap<u64, smallvec::SmallVec<[TypeId; 1]>>,
+    pub string_literal_types: HMap<Name, TypeId>,
     pub number_literal_types: FxHashMap<NumberKey, TypeId>,
     pub nan_type: TypeId,
     pub bigint_literal_types: FxHashMap<PseudoBigIntKey, TypeId>,
@@ -1283,18 +1270,16 @@ pub struct Checker {
     /// (`get_temporary_property_counts`).
     pub(crate) free_property_counts: Vec<crate::checker::checker_p24::TemporaryPropertyCounts>,
 
-    // Arenas (PORTING.md "Checker data"). Index 0 of each is a dummy entry
-    // so handle value 0 stays nil.
-    pub symbols: SymbolArena,
-    pub types: ChunkedArena<Type>,
-    /// PORT: Go `ObjectType.instantiations` of the object types that are
-    /// not interfaces or tuples, at `ObjectType::instantiations` (see
-    /// `ObjectType`). Index 0 is a dummy, so `InstantiationMapId::NIL` is 0.
-    pub object_type_instantiations: Vec<InstantiationMap>,
-    pub signatures: Vec<Signature>,
-    pub index_infos: Vec<IndexInfo>,
-    pub type_predicates: Vec<TypePredicate>,
-    pub mappers: ChunkedArena<TypeMapper>,
+    /// The memory of the types, signatures, mappers and other objects that
+    /// this checker makes. Go allocates each with `new`.
+    pub heap: Bump,
+    /// Go `ObjectType.instantiations` and `TypeAliasLinks.instantiations` of
+    /// every target, by `instantiation_key`.
+    pub instantiations: CacheKeyMap<TypeId>,
+    /// Go `DeferredTypeMapper.targets`, by `MapperData::Deferred`.
+    pub deferred_mapper_targets: Vec<Vec<crate::checker::mapper::DeferredTypeFn>>,
+    /// Go `FunctionTypeMapper.fn`, by `MapperData::Function`.
+    pub mapper_functions: Vec<crate::checker::mapper::TypeMapperFn>,
     // PERF (infermem1): a `ChunkedArena`, not a `Vec`: a doubling `Vec` kept
     // up to half its room unused and copied every context when it grew
     // (typebox: buffers of 512 and 256 MiB).
@@ -1318,78 +1303,7 @@ pub struct Checker {
     pub binary_frames: Vec<CheckBinaryFrame>,
 }
 
-// Arena accessors (PORTING.md "Checker data"). Handles index their arena
-// directly; index 0 is the nil dummy.
 impl Checker {
-    #[must_use]
-    #[inline(always)]
-    pub fn sym(&self, s: SymbolId) -> &Symbol {
-        self.symbols.sym(s)
-    }
-
-    #[inline(always)]
-    pub fn sym_mut(&mut self, s: SymbolId) -> &mut Symbol {
-        self.symbols.sym_mut(s)
-    }
-
-    #[must_use]
-    #[inline(always)]
-    pub fn ty(&self, t: TypeId) -> &Type {
-        debug_assert!(t.is_some(), "nil type dereference");
-        &self.types[t.index()]
-    }
-
-    #[inline(always)]
-    pub fn ty_mut(&mut self, t: TypeId) -> &mut Type {
-        debug_assert!(t.is_some(), "nil type dereference");
-        &mut self.types[t.index()]
-    }
-
-    #[must_use]
-    #[inline(always)]
-    pub fn sig(&self, s: SignatureId) -> &Signature {
-        debug_assert!(s.is_some(), "nil signature dereference");
-        &self.signatures[s.index()]
-    }
-
-    pub fn sig_mut(&mut self, s: SignatureId) -> &mut Signature {
-        debug_assert!(s.is_some(), "nil signature dereference");
-        &mut self.signatures[s.index()]
-    }
-
-    #[must_use]
-    pub fn index_info(&self, i: IndexInfoId) -> &IndexInfo {
-        debug_assert!(i.is_some(), "nil index info dereference");
-        &self.index_infos[i.index()]
-    }
-
-    pub fn index_info_mut(&mut self, i: IndexInfoId) -> &mut IndexInfo {
-        debug_assert!(i.is_some(), "nil index info dereference");
-        &mut self.index_infos[i.index()]
-    }
-
-    #[must_use]
-    pub fn pred(&self, p: TypePredicateId) -> &TypePredicate {
-        debug_assert!(p.is_some(), "nil type predicate dereference");
-        &self.type_predicates[p.index()]
-    }
-
-    pub fn pred_mut(&mut self, p: TypePredicateId) -> &mut TypePredicate {
-        debug_assert!(p.is_some(), "nil type predicate dereference");
-        &mut self.type_predicates[p.index()]
-    }
-
-    #[must_use]
-    pub fn mapper(&self, m: MapperId) -> &TypeMapper {
-        debug_assert!(m.is_some(), "nil mapper dereference");
-        &self.mappers[m.index()]
-    }
-
-    pub fn mapper_mut(&mut self, m: MapperId) -> &mut TypeMapper {
-        debug_assert!(m.is_some(), "nil mapper dereference");
-        &mut self.mappers[m.index()]
-    }
-
     #[must_use]
     pub fn inference_context(&self, c: InferenceContextId) -> &InferenceContext {
         debug_assert!(c.is_some(), "nil inference context dereference");
@@ -1425,13 +1339,6 @@ impl Checker {
 impl Checker {
     pub fn new(checker_index: usize) -> Checker {
         bind_all();
-        Self::with_symbols(checker_index, crate::program::bound_symbols().for_checker())
-    }
-
-    /// `new` with `symbols` as the checker's symbol arena: a checker copy
-    /// (`SymbolArena::for_checker`) of a binder lineage copy that holds the
-    /// files of the current program, which is bound (`bind_all`).
-    pub fn with_symbols(checker_index: usize, symbols: SymbolArena) -> Checker {
         let program = prog();
         let compiler_options = &program.options;
         let files: Vec<Node> = program.source_files().map(|f| f.root).collect();
@@ -1447,8 +1354,7 @@ impl Checker {
             type_count: 0,
             symbol_count: 0,
             signature_count: 0,
-            type_parameters_origin_count: 0,
-            class_type_parameters_origins: FxHashMap::default(),
+            class_local_type_parameters: HMap::new(),
             total_instantiation_count: 0,
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
@@ -1489,10 +1395,10 @@ impl Checker {
             emit_resolver: None,
             emit_resolver_links: Default::default(),
             was_canceled: false,
-            array_variances: vec![VarianceFlags::COVARIANT].into(),
+            array_variances: List::NIL,
             globals: SymbolTable::NIL,
             evaluate: nil_evaluator(),
-            string_literal_types: FxHashMap::default(),
+            string_literal_types: HMap::new(),
             number_literal_types: FxHashMap::default(),
             nan_type: TypeId::NIL,
             bigint_literal_types: FxHashMap::default(),
@@ -1791,13 +1697,10 @@ impl Checker {
             union_subset_answers: FxHashMap::default(),
             fast_never_order: crate::checker::checker_p24::fast_never_order_from_env(),
             free_property_counts: Vec::new(),
-            symbols,
-            types: ChunkedArena::with_nil(Type::default()),
-            object_type_instantiations: vec![InstantiationMap::default()],
-            signatures: vec![Signature::default()],
-            index_infos: vec![IndexInfo::default()],
-            type_predicates: vec![TypePredicate::default()],
-            mappers: ChunkedArena::with_nil(TypeMapper::default()),
+            heap: Bump::new(),
+            instantiations: CacheKeyMap::default(),
+            deferred_mapper_targets: Vec::new(),
+            mapper_functions: Vec::new(),
             inference_contexts: ChunkedArena::with_nil(InferenceContext::default()),
             // Go: compiler/checkerpool.go:375 makes the tracer when the pool
             // has a tracing session; NewChecker stores it (checker.go:941).
@@ -1806,6 +1709,7 @@ impl Checker {
             effect_relation_errors: FxHashMap::default(),
             binary_frames: Vec::new(),
         };
+        c.array_variances = c.list(&[VarianceFlags::COVARIANT]);
         // Closure optimization
         c.compare_symbols = Rc::new(|c: &mut Checker, s1: SymbolId, s2: SymbolId| -> i32 {
             c.compare_symbols_worker(s1, s2)
@@ -1820,7 +1724,7 @@ impl Checker {
         // `Checker` method because it reads the symbol arena.
         let global_symbol_count =
             usize::try_from(c.count_global_symbols(&c.files)).expect("negative symbol count");
-        c.globals = c.symbols.new_table_with_capacity(global_symbol_count);
+        c.globals = SymbolTable::with_capacity(&c.heap, global_symbol_count);
         c.evaluate = new_evaluator(
             Rc::new(
                 |c: &mut Checker, expr: Node, location: Node| -> EvaluatorResult {
@@ -1837,9 +1741,9 @@ impl Checker {
             c.new_symbol_ex(SymbolFlags::MODULE, "globalThis", CheckFlags::READONLY);
         let globals = c.globals;
         let global_this_symbol = c.global_this_symbol;
-        c.sym_mut(global_this_symbol).exports = globals;
-        let global_this_name = c.sym(global_this_symbol).name.clone();
-        c.symbols.set(globals, global_this_name, global_this_symbol);
+        global_this_symbol.set_exports(globals);
+        let global_this_name = global_this_symbol.name();
+        globals.set(&c.heap, global_this_name, global_this_symbol);
         // PORT: Go stores the bound method `resolver.Resolve`. The resolver is
         // moved into the closure, which forwards the checker.
         let resolver = c.create_name_resolver();
@@ -1921,10 +1825,10 @@ impl Checker {
             c.regular_false_type,
         );
         let (regular_false_type, false_type) = (c.regular_false_type, c.false_type);
-        c.ty_mut(regular_false_type)
-            .as_literal_type_mut()
-            .fresh_type = false_type;
-        c.ty_mut(false_type).as_literal_type_mut().fresh_type = false_type;
+        regular_false_type
+            .as_literal_type()
+            .set_fresh_type(false_type);
+        false_type.as_literal_type().set_fresh_type(false_type);
         c.regular_true_type = c.new_literal_type(
             TypeFlags::BOOLEAN_LITERAL,
             Some(LiteralValue::Bool(true)),
@@ -1936,8 +1840,8 @@ impl Checker {
             c.regular_true_type,
         );
         let (regular_true_type, true_type) = (c.regular_true_type, c.true_type);
-        c.ty_mut(regular_true_type).as_literal_type_mut().fresh_type = true_type;
-        c.ty_mut(true_type).as_literal_type_mut().fresh_type = true_type;
+        regular_true_type.as_literal_type().set_fresh_type(true_type);
+        true_type.as_literal_type().set_fresh_type(true_type);
         c.boolean_type = c.get_union_type(&[c.regular_false_type, c.regular_true_type]);
         c.es_symbol_type = c.new_intrinsic_type(TypeFlags::ES_SYMBOL, "symbol");
         c.void_type = c.new_intrinsic_type(TypeFlags::VOID, "void");
@@ -2024,8 +1928,6 @@ impl Checker {
             &[],
             &[],
         );
-        let empty_generic_type = c.empty_generic_type;
-        c.object_instantiations_mut(empty_generic_type);
         c.any_function_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
@@ -2034,7 +1936,7 @@ impl Checker {
             &[],
         );
         let any_function_type = c.any_function_type;
-        c.ty_mut(any_function_type).object_flags |= ObjectFlags::NON_INFERRABLE_TYPE;
+        any_function_type.set_object_flags(any_function_type.object_flags() | ObjectFlags::NON_INFERRABLE_TYPE);
         c.no_constraint_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
@@ -2059,33 +1961,28 @@ impl Checker {
         c.marker_super_type = c.new_type_parameter(SymbolId::NIL);
         c.marker_sub_type = c.new_type_parameter(SymbolId::NIL);
         let (marker_sub_type, marker_super_type) = (c.marker_sub_type, c.marker_super_type);
-        c.ty_mut(marker_sub_type).as_type_parameter_mut().constraint = marker_super_type;
+        marker_sub_type.as_type_parameter().set_constraint(marker_super_type);
         c.marker_other_type = c.new_type_parameter(SymbolId::NIL);
         c.marker_super_type_for_check = c.new_type_parameter(SymbolId::NIL);
         c.marker_sub_type_for_check = c.new_type_parameter(SymbolId::NIL);
         let (marker_sub_type_for_check, marker_super_type_for_check) =
             (c.marker_sub_type_for_check, c.marker_super_type_for_check);
-        c.ty_mut(marker_sub_type_for_check)
-            .as_type_parameter_mut()
-            .constraint = marker_super_type_for_check;
-        // PORT: Go builds `&TypePredicate{...}` directly (no constructor), so
-        // it is pushed into the arena here.
-        c.no_type_predicate = TypePredicateId(
-            u32::try_from(c.type_predicates.len()).expect("type predicate overflow"),
+        marker_sub_type_for_check
+            .as_type_parameter()
+            .set_constraint(marker_super_type_for_check);
+        c.no_type_predicate = TypePredicateId::new(
+            &c.heap,
+            TypePredicateKind::IDENTIFIER,
+            0,
+            "<<unresolved>>",
+            c.any_type,
         );
-        let any_type = c.any_type;
-        c.type_predicates.push(TypePredicate {
-            kind: TypePredicateKind::IDENTIFIER,
-            parameter_index: 0,
-            parameter_name: "<<unresolved>>".to_string(),
-            t: any_type,
-        });
         c.any_signature = c.new_signature(
             SignatureFlags::NONE,
             Node::NIL,
-            &[],
+            List::NIL,
             SymbolId::NIL,
-            &[],
+            List::NIL,
             c.any_type,
             TypePredicateId::NIL,
             0,
@@ -2093,9 +1990,9 @@ impl Checker {
         c.unknown_signature = c.new_signature(
             SignatureFlags::NONE,
             Node::NIL,
-            &[],
+            List::NIL,
             SymbolId::NIL,
-            &[],
+            List::NIL,
             c.error_type,
             TypePredicateId::NIL,
             0,
@@ -2103,9 +2000,9 @@ impl Checker {
         c.resolving_signature = c.new_signature(
             SignatureFlags::NONE,
             Node::NIL,
-            &[],
+            List::NIL,
             SymbolId::NIL,
-            &[],
+            List::NIL,
             c.any_type,
             TypePredicateId::NIL,
             0,
@@ -2113,32 +2010,18 @@ impl Checker {
         c.silent_never_signature = c.new_signature(
             SignatureFlags::NONE,
             Node::NIL,
-            &[],
+            List::NIL,
             SymbolId::NIL,
-            &[],
+            List::NIL,
             c.silent_never_type,
             TypePredicateId::NIL,
             0,
         );
-        // PORT: Go builds `&IndexInfo{...}` directly (no constructor), so they
-        // are pushed into the arena here.
+        let (number_type, string_type, any_type) = (c.number_type, c.string_type, c.any_type);
         c.enum_number_index_info =
-            IndexInfoId(u32::try_from(c.index_infos.len()).expect("index info overflow"));
-        let (number_type, string_type) = (c.number_type, c.string_type);
-        c.index_infos.push(IndexInfo {
-            key_type: number_type,
-            value_type: string_type,
-            is_readonly: true,
-            ..IndexInfo::default()
-        });
+            c.new_index_info(number_type, string_type, true, Node::NIL, &[]);
         c.any_base_type_index_info =
-            IndexInfoId(u32::try_from(c.index_infos.len()).expect("index info overflow"));
-        c.index_infos.push(IndexInfo {
-            key_type: string_type,
-            value_type: any_type,
-            is_readonly: false,
-            ..IndexInfo::default()
-        });
+            c.new_index_info(string_type, any_type, false, Node::NIL, &[]);
         c.empty_string_type = c.get_string_literal_type("");
         c.zero_type = c.get_number_literal_type(Number(0.0));
         c.zero_big_int_type = c.get_big_int_literal_type(PseudoBigInt::default());

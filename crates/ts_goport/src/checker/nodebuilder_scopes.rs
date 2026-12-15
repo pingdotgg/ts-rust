@@ -81,7 +81,7 @@ impl Checker {
         // PORT: the map is keyed by `SymbolId`, which stands for Go
         // `ast.GetSymbolId(symbol)`. That call gives the symbol its id, so it
         // is made too (`ValueSymbolLinkStore`).
-        get_symbol_id(&self.symbols, symbol);
+        get_symbol_id(symbol);
         let id = symbol;
         let old_type = ctx.borrow_mut().enclosing_symbol_types.insert(id, t);
         Box::new(move || {
@@ -104,12 +104,12 @@ impl Checker {
             .get_expanded_parameters(signature, true /*skipUnionExpanding*/)
             .swap_remove(0);
         let (declaration, type_parameters, parameters, mapper) = {
-            let sig = self.sig(signature);
+            let sig = signature;
             (
-                sig.declaration,
-                sig.type_parameters.clone(),
-                sig.parameters.clone(),
-                sig.mapper,
+                sig.declaration(),
+                sig.type_parameters(),
+                sig.parameters(),
+                sig.mapper(),
             )
         };
         let cleanup = self.enter_new_scope(
@@ -179,10 +179,10 @@ impl Checker {
                     if !original_parameters.is_empty() && original_param != param {
                         // Can't reference the expanded parameter name, just the original, unless we've expanded the param list for some reason
                         if original_param.is_some() {
-                            adds.push((self.sym(original_param).name.to_string(), original_param));
+                            adds.push((original_param.name().to_string(), original_param));
                         }
                     } else {
-                        let declarations = self.sym(param).declarations.clone();
+                        let declarations = param.declarations();
                         let mut some = false;
                         for d in declarations {
                             if is_parameter_declaration(d)
@@ -195,7 +195,7 @@ impl Checker {
                             }
                         }
                         if !some {
-                            adds.push((self.sym(param).name.to_string(), param));
+                            adds.push((param.name().to_string(), param));
                         }
                     }
                 }
@@ -217,7 +217,7 @@ impl Checker {
                         .type_parameter_to_name(b, type_param)
                         .text()
                         .to_string();
-                    adds.push((type_param_name, self.ty(type_param).symbol));
+                    adds.push((type_param_name, type_param.symbol()));
                 }
                 cleanup_type_params = self.push_fake_scope(b, "typeParams", adds);
             }
@@ -259,7 +259,7 @@ impl Checker {
         let symbol = self.get_symbol_of_declaration(e);
         if symbol.is_some() {
             // omitted expressions are now parsed as nameless binding patterns and also have no symbol
-            adds.push((self.sym(symbol).name.to_string(), symbol));
+            adds.push((symbol.name().to_string(), symbol));
         }
     }
 
@@ -291,14 +291,14 @@ impl Checker {
             locals = existing_fake_scope.locals();
         }
         if locals.is_nil() {
-            locals = self.symbols.new_table();
+            locals = SymbolTable::new(&self.heap);
         }
         let mut new_locals: Vec<String> = Vec::new();
         let mut old_locals: Vec<LocalsRecord> = Vec::new();
         for (name, symbol) in adds {
             // Add cleanup information only if we don't own the fake scope
             if existing_fake_scope.is_some() {
-                let old_symbol = self.symbols.get(locals, &name);
+                let old_symbol = locals.get(&name);
                 if old_symbol.is_nil() {
                     new_locals.push(name.clone());
                 } else {
@@ -308,7 +308,7 @@ impl Checker {
                     });
                 }
             }
-            self.symbols.set(locals, name, symbol);
+            locals.set(&self.heap, name, symbol);
         }
 
         if existing_fake_scope.is_nil() {
@@ -331,10 +331,10 @@ impl Checker {
             // We did not create the current scope, so we have to clean it up
             let undo = move |c: &mut Checker| {
                 for s in &new_locals {
-                    c.symbols.delete(locals, s);
+                    locals.delete(s);
                 }
                 for s in old_locals {
-                    c.symbols.set(locals, s.name, s.old_symbol);
+                    locals.set(&c.heap, s.name, s.old_symbol);
                 }
             };
             Some(Box::new(undo))

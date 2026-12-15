@@ -354,7 +354,7 @@ pub fn get_source_def_checker_info(
             let left_type = c.get_type_at_location(left);
             let prop = c.get_property_of_type_exported(left_type, node.text());
             if prop.is_some() {
-                declarations = c.sym(prop).declarations.to_vec();
+                declarations = prop.declarations().to_vec();
             }
         }
     }
@@ -384,7 +384,7 @@ pub fn get_source_def_checker_info(
     }
     let sym = c.get_symbol_at_location_exported(resolve_node);
     if sym.is_some() {
-        let sym_declarations = c.sym(sym).declarations.to_vec();
+        let sym_declarations = sym.declarations().to_vec();
         for d in sym_declarations {
             if !is_import_specifier(d)
                 && !is_import_clause(d)

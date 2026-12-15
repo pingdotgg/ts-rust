@@ -941,9 +941,9 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
         }
 
         // Try to get name from the type's symbol
-        let symbol = self.tp.checker.ty(t).symbol();
-        if symbol.is_some() && self.tp.checker.sym(symbol).declarations.len() == 1 {
-            let decl = self.tp.checker.sym(symbol).declarations[0];
+        let symbol = t.symbol();
+        if symbol.is_some() && symbol.declarations().len() == 1 {
+            let decl = symbol.declarations()[0];
             let hoist_name = if decl.kind() == SyntaxKind::InterfaceDeclaration {
                 decl.name().text().to_string()
             } else if decl.parent().is_some()
@@ -992,7 +992,7 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
         t: TypeId,
         ctx: &ProcessingContext,
     ) -> Result<(Node, bool), String> {
-        let flags = self.tp.checker.ty(t).flags();
+        let flags = t.flags();
 
         // Primitive types
         let primitive = [
@@ -1015,19 +1015,19 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
 
         // Literal types
         if flags.intersects(TypeFlags::STRING_LITERAL)
-            && let Some(LiteralValue::String(val)) = self.tp.checker.ty(t).as_literal_type().value()
+            && let Some(LiteralValue::String(val)) = t.as_literal_type().value()
         {
             let literal = self.f.new_string_literal(val.as_str(), TokenFlags::NONE);
             return Ok((self.create_api_call("Literal", &[literal]), true));
         }
         if flags.intersects(TypeFlags::NUMBER_LITERAL) {
-            let text = self.tp.checker.ty(t).as_literal_type().string();
+            let text = t.as_literal_type().string();
             let literal = self.f.new_numeric_literal(text, TokenFlags::NONE);
             return Ok((self.create_api_call("Literal", &[literal]), true));
         }
         if flags.intersects(TypeFlags::BOOLEAN_LITERAL) {
             let is_true = matches!(
-                self.tp.checker.ty(t).as_literal_type().value(),
+                t.as_literal_type().value(),
                 Some(LiteralValue::Bool(true))
             );
             let keyword = if is_true {
@@ -1041,13 +1041,13 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
 
         // Union types
         if flags.intersects(TypeFlags::UNION) {
-            let types = self.tp.checker.ty(t).types().to_vec();
+            let types = t.types().to_vec();
             return self.process_union_type(&types, ctx);
         }
 
         // Intersection types
         if flags.intersects(TypeFlags::INTERSECTION) {
-            let types = self.tp.checker.ty(t).types().to_vec();
+            let types = t.types().to_vec();
             return self.process_intersection_type(&types, ctx);
         }
 
@@ -1063,7 +1063,7 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
 
         // Object types
         if flags.intersects(TypeFlags::OBJECT) {
-            let symbol = self.tp.checker.ty(t).symbol();
+            let symbol = t.symbol();
             if symbol.is_some() {
                 let type_name = self.tp.checker.symbol_to_string(symbol);
                 if type_name == "Date" {
@@ -1088,7 +1088,7 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
     ) -> Result<(Node, bool), String> {
         // Check if all members are literals (V3 optimization)
         let all_literals = types.iter().all(|&t| {
-            self.tp.checker.ty(t).flags().intersects(
+            t.flags().intersects(
                 TypeFlags::STRING_LITERAL | TypeFlags::NUMBER_LITERAL | TypeFlags::BOOLEAN_LITERAL,
             )
         });
@@ -1215,11 +1215,8 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
             let prop_name = self.tp.checker.symbol_to_string(prop);
             let prop_type = self.tp.checker.get_type_of_symbol_exported(prop);
 
-            let is_optional = self
-                .tp
-                .checker
-                .sym(prop)
-                .flags
+            let is_optional = prop
+                .flags()
                 .intersects(SymbolFlags::OPTIONAL);
 
             let schema_expr = if is_optional {
@@ -1257,7 +1254,7 @@ impl<'f, 'a, 'c> StructuralSchemaGen<'f, 'a, 'c> {
         let mut records: Vec<(Node, Node)> = Vec::new();
         for &info in index_infos.iter() {
             let (key_type, value_type) = {
-                let info = self.tp.checker.index_info(info);
+                let info = info;
                 (info.key_type, info.value_type)
             };
 

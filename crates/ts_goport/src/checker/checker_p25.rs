@@ -2,301 +2,168 @@ use crate::prelude::*;
 use smallvec::SmallVec;
 
 // PORT: cross-file decisions for this range.
-// - Go `*TypeAlias` parameters and returns that store or create an alias are
-//   `Option<Rc<TypeAlias>>` (the `Type::alias` field type).
-// - The cache key functions `getTypeInstantiationKey` and
-//   `getConditionalTypeKey` only read the alias, so they take
-//   `Option<&TypeAlias>` (pass `alias.as_deref()`). They are free functions
-//   because they only hash ids.
-// - Go `*ConditionalRoot` is `Rc<RefCell<ConditionalRoot>>` (see types.rs), so
-//   `get_conditional_type` takes it by value (a cloned `Rc`).
+// - Go `map[CacheHashKey]*Type` of each target (`ObjectType.instantiations`,
+//   `TypeAliasLinks.instantiations`, `ConditionalRoot.instantiations`) is
+//   one map of the checker: `Checker::instantiations` with
+//   `instantiation_key(target, key)`.
 
 impl Checker {
-    /// Go `t.AsObjectType().instantiations` (nil is `None`). An interface or
-    /// tuple keeps the map in `InterfaceType`, any other object type in
-    /// `object_type_instantiations` (see `ObjectType`).
-    pub fn object_instantiations(&self, t: TypeId) -> Option<&InstantiationMap> {
-        let data = &self.ty(t).data;
-        if let Some(d) = data.as_interface_type() {
-            return d.instantiations.as_ref();
-        }
-        match data.as_object_type()?.instantiations {
-            InstantiationMapId::NIL => None,
-            id => Some(&self.object_type_instantiations[id.0 as usize]),
-        }
-    }
-
-    /// Go `t.AsObjectType().instantiations`, made first when it is nil.
-    pub fn object_instantiations_mut(&mut self, t: TypeId) -> &mut InstantiationMap {
-        if self.ty(t).data.as_interface_type().is_some() {
-            return self
-                .ty_mut(t)
-                .as_interface_type_mut()
-                .instantiations
-                .get_or_insert_with(InstantiationMap::default);
-        }
-        let mut id = self.ty(t).as_object_type().instantiations;
-        if id == InstantiationMapId::NIL {
-            id = InstantiationMapId(
-                u32::try_from(self.object_type_instantiations.len())
-                    .expect("instantiation map overflow"),
-            );
-            self.object_type_instantiations
-                .push(InstantiationMap::default());
-            self.ty_mut(t).as_object_type_mut().instantiations = id;
-        }
-        &mut self.object_type_instantiations[id.0 as usize]
-    }
-
     // Go: checker/checker.go:22830 getObjectTypeInstantiation
     pub fn get_object_type_instantiation(
         &mut self,
         t: TypeId,
         m: MapperId,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
-        let (t_object_flags, declaration) = {
-            let ty = self.ty(t);
-            let t_object_flags = ty.object_flags;
-            let declaration = if t_object_flags.intersects(ObjectFlags::REFERENCE) {
-                // Deferred type reference
-                ty.as_type_reference().node
-            } else if t_object_flags.intersects(ObjectFlags::INSTANTIATION_EXPRESSION_TYPE) {
-                ty.as_instantiation_expression_type().node
-            } else {
-                self.sym(ty.symbol).declarations[0]
-            };
-            (t_object_flags, declaration)
+        let t_object_flags = t.object_flags();
+        let declaration = if t_object_flags.intersects(
+            // Deferred type reference
+            ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE,
+        ) {
+            t.node()
+        } else {
+            t.symbol().declarations()[0]
         };
         let links = self.type_node_links.get(declaration);
-        let resolved_type = links.resolved_type;
-        // PORT: Go tells a nil `outerTypeParameters` (not computed) from an
-        // empty one (computed, none in scope). `None` is Go nil, so an empty
-        // list is also cached and the scope and reference walk runs once per
-        // declaration, as in Go.
-        // PERF (instfast1): the cached list is read in place. An empty list
-        // (about 65% of the calls on T3 server) returns at once. Another list
-        // is detached (an arena list) or copied (an inline list) into `buf`,
-        // so no `SharedList` copy moves through the stack. An owned list (a
-        // multi-program process) is cloned. Go computes the target first;
-        // that is only reads, so here it waits until the list is known.
-        let mut buf = SharedListBuf::<TypeId>::default();
-        let owned: SharedList<TypeId>;
-        let outer_type_parameters: &[TypeId] = match &links.outer_type_parameters {
-            Some(list) if list.is_empty() => return t,
-            Some(list) => match list.detach(&mut buf) {
-                Some(items) => items,
-                None => {
-                    owned = list.clone();
-                    &owned
-                }
-            },
-            None => {
-                let target = self.object_instantiation_target(t, t_object_flags, resolved_type);
-                // The first time an anonymous type is instantiated we compute and store a list of the type
-                // parameters that are in scope (and therefore potentially referenced). For type literals that
-                // aren't the right hand side of a generic type alias declaration we optimize by reducing the
-                // set of type parameters to those that are possibly referenced in the literal.
-                let mut type_parameters =
-                    self.get_outer_type_parameters(declaration, true /*includeThisTypes*/);
-                if self.ty(target).alias.type_arguments().is_empty() {
-                    if t_object_flags.intersects(
-                        ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE,
-                    ) {
-                        type_parameters = type_parameters
-                            .into_iter()
-                            .filter(|&tp| {
-                                self.is_type_parameter_possibly_referenced(tp, declaration)
-                            })
-                            .collect();
-                    } else {
-                        let target_symbol = self.ty(target).symbol;
-                        if self
-                            .sym(target_symbol)
-                            .flags
-                            .intersects(SymbolFlags::METHOD | SymbolFlags::TYPE_LITERAL)
-                        {
-                            let t_symbol = self.ty(t).symbol;
-                            let declarations = self.sym(t_symbol).declarations.clone();
-                            type_parameters = type_parameters
-                                .into_iter()
-                                .filter(|&tp| {
-                                    declarations
-                                        .iter()
-                                        .any(|&d| self.is_type_parameter_possibly_referenced(tp, d))
-                                })
-                                .collect();
-                        }
-                    }
-                }
-                let list: SharedList<TypeId> = type_parameters.into();
-                self.type_node_links.get(declaration).outer_type_parameters = Some(list.clone());
-                if list.is_empty() {
-                    return t;
-                }
-                owned = list;
-                &owned
-            }
+        let mut outer_type_parameters = links.outer_type_parameters;
+        let target = if t_object_flags.intersects(ObjectFlags::REFERENCE) {
+            // Deferred type reference
+            links.resolved_type
+        } else if t_object_flags.intersects(ObjectFlags::INSTANTIATED) {
+            t.target()
+        } else {
+            t
         };
-        let target = self.object_instantiation_target(t, t_object_flags, resolved_type);
+        if outer_type_parameters.is_nil() {
+            // The first time an anonymous type is instantiated we compute and store a list of the type
+            // parameters that are in scope (and therefore potentially referenced). For type literals that
+            // aren't the right hand side of a generic type alias declaration we optimize by reducing the
+            // set of type parameters to those that are possibly referenced in the literal.
+            let mut type_parameters =
+                self.get_outer_type_parameters(declaration, true /*includeThisTypes*/);
+            if target.alias().type_arguments().is_empty() {
+                if t_object_flags.intersects(
+                    ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE,
+                ) {
+                    type_parameters
+                        .retain(|&tp| self.is_type_parameter_possibly_referenced(tp, declaration));
+                } else if target
+                    .symbol()
+                    .flags()
+                    .intersects(SymbolFlags::METHOD | SymbolFlags::TYPE_LITERAL)
+                {
+                    let declarations = t.symbol().declarations();
+                    type_parameters.retain(|&tp| {
+                        declarations
+                            .iter()
+                            .any(|&d| self.is_type_parameter_possibly_referenced(tp, d))
+                    });
+                }
+            }
+            // An empty list is not nil, so the walk runs once per declaration.
+            outer_type_parameters = self.list_non_nil(&type_parameters);
+            self.type_node_links.get(declaration).outer_type_parameters = outer_type_parameters;
+        }
+        if outer_type_parameters.is_empty() {
+            return t;
+        }
         // We are instantiating an anonymous type that has one or more type parameters in scope. Apply the
         // mapper to the type parameters to produce the effective list of type arguments, and compute the
         // instantiation cache key from the type IDs of the type arguments.
-        // PORT: the type arguments stay on the stack, because a cache hit only
-        // hashes them. `t` is an object type (the one caller,
-        // `instantiate_type_worker`, tests it), so Go `t.Mapper()` is its
-        // object mapper.
-        let t_mapper = self.ty(t).as_object_type().mapper;
-        let mut type_arguments: SmallVec<[TypeId; 8]> =
-            SmallVec::with_capacity(outer_type_parameters.len());
-        for &tp in outer_type_parameters {
-            type_arguments.push(self.map_type_with_composite_mapper(tp, t_mapper, m));
-        }
-        // PORT: Go `c.instantiateTypeAlias(t.alias, m)` when `alias` is nil.
-        // PERF: the instantiated alias type arguments go into a stack list,
-        // and the key hashes the alias symbol and that list. The owned `Vec`
-        // and the `Rc<TypeAlias>` are made only on a cache miss, because a
-        // hit never uses them. `instantiate_types_into` makes the same
-        // `instantiate_type` calls in the same order as `instantiate_types`.
-        let mut instantiated_alias_type_arguments: SmallVec<[TypeId; 8]> = SmallVec::new();
-        let instantiated_alias_symbol: Option<SymbolId> = if alias.is_none() {
-            self.ty(t).alias.clone().map(|t_alias| {
-                self.instantiate_types_into(
-                    &t_alias.type_arguments,
-                    m,
-                    &mut instantiated_alias_type_arguments,
-                );
-                t_alias.symbol
-            })
+        let t_mapper = t.mapper();
+        let type_arguments: SmallVec<[TypeId; 8]> = outer_type_parameters
+            .iter()
+            .map(|&tp| self.map_type_with_composite_mapper(tp, t_mapper, m))
+            .collect();
+        // Go `c.instantiateTypeAlias(t.alias, m)` when `alias` is nil. The
+        // alias itself is made only on a cache miss.
+        let mut alias_symbol = alias.symbol();
+        let mut alias_type_arguments: SmallVec<[TypeId; 8]> = SmallVec::new();
+        if alias.is_nil() {
+            alias_symbol = t.alias().symbol();
+            self.instantiate_types_into(
+                &t.alias().type_arguments(),
+                m,
+                &mut alias_type_arguments,
+            );
         } else {
-            None
-        };
-        let key_alias = match &alias {
-            Some(a) => Some((a.symbol, a.type_arguments.as_slice())),
-            None => instantiated_alias_symbol
-                .map(|symbol| (symbol, instantiated_alias_type_arguments.as_slice())),
-        };
-        let key = type_instantiation_key_parts(
-            &self.symbols,
-            &type_arguments,
-            key_alias,
-            t_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE),
+            alias_type_arguments.extend_from_slice(&alias.type_arguments());
+        }
+        let key_alias = alias_symbol
+            .get()
+            .map(|symbol| (symbol, &alias_type_arguments[..]));
+        let key = instantiation_key(
+            target.bits(),
+            type_instantiation_key_parts(
+                &type_arguments,
+                key_alias,
+                t_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE),
+            ),
         );
-        let mut result = match self.object_instantiations(target) {
-            Some(instantiations) => instantiations.get(&key).copied().unwrap_or_default(),
-            None => {
-                let target_alias = self.ty(target).alias.clone();
-                let target_key = get_type_instantiation_key(
-                    &self.symbols,
-                    outer_type_parameters,
-                    target_alias.as_deref(),
-                    false,
-                );
-                let instantiations = self.object_instantiations_mut(target);
-                instantiations.insert(target_key, target);
-                instantiations.get(&key).copied().unwrap_or_default()
-            }
+        if let Some(&result) = self.instantiations.get(&key) {
+            return result;
+        }
+        // Go adds the target as the instantiation with its own type
+        // parameters when it makes the map.
+        let own_key = instantiation_key(
+            target.bits(),
+            get_type_instantiation_key(&outer_type_parameters, target.alias(), false),
+        );
+        self.instantiations.insert(own_key, target);
+        if key == own_key {
+            return target;
+        }
+        let new_alias = if alias.is_nil() && alias_symbol.is_some() {
+            TypeAliasId::new(&self.heap, alias_symbol, self.list(&alias_type_arguments))
+        } else {
+            alias
         };
-        if result.is_nil() {
-            let new_alias = alias.or_else(|| {
-                instantiated_alias_symbol.map(|symbol| {
-                    Rc::new(TypeAlias {
-                        symbol,
-                        type_arguments: instantiated_alias_type_arguments.into_vec(),
-                    })
-                })
-            });
-            let type_arguments = SharedList::from(&type_arguments[..]);
-            // The mapper keeps the cached list itself (no copy), as Go keeps
-            // the slice. A detached list is read again from the links.
-            let sources = match self
-                .type_node_links
-                .get(declaration)
-                .outer_type_parameters
-                .clone()
-            {
-                Some(list) => list,
-                None => unreachable!("outer type parameters are cached above"),
-            };
-            let mut new_mapper = self.new_type_mapper_shared(sources, type_arguments.clone());
-            let target_object_flags = self.ty(target).object_flags;
-            if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) && m.is_some() {
-                new_mapper = self.combine_type_mappers(new_mapper, m);
-            }
-            if target_object_flags.intersects(ObjectFlags::REFERENCE) {
-                let t_target = self.ty(t).target();
-                let t_node = self.ty(t).as_type_reference().node;
-                result =
-                    self.create_deferred_type_reference(t_target, t_node, new_mapper, new_alias);
-            } else if target_object_flags.intersects(ObjectFlags::MAPPED) {
-                result = self.instantiate_mapped_type(target, new_mapper, new_alias);
-            } else {
-                result = self.instantiate_anonymous_type(target, new_mapper, new_alias);
-            }
-            self.object_instantiations_mut(target).insert(key, result);
-            if self
-                .ty(result)
-                .flags
-                .intersects(TypeFlags::OBJECT_FLAGS_TYPE)
-                && !self
-                    .ty(result)
-                    .object_flags
-                    .intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED)
-            {
-                // if `result` is one of the object types we tried to make (it may not be, due to how `instantiateMappedType` works), we can carry forward the type variable containment check from the input type arguments
-                let result_could_contain_object_flags = type_arguments
-                    .iter()
-                    .any(|&a| self.could_contain_type_variables(a));
-                if !self
-                    .ty(result)
-                    .object_flags
-                    .intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED)
-                {
-                    if self.ty(result).object_flags.intersects(
-                        ObjectFlags::MAPPED | ObjectFlags::ANONYMOUS | ObjectFlags::REFERENCE,
-                    ) {
-                        let extra = if result_could_contain_object_flags {
+        let mut new_mapper =
+            self.new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
+        let target_object_flags = target.object_flags();
+        if target_object_flags.intersects(ObjectFlags::SINGLE_SIGNATURE_TYPE) && m.is_some() {
+            new_mapper = self.combine_type_mappers(new_mapper, m);
+        }
+        let result = if target_object_flags.intersects(ObjectFlags::REFERENCE) {
+            self.create_deferred_type_reference(t.target(), t.node(), new_mapper, new_alias)
+        } else if target_object_flags.intersects(ObjectFlags::MAPPED) {
+            self.instantiate_mapped_type(target, new_mapper, new_alias)
+        } else {
+            self.instantiate_anonymous_type(target, new_mapper, new_alias)
+        };
+        self.instantiations.insert(key, result);
+        if result.flags().intersects(TypeFlags::OBJECT_FLAGS_TYPE)
+            && !result
+                .object_flags()
+                .intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED)
+        {
+            // if `result` is one of the object types we tried to make (it may not be, due to how `instantiateMappedType` works), we can carry forward the type variable containment check from the input type arguments
+            let could_contain = type_arguments
+                .iter()
+                .any(|&a| self.could_contain_type_variables(a));
+            let object_flags = result.object_flags();
+            if !object_flags.intersects(ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED) {
+                let extra = if object_flags.intersects(
+                    ObjectFlags::MAPPED | ObjectFlags::ANONYMOUS | ObjectFlags::REFERENCE,
+                ) {
+                    ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED
+                        | if could_contain {
                             ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES
                         } else {
                             ObjectFlags::NONE
-                        };
-                        self.ty_mut(result).object_flags |=
-                            ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED | extra;
-                    } else {
-                        // If none of the type arguments for the outer type parameters contain type variables, it follows
-                        // that the instantiated type doesn't reference type variables.
-                        // Intrinsics have `CouldContainTypeVariablesComputed` pre-set, so this should only cover unions and intersections resulting from `instantiateMappedType`
-                        let extra = if !result_could_contain_object_flags {
-                            ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED
-                        } else {
-                            ObjectFlags::NONE
-                        };
-                        self.ty_mut(result).object_flags |= extra;
-                    }
-                }
+                        }
+                } else if !could_contain {
+                    // If none of the type arguments for the outer type parameters contain type variables, it follows
+                    // that the instantiated type doesn't reference type variables.
+                    // Intrinsics have `CouldContainTypeVariablesComputed` pre-set, so this should only cover unions and intersections resulting from `instantiateMappedType`
+                    ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED
+                } else {
+                    ObjectFlags::NONE
+                };
+                result.set_object_flags(object_flags | extra);
             }
         }
         result
-    }
-
-    /// The `target` of Go `getObjectTypeInstantiation`: the resolved type
-    /// of a deferred type reference's node, the target of an instantiated
-    /// type, else `t` itself.
-    #[inline(always)]
-    fn object_instantiation_target(
-        &self,
-        t: TypeId,
-        t_object_flags: ObjectFlags,
-        resolved_type: TypeId,
-    ) -> TypeId {
-        if t_object_flags.intersects(ObjectFlags::REFERENCE) {
-            // Deferred type reference
-            resolved_type
-        } else if t_object_flags.intersects(ObjectFlags::INSTANTIATED) {
-            self.ty(t).target()
-        } else {
-            t
-        }
     }
 
     // Go: checker/checker.go:22929 isTypeParameterPossiblyReferenced
@@ -305,9 +172,9 @@ impl Checker {
         // between the node and the type parameter declaration, if the node contains actual references to the
         // type parameter, or if the node contains type queries that we can't prove couldn't contain references to the type parameter,
         // we consider the type parameter possibly referenced.
-        let tp_symbol = self.ty(tp).symbol;
-        if tp_symbol.is_some() && self.sym(tp_symbol).declarations.len() == 1 {
-            let container = self.sym(tp_symbol).declarations[0].parent();
+        let tp_symbol = tp.symbol();
+        if tp_symbol.is_some() && tp_symbol.declarations().len() == 1 {
+            let container = tp_symbol.declarations()[0].parent();
             let mut n = node;
             while n != container {
                 if n.is_nil()
@@ -329,13 +196,13 @@ impl Checker {
     fn contains_reference_p25(&mut self, tp: TypeId, node: Node) -> bool {
         match node.kind() {
             SyntaxKind::ThisType => {
-                return self.ty(tp).as_type_parameter().is_this_type;
+                return tp.as_type_parameter().is_this_type();
             }
             SyntaxKind::TypeReference => {
                 // use worker because we're looking for === equality
-                if !self.ty(tp).as_type_parameter().is_this_type
+                if !tp.as_type_parameter().is_this_type()
                     && node.type_arguments().is_empty()
-                    && self.get_symbol_from_type_reference(node) == self.ty(tp).symbol
+                    && self.get_symbol_from_type_reference(node) == tp.symbol()
                 {
                     return true;
                 }
@@ -345,17 +212,17 @@ impl Checker {
                 let first_identifier = get_first_identifier(entity_name);
                 if !is_this_identifier(first_identifier) {
                     let first_identifier_symbol = self.get_resolved_symbol(first_identifier);
-                    let tp_symbol = self.ty(tp).symbol;
-                    let tp_declaration = self.sym(tp_symbol).declarations[0]; // There is exactly one declaration, otherwise `containsReference` is not called
+                    let tp_symbol = tp.symbol();
+                    let tp_declaration = tp_symbol.declarations()[0]; // There is exactly one declaration, otherwise `containsReference` is not called
                     let tp_scope = if is_type_parameter_declaration(tp_declaration) {
                         tp_declaration.parent() // Type parameter is a regular type parameter, e.g. foo<T>
-                    } else if self.ty(tp).as_type_parameter().is_this_type {
+                    } else if tp.as_type_parameter().is_this_type() {
                         tp_declaration // Type parameter is the this type, and its declaration is the class declaration.
                     } else {
                         Node::NIL
                     };
                     if tp_scope.is_some() {
-                        let declarations = self.sym(first_identifier_symbol).declarations.clone();
+                        let declarations = first_identifier_symbol.declarations();
                         return declarations
                             .iter()
                             .any(|&d| is_node_descendant_of(d, tp_scope))
@@ -390,12 +257,12 @@ impl Checker {
         &mut self,
         t: TypeId,
         m: MapperId,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
         let mut m = m;
         let mut alias = alias;
-        let t_object_flags = self.ty(t).object_flags;
-        let t_symbol = self.ty(t).symbol;
+        let t_object_flags = t.object_flags();
+        let t_symbol = t.symbol();
         let result = self.new_object_type(
             t_object_flags.without(
                 ObjectFlags::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED
@@ -405,39 +272,39 @@ impl Checker {
         );
         if t_object_flags.intersects(ObjectFlags::MAPPED) {
             // Go: checker/checker.go:22988
-            let declaration = self.ty(t).as_mapped_type().declaration();
-            self.ty_mut(result)
-                .as_mapped_type_mut()
+            let declaration = t.as_mapped_type().declaration();
+            result
+                .as_mapped_type()
                 .set_declaration(declaration);
             // C.f. instantiateSignature
             let orig_type_parameter = self.get_type_parameter_from_mapped_type(t);
             let fresh_type_parameter = self.clone_type_parameter(orig_type_parameter);
-            self.ty_mut(result).as_mapped_type_mut().type_parameter = fresh_type_parameter;
+            result.as_mapped_type().set_type_parameter(fresh_type_parameter);
             let simple = self.new_simple_type_mapper(orig_type_parameter, fresh_type_parameter);
             m = self.combine_type_mappers(simple, m);
-            self.ty_mut(fresh_type_parameter)
-                .as_type_parameter_mut()
-                .mapper = m;
+            fresh_type_parameter
+                .as_type_parameter()
+                .set_mapper(m);
         } else if t_object_flags.intersects(ObjectFlags::INSTANTIATION_EXPRESSION_TYPE) {
-            let node = self.ty(t).as_instantiation_expression_type().node;
-            self.ty_mut(result)
-                .as_instantiation_expression_type_mut()
-                .node = node;
+            let node = t.as_instantiation_expression_type().node();
+            result
+                .as_instantiation_expression_type()
+                .set_node(node);
         }
-        if alias.is_none() {
-            let t_alias = self.ty(t).alias.clone();
+        if alias.is_nil() {
+            let t_alias = t.alias();
             alias = self.instantiate_type_alias(t_alias, m);
         }
-        self.ty_mut(result).alias = alias.clone();
-        if let Some(a) = &alias {
+        result.set_alias(alias.clone());
+        if let a = &alias {
             if !a.type_arguments.is_empty() {
                 let flags = self.get_propagating_flags_of_types(&a.type_arguments, TypeFlags::NONE);
-                self.ty_mut(result).object_flags |= flags;
+                result.set_object_flags(result.object_flags() | flags);
             }
         }
-        let d = self.ty_mut(result).as_object_type_mut();
-        d.target = t;
-        d.mapper = m;
+        let d = result.as_object_type();
+        d.set_target(t);
+        d.set_mapper(m);
         result
     }
 
@@ -447,7 +314,7 @@ impl Checker {
         t: TypeId,
         mapper: MapperId,
         for_constraint: bool,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
         self.get_conditional_type_instantiation_combined(
             t,
@@ -467,47 +334,29 @@ impl Checker {
         m1: MapperId,
         m2: MapperId,
         for_constraint: bool,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
-        let root = self.ty(t).as_conditional_type().root.clone();
-        // PORT: the root's outer type parameters never change after it is
-        // created. The shared list clone copies no elements, and the mapping
-        // can reenter this root, so no borrow is held across it.
-        let outer_type_parameters = root.borrow().outer_type_parameters.clone();
+        let root = t.as_conditional_type().root();
+        let outer_type_parameters = root.outer_type_parameters();
         if !outer_type_parameters.is_empty() {
             // We are instantiating a conditional type that has one or more type parameters in scope. Apply the
             // mapper to the type parameters to produce the effective list of type arguments, and compute the
             // instantiation cache key from the type IDs of the type arguments.
-            // PORT: the type arguments stay on the stack, because a cache hit
-            // only hashes them.
-            let mut type_arguments: SmallVec<[TypeId; 8]> =
-                SmallVec::with_capacity(outer_type_parameters.len());
-            for &tp in outer_type_parameters.iter() {
-                type_arguments.push(self.map_type_with_composite_mapper(tp, m1, m2));
-            }
-            let key = get_conditional_type_key(
-                &self.symbols,
-                &type_arguments,
-                alias.as_deref(),
-                for_constraint,
+            let type_arguments: SmallVec<[TypeId; 8]> = outer_type_parameters
+                .iter()
+                .map(|&tp| self.map_type_with_composite_mapper(tp, m1, m2))
+                .collect();
+            let key = instantiation_key(
+                root.bits(),
+                get_conditional_type_key(&type_arguments, alias, for_constraint),
             );
-            let mut result = root
-                .borrow()
-                .instantiations
-                .as_ref()
-                .and_then(|instantiations| instantiations.get(&key).copied())
-                .unwrap_or_default();
+            let mut result = self.instantiations.get(&key).copied().unwrap_or_default();
             if result.is_nil() {
-                // PORT: the mapper keeps the root's list, so a miss copies
-                // only the type arguments.
-                let new_mapper = self.new_type_mapper_shared(
-                    outer_type_parameters,
-                    SharedList::from(&type_arguments[..]),
-                );
-                let check_type = root.borrow().check_type;
-                let is_distributive = root.borrow().is_distributive;
+                let new_mapper = self
+                    .new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
+                let check_type = root.check_type();
                 let mut distribution_type = TypeId::NIL;
-                if is_distributive {
+                if root.is_distributive() {
                     let mapped = self.get_mapped_type(check_type, new_mapper);
                     distribution_type = self.get_reduced_type(mapped);
                 }
@@ -516,27 +365,27 @@ impl Checker {
                 // result is (A extends U ? X : Y) | (B extends U ? X : Y).
                 if distribution_type.is_some()
                     && check_type != distribution_type
-                    && self
-                        .ty(distribution_type)
-                        .flags
+                    && distribution_type
+                        .flags()
                         .intersects(TypeFlags::UNION | TypeFlags::NEVER)
                 {
                     result = self.map_type_with_alias(
                         distribution_type,
                         &mut |c: &mut Checker, t: TypeId| -> TypeId {
                             let prepended = c.prepend_type_mapping(check_type, t, new_mapper);
-                            c.get_conditional_type(root.clone(), prepended, for_constraint, None)
+                            c.get_conditional_type(
+                                root,
+                                prepended,
+                                for_constraint,
+                                TypeAliasId::NIL,
+                            )
                         },
                         alias,
                     );
                 } else {
-                    result =
-                        self.get_conditional_type(root.clone(), new_mapper, for_constraint, alias);
+                    result = self.get_conditional_type(root, new_mapper, for_constraint, alias);
                 }
-                root.borrow_mut()
-                    .instantiations
-                    .get_or_insert_with(InstantiationMap::default)
-                    .insert(key, result);
+                self.instantiations.insert(key, result);
             }
             return result;
         }
@@ -545,21 +394,20 @@ impl Checker {
 
     // Go: checker/checker.go:23044 cloneTypeParameter
     pub fn clone_type_parameter(&mut self, tp: TypeId) -> TypeId {
-        let symbol = self.ty(tp).symbol;
+        let symbol = tp.symbol();
         let result = self.new_type_parameter(symbol);
-        self.ty_mut(result).as_type_parameter_mut().target = tp;
+        result.as_type_parameter().set_target(tp);
         result
     }
 
     // Go: checker/checker.go:23050 getHomomorphicTypeVariable
     pub fn get_homomorphic_type_variable(&mut self, t: TypeId) -> TypeId {
         let constraint_type = self.get_constraint_type_from_mapped_type(t);
-        if self.ty(constraint_type).flags.intersects(TypeFlags::INDEX) {
-            let index_target = self.ty(constraint_type).as_index_type().target;
+        if constraint_type.flags().intersects(TypeFlags::INDEX) {
+            let index_target = constraint_type.as_index_type().target();
             let type_variable = self.get_actual_type_variable(index_target);
-            if self
-                .ty(type_variable)
-                .flags
+            if type_variable
+                .flags()
                 .intersects(TypeFlags::TYPE_PARAMETER)
             {
                 return type_variable;
@@ -573,7 +421,7 @@ impl Checker {
         &mut self,
         t: TypeId,
         m: MapperId,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
         // For a homomorphic mapped type { [P in keyof T]: X }, where T is some type variable, the mapping
         // operation depends on T as follows:
@@ -618,7 +466,7 @@ impl Checker {
         type_variable: TypeId,
         m: MapperId,
     ) -> TypeId {
-        let s_flags = self.ty(s).flags;
+        let s_flags = s.flags();
         if !s_flags.intersects(
             TypeFlags::ANY_OR_UNKNOWN
                 | TypeFlags::INSTANTIABLE_NON_PRIMITIVE
@@ -629,7 +477,7 @@ impl Checker {
         {
             return s;
         }
-        if self.ty(t).as_mapped_type().declaration_name_type().is_nil() {
+        if t.as_mapped_type().declaration_name_type().is_nil() {
             if self.is_array_type(s)
                 || s_flags.intersects(TypeFlags::ANY)
                     && self.find_resolution_cycle_start_index(
@@ -652,7 +500,7 @@ impl Checker {
             }
         }
         let prepended = self.prepend_type_mapping(type_variable, s, m);
-        self.instantiate_anonymous_type(t, prepended, None)
+        self.instantiate_anonymous_type(t, prepended, TypeAliasId::NIL)
     }
 
     // Go: checker/checker.go:23106 hasArrayOrTypeTypeConstraint
@@ -706,8 +554,8 @@ impl Checker {
         //   type Keys<T> = { [K in keyof T]: K };
         //   type Foo<T extends any[]> = Keys<[string, string, ...T, string]>; // ["0", "1", ...Keys<T>, number]
         //
-        let element_infos = self.target_tuple_type(tuple_type).element_infos.clone();
-        let fixed_length = self.target_tuple_type(tuple_type).fixed_length;
+        let element_infos = tuple_type.target_tuple_type().element_infos.clone();
+        let fixed_length = tuple_type.target_tuple_type().fixed_length;
         let mut fixed_mapper = m;
         if fixed_length != 0 {
             fixed_mapper = self.prepend_type_mapping(type_variable, tuple_type, m);
@@ -752,7 +600,7 @@ impl Checker {
             }
             new_element_types[i] = mapped;
         }
-        let tuple_readonly = self.target_tuple_type(tuple_type).readonly;
+        let tuple_readonly = tuple_type.target_tuple_type().readonly;
         let mapped_modifiers = self.get_mapped_type_modifiers(mapped_type);
         let new_readonly = get_modified_readonly_state(tuple_readonly, mapped_modifiers);
         if new_element_types.contains(&self.error_type) {
@@ -771,7 +619,7 @@ impl Checker {
     ) -> TypeId {
         let type_parameter = self.get_type_parameter_from_mapped_type(t);
         let template_mapper = self.append_type_mapping(m, type_parameter, key);
-        let mapped_target = self.ty(t).as_mapped_type().object.target;
+        let mapped_target = t.as_mapped_type().target();
         let template_source = if mapped_target.is_some() {
             mapped_target
         } else {
@@ -809,19 +657,19 @@ pub fn get_modified_readonly_state(state: bool, modifiers: MappedTypeModifiers) 
 impl Checker {
     // Go: checker/checker.go:23196 getTypeParameterFromMappedType
     pub fn get_type_parameter_from_mapped_type(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).as_mapped_type().type_parameter.is_nil() {
-            let declaration = self.ty(t).as_mapped_type().declaration();
+        if t.as_mapped_type().type_parameter().is_nil() {
+            let declaration = t.as_mapped_type().declaration();
             let symbol = self.get_symbol_of_declaration(declaration.type_parameter());
             let type_parameter = self.get_declared_type_of_type_parameter(symbol);
-            self.ty_mut(t).as_mapped_type_mut().type_parameter = type_parameter;
+            t.as_mapped_type().set_type_parameter(type_parameter);
         }
-        self.ty(t).as_mapped_type().type_parameter
+        t.as_mapped_type().type_parameter()
     }
 
     // Go: checker/checker.go:23204 getConstraintTypeFromMappedType
     // PERF: the cached path reads the mapped data once.
     pub fn get_constraint_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
-        let constraint_type = self.ty(t).as_mapped_type().constraint_type;
+        let constraint_type = t.as_mapped_type().constraint_type();
         if constraint_type.is_some() {
             return constraint_type;
         }
@@ -833,10 +681,10 @@ impl Checker {
             self.error_type
         };
         // constvar1: the constraint can write the field first.
-        let old = self.ty(t).as_mapped_type().constraint_type;
+        let old = t.as_mapped_type().constraint_type();
         self.const_type_variable_memo
             .overwrite(old.is_some() && old != constraint_type);
-        self.ty_mut(t).as_mapped_type_mut().constraint_type = constraint_type;
+        t.as_mapped_type().set_constraint_type(constraint_type);
         constraint_type
     }
 
@@ -845,8 +693,8 @@ impl Checker {
     // the mapped data once on the cached path.
     pub fn get_name_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         let (name_type_node, name_type, mapper) = {
-            let m = self.ty(t).as_mapped_type();
-            (m.declaration_name_type(), m.name_type, m.object.mapper)
+            let m = t.as_mapped_type();
+            (m.declaration_name_type(), m.name_type(), m.mapper)
         };
         if name_type_node.is_nil() {
             return TypeId::NIL;
@@ -856,14 +704,14 @@ impl Checker {
         }
         let type_from_node = self.get_type_from_type_node(name_type_node);
         let name_type = self.instantiate_type(type_from_node, mapper);
-        self.ty_mut(t).as_mapped_type_mut().name_type = name_type;
+        t.as_mapped_type().set_name_type(name_type);
         name_type
     }
 
     // Go: checker/checker.go:23223 getTemplateTypeFromMappedType
     pub fn get_template_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).as_mapped_type().template_type.is_nil() {
-            let declaration = self.ty(t).as_mapped_type().declaration();
+        if t.as_mapped_type().template_type().is_nil() {
+            let declaration = t.as_mapped_type().declaration();
             let template_type = if declaration.type_().is_some() {
                 let type_from_node = self.get_type_from_type_node(declaration.type_());
                 let is_optional = self
@@ -871,14 +719,14 @@ impl Checker {
                     .intersects(MappedTypeModifiers::INCLUDE_OPTIONAL);
                 let with_optionality =
                     self.add_optionality_ex(type_from_node /*isProperty*/, true, is_optional);
-                let mapper = self.ty(t).as_mapped_type().object.mapper;
+                let mapper = t.as_mapped_type().mapper();
                 self.instantiate_type(with_optionality, mapper)
             } else {
                 self.error_type
             };
-            self.ty_mut(t).as_mapped_type_mut().template_type = template_type;
+            t.as_mapped_type().set_template_type(template_type);
         }
-        self.ty(t).as_mapped_type().template_type
+        t.as_mapped_type().template_type()
     }
 
     // Go: checker/checker.go:23235 isMappedTypeWithKeyofConstraintDeclaration
@@ -890,7 +738,7 @@ impl Checker {
 
     // Go: checker/checker.go:23240 getConstraintDeclarationForMappedType
     pub fn get_constraint_declaration_for_mapped_type(&self, t: TypeId) -> Node {
-        self.ty(t)
+        t
             .as_mapped_type()
             .declaration()
             .type_parameter()
@@ -911,7 +759,7 @@ impl Checker {
             TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE,
             false,
             &mut |c: &mut Checker, t: TypeId| {
-                let target_mapper = c.ty(target_type).mapper();
+                let target_mapper = target_type.mapper();
                 let type_parameter = c.get_type_parameter_from_mapped_type(target_type);
                 let mapper = c.append_type_mapping(target_mapper, type_parameter, t);
                 mapped_keys.push(c.instantiate_type(name_type, mapper));
@@ -932,16 +780,15 @@ impl Checker {
             let key_type = self.get_literal_type_from_property(prop, include, false);
             cb(self, key_type);
         }
-        if self.ty(t).flags.intersects(TypeFlags::ANY) {
+        if t.flags().intersects(TypeFlags::ANY) {
             let string_type = self.string_type;
             cb(self, string_type);
         } else {
             for info in self.get_index_infos_of_type(t) {
-                let key_type = self.index_info(info).key_type;
+                let key_type = info.key_type();
                 if !strings_only
-                    || self
-                        .ty(key_type)
-                        .flags
+                    || key_type
+                        .flags()
                         .intersects(TypeFlags::STRING | TypeFlags::TEMPLATE_LITERAL)
                 {
                     cb(self, key_type);
@@ -952,19 +799,18 @@ impl Checker {
 
     // Go: checker/checker.go:23268 instantiateReverseMappedType
     pub fn instantiate_reverse_mapped_type(&mut self, t: TypeId, m: MapperId) -> TypeId {
-        let r_mapped_type = self.ty(t).as_reverse_mapped_type().mapped_type;
-        let r_constraint_type = self.ty(t).as_reverse_mapped_type().constraint_type;
-        let r_source = self.ty(t).as_reverse_mapped_type().source;
+        let r_mapped_type = t.as_reverse_mapped_type().mapped_type();
+        let r_constraint_type = t.as_reverse_mapped_type().constraint_type();
+        let r_source = t.as_reverse_mapped_type().source();
         let inner_mapped_type = self.instantiate_type(r_mapped_type, m);
-        if !self
-            .ty(inner_mapped_type)
-            .object_flags
+        if !inner_mapped_type
+            .object_flags()
             .intersects(ObjectFlags::MAPPED)
         {
             return t;
         }
         let inner_index_type = self.instantiate_type(r_constraint_type, m);
-        if !self.ty(inner_index_type).flags.intersects(TypeFlags::INDEX) {
+        if !inner_index_type.flags().intersects(TypeFlags::INDEX) {
             return t;
         }
         let source = self.instantiate_type(r_source, m);
@@ -983,15 +829,12 @@ impl Checker {
     // Go: checker/checker.go:23286 instantiateTypeAlias
     pub fn instantiate_type_alias(
         &mut self,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
         m: MapperId,
-    ) -> Option<Rc<TypeAlias>> {
+    ) -> TypeAliasId {
         let alias = alias?;
         let type_arguments = self.instantiate_types(&alias.type_arguments, m);
-        Some(Rc::new(TypeAlias {
-            symbol: alias.symbol,
-            type_arguments,
-        }))
+        TypeAliasId::new(&self.heap, alias.symbol, self.list(&type_arguments))
     }
 
     // Go: checker/checker.go:23293 instantiateTypes
@@ -1196,7 +1039,7 @@ impl Checker {
                 {
                     let symbol = self.get_symbol_of_declaration(parent);
                     let declared = self.get_declared_type_of_class_or_interface(symbol);
-                    let this_type = self.ty(declared).as_interface_type().this_type;
+                    let this_type = declared.as_interface_type().this_type();
                     return if this_type.is_some() {
                         this_type
                     } else {
@@ -1237,12 +1080,12 @@ impl Checker {
             let sym = node.symbol();
             let resolved = if sym.is_nil() || {
                 let members = self.get_members_of_symbol(sym);
-                self.symbols.len(members) == 0 && alias.is_none()
+                members.len() == 0 && alias.is_nil()
             } {
                 self.empty_type_literal_type
             } else {
                 let t = self.new_object_type(ObjectFlags::ANONYMOUS, node.symbol());
-                self.ty_mut(t).alias = alias;
+                t.set_alias(alias);
                 t
             };
             self.type_node_links.get(node).resolved_type = resolved;
@@ -1308,9 +1151,9 @@ impl Checker {
                     let mut b = String::new();
                     b.push_str(INTERNAL_SYMBOL_NAME_PREFIX);
                     b.push('@');
-                    b.push_str(&self.sym(symbol).name);
+                    b.push_str(&symbol.name());
                     b.push('@');
-                    b.push_str(&get_symbol_id(&self.symbols, symbol).to_string());
+                    b.push_str(&get_symbol_id(symbol).to_string());
                     unique_type = self.new_unique_es_symbol_type(symbol, &b);
                     self.unique_es_symbol_types.insert(symbol, unique_type);
                 }
@@ -1350,15 +1193,15 @@ impl Checker {
 
     // Go: checker/checker.go:23546 getDistributedTypeParameter
     pub fn get_distributed_type_parameter(&mut self, node: Node, t: TypeId) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::TYPE_PARAMETER)
-            && !self.ty(t).as_type_parameter().is_distributed
+        if t.flags().intersects(TypeFlags::TYPE_PARAMETER)
+            && !t.as_type_parameter().is_distributed()
         {
             let mut n = node.parent();
             while n.is_some() && !is_statement(n) {
                 if is_conditional_type_node(n) {
                     let check_type_node = n.check_type();
                     if is_simple_identifier_type_reference(check_type_node)
-                        && self.get_symbol_from_type_reference(check_type_node) == self.ty(t).symbol
+                        && self.get_symbol_from_type_reference(check_type_node) == t.symbol()
                     {
                         // If node is contained in a distributive conditional type for the given type parameter,
                         // return the distributed form of the type parameter.
@@ -1373,24 +1216,24 @@ impl Checker {
 
     // Go: checker/checker.go:23561 getDistributedTypeFromTypeParameter
     pub fn get_distributed_type_from_type_parameter(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).as_type_parameter().distributed_type.is_nil() {
-            let symbol = self.ty(t).symbol;
+        if t.as_type_parameter().distributed_type().is_nil() {
+            let symbol = t.symbol();
             let distributed_type = self.new_type_parameter(symbol);
-            self.ty_mut(t).as_type_parameter_mut().distributed_type = distributed_type;
-            let tp = self.ty_mut(distributed_type).as_type_parameter_mut();
-            tp.is_distributed = true;
-            tp.constraint = t;
+            t.as_type_parameter().set_distributed_type(distributed_type);
+            let tp = distributed_type.as_type_parameter();
+            tp.set_is_distributed(true);
+            tp.set_constraint(t);
         }
-        self.ty(t).as_type_parameter().distributed_type
+        t.as_type_parameter().distributed_type()
     }
 
     // Go: checker/checker.go:23571 getNonDistributedTypeParameter
     // PORT: a Go package function; a `Checker` method here because it reads
     // the type arena.
     pub fn get_non_distributed_type_parameter(&self, t: TypeId) -> TypeId {
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_distributed {
-            return ty.as_type_parameter().constraint;
+        let ty = t;
+        if ty.flags().intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_distributed() {
+            return ty.as_type_parameter().constraint();
         }
         t
     }
@@ -1455,7 +1298,7 @@ impl Checker {
                                     return self.get_type_alias_instantiation(
                                         record_symbol,
                                         &[index_type, value_type],
-                                        None,
+                                        TypeAliasId::NIL,
                                     );
                                 }
                             }
@@ -1546,7 +1389,7 @@ impl Checker {
             if result.is_nil() {
                 result = self.new_symbol_ex(SymbolFlags::TYPE_ALIAS, text, CheckFlags::UNRESOLVED);
                 self.unresolved_symbols.insert(path, result);
-                self.sym_mut(result).parent = parent_symbol;
+                result.set_parent(parent_symbol);
                 let unresolved_type = self.unresolved_type;
                 self.type_alias_links.get(result).declared_type = unresolved_type;
             }
@@ -1557,11 +1400,11 @@ impl Checker {
 
     // Go: checker/checker.go:23701 getSymbolPath
     pub fn get_symbol_path(&self, symbol: SymbolId) -> String {
-        let parent = self.sym(symbol).parent;
+        let parent = symbol.parent();
         if parent.is_some() {
-            return format!("{}.{}", self.get_symbol_path(parent), self.sym(symbol).name);
+            return format!("{}.{}", self.get_symbol_path(parent), symbol.name());
         }
-        self.sym(symbol).name.to_string()
+        symbol.name().to_string()
     }
 
     // Go: checker/checker.go:23708 getTypeReferenceType
@@ -1569,7 +1412,7 @@ impl Checker {
         if symbol == self.unknown_symbol {
             return self.error_type;
         }
-        let flags = self.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE) {
             return self.get_type_from_class_or_interface_reference(node, symbol);
         }
@@ -1597,8 +1440,7 @@ impl Checker {
     ) -> TypeId {
         let merged = self.get_merged_symbol(symbol);
         let t = self.get_declared_type_of_class_or_interface(merged);
-        let type_parameters = self
-            .ty(t)
+        let type_parameters = t
             .as_interface_type()
             .local_type_parameters()
             .to_vec();
@@ -1655,7 +1497,7 @@ impl Checker {
                     t,
                     node,
                     MapperId::NIL, /*mapper*/
-                    None,          /*alias*/
+                    TypeAliasId::NIL,          /*alias*/
                 );
             }
             // In a type reference, the outer type parameters of the referenced class or interface are automatically
@@ -1671,7 +1513,7 @@ impl Checker {
             // PORT: the arguments stay on the stack; `create_type_reference_ex`
             // copies them only on a cache miss.
             // PERF: copy loops, not `from_slice` (memmove and memcpy calls).
-            let outer_type_parameters = self.ty(t).as_interface_type().outer_type_parameters();
+            let outer_type_parameters = t.as_interface_type().outer_type_parameters();
             let mut type_arguments: SmallVec<[TypeId; 8]> =
                 SmallVec::with_capacity(outer_type_parameters.len() + local_type_arguments.len());
             type_arguments.extend(outer_type_parameters.iter().copied());

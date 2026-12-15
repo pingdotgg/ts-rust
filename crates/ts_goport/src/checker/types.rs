@@ -161,9 +161,8 @@ pub struct ExportTypeLinks {
 #[derive(Clone, Default)]
 pub struct TypeAliasLinks {
     pub declared_type: TypeId,
-    pub type_parameters: Vec<TypeId>, // Type parameters of type alias (undefined if non-generic)
-    // PORT: Go nil map (non-generic alias) is `None`.
-    pub instantiations: Option<InstantiationMap>, // Instantiations of generic type alias (undefined if non-generic)
+    pub type_parameters: List<TypeId>, // Type parameters of type alias (undefined if non-generic)
+    // PORT: Go `instantiations` is in `Checker::instantiations`.
     pub is_constructor_declared_property: bool,
 }
 
@@ -280,7 +279,7 @@ pub struct SymbolNodeLinks {
 #[derive(Clone, Debug, Default)]
 pub struct TypeNodeLinks {
     pub resolved_type: TypeId, // Resolved type associated with node
-    pub outer_type_parameters: Option<List<TypeId>>, // Outer type parameters of anonymous object type. None until computed, like Go nil.
+    pub outer_type_parameters: List<TypeId>, // Outer type parameters of anonymous object type. Nil until computed.
     /// PERF: memo of the `getConditionalFlowTypeOfType` parent walk from this
     /// node (AST facts only, see `Checker::get_conditional_flow_type_of_type`).
     /// False until `flow_steps` is computed.

@@ -396,10 +396,10 @@ fn mapper_can_be_hoisted(
 
 // Go: rules/redundant_map_error.go allSymbolDeclarationsInsideNode
 fn all_symbol_declarations_inside_node(c: &Checker, symbol: SymbolId, node: Node) -> bool {
-    if symbol.is_nil() || node.is_nil() || c.sym(symbol).declarations.is_empty() {
+    if symbol.is_nil() || node.is_nil() || symbol.declarations().is_empty() {
         return false;
     }
-    for &declaration in c.sym(symbol).declarations.iter() {
+    for &declaration in symbol.declarations().iter() {
         if declaration.is_nil() || !is_node_descendant_of(declaration, node) {
             return false;
         }
@@ -412,7 +412,7 @@ fn all_symbol_declarations_outside_node(c: &Checker, symbol: SymbolId, node: Nod
     if symbol.is_nil() || node.is_nil() {
         return false;
     }
-    for &declaration in c.sym(symbol).declarations.iter() {
+    for &declaration in symbol.declarations().iter() {
         if declaration.is_some() && is_node_descendant_of(declaration, node) {
             return false;
         }

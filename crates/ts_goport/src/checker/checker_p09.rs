@@ -115,9 +115,9 @@ impl Checker {
                     )
                     .is_nil()
         {
-            let t_symbol = self.ty(t).symbol;
-            debug_assert!(self.sym(t_symbol).flags.intersects(SymbolFlags::CONST_ENUM));
-            let const_enum_declaration = self.sym(t_symbol).value_declaration;
+            let t_symbol = t.symbol();
+            debug_assert!(t_symbol.flags().intersects(SymbolFlags::CONST_ENUM));
+            let const_enum_declaration = t_symbol.value_declaration();
             // PORT: Go `c.program.GetProjectReferenceFromOutputDts(file.Path())` is a
             // Program method, ported as a free function; `Path()` reads the
             // `SourceFileInfo.path` field.
@@ -165,7 +165,7 @@ impl Checker {
         } else {
             construct_signature
         };
-        if signature.is_nil() || self.sig(signature).type_parameters.is_empty() {
+        if signature.is_nil() || signature.type_parameters().is_empty() {
             return t;
         }
         let contextual_type =
@@ -184,7 +184,7 @@ impl Checker {
             false, /*allowMembers*/
         );
         if contextual_signature.is_nil()
-            || !self.sig(contextual_signature).type_parameters.is_empty()
+            || !contextual_signature.type_parameters().is_empty()
         {
             return t;
         }
@@ -208,7 +208,7 @@ impl Checker {
             }
         }
         if return_signature.is_some()
-            && self.sig(return_signature).type_parameters.is_empty()
+            && return_signature.type_parameters().is_empty()
             && !self
                 .inference_context(context)
                 .inferences
@@ -217,7 +217,7 @@ impl Checker {
         {
             // Instantiate the signature with its own type parameters as type arguments, possibly
             // renaming the type parameters to ensure they have unique names.
-            let signature_type_parameters = self.sig(signature).type_parameters.clone();
+            let signature_type_parameters = signature.type_parameters();
             let unique_type_parameters =
                 self.get_unique_type_parameters(context, &signature_type_parameters);
             let instantiated_signature = self
@@ -348,7 +348,7 @@ impl Checker {
         let mut new_type_parameters: Vec<TypeId> = Vec::new();
         let mut result: Vec<TypeId> = Vec::with_capacity(type_parameters.len());
         for &tp in type_parameters {
-            let name = self.sym(self.ty(tp).symbol).name.clone();
+            let name = tp.symbol().name();
             let inferred_type_parameters = self
                 .inference_context(context)
                 .inferred_type_parameters()
@@ -361,9 +361,9 @@ impl Checker {
                 let new_name = self.get_unique_type_parameter_name(&combined, &name);
                 let symbol = self.new_symbol(SymbolFlags::TYPE_PARAMETER, &new_name);
                 let new_type_parameter = self.new_type_parameter(symbol);
-                self.ty_mut(new_type_parameter)
-                    .as_type_parameter_mut()
-                    .target = tp;
+                new_type_parameter
+                    .as_type_parameter()
+                    .set_target(tp);
                 old_type_parameters.push(tp);
                 new_type_parameters.push(new_type_parameter);
                 result.push(new_type_parameter);
@@ -374,7 +374,7 @@ impl Checker {
         if !new_type_parameters.is_empty() {
             let mapper = self.new_type_mapper(&old_type_parameters, &new_type_parameters);
             for &tp in &new_type_parameters {
-                self.ty_mut(tp).as_type_parameter_mut().mapper = mapper;
+                tp.as_type_parameter().set_mapper(mapper);
             }
         }
         result
@@ -384,7 +384,7 @@ impl Checker {
     pub fn has_type_parameter_by_name(&self, type_parameters: &[TypeId], name: &str) -> bool {
         type_parameters
             .iter()
-            .any(|&tp| self.sym(self.ty(tp).symbol).name == name)
+            .any(|&tp| tp.symbol().name() == name)
     }
 
     // Go: checker/checker.go:7915 getUniqueTypeParameterName
@@ -707,7 +707,7 @@ impl Checker {
             }
             return self.get_base_constructor_type_of_class(class_type);
         }
-        let this_type = self.ty(class_type).as_interface_type().this_type;
+        let this_type = class_type.as_interface_type().this_type();
         self.get_type_with_this_argument(base_class_type, this_type, false)
     }
 
@@ -791,7 +791,7 @@ impl Checker {
 
     // Go: checker/checker.go:8206 isTemplateLiteralContextualType
     pub fn is_template_literal_contextual_type(&mut self, t: TypeId) -> bool {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         flags.intersects(TypeFlags::STRING_LITERAL | TypeFlags::TEMPLATE_LITERAL)
             || flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE) && {
                 let constraint = self.get_base_constraint_of_type(t);
@@ -833,9 +833,9 @@ impl Checker {
                 && self.some_type(contextual_type, &mut |c: &mut Checker, t: TypeId| {
                     c.is_tuple_like_type(t)
                         || c.is_generic_mapped_type(t)
-                            && c.ty(t).as_mapped_type().name_type.is_nil()
+                            && t.as_mapped_type().name_type().is_nil()
                             && {
-                                let target = c.ty(t).as_mapped_type().object.target;
+                                let target = t.as_mapped_type().target();
                                 let base = if target.is_some() { target } else { t };
                                 c.get_homomorphic_type_variable(base).is_some()
                             }
@@ -944,14 +944,14 @@ impl Checker {
         let element_type;
         if !element_types.is_empty() {
             for i in 0..element_types.len() {
-                if element_infos[i].flags.intersects(ElementFlags::VARIADIC) {
+                if element_infos[i].flags().intersects(ElementFlags::VARIADIC) {
                     let e = element_types[i];
                     let indexed = self.get_indexed_access_type_or_undefined(
                         e,
                         self.number_type,
                         AccessFlags::NONE,
                         Node::NIL,
-                        None,
+                        TypeAliasId::NIL,
                     );
                     element_types[i] = if indexed.is_some() {
                         indexed
@@ -961,7 +961,7 @@ impl Checker {
                 }
             }
             element_type =
-                self.get_union_type_ex(&element_types, UnionReduction::SUBTYPE, None, TypeId::NIL);
+                self.get_union_type_ex(&element_types, UnionReduction::SUBTYPE, TypeAliasId::NIL, TypeId::NIL);
         } else {
             element_type = if self.strict_null_checks {
                 self.implicit_never_type
@@ -975,19 +975,18 @@ impl Checker {
 
     // Go: checker/checker.go:8301 createArrayLiteralType
     pub fn create_array_literal_type(&mut self, t: TypeId) -> TypeId {
-        if !self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE) {
+        if !t.object_flags().intersects(ObjectFlags::REFERENCE) {
             return t;
         }
         let key = CachedTypeKey {
             kind: CachedTypeKind::ARRAY_LITERAL_TYPE,
-            type_id: self.ty(t).id,
+            type_id: t.id(),
         };
         if let Some(&cached) = self.cached_types.get(&key) {
             return cached;
         }
         let literal_type = self.clone_type_reference(t);
-        self.ty_mut(literal_type).object_flags |=
-            ObjectFlags::ARRAY_LITERAL | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL;
+        literal_type.set_object_flags(literal_type.object_flags() | ObjectFlags::ARRAY_LITERAL | ObjectFlags::CONTAINS_OBJECT_OR_ARRAY_LITERAL);
         self.cached_types.insert(key, literal_type);
         literal_type
     }
@@ -1089,7 +1088,7 @@ impl Checker {
             effective_index_type,
             access_flags,
             node,
-            None,
+            TypeAliasId::NIL,
         );
         let indexed_access_type = if indexed.is_some() {
             indexed
@@ -1114,7 +1113,7 @@ impl Checker {
         let e = skip_parentheses(expr);
         if is_identifier(e) {
             let symbol = self.get_resolved_symbol(e);
-            if self.sym(symbol).flags.intersects(SymbolFlags::VARIABLE) {
+            if symbol.flags().intersects(SymbolFlags::VARIABLE) {
                 let mut child = expr;
                 let mut node = expr.parent();
                 while node.is_some() {
@@ -1163,12 +1162,12 @@ impl Checker {
 
     // Go: checker/checker.go:8418 checkIndexedAccessIndexType
     pub fn check_indexed_access_index_type(&mut self, t: TypeId, access_node: Node) -> TypeId {
-        if !self.ty(t).flags.intersects(TypeFlags::INDEXED_ACCESS) {
+        if !t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
             return t;
         }
         // Check if the index type is assignable to 'keyof T' for the object type.
-        let object_type = self.ty(t).as_indexed_access_type().object_type;
-        let index_type = self.ty(t).as_indexed_access_type().index_type;
+        let object_type = t.as_indexed_access_type().object_type();
+        let index_type = t.as_indexed_access_type().index_type();
         let has_number_index_info = self
             .get_index_info_of_type(object_type, self.number_type)
             .is_some();
@@ -1179,9 +1178,8 @@ impl Checker {
         }) {
             if access_node.kind() == SyntaxKind::ElementAccessExpression
                 && is_assignment_target(access_node)
-                && self
-                    .ty(object_type)
-                    .object_flags
+                && object_type
+                    .object_flags()
                     .intersects(ObjectFlags::MAPPED)
                 && self
                     .get_mapped_type_modifiers(object_type)
@@ -1231,7 +1229,7 @@ impl Checker {
         property_name: &str,
     ) -> SymbolId {
         let apparent_type = self.get_apparent_type(object_type);
-        let distributed = self.ty(apparent_type).distributed();
+        let distributed = apparent_type.distributed();
         for t in distributed {
             let prop = self.get_property_of_type(t, property_name);
             if prop.is_some() {
@@ -1273,9 +1271,8 @@ impl Checker {
         for i in 2..args.len() {
             self.check_expression_cached(args[i]);
         }
-        if self
-            .ty(specifier_type)
-            .flags
+        if specifier_type
+            .flags()
             .intersects(TypeFlags::NULLABLE)
             || !self.is_type_assignable_to(specifier_type, self.string_type)
         {
@@ -1385,7 +1382,7 @@ impl Checker {
             return self.void_type;
         }
         if is_new_expression(node) {
-            let declaration = self.sig(signature).declaration;
+            let declaration = signature.declaration();
             if declaration.is_some()
                 && !is_constructor_declaration(declaration)
                 && !is_construct_signature_declaration(declaration)
@@ -1408,9 +1405,8 @@ impl Checker {
         let return_type = self.get_return_type_of_signature(signature);
         // Treat any call to the global 'Symbol' function that is part of a const variable or readonly property
         // as a fresh unique symbol literal type.
-        if self
-            .ty(return_type)
-            .flags
+        if return_type
+            .flags()
             .intersects(TypeFlags::ES_SYMBOL_LIKE)
             && self.is_symbol_or_symbol_for_call(node)
         {
@@ -1421,7 +1417,7 @@ impl Checker {
         if is_call_expression(node)
             && node.question_dot_token().is_nil()
             && is_expression_statement(node.parent())
-            && self.ty(return_type).flags.intersects(TypeFlags::VOID)
+            && return_type.flags().intersects(TypeFlags::VOID)
             && self.get_type_predicate_of_signature(signature).is_some()
         {
             if !is_dotted_name(node.expression()) {
@@ -1456,14 +1452,13 @@ impl Checker {
 
     // Go: checker/checker.go:8568 checkDeprecatedSignature
     pub fn check_deprecated_signature(&mut self, sig: SignatureId, node: Node) {
-        if self
-            .sig(sig)
-            .flags
+        if sig
+            .flags()
             .intersects(SignatureFlags::IS_SIGNATURE_CANDIDATE_FOR_OVERLOAD_FAILURE)
         {
             return;
         }
-        let declaration = self.sig(sig).declaration;
+        let declaration = sig.declaration();
         if declaration.is_some() && self.is_deprecated_declaration(declaration) {
             let suggestion_node = self.get_deprecated_suggestion_node(node);
             let name =

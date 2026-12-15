@@ -95,9 +95,8 @@ fn simplify_class_declaration(
     mut class_decl: Node,
     symbol: SymbolId,
 ) -> Node {
-    let original_class_decl = c
-        .sym(symbol)
-        .declarations
+    let original_class_decl = symbol
+        .declarations()
         .iter()
         .copied()
         .find(|&d| is_class_like(d))
@@ -132,9 +131,8 @@ fn simplify_modifiers(
     is_decl_kind: fn(Node) -> bool,
     symbol: SymbolId,
 ) -> Node {
-    let decl_with_modifiers = c
-        .sym(symbol)
-        .declarations
+    let decl_with_modifiers = symbol
+        .declarations()
         .iter()
         .copied()
         .find(|&d| is_decl_kind(d))

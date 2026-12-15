@@ -1514,7 +1514,6 @@ impl View {
                 );
                 if module_symbol.is_some() {
                     let (module_id, _, ok) = try_get_module_id_and_file_name_of_module_symbol(
-                        &ch.symbols,
                         module_symbol,
                     );
                     if ok {
@@ -1532,7 +1531,6 @@ impl View {
                 let module_symbol = ch.get_symbol_at_location_exported(module_specifier);
                 if module_symbol.is_some() {
                     let (module_id, _, ok) = try_get_module_id_and_file_name_of_module_symbol(
-                        &ch.symbols,
                         module_symbol,
                     );
                     if ok {

@@ -35,8 +35,8 @@ impl Checker {
             self.undefined_type
         };
         if t == missing_or_undefined
-            || self.ty(t).flags.intersects(TypeFlags::UNION)
-                && self.ty(t).types()[0] == missing_or_undefined
+            || t.flags().intersects(TypeFlags::UNION)
+                && t.types()[0] == missing_or_undefined
         {
             return t;
         }
@@ -46,7 +46,7 @@ impl Checker {
     // Go: checker/checker.go:19086 getNullableType
     // Add undefined or null or both to a type if they are missing.
     pub fn get_nullable_type(&mut self, t: TypeId, flags: TypeFlags) -> TypeId {
-        let missing = (flags & !self.ty(t).flags) & (TypeFlags::UNDEFINED | TypeFlags::NULL);
+        let missing = (flags & !t.flags()) & (TypeFlags::UNDEFINED | TypeFlags::NULL);
         if missing.is_empty() {
             return t;
         } else if missing == TypeFlags::UNDEFINED {
@@ -84,7 +84,7 @@ impl Checker {
 
     // Go: checker/checker.go:19117 getDeclarationNodeFlagsFromSymbol
     pub fn get_declaration_node_flags_from_symbol(&mut self, s: SymbolId) -> NodeFlags {
-        let value_declaration = self.sym(s).value_declaration;
+        let value_declaration = s.value_declaration();
         if value_declaration.is_some() {
             return self.get_combined_node_flags_cached(value_declaration);
         }
@@ -171,9 +171,9 @@ impl Checker {
 
     // Go: checker/checker.go:19158 tryGetNameFromType
     pub fn try_get_name_from_type(&mut self, t: TypeId) -> (String, bool) {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
-            (self.ty(t).as_unique_es_symbol_type().name.clone(), true)
+            (t.as_unique_es_symbol_type().name(), true)
         } else if flags.intersects(TypeFlags::STRING_LITERAL) {
             let s = self.get_string_literal_value(t);
             (s, true)
@@ -283,29 +283,26 @@ impl Checker {
                 .get(as_symbol(r.target))
                 .declared_type
                 .is_some(),
-            TypeSystemPropertyName::RESOLVED_TYPE_ARGUMENTS => !self
-                .ty(as_type(r.target))
+            TypeSystemPropertyName::RESOLVED_TYPE_ARGUMENTS => !as_type(r.target)
                 .as_type_reference()
-                .resolved_type_arguments
+                .resolved_type_arguments()
                 .is_nil(),
             TypeSystemPropertyName::RESOLVED_BASE_TYPES => {
-                self.ty(as_type(r.target))
+                as_type(r.target)
                     .as_interface_type()
-                    .base_types_resolved
+                    .base_types_resolved()
             }
-            TypeSystemPropertyName::RESOLVED_BASE_CONSTRUCTOR_TYPE => self
-                .ty(as_type(r.target))
+            TypeSystemPropertyName::RESOLVED_BASE_CONSTRUCTOR_TYPE => as_type(r.target)
                 .as_interface_type()
-                .resolved_base_constructor_type
+                .resolved_base_constructor_type()
                 .is_some(),
             TypeSystemPropertyName::RESOLVED_RETURN_TYPE => match r.target {
-                TypeSystemEntity::Signature(s) => self.sig(s).resolved_return_type.is_some(),
+                TypeSystemEntity::Signature(s) => s.resolved_return_type().is_some(),
                 _ => panic!("interface conversion: TypeSystemEntity is not *Signature"),
             },
-            TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT => self
-                .ty(as_type(r.target))
+            TypeSystemPropertyName::RESOLVED_BASE_CONSTRAINT => as_type(r.target)
                 .as_constrained_type()
-                .resolved_base_constraint
+                .resolved_base_constraint()
                 .is_some(),
             TypeSystemPropertyName::INITIALIZER_IS_UNDEFINED => match r.target {
                 TypeSystemEntity::Node(n) => self
@@ -332,7 +329,7 @@ impl Checker {
 
     // Go: checker/checker.go:19258 reportCircularityError
     pub fn report_circularity_error(&mut self, symbol: SymbolId) -> TypeId {
-        let declaration = self.sym(symbol).value_declaration;
+        let declaration = symbol.value_declaration();
         // Check if variable has type annotation that circularly references the variable itself
         if declaration.is_some() {
             if declaration.type_().is_some() {
@@ -355,7 +352,7 @@ impl Checker {
                     args![name],
                 );
             }
-        } else if self.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        } else if symbol.flags().intersects(SymbolFlags::ALIAS) {
             let node = self.get_declaration_of_alias_symbol(symbol);
             if node.is_some() {
                 let name = self.symbol_to_string(symbol);
@@ -373,11 +370,10 @@ impl Checker {
     }
 
     // Go: checker/checker.go:19282 getPropertiesOfType
-    pub fn get_properties_of_type(&mut self, t: TypeId) -> SharedList<SymbolId> {
+    pub fn get_properties_of_type(&mut self, t: TypeId) -> List<SymbolId> {
         let t = self.get_reduced_apparent_type(t);
-        if self
-            .ty(t)
-            .flags
+        if t
+            .flags()
             .intersects(TypeFlags::UNION_OR_INTERSECTION)
         {
             return self.get_properties_of_union_or_intersection_type(t);
@@ -388,57 +384,53 @@ impl Checker {
     /// `get_properties_of_type(t).len()` without a copy of the list.
     pub fn get_properties_of_type_count(&mut self, t: TypeId) -> usize {
         let t = self.get_reduced_apparent_type(t);
-        if self
-            .ty(t)
-            .flags
+        if t
+            .flags()
             .intersects(TypeFlags::UNION_OR_INTERSECTION)
         {
             self.resolve_properties_of_union_or_intersection_type(t);
-            return self
-                .ty(t)
+            return t
                 .as_union_or_intersection_type()
-                .resolved_properties
+                .resolved_properties()
                 .len();
         }
-        if self.ty(t).flags.intersects(TypeFlags::OBJECT) {
+        if t.flags().intersects(TypeFlags::OBJECT) {
             return self.resolve_structured_type_members(t).properties.len();
         }
         0
     }
 
     // Go: checker/checker.go:19290 getPropertiesOfObjectType
-    pub fn get_properties_of_object_type(&mut self, t: TypeId) -> SharedList<SymbolId> {
-        if self.ty(t).flags.intersects(TypeFlags::OBJECT) {
+    pub fn get_properties_of_object_type(&mut self, t: TypeId) -> List<SymbolId> {
+        if t.flags().intersects(TypeFlags::OBJECT) {
             return self.resolve_structured_type_members(t).properties.clone();
         }
-        SharedList::default()
+        List::NIL
     }
 
     // Go: checker/checker.go:19297 getPropertiesOfUnionOrIntersectionType
     pub fn get_properties_of_union_or_intersection_type(
         &mut self,
         t: TypeId,
-    ) -> SharedList<SymbolId> {
+    ) -> List<SymbolId> {
         self.resolve_properties_of_union_or_intersection_type(t);
-        self.ty(t)
+        t
             .as_union_or_intersection_type()
-            .resolved_properties
-            .clone()
+            .resolved_properties()
     }
 
     /// The body of Go `getPropertiesOfUnionOrIntersectionType`. It stores the
     /// list in `resolved_properties`.
     fn resolve_properties_of_union_or_intersection_type(&mut self, t: TypeId) {
-        if self
-            .ty(t)
+        if t
             .as_union_or_intersection_type()
-            .resolved_properties
+            .resolved_properties()
             .is_nil()
         {
             let mut checked: FxHashSet<Name> = FxHashSet::default();
             let mut props: Vec<SymbolId> = Vec::new();
-            let t_flags = self.ty(t).flags;
-            for i in 0..self.ty(t).types().len() {
+            let t_flags = t.flags();
+            for i in 0..t.types().len() {
                 let current = self.type_at(t, i);
                 let current_props = self.get_properties_of_type(current);
                 // PORT: room for this constituent's properties up front. A
@@ -447,7 +439,7 @@ impl Checker {
                 checked.reserve(current_props.len());
                 props.reserve(current_props.len());
                 for prop in current_props {
-                    let prop_name = self.sym(prop).name.clone();
+                    let prop_name = prop.name();
                     if checked.insert(prop_name.clone()) {
                         // PORT: a `Name` key, so the lookups compare ids.
                         let combined_prop = self.get_property_of_union_or_intersection_type_key(
@@ -468,9 +460,9 @@ impl Checker {
                     break;
                 }
             }
-            self.ty_mut(t)
-                .as_union_or_intersection_type_mut()
-                .resolved_properties = SharedList::non_nil(&props);
+            t
+                .as_union_or_intersection_type()
+                .set_resolved_properties(self.list_non_nil(&props));
         }
     }
 
@@ -547,7 +539,7 @@ impl Checker {
     ) -> SymbolId {
         let name: TableKey<'a> = name.into();
         let t = self.get_reduced_apparent_type(t);
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::OBJECT) {
             // Go (#64475) reads the member with getMemberOfStructuredType and
             // the signatures with getSignaturesOfStructuredType. A type with a
@@ -567,14 +559,13 @@ impl Checker {
                 );
             };
             let members = resolved.members;
-            let mut symbol = self.symbols.get(members, name);
+            let mut symbol = members.get(name);
             if symbol.is_some() {
-                let t_symbol = self.ty(t).symbol;
+                let t_symbol = t.symbol();
                 if !include_type_only_members
                     && t_symbol.is_some()
-                    && self
-                        .sym(t_symbol)
-                        .flags
+                    && t_symbol
+                        .flags()
                         .intersects(SymbolFlags::VALUE_MODULE)
                     && self
                         .module_symbol_links
@@ -607,7 +598,7 @@ impl Checker {
                     return SymbolId::NIL;
                 }
             }
-            let resolved = self.ty(t).as_structured_type();
+            let resolved = t.as_structured_type();
             let call_count = resolved.call_signatures().len();
             let construct_count = resolved.construct_signatures().len();
             let function_type = if t == self.any_function_type {
@@ -673,7 +664,7 @@ impl Checker {
     #[inline(never)]
     fn augment_lookups_miss_partial(&mut self, t: TypeId, bits: (usize, usize)) -> bool {
         // The function type of checker.go:19329-19335.
-        let resolved = self.ty(t).as_structured_type();
+        let resolved = t.as_structured_type();
         let function_slot = if t == self.any_function_type {
             Some(AUGMENT_FUNCTION)
         } else if !resolved.call_signatures().is_empty() {
@@ -698,9 +689,9 @@ impl Checker {
             return false;
         }
         if self.augment_filters.of[slot] != g {
-            let ty = self.ty(g);
-            if ty.flags.intersects(TypeFlags::OBJECT)
-                && !ty.object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED)
+            let ty = g;
+            if ty.flags().intersects(TypeFlags::OBJECT)
+                && !ty.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
             {
                 return false;
             }
@@ -760,9 +751,9 @@ impl Checker {
     #[inline(never)]
     fn build_augment_filter(&mut self, g: TypeId) {
         let mut bits = [0u64; 4];
-        let ty = self.ty(g);
-        if ty.flags.intersects(TypeFlags::OBJECT) {
-            for (name, _) in self.symbols.iter_names(ty.as_structured_type().members) {
+        let ty = g;
+        if ty.flags().intersects(TypeFlags::OBJECT) {
+            for (name, _) in ty.as_structured_type().members().iter() {
                 let (a, b) = augment_filter_bits(&name);
                 bits[a >> 6] |= 1 << (a & 63);
                 bits[b >> 6] |= 1 << (b & 63);
@@ -825,7 +816,7 @@ impl Checker {
         &mut self,
         t: TypeId,
         kind: SignatureKind,
-    ) -> SharedList<SignatureId> {
+    ) -> List<SignatureId> {
         let reduced = self.get_reduced_apparent_type(t);
         self.get_signatures_of_structured_type(reduced, kind)
     }
@@ -835,15 +826,15 @@ impl Checker {
         &mut self,
         t: TypeId,
         kind: SignatureKind,
-    ) -> SharedList<SignatureId> {
-        let ty = self.ty(t);
-        if !ty.flags.intersects(TypeFlags::STRUCTURED_TYPE) {
-            return SharedList::default();
+    ) -> List<SignatureId> {
+        let ty = t;
+        if !ty.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
+            return List::NIL;
         }
         // PERF: Go reads a ready lazy member table first (#64475). A type
         // with one is not resolved, so a resolved type reads its members
         // here and the rest is out of line.
-        if !ty.object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED) {
+        if !ty.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
             return self.get_signatures_of_unresolved_structured_type(t, kind);
         }
         Self::signatures_of_resolved(ty.as_structured_type(), kind)
@@ -856,11 +847,11 @@ impl Checker {
         &mut self,
         t: TypeId,
         kind: SignatureKind,
-    ) -> SharedList<SignatureId> {
+    ) -> List<SignatureId> {
         if self.lazy_members {
             let lazy = crate::checker::lazy_members::opaque(
                 Self::lazy_signatures_of_structured_type
-                    as fn(&mut Self, TypeId, SignatureKind) -> Option<SharedList<SignatureId>>,
+                    as fn(&mut Self, TypeId, SignatureKind) -> Option<List<SignatureId>>,
             );
             if let Some(signatures) = lazy(self, t, kind) {
                 return signatures;
@@ -875,9 +866,9 @@ impl Checker {
     fn signatures_of_resolved(
         resolved: &StructuredType,
         kind: SignatureKind,
-    ) -> SharedList<SignatureId> {
+    ) -> List<SignatureId> {
         let Some(d) = &resolved.signatures_data else {
-            return SharedList::default();
+            return List::NIL;
         };
         let call_count = d.call_signature_count as usize;
         if kind == SignatureKind::CALL {
@@ -896,7 +887,7 @@ impl Checker {
         m: MapperId,
     ) -> Vec<SignatureId> {
         let t = self.get_reduced_apparent_type(t);
-        if !self.ty(t).flags.intersects(TypeFlags::STRUCTURED_TYPE) {
+        if !t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
             return Vec::new();
         }
         let resolved = self.resolve_structured_type_members(t);
@@ -908,29 +899,29 @@ impl Checker {
         };
         let mut result = Vec::with_capacity(range.len());
         for i in range {
-            let signature = self.ty(t).as_structured_type().signatures()[i];
+            let signature = t.as_structured_type().signatures()[i];
             result.push(self.instantiate_signature(signature, m));
         }
         result
     }
 
     // Go: checker/checker.go:19413 getIndexInfosOfType
-    pub fn get_index_infos_of_type(&mut self, t: TypeId) -> SharedList<IndexInfoId> {
+    pub fn get_index_infos_of_type(&mut self, t: TypeId) -> List<IndexInfoId> {
         let reduced = self.get_reduced_apparent_type(t);
         self.get_index_infos_of_structured_type(reduced)
     }
 
     // Go: checker/checker.go:19417 getIndexInfosOfStructuredType
-    pub fn get_index_infos_of_structured_type(&mut self, t: TypeId) -> SharedList<IndexInfoId> {
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::STRUCTURED_TYPE) {
+    pub fn get_index_infos_of_structured_type(&mut self, t: TypeId) -> List<IndexInfoId> {
+        let ty = t;
+        if ty.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
             // PERF: as in `get_signatures_of_structured_type`.
-            if !ty.object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED) {
+            if !ty.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
                 return self.get_index_infos_of_unresolved_structured_type(t);
             }
-            return ty.as_structured_type().index_infos_list();
+            return ty.as_structured_type().index_infos();
         }
-        SharedList::default()
+        List::NIL
     }
 
     /// `get_index_infos_of_structured_type` of a type whose members are not
@@ -939,11 +930,11 @@ impl Checker {
     fn get_index_infos_of_unresolved_structured_type(
         &mut self,
         t: TypeId,
-    ) -> SharedList<IndexInfoId> {
+    ) -> List<IndexInfoId> {
         if self.lazy_members {
             let lazy = crate::checker::lazy_members::opaque(
                 Self::lazy_index_infos_of_structured_type
-                    as fn(&mut Self, TypeId) -> Option<SharedList<IndexInfoId>>,
+                    as fn(&mut Self, TypeId) -> Option<List<IndexInfoId>>,
             );
             if let Some(index_infos) = lazy(self, t) {
                 return index_infos;
@@ -966,7 +957,7 @@ impl Checker {
     pub fn get_index_type_of_type(&mut self, t: TypeId, key_type: TypeId) -> TypeId {
         let info = self.get_index_info_of_type(t, key_type);
         if info.is_some() {
-            return self.index_info(info).value_type;
+            return info.value_type();
         }
         TypeId::NIL
     }
@@ -1013,7 +1004,7 @@ impl Checker {
         // stack.
         let mut applicable_infos: SmallVec<[IndexInfoId; 8]> = SmallVec::new();
         for &info in index_infos {
-            let info_key_type = self.index_info(info).key_type;
+            let info_key_type = info.key_type();
             if info_key_type == self.string_type {
                 string_index_info = info;
             } else if self.is_applicable_index_type(key_type, info_key_type) {
@@ -1039,8 +1030,8 @@ impl Checker {
                 let mut types: SmallVec<[TypeId; 8]> =
                     SmallVec::with_capacity(applicable_infos.len());
                 for &info in &applicable_infos {
-                    types.push(self.index_info(info).value_type);
-                    if !self.index_info(info).is_readonly {
+                    types.push(info.value_type());
+                    if !info.is_readonly() {
                         is_readonly = false;
                     }
                 }
@@ -1066,7 +1057,7 @@ impl Checker {
         }
         target == self.number_type
             && (source == self.numeric_string_type
-                || self.ty(source).flags.intersects(TypeFlags::STRING_LITERAL)
+                || source.flags().intersects(TypeFlags::STRING_LITERAL)
                     && is_numeric_literal_name(self.get_string_literal_value_ref(source)))
     }
 
@@ -1082,12 +1073,11 @@ impl Checker {
     // and the arena was read again.
     #[inline]
     pub fn resolve_structured_type_members(&mut self, t: TypeId) -> &StructuredType {
-        if self
-            .ty(t)
-            .object_flags
+        if t
+            .object_flags()
             .intersects(ObjectFlags::MEMBERS_RESOLVED)
         {
-            return self.ty(t).as_structured_type();
+            return t.as_structured_type();
         }
         self.resolve_structured_type_members_slow(t)
     }
@@ -1100,12 +1090,11 @@ impl Checker {
         &mut self,
         t: TypeId,
     ) -> Option<&StructuredType> {
-        if self
-            .ty(t)
-            .object_flags
+        if t
+            .object_flags()
             .intersects(ObjectFlags::MEMBERS_RESOLVED)
         {
-            return Some(self.ty(t).as_structured_type());
+            return Some(t.as_structured_type());
         }
         self.resolve_structured_type_members_unless_lazy_slow(t)
     }
@@ -1131,8 +1120,8 @@ impl Checker {
     /// The member resolution dispatch of `resolve_structured_type_members`.
     #[inline(never)]
     fn resolve_structured_type_members_slow(&mut self, t: TypeId) -> &StructuredType {
-        let flags = self.ty(t).flags;
-        let object_flags = self.ty(t).object_flags;
+        let flags = t.flags();
+        let object_flags = t.object_flags();
         if flags.intersects(TypeFlags::OBJECT) {
             if object_flags.intersects(ObjectFlags::REFERENCE) {
                 self.resolve_type_reference_members(t);
@@ -1165,7 +1154,7 @@ impl Checker {
         {
             self.empty_anonymous_resolves += 1;
         }
-        self.ty(t).as_structured_type()
+        t.as_structured_type()
     }
 
     // Go: checker/checker.go:19530 resolveClassOrInterfaceMembers
@@ -1183,12 +1172,10 @@ impl Checker {
         {
             return;
         }
-        let source = self.ty(t).target();
-        let type_parameters = self
-            .ty(source)
+        let source = t.target();
+        let type_parameters = source
             .as_interface_type()
-            .all_type_parameters
-            .clone();
+            .all_type_parameters();
         // One exact-size allocation: the arguments, then `t` as the `this`
         // argument when only that one is missing.
         let padded_type_arguments = {
@@ -1217,9 +1204,9 @@ impl Checker {
     ) {
         let mut mapper = MapperId::NIL;
         let mut members: SymbolTable;
-        let mut call_signatures: SharedList<SignatureId>;
-        let mut construct_signatures: SharedList<SignatureId>;
-        let mut index_infos: SharedList<IndexInfoId>;
+        let mut call_signatures: List<SignatureId>;
+        let mut construct_signatures: List<SignatureId>;
+        let mut index_infos: List<IndexInfoId>;
         let mut instantiated = false;
         let (
             declared_members,
@@ -1272,7 +1259,7 @@ impl Checker {
         if !base_types.is_empty() {
             if !instantiated {
                 // PORT: Go `maps.Clone(members)`; a nil map clones to nil.
-                members = self.symbols.clone_table(members);
+                members = members.copy(&self.heap);
             }
             let this_argument = type_arguments.last().copied().unwrap_or(TypeId::NIL);
             for base_type in base_types {
@@ -1287,36 +1274,36 @@ impl Checker {
                 }
                 let base_properties = self.get_properties_of_type(instantiated_base_type);
                 members = self.add_inherited_members(members, &base_properties);
-                call_signatures = SharedList::concat(
+                call_signatures = self.concat_lists(
                     call_signatures,
                     self.get_signatures_of_type(instantiated_base_type, SignatureKind::CALL),
                 );
-                construct_signatures = SharedList::concat(
+                construct_signatures = self.concat_lists(
                     construct_signatures,
                     self.get_signatures_of_type(instantiated_base_type, SignatureKind::CONSTRUCT),
                 );
-                let inherited_index_infos: SharedList<IndexInfoId> =
+                let inherited_index_infos: List<IndexInfoId> =
                     if instantiated_base_type != self.any_type {
                         self.get_index_infos_of_type(instantiated_base_type)
                     } else {
-                        SharedList::from(&[self.any_base_type_index_info][..])
+                        self.list(&[self.any_base_type_index_info][..])
                     };
                 let filtered: Vec<IndexInfoId> = inherited_index_infos
                     .iter()
                     .copied()
                     .filter(|&info| {
-                        let key_type = self.index_info(info).key_type;
+                        let key_type = info.key_type();
                         self.find_index_info(&index_infos, key_type).is_nil()
                     })
                     .collect();
-                index_infos = SharedList::concat(index_infos, SharedList::from(filtered));
+                index_infos = self.concat_lists(index_infos, self.list(&filtered));
             }
             let call_signature_count = call_signatures.len();
             self.set_structured_type_members_ex(
                 t,
                 members,
                 SymbolTable::NIL,
-                SharedList::concat(call_signatures, construct_signatures),
+                self.concat_lists(call_signatures, construct_signatures),
                 call_signature_count,
                 index_infos,
             );
@@ -1328,7 +1315,7 @@ impl Checker {
             t,
             members,
             instantiated_from,
-            SharedList::concat(call_signatures, construct_signatures),
+            self.concat_lists(call_signatures, construct_signatures),
             call_signature_count,
             index_infos,
         );
@@ -1339,10 +1326,10 @@ impl Checker {
     /// result is `values` itself, as Go returns the input slice.
     fn instantiate_shared_list<T: Copy + Default + PartialEq>(
         &mut self,
-        values: SharedList<T>,
+        values: List<T>,
         m: MapperId,
         instantiator: fn(&mut Checker, T, MapperId) -> T,
-    ) -> SharedList<T> {
+    ) -> List<T> {
         match self.instantiate_list_if_changed(&values, m, instantiator) {
             Some(list) => list.into(),
             None => values,
@@ -1359,7 +1346,7 @@ impl Type {
     /// PERF: no arena read and no call. `has_base_type` uses it on each
     /// step of its walk.
     #[inline(always)]
-    pub fn resolved_base_types(&self) -> Option<&SharedList<TypeId>> {
+    pub fn resolved_base_types(&self) -> Option<&List<TypeId>> {
         if !self
             .object_flags
             .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::TUPLE)
@@ -1381,7 +1368,7 @@ impl Type {
 impl Checker {
     pub fn find_index_info(&self, index_infos: &[IndexInfoId], key_type: TypeId) -> IndexInfoId {
         for &info in index_infos {
-            if self.index_info(info).key_type == key_type {
+            if info.key_type() == key_type {
                 return info;
             }
         }
@@ -1395,35 +1382,32 @@ impl Checker {
 
     /// Go `getBaseTypes` as a shared list: no element copy. `has_base_type`
     /// tries `Type::resolved_base_types` first; keep the two in sync.
-    pub fn get_base_types_shared(&mut self, t: TypeId) -> SharedList<TypeId> {
-        if !self
-            .ty(t)
-            .object_flags
+    pub fn get_base_types_shared(&mut self, t: TypeId) -> List<TypeId> {
+        if !t
+            .object_flags()
             .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::TUPLE)
         {
-            return SharedList::default();
+            return List::NIL;
         }
-        if !self.ty(t).as_interface_type().base_types_resolved {
+        if !t.as_interface_type().base_types_resolved() {
             if !self.push_type_resolution(
                 TypeSystemEntity::Type(t),
                 TypeSystemPropertyName::RESOLVED_BASE_TYPES,
             ) {
-                return self.ty(t).as_interface_type().resolved_base_types.clone();
+                return t.as_interface_type().resolved_base_types();
             }
-            let t_symbol = self.ty(t).symbol;
-            if self.ty(t).object_flags.intersects(ObjectFlags::TUPLE) {
+            let t_symbol = t.symbol();
+            if t.object_flags().intersects(ObjectFlags::TUPLE) {
                 let base = self.get_tuple_base_type(t);
-                self.ty_mut(t).as_interface_type_mut().resolved_base_types =
-                    SharedList::from(&[base][..]);
-            } else if self
-                .sym(t_symbol)
-                .flags
+                t.as_interface_type().set_resolved_base_types(self.list(&[base][..]));
+            } else if t_symbol
+                .flags()
                 .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
             {
-                if self.sym(t_symbol).flags.intersects(SymbolFlags::CLASS) {
+                if t_symbol.flags().intersects(SymbolFlags::CLASS) {
                     self.resolve_base_types_of_class(t);
                 }
-                if self.sym(t_symbol).flags.intersects(SymbolFlags::INTERFACE) {
+                if t_symbol.flags().intersects(SymbolFlags::INTERFACE) {
                     self.resolve_base_types_of_interface(t);
                 }
             } else {
@@ -1433,9 +1417,9 @@ impl Checker {
             // has nothing to report either way.
             if !self.pop_type_resolution()
                 && t_symbol.is_some()
-                && !self.sym(t_symbol).declarations.is_empty()
+                && !t_symbol.declarations().is_empty()
             {
-                let declarations = self.sym(t_symbol).declarations.clone();
+                let declarations = t_symbol.declarations();
                 for &declaration in declarations.iter() {
                     if is_class_declaration(declaration) || is_interface_declaration(declaration) {
                         self.report_circular_base_type(declaration, t);
@@ -1447,27 +1431,25 @@ impl Checker {
             // members partially resolved. Here we ensure any such partial resolution is reset.
             // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
             {
-                let object_flags = self
-                    .ty(t)
-                    .object_flags
+                let object_flags = t
+                    .object_flags()
                     .without(ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::WEAK_BITS);
-                self.ty_mut(t).object_flags = object_flags;
+                t.set_object_flags(object_flags);
             }
             self.drop_augment_filter_of(t);
-            self.ty_mut(t).as_interface_type_mut().base_types_resolved = true;
+            t.as_interface_type().set_base_types_resolved(true);
         }
-        self.ty(t).as_interface_type().resolved_base_types.clone()
+        t.as_interface_type().resolved_base_types()
     }
 
     // Go: checker/checker.go:19642 getTupleBaseType
     pub fn get_tuple_base_type(&mut self, t: TypeId) -> TypeId {
-        let type_parameters = self.ty(t).as_interface_type().type_parameters().to_vec();
-        let element_flags: Vec<ElementFlags> = self
-            .ty(t)
+        let type_parameters = t.as_interface_type().type_parameters().to_vec();
+        let element_flags: Vec<ElementFlags> = t
             .as_tuple_type()
-            .element_infos
+            .element_infos()
             .iter()
-            .map(|info| info.flags)
+            .map(|info| info.flags())
             .collect();
         let mut element_types: Vec<TypeId> = Vec::with_capacity(type_parameters.len());
         for (i, &tp) in type_parameters.iter().enumerate() {
@@ -1478,7 +1460,7 @@ impl Checker {
                 element_types.push(tp);
             }
         }
-        let readonly = self.ty(t).as_tuple_type().readonly;
+        let readonly = t.as_tuple_type().readonly();
         let element_type = self.get_union_type(&element_types);
         self.create_array_type_ex(element_type, readonly)
     }
@@ -1487,9 +1469,8 @@ impl Checker {
     pub fn resolve_base_types_of_class(&mut self, t: TypeId) {
         let base_constructor_type_of_class = self.get_base_constructor_type_of_class(t);
         let base_constructor_type = self.get_apparent_type(base_constructor_type_of_class);
-        if !self
-            .ty(base_constructor_type)
-            .flags
+        if !base_constructor_type
+            .flags()
             .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION | TypeFlags::ANY)
         {
             return;
@@ -1497,14 +1478,13 @@ impl Checker {
         let base_type_node = self.get_base_type_node_of_class(t);
         let base_type: TypeId;
         let mut original_base_type = TypeId::NIL;
-        let base_constructor_symbol = self.ty(base_constructor_type).symbol;
+        let base_constructor_symbol = base_constructor_type.symbol();
         if base_constructor_symbol.is_some() {
             original_base_type = self.get_declared_type_of_symbol(base_constructor_symbol);
         }
         if base_constructor_symbol.is_some()
-            && self
-                .sym(base_constructor_symbol)
-                .flags
+            && base_constructor_symbol
+                .flags()
                 .intersects(SymbolFlags::CLASS)
             && self.are_all_outer_type_parameters_applied(original_base_type)
         {
@@ -1515,9 +1495,8 @@ impl Checker {
                 base_type_node,
                 base_constructor_symbol,
             );
-        } else if self
-            .ty(base_constructor_type)
-            .flags
+        } else if base_constructor_type
+            .flags()
             .intersects(TypeFlags::ANY)
         {
             base_type = base_constructor_type;
@@ -1559,7 +1538,7 @@ impl Checker {
             return;
         }
         if t == reduced_base_type || self.has_base_type(reduced_base_type, t) {
-            let value_declaration = self.sym(self.ty(t).symbol).value_declaration;
+            let value_declaration = t.symbol().value_declaration();
             let type_string = self.type_to_string_exported(t);
             self.error(
                 value_declaration,
@@ -1568,15 +1547,14 @@ impl Checker {
             );
             return;
         }
-        self.ty_mut(t).as_interface_type_mut().resolved_base_types =
-            SharedList::from(&[reduced_base_type][..]);
+        t.as_interface_type().set_resolved_base_types(self.list(&[reduced_base_type][..]));
     }
 
     // Go: checker/checker.go:19703 getBaseTypeNodeOfClass
     // PORT: package-level Go function that reads type data, so it is a
     // `Checker` method.
     pub fn get_base_type_node_of_class(&self, t: TypeId) -> Node {
-        let decl = get_class_like_declaration_of_symbol(&self.symbols, self.ty(t).symbol);
+        let decl = get_class_like_declaration_of_symbol(t.symbol());
         if decl.is_some() {
             return get_class_extends_heritage_element(decl);
         }
@@ -1597,7 +1575,7 @@ impl Checker {
             .collect();
         let mut result = Vec::with_capacity(signatures.len());
         for sig in signatures {
-            if !self.sig(sig).type_parameters.is_empty() {
+            if !sig.type_parameters().is_empty() {
                 result.push(self.get_signature_instantiation(
                     sig,
                     &type_arguments,
@@ -1623,7 +1601,7 @@ impl Checker {
         let signatures = self.get_signatures_of_type(t, SignatureKind::CONSTRUCT);
         let mut result = Vec::new();
         for sig in signatures {
-            let type_parameters = self.sig(sig).type_parameters.clone();
+            let type_parameters = sig.type_parameters();
             if type_arg_count >= self.get_min_type_argument_count(&type_parameters)
                 && type_arg_count <= type_parameters.len() as i32
             {
@@ -1644,7 +1622,7 @@ impl Checker {
         // (`InferenceContext::inferred_type_parameters_origin`; 0 when empty).
         inferred_type_parameters_origin: u32,
     ) -> SignatureId {
-        let type_parameters = self.sig(sig).type_parameters.clone();
+        let type_parameters = sig.type_parameters();
         let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
         let filled = self.fill_missing_type_arguments(
             type_arguments,
@@ -1659,15 +1637,15 @@ impl Checker {
             let return_signature = self.get_single_call_or_construct_signature(return_type);
             if return_signature.is_some() {
                 let new_return_signature = self.clone_signature(return_signature);
-                let r = self.sig_mut(new_return_signature);
-                r.type_parameters = inferred_type_parameters.to_vec();
+                let r = new_return_signature;
+                r.set_type_parameters(inferred_type_parameters.to_vec());
                 r.type_parameters_origin = inferred_type_parameters_origin;
                 let new_return_type = self.get_or_create_type_from_signature(new_return_signature);
-                let instantiated_mapper = self.sig(instantiated_signature).mapper;
-                self.ty_mut(new_return_type).as_object_type_mut().mapper = instantiated_mapper;
+                let instantiated_mapper = instantiated_signature.mapper();
+                new_return_type.as_object_type().set_mapper(instantiated_mapper);
                 let new_instantiated_signature = self.clone_signature(instantiated_signature);
-                self.sig_mut(new_instantiated_signature)
-                    .resolved_return_type = new_return_type;
+                new_instantiated_signature
+                    .set_resolved_return_type(new_return_type);
                 return new_instantiated_signature;
             }
         }
@@ -1676,16 +1654,16 @@ impl Checker {
 
     // Go: checker/checker.go:19746 cloneSignature
     pub fn clone_signature(&mut self, sig: SignatureId) -> SignatureId {
-        let s = self.sig(sig);
-        let flags = s.flags & SignatureFlags::PROPAGATING_FLAGS;
-        let declaration = s.declaration;
-        let type_parameters = s.type_parameters.clone();
-        let this_parameter = s.this_parameter;
-        let parameters = s.parameters.clone();
-        let min_argument_count = s.min_argument_count;
-        let target = s.target;
-        let mapper = s.mapper;
-        let composite = s.composite.clone();
+        let s = sig;
+        let flags = s.flags() & SignatureFlags::PROPAGATING_FLAGS;
+        let declaration = s.declaration();
+        let type_parameters = s.type_parameters();
+        let this_parameter = s.this_parameter();
+        let parameters = s.parameters();
+        let min_argument_count = s.min_argument_count();
+        let target = s.target();
+        let mapper = s.mapper();
+        let composite = s.composite();
         let result = self.new_signature(
             flags,
             declaration,
@@ -1698,10 +1676,10 @@ impl Checker {
         );
         // Go shares the type parameter slice with the clone.
         let origin = self.share_type_parameters_origin(sig);
-        let r = self.sig_mut(result);
-        r.target = target;
-        r.mapper = mapper;
-        r.composite = composite;
+        let r = result;
+        r.set_target(target);
+        r.set_mapper(mapper);
+        r.set_composite(composite);
         r.type_parameters_origin = origin;
         result
     }
@@ -1750,10 +1728,10 @@ impl Checker {
 
     // Go: checker/checker.go:19772 getTypeParametersForMapper
     pub fn get_type_parameters_for_mapper(&mut self, sig: SignatureId) -> Vec<TypeId> {
-        let type_parameters = self.sig(sig).type_parameters.clone();
+        let type_parameters = sig.type_parameters();
         let mut result = Vec::with_capacity(type_parameters.len());
         for tp in type_parameters {
-            let mapper = self.ty(tp).mapper();
+            let mapper = tp.mapper();
             result.push(self.instantiate_type(tp, mapper));
         }
         result
@@ -1782,11 +1760,11 @@ impl Checker {
         kind: SignatureKind,
         allow_members: bool,
     ) -> SignatureId {
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::OBJECT) {
+        let ty = t;
+        if ty.flags().intersects(TypeFlags::OBJECT) {
             // PERF: a resolved type reads its members here; the rest is out
             // of line (with the switch on, the Go body of #64475).
-            if !ty.object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED) {
+            if !ty.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
                 return self.get_single_signature_of_unresolved(t, kind, allow_members);
             }
             return Self::single_signature_of_resolved(
@@ -1848,8 +1826,8 @@ impl Checker {
         // using the constructor keyword, and the other is declaring a bare construct signature in an
         // object type literal or interface (using the new keyword). Each way of declaring a constructor
         // will result in a different declaration kind.
-        if self.sig(sig).isolated_signature_type.is_nil() {
-            let declaration = self.sig(sig).declaration;
+        if sig.isolated_signature_type().is_nil() {
+            let declaration = sig.declaration();
             let kind = if declaration.is_some() {
                 declaration.kind()
             } else {
@@ -1875,14 +1853,14 @@ impl Checker {
             } else {
                 self.set_structured_type_members(t, SymbolTable::NIL, &[sig], &[], &[]);
             }
-            self.sig_mut(sig).isolated_signature_type = t;
+            sig.set_isolated_signature_type(t);
         }
-        self.sig(sig).isolated_signature_type
+        sig.isolated_signature_type()
     }
 
     // Go: checker/checker.go:19832 getErasedSignature
     pub fn get_erased_signature(&mut self, signature: SignatureId) -> SignatureId {
-        if self.sig(signature).type_parameters.is_empty() {
+        if signature.type_parameters().is_empty() {
             return signature;
         }
         let key = CachedSignatureKey {
@@ -1895,7 +1873,7 @@ impl Checker {
             .copied()
             .unwrap_or_default();
         if erased.is_nil() {
-            let type_parameters = self.sig(signature).type_parameters.clone();
+            let type_parameters = signature.type_parameters();
             let any_type = self.any_type;
             let mapper = self.new_array_to_single_type_mapper(&type_parameters, any_type);
             erased =
@@ -1907,7 +1885,7 @@ impl Checker {
 
     // Go: checker/checker.go:19845 getCanonicalSignature
     pub fn get_canonical_signature(&mut self, signature: SignatureId) -> SignatureId {
-        if self.sig(signature).type_parameters.is_empty() {
+        if signature.type_parameters().is_empty() {
             return signature;
         }
         let key = CachedSignatureKey {
@@ -1934,17 +1912,17 @@ impl Checker {
         // where different generations of the same type parameter are in scope). This leads to a lot of new type
         // identities, and potentially a lot of work comparing those identities, so here we create an instantiation
         // that uses the original type identities for all unconstrained type parameters.
-        let type_parameters = self.sig(signature).type_parameters.clone();
+        let type_parameters = signature.type_parameters();
         let mut type_arguments = Vec::with_capacity(type_parameters.len());
         for tp in type_parameters {
-            let target = self.ty(tp).target();
+            let target = tp.target();
             if target.is_some() && self.get_constraint_of_type_parameter(target).is_nil() {
                 type_arguments.push(target);
             } else {
                 type_arguments.push(tp);
             }
         }
-        let declaration = self.sig(signature).declaration;
+        let declaration = signature.declaration();
         self.get_signature_instantiation(
             signature,
             &type_arguments,
@@ -1956,7 +1934,7 @@ impl Checker {
 
     // Go: checker/checker.go:19874 getBaseSignature
     pub fn get_base_signature(&mut self, signature: SignatureId) -> SignatureId {
-        if self.sig(signature).type_parameters.is_empty() {
+        if signature.type_parameters().is_empty() {
             return signature;
         }
         let key = CachedSignatureKey {
@@ -1973,9 +1951,8 @@ impl Checker {
         // stack lists (`base_constraints` and `scratch` swap after each
         // pass). The calls and their order are Go's; each mapper still keeps
         // its own `SharedList` copy.
-        let type_parameters: SmallVec<[TypeId; 8]> = self
-            .sig(signature)
-            .type_parameters
+        let type_parameters: SmallVec<[TypeId; 8]> = signature
+            .type_parameters()
             .iter()
             .copied()
             .collect();
@@ -2037,9 +2014,8 @@ impl Checker {
         let mut mapper = MapperId::NIL;
         if inference_context.is_some() {
             if rest_type.is_some()
-                && self
-                    .ty(rest_type)
-                    .flags
+                && rest_type
+                    .flags()
                     .intersects(TypeFlags::TYPE_PARAMETER)
             {
                 mapper = self.inference_context(inference_context).non_fixing_mapper;
@@ -2076,7 +2052,7 @@ impl Checker {
             );
         }
         let inferred_types = self.get_inferred_types(context);
-        let declaration = self.sig(contextual_signature).declaration;
+        let declaration = contextual_signature.declaration();
         self.get_signature_instantiation(
             signature,
             &inferred_types,
@@ -2088,7 +2064,7 @@ impl Checker {
 
     // Go: checker/checker.go:19934 resolveBaseTypesOfInterface
     pub fn resolve_base_types_of_interface(&mut self, t: TypeId) {
-        let declarations = self.sym(self.ty(t).symbol).declarations.clone();
+        let declarations = t.symbol().declarations();
         for &declaration in declarations.iter() {
             if is_interface_declaration(declaration) {
                 for node in get_extends_heritage_clause_elements(declaration) {
@@ -2101,12 +2077,12 @@ impl Checker {
                                 // rebuilt with the new element; a reentrant
                                 // read sees each partial list, like Go.
                                 let base_types =
-                                    &mut self.ty_mut(t).as_interface_type_mut().resolved_base_types;
+                                    &mut t.as_interface_type().resolved_base_types();
                                 let mut appended: SmallVec<[TypeId; 8]> =
                                     SmallVec::with_capacity(base_types.len() + 1);
                                 appended.extend(base_types.iter().copied());
                                 appended.push(base_type);
-                                *base_types = SharedList::from(&appended[..]);
+                                *base_types = self.list(&appended[..]);
                             } else {
                                 self.report_circular_base_type(declaration, t);
                             }
@@ -2127,16 +2103,15 @@ impl Checker {
     pub fn are_all_outer_type_parameters_applied(&mut self, t: TypeId) -> bool {
         // An unapplied type parameter has its symbol still the same as the matching argument symbol.
         // Since parameters are applied outer-to-inner, only the last outer parameter needs to be checked.
-        let outer_type_parameters = self
-            .ty(t)
+        let outer_type_parameters = t
             .as_interface_type()
             .outer_type_parameters()
             .to_vec();
         if !outer_type_parameters.is_empty() {
             let last = outer_type_parameters.len() - 1;
             let last_type_argument = self.type_arguments_of(t)[last];
-            return self.ty(outer_type_parameters[last]).symbol
-                != self.ty(last_type_argument).symbol;
+            return outer_type_parameters[last].symbol()
+                != last_type_argument.symbol();
         }
         true
     }
@@ -2320,14 +2295,14 @@ type T9 = string;
             c.global_newable_function_type,
             c.global_object_type,
         ] {
-            for (name, _) in c.symbols.entries(c.ty(g).as_structured_type().members) {
+            for (name, _) in g.as_structured_type().members().iter() {
                 add(name);
             }
         }
-        for (name, symbol) in c.symbols.entries(c.globals) {
+        for (name, symbol) in c.globals.iter() {
             add(name);
-            for table in [c.sym(symbol).members, c.sym(symbol).exports] {
-                for (member, _) in c.symbols.entries(table) {
+            for table in [symbol.members(), symbol.exports()] {
+                for (member, _) in table.iter() {
                     add(member);
                 }
             }
@@ -2369,7 +2344,7 @@ type T9 = string;
         all.push(c.any_function_type);
         for &t in &all {
             let apparent = c.get_reduced_apparent_type(t);
-            assert!(c.ty(apparent).flags.intersects(TypeFlags::OBJECT));
+            assert!(apparent.flags().intersects(TypeFlags::OBJECT));
             for name in &names {
                 let want = go_property_of_type(c, t, name);
                 let got = c.get_property_of_type_ex(t, name, false, false);
@@ -2388,7 +2363,7 @@ type T9 = string;
         let name = Name::from(name);
         let symbol = c.get_property_of_type_ex(t, &name, false, false);
         symbol.is_some()
-            && c.sym(symbol).declarations.iter().any(|d| {
+            && symbol.declarations().iter().any(|d| {
                 let file_name = source_file_file_name(get_source_file_of_node(*d));
                 file_name.ends_with("/a.ts") || file_name.ends_with("/b.ts")
             })
@@ -2586,17 +2561,14 @@ declare class K {{ static s: number }}
                 .map(|i| Name::from(format!("addedLater{i}")))
                 .find(|name| c.augment_lookups_miss(any_function, name))
                 .unwrap();
-            let table = c
-                .symbols
-                .clone_table(c.ty(function).as_interface_type().declared_members);
+            let table = function.as_interface_type().declared_members().copy(&c.heap);
             let symbol = c.new_symbol(SymbolFlags::PROPERTY, &added);
-            c.symbols.set(table, &added, symbol);
-            c.ty_mut(function).as_interface_type_mut().declared_members = table;
-            let flags = c
-                .ty(function)
-                .object_flags
+            table.set(&c.heap, &added, symbol);
+            function.as_interface_type().set_declared_members(table);
+            let flags = function
+                .object_flags()
                 .without(ObjectFlags::MEMBERS_RESOLVED);
-            c.ty_mut(function).object_flags = flags;
+            function.set_object_flags(flags);
             c.resolve_structured_type_members(function);
             assert!(all_filters_built(c));
             assert!(!c.augment_lookups_miss(any_function, &added));
@@ -2605,18 +2577,17 @@ declare class K {{ static s: number }}
 
             build_filter(c, &types);
             let callable = c.global_callable_function_type;
-            c.ty_mut(callable)
-                .as_interface_type_mut()
-                .base_types_resolved = false;
-            c.ty_mut(callable)
-                .as_interface_type_mut()
-                .resolved_base_types = SharedList::default();
+            callable
+                .as_interface_type()
+                .set_base_types_resolved(false);
+            callable
+                .as_interface_type()
+                .set_resolved_base_types(List::NIL);
             c.get_base_types(callable);
             let reset_dropped = c.augment_filters.of[AUGMENT_CALLABLE].is_nil()
                 && c.augment_filters.all.is_none()
-                && !c
-                    .ty(callable)
-                    .object_flags
+                && !callable
+                    .object_flags()
                     .intersects(ObjectFlags::MEMBERS_RESOLVED);
             assert_lookups_match_go(c, &types, &[added.as_str()]);
             (added_found, reset_dropped)
@@ -2641,8 +2612,8 @@ type T2 = new () => {};
             let (plain, callable, newable) = (types[0], types[1], types[2]);
             let newable_function = c.global_newable_function_type;
             let resolved = |c: &Checker| {
-                c.ty(newable_function)
-                    .object_flags
+                newable_function
+                    .object_flags()
                     .intersects(ObjectFlags::MEMBERS_RESOLVED)
             };
             assert!(!resolved(c), "NewableFunction is resolved too early");
@@ -2710,10 +2681,8 @@ type T2 = new () => {};
                 c.global_function_type = globals[AUGMENT_FUNCTION];
                 c.global_callable_function_type = globals[AUGMENT_CALLABLE];
                 c.global_newable_function_type = globals[AUGMENT_NEWABLE];
-                let function = c.ty(globals[AUGMENT_FUNCTION]).as_structured_type().members;
-                let names: Vec<Name> = c
-                    .symbols
-                    .iter_names(function)
+                let function = globals[AUGMENT_FUNCTION].as_structured_type().members();
+                let names: Vec<Name> = function.iter()
                     .map(|(name, _)| name)
                     .collect();
                 let any_function = c.any_function_type;

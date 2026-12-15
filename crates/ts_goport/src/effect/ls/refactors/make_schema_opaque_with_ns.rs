@@ -34,8 +34,7 @@ fn run_make_schema_opaque_with_ns(ctx: &mut RefactorContext<'_, '_>) -> Vec<Code
         let orig_name = info.identifier.text().to_string();
         let new_name = orig_name.clone() + "_";
 
-        let is_e_object = checker
-            .ty(info.schema_types.e)
+        let is_e_object = info.schema_types.e
             .flags()
             .intersects(TypeFlags::OBJECT);
 

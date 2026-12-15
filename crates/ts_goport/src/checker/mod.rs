@@ -153,6 +153,7 @@ pub use relater_p5::*;
 pub use services::*;
 pub use symbol_accessibility::*;
 pub use symbol_tracker::*;
+pub use type_objects::*;
 pub use types::*;
 pub use utilities_p1::*;
 pub use utilities_p2::*;

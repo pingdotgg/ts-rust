@@ -42,8 +42,8 @@ impl TypeParser<'_> {
             }
 
             // If it's a union type, expand its members onto the worklist
-            if self.checker.ty(t).flags().intersects(TypeFlags::UNION) {
-                to_test.extend_from_slice(self.checker.ty(t).types());
+            if t.flags().intersects(TypeFlags::UNION) {
+                to_test.extend_from_slice(&t.types());
                 continue;
             }
 

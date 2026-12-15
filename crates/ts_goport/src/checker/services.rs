@@ -36,29 +36,29 @@ impl Checker {
             return Vec::new();
         }
 
-        let symbols = self.symbols.new_table();
+        let symbols = SymbolTable::new(&self.heap);
         let mut is_static_symbol = false;
 
         // Copy the given symbol into symbol tables if the symbol has the given meaning
         // and it doesn't already exists in the symbol table.
         let copy_symbol = |c: &mut Checker, symbol: SymbolId, meaning: SymbolFlags| {
-            if c.sym(symbol)
-                .combined_local_and_export_symbol_flags(&c.symbols)
+            if symbol
+                .combined_local_and_export_symbol_flags()
                 .intersects(meaning)
             {
-                let id = c.sym(symbol).name.clone();
+                let id = symbol.name();
                 // We will copy all symbol regardless of its reserved name because
                 // symbolsToArray will check whether the key is a reserved name and
                 // it will not copy symbol with reserved name to the array
-                if c.symbols.get_name(symbols, &id).is_nil() {
-                    c.symbols.set(symbols, id, symbol);
+                if symbols.get(&id).is_nil() {
+                    (&c.heap).set(heap, id, symbol);
                 }
             }
         };
 
         let copy_symbols = |c: &mut Checker, source: SymbolTable, meaning: SymbolFlags| {
             if !meaning.is_empty() {
-                for symbol in c.symbols.values(source) {
+                for symbol in source.values() {
                     copy_symbol(c, symbol, meaning);
                 }
             }
@@ -67,17 +67,16 @@ impl Checker {
         let copy_locally_visible_export_symbols =
             |c: &mut Checker, source: SymbolTable, meaning: SymbolFlags| {
                 if !meaning.is_empty() {
-                    for symbol in c.symbols.values(source) {
+                    for symbol in source.values() {
                         // Similar condition as in `resolveNameHelper`
-                        if get_declaration_of_kind(&c.symbols, symbol, SyntaxKind::ExportSpecifier)
+                        if get_declaration_of_kind(symbol, SyntaxKind::ExportSpecifier)
                             .is_nil()
                             && get_declaration_of_kind(
-                                &c.symbols,
                                 symbol,
                                 SyntaxKind::NamespaceExport,
                             )
                             .is_nil()
-                            && c.sym(symbol).name != INTERNAL_SYMBOL_NAME_DEFAULT
+                            && symbol.name() != INTERNAL_SYMBOL_NAME_DEFAULT
                         {
                             copy_symbol(c, symbol, meaning);
                         }
@@ -114,7 +113,7 @@ impl Checker {
                             || is_external_module(location)
                         {
                             let symbol = c.get_symbol_of_declaration(location);
-                            let exports = c.sym(symbol).exports;
+                            let exports = symbol.exports();
                             copy_locally_visible_export_symbols(
                                 c,
                                 exports,
@@ -124,7 +123,7 @@ impl Checker {
                     }
                     SyntaxKind::EnumDeclaration => {
                         let symbol = c.get_symbol_of_declaration(location);
-                        let exports = c.sym(symbol).exports;
+                        let exports = symbol.exports();
                         copy_symbols(c, exports, meaning & SymbolFlags::ENUM_MEMBER);
                     }
                     SyntaxKind::ClassExpression
@@ -173,7 +172,7 @@ impl Checker {
 
         populate_symbols(self);
 
-        self.symbols.delete(symbols, INTERNAL_SYMBOL_NAME_THIS); // Not a symbol, a keyword
+        symbols.delete(INTERNAL_SYMBOL_NAME_THIS); // Not a symbol, a keyword
         self.symbols_to_array(symbols)
     }
 
@@ -191,7 +190,7 @@ impl Checker {
         cb: &mut dyn FnMut(&mut Checker, SymbolId, &str),
     ) {
         let exports = self.get_exports_of_module(module_symbol);
-        for (key, exported_symbol) in self.symbols.entries(exports) {
+        for (key, exported_symbol) in exports.iter() {
             if !is_reserved_member_name(&key) {
                 cb(self, exported_symbol, &key);
             }
@@ -210,15 +209,14 @@ impl Checker {
 
         // forEachPropertyOfType
         let reduced_type = self.get_reduced_apparent_type(type_of_symbol);
-        if !self
-            .ty(reduced_type)
-            .flags
+        if !reduced_type
+            .flags()
             .intersects(TypeFlags::STRUCTURED_TYPE)
         {
             return;
         }
         let members = self.resolve_structured_type_members(reduced_type).members;
-        for (name, symbol) in self.symbols.entries(members) {
+        for (name, symbol) in members.iter() {
             if self.is_named_member(symbol, &name) {
                 cb(self, symbol, &name);
             }
@@ -321,16 +319,16 @@ impl Checker {
     // insertion order.
     pub fn get_all_possible_properties_of_types(&mut self, types: &[TypeId]) -> Vec<SymbolId> {
         let union_type = self.get_union_type(types);
-        if !self.ty(union_type).flags.intersects(TypeFlags::UNION) {
+        if !union_type.flags().intersects(TypeFlags::UNION) {
             return self.get_augmented_properties_of_type(union_type);
         }
 
-        let props = self.symbols.new_table();
+        let props = SymbolTable::new(&self.heap);
         for &member_type in types {
             let augmented_props = self.get_augmented_properties_of_type(member_type);
             for p in augmented_props {
-                let name = self.sym(p).name.clone();
-                if self.symbols.get_name(props, &name).is_nil() {
+                let name = p.name();
+                if props.get(&name).is_nil() {
                     let prop = self.create_union_or_intersection_property(
                         union_type,
                         TableKey::Name(&name),
@@ -338,12 +336,12 @@ impl Checker {
                     );
                     // May be undefined if the property is private
                     if prop.is_some() {
-                        self.symbols.set(props, name, prop);
+                        props.set(&self.heap, name, prop);
                     }
                 }
             }
         }
-        self.symbols.values(props)
+        props.values()
     }
 
     // Go: checker/services.go:231 IsUnknownSymbol
@@ -419,14 +417,14 @@ impl Checker {
         }
 
         if props_by_name.is_nil() {
-            props_by_name = self.symbols.new_table();
+            props_by_name = SymbolTable::new(&self.heap);
         }
         if function_type.is_some() {
             let function_properties = self.get_properties_of_type(function_type);
             for &p in function_properties.iter() {
-                let name = self.sym(p).name.clone();
-                if self.symbols.get_name(props_by_name, &name).is_nil() {
-                    self.symbols.set(props_by_name, name, p);
+                let name = p.name();
+                if props_by_name.get(&name).is_nil() {
+                    props_by_name.set(&self.heap, name, p);
                 }
             }
         }
@@ -465,7 +463,7 @@ impl Checker {
         module_symbol: SymbolId,
     ) -> SymbolId {
         let symbol_table = self.get_exports_of_module(module_symbol);
-        self.symbols.get(symbol_table, member_name)
+        symbol_table.get(member_name)
     }
 
     // Go: checker/services.go:318 shouldTreatPropertiesOfExternalModuleAsExports
@@ -473,13 +471,11 @@ impl Checker {
         &self,
         resolved_external_module_type: TypeId,
     ) -> bool {
-        !self
-            .ty(resolved_external_module_type)
-            .flags
+        !resolved_external_module_type
+            .flags()
             .intersects(TypeFlags::PRIMITIVE)
-            || self
-                .ty(resolved_external_module_type)
-                .object_flags
+            || resolved_external_module_type
+                .object_flags()
                 .intersects(ObjectFlags::CLASS)
             // `isArrayOrTupleLikeType` is too expensive to use in this auto-imports hot path.
             || self.is_array_type(resolved_external_module_type)
@@ -559,7 +555,7 @@ impl Checker {
                 signature_links.resolved_signature = SignatureId::NIL;
                 if is_function_expression_or_arrow_function(ancestor_node) {
                     let symbol = self.get_symbol_of_declaration(ancestor_node);
-                    let symbol_links = self.value_symbol_links.get_by_id(&self.symbols, symbol);
+                    let symbol_links = self.value_symbol_links.get_by_id(symbol);
                     let resolved_type = symbol_links.resolved_type;
                     cached_types.insert(symbol, resolved_type);
                     symbol_links.resolved_type = TypeId::NIL;
@@ -575,7 +571,7 @@ impl Checker {
             }
             for (symbol, resolved_type) in cached_types {
                 self.value_symbol_links
-                    .get_by_id(&self.symbols, symbol)
+                    .get_by_id(symbol)
                     .resolved_type = resolved_type;
             }
             return result;
@@ -588,7 +584,7 @@ impl Checker {
     // (utilities.go:1779) is already `Checker::skip_alias`, so this method
     // ends in `_exported`.
     pub fn skip_alias_exported(&mut self, symbol: SymbolId) -> SymbolId {
-        if self.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        if symbol.flags().intersects(SymbolFlags::ALIAS) {
             return self.get_aliased_symbol(symbol);
         }
         symbol
@@ -609,25 +605,24 @@ impl Checker {
 
     // Go: checker/services.go:414 GetMappedTypeSymbolOfProperty
     pub fn get_mapped_type_symbol_of_property(&self, symbol: SymbolId) -> SymbolId {
-        if let Some(value_links) = self.value_symbol_links.try_get_by_id(&self.symbols, symbol) {
-            return self.ty(value_links.containing_type).symbol;
+        if let Some(value_links) = self.value_symbol_links.try_get_by_id(symbol) {
+            return value_links.containing_type.symbol();
         }
         SymbolId::NIL
     }
 
     // Go: checker/services.go:421 getImmediateRootSymbols
     pub fn get_immediate_root_symbols(&mut self, symbol: SymbolId) -> Vec<SymbolId> {
-        if self
-            .sym(symbol)
-            .check_flags
+        if symbol
+            .check_flags()
             .intersects(CheckFlags::SYNTHETIC)
         {
             let containing_type = self
                 .value_symbol_links
-                .get_by_id(&self.symbols, symbol)
+                .get_by_id(symbol)
                 .containing_type;
-            let types = self.ty(containing_type).types().to_vec();
-            let name = self.sym(symbol).name.clone();
+            let types = containing_type.types().to_vec();
+            let name = symbol.name();
             // core.MapNonNil
             let mut result = Vec::new();
             for t in types {
@@ -638,7 +633,7 @@ impl Checker {
             }
             return result;
         }
-        if self.sym(symbol).flags.intersects(SymbolFlags::TRANSIENT) {
+        if symbol.flags().intersects(SymbolFlags::TRANSIENT) {
             if self.spread_links.has(symbol) {
                 let left_spread = self.spread_links.get(symbol).left_spread;
                 let right_spread = self.spread_links.get(symbol).right_spread;
@@ -665,10 +660,10 @@ impl Checker {
         let mut target = SymbolId::NIL;
         let mut next = symbol;
         loop {
-            if self.value_symbol_links.has_by_id(&self.symbols, next) {
+            if self.value_symbol_links.has_by_id(next) {
                 next = self
                     .value_symbol_links
-                    .get_by_id(&self.symbols, next)
+                    .get_by_id(next)
                     .target;
             } else if self.export_type_links.has(next) {
                 next = self.export_type_links.get(next).target;
@@ -685,7 +680,7 @@ impl Checker {
 
     // Go: checker/services.go:471 GetExportSymbolOfSymbol
     pub fn get_export_symbol_of_symbol(&self, symbol: SymbolId) -> SymbolId {
-        let export_symbol = self.sym(symbol).export_symbol;
+        let export_symbol = symbol.export_symbol();
         self.get_merged_symbol(if export_symbol.is_some() {
             export_symbol
         } else {
@@ -864,7 +859,7 @@ impl Checker {
         source_file: Node,
         symbol: SymbolId,
     ) -> Vec<Node> {
-        let identifier_text = self.sym(symbol).name.as_str();
+        let identifier_text = symbol.name().as_str();
         let mut result = Vec::new();
         for token in get_possible_symbol_reference_nodes(source_file, identifier_text, source_file)
         {
@@ -1157,10 +1152,10 @@ impl Checker {
     ) -> TypeId {
         let mut relevant_constraints = Vec::new();
         for &signature in signatures {
-            if position >= self.sig(signature).type_parameters.len() as i32 {
+            if position >= signature.type_parameters().len() as i32 {
                 continue;
             }
-            let relevant_type_parameter = self.sig(signature).type_parameters[position as usize];
+            let relevant_type_parameter = signature.type_parameters()[position as usize];
             let relevant_constraint =
                 self.get_constraint_of_type_parameter(relevant_type_parameter);
             if relevant_constraint.is_some() {
@@ -1225,14 +1220,13 @@ impl Checker {
 
                 // An instantiation expression instantiates both call and construct signatures, so
                 // if both exist type arguments must be assignable to both constraints.
-                if self
-                    .ty(construct_constraint)
-                    .flags
+                if construct_constraint
+                    .flags()
                     .intersects(TypeFlags::NEVER)
                 {
                     return call_constraint;
                 }
-                if self.ty(call_constraint).flags.intersects(TypeFlags::NEVER) {
+                if call_constraint.flags().intersects(TypeFlags::NEVER) {
                     return construct_constraint;
                 }
                 return self.get_intersection_type(&[call_constraint, construct_constraint]);
@@ -1398,8 +1392,8 @@ impl Checker {
     // Go: checker/services.go:938 GetTypeParameterAtPosition
     pub fn get_type_parameter_at_position(&mut self, s: SignatureId, pos: i32) -> TypeId {
         let t = self.get_type_at_position(s, pos);
-        if self.ty(t).is_index() {
-            let target = self.ty(t).as_index_type().target;
+        if t.is_index() {
+            let target = t.as_index_type().target();
             if self.is_this_type_parameter(target) {
                 let constraint = self.get_base_constraint_of_type(target);
                 if constraint.is_some() {
@@ -1483,16 +1477,16 @@ pub fn is_known_generic_type_name(name: &str) -> bool {
 impl Checker {
     // Go: checker/services.go:1007 GetFirstTypeArgumentFromKnownType
     pub fn get_first_type_argument_from_known_type(&mut self, t: TypeId) -> TypeId {
-        let object_flags = self.ty(t).object_flags;
-        let symbol = self.ty(t).symbol;
+        let object_flags = t.object_flags();
+        let symbol = t.symbol();
         if object_flags.intersects(ObjectFlags::REFERENCE)
             && symbol.is_some()
-            && is_known_generic_type_name(self.sym(symbol).name.as_str())
+            && is_known_generic_type_name(symbol.name().as_str())
         {
-            let name = self.sym(symbol).name.as_str();
+            let name = symbol.name().as_str();
             let global_symbol = self.get_global_symbol(name, SymbolFlags::TYPE, None);
-            let target = self.ty(t).target();
-            if global_symbol.is_some() && global_symbol == self.ty(target).symbol {
+            let target = t.target();
+            if global_symbol.is_some() && global_symbol == target.symbol() {
                 // core.FirstOrNil
                 return self
                     .get_type_arguments(t)
@@ -1501,9 +1495,9 @@ impl Checker {
                     .unwrap_or(TypeId::NIL);
             }
         }
-        if let Some(alias) = self.ty(t).alias.clone() {
-            if is_known_generic_type_name(self.sym(alias.symbol).name.as_str()) {
-                let name = self.sym(alias.symbol).name.as_str();
+        if let alias = t.alias() {
+            if is_known_generic_type_name(alias.symbol.name().as_str()) {
+                let name = alias.symbol.name().as_str();
                 let global_symbol = self.get_global_symbol(name, SymbolFlags::TYPE, None);
                 if global_symbol.is_some() && global_symbol == alias.symbol {
                     // core.FirstOrNil
@@ -1526,14 +1520,14 @@ impl Checker {
         if name.is_empty() {
             return Vec::new();
         }
-        if !self.ty(contextual_type).flags.intersects(TypeFlags::UNION) {
+        if !contextual_type.flags().intersects(TypeFlags::UNION) {
             let symbol = self.get_property_of_type(contextual_type, &name);
             if symbol.is_some() {
                 return vec![symbol];
             }
             return Vec::new();
         }
-        let mut filtered_types = self.ty(contextual_type).types().to_vec();
+        let mut filtered_types = contextual_type.types().to_vec();
         if is_object_literal_expression(node.parent()) || is_jsx_attributes(node.parent()) {
             // core.Filter
             let mut kept = Vec::with_capacity(filtered_types.len());
@@ -1554,7 +1548,7 @@ impl Checker {
         }
         if union_symbol_ok
             && (discriminated_property_symbols.is_empty()
-                || discriminated_property_symbols.len() == self.ty(contextual_type).types().len())
+                || discriminated_property_symbols.len() == contextual_type.types().len())
         {
             let symbol = self.get_property_of_type(contextual_type, &name);
             if symbol.is_some() {
@@ -1564,7 +1558,7 @@ impl Checker {
         if filtered_types.is_empty() && discriminated_property_symbols.is_empty() {
             // Bad discriminant -- do again without discriminating
             // core.MapNonNil
-            let types = self.ty(contextual_type).types().to_vec();
+            let types = contextual_type.types().to_vec();
             let mut result = Vec::new();
             for t in types {
                 let symbol = self.get_property_of_type(t, &name);
@@ -1726,7 +1720,7 @@ impl Checker {
         if symbol.is_nil() {
             return false;
         }
-        for decl in self.sym(symbol).declarations.clone() {
+        for decl in symbol.declarations() {
             let sf = get_source_file_of_node(decl);
             if sf.is_some() && is_source_file_default_library(&source_file_info(sf).path) {
                 return true;
@@ -1739,11 +1733,11 @@ impl Checker {
     // IsLibTypeForHoverVerbosity returns true if a type is declared in a lib file.
     // Don't expand types like Array or Promise, instead treating them as opaque.
     pub fn is_lib_type_for_hover_verbosity(&self, t: TypeId) -> bool {
-        let symbol = if self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE) {
-            let target = self.ty(t).target();
-            self.ty(target).symbol
+        let symbol = if t.object_flags().intersects(ObjectFlags::REFERENCE) {
+            let target = t.target();
+            target.symbol()
         } else {
-            self.ty(t).symbol
+            t.symbol()
         };
         if self.is_lib_symbol_for_hover_verbosity(symbol) {
             return true;

@@ -479,10 +479,7 @@ impl DeclarationTransformer {
             if is_in_js_file(node) {
                 let export_equals = {
                     let symbols = crate::program::bound_symbols();
-                    symbols.get(
-                        symbols.sym(node.symbol()).exports,
-                        INTERNAL_SYMBOL_NAME_EXPORT_EQUALS,
-                    )
+                    node.symbol().exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)
                 };
                 if export_equals.is_some() {
                     let declarations = bound_symbol_declarations(export_equals);

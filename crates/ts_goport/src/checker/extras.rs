@@ -60,9 +60,8 @@ impl Checker {
     // Go: checker/emitresolver.go:383 isConstEnumOrConstEnumOnlyModule
     pub fn is_const_enum_or_const_enum_only_module(&self, s: SymbolId) -> bool {
         self.is_const_enum_symbol(s)
-            || self
-                .sym(s)
-                .flags
+            || s
+                .flags()
                 .intersects(SymbolFlags::CONST_ENUM_ONLY_MODULE)
     }
 

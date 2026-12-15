@@ -588,7 +588,7 @@ pub fn type_node_to_auto_importable_type_node(
 ) -> Node {
     let mut type_node = type_node;
     let (reference_type_node, importable_symbols) =
-        try_get_auto_importable_reference_from_type_node(&c.symbols, type_node, id_to_symbol);
+        try_get_auto_importable_reference_from_type_node(type_node, id_to_symbol);
     if reference_type_node.is_some() {
         if let Some(import_adder) = import_adder {
             import_symbols(c, import_adder, &importable_symbols);
@@ -620,7 +620,6 @@ fn import_symbols(c: &mut Checker, import_adder: &mut dyn ImportAdder, symbols: 
 // appends to the local `symbols` slice; here that list is the visitor's
 // `ctx`. Go `map[*ast.IdentifierNode]*ast.Symbol` is `FxHashMap<Node, SymbolId>`.
 pub fn try_get_auto_importable_reference_from_type_node(
-    symbols: &SymbolArena,
     import_type_node: Node,
     id_to_symbol: &FxHashMap<Node, SymbolId>,
 ) -> (Node, Vec<SymbolId>) {
@@ -642,7 +641,7 @@ pub fn try_get_auto_importable_reference_from_type_node(
                     return node.visit_each_child(visitor);
                 }
                 let name =
-                    get_name_for_exported_symbol(symbols, symbol, false /*preferCapitalized*/);
+                    get_name_for_exported_symbol(symbol, false /*preferCapitalized*/);
                 let qualifier = if name != first_identifier.text() {
                     let new_identifier = factory.new_identifier(name);
                     replace_first_identifier_of_entity_name(
@@ -677,11 +676,10 @@ pub fn try_get_auto_importable_reference_from_type_node(
 // If a type checker and multiple files are available, consider using `forEachNameOfDefaultExport`
 // instead, which searches for names of re-exported defaults/namespaces in target files.
 fn get_name_for_exported_symbol(
-    symbols: &SymbolArena,
     symbol: SymbolId,
     prefer_capitalized: bool,
 ) -> String {
-    let symbol_name = symbols.sym(symbol).name.as_str();
+    let symbol_name = symbol.name().as_str();
     if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
         || symbol_name == INTERNAL_SYMBOL_NAME_DEFAULT
     {
@@ -689,17 +687,16 @@ fn get_name_for_exported_symbol(
         // - export default foo => foo
         // - export { foo as default } => foo
         // - export default 0 => filename converted to camelCase
-        let name = get_default_like_export_name_from_declaration(symbols, symbol);
+        let name = get_default_like_export_name_from_declaration(symbol);
         if !name.is_empty() {
             return name;
         }
         crate::go_assert!(
-            symbols.sym(symbol).parent.is_some(),
+            symbol.parent().is_some(),
             "Expected exported symbol to have module symbol as parent"
         );
         return lsutil::module_symbol_to_valid_identifier(
-            symbols,
-            symbols.sym(symbol).parent,
+            symbol.parent(),
             prefer_capitalized,
         );
     }

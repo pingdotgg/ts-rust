@@ -590,10 +590,8 @@ fn attach_symbol_visitor_func(node: Node, v: &mut AttachSymbolVisitor<'_>) -> No
         let mut name = Node::NIL;
         if st.sym.is_some() {
             let type_ = st.c.get_declared_type_of_symbol(st.sym);
-            if st
-                .c
-                .sym(st.sym)
-                .flags
+            if st.sym
+                .flags()
                 .intersects(SymbolFlags::TYPE_PARAMETER)
             {
                 name = st.c.type_parameter_to_name(st.b, type_);
@@ -708,11 +706,8 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
             .resolve_entity_name(leftmost, meaning, true, true, Node::NIL);
         if ctx_enclosing.is_some()
             && !(sym.is_some()
-                && self
-                    .ctx
-                    .c
-                    .sym(sym)
-                    .flags
+                && sym
+                    .flags()
                     .intersects(SymbolFlags::TYPE_PARAMETER))
         {
             sym = self
@@ -768,8 +763,8 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
         if sym.is_some() {
             // If a parameter is resolvable in the current context it is also visible, so no need to go to symbol accesibility
             let (sym_flags, value_declaration) = {
-                let s = self.ctx.c.sym(sym);
-                (s.flags, s.value_declaration)
+                let s = sym;
+                (s.flags(), s.value_declaration())
             };
             if sym_flags.intersects(SymbolFlags::FUNCTION_SCOPED_VARIABLE)
                 && value_declaration.is_some()
@@ -874,11 +869,8 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
         if s.is_nil() {
             return Node::NIL; // ???
         }
-        if self
-            .ctx
-            .c
-            .sym(s)
-            .flags
+        if s
+            .flags()
             .intersects(SymbolFlags::TYPE_PARAMETER)
         {
             let declared_type = self.ctx.c.get_declared_type_of_symbol(s);
@@ -1159,7 +1151,7 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
                 && {
                     // PORT: split into two statements to satisfy the borrow checker.
                     let t = self.ctx.c.check_computed_property_name(node.name());
-                    self.ctx.c.ty(t).flags.intersects(TypeFlags::ANY)
+                    t.flags().intersects(TypeFlags::ANY)
                 });
             if should_remove_declaration {
                 return Node::NIL;
@@ -1412,8 +1404,8 @@ impl<'a> ExistingNodeTreeVisitor<'a> {
             let mut type_params: Vec<TypeId> = Vec::new();
             if is_function_like(node) {
                 let sig = self.ctx.c.get_signature_from_declaration(node);
-                params = self.ctx.c.sig(sig).parameters.clone();
-                type_params = self.ctx.c.sig(sig).type_parameters.clone();
+                params = sig.parameters();
+                type_params = sig.type_parameters();
             } else if is_conditional_type_node(node) {
                 // !!! TODO: impossible in combination with the scope start check???
                 type_params = self.ctx.c.get_infer_type_parameters(node);

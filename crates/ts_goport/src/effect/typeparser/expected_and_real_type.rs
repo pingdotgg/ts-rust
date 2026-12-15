@@ -66,8 +66,8 @@ impl TypeParser<'_> {
                 .get_signature_from_declaration_exported(declaration);
             if sig.is_some() {
                 let type_predicate = self.checker.get_type_predicate_of_signature_exported(sig);
-                if type_predicate.is_some() && self.checker.pred(type_predicate).t.is_some() {
-                    return self.checker.pred(type_predicate).t;
+                if type_predicate.is_some() && type_predicate.type_().is_some() {
+                    return type_predicate.type_();
                 }
                 return_type = self.checker.get_return_type_of_signature_exported(sig);
             }
@@ -134,7 +134,7 @@ impl TypeParser<'_> {
                 if node.kind() == SyntaxKind::CallExpression {
                     let resolved_sig = self.checker.get_resolved_signature_exported(node);
                     if resolved_sig.is_some() {
-                        let params = self.checker.sig(resolved_sig).parameters.clone();
+                        let params = resolved_sig.parameters();
                         // PORT: Go `call.Arguments != nil` guards the loop; a
                         // nil list reads as empty here, so the loop does
                         // nothing either way.

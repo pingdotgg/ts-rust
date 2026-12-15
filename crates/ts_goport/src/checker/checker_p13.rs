@@ -178,11 +178,10 @@ impl Checker {
                 self.lookup_symbol_for_private_identifier_declaration(right.text(), right);
             if assignment_kind != AssignmentKind::NONE
                 && lexically_scoped_symbol.is_some()
-                && self
-                    .sym(lexically_scoped_symbol)
-                    .value_declaration
+                && lexically_scoped_symbol
+                    .value_declaration()
                     .is_some()
-                && is_method_declaration(self.sym(lexically_scoped_symbol).value_declaration)
+                && is_method_declaration(lexically_scoped_symbol.value_declaration())
             {
                 self.grammar_error_on_node(
                     right,
@@ -233,7 +232,7 @@ impl Checker {
                     );
                 }
             } else {
-                let prop_flags = self.sym(prop).flags;
+                let prop_flags = prop.flags();
                 let is_setonly_accessor = prop_flags.intersects(SymbolFlags::SET_ACCESSOR)
                     && !prop_flags.intersects(SymbolFlags::GET_ACCESSOR);
                 if is_setonly_accessor && assignment_kind != AssignmentKind::DEFINITE {
@@ -282,7 +281,7 @@ impl Checker {
                 index_info = self.get_applicable_index_info_for_name(apparent_type, right.text());
             }
             if index_info.is_nil() {
-                let left_symbol = self.ty(left_type).symbol;
+                let left_symbol = left_type.symbol();
                 let is_unchecked_js = self.is_unchecked_js_suggestion(
                     node,
                     left_symbol,
@@ -292,12 +291,11 @@ impl Checker {
                     return self.any_type;
                 }
                 if left_symbol == self.global_this_symbol {
-                    let global_exports = self.sym(self.global_this_symbol).exports;
-                    let global_symbol = self.symbols.get(global_exports, right.text());
+                    let global_exports = self.global_this_symbol.exports();
+                    let global_symbol = global_exports.get(right.text());
                     if global_symbol.is_some()
-                        && self
-                            .sym(global_symbol)
-                            .flags
+                        && global_symbol
+                            .flags()
                             .intersects(SymbolFlags::BLOCK_SCOPED)
                     {
                         let type_string = self.type_to_string(left_type);
@@ -331,7 +329,7 @@ impl Checker {
                 }
                 return self.error_type;
             }
-            let info_is_readonly = self.index_info(index_info).is_readonly;
+            let info_is_readonly = index_info.is_readonly();
             if info_is_readonly && (is_assignment_target(node) || is_delete_target(node)) {
                 let type_string = self.type_to_string(apparent_type);
                 self.error(
@@ -340,7 +338,7 @@ impl Checker {
                     args![type_string],
                 );
             }
-            let mut t = self.index_info(index_info).value_type;
+            let mut t = index_info.value_type();
             if self.compiler_options.no_unchecked_indexed_access == Tristate::True
                 && get_assignment_target_kind(node) != AssignmentKind::DEFINITE
             {
@@ -359,7 +357,7 @@ impl Checker {
                     args![right.text()],
                 );
             }
-            let info_declaration = self.index_info(index_info).declaration;
+            let info_declaration = index_info.declaration();
             if info_declaration.is_some() && self.is_deprecated_declaration(info_declaration) {
                 self.add_deprecated_suggestion(right, &[info_declaration], right.text());
             }
@@ -368,11 +366,11 @@ impl Checker {
             let target_prop_symbol = self.resolve_alias_with_deprecation_check(prop, right);
             if self.is_deprecated_symbol(target_prop_symbol)
                 && self.is_uncalled_function_reference(node, target_prop_symbol)
-                && !self.sym(target_prop_symbol).declarations.is_empty()
+                && !target_prop_symbol.declarations().is_empty()
             {
                 // PORT: Go checks `Declarations != nil`; the binder never stores an
                 // empty non-nil slice, so `!is_empty()` matches.
-                let declarations = self.sym(target_prop_symbol).declarations.clone();
+                let declarations = target_prop_symbol.declarations();
                 self.add_deprecated_suggestion(right, &declarations, right.text());
             }
             self.check_property_not_used_before_declaration(prop, node, right);
@@ -420,15 +418,15 @@ impl Checker {
         let assignment_kind = get_assignment_target_kind(node);
         if assignment_kind == AssignmentKind::DEFINITE {
             let is_optional =
-                prop.is_some() && self.sym(prop).flags.intersects(SymbolFlags::OPTIONAL);
+                prop.is_some() && prop.flags().intersects(SymbolFlags::OPTIONAL);
             return self.remove_missing_type(prop_type, is_optional);
         }
         if prop.is_some() {
-            let prop_flags = self.sym(prop).flags;
+            let prop_flags = prop.flags();
             if !prop_flags
                 .intersects(SymbolFlags::VARIABLE | SymbolFlags::PROPERTY | SymbolFlags::ACCESSOR)
                 && !(prop_flags.intersects(SymbolFlags::METHOD)
-                    && self.ty(prop_type).flags.intersects(TypeFlags::UNION))
+                    && prop_type.flags().intersects(TypeFlags::UNION))
             {
                 return prop_type;
             }
@@ -443,7 +441,7 @@ impl Checker {
         // the property is uninitialized at the top of the control flow.
         let mut assume_uninitialized = false;
         if self.strict_null_checks && prop.is_some() {
-            let declaration = self.sym(prop).value_declaration;
+            let declaration = prop.value_declaration();
             if declaration.is_some() {
                 // ts#64523 (Go N' checker.go:11614): a `this.x` access in strict
                 // property initialization mode never takes the JS assignment
@@ -550,8 +548,8 @@ impl Checker {
     // Go: checker/checker.go:11678 getFlowTypeOfProperty
     pub fn get_flow_type_of_property(&mut self, reference: Node, prop: SymbolId) -> TypeId {
         let mut initial_type = self.undefined_type;
-        if prop.is_some() && self.sym(prop).value_declaration.is_some() {
-            let value_declaration = self.sym(prop).value_declaration;
+        if prop.is_some() && prop.value_declaration().is_some() {
+            let value_declaration = prop.value_declaration();
             if !self.is_auto_typed_property(prop)
                 || value_declaration
                     .modifier_flags()
@@ -580,7 +578,7 @@ impl Checker {
         if class_type.is_some() {
             let base_class_types = self.get_base_types(class_type);
             if !base_class_types.is_empty() {
-                let name = self.sym(property).name.clone();
+                let name = property.name();
                 return self.get_type_of_property_of_type(base_class_types[0], &name);
             }
         }
@@ -624,9 +622,8 @@ impl Checker {
         containing_class_symbol: SymbolId,
         description: &str,
     ) -> String {
-        get_symbol_id(&self.symbols, containing_class_symbol);
+        get_symbol_id(containing_class_symbol);
         get_symbol_name_for_private_identifier_of_symbol(
-            &self.symbols,
             containing_class_symbol,
             description,
         )
@@ -643,13 +640,13 @@ impl Checker {
         while containing_class.is_some() {
             let symbol = containing_class.symbol();
             let name = self.private_identifier_symbol_name(symbol, prop_name);
-            let members = self.sym(symbol).members;
-            let prop = self.symbols.get(members, &name);
+            let members = symbol.members();
+            let prop = members.get(&name);
             if prop.is_some() {
                 return prop;
             }
-            let exports = self.sym(symbol).exports;
-            let prop = self.symbols.get(exports, &name);
+            let exports = symbol.exports();
+            let prop = exports.get(&name);
             if prop.is_some() {
                 return prop;
             }
@@ -664,7 +661,7 @@ impl Checker {
         left_type: TypeId,
         lexically_scoped_identifier: SymbolId,
     ) -> SymbolId {
-        let name = self.sym(lexically_scoped_identifier).name.clone();
+        let name = lexically_scoped_identifier.name();
         self.get_property_of_type(left_type, &name)
     }
 
@@ -680,7 +677,7 @@ impl Checker {
         let properties = self.get_properties_of_type(left_type);
         let mut property_on_type = SymbolId::NIL;
         for &symbol in properties.iter() {
-            let decl = self.sym(symbol).value_declaration;
+            let decl = symbol.value_declaration();
             if decl.is_some()
                 && decl.name().is_some()
                 && is_private_identifier(decl.name())
@@ -692,19 +689,18 @@ impl Checker {
         }
         let diag_name = declaration_name_to_string(right);
         if property_on_type.is_some() {
-            let type_value_decl = self.sym(property_on_type).value_declaration;
+            let type_value_decl = property_on_type.value_declaration();
             let type_class = get_containing_class(type_value_decl);
             // We found a private identifier property with the same description.
             // Either:
             // - There is a lexically scoped private identifier AND it shadows the one we found on the type.
             // - It is an attempt to access the private identifier outside of the class.
             if lexically_scoped_identifier.is_some()
-                && self
-                    .sym(lexically_scoped_identifier)
-                    .value_declaration
+                && lexically_scoped_identifier
+                    .value_declaration()
                     .is_some()
             {
-                let lexical_value_decl = self.sym(lexically_scoped_identifier).value_declaration;
+                let lexical_value_decl = lexically_scoped_identifier.value_declaration();
                 let lexical_class = get_containing_class(lexical_value_decl);
                 if find_ancestor(lexical_class, |n| type_class == n).is_some() {
                     let type_string = self.type_to_string(left_type);
@@ -764,12 +760,12 @@ impl Checker {
         }
         // PORT: Go `*ast.Diagnostic` nil is `None`.
         let mut diagnostic: Option<Diagnostic> = None;
-        let containing_flags = self.ty(containing_type).flags;
+        let containing_flags = containing_type.flags();
         if !is_private_identifier(prop_node)
             && containing_flags.intersects(TypeFlags::UNION)
             && !containing_flags.intersects(TypeFlags::PRIMITIVE)
         {
-            let types = self.ty(containing_type).types_list();
+            let types = containing_type.types();
             for subtype in types {
                 if self
                     .get_property_of_type(subtype, prop_node.text())
@@ -839,7 +835,7 @@ impl Checker {
                     let suggestion = self
                         .get_suggested_symbol_for_nonexistent_property(prop_node, containing_type);
                     if suggestion.is_some() {
-                        let suggested_name = symbol_name(&self.symbols, suggestion);
+                        let suggested_name = symbol_name(suggestion);
                         let message = if is_unchecked_js {
                             diag::Property_0_may_not_exist_on_type_1_Did_you_mean_2
                         } else {
@@ -851,7 +847,7 @@ impl Checker {
                             message,
                             args![missing_property, container, suggested_name],
                         );
-                        let suggestion_value_declaration = self.sym(suggestion).value_declaration;
+                        let suggestion_value_declaration = suggestion.value_declaration();
                         if suggestion_value_declaration.is_some() {
                             d.add_related_info(Some(new_diagnostic_for_node(
                                 suggestion_value_declaration,
@@ -897,10 +893,10 @@ impl Checker {
         containing_type: TypeId,
     ) -> String {
         let apparent_type = self.get_apparent_type(containing_type);
-        let container = self.ty(apparent_type).symbol;
+        let container = apparent_type.symbol();
         if container.is_some() {
             let feature_map = get_feature_map();
-            if let Some(type_features) = feature_map.get(self.sym(container).name.as_str()) {
+            if let Some(type_features) = feature_map.get(container.name().as_str()) {
                 for entry in type_features.iter() {
                     if entry.props.iter().any(|p| *p == missing_property) {
                         return entry.lib.to_string();
@@ -975,7 +971,7 @@ impl Checker {
         }
         // A #private property access in an optional chain is an error dealt with by the parser.
         // The checker does not check for it, so we need to do our own check here.
-        let value_declaration = self.sym(property).value_declaration;
+        let value_declaration = property.value_declaration();
         if value_declaration.is_some()
             && is_private_identifier_class_element_declaration(value_declaration)
         {
@@ -1008,11 +1004,11 @@ impl Checker {
 
     // Go: checker/checker.go:11892 hasCommonDomTypeName
     pub fn has_common_dom_type_name(&self, t: TypeId) -> bool {
-        let symbol = self.ty(t).symbol;
+        let symbol = t.symbol();
         if symbol.is_nil() {
             return false;
         }
-        let name = self.sym(symbol).name.as_str();
+        let name = symbol.name().as_str();
         name == "EventTarget"
             || name == "Node"
             || name == "Element"
@@ -1069,9 +1065,8 @@ impl Checker {
 
     // Go: checker/checker.go:11928 isUncalledFunctionReference
     pub fn is_uncalled_function_reference(&mut self, node: Node, symbol: SymbolId) -> bool {
-        if self
-            .sym(symbol)
-            .flags
+        if symbol
+            .flags()
             .intersects(SymbolFlags::FUNCTION | SymbolFlags::METHOD)
         {
             let mut parent = find_ancestor(node.parent(), |n| !is_access_expression(n));
@@ -1083,7 +1078,7 @@ impl Checker {
                     && is_identifier(node)
                     && self.has_matching_argument(parent, node);
             }
-            let declarations = self.sym(symbol).declarations.clone();
+            let declarations = symbol.declarations();
             for &d in declarations.iter() {
                 if !(!is_function_like(d) || self.is_deprecated_declaration(d)) {
                     return false;
@@ -1101,7 +1096,7 @@ impl Checker {
         node: Node,
         right: Node,
     ) {
-        let value_declaration = self.sym(prop).value_declaration;
+        let value_declaration = prop.value_declaration();
         if value_declaration.is_nil()
             || with_source_file_info(get_source_file_of_node(node), |info| {
                 info.is_declaration_file
@@ -1161,15 +1156,15 @@ impl Checker {
 
     // Go: checker/checker.go:11970 isPropertyDeclaredInAncestorClass
     pub fn is_property_declared_in_ancestor_class(&mut self, prop: SymbolId) -> bool {
-        let parent = self.sym(prop).parent;
-        if self.sym(parent).flags.intersects(SymbolFlags::CLASS) {
+        let parent = prop.parent();
+        if parent.flags().intersects(SymbolFlags::CLASS) {
             let declared_type = self.get_declared_type_of_symbol(parent);
             let base_types = self.get_base_types(declared_type);
             if !base_types.is_empty() {
-                let name = self.sym(prop).name.clone();
+                let name = prop.name();
                 let super_property = self.get_property_of_type(base_types[0], &name);
                 return super_property.is_some()
-                    && self.sym(super_property).value_declaration.is_some();
+                    && super_property.value_declaration().is_some();
             }
         }
         false
@@ -1266,9 +1261,8 @@ impl Checker {
             // A class field cannot be accessed via super.* from a derived class.
             // This is true for both [[Set]] (old) and [[Define]] (ES spec) semantics.
             if !flags.intersects(ModifierFlags::STATIC)
-                && self
-                    .sym(prop)
-                    .declarations
+                && prop
+                    .declarations()
                     .iter()
                     .any(|&d| is_class_instance_property(d))
             {
@@ -1293,7 +1287,7 @@ impl Checker {
         {
             let parent_symbol = self.get_parent_of_symbol(prop);
             if parent_symbol.is_some()
-                && self.sym(parent_symbol).flags.intersects(SymbolFlags::CLASS)
+                && parent_symbol.flags().intersects(SymbolFlags::CLASS)
                 && self.is_node_used_during_class_initialization(location)
             {
                 if error_node.is_some() {
@@ -1319,7 +1313,7 @@ impl Checker {
             let parent = self.get_parent_of_symbol(prop);
             if parent.is_some() {
                 declaring_class_declaration =
-                    get_class_like_declaration_of_symbol(&self.symbols, parent);
+                    get_class_like_declaration_of_symbol(parent);
             }
             if declaring_class_declaration.is_nil()
                 || !self.is_node_within_class(location, declaring_class_declaration)
@@ -1389,13 +1383,12 @@ impl Checker {
         if flags.intersects(ModifierFlags::STATIC) {
             return true;
         }
-        if self
-            .ty(containing_type)
-            .flags
+        if containing_type
+            .flags()
             .intersects(TypeFlags::TYPE_PARAMETER)
         {
             // get the original type -- represented as the type constraint of the 'this' type
-            if self.ty(containing_type).as_type_parameter().is_this_type {
+            if containing_type.as_type_parameter().is_this_type() {
                 containing_type = self.get_constraint_of_type_parameter(containing_type);
             } else {
                 containing_type = self.get_base_constraint_of_type(containing_type);
@@ -1420,7 +1413,7 @@ impl Checker {
     // Go: checker/checker.go:12136 symbolHasNonMethodDeclaration
     pub fn symbol_has_non_method_declaration(&mut self, symbol: SymbolId) -> bool {
         self.for_each_property(symbol, &mut |c: &mut Checker, prop: SymbolId| {
-            !c.sym(prop).flags.intersects(SymbolFlags::METHOD)
+            !prop.flags().intersects(SymbolFlags::METHOD)
         })
     }
 
@@ -1432,15 +1425,15 @@ impl Checker {
         prop: SymbolId,
         callback: &mut dyn FnMut(&mut Checker, SymbolId) -> bool,
     ) -> bool {
-        if !self.sym(prop).check_flags.intersects(CheckFlags::SYNTHETIC) {
+        if !prop.check_flags().intersects(CheckFlags::SYNTHETIC) {
             return callback(self, prop);
         }
         let containing_type = self
             .value_symbol_links
-            .get_by_id(&self.symbols, prop)
+            .get_by_id(prop)
             .containing_type;
-        let types = self.ty(containing_type).types_list();
-        let name = self.sym(prop).name.clone();
+        let types = containing_type.types();
+        let name = prop.name();
         for t in types {
             let p = self.get_property_of_type(t, &name);
             if p.is_some() && self.for_each_property(p, callback) {
@@ -1453,8 +1446,8 @@ impl Checker {
     // Go: checker/checker.go:12156 getDeclaringClass
     // Return the declaring class type of a property or undefined if property not declared in class
     pub fn get_declaring_class(&mut self, prop: SymbolId) -> TypeId {
-        let parent = self.sym(prop).parent;
-        if parent.is_some() && self.sym(parent).flags.intersects(SymbolFlags::CLASS) {
+        let parent = prop.parent();
+        if parent.is_some() && parent.flags().intersects(SymbolFlags::CLASS) {
             let parent_of_symbol = self.get_parent_of_symbol(prop);
             return self.get_declared_type_of_symbol(parent_of_symbol);
         }
@@ -1563,9 +1556,8 @@ impl Checker {
         }
         if this_type.is_some() {
             // 2. The constraint of a type parameter used for an explicit 'this' parameter
-            if self
-                .ty(this_type)
-                .flags
+            if this_type
+                .flags()
                 .intersects(TypeFlags::TYPE_PARAMETER)
             {
                 this_type = self.get_constraint_of_type_parameter(this_type);
@@ -1581,9 +1573,8 @@ impl Checker {
             }
         }
         if this_type.is_some()
-            && self
-                .ty(this_type)
-                .object_flags
+            && this_type
+                .object_flags()
                 .intersects(ObjectFlags::CLASS_OR_INTERFACE | ObjectFlags::REFERENCE)
         {
             return self.get_target_type(this_type);
@@ -1613,7 +1604,7 @@ impl Checker {
         if self.is_context_sensitive_function_or_object_literal_method(func) {
             let contextual_signature = self.get_contextual_signature(func);
             if contextual_signature.is_some() {
-                let this_parameter = self.sig(contextual_signature).this_parameter;
+                let this_parameter = contextual_signature.this_parameter();
                 if this_parameter.is_some() {
                     return self.get_type_of_symbol(this_parameter);
                 }
@@ -1663,9 +1654,8 @@ impl Checker {
                         .is_some()
                         {
                             let resolved = self.get_resolved_symbol(expression);
-                            if self
-                                .sym(resolved)
-                                .flags
+                            if resolved
+                                .flags()
                                 .intersects(SymbolFlags::MODULE_EXPORTS)
                             {
                                 return TypeId::NIL;

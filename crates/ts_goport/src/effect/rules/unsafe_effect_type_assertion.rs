@@ -157,7 +157,7 @@ pub fn analyze_unsafe_effect_type_assertion(
 // Go: rules/unsafe_effect_type_assertion.go isAnyType
 // PORT: takes the checker to read the type flags.
 fn is_any_type(c: &Checker, t: TypeId) -> bool {
-    t.is_some() && c.ty(t).flags.intersects(TypeFlags::ANY)
+    t.is_some() && t.flags().intersects(TypeFlags::ANY)
 }
 
 // Go: rules/unsafe_effect_type_assertion.go unsafeEffectTypeAssertionRelatedInformation

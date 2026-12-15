@@ -84,7 +84,7 @@ impl Checker {
                 t = self.get_type_of_symbol(symbol);
             } else {
                 let declared = self.get_declared_type_of_symbol(symbol);
-                t = self.ty(declared).as_interface_type().this_type;
+                t = declared.as_interface_type().this_type();
             }
             return self.get_flow_type_of_reference(node, t);
         }
@@ -483,10 +483,9 @@ impl Checker {
                 right_type = self.check_non_null_type(right_type, right);
                 // if a user tries to apply a bitwise operator to 2 boolean operands
                 // try and return them a helpful suggestion
-                if self.ty(left_type).flags.intersects(TypeFlags::BOOLEAN_LIKE)
-                    && self
-                        .ty(right_type)
-                        .flags
+                if left_type.flags().intersects(TypeFlags::BOOLEAN_LIKE)
+                    && right_type
+                        .flags()
                         .intersects(TypeFlags::BOOLEAN_LIKE)
                 {
                     let suggested_operator = self.get_suggested_boolean_operator(operator);
@@ -768,7 +767,7 @@ impl Checker {
                     result_type = self.get_union_type_ex(
                         &[non_nullable, right_type],
                         UnionReduction::SUBTYPE,
-                        None,
+                        TypeAliasId::NIL,
                         TypeId::NIL,
                     );
                 }
@@ -787,7 +786,7 @@ impl Checker {
                     result_type = self.get_union_type_ex(
                         &[non_nullable, right_type],
                         UnionReduction::SUBTYPE,
-                        None,
+                        TypeAliasId::NIL,
                         TypeId::NIL,
                     );
                 }
@@ -955,7 +954,7 @@ impl Checker {
                 expr_type,
                 access_flags,
                 name,
-                None,
+                TypeAliasId::NIL,
             );
             let t = self.get_flow_type_of_destructuring(property, element_type);
             let mut expr = property;
@@ -984,7 +983,7 @@ impl Checker {
                     }
                 }
             }
-            let object_literal_symbol = self.ty(object_literal_type).symbol;
+            let object_literal_symbol = object_literal_type.symbol();
             let t = self.get_rest_type(object_literal_type, &non_rest_names, object_literal_symbol);
             self.check_grammar_for_disallowed_trailing_comma(
                 all_properties,
@@ -1090,7 +1089,7 @@ impl Checker {
                         index_type,
                         access_flags,
                         synthetic,
-                        None,
+                        TypeAliasId::NIL,
                     );
                     let element_type = if indexed.is_some() {
                         indexed
@@ -1294,8 +1293,8 @@ impl Checker {
             {
                 let symbol = self.symbol_node_links.get(left).resolved_symbol;
                 if symbol.is_some()
-                    && self.sym(symbol).declarations.len() > 1
-                    && self.ty(right_type).flags.intersects(TypeFlags::UNDEFINED)
+                    && symbol.declarations().len() > 1
+                    && right_type.flags().intersects(TypeFlags::UNDEFINED)
                 {
                     return;
                 }
@@ -1471,13 +1470,13 @@ impl Checker {
 
     // Go: checker/checker.go:13102 isTypeEqualityComparableTo
     pub fn is_type_equality_comparable_to(&mut self, source: TypeId, target: TypeId) -> bool {
-        self.ty(target).flags.intersects(TypeFlags::NULLABLE)
+        target.flags().intersects(TypeFlags::NULLABLE)
             || self.is_type_comparable_to(source, target)
     }
 
     // Go: checker/checker.go:13106 checkTruthinessOfType
     pub fn check_truthiness_of_type(&mut self, t: TypeId, node: Node) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::VOID) {
+        if t.flags().intersects(TypeFlags::VOID) {
             self.error(
                 node,
                 diag::An_expression_of_type_void_cannot_be_tested_for_truthiness,

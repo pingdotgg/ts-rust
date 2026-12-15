@@ -191,21 +191,20 @@ impl Export {
 // Go: ls/autoimport/export.go:96 SymbolToExport
 // PORT: Go `*Export` result; nil is `None`.
 pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>> {
-    let parent = ch.sym(symbol).parent;
+    let parent = symbol.parent();
     if parent.is_some() && ch.is_external_module_symbol(parent) {
         let (module_id, module_file_name, ok) =
-            try_get_module_id_and_file_name_of_module_symbol(&ch.symbols, parent);
+            try_get_module_id_and_file_name_of_module_symbol(parent);
         if ok {
-            let file = get_source_file_of_module(&ch.symbols, parent);
+            let file = get_source_file_of_module(parent);
             return extract_first_export(symbol, ch, &module_id, &module_file_name, file);
         }
         return None;
     }
 
     // Go: core.FirstOrNil(symbol.Declarations)
-    let declaration = ch
-        .sym(symbol)
-        .declarations
+    let declaration = symbol
+        .declarations()
         .first()
         .copied()
         .unwrap_or(Node::NIL);
@@ -246,7 +245,7 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
     ) {
         return Some(export);
     }
-    let name = ch.sym(symbol).name.to_string();
+    let name = symbol.name().to_string();
     try_get_module_export(
         &name,
         target,
@@ -287,7 +286,7 @@ pub fn extract_first_export(
     file: Node,
 ) -> Option<Rc<Export>> {
     let mut exports: Vec<Rc<Export>> = Vec::new();
-    let name = ch.sym(symbol).name.to_string();
+    let name = symbol.name().to_string();
     let mut extractor = new_symbol_extractor("", ch, None, None);
     extractor.extract_from_symbol(
         &name,

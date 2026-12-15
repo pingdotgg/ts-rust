@@ -298,7 +298,7 @@ fn check_file(checker: &mut Checker, file: Node, text: &mut String) {
             // Without `UseAliasDefinedOutsideCurrentScope`, a type that the
             // file cannot name gets a module specifier.
             let printed = checker.type_to_string_ex(t, declaration, TypeFormatFlags::NONE, None);
-            let _ = writeln!(text, "{}: {printed}", checker.symbols.sym(symbol).name);
+            let _ = writeln!(text, "{}: {printed}", symbol.name());
         }
     }
 }
@@ -312,7 +312,7 @@ fn check_symbol_ids(arenas: &[(&SymbolArena, usize)]) {
     let mut binder: BTreeMap<usize, u64> = BTreeMap::new();
     for (arena, shared) in arenas {
         for index in (1..*shared).filter(|&index| !is_own_index(symbol_at(index).0)) {
-            let id = get_symbol_id(arena, symbol_at(index));
+            let id = get_symbol_id(symbol_at(index));
             let known = *binder.entry(index).or_insert(id);
             assert!(
                 known == id,
@@ -330,7 +330,7 @@ fn check_symbol_ids(arenas: &[(&SymbolArena, usize)]) {
     }
     for (checker, (arena, _)) in arenas.iter().enumerate() {
         for symbol in arena.own_symbols() {
-            let id = get_symbol_id(arena, symbol);
+            let id = get_symbol_id(symbol);
             let index = symbol.index();
             if let Some(other) = owners.insert(id, (Some(checker), index)) {
                 panic!(

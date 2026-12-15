@@ -77,7 +77,7 @@ impl Checker {
     // PERF: intern1 fix 2. A name that is not internal is not late bound,
     // with no text read.
     pub fn is_known_symbol(&self, symbol: SymbolId) -> bool {
-        let name = &self.sym(symbol).name;
+        let name = &symbol.name();
         name.is_internal() && is_late_bound_name(name)
     }
 
@@ -86,8 +86,8 @@ impl Checker {
         if symbol.is_nil() {
             return false;
         }
-        self.sym(symbol)
-            .name
+        symbol
+            .name()
             .starts_with(&format!("{INTERNAL_SYMBOL_NAME_PREFIX}#"))
     }
 }
@@ -106,8 +106,8 @@ pub fn is_late_bound_name(name: &str) -> bool {
 impl Checker {
     // Go: checker/utilities.go:1112 isObjectOrArrayLiteralType
     pub fn is_object_or_array_literal_type(&self, t: TypeId) -> bool {
-        self.ty(t)
-            .object_flags
+        t
+            .object_flags()
             .intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
     }
 }
@@ -135,8 +135,8 @@ pub fn get_containing_class_excluding_class_decorators(node: Node) -> Node {
 impl Checker {
     // Go: checker/utilities.go:1135 isThisTypeParameter
     pub fn is_this_type_parameter(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        ty.flags.intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_this_type
+        let ty = t;
+        ty.flags().intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_this_type()
     }
 }
 
@@ -179,7 +179,7 @@ pub fn is_infinity_or_nan_string(name: &str) -> bool {
 impl Checker {
     // Go: checker/utilities.go:1162 isConstantVariable
     pub fn is_constant_variable(&mut self, symbol: SymbolId) -> bool {
-        self.sym(symbol).flags.intersects(SymbolFlags::VARIABLE)
+        symbol.flags().intersects(SymbolFlags::VARIABLE)
             && self
                 .get_declaration_node_flags_from_symbol(symbol)
                 .intersects(NodeFlags::CONSTANT)
@@ -188,7 +188,7 @@ impl Checker {
     // Go: checker/utilities.go:1166 isParameterOrMutableLocalVariable
     pub fn is_parameter_or_mutable_local_variable(&self, symbol: SymbolId) -> bool {
         // Return true if symbol is a parameter, a catch clause variable, or a mutable local variable
-        let value_declaration = self.sym(symbol).value_declaration;
+        let value_declaration = symbol.value_declaration();
         if value_declaration.is_some() {
             let declaration = get_root_declaration(value_declaration);
             return declaration.is_some()
@@ -446,7 +446,7 @@ pub fn is_in_name_of_expression_with_type_arguments_or_heritage_type_reference_r
 impl Checker {
     // Go: checker/utilities.go:1276 getIndexSymbolFromSymbolTable
     pub fn get_index_symbol_from_symbol_table(&self, symbol_table: SymbolTable) -> SymbolId {
-        self.symbols.get(symbol_table, INTERNAL_SYMBOL_NAME_INDEX)
+        symbol_table.get(INTERNAL_SYMBOL_NAME_INDEX)
     }
 }
 
@@ -608,8 +608,8 @@ pub fn get_enclosing_container(node: Node) -> Node {
 impl Checker {
     // Go: checker/utilities.go:1383 getDeclarationsOfKind
     pub fn get_declarations_of_kind(&self, symbol: SymbolId, kind: SyntaxKind) -> Vec<Node> {
-        self.sym(symbol)
-            .declarations
+        symbol
+            .declarations()
             .iter()
             .copied()
             .filter(|d| d.kind() == kind)
@@ -625,7 +625,7 @@ pub fn has_type(node: Node) -> bool {
 impl Checker {
     // Go: checker/utilities.go:1391 getNonRestParameterCount
     pub fn get_non_rest_parameter_count(&self, sig: SignatureId) -> i32 {
-        self.sig(sig).parameters.len() as i32
+        sig.parameters().len() as i32
             - if self.signature_has_rest_parameter(sig) {
                 1
             } else {
@@ -1224,7 +1224,7 @@ pub fn try_get_property_access_or_identifier_to_string(expr: Node) -> String {
 impl Checker {
     // Go: checker/utilities.go:1712 allDeclarationsInSameSourceFile
     pub fn all_declarations_in_same_source_file(&self, symbol: SymbolId) -> bool {
-        let declarations = &self.sym(symbol).declarations;
+        let declarations = &symbol.declarations();
         if declarations.len() > 1 {
             let mut source_file = Node::NIL;
             for (i, &d) in declarations.iter().enumerate() {
@@ -1240,12 +1240,12 @@ impl Checker {
 
     // Go: checker/utilities.go:1726 containsNonMissingUndefinedType
     pub fn contains_non_missing_undefined_type(&self, t: TypeId) -> bool {
-        let candidate = if self.ty(t).flags.intersects(TypeFlags::UNION) {
-            self.ty(t).types()[0]
+        let candidate = if t.flags().intersects(TypeFlags::UNION) {
+            t.types()[0]
         } else {
             t
         };
-        self.ty(candidate).flags.intersects(TypeFlags::UNDEFINED) && candidate != self.missing_type
+        candidate.flags().intersects(TypeFlags::UNDEFINED) && candidate != self.missing_type
     }
 }
 
@@ -1295,7 +1295,7 @@ impl Checker {
     // symbols in table insertion order.
     pub fn symbols_to_array(&self, symbols: SymbolTable) -> Vec<SymbolId> {
         let mut result = Vec::new();
-        for (id, symbol) in self.symbols.entries(symbols) {
+        for (id, symbol) in symbols.iter() {
             if !is_reserved_member_name(&id) {
                 result.push(symbol);
             }
@@ -1305,7 +1305,7 @@ impl Checker {
 
     // Go: checker/utilities.go:1779 SkipAlias
     pub fn skip_alias(&mut self, symbol: SymbolId) -> SymbolId {
-        if self.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        if symbol.flags().intersects(SymbolFlags::ALIAS) {
             return self.get_aliased_symbol(symbol);
         }
         symbol
@@ -1314,7 +1314,7 @@ impl Checker {
     // Go: checker/utilities.go:1787 IsExternalModuleSymbol
     // True if the symbol is for an external module, as opposed to a namespace.
     pub fn is_external_module_symbol(&self, module_symbol: SymbolId) -> bool {
-        self.sym(module_symbol).is_external_module()
+        module_symbol.is_external_module()
     }
 
     // Go: checker/utilities.go:1791 isCanceled
@@ -1407,14 +1407,14 @@ impl Checker {
             {
                 let mut declaration_file = Node::NIL;
                 if suggestion.is_some() {
-                    if let Some(&first_declaration) = self.sym(suggestion).declarations.first() {
+                    if let Some(&first_declaration) = suggestion.declarations().first() {
                         if first_declaration.is_some() {
                             declaration_file = get_source_file_of_node(first_declaration);
                         }
                     }
                 }
                 let suggestion_has_no_extends_or_decorators = suggestion.is_nil() || {
-                    let value_declaration = self.sym(suggestion).value_declaration;
+                    let value_declaration = suggestion.value_declaration();
                     value_declaration.is_nil()
                         || !is_class_like(value_declaration)
                         || !get_extends_heritage_clause_elements(value_declaration).is_empty()
@@ -1425,7 +1425,7 @@ impl Checker {
                     && is_global_source_file(declaration_file))
                     && !(exclude_classes
                         && suggestion.is_some()
-                        && self.sym(suggestion).flags.intersects(SymbolFlags::CLASS)
+                        && suggestion.flags().intersects(SymbolFlags::CLASS)
                         && suggestion_has_no_extends_or_decorators)
                     && !(node.is_some()
                         && exclude_classes
@@ -1450,18 +1450,18 @@ impl Checker {
             return false;
             // Flag is meaningless under `noImplicitAny` mode
         }
-        if self.ty(t).object_flags.intersects(ObjectFlags::JS_LITERAL) {
+        if t.object_flags().intersects(ObjectFlags::JS_LITERAL) {
             return true;
         }
-        if self.ty(t).flags.intersects(TypeFlags::UNION) {
-            let types = self.ty(t).types_list();
+        if t.flags().intersects(TypeFlags::UNION) {
+            let types = t.types();
             return types.into_iter().all(|u| self.is_js_literal_type(u));
         }
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            let types = self.ty(t).types_list();
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            let types = t.types();
             return types.into_iter().any(|u| self.is_js_literal_type(u));
         }
-        if self.ty(t).flags.intersects(TypeFlags::INSTANTIABLE) {
+        if t.flags().intersects(TypeFlags::INSTANTIABLE) {
             let constraint = self.get_resolved_base_constraint(t, &[]);
             return constraint != t && self.is_js_literal_type(constraint);
         }

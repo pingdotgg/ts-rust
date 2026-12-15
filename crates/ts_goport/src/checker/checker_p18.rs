@@ -72,7 +72,7 @@ impl Checker {
         if namespace == self.unknown_symbol {
             return namespace;
         }
-        let value_declaration = self.sym(namespace).value_declaration;
+        let value_declaration = namespace.value_declaration();
         if value_declaration.is_some()
             && is_in_js_file(value_declaration)
             && self.compiler_options.get_module_resolution_kind() != ModuleResolutionKind::BUNDLER
@@ -101,7 +101,7 @@ impl Checker {
         let exports = self.get_exports_of_symbol(namespace);
         let s = self.get_symbol_key(exports, TableKey::Name(&right_name), meaning);
         let mut symbol = self.get_merged_symbol(s);
-        if symbol.is_nil() && self.sym(namespace).flags.intersects(SymbolFlags::ALIAS) {
+        if symbol.is_nil() && namespace.flags().intersects(SymbolFlags::ALIAS) {
             // `namespace` can be resolved further if there was a symbol merge with a re-export
             let resolved = self.resolve_alias(namespace);
             let exports = self.get_exports_of_symbol(resolved);
@@ -207,7 +207,7 @@ impl Checker {
         target_module: SymbolId,
     ) -> SymbolId {
         let exports = self.get_exports_of_module(target_module);
-        let symbols = self.symbols.values(exports);
+        let symbols = exports.values();
         self.get_spelling_suggestion_for_name(name.text(), &symbols, SymbolFlags::MODULE_MEMBER)
     }
 
@@ -217,7 +217,7 @@ impl Checker {
         symbol: SymbolId,
         containing_location: Node,
     ) -> String {
-        let parent = self.sym(symbol).parent;
+        let parent = symbol.parent();
         if parent.is_some() {
             let parent_name = self.get_fully_qualified_name(parent, containing_location);
             return parent_name + "." + &self.symbol_to_string(symbol);
@@ -232,7 +232,7 @@ impl Checker {
 
     // Go: checker/checker.go:16328 getExportsOfSymbol
     pub fn get_exports_of_symbol(&mut self, symbol: SymbolId) -> SymbolTable {
-        let flags = self.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(SymbolFlags::LATE_BINDING_CONTAINER) {
             return self.get_resolved_members_or_exports_of_symbol(
                 symbol,
@@ -242,7 +242,7 @@ impl Checker {
         if flags.intersects(SymbolFlags::MODULE) {
             return self.get_exports_of_module(symbol);
         }
-        self.sym(symbol).exports
+        symbol.exports()
     }
 
     // Go: checker/checker.go:16338 getResolvedMembersOrExportsOfSymbol
@@ -254,27 +254,27 @@ impl Checker {
         let kind = resolution_kind.0 as usize;
         if self.members_and_exports_links.get(symbol)[kind].is_nil() {
             let is_static = resolution_kind == MembersOrExportsResolutionKind::RESOLVED_EXPORTS;
-            let mut early_symbols = self.sym(symbol).exports;
+            let mut early_symbols = symbol.exports();
             if !is_static {
-                early_symbols = self.sym(symbol).members;
-            } else if self.sym(symbol).flags.intersects(SymbolFlags::MODULE) {
+                early_symbols = symbol.members();
+            } else if symbol.flags().intersects(SymbolFlags::MODULE) {
                 early_symbols = self.get_exports_of_module_worker(symbol).0;
             }
             self.members_and_exports_links.get(symbol)[kind] = early_symbols;
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols = SymbolTable::NIL;
-            let declarations = self.sym(symbol).declarations.clone();
+            let declarations = symbol.declarations();
             for &decl in declarations.iter() {
                 for member in get_members_of_declaration(decl) {
                     if is_static == has_static_modifier(member) {
                         if self.has_late_bindable_name(member) {
                             if late_symbols.is_nil() {
-                                late_symbols = self.symbols.new_table();
+                                late_symbols = SymbolTable::new(&self.heap);
                             }
                             self.late_bind_member(symbol, early_symbols, late_symbols, member);
                         } else if self.has_late_bindable_index_signature(member) {
                             if late_symbols.is_nil() {
-                                late_symbols = self.symbols.new_table();
+                                late_symbols = SymbolTable::new(&self.heap);
                             }
                             self.late_bind_index_signature(symbol, early_symbols, late_symbols, member /* as LateBoundDeclaration | LateBoundBinaryExpressionDeclaration */);
                         }
@@ -282,16 +282,14 @@ impl Checker {
                 }
             }
             if is_static {
-                let exports = self.sym(symbol).exports;
-                let assignment_symbol = self
-                    .symbols
-                    .get(exports, INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION);
+                let exports = symbol.exports();
+                let assignment_symbol = exports.get(INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION);
                 if assignment_symbol.is_some() {
-                    let members = self.sym(assignment_symbol).declarations.clone();
+                    let members = assignment_symbol.declarations();
                     for &member in members.iter() {
                         if self.has_late_bindable_name(member) {
                             if late_symbols.is_nil() {
-                                late_symbols = self.symbols.new_table();
+                                late_symbols = SymbolTable::new(&self.heap);
                             }
                             self.late_bind_member(symbol, early_symbols, late_symbols, member);
                         }
@@ -358,33 +356,31 @@ impl Checker {
             };
             if self.is_type_usable_as_property_name(t) {
                 let member_name = self.get_property_name_from_type(t);
-                let symbol_flags = self.sym(decl.symbol()).flags;
+                let symbol_flags = decl.symbol().flags();
                 // Get or add a late-bound symbol for the member. This allows us to merge late-bound accessor declarations.
-                let mut late_symbol = self.symbols.get(late_symbols, &member_name);
+                let mut late_symbol = late_symbols.get(&member_name);
                 if late_symbol.is_nil() {
                     late_symbol =
                         self.new_symbol_ex(SymbolFlags::NONE, &member_name, CheckFlags::LATE);
-                    self.symbols
-                        .set(late_symbols, member_name.clone(), late_symbol);
+                    late_symbols.set(&self.heap, member_name.clone(), late_symbol);
                 }
                 // Report an error if there's a symbol declaration with the same name and conflicting flags.
-                let early_symbol = self.symbols.get(early_symbols, &member_name);
-                if self
-                    .sym(late_symbol)
-                    .flags
+                let early_symbol = early_symbols.get(&member_name);
+                if late_symbol
+                    .flags()
                     .intersects(get_excluded_symbol_flags(symbol_flags))
                 {
                     // If we have an existing early-bound member, combine its declarations so that we can
                     // report an error at each declaration.
                     let declarations: Vec<Node> = if early_symbol.is_some() {
-                        let mut d = self.sym(early_symbol).declarations.to_vec();
-                        d.extend(self.sym(late_symbol).declarations.iter().copied());
+                        let mut d = early_symbol.declarations().to_vec();
+                        d.extend(late_symbol.declarations().iter().copied());
                         d
                     } else {
-                        self.sym(late_symbol).declarations.to_vec()
+                        late_symbol.declarations().to_vec()
                     };
                     let mut name = member_name.clone();
-                    if self.ty(t).flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
+                    if t.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
                         name = declaration_name_to_string(decl_name);
                     }
                     for d in declarations {
@@ -398,22 +394,22 @@ impl Checker {
                     }
                     let location = if decl_name.is_some() { decl_name } else { decl };
                     self.error(location, diag::Duplicate_identifier_0, args![name]);
-                    let late_flags = self.sym(late_symbol).flags;
+                    let late_flags = late_symbol.flags();
                     if late_flags.intersects(SymbolFlags::ACCESSOR)
                         && (late_flags & SymbolFlags::ACCESSOR)
                             != (symbol_flags & SymbolFlags::ACCESSOR)
                     {
-                        self.sym_mut(late_symbol).flags |= SymbolFlags::ACCESSOR;
+                        late_symbol.set_flags(late_symbol.flags() | SymbolFlags::ACCESSOR);
                     }
                     late_symbol =
                         self.new_symbol_ex(SymbolFlags::NONE, &member_name, CheckFlags::LATE);
                 }
                 self.value_symbol_links
-                    .get_by_id(&self.symbols, late_symbol)
+                    .get_by_id(late_symbol)
                     .name_type = t;
                 self.add_declaration_to_late_bound_symbol(late_symbol, decl, symbol_flags);
-                if self.sym(late_symbol).parent.is_nil() {
-                    self.sym_mut(late_symbol).parent = parent;
+                if late_symbol.parent().is_nil() {
+                    late_symbol.set_parent(parent);
                 }
                 self.symbol_node_links.get(decl).resolved_symbol = late_symbol;
             }
@@ -430,9 +426,9 @@ impl Checker {
         decl: Node,
     ) {
         // First, late bind the index symbol itself, if needed
-        let mut index_symbol = self.symbols.get(late_symbols, INTERNAL_SYMBOL_NAME_INDEX);
+        let mut index_symbol = late_symbols.get(INTERNAL_SYMBOL_NAME_INDEX);
         if index_symbol.is_nil() {
-            let early = self.symbols.get(early_symbols, INTERNAL_SYMBOL_NAME_INDEX);
+            let early = early_symbols.get(INTERNAL_SYMBOL_NAME_INDEX);
             if early.is_nil() {
                 index_symbol = self.new_symbol_ex(
                     SymbolFlags::NONE,
@@ -441,30 +437,27 @@ impl Checker {
                 );
             } else {
                 index_symbol = self.clone_symbol(early);
-                self.sym_mut(index_symbol).check_flags |= CheckFlags::LATE;
+                index_symbol.set_check_flags(index_symbol.check_flags() | CheckFlags::LATE);
             }
-            self.symbols
-                .set(late_symbols, INTERNAL_SYMBOL_NAME_INDEX, index_symbol);
+            late_symbols.set(&self.heap, INTERNAL_SYMBOL_NAME_INDEX, index_symbol);
         }
         // Then just add the computed name as a late bound declaration
         // (note: unlike `addDeclarationToLateBoundSymbol` we do not set up a `.lateSymbol` on `decl`'s links,
         // since that would point at an index symbol and not a single property symbol, like most consumers would expect)
-        if self.sym(index_symbol).declarations.is_empty()
-            || !self
-                .sym(decl.symbol())
-                .flags
+        if index_symbol.declarations().is_empty()
+            || !decl.symbol()
+                .flags()
                 .intersects(SymbolFlags::REPLACEABLE_BY_METHOD)
         {
-            self.sym_mut(index_symbol).declarations.push(decl);
+            index_symbol.declarations().push(decl);
         }
     }
 
     // Go: checker/checker.go:16497 isNotReplacableByMethod
     // PORT: Go package function; it reads symbol flags, so it is a Checker method.
     pub fn is_not_replacable_by_method(&self, decl: Node) -> bool {
-        !self
-            .sym(decl.symbol())
-            .flags
+        !decl.symbol()
+            .flags()
             .intersects(SymbolFlags::REPLACEABLE_BY_METHOD)
     }
 
@@ -479,45 +472,44 @@ impl Checker {
         symbol_flags: SymbolFlags,
     ) {
         debug_assert!(
-            self.sym(symbol).check_flags.intersects(CheckFlags::LATE),
+            symbol.check_flags().intersects(CheckFlags::LATE),
             "Expected a late-bound symbol."
         );
         self.late_bound_links.get(member.symbol()).late_symbol = symbol;
-        let member_symbol_flags = self.sym(member.symbol()).flags;
-        if self.sym(symbol).declarations.is_empty()
+        let member_symbol_flags = member.symbol().flags();
+        if symbol.declarations().is_empty()
             || !member_symbol_flags.intersects(SymbolFlags::REPLACEABLE_BY_METHOD)
         {
-            let s = self.sym_mut(symbol);
-            s.flags |= symbol_flags;
-            s.declarations.push(member);
-        } else if self
-            .sym(symbol)
-            .flags
+            let s = symbol;
+            s.set_flags(s.flags() | symbol_flags);
+            s.declarations().push(member);
+        } else if symbol
+            .flags()
             .intersects(SymbolFlags::REPLACEABLE_BY_METHOD)
             && member_symbol_flags.intersects(SymbolFlags::METHOD)
         {
             // Remove all replacable-by-method members, along with their flags.
-            let old_declarations = self.sym(symbol).declarations.clone();
+            let old_declarations = symbol.declarations();
             let mut declarations: Vec<Node> = old_declarations
                 .into_iter()
                 .filter(|&d| self.is_not_replacable_by_method(d))
                 .collect();
             declarations.push(member);
-            let old_flags = self.sym(symbol).flags;
+            let old_flags = symbol.flags();
             // ts#64518 (Go N' checker.go:16492): the late-bound symbol stays transient.
             let mut flags = SymbolFlags::TRANSIENT;
             for &d in &declarations {
-                flags |= self.sym(d.symbol()).flags;
+                flags |= d.symbol().flags();
             }
             if old_flags.intersects(SymbolFlags::ACCESSOR) {
                 flags |= SymbolFlags::ACCESSOR;
             }
-            let s = self.sym_mut(symbol);
-            s.declarations = declarations.into();
-            s.flags = flags;
+            let s = symbol;
+            s.set_declarations(declarations.into());
+            s.set_flags(flags);
         }
         if symbol_flags.intersects(SymbolFlags::VALUE) {
-            set_value_declaration(&mut self.symbols, symbol, member);
+            set_value_declaration(&self.heap, symbol, member);
         }
     }
 
@@ -526,9 +518,8 @@ impl Checker {
     //
     // For a description of late-binding, see `lateBindMember`.
     pub fn get_members_of_symbol(&mut self, symbol: SymbolId) -> SymbolTable {
-        if self
-            .sym(symbol)
-            .flags
+        if symbol
+            .flags()
             .intersects(SymbolFlags::LATE_BINDING_CONTAINER)
         {
             return self.get_resolved_members_or_exports_of_symbol(
@@ -536,7 +527,7 @@ impl Checker {
                 MembersOrExportsResolutionKind::RESOLVED_MEMBERS,
             );
         }
-        self.sym(symbol).members
+        symbol.members()
     }
 
     // Go: checker/checker.go:16539 getExportsOfModule
@@ -563,7 +554,7 @@ impl Checker {
     ) -> (SymbolTable, FxHashMap<String, Node>) {
         let mut module_symbol = module_symbol;
         let size_hint = if module_symbol.is_some() {
-            self.symbols.len(self.sym(module_symbol).exports)
+            module_symbol.exports().len()
         } else {
             0
         };
@@ -574,9 +565,7 @@ impl Checker {
         };
         let mut original_module = SymbolId::NIL;
         if module_symbol.is_some() {
-            let export_equals = self
-                .symbols
-                .get(self.sym(module_symbol).exports, &*EXPORT_EQUALS_NAME);
+            let export_equals = module_symbol.exports().get(&*EXPORT_EQUALS_NAME);
             if self
                 .resolve_symbol_ex(export_equals, false /*dontResolveAlias*/)
                 .is_some()
@@ -590,13 +579,13 @@ impl Checker {
         let mut exports =
             self.get_exports_of_module_worker_visit(&mut state, module_symbol, Node::NIL, false);
         if exports.is_nil() {
-            exports = self.symbols.new_table();
+            exports = SymbolTable::new(&self.heap);
         }
         // A CommonJS module defined by an 'export=' might also export typedefs, stored on the original module
-        if original_module.is_some() && self.symbols.len(self.sym(original_module).exports) > 1 {
-            let original_exports = self.symbols.values(self.sym(original_module).exports);
+        if original_module.is_some() && original_module.exports().len() > 1 {
+            let original_exports = original_module.exports().values();
             for symbol in original_exports {
-                let symbol_name = self.sym(symbol).name.clone();
+                let symbol_name = symbol.name();
                 if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                     || symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_STAR
                 {
@@ -605,9 +594,9 @@ impl Checker {
                 let flags = self.get_symbol_flags(symbol);
                 if flags.intersects(SymbolFlags::TYPE | SymbolFlags::NAMESPACE)
                     && !flags.intersects(SymbolFlags::VALUE)
-                    && self.symbols.get(exports, &symbol_name).is_nil()
+                    && exports.get(&symbol_name).is_nil()
                 {
-                    self.symbols.set(exports, symbol_name, symbol);
+                    exports.set(&self.heap, symbol_name, symbol);
                 }
             }
         }
@@ -633,28 +622,26 @@ impl Checker {
             // Add non-type-only names before checking if we've visited this module,
             // because we might have visited it via an 'export type *', and visiting
             // again with 'export *' will override the type-onlyness of its exports.
-            for (name, _) in self.symbols.entries(self.sym(symbol).exports) {
+            for (name, _) in symbol.exports().iter() {
                 state.non_type_only_names.insert(name);
             }
         }
         if symbol.is_nil()
-            || self.sym(symbol).exports.is_nil()
+            || symbol.exports().is_nil()
             || state.visited_symbols.contains(&symbol)
         {
             return SymbolTable::NIL;
         }
         state.visited_symbols.push(symbol);
-        let symbol_exports = self.sym(symbol).exports;
+        let symbol_exports = symbol.exports();
         // Go: `symbols := maps.Clone(symbol.Exports)`. Exports is not nil here.
-        let symbols = self.symbols.clone_table(symbol_exports);
+        let symbols = symbol_exports.copy(&self.heap);
         // All export * declarations are collected in an __export symbol by the binder
-        let export_stars = self
-            .symbols
-            .get(symbol_exports, INTERNAL_SYMBOL_NAME_EXPORT_STAR);
+        let export_stars = symbol_exports.get(INTERNAL_SYMBOL_NAME_EXPORT_STAR);
         if export_stars.is_some() {
-            let nested_symbols = self.symbols.new_table();
+            let nested_symbols = SymbolTable::new(&self.heap);
             let mut lookup_table = ExportCollisionTable::default();
-            let declarations = self.sym(export_stars).declarations.clone();
+            let declarations = export_stars.declarations();
             for &node in declarations.iter() {
                 // PORT: Go `node.ModuleSpecifier()` panics for other kinds,
                 // and the port `module_specifier()` returns nil. An export
@@ -699,7 +686,7 @@ impl Checker {
                 // a text compare. The three tests have no side effects.
                 if s.exports_with_duplicate.is_empty()
                     || id == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
-                    || self.symbols.get_name(symbols, id).is_some()
+                    || symbols.get(id).is_some()
                 {
                     continue;
                 }
@@ -717,7 +704,7 @@ impl Checker {
             self.extend_export_symbols(symbols, nested_symbols, None, Node::NIL);
         }
         if export_star.is_some() && export_star.is_type_only() {
-            for (name, _) in self.symbols.entries(symbols) {
+            for (name, _) in symbols.iter() {
                 state
                     .type_only_export_star_map
                     .insert(name.to_string(), export_star);
@@ -742,7 +729,7 @@ impl Checker {
         // and the store reuses that slot. The loop changes `target` and
         // resolves symbols, so it walks an `entries` snapshot.
         let default_name = Name::from(INTERNAL_SYMBOL_NAME_DEFAULT);
-        for (id, source_symbol) in self.symbols.entries(source) {
+        for (id, source_symbol) in source.iter() {
             if id == default_name {
                 continue;
             }
@@ -787,7 +774,7 @@ impl Checker {
     // meaning. Pure aliases are eagerly resolved and any type-only markers are back-propagated to the original
     // symbol. The function panics if the argument is not a symbol with an alias meaning.
     pub fn resolve_alias(&mut self, symbol: SymbolId) -> SymbolId {
-        if !self.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        if !symbol.flags().intersects(SymbolFlags::ALIAS) {
             panic!("Should only get alias here");
         }
         if self.alias_symbol_links.get(symbol).alias_target.is_nil() {
@@ -806,7 +793,6 @@ impl Checker {
             }
             let mut target = self.get_target_of_alias_declaration(node);
             if is_non_local_alias(
-                &self.symbols,
                 target,
                 SymbolFlags::VALUE | SymbolFlags::TYPE | SymbolFlags::NAMESPACE,
             ) {
@@ -869,7 +855,7 @@ impl Checker {
         location: Node,
     ) -> SymbolId {
         let mut symbol = symbol;
-        if !self.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
+        if !symbol.flags().intersects(SymbolFlags::ALIAS)
             || self.is_deprecated_symbol(symbol)
             || self.get_declaration_of_alias_symbol(symbol).is_nil()
         {
@@ -879,16 +865,16 @@ impl Checker {
         if target_symbol == self.unknown_symbol {
             return target_symbol;
         }
-        while self.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        while symbol.flags().intersects(SymbolFlags::ALIAS) {
             let target = self.get_immediate_aliased_symbol(symbol);
             if target.is_some() {
                 if target == target_symbol {
                     break;
                 }
-                if !self.sym(target).declarations.is_empty() {
+                if !target.declarations().is_empty() {
                     if self.is_deprecated_symbol(target) {
-                        let declarations = self.sym(target).declarations.clone();
-                        let name = self.sym(target).name.clone();
+                        let declarations = target.declarations();
+                        let name = target.name();
                         self.add_deprecated_suggestion(location, &declarations, &name);
                         break;
                     } else {
@@ -942,9 +928,9 @@ impl Checker {
         let mut seen_symbols: FxHashSet<SymbolId> = FxHashSet::default();
         let mut flags = SymbolFlags::NONE;
         if !exclude_local_meanings {
-            flags = self.sym(symbol).flags;
+            flags = symbol.flags();
         }
-        while self.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        while symbol.flags().intersects(SymbolFlags::ALIAS) {
             if exclude_type_only_meanings && self.get_type_only_alias_declaration(symbol).is_some()
             {
                 break;
@@ -954,7 +940,7 @@ impl Checker {
             if target == self.unknown_symbol {
                 return SymbolFlags::ALL;
             }
-            if self.sym(target).flags.intersects(SymbolFlags::ALIAS) {
+            if target.flags().intersects(SymbolFlags::ALIAS) {
                 // Optimization - try to avoid creating or adding to `seenSymbols` if possible
                 if target == symbol || seen_symbols.contains(&target) {
                     break;
@@ -964,7 +950,7 @@ impl Checker {
                 }
                 seen_symbols.insert(target);
             }
-            flags |= self.sym(target).flags;
+            flags |= target.flags();
             symbol = target;
         }
         flags
@@ -972,8 +958,8 @@ impl Checker {
 
     // Go: checker/checker.go:16805 getDeclarationOfAliasSymbol
     pub fn get_declaration_of_alias_symbol(&self, symbol: SymbolId) -> Node {
-        self.sym(symbol)
-            .declarations
+        symbol
+            .declarations()
             .iter()
             .rev()
             .copied()
@@ -987,7 +973,7 @@ impl Checker {
         // just stored, as Go returns links.resolvedType.
         let cached = self
             .value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .resolved_type;
         if cached.is_some() {
             return cached;
@@ -1001,13 +987,13 @@ impl Checker {
             crate::core::go_nil_dereference_at(0x0);
         }
         let constituents = deferred.constituents.clone();
-        let resolved_type = if self.ty(parent).flags.intersects(TypeFlags::UNION) {
+        let resolved_type = if parent.flags().intersects(TypeFlags::UNION) {
             self.get_union_type(&constituents)
         } else {
             self.get_intersection_type(&constituents)
         };
         self.value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .resolved_type = resolved_type;
         resolved_type
     }
@@ -1016,7 +1002,7 @@ impl Checker {
     pub fn get_write_type_of_symbol_with_deferred_type(&mut self, symbol: SymbolId) -> TypeId {
         if self
             .value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .write_type
             .is_nil()
         {
@@ -1024,7 +1010,7 @@ impl Checker {
             let parent = deferred.parent;
             let write_constituents = deferred.write_constituents.clone();
             let write_type = if !write_constituents.is_empty() {
-                if self.ty(parent).flags.intersects(TypeFlags::UNION) {
+                if parent.flags().intersects(TypeFlags::UNION) {
                     self.get_union_type(&write_constituents)
                 } else {
                     self.get_intersection_type(&write_constituents)
@@ -1033,11 +1019,11 @@ impl Checker {
                 self.get_type_of_symbol_with_deferred_type(symbol)
             };
             self.value_symbol_links
-                .get_by_id(&self.symbols, symbol)
+                .get_by_id(symbol)
                 .write_type = write_type;
         }
         self.value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .write_type
     }
 
@@ -1053,13 +1039,13 @@ impl Checker {
             // Go loads `symbol.CheckFlags` (offset 4): addr=0x4 (checker.go:16843).
             crate::core::go_nil_dereference_at(0x4);
         }
-        let check_flags = self.sym(symbol).check_flags;
-        let flags = self.sym(symbol).flags;
+        let check_flags = symbol.check_flags();
+        let flags = symbol.flags();
         if check_flags.intersects(CheckFlags::SYNTHETIC_PROPERTY) {
             if check_flags.intersects(CheckFlags::DEFERRED_TYPE) {
                 return self.get_write_type_of_symbol_with_deferred_type(symbol);
             }
-            let links = self.value_symbol_links.get_by_id(&self.symbols, symbol);
+            let links = self.value_symbol_links.get_by_id(symbol);
             return if links.write_type.is_some() {
                 links.write_type
             } else {
@@ -1146,8 +1132,8 @@ impl Checker {
             // Go loads `symbol.CheckFlags` (offset 4): addr=0x4 (checker.go:16902).
             crate::core::go_nil_dereference_at(0x4);
         }
-        let s = self.sym(symbol);
-        let (check_flags, flags) = (s.check_flags, s.flags);
+        let s = symbol;
+        let (check_flags, flags) = (s.check_flags(), s.flags());
         if check_flags.intersects(CheckFlags::DEFERRED_TYPE) {
             return self.get_type_of_symbol_with_deferred_type(symbol);
         }
@@ -1187,7 +1173,7 @@ impl Checker {
     // Go: checker/checker.go:16932 getNonMissingTypeOfSymbol
     pub fn get_non_missing_type_of_symbol(&mut self, symbol: SymbolId) -> TypeId {
         let t = self.get_type_of_symbol(symbol);
-        let is_optional = self.sym(symbol).flags.intersects(SymbolFlags::OPTIONAL);
+        let is_optional = symbol.flags().intersects(SymbolFlags::OPTIONAL);
         self.remove_missing_type(t, is_optional)
     }
 
@@ -1195,7 +1181,7 @@ impl Checker {
     pub fn get_type_of_instantiated_symbol(&mut self, symbol: SymbolId) -> TypeId {
         // One link lookup on the cached hit. The miss returns the value it
         // just stored, as Go returns links.resolvedType.
-        let links = self.value_symbol_links.get_by_id(&self.symbols, symbol);
+        let links = self.value_symbol_links.get_by_id(symbol);
         if links.resolved_type.is_some() {
             return links.resolved_type;
         }
@@ -1203,7 +1189,7 @@ impl Checker {
         let t = self.get_type_of_symbol(target);
         let resolved_type = self.instantiate_type(t, mapper);
         self.value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .resolved_type = resolved_type;
         resolved_type
     }
@@ -1211,7 +1197,7 @@ impl Checker {
     // Go: checker/checker.go:16944 getWriteTypeOfInstantiatedSymbol
     pub fn get_write_type_of_instantiated_symbol(&mut self, symbol: SymbolId) -> TypeId {
         // One link lookup on the cached hit, as in get_type_of_instantiated_symbol.
-        let links = self.value_symbol_links.get_by_id(&self.symbols, symbol);
+        let links = self.value_symbol_links.get_by_id(symbol);
         if links.write_type.is_some() {
             return links.write_type;
         }
@@ -1219,7 +1205,7 @@ impl Checker {
         let t = self.get_write_type_of_symbol(target);
         let write_type = self.instantiate_type(t, mapper);
         self.value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .write_type = write_type;
         write_type
     }
@@ -1229,7 +1215,7 @@ impl Checker {
         // One link lookup on the cached hit.
         let cached = self
             .value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .resolved_type;
         if cached.is_some() {
             return cached;
@@ -1246,13 +1232,13 @@ impl Checker {
         // The worker can set resolved_type, so read the links again here.
         if self
             .value_symbol_links
-            .get_by_id(&self.symbols, symbol)
+            .get_by_id(symbol)
             .resolved_type
             .is_nil()
             && !self.is_parameter_of_context_sensitive_signature(symbol)
         {
             self.value_symbol_links
-                .get_by_id(&self.symbols, symbol)
+                .get_by_id(symbol)
                 .resolved_type = t;
         }
         t
@@ -1260,7 +1246,7 @@ impl Checker {
 
     // Go: checker/checker.go:16972 isParameterOfContextSensitiveSignature
     pub fn is_parameter_of_context_sensitive_signature(&mut self, symbol: SymbolId) -> bool {
-        let mut decl = self.sym(symbol).value_declaration;
+        let mut decl = symbol.value_declaration();
         if decl.is_nil() {
             return false;
         }
@@ -1279,14 +1265,14 @@ impl Checker {
         symbol: SymbolId,
     ) -> TypeId {
         // Handle prototype property
-        if self.sym(symbol).flags.intersects(SymbolFlags::PROTOTYPE) {
+        if symbol.flags().intersects(SymbolFlags::PROTOTYPE) {
             return self.get_type_of_prototype_property(symbol);
         }
         // CommonsJS require and module both have type any.
         if symbol == self.require_symbol {
             return self.any_type;
         }
-        let declaration = self.sym(symbol).value_declaration;
+        let declaration = symbol.value_declaration();
         go_assert!(declaration.is_some());
         if is_source_file(declaration) && is_json_source_file(declaration) {
             let statements = declaration.statements();
@@ -1304,20 +1290,19 @@ impl Checker {
         ) {
             return self.report_circularity_error(symbol);
         }
-        if self
-            .sym(symbol)
-            .flags
+        if symbol
+            .flags()
             .intersects(SymbolFlags::MODULE_EXPORTS)
         {
-            if self.sym(symbol).name == "exports" {
-                let value_declaration_symbol = self.sym(symbol).value_declaration.symbol();
+            if symbol.name() == "exports" {
+                let value_declaration_symbol = symbol.value_declaration().symbol();
                 let module_symbol = self.resolve_external_module_symbol(
                     value_declaration_symbol,
                     false, /*dontResolveAlias*/
                 );
                 return self.get_type_of_symbol(module_symbol);
             }
-            let members = self.sym(symbol).members;
+            let members = symbol.members();
             return self.new_anonymous_type(symbol, members, &[], &[], &[]);
         }
         let result = match declaration.kind() {
@@ -1414,9 +1399,8 @@ impl Checker {
                     );
                     let t = self.get_non_nullable_type_if_needed(t);
                     let index_type = self.get_index_type(t);
-                    if self
-                        .ty(index_type)
-                        .flags
+                    if index_type
+                        .flags()
                         .intersects(TypeFlags::TYPE_PARAMETER | TypeFlags::INDEX)
                     {
                         return self.get_extract_string_type(index_type);
@@ -1444,9 +1428,8 @@ impl Checker {
         if is_catch_clause_variable_declaration_or_binding_element(declaration) {
             if declared_type.is_some() {
                 // If the catch clause is explicitly annotated with any or unknown, accept it, otherwise error.
-                if self
-                    .ty(declared_type)
-                    .flags
+                if declared_type
+                    .flags()
                     .intersects(TypeFlags::ANY_OR_UNKNOWN)
                 {
                     return declared_type;
@@ -1499,7 +1482,6 @@ impl Checker {
             if is_set_accessor_declaration(fn_) && self.has_bindable_name(fn_) {
                 let accessor_symbol = self.get_symbol_of_declaration(declaration.parent());
                 let getter = get_declaration_of_kind(
-                    &self.symbols,
                     accessor_symbol,
                     SyntaxKind::GetAccessor,
                 );
@@ -1509,7 +1491,7 @@ impl Checker {
                     if this_parameter.is_some() && declaration == this_parameter {
                         // Use the type from the *getter*
                         debug_assert!(this_parameter.type_().is_nil());
-                        let getter_this_parameter = self.sig(getter_signature).this_parameter;
+                        let getter_this_parameter = getter_signature.this_parameter();
                         return self.get_type_of_symbol(getter_this_parameter);
                     }
                     return self.get_return_type_of_signature(getter_signature);
@@ -1520,7 +1502,7 @@ impl Checker {
                 return t;
             }
             // Use contextual parameter type if one is available
-            let t = if self.sym(declaration.symbol()).name == INTERNAL_SYMBOL_NAME_THIS {
+            let t = if declaration.symbol().name() == INTERNAL_SYMBOL_NAME_THIS {
                 self.get_contextual_this_parameter_type(fn_)
             } else {
                 self.get_contextually_typed_parameter_type(declaration)

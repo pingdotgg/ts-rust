@@ -118,10 +118,10 @@ struct LazyMembersReady {
     /// The call signatures, then the construct signatures (the
     /// `StructuredSignatures` layout, so `resolve_lazy_members` stores the
     /// list without a copy).
-    signatures: SharedList<SignatureId>,
+    signatures: List<SignatureId>,
     call_signature_count: usize,
-    index_infos: SharedList<IndexInfoId>,
-    base_types: SharedList<TypeId>,
+    index_infos: List<IndexInfoId>,
+    base_types: List<TypeId>,
 }
 
 impl LazyMemberTable {
@@ -136,7 +136,7 @@ impl LazyMemberTable {
             .expect("lazy member table read before it is ready")
     }
 
-    fn signatures(&self, kind: SignatureKind) -> SharedList<SignatureId> {
+    fn signatures(&self, kind: SignatureKind) -> List<SignatureId> {
         let ready = self.ready();
         let call_count = ready.call_signature_count;
         if kind == SignatureKind::CALL {
@@ -156,7 +156,7 @@ fn is_reserved_member_key(name: TableKey<'_>) -> bool {
 
 /// Copy of `SharedList::concat` (types.rs; see the PERF note at
 /// `resolve_declared_members_lazy`).
-fn concat_lazy<T: Copy + Default>(a: SharedList<T>, b: SharedList<T>) -> SharedList<T> {
+fn concat_lazy<T: Copy + Default>(a: List<T>, b: List<T>) -> List<T> {
     if b.is_empty() {
         return a;
     }
@@ -166,7 +166,7 @@ fn concat_lazy<T: Copy + Default>(a: SharedList<T>, b: SharedList<T>) -> SharedL
     let mut items = Vec::with_capacity(a.len() + b.len());
     items.extend_from_slice(&a);
     items.extend_from_slice(&b);
-    SharedList::from(&items[..])
+    self.list(&items[..])
 }
 
 /// `f`, through a value that LLVM cannot see through (`black_box`). The
@@ -213,8 +213,8 @@ fn is_thisless_type_parameter_lazy(node: Node) -> bool {
 
 // Go: mayHaveLazyMembers (#64475)
 #[inline]
-fn may_have_lazy_members(t: &Type) -> bool {
-    t.object_flags & (ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::REFERENCE)
+fn may_have_lazy_members(t: TypeId) -> bool {
+    t.object_flags() & (ObjectFlags::MEMBERS_RESOLVED | ObjectFlags::REFERENCE)
         == ObjectFlags::REFERENCE
 }
 
@@ -229,11 +229,9 @@ impl Checker {
         t: TypeId,
         source: TypeId,
     ) -> (Vec<TypeId>, Vec<TypeId>) {
-        let type_parameters = self
-            .ty(source)
+        let type_parameters = source
             .as_interface_type()
-            .all_type_parameters
-            .clone();
+            .all_type_parameters();
         // One exact-size allocation: the arguments, then `t` as the `this`
         // argument when only that one is missing.
         let type_arguments = {
@@ -255,7 +253,7 @@ impl Checker {
     /// The first call makes and prepares the table.
     #[inline]
     pub(crate) fn get_ready_lazy_member_table(&mut self, t: TypeId) -> Option<Rc<LazyMemberTable>> {
-        if !self.lazy_members || !may_have_lazy_members(self.ty(t)) {
+        if !self.lazy_members || !may_have_lazy_members(t) {
             return None;
         }
         if let Some(lm) = self.lazy_member_tables.last_for(t) {
@@ -267,19 +265,19 @@ impl Checker {
     // Go: getReadyLazyMemberTableWorker (#64475)
     #[inline(never)]
     fn get_ready_lazy_member_table_worker(&mut self, t: TypeId) -> Option<Rc<LazyMemberTable>> {
-        let ty = self.ty(t);
-        if !ty.flags.intersects(TypeFlags::OBJECT) {
+        let ty = t;
+        if !ty.flags().intersects(TypeFlags::OBJECT) {
             return None;
         }
         let source = ty.target();
-        let symbol = ty.symbol;
+        let symbol = ty.symbol();
         if source.is_nil() || source == t {
             return None;
         }
-        let source_flags = self.ty(source).object_flags;
+        let source_flags = source.object_flags();
         if !source_flags.intersects(ObjectFlags::CLASS_OR_INTERFACE)
             || source_flags.intersects(ObjectFlags::TUPLE)
-            || symbol.is_some() && self.sym(symbol).flags.intersects(SymbolFlags::VALUE_MODULE)
+            || symbol.is_some() && symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
         {
             return None;
         }
@@ -303,9 +301,8 @@ impl Checker {
             }
         };
         if lm.ready.get().is_none()
-            || self
-                .ty(t)
-                .object_flags
+            || t
+                .object_flags()
                 .intersects(ObjectFlags::MEMBERS_RESOLVED)
         {
             return None;
@@ -317,7 +314,7 @@ impl Checker {
     // Go: prepareLazyMembers (#64475)
     /// Mirrors `resolve_object_type_members` without making member symbols.
     fn prepare_lazy_members(&mut self, t: TypeId, lm: &LazyMemberTable, type_arguments: &[TypeId]) {
-        let source = self.ty(t).target();
+        let source = t.target();
         let (
             declared_members,
             declared_call_signatures,
@@ -336,7 +333,7 @@ impl Checker {
         // is resolved now.
         // PORT: Go loops over a map (random order); this is table order.
         let entries: SmallVec<[(Name, SymbolId); 16]> =
-            self.symbols.iter_names(declared_members).collect();
+            declared_members.iter().collect();
         for (id, symbol) in entries {
             if self.is_named_member(symbol, &id)
                 && self.is_symbol_unaffected_by_instantiation(symbol, lm.mapper)
@@ -396,9 +393,8 @@ impl Checker {
         if lm.ready.set(ready).is_err() {
             panic!("lazy member table prepared twice");
         }
-        if self
-            .ty(t)
-            .object_flags
+        if t
+            .object_flags()
             .intersects(ObjectFlags::MEMBERS_RESOLVED)
         {
             // t was resolved while preparing; resolveObjectTypeMembers would
@@ -411,20 +407,20 @@ impl Checker {
     /// Builds the full members table of `t` from its lazy table and drops
     /// the table.
     pub(crate) fn resolve_lazy_members(&mut self, t: TypeId, lm: &LazyMemberTable) {
-        let source = self.ty(t).target();
+        let source = t.target();
         let declared_members = self.resolve_declared_members_lazy(source).declared_members;
         let mut members = SymbolTable::NIL;
-        let declared_count = self.symbols.len(declared_members);
+        let declared_count = declared_members.len();
         if declared_count != 0 {
-            members = self.symbols.new_table_with_capacity(declared_count);
+            members = SymbolTable::with_capacity(&self.heap, declared_count);
             // PORT: Go loops over a map (random order); this is table order,
             // the order of `instantiate_symbol_table`.
             let entries: SmallVec<[(Name, SymbolId); 16]> =
-                self.symbols.iter_names(declared_members).collect();
+                declared_members.iter().collect();
             for (id, symbol) in entries {
                 if self.is_named_member(symbol, &id) {
                     let member = self.get_lazy_declared_member(lm, symbol, &id);
-                    self.symbols.set(members, id, member);
+                    members.set(&self.heap, id, member);
                 }
             }
         }
@@ -506,9 +502,9 @@ impl Checker {
         name: impl Into<TableKey<'a>>,
     ) -> SymbolId {
         let name = name.into();
-        let ty = self.ty(t);
-        if ty.object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED) {
-            return self.symbols.get(ty.as_structured_type().members, name);
+        let ty = t;
+        if ty.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED) {
+            return ty.as_structured_type().members().get(name);
         }
         self.get_member_of_unresolved_structured_type(t, name)
     }
@@ -524,15 +520,15 @@ impl Checker {
             Some(lm) if !is_reserved_member_key(name) => lm,
             _ => {
                 let members = self.resolve_structured_type_members(t).members;
-                return self.symbols.get(members, name);
+                return members.get(name);
             }
         };
         // The declared member, else the first base type's property (see
         // addInheritedMembers).
         let mut result = SymbolId::NIL;
-        let source = self.ty(t).target();
+        let source = t.target();
         let declared_members = self.resolve_declared_members_lazy(source).declared_members;
-        let decl = self.symbols.get(declared_members, name);
+        let decl = declared_members.get(name);
         if decl.is_some() {
             // The table holds the name, so the text is interned and `from`
             // adds nothing.
@@ -546,7 +542,7 @@ impl Checker {
         }
         let base_types = lm.ready().base_types.clone();
         for &base_type in base_types.iter() {
-            if result.is_some() && self.sym(result).flags.intersects(SymbolFlags::VALUE) {
+            if result.is_some() && result.flags().intersects(SymbolFlags::VALUE) {
                 break;
             }
             // PERF: by the key's own type, so `create_union_or_intersection_property`
@@ -585,12 +581,11 @@ impl Checker {
         // the two in step.
         let mut symbol = self.get_member_of_unresolved_structured_type(t, name);
         if symbol.is_some() {
-            let t_symbol = self.ty(t).symbol;
+            let t_symbol = t.symbol();
             if !include_type_only_members
                 && t_symbol.is_some()
-                && self
-                    .sym(t_symbol)
-                    .flags
+                && t_symbol
+                    .flags()
                     .intersects(SymbolFlags::VALUE_MODULE)
                 && self
                     .module_symbol_links
@@ -659,7 +654,7 @@ impl Checker {
         &mut self,
         t: TypeId,
         kind: SignatureKind,
-    ) -> Option<SharedList<SignatureId>> {
+    ) -> Option<List<SignatureId>> {
         self.get_ready_lazy_member_table(t)
             .map(|lm| lm.signatures(kind))
     }
@@ -672,7 +667,7 @@ impl Checker {
     pub(crate) fn lazy_index_infos_of_structured_type(
         &mut self,
         t: TypeId,
-    ) -> Option<SharedList<IndexInfoId>> {
+    ) -> Option<List<IndexInfoId>> {
         self.get_ready_lazy_member_table(t)
             .map(|lm| lm.ready().index_infos.clone())
     }
@@ -683,15 +678,15 @@ impl Checker {
     pub(crate) fn every_property_of_structured_type(
         &mut self,
         t: TypeId,
-        f: fn(&Symbol) -> bool,
+        f: fn(SymbolId) -> bool,
     ) -> bool {
         if let Some(lm) = self.get_ready_lazy_member_table(t) {
             let mut seen = FxHashSet::default();
             return self.every_lazy_property(t, &lm, &mut seen, f);
         }
         self.resolve_structured_type_members(t);
-        let resolved = self.ty(t).as_structured_type();
-        resolved.properties.iter().all(|&p| f(self.sym(p)))
+        let resolved = t.as_structured_type();
+        resolved.properties().iter().all(|&p| f(p))
     }
 
     // Go: hasPropertiesOfStructuredType (#64475)
@@ -707,9 +702,9 @@ impl Checker {
         t: TypeId,
         lm: &LazyMemberTable,
         seen: &mut FxHashSet<u32>,
-        f: fn(&Symbol) -> bool,
+        f: fn(SymbolId) -> bool,
     ) -> bool {
-        let source = self.ty(t).target();
+        let source = t.target();
         let declared_members = self.resolve_declared_members_lazy(source).declared_members;
         // PORT: Go loops over a map (random order); this is table order. The
         // answer is the same: `f` reads only flags.
@@ -717,8 +712,8 @@ impl Checker {
         // so the loop runs in place up to the first alias, and goes on over
         // a snapshot of the rest from there.
         let mut alias_at = None;
-        for (position, (id, symbol)) in self.symbols.iter_names(declared_members).enumerate() {
-            let flags = self.sym(symbol).flags;
+        for (position, (id, symbol)) in declared_members.iter().enumerate() {
+            let flags = symbol.flags();
             let named = if id.is_internal() && is_reserved_member_name(id.as_str()) {
                 false
             } else if flags.intersects(SymbolFlags::VALUE) {
@@ -729,18 +724,16 @@ impl Checker {
             } else {
                 false
             };
-            if named && seen.insert(id.id()) && !f(self.sym(symbol)) {
+            if named && seen.insert(id.id()) && !f(symbol) {
                 return false;
             }
         }
         if let Some(position) = alias_at {
-            let entries: SmallVec<[(Name, SymbolId); 16]> = self
-                .symbols
-                .iter_names(declared_members)
+            let entries: SmallVec<[(Name, SymbolId); 16]> = declared_members.iter()
                 .skip(position)
                 .collect();
             for (id, symbol) in entries {
-                if self.is_named_member(symbol, &id) && seen.insert(id.id()) && !f(self.sym(symbol))
+                if self.is_named_member(symbol, &id) && seen.insert(id.id()) && !f(symbol)
                 {
                     return false;
                 }
@@ -758,8 +751,8 @@ impl Checker {
             let properties = self.get_properties_of_type(base_type);
             for &prop in properties.iter() {
                 if !self.is_static_private_identifier_property_lazy(prop)
-                    && seen.insert(self.sym(prop).name.id())
-                    && !f(self.sym(prop))
+                    && seen.insert(prop.name().id())
+                    && !f(prop)
                 {
                     return false;
                 }
@@ -781,7 +774,7 @@ impl Checker {
     ) -> bool {
         // The links read gives the symbol its id first, as Go's `Get`.
         let (links_resolved_type, links_write_type) = {
-            let links = self.value_symbol_links.get_by_id(&self.symbols, symbol);
+            let links = self.value_symbol_links.get_by_id(symbol);
             (links.resolved_type, links.write_type)
         };
         if m.is_some() && self.mapper(m).maps_this_only() && self.is_thisless_lazy(symbol) {
@@ -791,7 +784,7 @@ impl Checker {
         // be affected by instantiation, simply return the symbol itself.
         if links_resolved_type.is_some() && !self.could_contain_type_variables(links_resolved_type)
         {
-            if !self.sym(symbol).flags.intersects(SymbolFlags::SET_ACCESSOR) {
+            if !symbol.flags().intersects(SymbolFlags::SET_ACCESSOR) {
                 return true;
             }
             // If we're a setter, check writeType.
@@ -806,14 +799,13 @@ impl Checker {
     // PORT: the second half of `instantiate_symbol`; keep the two in step.
     pub(crate) fn new_instantiated_symbol(&mut self, symbol: SymbolId, m: MapperId) -> SymbolId {
         let (links_target, links_mapper, links_name_type) = {
-            let links = self.value_symbol_links.get_by_id(&self.symbols, symbol);
+            let links = self.value_symbol_links.get_by_id(symbol);
             (links.target, links.mapper, links.name_type)
         };
         let mut symbol = symbol;
         let mut m = m;
-        if self
-            .sym(symbol)
-            .check_flags
+        if symbol
+            .check_flags()
             .intersects(CheckFlags::INSTANTIATED)
         {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
@@ -824,11 +816,10 @@ impl Checker {
         }
         // Create a new transient symbol that shares the underlying data with the original symbol.
         // PORT: as in `instantiate_symbol`, the full symbol is pushed once.
-        let full = crate::checker::checker_p23::instantiated_symbol_of(self.sym(symbol));
+        let full = crate::checker::checker_p23::instantiated_symbol_of(symbol);
         self.symbol_count += 1;
         let result = self.symbols.push_symbol(full);
         self.value_symbol_links.insert_new_by_id(
-            &self.symbols,
             result,
             ValueSymbolLinks {
                 target: symbol,
@@ -845,14 +836,14 @@ impl Checker {
     // which keeps its own copy; keep the two in step.
     fn append_inherited_signatures_and_index_infos(
         &mut self,
-        call_signatures: SharedList<SignatureId>,
-        construct_signatures: SharedList<SignatureId>,
-        index_infos: SharedList<IndexInfoId>,
+        call_signatures: List<SignatureId>,
+        construct_signatures: List<SignatureId>,
+        index_infos: List<IndexInfoId>,
         base_type: TypeId,
     ) -> (
-        SharedList<SignatureId>,
-        SharedList<SignatureId>,
-        SharedList<IndexInfoId>,
+        List<SignatureId>,
+        List<SignatureId>,
+        List<IndexInfoId>,
     ) {
         let call_signatures = concat_lazy(
             call_signatures,
@@ -862,20 +853,20 @@ impl Checker {
             construct_signatures,
             self.get_signatures_of_type(base_type, SignatureKind::CONSTRUCT),
         );
-        let inherited_index_infos: SharedList<IndexInfoId> = if base_type != self.any_type {
+        let inherited_index_infos: List<IndexInfoId> = if base_type != self.any_type {
             self.get_index_infos_of_type(base_type)
         } else {
-            SharedList::from(&[self.any_base_type_index_info][..])
+            self.list(&[self.any_base_type_index_info][..])
         };
         let filtered: Vec<IndexInfoId> = inherited_index_infos
             .iter()
             .copied()
             .filter(|&info| {
-                let key_type = self.index_info(info).key_type;
+                let key_type = info.key_type();
                 self.find_index_info(&index_infos, key_type).is_nil()
             })
             .collect();
-        let index_infos = concat_lazy(index_infos, SharedList::from(filtered));
+        let index_infos = concat_lazy(index_infos, self.list(&filtered));
         (call_signatures, construct_signatures, index_infos)
     }
 
@@ -888,28 +879,28 @@ impl Checker {
 
     /// Copy of `resolve_declared_members` (checker_p22.rs).
     fn resolve_declared_members_lazy(&mut self, t: TypeId) -> &InterfaceType {
-        if !self.ty(t).as_interface_type().declared_members_resolved {
-            let symbol = self.ty(t).symbol;
+        if !t.as_interface_type().declared_members_resolved() {
+            let symbol = t.symbol();
             let members = self.get_members_of_symbol(symbol);
             {
-                let d = self.ty_mut(t).as_interface_type_mut();
-                d.declared_members_resolved = true;
-                d.declared_members = members;
+                let d = t.as_interface_type();
+                d.set_declared_members_resolved(true);
+                d.set_declared_members(members);
             }
-            let call_symbol = self.symbols.get(members, INTERNAL_SYMBOL_NAME_CALL);
+            let call_symbol = members.get(INTERNAL_SYMBOL_NAME_CALL);
             let call_signatures = self.get_signatures_of_symbol(call_symbol);
-            self.ty_mut(t)
-                .as_interface_type_mut()
-                .declared_call_signatures = call_signatures.into();
-            let new_symbol = self.symbols.get(members, INTERNAL_SYMBOL_NAME_NEW);
+            t
+                .as_interface_type()
+                .set_declared_call_signatures(call_signatures.into());
+            let new_symbol = members.get(INTERNAL_SYMBOL_NAME_NEW);
             let construct_signatures = self.get_signatures_of_symbol(new_symbol);
-            self.ty_mut(t)
-                .as_interface_type_mut()
-                .declared_construct_signatures = construct_signatures.into();
+            t
+                .as_interface_type()
+                .set_declared_construct_signatures(construct_signatures.into());
             let index_infos = self.get_index_infos_of_symbol(symbol);
-            self.ty_mut(t).as_interface_type_mut().declared_index_infos = index_infos.into();
+            t.as_interface_type().set_declared_index_infos(index_infos.into());
         }
-        self.ty(t).as_interface_type()
+        t.as_interface_type()
     }
 
     /// Copy of `add_inherited_members` (checker_p22.rs).
@@ -922,9 +913,9 @@ impl Checker {
         self.symbols.reserve(symbols, base_symbols.len());
         for &base in base_symbols {
             if !self.is_static_private_identifier_property_lazy(base) {
-                let base_name = self.sym(base).name.clone();
+                let base_name = base.name();
                 if symbols.is_nil() {
-                    symbols = self.symbols.new_table_with_capacity(base_symbols.len());
+                    symbols = SymbolTable::with_capacity(&self.heap, base_symbols.len());
                 }
                 self.symbols
                     .set_if_absent_or(symbols, &base_name, base, |s| {
@@ -937,11 +928,11 @@ impl Checker {
 
     /// Copy of `is_static_private_identifier_property` (utilities_p1.rs).
     fn is_static_private_identifier_property_lazy(&self, s: SymbolId) -> bool {
-        let sym = self.sym(s);
-        if !sym.name.is_internal() && !sym.name.is_default_symbol_name() {
+        let sym = s;
+        if !sym.name().is_internal() && !sym.name().is_default_symbol_name() {
             return false;
         }
-        let value_declaration = sym.value_declaration;
+        let value_declaration = sym.value_declaration();
         value_declaration.is_some()
             && is_private_identifier_class_element_declaration(value_declaration)
             && is_static(value_declaration)
@@ -949,7 +940,7 @@ impl Checker {
 
     /// Copy of `is_thisless` (checker_p23.rs).
     fn is_thisless_lazy(&self, symbol: SymbolId) -> bool {
-        let declarations = &self.sym(symbol).declarations;
+        let declarations = &symbol.declarations();
         if declarations.len() == 1 {
             let declaration = declarations[0];
             if declaration.is_some() {
@@ -976,10 +967,10 @@ impl Checker {
     /// Copy of `instantiate_shared_list` (checker_p21.rs).
     fn instantiate_shared_list_lazy<T: Copy + Default + PartialEq>(
         &mut self,
-        values: SharedList<T>,
+        values: List<T>,
         m: MapperId,
         instantiator: fn(&mut Checker, T, MapperId) -> T,
-    ) -> SharedList<T> {
+    ) -> List<T> {
         match self.instantiate_list_if_changed(&values, m, instantiator) {
             Some(list) => list.into(),
             None => values,
@@ -1025,7 +1016,7 @@ impl Checker {
             && self.get_index_infos_of_structured_type(t).is_empty()
             && self.has_properties_of_structured_type(t)
             && self
-                .every_property_of_structured_type(t, |p| p.flags.intersects(SymbolFlags::OPTIONAL))
+                .every_property_of_structured_type(t, |p| p.flags().intersects(SymbolFlags::OPTIONAL))
     }
 
     // Go: getSingleSignature (checker.go:19757 with #64475), the object
@@ -1196,8 +1187,8 @@ mod tests {
     }
 
     fn members_resolved(c: &Checker, t: TypeId) -> bool {
-        c.ty(t)
-            .object_flags
+        t
+            .object_flags()
             .intersects(ObjectFlags::MEMBERS_RESOLVED)
     }
 
@@ -1252,7 +1243,7 @@ type T0 = Derived<number>;
                 .iter()
                 .map(|&p| {
                     let ty = c.get_type_of_symbol(p);
-                    let name = c.sym(p).name.clone();
+                    let name = p.name();
                     format!("{name}: {}", c.type_to_string(ty))
                 })
                 .collect()
@@ -1275,9 +1266,9 @@ type T0 = Derived<number>;
                 !c.lazy_member_tables.contains_key(&t),
                 "the table is dropped"
             );
-            let members = c.ty(t).as_structured_type().members;
+            let members = t.as_structured_type().members();
             assert_eq!(
-                c.symbols.get(members, "own"),
+                members.get("own"),
                 own,
                 "the full table reuses the member"
             );

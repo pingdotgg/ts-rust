@@ -152,7 +152,7 @@ impl FlowNode {
 // file's `GoFile` `OnceCell`s (Go `file.BindOnce`). A file that is already
 // bound is skipped. The caller publishes what the file added to `symbols`
 // for the checkers' copies (`Lineage::add_file`).
-pub fn bind_source_file(file: Node, symbols: &mut SymbolArena) {
+pub fn bind_source_file(file: Node, heap: &Bump) {
     if crate::ast::go_file(file.file_index())
         .file_bind
         .get()
@@ -160,7 +160,7 @@ pub fn bind_source_file(file: Node, symbols: &mut SymbolArena) {
     {
         return;
     }
-    bind_source_file_detached(file, symbols).install();
+    bind_source_file_detached(file, heap).install();
 }
 
 /// The binder output of the nodes of the file being bound, written while it
@@ -346,8 +346,8 @@ impl NodeBindRecords {
             self.extras[(word & !crate::ast::BIND_EXTRA) as usize - 1].flow_node = flow;
         } else {
             // `bind_source_file_live` checks the flow node count.
-            debug_assert_eq!(flow.0 as u32 & crate::ast::BIND_EXTRA, 0);
-            self.records.set_bind_word(index, flow.0 as u32);
+            debug_assert_eq!(flow.bits() as u32 & crate::ast::BIND_EXTRA, 0);
+            self.records.set_bind_word(index, flow.bits() as u32);
         }
     }
 
@@ -437,20 +437,20 @@ pub struct BoundFile {
 /// Binds `file` into `symbols` and returns the output without storing it.
 /// Parallel binding binds each file into its own arena with this, then
 /// moves the symbols into the program arena (`BoundFile::remap`).
-pub fn bind_source_file_detached(file: Node, symbols: &mut SymbolArena) -> BoundFile {
+pub fn bind_source_file_detached(file: Node, heap: &Bump) -> BoundFile {
     // PERF: r2-lib-bind-snapshot. A large bundled lib file (lib.dom) bound
     // into a new arena loads its output from the embedded snapshot when the
     // key matches, instead of binding. The output equals a live bind (see
     // `lib_snapshot`). Any other file, or any mismatch, binds live.
-    if let Some(bound) = super::lib_snapshot::load(file, symbols) {
+    if let Some(bound) = super::lib_snapshot::load(file, heap) {
         return bound;
     }
-    bind_source_file_live(file, symbols)
+    bind_source_file_live(file, heap)
 }
 
 /// `bind_source_file_detached` without the lib bind snapshot: always binds.
 /// The snapshot generator and its test use it for the live side.
-pub fn bind_source_file_live(file: Node, symbols: &mut SymbolArena) -> BoundFile {
+pub fn bind_source_file_live(file: Node, heap: &Bump) -> BoundFile {
     let file_index = file.file_index();
     let parser_flags =
         crate::ast::file_version::go_file_ref!(file_index, 0, |g, _key| g.parser_flags[..]);
@@ -567,13 +567,13 @@ impl BoundFile {
 /// Rust-only accessors for data Go stores on nodes, symbols and flow nodes.
 impl Binder {
     /// Go `symbol` field reads: `self.sym(s).flags`.
-    pub fn sym(&self, symbol: SymbolId) -> &Symbol {
-        self.symbols.sym(symbol)
+    pub fn sym(&self, symbol: SymbolId) -> SymbolId {
+        symbol
     }
 
     /// Go `symbol` field writes: `self.sym_mut(s).flags |= ...`.
     pub fn sym_mut(&mut self, symbol: SymbolId) -> &mut Symbol {
-        self.symbols.sym_mut(symbol)
+        symbol
     }
 
     /// `NodeId::index()` of `node`, a node of the file being bound.
@@ -635,9 +635,7 @@ impl Binder {
         if locals.is_some() {
             return locals;
         }
-        let locals = self
-            .symbols
-            .new_table_with_capacity(locals_size_hint(container));
+        let locals = SymbolTable::with_capacity(&self.heap, locals_size_hint(container));
         self.set_node_locals(container, locals);
         locals
     }
@@ -667,35 +665,31 @@ impl Binder {
     /// Go `ast.GetMembers(symbol)` where `symbol` is the symbol of
     /// `container`. A new table is sized for the members of `container`.
     pub fn get_container_members(&mut self, container: Node, symbol: SymbolId) -> SymbolTable {
-        let members = self.symbols.sym(symbol).members;
+        let members = symbol.members();
         if members.is_some() {
             return members;
         }
-        let members = self
-            .symbols
-            .new_table_with_capacity(members_size_hint(container));
-        self.symbols.sym_mut(symbol).members = members;
+        let members = SymbolTable::with_capacity(&self.heap, members_size_hint(container));
+        symbol.set_members(members);
         members
     }
 
     /// Go `ast.GetExports(symbol)` where `symbol` is the symbol of
     /// `container`. A new table is sized for the exports of `container`.
     pub fn get_container_exports(&mut self, container: Node, symbol: SymbolId) -> SymbolTable {
-        let exports = self.symbols.sym(symbol).exports;
+        let exports = symbol.exports();
         if exports.is_some() {
             return exports;
         }
-        let exports = self
-            .symbols
-            .new_table_with_capacity(exports_size_hint(container));
-        self.symbols.sym_mut(symbol).exports = exports;
+        let exports = SymbolTable::with_capacity(&self.heap, exports_size_hint(container));
+        symbol.set_exports(exports);
         exports
     }
 
     /// Go `ast.GetSymbolTable(&b.file.GlobalExports)`.
     pub fn get_global_exports(&mut self) -> SymbolTable {
         if self.file_bind.global_exports.is_nil() {
-            self.file_bind.global_exports = self.symbols.new_table();
+            self.file_bind.global_exports = SymbolTable::new(&self.heap);
         }
         self.file_bind.global_exports
     }
@@ -790,7 +784,7 @@ impl Binder {
     // Go: binder/binder.go:132 newSymbol
     pub fn new_symbol(&mut self, flags: SymbolFlags, name: impl Into<Name>) -> SymbolId {
         self.symbol_count += 1;
-        self.symbols.new_symbol(flags, name)
+        SymbolId::new(&self.heap, flags, name)
     }
 
     /**
@@ -898,20 +892,19 @@ impl Binder {
                 self.symbols.set_slot(slot, symbol);
                 return symbol;
             } else if is_replaceable_by_method
-                && !self
-                    .sym(symbol)
-                    .flags
+                && !symbol
+                    .flags()
                     .intersects(SymbolFlags::REPLACEABLE_BY_METHOD)
             {
                 // A symbol already exists, so don't add this as a declaration.
                 return symbol;
-            } else if self.sym(symbol).flags.intersects(excludes) {
-                let symbol_flags = self.sym(symbol).flags;
+            } else if symbol.flags().intersects(excludes) {
+                let symbol_flags = symbol.flags();
                 if symbol_flags.intersects(SymbolFlags::REPLACEABLE_BY_METHOD) {
                     // Javascript constructor-declared symbols can be discarded in favor of
                     // prototype symbols like methods.
                     symbol = self.new_symbol(SymbolFlags::NONE, name.clone());
-                    self.symbols.set(symbol_table, name, symbol);
+                    symbol_table.set(&self.heap, name, symbol);
                 } else if !(includes.intersects(SymbolFlags::VARIABLE)
                     && symbol_flags.intersects(SymbolFlags::ASSIGNMENT)
                     || includes.intersects(SymbolFlags::ASSIGNMENT)
@@ -934,7 +927,7 @@ impl Binder {
                         message_needs_name = false;
                     }
                     let mut multiple_default_exports = false;
-                    let declarations = self.sym(symbol).declarations.clone();
+                    let declarations = symbol.declarations();
                     if !declarations.is_empty() {
                         // If the current node is a default export of some sort, then check if
                         // there are any other default exports that we need to error on.
@@ -1025,21 +1018,21 @@ impl Binder {
                     // the symbol as a full accessor such that all subsequent declarations are considered conflicting. This
                     // for example ensures that a get accessor followed by a non-accessor followed by a set accessor with the
                     // same name are all marked as duplicates.
-                    let symbol_flags = self.sym(symbol).flags;
+                    let symbol_flags = symbol.flags();
                     if symbol_flags.intersects(SymbolFlags::ACCESSOR)
                         && (symbol_flags & SymbolFlags::ACCESSOR)
                             != (includes & SymbolFlags::ACCESSOR)
                     {
-                        self.sym_mut(symbol).flags |= SymbolFlags::ACCESSOR;
+                        symbol.set_flags(symbol.flags() | SymbolFlags::ACCESSOR);
                     }
                     symbol = self.new_symbol(SymbolFlags::NONE, name);
                 }
             }
         }
         self.add_declaration_to_symbol(symbol, node, includes);
-        let existing_parent = self.sym(symbol).parent;
+        let existing_parent = symbol.parent();
         if existing_parent.is_nil() {
-            self.sym_mut(symbol).parent = parent;
+            symbol.set_parent(parent);
         } else if existing_parent != parent {
             panic!("Existing symbol parent should match new one");
         }
@@ -1253,13 +1246,11 @@ pub fn private_name_key(class: Node) -> u128 {
 /// below 2^32, so it matches no class key.
 #[must_use]
 pub fn get_symbol_name_for_private_identifier_of_symbol(
-    symbols: &SymbolArena,
     containing_class_symbol: SymbolId,
     description: &str,
 ) -> String {
-    let class = symbols
-        .sym(containing_class_symbol)
-        .declarations
+    let class = containing_class_symbol
+        .declarations()
         .iter()
         .copied()
         .find(|&declaration| {
@@ -1269,7 +1260,7 @@ pub fn get_symbol_name_for_private_identifier_of_symbol(
         Some(class) => get_symbol_name_for_private_identifier(class, description),
         None => format!(
             "{}#{}@{}",
-            INTERNAL_SYMBOL_NAME_PREFIX, containing_class_symbol.0, description
+            INTERNAL_SYMBOL_NAME_PREFIX, containing_class_symbol.bits(), description
         ),
     }
 }
@@ -1283,20 +1274,20 @@ pub fn get_symbol_name_for_private_identifier_of_symbol(
 /// Only a symbol that a private identifier declares, in a class whose key
 /// the name holds, has such a name; a name that source text spells stays.
 #[must_use]
-pub fn go_symbol_name(symbols: &SymbolArena, symbol: SymbolId) -> String {
-    go_private_name(symbols, symbol).unwrap_or_else(|| symbols.sym(symbol).name.to_string())
+pub fn go_symbol_name( symbol: SymbolId) -> String {
+    go_private_name(symbol).unwrap_or_else(|| symbol.name().to_string())
 }
 
 /// `go_symbol_name` for a private identifier name only: None when the name
 /// of `symbol` holds no class key, so the caller keeps the name it has.
 #[must_use]
-pub fn go_private_name(symbols: &SymbolArena, symbol: SymbolId) -> Option<String> {
-    let s = symbols.sym(symbol);
-    if !s.name.is_internal() {
+pub fn go_private_name( symbol: SymbolId) -> Option<String> {
+    let s = symbol;
+    if !s.name().is_internal() {
         return None;
     }
     let rest = s
-        .name
+        .name()
         .as_str()
         .strip_prefix(INTERNAL_SYMBOL_NAME_PREFIX)?
         .strip_prefix('#')?;
@@ -1305,7 +1296,7 @@ pub fn go_private_name(symbols: &SymbolArena, symbol: SymbolId) -> Option<String
     // The binder names a private identifier declaration after its
     // containing class (`get_declaration_name_of_kind`).
     let class = s
-        .declarations
+        .declarations()
         .iter()
         .filter(|&&declaration| is_private_identifier(get_name_of_declaration(declaration)))
         .map(|&declaration| get_containing_class(declaration))
@@ -1313,7 +1304,7 @@ pub fn go_private_name(symbols: &SymbolArena, symbol: SymbolId) -> Option<String
     Some(format!(
         "{}#{}{}",
         INTERNAL_SYMBOL_NAME_PREFIX,
-        get_symbol_id(symbols, class.symbol()),
+        get_symbol_id(class.symbol()),
         &rest[at..]
     ))
 }
@@ -1411,7 +1402,7 @@ impl Binder {
                 symbol_flags,
                 symbol_excludes,
             );
-            self.sym_mut(local).export_symbol = export_symbol;
+            local.set_export_symbol(export_symbol);
             self.set_node_local_symbol(node, local);
             return local;
         }
@@ -1434,7 +1425,7 @@ impl Binder {
     ) -> SymbolId {
         let container_symbol = self.node_symbol(self.container);
         if is_static(node) {
-            let exports = get_exports(&mut self.symbols, container_symbol);
+            let exports = get_exports(&self.heap, container_symbol);
             return self.declare_symbol(
                 exports,
                 container_symbol,
@@ -2114,7 +2105,7 @@ impl Binder {
             self.bind_source_file_as_external_module();
             // Create symbol equivalent for the module.exports = {}
             let original_symbol = self.node_symbol(file);
-            let exports = get_exports(&mut self.symbols, original_symbol);
+            let exports = get_exports(&self.heap, original_symbol);
             self.declare_symbol(
                 exports,
                 original_symbol,
@@ -2188,7 +2179,7 @@ impl Binder {
             let state = self.declare_module_symbol(node);
             if state != ModuleInstanceState::NON_INSTANTIATED {
                 let symbol = self.node_symbol(node);
-                let symbol_flags = self.sym(symbol).flags;
+                let symbol_flags = symbol.flags();
                 // if module was already merged with some function, class or non-const enum, treat it as non-const-enum-only
                 let const_enum_only_module = !symbol_flags
                     .intersects(SymbolFlags::FUNCTION | SymbolFlags::CLASS | SymbolFlags::REGULAR_ENUM)
@@ -2197,10 +2188,10 @@ impl Binder {
                     // Can't have been set to 'false' in a previous merged symbol. ('undefined' OK)
                     && !self.not_const_enum_only_modules.contains(&symbol);
                 if const_enum_only_module {
-                    self.sym_mut(symbol).flags |= SymbolFlags::CONST_ENUM_ONLY_MODULE;
+                    symbol.set_flags(symbol.flags() | SymbolFlags::CONST_ENUM_ONLY_MODULE);
                 } else {
-                    let flags = self.sym(symbol).flags;
-                    self.sym_mut(symbol).flags = flags.without(SymbolFlags::CONST_ENUM_ONLY_MODULE);
+                    let flags = symbol.flags();
+                    symbol.set_flags(flags.without(SymbolFlags::CONST_ENUM_ONLY_MODULE));
                     self.not_const_enum_only_modules.insert(symbol);
                 }
             }
@@ -2326,7 +2317,7 @@ impl Binder {
                 self.declare_symbol(exports, container_symbol, node, flags, SymbolFlags::ALL);
             if node.is_export_equals() {
                 // Ensure export assignments have a ValueDeclaration set.
-                set_value_declaration(&mut self.symbols, symbol, node);
+                set_value_declaration(&self.heap, symbol, node);
             }
         }
     }
@@ -2637,8 +2628,7 @@ mod tests {
                     .extras()
                     .iter()
                     .map(|extra| {
-                        let locals = symbols
-                            .iter(extra.locals)
+                        let locals = extra.locals.iter()
                             .map(|(name, symbol)| (name.to_string(), place(symbol).unwrap()))
                             .collect();
                         (

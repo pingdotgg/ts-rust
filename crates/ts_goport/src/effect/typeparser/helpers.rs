@@ -18,7 +18,7 @@ impl TypeParser<'_> {
             return TypeId::NIL;
         }
 
-        if !c.sig(signatures[0]).type_parameters().is_empty() {
+        if !signatures[0].type_parameters().is_empty() {
             return TypeId::NIL;
         }
 
@@ -39,11 +39,11 @@ impl TypeParser<'_> {
             return TypeId::NIL;
         }
 
-        if !c.sig(signatures[0]).type_parameters().is_empty() {
+        if !signatures[0].type_parameters().is_empty() {
             return TypeId::NIL;
         }
 
-        let params = c.sig(signatures[0]).parameters().to_vec();
+        let params = signatures[0].parameters().to_vec();
         if params.is_empty() {
             return TypeId::NIL;
         }
@@ -84,7 +84,7 @@ impl TypeParser<'_> {
     pub fn resolve_aliased_symbol(&mut self, sym: SymbolId) -> SymbolId {
         let c = &mut *self.checker;
         let mut sym = sym;
-        while sym.is_some() && c.sym(sym).flags.intersects(SymbolFlags::ALIAS) {
+        while sym.is_some() && sym.flags().intersects(SymbolFlags::ALIAS) {
             sym = c.get_aliased_symbol(sym);
         }
         sym
@@ -100,7 +100,7 @@ impl TypeParser<'_> {
         let mut sym = self.resolve_aliased_symbol(sym);
         let mut depth = 0;
         while depth < 2 && sym.is_some() {
-            let value_declaration = self.checker.sym(sym).value_declaration;
+            let value_declaration = sym.value_declaration();
             if value_declaration.is_nil()
                 || value_declaration.kind() != SyntaxKind::VariableDeclaration
             {

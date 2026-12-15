@@ -45,22 +45,21 @@ fn run_duration_input(ctx: &mut CompletionContext<'_, '_>) -> Vec<lsproto::Compl
     let ch = &mut *ctx.tp.checker;
 
     let contextual_type = ch.get_contextual_type_exported(previous_token, ContextFlags::NONE);
-    if contextual_type.is_nil() || !ch.ty(contextual_type).flags().intersects(TypeFlags::UNION) {
+    if contextual_type.is_nil() || !contextual_type.flags().intersects(TypeFlags::UNION) {
         return Vec::new();
     }
 
     // PORT: Go returns the items from inside the loop. The loop reads the
     // checker's types, so the port finds the member first and builds the
     // items after the loop (the same result).
-    let is_duration = ch.ty(contextual_type).types().iter().any(|&member| {
-        if !ch
-            .ty(member)
+    let is_duration = contextual_type.types().iter().any(|&member| {
+        if !member
             .flags()
             .intersects(TypeFlags::TEMPLATE_LITERAL)
         {
             return false;
         }
-        let texts = &ch.ty(member).as_template_literal_type().texts;
+        let texts = &member.as_template_literal_type().texts();
         // PORT: Go `strings.TrimSpace` trims Unicode White_Space, as `str::trim` does.
         texts.len() == 2 && texts[1].trim() == "nanos"
     });

@@ -248,11 +248,11 @@ impl Checker {
                     .get_expanded_parameters(signature, true /*skipUnionExpanding*/)
                     .swap_remove(0);
                 let (type_parameters, parameters, mapper) = {
-                    let sig = self.sig(signature);
+                    let sig = signature;
                     (
-                        sig.type_parameters.clone(),
-                        sig.parameters.clone(),
-                        sig.mapper,
+                        sig.type_parameters(),
+                        sig.parameters(),
+                        sig.mapper(),
                     )
                 };
                 let cleanup = self.enter_new_scope(
@@ -330,11 +330,11 @@ impl Checker {
                             .get_expanded_parameters(signature, true /*skipUnionExpanding*/)
                             .swap_remove(0);
                         let (type_parameters, parameters, mapper) = {
-                            let sig = self.sig(signature);
+                            let sig = signature;
                             (
-                                sig.type_parameters.clone(),
-                                sig.parameters.clone(),
-                                sig.mapper,
+                                sig.type_parameters(),
+                                sig.parameters(),
+                                sig.mapper(),
                             )
                         };
                         cleanup = Some(self.enter_new_scope(
@@ -538,10 +538,9 @@ impl Checker {
                 if undefined_stripped == type_from_pseudo {
                     return true;
                 }
-                if self.ty(type_from_pseudo).flags.intersects(TypeFlags::UNION)
-                    && self
-                        .ty(undefined_stripped)
-                        .flags
+                if type_from_pseudo.flags().intersects(TypeFlags::UNION)
+                    && undefined_stripped
+                        .flags()
                         .intersects(TypeFlags::UNION)
                 {
                     // does union comparison in general, since the unions may not be `==` identical due to aliasing and the like
@@ -558,8 +557,8 @@ impl Checker {
             {
                 return true;
             }
-            if self.ty(type_from_pseudo).flags.intersects(TypeFlags::UNION)
-                && self.ty(type_).flags.intersects(TypeFlags::UNION)
+            if type_from_pseudo.flags().intersects(TypeFlags::UNION)
+                && type_.flags().intersects(TypeFlags::UNION)
             {
                 // handles union comparison in general, since unions may not be `==` identical due to aliasing
                 if self.compare_types_identical(type_from_pseudo, type_) == Ternary::TRUE {
@@ -598,7 +597,7 @@ impl Checker {
                 // which are two elements in pt.Elements but only one symbol in targetProps.
                 let mut target_decl_count = 0usize;
                 for &prop in &target_props {
-                    target_decl_count += self.sym(prop).declarations.len();
+                    target_decl_count += prop.declarations().len();
                 }
                 if pt.elements.len() != target_decl_count {
                     return false;
@@ -607,14 +606,14 @@ impl Checker {
                     let mut target_prop = SymbolId::NIL;
                     let elem_symbol = elem.name.parent().symbol();
                     if elem_symbol.is_some() {
-                        let name = self.sym(elem_symbol).name.clone();
+                        let name = elem_symbol.name();
                         target_prop = self.get_property_of_type(undefined_stripped, &name);
                     }
                     if target_prop.is_nil() {
                         // Name lookup failed or returned no result; search target properties
                         // for one whose declaration name node matches the one we have
                         for &prop in &target_props {
-                            let value_declaration = self.sym(prop).value_declaration;
+                            let value_declaration = prop.value_declaration();
                             if value_declaration.is_some() && value_declaration.name() == elem.name
                             {
                                 target_prop = prop;
@@ -628,9 +627,8 @@ impl Checker {
                             return false;
                         }
                     }
-                    let target_is_optional = self
-                        .sym(target_prop)
-                        .flags
+                    let target_is_optional = target_prop
+                        .flags()
                         .intersects(SymbolFlags::OPTIONAL);
                     if elem.optional != target_is_optional {
                         if report_errors {
@@ -761,8 +759,7 @@ impl Checker {
                 }
                 // Pseudo-tuples come from `as const` array literals, so they only ever have required elements.
                 // If the target tuple has optional, rest, or variadic elements, the structures can't match.
-                if self
-                    .target_tuple_type(undefined_stripped)
+                if undefined_stripped.target_tuple_type()
                     .combined_flags
                     .intersects(ElementFlags::NON_REQUIRED)
                 {
@@ -791,7 +788,7 @@ impl Checker {
                     return false;
                 }
                 let pt = t.as_pseudo_type_single_call_signature();
-                if self.sig(target_sig).type_parameters.len() != pt.type_parameters.len() {
+                if target_sig.type_parameters().len() != pt.type_parameters.len() {
                     if report_errors {
                         tracker_report_inference_fallback(self, b, pt.signature);
                     }
@@ -857,7 +854,7 @@ impl Checker {
         report_errors: bool,
         non_param_error_location: Node,
     ) -> bool {
-        let this_parameter = self.sig(target_sig).this_parameter;
+        let this_parameter = target_sig.this_parameter();
         if this_parameter.is_some() && params.is_empty() {
             if report_errors {
                 tracker_report_inference_fallback(self, b, non_param_error_location); // missing `this` param
@@ -885,7 +882,7 @@ impl Checker {
             }
             return false;
         }
-        let target_parameters = self.sig(target_sig).parameters.clone();
+        let target_parameters = target_sig.parameters();
         if target_parameters.len() != params.len() {
             if report_errors {
                 tracker_report_inference_fallback(self, b, non_param_error_location);
@@ -894,7 +891,7 @@ impl Checker {
         }
         for (i, p) in params.iter().enumerate() {
             let target_param = target_parameters[i];
-            let value_declaration = self.sym(target_param).value_declaration;
+            let value_declaration = target_param.value_declaration();
             if p.optional != self.is_optional_parameter(value_declaration) {
                 if report_errors {
                     tracker_report_inference_fallback(self, b, p.name.parent());
@@ -929,8 +926,8 @@ impl Checker {
             return false;
         }
         let (predicate_kind, predicate_parameter_name, predicate_type) = {
-            let p = self.pred(predicate);
-            (p.kind, p.parameter_name.clone(), p.t)
+            let p = predicate;
+            (p.kind(), p.parameter_name(), p.type_())
         };
         // Check asserts modifier matches
         let is_asserts = node.asserts_modifier().is_some();

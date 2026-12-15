@@ -50,7 +50,7 @@ impl Checker {
         prop_name_type: TypeId,
         prop_type: TypeId,
     ) {
-        let declaration = self.sym(prop).value_declaration;
+        let declaration = prop.value_declaration();
         let name = get_name_of_declaration(declaration);
         if name.is_some() && is_private_identifier(name) {
             return;
@@ -59,11 +59,11 @@ impl Checker {
         if index_infos.is_empty() {
             return;
         }
-        let t_symbol = self.ty(t).symbol;
+        let t_symbol = t.symbol();
         let mut interface_declaration = Node::NIL;
-        if self.ty(t).object_flags.intersects(ObjectFlags::INTERFACE) {
+        if t.object_flags().intersects(ObjectFlags::INTERFACE) {
             interface_declaration =
-                get_declaration_of_kind(&self.symbols, t_symbol, SyntaxKind::InterfaceDeclaration);
+                get_declaration_of_kind(t_symbol, SyntaxKind::InterfaceDeclaration);
         }
         let mut prop_declaration = Node::NIL;
         if declaration.is_some() && is_binary_expression(declaration)
@@ -76,9 +76,9 @@ impl Checker {
             local_prop_declaration = declaration;
         }
         for info in index_infos {
-            let info_declaration = self.index_info(info).declaration;
-            let info_key_type = self.index_info(info).key_type;
-            let info_value_type = self.index_info(info).value_type;
+            let info_declaration = info.declaration();
+            let info_key_type = info.key_type();
+            let info_value_type = info.value_type();
             let mut local_index_declaration = Node::NIL;
             if info_declaration.is_some() {
                 let decl_symbol = self.get_symbol_of_declaration(info_declaration);
@@ -95,7 +95,7 @@ impl Checker {
                 local_index_declaration
             };
             if error_node.is_nil() && interface_declaration.is_some() {
-                let prop_name = self.sym(prop).name.clone();
+                let prop_name = prop.name();
                 let mut some = false;
                 for base in self.get_base_types(t) {
                     if self.get_property_of_object_type(base, &prop_name).is_some()
@@ -138,18 +138,18 @@ impl Checker {
         t: TypeId,
         check_info: IndexInfoId,
     ) {
-        let declaration = self.index_info(check_info).declaration;
-        let check_key_type = self.index_info(check_info).key_type;
-        let check_value_type = self.index_info(check_info).value_type;
+        let declaration = check_info.declaration();
+        let check_key_type = check_info.key_type();
+        let check_value_type = check_info.value_type();
         let index_infos = self.get_applicable_index_infos(t, check_key_type);
         if index_infos.is_empty() {
             return;
         }
-        let t_symbol = self.ty(t).symbol;
+        let t_symbol = t.symbol();
         let mut interface_declaration = Node::NIL;
-        if self.ty(t).object_flags.intersects(ObjectFlags::INTERFACE) {
+        if t.object_flags().intersects(ObjectFlags::INTERFACE) {
             interface_declaration =
-                get_declaration_of_kind(&self.symbols, t_symbol, SyntaxKind::InterfaceDeclaration);
+                get_declaration_of_kind(t_symbol, SyntaxKind::InterfaceDeclaration);
         }
         let mut local_check_declaration = Node::NIL;
         if declaration.is_some() {
@@ -162,9 +162,9 @@ impl Checker {
             if info == check_info {
                 continue;
             }
-            let info_declaration = self.index_info(info).declaration;
-            let info_key_type = self.index_info(info).key_type;
-            let info_value_type = self.index_info(info).value_type;
+            let info_declaration = info.declaration();
+            let info_key_type = info.key_type();
+            let info_value_type = info.value_type();
             let mut local_index_declaration = Node::NIL;
             if info_declaration.is_some() {
                 let decl_symbol = self.get_symbol_of_declaration(info_declaration);
@@ -233,17 +233,17 @@ impl Checker {
         // 8.5: A class declaration can have at most one string index member declaration and one numeric index member declaration
         let node_symbol = self.get_symbol_of_declaration(node);
         let index_symbol = self.get_index_symbol(node_symbol);
-        if index_symbol.is_nil() || self.sym(index_symbol).declarations.len() <= 1 {
+        if index_symbol.is_nil() || index_symbol.declarations().len() <= 1 {
             return;
         }
         // PORT: Go map iteration order is random; IndexMap keeps first-seen order.
         let mut index_signature_map: IndexMap<TypeId, Vec<Node>> = IndexMap::new();
-        for declaration in self.sym(index_symbol).declarations.clone() {
+        for declaration in index_symbol.declarations() {
             if is_index_signature_declaration(declaration) {
                 let parameters = declaration.parameters();
                 if parameters.len() == 1 && parameters.get(0).type_().is_some() {
                     let param_type = self.get_type_from_type_node(parameters.get(0).type_());
-                    let distributed = self.ty(param_type).distributed();
+                    let distributed = param_type.distributed();
                     for t in distributed {
                         index_signature_map.entry(t).or_default().push(declaration);
                     }
@@ -286,7 +286,7 @@ impl Checker {
                 {
                     let member_symbol = self.get_symbol_of_declaration(member);
                     let t = self.get_type_of_symbol(member_symbol);
-                    if !(self.ty(t).flags.intersects(TypeFlags::ANY_OR_UNKNOWN)
+                    if !(t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN)
                         || self.contains_undefined_type(t))
                     {
                         if constructor.is_nil()
@@ -415,14 +415,14 @@ impl Checker {
         if !self.declared_type_links.get(symbol).interface_checked {
             self.declared_type_links.get(symbol).interface_checked = true;
             let first_interface_declaration =
-                get_declaration_of_kind(&self.symbols, symbol, SyntaxKind::InterfaceDeclaration);
+                get_declaration_of_kind(symbol, SyntaxKind::InterfaceDeclaration);
             let t = self.get_declared_type_of_symbol(symbol);
             let type_with_this = self.get_type_with_this_argument(t, TypeId::NIL, false);
             // run subsequent checks only if first set succeeded
             if self.check_inherited_properties_are_identical(t, first_interface_declaration.name())
             {
                 for base_type in self.get_base_types(t) {
-                    let this_type = self.ty(t).as_interface_type().this_type;
+                    let this_type = t.as_interface_type().this_type();
                     let base_with_this =
                         self.get_type_with_this_argument(base_type, this_type, false);
                     self.check_type_assignable_to(
@@ -460,10 +460,10 @@ impl Checker {
         // PORT: Go `c.resolveDeclaredMembers(t)` returns `t.AsInterfaceType()`;
         // the declared members are read back from `t` after the call.
         self.resolve_declared_members(t);
-        let declared_members = self.ty(t).as_interface_type().declared_members;
-        for (id, p) in self.symbols.entries(declared_members) {
+        let declared_members = t.as_interface_type().declared_members();
+        for (id, p) in declared_members.iter() {
             if self.is_named_member(p, &id) {
-                let name = self.sym(p).name.to_string();
+                let name = p.name().to_string();
                 seen.insert(
                     name,
                     InheritanceInfo {
@@ -475,11 +475,11 @@ impl Checker {
         }
         let mut identical = true;
         for base in base_types {
-            let this_type = self.ty(t).as_interface_type().this_type;
+            let this_type = t.as_interface_type().this_type();
             let base_with_this = self.get_type_with_this_argument(base, this_type, false);
             let properties = self.get_properties_of_type(base_with_this);
             for prop in properties {
-                let prop_name = self.sym(prop).name.to_string();
+                let prop_name = prop.name().to_string();
                 match seen.get(&prop_name).copied() {
                     None => {
                         seen.insert(
@@ -555,11 +555,10 @@ impl Checker {
         let enum_symbol = self.get_symbol_of_declaration(node);
         if !self.declared_type_links.get(enum_symbol).enum_checked {
             self.declared_type_links.get(enum_symbol).enum_checked = true;
-            let declarations = self.sym(enum_symbol).declarations.clone();
+            let declarations = enum_symbol.declarations();
             if declarations.len() > 1 {
                 // ts#64566 (Go N' checker.go:5202): the const test of the first enum declaration.
                 let first_enum_declaration = get_declaration_of_kind(
-                    &self.symbols,
                     enum_symbol,
                     SyntaxKind::EnumDeclaration,
                 );
@@ -674,7 +673,7 @@ impl Checker {
         self.check_exports_on_merged_declarations(node);
         let symbol = self.get_symbol_of_declaration(node);
         // The following checks only apply on a non-ambient instantiated module declaration.
-        if self.sym(symbol).flags.intersects(SymbolFlags::VALUE_MODULE)
+        if symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
             && !in_ambient_context
             && is_instantiated_module(node, self.compiler_options.should_preserve_const_enums())
         {
@@ -701,7 +700,7 @@ impl Checker {
                     args![flag_name],
                 );
             }
-            if self.sym(symbol).declarations.len() > 1 {
+            if symbol.declarations().len() > 1 {
                 let first_non_ambient_class_or_func =
                     self.get_first_non_ambient_class_or_function_declaration(symbol);
                 if first_non_ambient_class_or_func.is_some() {
@@ -755,7 +754,7 @@ impl Checker {
                 // - augmentation for some external module is applied if symbol for augmentation is merged (it was combined with target module).
                 let check_body = is_global_augmentation || {
                     let s = self.get_symbol_of_declaration(node);
-                    self.sym(s).flags.intersects(SymbolFlags::TRANSIENT)
+                    s.flags().intersects(SymbolFlags::TRANSIENT)
                 };
                 if check_body && node.body().is_some() {
                     for statement in node.body().statements() {
@@ -827,9 +826,8 @@ impl Checker {
             return t;
         }
         let result;
-        let module_decl = self
-            .sym(symbol)
-            .declarations
+        let module_decl = symbol
+            .declarations()
             .iter()
             .copied()
             .find(|&d| is_module_with_string_literal_name(d))
@@ -850,7 +848,7 @@ impl Checker {
     // PORT: package-level Go function that reads symbol data, so it is a
     // `Checker` method per the contract.
     pub fn get_first_non_ambient_class_or_function_declaration(&self, symbol: SymbolId) -> Node {
-        for &declaration in &self.sym(symbol).declarations {
+        for &declaration in &symbol.declarations() {
             if (is_class_declaration(declaration)
                 || is_function_declaration(declaration) && node_is_present(declaration.body()))
                 && !declaration.flags().intersects(NodeFlags::AMBIENT)
@@ -1208,22 +1206,21 @@ impl Checker {
                 SymbolFlags::OBJECT_LITERAL,
                 INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES,
             );
-            let members = self.symbols.new_table();
+            let members = SymbolTable::new(&self.heap);
             for attribute in import_attributes_list_p06(node) {
                 let member = self.new_symbol(SymbolFlags::PROPERTY, attribute.name().text());
                 // Go reads the links (and gives the id) before the right side.
-                self.value_symbol_links.get_by_id(&self.symbols, member);
+                self.value_symbol_links.get_by_id(member);
                 let value_type = self.check_expression_cached(attribute.value());
                 let resolved_type = self.get_regular_type_of_literal_type(value_type);
                 self.value_symbol_links
-                    .get_by_id(&self.symbols, member)
+                    .get_by_id(member)
                     .resolved_type = resolved_type;
-                let member_name = self.sym(member).name.clone();
-                self.symbols.set(members, member_name, member);
+                let member_name = member.name();
+                members.set(&self.heap, member_name, member);
             }
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
-            self.ty_mut(t).object_flags |=
-                ObjectFlags::OBJECT_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE;
+            t.set_object_flags(t.object_flags() | ObjectFlags::OBJECT_LITERAL | ObjectFlags::NON_INFERRABLE_TYPE);
             self.type_node_links.get(node).resolved_type = t;
         }
         self.type_node_links.get(node).resolved_type
@@ -1294,7 +1291,7 @@ impl Checker {
                             false,
                             Node::NIL,
                         );
-                        if !self.sym(resolved).flags.intersects(SymbolFlags::NAMESPACE) {
+                        if !resolved.flags().intersects(SymbolFlags::NAMESPACE) {
                             self.error(
                                 module_name,
                                 diag::Module_0_is_hidden_by_a_local_declaration_with_the_same_name,
@@ -1464,9 +1461,9 @@ impl Checker {
             if symbol.is_some()
                 && (symbol == self.undefined_symbol
                     || symbol == self.global_this_symbol
-                    || !self.sym(symbol).declarations.is_empty()
+                    || !symbol.declarations().is_empty()
                         && is_global_source_file(get_declaration_container(
-                            self.sym(symbol).declarations[0],
+                            symbol.declarations()[0],
                         )))
             {
                 self.error(
@@ -1606,13 +1603,13 @@ impl Checker {
                 if !is_illegal_export_default_in_cjs
                     && !node.flags().intersects(NodeFlags::AMBIENT)
                     && self.compiler_options.get_isolated_modules()
-                    && !self.sym(sym).flags.intersects(SymbolFlags::VALUE)
+                    && !sym.flags().intersects(SymbolFlags::VALUE)
                 {
                     let non_local_meanings = self.get_symbol_flags_ex(
                         sym, false, /*excludeTypeOnlyMeanings*/
                         true,  /*excludeLocalMeanings*/
                     );
-                    if self.sym(sym).flags.intersects(SymbolFlags::ALIAS)
+                    if sym.flags().intersects(SymbolFlags::ALIAS)
                         && non_local_meanings.intersects(SymbolFlags::TYPE)
                         && !non_local_meanings.intersects(SymbolFlags::VALUE)
                         && (type_only_declaration.is_nil()
@@ -1738,10 +1735,8 @@ impl Checker {
     pub fn check_external_module_exports(&mut self, node: Node) {
         let module_symbol = self.get_symbol_of_declaration(node);
         if !self.module_symbol_links.get(module_symbol).exports_checked {
-            let module_exports = self.sym(module_symbol).exports;
-            let export_equals_symbol = self
-                .symbols
-                .get(module_exports, INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
+            let module_exports = module_symbol.exports();
+            let export_equals_symbol = module_exports.get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
             // An export assignment is in error if (a) the module exports value members or (b) if the module exports type or
             // namespace members and the exported entity also exports type or namespace members.
             if export_equals_symbol.is_some()
@@ -1752,7 +1747,7 @@ impl Checker {
                 let declaration = if alias_declaration.is_some() {
                     alias_declaration
                 } else {
-                    self.sym(export_equals_symbol).value_declaration
+                    export_equals_symbol.value_declaration()
                 };
                 if declaration.is_some()
                     && !is_top_level_in_external_module_augmentation(declaration)
@@ -1763,27 +1758,26 @@ impl Checker {
             // Checks for export * conflicts
             let exports = self.get_exports_of_module(module_symbol);
             // PORT: Go map iteration order is random; this uses table insertion order.
-            for (id, symbol) in self.symbols.entries(exports) {
+            for (id, symbol) in exports.iter() {
                 if id == INTERNAL_SYMBOL_NAME_EXPORT_STAR {
                     continue;
                 }
                 // ECMA262: 15.2.1.1 It is a Syntax Error if the ExportedNames of ModuleItemList contains any duplicate entries.
                 // (TS Exceptions: namespaces, function overloads, enums, and interfaces)
-                if self
-                    .sym(symbol)
-                    .flags
+                if symbol
+                    .flags()
                     .intersects(SymbolFlags::NAMESPACE | SymbolFlags::ENUM)
                 {
                     continue;
                 }
-                let declarations = self.sym(symbol).declarations.clone();
+                let declarations = symbol.declarations();
                 let exported_declarations_count = declarations
                     .iter()
                     .filter(|&&d| {
                         is_not_overload(d) && !is_accessor(d) && !is_interface_declaration(d)
                     })
                     .count();
-                if self.sym(symbol).flags.intersects(SymbolFlags::TYPE_ALIAS)
+                if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS)
                     && exported_declarations_count <= 2
                 {
                     // it is legal to merge type alias with other values

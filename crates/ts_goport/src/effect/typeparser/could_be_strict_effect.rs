@@ -106,7 +106,7 @@ pub fn could_be_named(c: &Checker, t: TypeId, names: &[Name], depth: i32) -> boo
     if t.is_nil() {
         return true;
     }
-    let flags = c.ty(t).flags();
+    let flags = t.flags();
     if flags.intersects(TypeFlags::ANY_OR_UNKNOWN) {
         return true;
     }
@@ -114,7 +114,7 @@ pub fn could_be_named(c: &Checker, t: TypeId, names: &[Name], depth: i32) -> boo
         if depth > 4 {
             return true;
         }
-        for &member in c.ty(t).types() {
+        for *&member in t.types() {
             if could_be_named(c, member, names, depth + 1) {
                 return true;
             }
@@ -135,9 +135,9 @@ pub fn could_be_named(c: &Checker, t: TypeId, names: &[Name], depth: i32) -> boo
     if !flags.intersects(TypeFlags::OBJECT) {
         return true;
     }
-    let sym = c.ty(t).symbol;
+    let sym = t.symbol();
     if sym.is_nil() {
         return true;
     }
-    names.contains(&c.sym(sym).name)
+    names.contains(&sym.name())
 }

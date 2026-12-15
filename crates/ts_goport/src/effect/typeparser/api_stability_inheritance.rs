@@ -27,12 +27,10 @@ impl ApiStabilityAnalysis {
         let mut seen: FxHashSet<SymbolId> = FxHashSet::default();
         while let Some(current) = pending.pop() {
             if current.is_nil()
-                || !tp
-                    .checker
-                    .sym(current)
-                    .flags
+                || !current
+                    .flags()
                     .intersects(SymbolFlags::INTERFACE | SymbolFlags::CLASS)
-                || tp.checker.sym(current).declarations.is_empty()
+                || current.declarations().is_empty()
                 || !self.consume_work()
             {
                 return false;
@@ -41,7 +39,7 @@ impl ApiStabilityAnalysis {
                 continue;
             }
             let is_class_with_heritage =
-                tp.checker.sym(current).flags.intersects(SymbolFlags::CLASS)
+                current.flags().intersects(SymbolFlags::CLASS)
                     && api_stability_symbol_declares_heritage(tp.checker, current);
             if is_class_with_heritage {
                 let declared =
@@ -59,7 +57,7 @@ impl ApiStabilityAnalysis {
                     return false;
                 }
             }
-            let declarations = tp.checker.sym(current).declarations.to_vec();
+            let declarations = current.declarations().to_vec();
             for &declaration in &declarations {
                 if !matches!(
                     declaration.kind(),
@@ -103,7 +101,7 @@ impl ApiStabilityAnalysis {
                     let mut base = self.symbol_at_type_name_node(tp, name);
                     let mut aliases: FxHashSet<SymbolId> = FxHashSet::default();
                     while base.is_some()
-                        && tp.checker.sym(base).flags.intersects(SymbolFlags::ALIAS)
+                        && base.flags().intersects(SymbolFlags::ALIAS)
                         && aliases.insert(base)
                     {
                         base = api_stability_immediate_aliased_symbol(tp.checker, base);
@@ -121,10 +119,10 @@ impl ApiStabilityAnalysis {
                         tp.checker, declared,
                     );
                 for base in bases {
-                    if base.is_nil() || tp.checker.ty(base).symbol().is_nil() {
+                    if base.is_nil() || base.symbol().is_nil() {
                         return false;
                     }
-                    pending.push(tp.checker.ty(base).symbol());
+                    pending.push(base.symbol());
                 }
             }
         }

@@ -137,7 +137,7 @@ impl Checker {
                 if let Some(empty_index) = types.iter().position(|&t| t == empty_type_literal_type)
                 {
                     let t = types[1 - empty_index];
-                    let flags = self.ty(t).flags;
+                    let flags = t.flags();
                     no_supertype_reduction = flags
                         .intersects(TypeFlags::STRING | TypeFlags::NUMBER | TypeFlags::BIG_INT)
                         || flags.intersects(TypeFlags::TEMPLATE_LITERAL)
@@ -176,9 +176,9 @@ impl Checker {
     pub fn get_type_from_mapped_type_node(&mut self, node: Node) -> TypeId {
         if self.type_node_links.get(node).resolved_type.is_nil() {
             let t = self.new_object_type(ObjectFlags::MAPPED, node.symbol());
-            self.ty_mut(t).as_mapped_type_mut().set_declaration(node);
+            t.as_mapped_type().set_declaration(node);
             let alias = self.get_alias_for_type_node(node);
-            self.ty_mut(t).alias = alias;
+            t.set_alias(alias);
             self.type_node_links.get(node).resolved_type = t;
             // Eagerly resolve the constraint type which forces an error if the constraint type circularly
             // references itself through one or more type aliases.
@@ -192,56 +192,44 @@ impl Checker {
         if self.type_node_links.get(node).resolved_type.is_nil() {
             let check_type = self.get_type_from_type_node(node.check_type());
             let alias = self.get_alias_for_type_node(node);
-            let all_outer_type_parameters =
+            let mut outer_type_parameters =
                 self.get_outer_type_parameters(node, true /*includeThisTypes*/);
-            let outer_type_parameters: SharedList<TypeId> =
-                if alias.is_some() && !alias.type_arguments().is_empty() {
-                    all_outer_type_parameters.into()
-                } else {
-                    let mut filtered = Vec::with_capacity(all_outer_type_parameters.len());
-                    for tp in all_outer_type_parameters {
-                        if self.is_type_parameter_possibly_referenced(tp, node) {
-                            filtered.push(tp);
-                        }
-                    }
-                    filtered.into()
-                };
+            if alias.type_arguments().is_empty() {
+                outer_type_parameters
+                    .retain(|&tp| self.is_type_parameter_possibly_referenced(tp, node));
+            }
+            let outer_type_parameters = self.list(&outer_type_parameters);
             let extends_type = self.get_type_from_type_node(node.extends_type());
-            let is_distributive = self
-                .ty(check_type)
-                .flags
+            let is_distributive = check_type
+                .flags()
                 .intersects(TypeFlags::TYPE_PARAMETER);
             let infer_type_parameters = self.get_infer_type_parameters(node);
-            let root = Rc::new(RefCell::new(ConditionalRoot {
-                node,
-                check_type,
-                extends_type,
-                is_distributive,
-                infer_type_parameters,
-                outer_type_parameters: outer_type_parameters.clone(),
-                instantiations: None,
-                alias,
-                distribution_dependent: None,
-            }));
+            let root = ConditionalRootId::alloc(&self.heap);
+            root.set_node(node);
+            root.set_check_type(check_type);
+            root.set_extends_type(extends_type);
+            root.set_is_distributive(is_distributive);
+            root.set_infer_type_parameters(self.list(&infer_type_parameters));
+            root.set_outer_type_parameters(outer_type_parameters);
+            root.set_alias(alias);
             let resolved = self.get_conditional_type(
-                root.clone(),
+                root,
                 MapperId::NIL, /*mapper*/
                 false,         /*forConstraint*/
-                None,
+                TypeAliasId::NIL,
             );
             self.type_node_links.get(node).resolved_type = resolved;
             // PORT: Go tests `outerTypeParameters != nil`. A non-nil empty list only
             // creates a map that is never read (instantiations are only used when
             // there are outer type parameters), so testing for non-empty is equivalent.
             if !outer_type_parameters.is_empty() {
-                let mut instantiations = InstantiationMap::default();
                 let key = self.get_conditional_type_key(
                     &outer_type_parameters,
-                    None,  /*alias*/
-                    false, /*forConstraint*/
+                    TypeAliasId::NIL, /*alias*/
+                    false,            /*forConstraint*/
                 );
-                instantiations.insert(key, resolved);
-                root.borrow_mut().instantiations = Some(instantiations);
+                self.instantiations
+                    .insert(instantiation_key(root.bits(), key), resolved);
             }
         }
         self.type_node_links.get(node).resolved_type
@@ -250,10 +238,10 @@ impl Checker {
     // Go: checker/checker.go:24872 getConditionalType
     pub fn get_conditional_type(
         &mut self,
-        root: Rc<RefCell<ConditionalRoot>>,
+        root: ConditionalRootId,
         mapper: MapperId,
         for_constraint: bool,
-        alias: Option<Rc<TypeAlias>>,
+        alias: TypeAliasId,
     ) -> TypeId {
         let mut root = root;
         let mut mapper = mapper;
@@ -279,7 +267,7 @@ impl Checker {
                 return self.error_type;
             }
             let (root_node, root_check_type, root_extends_type, root_infer_type_parameters) = {
-                let r = root.borrow();
+                let r = root;
                 (
                     r.node,
                     r.check_type,
@@ -366,11 +354,10 @@ impl Checker {
                 // types with type parameters mapped to the wildcard type, the most permissive instantiations
                 // possible (the wildcard type is assignable to and from all types). If those are not related,
                 // then no instantiations will be and we can just return the false branch type.
-                let definitely_false = !self
-                    .ty(inferred_extends_type)
-                    .flags
+                let definitely_false = !inferred_extends_type
+                    .flags()
                     .intersects(TypeFlags::ANY_OR_UNKNOWN)
-                    && (self.ty(check_type).flags.intersects(TypeFlags::ANY) || {
+                    && (check_type.flags().intersects(TypeFlags::ANY) || {
                         let permissive_check = self.get_permissive_instantiation(check_type);
                         let permissive_extends =
                             self.get_permissive_instantiation(inferred_extends_type);
@@ -382,11 +369,10 @@ impl Checker {
                     // there are possible values of the check type that are also possible values of the extends type.
                     // We use a reverse assignability check as it is less expensive than the comparable relationship
                     // and avoids false positives of a non-empty intersection check.
-                    let include_true = self.ty(check_type).flags.intersects(TypeFlags::ANY)
+                    let include_true = check_type.flags().intersects(TypeFlags::ANY)
                         || for_constraint
-                            && !self
-                                .ty(inferred_extends_type)
-                                .flags
+                            && !inferred_extends_type
+                                .flags()
                                 .intersects(TypeFlags::NEVER)
                             && {
                                 let permissive_extends =
@@ -413,10 +399,10 @@ impl Checker {
                     // If falseType is an immediately nested conditional type that isn't distributive or has an
                     // identical checkType, switch to that type and loop.
                     let false_type = self.get_type_from_type_node(root_node.false_type());
-                    if self.ty(false_type).flags.intersects(TypeFlags::CONDITIONAL) {
-                        let new_root = self.ty(false_type).as_conditional_type().root.clone();
+                    if false_type.flags().intersects(TypeFlags::CONDITIONAL) {
+                        let new_root = false_type.as_conditional_type().root();
                         let (new_root_node, new_root_is_distributive, new_root_check_type) = {
-                            let r = new_root.borrow();
+                            let r = new_root;
                             (r.node, r.is_distributive, r.check_type)
                         };
                         if new_root_node.parent() == root_node
@@ -431,7 +417,7 @@ impl Checker {
                             let has_alias = new_root.borrow().alias.is_some();
                             root = new_root;
                             mapper = new_root_mapper;
-                            alias = None;
+                            alias = TypeAliasId::NIL;
                             if has_alias {
                                 tail_count += 1;
                             }
@@ -446,9 +432,8 @@ impl Checker {
                 // that has no constraint. This ensures that, for example, the type
                 //   type Foo<T extends { x: any }> = T extends { x: string } ? string : number
                 // doesn't immediately resolve to 'string' instead of being deferred.
-                let definitely_true = self
-                    .ty(inferred_extends_type)
-                    .flags
+                let definitely_true = inferred_extends_type
+                    .flags()
                     .intersects(TypeFlags::ANY_OR_UNKNOWN)
                     || {
                         let restrictive_check = self.get_restrictive_instantiation(check_type);
@@ -469,7 +454,7 @@ impl Checker {
                         let has_alias = new_root.borrow().alias.is_some();
                         root = new_root;
                         mapper = new_root_mapper;
-                        alias = None;
+                        alias = TypeAliasId::NIL;
                         if has_alias {
                             tail_count += 1;
                         }
@@ -482,11 +467,11 @@ impl Checker {
             // Return a deferred type for a check that is neither definitely true nor definitely false
             result = self.new_conditional_type(root.clone(), mapper, combined_mapper);
             if alias.is_some() {
-                self.ty_mut(result).alias = alias;
+                result.set_alias(alias);
             } else {
-                let root_alias = root.borrow().alias.clone();
+                let root_alias = root.alias.clone();
                 let instantiated_alias = self.instantiate_type_alias(root_alias, mapper);
-                self.ty_mut(result).alias = instantiated_alias;
+                result.set_alias(instantiated_alias);
             }
             break;
         }
@@ -508,12 +493,12 @@ impl Checker {
         new_type: TypeId,
         new_mapper: MapperId,
     ) -> (Option<Rc<RefCell<ConditionalRoot>>>, MapperId) {
-        if self.ty(new_type).flags.intersects(TypeFlags::CONDITIONAL) && new_mapper.is_some() {
-            let new_root = self.ty(new_type).as_conditional_type().root.clone();
+        if new_type.flags().intersects(TypeFlags::CONDITIONAL) && new_mapper.is_some() {
+            let new_root = new_type.as_conditional_type().root();
             // PORT: the shared list clone copies no elements, and the new
             // mapper keeps it as its sources.
             let (outer_type_parameters, is_distributive, root_check_type) = {
-                let r = new_root.borrow();
+                let r = new_root;
                 (
                     r.outer_type_parameters.clone(),
                     r.is_distributive,
@@ -521,7 +506,7 @@ impl Checker {
                 )
             };
             if !outer_type_parameters.is_empty() {
-                let conditional_mapper = self.ty(new_type).as_conditional_type().mapper;
+                let conditional_mapper = new_type.as_conditional_type().mapper();
                 let type_param_mapper = self.combine_type_mappers(conditional_mapper, new_mapper);
                 let mut type_arguments: Vec<TypeId> =
                     Vec::with_capacity(outer_type_parameters.len());
@@ -536,9 +521,8 @@ impl Checker {
                 }
                 if new_check_type.is_nil()
                     || new_check_type == root_check_type
-                    || !self
-                        .ty(new_check_type)
-                        .flags
+                    || !new_check_type
+                        .flags()
                         .intersects(TypeFlags::UNION | TypeFlags::NEVER)
                 {
                     return (Some(new_root), new_root_mapper);
@@ -578,9 +562,8 @@ impl Checker {
 
     // Go: checker/checker.go:25051 getPermissiveInstantiation
     pub fn get_permissive_instantiation(&mut self, t: TypeId) -> TypeId {
-        if self
-            .ty(t)
-            .flags
+        if t
+            .flags()
             .intersects(TypeFlags::PRIMITIVE | TypeFlags::ANY_OR_UNKNOWN | TypeFlags::NEVER)
         {
             return t;
@@ -601,9 +584,8 @@ impl Checker {
 
     // Go: checker/checker.go:25064 getRestrictiveInstantiation
     pub fn get_restrictive_instantiation(&mut self, t: TypeId) -> TypeId {
-        if self
-            .ty(t)
-            .flags
+        if t
+            .flags()
             .intersects(TypeFlags::PRIMITIVE | TypeFlags::ANY_OR_UNKNOWN | TypeFlags::NEVER)
         {
             return t;
@@ -637,7 +619,7 @@ impl Checker {
 
     // Go: checker/checker.go:25083 getRestrictiveTypeParameter
     pub fn get_restrictive_type_parameter(&mut self, t: TypeId) -> TypeId {
-        let constraint = self.ty(t).as_type_parameter().constraint;
+        let constraint = t.as_type_parameter().constraint();
         if constraint.is_nil() && self.get_constraint_declaration(t).is_nil()
             || constraint == self.no_constraint_type
         {
@@ -651,17 +633,17 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let symbol = self.ty(t).symbol;
+        let symbol = t.symbol();
         let result = self.new_type_parameter(symbol);
         let no_constraint_type = self.no_constraint_type;
-        self.ty_mut(result).as_type_parameter_mut().constraint = no_constraint_type;
+        result.as_type_parameter().set_constraint(no_constraint_type);
         self.cached_types.insert(key, result);
         result
     }
 
     // Go: checker/checker.go:25097 restrictiveMapperWorker
     pub fn restrictive_mapper_worker(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::TYPE_PARAMETER) {
+        if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return self.get_restrictive_type_parameter(t);
         }
         t
@@ -669,7 +651,7 @@ impl Checker {
 
     // Go: checker/checker.go:25104 permissiveMapperWorker
     pub fn permissive_mapper_worker(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::TYPE_PARAMETER) {
+        if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return self.wildcard_type;
         }
         t
@@ -677,48 +659,46 @@ impl Checker {
 
     // Go: checker/checker.go:25111 getTrueTypeFromConditionalType
     pub fn get_true_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).as_conditional_type().resolved_true_type.is_nil() {
+        if t.as_conditional_type().resolved_true_type().is_nil() {
             let (true_type_node, mapper) = {
-                let d = self.ty(t).as_conditional_type();
-                (d.root.borrow().node.true_type(), d.mapper)
+                let d = t.as_conditional_type();
+                (d.root().borrow().node.true_type(), d.mapper())
             };
             let true_type = self.get_type_from_type_node(true_type_node);
             let resolved = self.instantiate_type(true_type, mapper);
-            self.ty_mut(t).as_conditional_type_mut().resolved_true_type = resolved;
+            t.as_conditional_type().set_resolved_true_type(resolved);
         }
-        self.ty(t).as_conditional_type().resolved_true_type
+        t.as_conditional_type().resolved_true_type()
     }
 
     // Go: checker/checker.go:25119 getFalseTypeFromConditionalType
     pub fn get_false_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
-        if self
-            .ty(t)
+        if t
             .as_conditional_type()
-            .resolved_false_type
+            .resolved_false_type()
             .is_nil()
         {
             let (false_type_node, mapper) = {
-                let d = self.ty(t).as_conditional_type();
-                (d.root.borrow().node.false_type(), d.mapper)
+                let d = t.as_conditional_type();
+                (d.root().borrow().node.false_type(), d.mapper())
             };
             let false_type = self.get_type_from_type_node(false_type_node);
             let resolved = self.instantiate_type(false_type, mapper);
-            self.ty_mut(t).as_conditional_type_mut().resolved_false_type = resolved;
+            t.as_conditional_type().set_resolved_false_type(resolved);
         }
-        self.ty(t).as_conditional_type().resolved_false_type
+        t.as_conditional_type().resolved_false_type()
     }
 
     // Go: checker/checker.go:25127 getInferredTrueTypeFromConditionalType
     pub fn get_inferred_true_type_from_conditional_type(&mut self, t: TypeId) -> TypeId {
-        if self
-            .ty(t)
+        if t
             .as_conditional_type()
-            .resolved_inferred_true_type
+            .resolved_inferred_true_type()
             .is_nil()
         {
             let (true_type_node, combined_mapper) = {
-                let d = self.ty(t).as_conditional_type();
-                (d.root.borrow().node.true_type(), d.combined_mapper)
+                let d = t.as_conditional_type();
+                (d.root().borrow().node.true_type(), d.combined_mapper())
             };
             let resolved = if combined_mapper.is_some() {
                 let true_type = self.get_type_from_type_node(true_type_node);
@@ -726,11 +706,11 @@ impl Checker {
             } else {
                 self.get_true_type_from_conditional_type(t)
             };
-            self.ty_mut(t)
-                .as_conditional_type_mut()
-                .resolved_inferred_true_type = resolved;
+            t
+                .as_conditional_type()
+                .set_resolved_inferred_true_type(resolved);
         }
-        self.ty(t).as_conditional_type().resolved_inferred_true_type
+        t.as_conditional_type().resolved_inferred_true_type()
     }
 
     // Go: checker/checker.go:25139 getTypeFromInferTypeNode
@@ -815,16 +795,15 @@ impl Checker {
                                 true, /*dontResolveAlias*/
                             );
                             if immediate_module_symbol.is_some()
-                                && self
-                                    .sym(immediate_module_symbol)
-                                    .declarations
+                                && immediate_module_symbol
+                                    .declarations()
                                     .iter()
                                     .any(|&d| {
                                         get_assignment_declaration_kind(d)
                                             == JSDeclarationKind::MODULE_EXPORTS
                                     })
                             {
-                                let parent = self.sym(immediate_module_symbol).parent;
+                                let parent = immediate_module_symbol.parent();
                                 let parent_exports = self.get_exports_of_symbol(parent);
                                 symbol_from_module =
                                     self.get_symbol(parent_exports, current.text(), meaning);
@@ -933,12 +912,12 @@ impl Checker {
             let import_meta_type = (self.get_global_import_meta_type.clone())(self);
             let meta_property_symbol =
                 self.new_symbol_ex(SymbolFlags::PROPERTY, "meta", CheckFlags::READONLY);
-            self.sym_mut(meta_property_symbol).parent = symbol;
+            meta_property_symbol.set_parent(symbol);
             self.value_symbol_links
-                .get_by_id(&self.symbols, meta_property_symbol)
+                .get_by_id(meta_property_symbol)
                 .resolved_type = import_meta_type;
             let members = self.create_symbol_table(&[meta_property_symbol]);
-            self.sym_mut(symbol).members = members;
+            symbol.set_members(members);
             let t = self.new_anonymous_type(symbol, members, &[], &[], &[]);
             self.deferred_global_import_meta_expression_type = t;
         }
@@ -1003,24 +982,18 @@ impl Checker {
 
     // Go: checker/checker.go:25300 getTupleElementInfo
     pub fn get_tuple_element_info(&self, node: Node) -> TupleElementInfo {
-        TupleElementInfo {
-            flags: self.get_tuple_element_flags(node),
-            labeled_declaration: if is_named_tuple_member(node) || is_parameter_declaration(node) {
+        TupleElementInfo::new(&self.heap, self.get_tuple_element_flags(node), if is_named_tuple_member(node) || is_parameter_declaration(node) {
                 node
             } else {
                 Node::NIL
-            },
-        }
+            })
     }
 
     // Go: checker/checker.go:25307 createTupleType
     pub fn create_tuple_type(&mut self, element_types: &[TypeId]) -> TypeId {
         let element_infos: Vec<TupleElementInfo> = element_types
             .iter()
-            .map(|_| TupleElementInfo {
-                flags: ElementFlags::REQUIRED,
-                labeled_declaration: Node::NIL,
-            })
+            .map(|_| TupleElementInfo::new(&self.heap, ElementFlags::REQUIRED, Node::NIL))
             .collect();
         self.create_tuple_type_ex(element_types, &element_infos, false /*readonly*/)
     }
@@ -1047,7 +1020,7 @@ impl Checker {
         element_infos: &[TupleElementInfo],
         readonly: bool,
     ) -> TypeId {
-        if element_infos.len() == 1 && element_infos[0].flags.intersects(ElementFlags::REST) {
+        if element_infos.len() == 1 && element_infos[0].flags().intersects(ElementFlags::REST) {
             // [...X[]] is equivalent to just X[]
             if readonly {
                 return self.global_readonly_array_type;
@@ -1080,19 +1053,19 @@ impl Checker {
         let min_length = element_infos
             .iter()
             .filter(|e| {
-                e.flags
+                e.flags()
                     .intersects(ElementFlags::REQUIRED | ElementFlags::VARIADIC)
             })
             .count() as i32;
         let mut type_parameters: Vec<TypeId> = Vec::new();
-        let members = self.symbols.new_table();
+        let members = SymbolTable::new(&self.heap);
         let mut combined_flags = ElementFlags::NONE;
         if arity != 0 {
             type_parameters = Vec::with_capacity(arity);
             for i in 0..arity {
                 let type_parameter = self.new_type_parameter(SymbolId::NIL);
                 type_parameters.push(type_parameter);
-                let flags = element_infos[i].flags;
+                let flags = element_infos[i].flags();
                 combined_flags |= flags;
                 if !combined_flags.intersects(ElementFlags::VARIABLE) {
                     let symbol_flags = SymbolFlags::PROPERTY
@@ -1108,15 +1081,15 @@ impl Checker {
                     };
                     let property = self.new_symbol_ex(symbol_flags, &i.to_string(), check_flags);
                     self.value_symbol_links
-                        .get_by_id(&self.symbols, property)
+                        .get_by_id(property)
                         .resolved_type = type_parameter;
                     // c.valueSymbolLinks.get(property).tupleLabelDeclaration = elementInfos[i].labeledDeclaration
-                    let name = self.sym(property).name.clone();
-                    self.symbols.set(members, name, property);
+                    let name = property.name();
+                    members.set(&self.heap, name, property);
                 }
             }
         }
-        let fixed_length = self.symbols.len(members) as i32;
+        let fixed_length = members.len() as i32;
         let length_symbol = self.new_symbol_ex(
             SymbolFlags::PROPERTY,
             "length",
@@ -1129,7 +1102,7 @@ impl Checker {
         if combined_flags.intersects(ElementFlags::VARIABLE) {
             let number_type = self.number_type;
             self.value_symbol_links
-                .get_by_id(&self.symbols, length_symbol)
+                .get_by_id(length_symbol)
                 .resolved_type = number_type;
         } else {
             let mut literal_types: Vec<TypeId> = Vec::new();
@@ -1138,38 +1111,34 @@ impl Checker {
             }
             let union = self.get_union_type(&literal_types);
             self.value_symbol_links
-                .get_by_id(&self.symbols, length_symbol)
+                .get_by_id(length_symbol)
                 .resolved_type = union;
         }
-        let length_name = self.sym(length_symbol).name.clone();
-        self.symbols.set(members, length_name, length_symbol);
+        let length_name = length_symbol.name();
+        members.set(&self.heap, length_name, length_symbol);
         let t = self.new_object_type(ObjectFlags::TUPLE | ObjectFlags::REFERENCE, SymbolId::NIL);
         let this_type = self.new_type_parameter(SymbolId::NIL);
         {
-            let tp = self.ty_mut(this_type).as_type_parameter_mut();
-            tp.is_this_type = true;
-            tp.constraint = t;
+            let tp = this_type.as_type_parameter();
+            tp.set_is_this_type(true);
+            tp.set_constraint(t);
         }
-        let mut all_type_parameters = type_parameters;
-        all_type_parameters.push(this_type);
         // TypeParameters() is allTypeParameters without the trailing this type.
-        let tps: Vec<TypeId> = all_type_parameters[..all_type_parameters.len() - 1].to_vec();
-        let key = get_type_list_key(&tps);
-        let d = self.ty_mut(t).as_tuple_type_mut();
-        d.interface.this_type = this_type;
-        d.interface.all_type_parameters = all_type_parameters;
-        let mut instantiations = InstantiationMap::default();
-        instantiations.insert(key, t);
-        d.interface.instantiations = Some(instantiations);
-        d.interface.reference.object.target = t;
-        d.interface.reference.resolved_type_arguments = tps.into();
-        d.interface.declared_members_resolved = true;
-        d.interface.declared_members = members;
-        d.element_infos = element_infos.to_vec();
-        d.min_length = min_length;
-        d.fixed_length = fixed_length;
-        d.combined_flags = combined_flags;
-        d.readonly = readonly;
+        let resolved_type_arguments = self.list(&type_parameters);
+        let key = instantiation_key(t.bits(), get_type_list_key(&type_parameters));
+        self.instantiations.insert(key, t);
+        type_parameters.push(this_type);
+        t.set_this_type(this_type);
+        t.set_all_type_parameters(self.list(&type_parameters));
+        t.set_target(t);
+        t.set_resolved_type_arguments(resolved_type_arguments);
+        t.set_declared_members_resolved(true);
+        t.set_declared_members(members);
+        t.set_element_infos(self.list(element_infos));
+        t.set_min_length(min_length);
+        t.set_fixed_length(fixed_length);
+        t.set_combined_flags(combined_flags);
+        t.set_readonly(readonly);
         t
     }
 
@@ -1184,7 +1153,7 @@ impl Checker {
         no_reductions: bool,
     ) -> TypeId {
         let length = self.get_type_reference_arity(t) - end_skip_count;
-        let element_infos: Vec<TupleElementInfo> = self.target_tuple_type(t).element_infos.clone();
+        let element_infos: Vec<TupleElementInfo> = t.target_tuple_type().element_infos.clone();
         if index < length {
             let type_arguments = self.get_type_arguments(t);
             let mut element_types: Vec<TypeId> = Vec::new();
@@ -1207,14 +1176,14 @@ impl Checker {
             } else {
                 UnionReduction::LITERAL
             };
-            return self.get_union_type_ex(&element_types, reduction, None, TypeId::NIL);
+            return self.get_union_type_ex(&element_types, reduction, TypeAliasId::NIL, TypeId::NIL);
         }
         TypeId::NIL
     }
 
     // Go: checker/checker.go:25423 getRestTypeOfTupleType
     pub fn get_rest_type_of_tuple_type(&mut self, t: TypeId) -> TypeId {
-        let fixed_length = self.target_tuple_type(t).fixed_length;
+        let fixed_length = t.target_tuple_type().fixed_length;
         self.get_element_type_of_slice_of_tuple_type(t, fixed_length, 0, false, false)
     }
 
@@ -1231,7 +1200,7 @@ impl Checker {
                 return c.undefined_type;
             }
             if undefined_like_type.is_some()
-                && index >= Number(get_total_fixed_element_count(c.target_tuple_type(t)) as f64)
+                && index >= Number(get_total_fixed_element_count(t.target_tuple_type()) as f64)
             {
                 return c.get_union_type(&[rest_type, undefined_like_type]);
             }
@@ -1259,30 +1228,28 @@ impl Checker {
     // Go: checker/checker.go:25452 getGenericObjectFlags
     pub fn get_generic_object_flags(&mut self, t: TypeId) -> ObjectFlags {
         let mut combined_flags = ObjectFlags::NONE;
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::UNION_OR_INTERSECTION | TypeFlags::SUBSTITUTION) {
-            if !self
-                .ty(t)
-                .object_flags
+            if !t
+                .object_flags()
                 .intersects(ObjectFlags::IS_GENERIC_TYPE_COMPUTED)
             {
                 if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-                    for i in 0..self.ty(t).types().len() {
+                    for i in 0..t.types().len() {
                         let u = self.type_at(t, i);
                         combined_flags |= self.get_generic_object_flags(u);
                     }
                 } else {
                     let (base_type, constraint) = {
-                        let d = self.ty(t).as_substitution_type();
-                        (d.base_type, d.constraint)
+                        let d = t.as_substitution_type();
+                        (d.base_type(), d.constraint())
                     };
                     combined_flags = self.get_generic_object_flags(base_type)
                         | self.get_generic_object_flags(constraint);
                 }
-                self.ty_mut(t).object_flags |=
-                    ObjectFlags::IS_GENERIC_TYPE_COMPUTED | combined_flags;
+                t.set_object_flags(t.object_flags() | ObjectFlags::IS_GENERIC_TYPE_COMPUTED | combined_flags);
             }
-            return self.ty(t).object_flags & ObjectFlags::IS_GENERIC_TYPE;
+            return t.object_flags() & ObjectFlags::IS_GENERIC_TYPE;
         }
         if flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
             || self.is_generic_mapped_type(t)
@@ -1301,8 +1268,7 @@ impl Checker {
     // Go: checker/checker.go:25476 isGenericTupleType
     pub fn is_generic_tuple_type(&self, t: TypeId) -> bool {
         self.is_tuple_type(t)
-            && self
-                .target_tuple_type(t)
+            && t.target_tuple_type()
                 .combined_flags
                 .intersects(ElementFlags::VARIADIC)
     }
@@ -1312,7 +1278,7 @@ impl Checker {
     // that is not mapped (most calls) makes no call.
     #[inline]
     pub fn is_generic_mapped_type(&mut self, t: TypeId) -> bool {
-        self.ty(t).object_flags.intersects(ObjectFlags::MAPPED)
+        t.object_flags().intersects(ObjectFlags::MAPPED)
             && self.is_generic_mapped_type_worker(t)
     }
 
@@ -1345,14 +1311,13 @@ impl Checker {
     // literal-typed properties are reducible).
     // Go: checker/checker.go:25504 isGenericReducibleType
     pub fn is_generic_reducible_type(&mut self, t: TypeId) -> bool {
-        let flags = self.ty(t).flags;
+        let flags = t.flags();
         if flags.intersects(TypeFlags::UNION)
-            && self
-                .ty(t)
-                .object_flags
+            && t
+                .object_flags()
                 .intersects(ObjectFlags::CONTAINS_INTERSECTIONS)
         {
-            for i in 0..self.ty(t).types().len() {
+            for i in 0..t.types().len() {
                 let u = self.type_at(t, i);
                 if self.is_generic_reducible_type(u) {
                     return true;
@@ -1364,28 +1329,26 @@ impl Checker {
 
     // Go: checker/checker.go:25509 isReducibleIntersection
     pub fn is_reducible_intersection(&mut self, t: TypeId) -> bool {
-        if self
-            .ty(t)
+        if t
             .as_intersection_type()
-            .unique_literal_filled_instantiation
+            .unique_literal_filled_instantiation()
             .is_nil()
         {
             let unique_literal_mapper = self.unique_literal_mapper;
             let instantiated = self.instantiate_type(t, unique_literal_mapper);
-            self.ty_mut(t)
-                .as_intersection_type_mut()
-                .unique_literal_filled_instantiation = instantiated;
+            t
+                .as_intersection_type()
+                .set_unique_literal_filled_instantiation(instantiated);
         }
-        let filled = self
-            .ty(t)
+        let filled = t
             .as_intersection_type()
-            .unique_literal_filled_instantiation;
+            .unique_literal_filled_instantiation();
         self.get_reduced_type(filled) != filled
     }
 
     // Go: checker/checker.go:25517 getUniqueLiteralTypeForTypeParameter
     pub fn get_unique_literal_type_for_type_parameter(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::TYPE_PARAMETER) {
+        if t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             return self.unique_literal_type;
         }
         t
@@ -1460,7 +1423,7 @@ impl Checker {
             FlowStep::Conditional { parent, covariant } => {
                 // Always substitute on type parameters, regardless of variance, since even
                 // in contravariant positions, they may rely on substituted constraints to be valid
-                if covariant || self.ty(t).flags.intersects(TypeFlags::TYPE_VARIABLE) {
+                if covariant || t.flags().intersects(TypeFlags::TYPE_VARIABLE) {
                     let constraint =
                         self.get_implied_constraint(t, parent.check_type(), parent.extends_type());
                     if constraint.is_some() {
@@ -1469,7 +1432,7 @@ impl Checker {
                 }
             }
             FlowStep::Mapped { parent } => {
-                if !self.ty(t).flags.intersects(TypeFlags::TYPE_PARAMETER) {
+                if !t.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                     return;
                 }
                 let mapped_type = self.get_type_from_type_node(parent);
@@ -1648,14 +1611,12 @@ impl Checker {
         if self.strict_null_checks {
             return non_widening_type;
         }
-        let flags = self.ty(non_widening_type).flags;
-        let intrinsic_name = self
-            .ty(non_widening_type)
+        let flags = non_widening_type.flags();
+        let intrinsic_name = non_widening_type
             .as_intrinsic_type()
-            .intrinsic_name
-            .clone();
+            .name();
         let t = self.new_intrinsic_type(flags, &intrinsic_name);
-        self.ty_mut(t).object_flags |= ObjectFlags::CONTAINS_WIDENING_TYPE;
+        t.set_object_flags(t.object_flags() | ObjectFlags::CONTAINS_WIDENING_TYPE);
         t
     }
 

@@ -268,11 +268,11 @@ impl IsZero for project::SyntheticProjectID {
 // Go: proto.go:55 SymbolHandle
 // PORT: `symbols` is the arena that holds `symbol` (the rule for `ast`
 // functions that take a symbol). Go dereferences a nil symbol and panics.
-pub fn symbol_handle(symbols: &SymbolArena, symbol: SymbolId) -> SymbolID {
+pub fn symbol_handle( symbol: SymbolId) -> SymbolID {
     if symbol.is_nil() {
         panic!("runtime error: invalid memory address or nil pointer dereference");
     }
-    SymbolID(get_symbol_id(symbols, symbol))
+    SymbolID(get_symbol_id(symbol))
 }
 
 // Go: proto.go:59 TypeHandle
@@ -3713,7 +3713,7 @@ impl MarshalerTo for TypeResponse {
 // PORT: Go reads the type through its pointer; the port reads it from the
 // checker arena that owns `t`.
 pub fn new_type_response(c: &Checker, t: TypeId, id: TypeID) -> TypeResponse {
-    let ty = c.ty(t);
+    let ty = t;
     let mut resp = TypeResponse {
         id,
         flags: ty.flags().0,

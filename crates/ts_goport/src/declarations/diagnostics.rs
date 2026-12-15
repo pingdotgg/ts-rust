@@ -709,9 +709,8 @@ fn create_accessor_type_error(node: Node) -> Diagnostic {
 
 /// The declarations of a binder symbol. Go reads `symbol.Declarations`.
 pub(crate) fn bound_symbol_declarations(symbol: SymbolId) -> Vec<Node> {
-    crate::program::bound_symbols()
-        .sym(symbol)
-        .declarations
+    symbol
+        .declarations()
         .to_vec()
 }
 

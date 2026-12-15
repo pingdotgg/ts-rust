@@ -102,7 +102,7 @@ impl DisplayPartsWriter {
         let mut runs = self.runs.clone();
         for &(index, symbol) in &self.symbol_runs {
             runs[index].classification_type_name =
-                classification_for_symbol(&c.symbols, symbol).0.to_string();
+                classification_for_symbol(symbol).0.to_string();
         }
         runs
     }
@@ -267,15 +267,14 @@ impl EmitTextWriter for DisplayPartsWriter {
 // PORT: Go reads the symbol through its pointer; `symbols` is the arena that
 // holds it (the checker's).
 pub fn classification_for_symbol(
-    symbols: &SymbolArena,
     symbol: SymbolId,
 ) -> lsproto::ClassificationTypeName {
     if symbol.is_nil() {
         return lsproto::ClassificationTypeName::TEXT;
     }
-    let flags = symbols.sym(symbol).flags;
+    let flags = symbol.flags();
     if flags.intersects(SymbolFlags::VARIABLE) {
-        if is_first_declaration_of_symbol_parameter(symbols, symbol) {
+        if is_first_declaration_of_symbol_parameter(symbol) {
             return lsproto::ClassificationTypeName::PARAMETER_NAME;
         }
         lsproto::ClassificationTypeName::LOCAL_NAME
@@ -312,8 +311,8 @@ pub fn classification_for_symbol(
 
 // Go: ls/displaypartswriter.go:211 isFirstDeclarationOfSymbolParameter
 // isFirstDeclarationOfSymbolParameter checks if the symbol's first declaration is a parameter.
-pub fn is_first_declaration_of_symbol_parameter(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    let declarations = &symbols.sym(symbol).declarations;
+pub fn is_first_declaration_of_symbol_parameter( symbol: SymbolId) -> bool {
+    let declarations = &symbol.declarations();
     if declarations.is_empty() {
         return false;
     }

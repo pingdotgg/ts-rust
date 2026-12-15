@@ -56,14 +56,14 @@ impl TypeParser<'_> {
                 if prop.is_nil() {
                     continue;
                 }
-                let symbol = self.checker.sym(prop);
-                if !symbol.flags.intersects(SymbolFlags::PROPERTY) {
+                let symbol = prop;
+                if !symbol.flags().intersects(SymbolFlags::PROPERTY) {
                     continue;
                 }
-                if symbol.flags.intersects(SymbolFlags::OPTIONAL) {
+                if symbol.flags().intersects(SymbolFlags::OPTIONAL) {
                     continue;
                 }
-                if symbol.value_declaration.is_nil() {
+                if symbol.value_declaration().is_nil() {
                     continue;
                 }
                 candidates.push(prop);
@@ -80,9 +80,8 @@ impl TypeParser<'_> {
                 .map(|&prop| {
                     (
                         prop,
-                        self.checker
-                            .sym(prop)
-                            .name
+                        prop
+                            .name()
                             .as_str()
                             .contains("EffectTypeId"),
                     )
@@ -138,8 +137,8 @@ impl TypeParser<'_> {
             return None;
         }
         cached!(self, strict_effect_type, t, 'compute: {
-            let sym = self.checker.ty(t).symbol;
-            if sym.is_nil() || self.checker.sym(sym).name != *EFFECT_NAME {
+            let sym = t.symbol();
+            if sym.is_nil() || sym.name() != *EFFECT_NAME {
                 break 'compute None;
             }
             self.effect_type(t)

@@ -273,13 +273,12 @@ impl<P: ProgramView> LanguageService<P> {
                 // Allow renaming of string literal types with contextual string literal types
                 let typ = get_contextual_type_from_parent_or_ancestor_type_node(node, ch);
                 if typ.is_some()
-                    && (ch.ty(typ).is_string_literal()
-                        || (ch.ty(typ).is_union()
-                            && ch
-                                .ty(typ)
+                    && (typ.is_string_literal()
+                        || (typ.is_union()
+                            && typ
                                 .types()
                                 .iter()
-                                .all(|&t| ch.ty(t).is_string_literal())))
+                                .all(|&t| t.is_string_literal())))
                 {
                     return (
                         get_rename_info_success(node, source_file, node.text(), &self.converters),
@@ -297,7 +296,7 @@ impl<P: ProgramView> LanguageService<P> {
         }
 
         // Only allow a symbol to be renamed if it actually has at least one declaration.
-        if ch.sym(symbol).declarations.is_empty() {
+        if symbol.declarations().is_empty() {
             return (RenameInfo::default(), false);
         }
 
@@ -312,7 +311,6 @@ impl<P: ProgramView> LanguageService<P> {
                 .is_true()
             {
                 return self.get_rename_info_for_module(
-                    &ch.symbols,
                     ctx,
                     new_name,
                     node,
@@ -378,7 +376,7 @@ impl<P: ProgramView> LanguageService<P> {
         ch: &mut Checker,
         program: &P,
     ) -> Option<&'static Message> {
-        for &declaration in ch.sym(symbol).declarations.iter() {
+        for &declaration in symbol.declarations().iter() {
             if is_defined_in_library_file(program, declaration) {
                 return Some(
                     diag::You_cannot_rename_elements_that_are_defined_in_the_standard_TypeScript_library,
@@ -387,11 +385,11 @@ impl<P: ProgramView> LanguageService<P> {
         }
 
         // Cannot rename `default` as in `import { default as foo } from "./someModule"`
-        let symbol_parent = ch.sym(symbol).parent;
+        let symbol_parent = symbol.parent();
         if is_identifier(node)
             && node.text() == "default"
             && symbol_parent.is_some()
-            && ch.sym(symbol_parent).flags.intersects(SymbolFlags::MODULE)
+            && symbol_parent.flags().intersects(SymbolFlags::MODULE)
         {
             return Some(diag::You_cannot_rename_this_element);
         }
@@ -425,11 +423,10 @@ pub fn would_rename_in_other_node_modules(
 ) -> Option<&'static Message> {
     let mut sym = symbol;
     if !preferences.use_aliases_for_rename.is_true_or_unknown()
-        && ch.sym(sym).flags.intersects(SymbolFlags::ALIAS)
+        && sym.flags().intersects(SymbolFlags::ALIAS)
     {
-        let import_specifier = ch
-            .sym(sym)
-            .declarations
+        let import_specifier = sym
+            .declarations()
             .iter()
             .copied()
             .find(|&d| is_import_specifier(d))
@@ -439,7 +436,7 @@ pub fn would_rename_in_other_node_modules(
         }
     }
 
-    let declarations = ch.sym(sym).declarations.to_vec();
+    let declarations = sym.declarations().to_vec();
     if declarations.is_empty() {
         return None;
     }
@@ -521,7 +518,6 @@ impl<P: ProgramView> LanguageService<P> {
     // symbol arena is an extra first parameter, as for ast helpers.
     pub fn get_rename_info_for_module(
         &self,
-        symbols: &SymbolArena,
         ctx: &Context,
         new_name: &str,
         specifier: Node,
@@ -543,9 +539,8 @@ impl<P: ProgramView> LanguageService<P> {
             );
         }
 
-        let module_source_file = symbols
-            .sym(module_symbol)
-            .declarations
+        let module_source_file = module_symbol
+            .declarations()
             .iter()
             .copied()
             .find(|&d| is_source_file(d))
@@ -694,7 +689,7 @@ impl<P: ProgramView> LanguageService<P> {
                     ch.get_symbol_at_location_exported(original_node)
                 };
                 if original_symbol.is_some()
-                    && ch.sym(original_symbol).declarations.contains(&parent)
+                    && original_symbol.declarations().contains(&parent)
                 {
                     return format!("{name} as {new_text}");
                 }

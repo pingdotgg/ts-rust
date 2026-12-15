@@ -262,13 +262,13 @@ impl Checker {
             }
         }
         // Compute the set of types for each discriminant property.
-        let mut source_discriminant_types: Vec<SharedList<TypeId>> =
-            vec![SharedList::default(); source_properties_filtered.len()];
+        let mut source_discriminant_types: Vec<List<TypeId>> =
+            vec![List::NIL; source_properties_filtered.len()];
         let mut excluded_properties: FxHashSet<String> = FxHashSet::default();
         for (i, &source_property) in source_properties_filtered.iter().enumerate() {
             let source_property_type = self.get_non_missing_type_of_symbol(source_property);
-            source_discriminant_types[i] = self.ty(source_property_type).distributed();
-            excluded_properties.insert(self.sym(source_property).name.to_string());
+            source_discriminant_types[i] = source_property_type.distributed();
+            excluded_properties.insert(source_property.name().to_string());
         }
         // Build the cartesian product
         let mut discriminant_combinations: Vec<Vec<TypeId>> =
@@ -287,14 +287,14 @@ impl Checker {
         // Match each combination of the cartesian product of discriminant properties to one or more
         // constituents of 'target'. If any combination does not have a match then 'source' is not relatable.
         let mut matching_types: Vec<TypeId> = Vec::new();
-        let target_types = self.ty(target).types_list();
+        let target_types = target.types();
         let skip_optional = self.strict_null_checks || relation == RelationKind::Comparable;
         for combination in &discriminant_combinations {
             let mut has_match = false;
             'outer: for &t in &target_types {
                 for i in 0..source_properties_filtered.len() {
                     let source_property = source_properties_filtered[i];
-                    let name = self.sym(source_property).name.clone();
+                    let name = source_property.name();
                     let target_property = self.get_property_of_type_name(t, &name);
                     if target_property.is_nil() {
                         continue 'outer;
@@ -404,9 +404,9 @@ impl Checker {
         let mut result = Ternary::TRUE;
         if self.is_tuple_type(target) {
             if self.is_array_or_tuple_type(source) {
-                if !self.target_tuple_type(target).readonly
+                if !target.target_tuple_type().readonly
                     && (self.is_readonly_array_type(source)
-                        || self.is_tuple_type(source) && self.target_tuple_type(source).readonly)
+                        || self.is_tuple_type(source) && source.target_tuple_type().readonly)
                 {
                     return Ternary::FALSE;
                 }
@@ -414,28 +414,25 @@ impl Checker {
                 let target_arity = self.get_type_reference_arity(target);
                 let source_rest: bool;
                 if self.is_tuple_type(source) {
-                    source_rest = self
-                        .target_tuple_type(source)
+                    source_rest = source.target_tuple_type()
                         .combined_flags
                         .intersects(ElementFlags::REST);
                 } else {
                     source_rest = true;
                 }
-                let target_has_rest_element = self
-                    .target_tuple_type(target)
+                let target_has_rest_element = target.target_tuple_type()
                     .combined_flags
                     .intersects(ElementFlags::REST);
-                let target_has_variable_element = self
-                    .target_tuple_type(target)
+                let target_has_variable_element = target.target_tuple_type()
                     .combined_flags
                     .intersects(ElementFlags::VARIABLE);
                 let source_min_length: i32;
                 if self.is_tuple_type(source) {
-                    source_min_length = self.target_tuple_type(source).min_length;
+                    source_min_length = source.target_tuple_type().min_length;
                 } else {
                     source_min_length = 0;
                 }
-                let target_min_length = self.target_tuple_type(target).min_length;
+                let target_min_length = target.target_tuple_type().min_length;
                 if !source_rest && source_arity < target_min_length {
                     if report_errors {
                         self.report_error(
@@ -477,14 +474,14 @@ impl Checker {
                 let source_type_arguments = self.get_type_arguments(source);
                 let target_type_arguments = self.get_type_arguments(target);
                 let target_start_count =
-                    get_start_element_count(self.target_tuple_type(target), ElementFlags::NON_REST);
+                    get_start_element_count(target.target_tuple_type(), ElementFlags::NON_REST);
                 let target_end_count =
-                    get_end_element_count(self.target_tuple_type(target), ElementFlags::NON_REST);
+                    get_end_element_count(target.target_tuple_type(), ElementFlags::NON_REST);
                 let mut can_exclude_discriminants = !excluded_properties.is_empty();
                 for source_position in 0..source_arity {
                     let source_flags: ElementFlags;
                     if self.is_tuple_type(source) {
-                        source_flags = self.target_tuple_type(source).element_infos
+                        source_flags = source.target_tuple_type().element_infos
                             [source_position as usize]
                             .flags;
                     } else {
@@ -510,7 +507,7 @@ impl Checker {
                     }
                     let mut target_flags = ElementFlags::NONE;
                     if target_position >= 0 {
-                        target_flags = self.target_tuple_type(target).element_infos
+                        target_flags = target.target_tuple_type().element_infos
                             [target_position as usize]
                             .flags;
                     }
@@ -606,8 +603,7 @@ impl Checker {
                 }
                 return result;
             }
-            if self
-                .target_tuple_type(target)
+            if target.target_tuple_type()
                 .combined_flags
                 .intersects(ElementFlags::VARIABLE)
             {
@@ -640,7 +636,7 @@ impl Checker {
         if self.is_object_literal_type(target) {
             let source_props = self.get_properties_of_type(source);
             for source_prop in self.exclude_properties(source_props, excluded_properties) {
-                let name = self.sym(source_prop).name.clone();
+                let name = source_prop.name();
                 if self
                     .get_property_of_object_type_key(target, TableKey::Name(&name))
                     .is_nil()
@@ -663,8 +659,8 @@ impl Checker {
         let properties = self.get_properties_of_type(target);
         let numeric_names_only = self.is_tuple_type(source) && self.is_tuple_type(target);
         for target_prop in self.exclude_properties(properties, excluded_properties) {
-            let name = self.sym(target_prop).name.clone();
-            let target_prop_flags = self.sym(target_prop).flags;
+            let name = target_prop.name();
+            let target_prop_flags = target_prop.flags();
             if !target_prop_flags.intersects(SymbolFlags::PROTOTYPE)
                 && (!numeric_names_only || is_numeric_literal_name(&name) || name == "length")
                 && (!optionals_only || target_prop_flags.intersects(SymbolFlags::OPTIONAL))
@@ -712,7 +708,7 @@ impl Checker {
         if source_prop_flags.intersects(ModifierFlags::PRIVATE)
             || target_prop_flags.intersects(ModifierFlags::PRIVATE)
         {
-            if self.sym(source_prop).value_declaration != self.sym(target_prop).value_declaration {
+            if source_prop.value_declaration() != target_prop.value_declaration() {
                 if report_errors {
                     if source_prop_flags.intersects(ModifierFlags::PRIVATE)
                         && target_prop_flags.intersects(ModifierFlags::PRIVATE)
@@ -814,8 +810,8 @@ impl Checker {
             return Ternary::FALSE;
         }
         // When checking for comparability, be more lenient with optional properties.
-        let source_flags = self.sym(source_prop).flags;
-        let target_flags = self.sym(target_prop).flags;
+        let source_flags = source_prop.flags();
+        let target_flags = target_prop.flags();
         if !skip_optional
             && source_flags.intersects(SymbolFlags::OPTIONAL)
             && target_flags.intersects(SymbolFlags::CLASS_MEMBER)
@@ -855,9 +851,8 @@ impl Checker {
     ) -> Ternary {
         let relation = r.borrow().kind;
         let target_is_optional = self.strict_null_checks
-            && self
-                .sym(target_prop)
-                .check_flags
+            && target_prop
+                .check_flags()
                 .intersects(CheckFlags::PARTIAL);
         let target_type = self.get_non_missing_type_of_symbol(target_prop);
         let effective_target =
@@ -868,7 +863,7 @@ impl Checker {
         } else {
             TypeFlags::ANY_OR_UNKNOWN
         };
-        if self.ty(effective_target).flags.intersects(mask) {
+        if effective_target.flags().intersects(mask) {
             return Ternary::TRUE;
         }
         let effective_source = get_type_of_source_property(self, source_prop);
@@ -893,13 +888,13 @@ impl Checker {
         require_optional_properties: bool,
     ) {
         // give specific error in case where private names have the same description
-        let value_declaration = self.sym(unmatched_property).value_declaration;
-        let source_symbol = self.ty(source).symbol;
+        let value_declaration = unmatched_property.value_declaration();
+        let source_symbol = source.symbol();
         if value_declaration.is_some()
             && value_declaration.name().is_some()
             && is_private_identifier(value_declaration.name())
             && source_symbol.is_some()
-            && self.sym(source_symbol).flags.intersects(SymbolFlags::CLASS)
+            && source_symbol.flags().intersects(SymbolFlags::CLASS)
         {
             let private_identifier_description = value_declaration.name().text().to_string();
             let symbol_table_key =
@@ -909,7 +904,7 @@ impl Checker {
                 .is_some()
             {
                 let source_str = self.symbol_to_string_exported(source_symbol);
-                let target_symbol = self.ty(target).symbol;
+                let target_symbol = target.symbol();
                 let target_str = self.symbol_to_string_exported(target_symbol);
                 self.report_error(
                     r,
@@ -933,7 +928,7 @@ impl Checker {
                 diag::Property_0_is_missing_in_type_1_but_required_in_type_2,
                 args![prop_name, source_type, target_type],
             );
-            let declarations = self.sym(unmatched_property).declarations.clone();
+            let declarations = unmatched_property.declarations();
             if !declarations.is_empty() {
                 let d = create_diagnostic_for_node(
                     declarations[0],
@@ -985,7 +980,7 @@ impl Checker {
          * - If the source an array then skip property elaborations if the target is a tuple.
          */
         if self.is_tuple_type(source) {
-            if self.target_tuple_type(source).readonly && self.is_mutable_array_or_tuple(target) {
+            if source.target_tuple_type().readonly && self.is_mutable_array_or_tuple(target) {
                 if report_errors {
                     let source_str = self.type_to_string_exported(source);
                     let target_str = self.type_to_string_exported(target);
@@ -1050,8 +1045,8 @@ impl Checker {
         target: TypeId,
         excluded_properties: &FxHashSet<String>,
     ) -> Ternary {
-        if !self.ty(source).flags.intersects(TypeFlags::OBJECT)
-            || !self.ty(target).flags.intersects(TypeFlags::OBJECT)
+        if !source.flags().intersects(TypeFlags::OBJECT)
+            || !target.flags().intersects(TypeFlags::OBJECT)
         {
             return Ternary::FALSE;
         }
@@ -1064,7 +1059,7 @@ impl Checker {
         }
         let mut result = Ternary::TRUE;
         for &source_prop in &source_properties {
-            let name = self.sym(source_prop).name.clone();
+            let name = source_prop.name();
             let target_prop = self.get_property_of_object_type_key(target, TableKey::Name(&name));
             if target_prop.is_nil() {
                 return Ternary::FALSE;
@@ -1109,13 +1104,11 @@ impl Checker {
             && !source_signatures.is_empty()
             && !target_signatures.is_empty()
         {
-            let source_is_abstract = self
-                .sig(source_signatures[0])
-                .flags
+            let source_is_abstract = source_signatures[0]
+                .flags()
                 .intersects(SignatureFlags::ABSTRACT);
-            let target_is_abstract = self
-                .sig(target_signatures[0])
-                .flags
+            let target_is_abstract = target_signatures[0]
+                .flags()
                 .intersects(SignatureFlags::ABSTRACT);
             if source_is_abstract && !target_is_abstract {
                 // An abstract constructor type is not assignable to a non-abstract constructor type
@@ -1138,15 +1131,15 @@ impl Checker {
         }
         let mut result = Ternary::TRUE;
         let (source_object_flags, source_symbol) =
-            (self.ty(source).object_flags, self.ty(source).symbol);
+            (source.object_flags(), source.symbol());
         let (target_object_flags, target_symbol) =
-            (self.ty(target).object_flags, self.ty(target).symbol);
+            (target.object_flags(), target.symbol());
         if source_object_flags.intersects(ObjectFlags::INSTANTIATED)
             && target_object_flags.intersects(ObjectFlags::INSTANTIATED)
             && source_symbol == target_symbol
             || source_object_flags.intersects(ObjectFlags::REFERENCE)
                 && target_object_flags.intersects(ObjectFlags::REFERENCE)
-                && self.ty(source).target() == self.ty(target).target()
+                && source.target() == target.target()
         {
             // We have instantiations of the same anonymous type (which typically will be the type of a
             // method). Simply do a pairwise comparison of the signatures in the two signature lists instead
@@ -1225,8 +1218,8 @@ impl Checker {
         target_signature: SignatureId,
         report_errors: bool,
     ) -> bool {
-        let source_declaration = self.sig(source_signature).declaration;
-        let target_declaration = self.sig(target_signature).declaration;
+        let source_declaration = source_signature.declaration();
+        let target_declaration = target_signature.declaration();
         if source_declaration.is_nil() || target_declaration.is_nil() {
             return true;
         }
@@ -1368,15 +1361,15 @@ impl Checker {
         let index_infos = self.get_index_infos_of_type(target);
         let target_has_string_index = index_infos
             .iter()
-            .any(|&info| self.index_info(info).key_type == self.string_type);
+            .any(|&info| info.key_type() == self.string_type);
         let mut result = Ternary::TRUE;
         for &target_info in &index_infos {
             let related: Ternary;
-            let target_value_type = self.index_info(target_info).value_type;
+            let target_value_type = target_info.value_type();
             if relation != RelationKind::StrictSubtype
                 && !source_is_primitive
                 && target_has_string_index
-                && self.ty(target_value_type).flags.intersects(TypeFlags::ANY)
+                && target_value_type.flags().intersects(TypeFlags::ANY)
             {
                 related = Ternary::TRUE;
             } else if self.is_generic_mapped_type(source) && target_has_string_index {
@@ -1415,7 +1408,7 @@ impl Checker {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let relation = r.borrow().kind;
-        let target_key_type = self.index_info(target_info).key_type;
+        let target_key_type = target_info.key_type();
         let source_info = self.get_applicable_index_info(source, target_key_type);
         if source_info.is_some() {
             return self.index_info_related_to(
@@ -1431,9 +1424,8 @@ impl Checker {
         // not vice-versa. Without this rule, those types would be mutual strict subtypes.
         if !intersection_state.intersects(IntersectionState::SOURCE)
             && (relation != RelationKind::StrictSubtype
-                || self
-                    .ty(source)
-                    .object_flags
+                || source
+                    .object_flags()
                     .intersects(ObjectFlags::FRESH_LITERAL))
             && self.is_object_type_with_inferable_index(source)
         {
@@ -1463,24 +1455,24 @@ impl Checker {
     //   - a reverse mapped type with a source for which one of the above is true.
     // Go: checker/relater.go:4657 isObjectTypeWithInferableIndex
     pub fn is_object_type_with_inferable_index(&mut self, t: TypeId) -> bool {
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            return (0..self.ty(t).types().len())
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            return (0..t.types().len())
                 .all(|i| self.is_object_type_with_inferable_index(self.type_at(t, i)));
         }
-        let symbol = self.ty(t).symbol;
-        let object_flags = self.ty(t).object_flags;
+        let symbol = t.symbol();
+        let object_flags = t.object_flags();
         symbol.is_some()
-            && self.sym(symbol).flags.intersects(
+            && symbol.flags().intersects(
                 SymbolFlags::OBJECT_LITERAL
                     | SymbolFlags::TYPE_LITERAL
                     | SymbolFlags::ENUM
                     | SymbolFlags::VALUE_MODULE,
             )
-            && !self.sym(symbol).flags.intersects(SymbolFlags::CLASS)
+            && !symbol.flags().intersects(SymbolFlags::CLASS)
             && !self.type_has_call_or_construct_signatures(t)
             || object_flags.intersects(ObjectFlags::JS_LITERAL | ObjectFlags::OBJECT_REST_TYPE)
             || object_flags.intersects(ObjectFlags::REVERSE_MAPPED) && {
-                let reverse_source = self.ty(t).as_reverse_mapped_type().source;
+                let reverse_source = t.as_reverse_mapped_type().source();
                 self.is_object_type_with_inferable_index(reverse_source)
             }
     }
@@ -1495,10 +1487,10 @@ impl Checker {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let mut result = Ternary::TRUE;
-        let key_type = self.index_info(target_info).key_type;
-        let target_value_type = self.index_info(target_info).value_type;
-        let props: SharedList<SymbolId>;
-        if self.ty(source).flags.intersects(TypeFlags::INTERSECTION) {
+        let key_type = target_info.key_type();
+        let target_value_type = target_info.value_type();
+        let props: List<SymbolId>;
+        if source.flags().intersects(TypeFlags::INTERSECTION) {
             props = self.get_properties_of_union_or_intersection_type(source);
         } else {
             props = self.get_properties_of_object_type(source);
@@ -1517,9 +1509,9 @@ impl Checker {
                 let prop_type = self.get_non_missing_type_of_symbol(prop);
                 let t: TypeId;
                 if self.exact_optional_property_types
-                    || self.ty(prop_type).flags.intersects(TypeFlags::UNDEFINED)
+                    || prop_type.flags().intersects(TypeFlags::UNDEFINED)
                     || key_type == self.number_type
-                    || !self.sym(prop).flags.intersects(SymbolFlags::OPTIONAL)
+                    || !prop.flags().intersects(SymbolFlags::OPTIONAL)
                 {
                     t = prop_type;
                 } else {
@@ -1549,7 +1541,7 @@ impl Checker {
             }
         }
         for info in self.get_index_infos_of_type(source) {
-            let info_key_type = self.index_info(info).key_type;
+            let info_key_type = info.key_type();
             if self.is_applicable_index_type(info_key_type, key_type) {
                 let related = self.index_info_related_to(
                     r,
@@ -1576,8 +1568,8 @@ impl Checker {
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
-        let source_value_type = self.index_info(source_info).value_type;
-        let target_value_type = self.index_info(target_info).value_type;
+        let source_value_type = source_info.value_type();
+        let target_value_type = target_info.value_type();
         let related = self.is_related_to_ex(
             r,
             source_value_type,
@@ -1588,8 +1580,8 @@ impl Checker {
             intersection_state,
         );
         if related == Ternary::FALSE && report_errors {
-            let source_key_type = self.index_info(source_info).key_type;
-            let target_key_type = self.index_info(target_info).key_type;
+            let source_key_type = source_info.key_type();
+            let target_key_type = target_info.key_type();
             if source_key_type == target_key_type {
                 let key_str = self.type_to_string_exported(source_key_type);
                 self.report_error(
@@ -1623,11 +1615,11 @@ impl Checker {
             return Ternary::FALSE;
         }
         for &target_info in &target_infos {
-            let target_key_type = self.index_info(target_info).key_type;
+            let target_key_type = target_info.key_type();
             let source_info = self.get_index_info_of_type(source, target_key_type);
             if !(source_info.is_some() && {
-                let source_value_type = self.index_info(source_info).value_type;
-                let target_value_type = self.index_info(target_info).value_type;
+                let source_value_type = source_info.value_type();
+                let target_value_type = target_info.value_type();
                 self.is_related_to(
                     r,
                     source_value_type,
@@ -1635,8 +1627,8 @@ impl Checker {
                     RecursionFlags::BOTH,
                     false,
                 ) != Ternary::FALSE
-                    && self.index_info(source_info).is_readonly
-                        == self.index_info(target_info).is_readonly
+                    && source_info.is_readonly()
+                        == target_info.is_readonly()
             }) {
                 return Ternary::FALSE;
             }
@@ -1660,35 +1652,34 @@ impl Checker {
         let target_has_base = self
             .get_single_base_for_non_augmenting_subtype(original_target)
             .is_some();
-        if self.ty(original_source).alias.is_some() || source_has_base {
+        if original_source.alias().is_some() || source_has_base {
             source = original_source;
         }
-        if self.ty(original_target).alias.is_some() || target_has_base {
+        if original_target.alias().is_some() || target_has_base {
             target = original_target;
         }
-        if self.ty(source).flags.intersects(TypeFlags::OBJECT)
-            && self.ty(target).flags.intersects(TypeFlags::OBJECT)
+        if source.flags().intersects(TypeFlags::OBJECT)
+            && target.flags().intersects(TypeFlags::OBJECT)
         {
             self.try_elaborate_array_like_errors(r, source, target, true /*reportErrors*/);
         }
-        let source_flags = self.ty(source).flags;
-        let target_flags = self.ty(target).flags;
+        let source_flags = source.flags();
+        let target_flags = target.flags();
         if source_flags.intersects(TypeFlags::OBJECT)
             && target_flags.intersects(TypeFlags::PRIMITIVE)
         {
             self.try_elaborate_errors_for_primitives_and_objects(r, source, target);
-        } else if self.ty(source).symbol.is_some()
+        } else if source.symbol().is_some()
             && source_flags.intersects(TypeFlags::OBJECT)
             && self.global_object_type == source
         {
             self.report_error(r, diag::The_Object_type_is_assignable_to_very_few_other_types_Did_you_mean_to_use_the_any_type_instead, args![]);
-        } else if self
-            .ty(source)
-            .object_flags
+        } else if source
+            .object_flags()
             .intersects(ObjectFlags::JSX_ATTRIBUTES)
             && target_flags.intersects(TypeFlags::INTERSECTION)
         {
-            let target_types = self.ty(target).types_list();
+            let target_types = target.types();
             let error_node = r.borrow().error_node;
             // PORT: Go `JsxNames.IntrinsicAttributes` and
             // `JsxNames.IntrinsicClassAttributes` are these string constants.
@@ -1702,13 +1693,11 @@ impl Checker {
             {
                 return;
             }
-        } else if self
-            .ty(original_target)
-            .flags
+        } else if original_target
+            .flags()
             .intersects(TypeFlags::INTERSECTION)
-            && self
-                .ty(original_target)
-                .object_flags
+            && original_target
+                .object_flags()
                 .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
         {
             let mut message = diag::The_intersection_0_was_reduced_to_never_because_property_1_has_conflicting_types_in_some_constituents;
@@ -1742,21 +1731,21 @@ impl Checker {
             }
         }
         self.report_relation_error(r, head_message, source, target);
-        let source_symbol = self.ty(source).symbol;
-        if self.ty(source).flags.intersects(TypeFlags::TYPE_PARAMETER)
+        let source_symbol = source.symbol();
+        if source.flags().intersects(TypeFlags::TYPE_PARAMETER)
             && source_symbol.is_some()
-            && !self.sym(source_symbol).declarations.is_empty()
+            && !source_symbol.declarations().is_empty()
             && self.get_constraint_of_type(source).is_nil()
         {
             let synthetic_param = self.clone_type_parameter(source);
             let mapper = self.new_simple_type_mapper(source, synthetic_param);
             let constraint = self.instantiate_type(target, mapper);
-            self.ty_mut(synthetic_param)
-                .as_type_parameter_mut()
-                .constraint = constraint;
+            synthetic_param
+                .as_type_parameter()
+                .set_constraint(constraint);
             if self.has_non_circular_base_constraint(synthetic_param) {
                 let target_constraint_string = self.type_to_string_exported(target);
-                let declaration = self.sym(source_symbol).declarations[0];
+                let declaration = source_symbol.declarations()[0];
                 let d = new_diagnostic_for_node(
                     declaration,
                     diag::This_type_parameter_might_need_an_extends_0_constraint,
@@ -1796,7 +1785,7 @@ impl Checker {
         let mut generalized_source_type = source_type.clone();
         // Don't generalize on 'never' - we really want the original type
         // to be displayed for use-cases like 'assertNever'.
-        if !self.ty(target).flags.intersects(TypeFlags::NEVER)
+        if !target.flags().intersects(TypeFlags::NEVER)
             && self.is_literal_type(source)
             && !self.type_could_have_top_level_singleton_types(target)
         {
@@ -1805,13 +1794,13 @@ impl Checker {
         }
         // If `target` is of indexed access type (and `source` it is not), we use the object type of `target` for better error reporting
         let target_flags: TypeFlags;
-        if self.ty(target).flags.intersects(TypeFlags::INDEXED_ACCESS)
-            && !self.ty(source).flags.intersects(TypeFlags::INDEXED_ACCESS)
+        if target.flags().intersects(TypeFlags::INDEXED_ACCESS)
+            && !source.flags().intersects(TypeFlags::INDEXED_ACCESS)
         {
-            let object_type = self.ty(target).as_indexed_access_type().object_type;
-            target_flags = self.ty(object_type).flags;
+            let object_type = target.as_indexed_access_type().object_type();
+            target_flags = object_type.flags();
         } else {
-            target_flags = self.ty(target).flags;
+            target_flags = target.flags();
         }
         if target_flags.intersects(TypeFlags::TYPE_PARAMETER)
             && target != self.marker_super_type_for_check
@@ -1819,7 +1808,7 @@ impl Checker {
         {
             let constraint = self.get_base_constraint_of_type(target);
             if self.is_distributed_type_parameter(target) && {
-                let target_constraint = self.ty(target).as_type_parameter().constraint;
+                let target_constraint = target.as_type_parameter().constraint();
                 self.is_type_assignable_to(generalized_source, target_constraint)
             } {
                 self.report_error(
@@ -1865,8 +1854,8 @@ impl Checker {
             {
                 message = Some(diag::Type_0_is_not_assignable_to_type_1_with_exactOptionalPropertyTypes_Colon_true_Consider_adding_undefined_to_the_types_of_the_target_s_properties);
             } else {
-                if self.ty(source).flags.intersects(TypeFlags::STRING_LITERAL)
-                    && self.ty(target).flags.intersects(TypeFlags::UNION)
+                if source.flags().intersects(TypeFlags::STRING_LITERAL)
+                    && target.flags().intersects(TypeFlags::UNION)
                 {
                     let suggested_type =
                         self.get_suggested_type_for_nonexistent_string_literal_type(source, target);
@@ -2133,16 +2122,16 @@ impl Checker {
     // inheritance hierarchy.
     // Go: checker/relater.go:4996 isTypeDerivedFrom
     pub fn is_type_derived_from(&mut self, source: TypeId, target: TypeId) -> bool {
-        let source_flags = self.ty(source).flags;
-        let target_flags = self.ty(target).flags;
+        let source_flags = source.flags();
+        let target_flags = target.flags();
         if source_flags.intersects(TypeFlags::UNION) {
-            (0..self.ty(source).types().len())
+            (0..source.types().len())
                 .all(|i| self.is_type_derived_from(self.type_at(source, i), target))
         } else if target_flags.intersects(TypeFlags::UNION) {
-            (0..self.ty(target).types().len())
+            (0..target.types().len())
                 .any(|i| self.is_type_derived_from(source, self.type_at(target, i)))
         } else if source_flags.intersects(TypeFlags::INTERSECTION) {
-            (0..self.ty(source).types().len())
+            (0..source.types().len())
                 .any(|i| self.is_type_derived_from(self.type_at(source, i), target))
         } else if source_flags.intersects(TypeFlags::INSTANTIABLE_NON_PRIMITIVE) {
             let mut constraint = self.get_base_constraint_of_type(source);
@@ -2210,23 +2199,21 @@ impl Checker {
         let Some(tr) = self.tracer else {
             return;
         };
-        if self
-            .ty(source)
-            .flags
+        if source
+            .flags()
             .intersects(TypeFlags::UNION_OR_INTERSECTION)
-            && self
-                .ty(target)
-                .flags
+            && target
+                .flags()
                 .intersects(TypeFlags::UNION_OR_INTERSECTION)
         {
-            if (self.ty(source).object_flags & self.ty(target).object_flags)
+            if (source.object_flags() & target.object_flags())
                 .intersects(ObjectFlags::PRIMITIVE_UNION)
             {
                 // There's a fast path for comparing primitive unions
                 return;
             }
-            let source_size = self.ty(source).types().len();
-            let target_size = self.ty(target).types().len();
+            let source_size = source.types().len();
+            let target_size = target.types().len();
             if source_size * target_size > 1_000_000 {
                 tr.instant(
                     crate::tracing::Phase::CheckTypes,
@@ -2268,7 +2255,7 @@ type E<T> = [T] extends [string] ? T : never;
             types
                 .iter()
                 .map(|&t| {
-                    let root = c.ty(t).as_conditional_type().root.clone();
+                    let root = t.as_conditional_type().root();
                     let before = root.borrow().distribution_dependent;
                     let first = c.is_distribution_dependent(&root);
                     let kept = root.borrow().distribution_dependent;

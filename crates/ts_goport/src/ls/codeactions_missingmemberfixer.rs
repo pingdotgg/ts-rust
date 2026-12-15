@@ -86,16 +86,14 @@ impl<'a> MissingMemberFixer<'a> {
         preserve_optional: PreserveOptionalFlags,
         abstract_: bool,
     ) -> Vec<Node> {
-        let declarations: Vec<Node> = self.type_checker.sym(symbol).declarations.to_vec();
+        let declarations: Vec<Node> = symbol.declarations().to_vec();
         let declaration = declarations.first().copied().unwrap_or(Node::NIL);
 
         let quote_preference = lsutil::get_quote_preference(source_file, &self.preferences);
         let ambient = enclosing_declaration.flags().intersects(NodeFlags::AMBIENT);
         let signature_only = ambient || abstract_;
-        let optional = self
-            .type_checker
-            .sym(symbol)
-            .flags
+        let optional = symbol
+            .flags()
             .intersects(SymbolFlags::OPTIONAL);
         let mut kind = SyntaxKind::PropertySignature;
         if declaration.is_some() {
@@ -257,7 +255,7 @@ impl<'a> MissingMemberFixer<'a> {
                 }
 
                 for &signature in &signatures {
-                    let signature_declaration = self.type_checker.sig(signature).declaration();
+                    let signature_declaration = signature.declaration();
                     if signature_declaration.is_some()
                         && signature_declaration.flags().intersects(NodeFlags::AMBIENT)
                     {
@@ -325,9 +323,9 @@ impl<'a> MissingMemberFixer<'a> {
 
     // Go: ls/codeactions_missingmemberfixer.go:170 getCallSignatures
     fn get_call_signatures(&mut self, t: TypeId) -> Vec<SignatureId> {
-        if self.type_checker.ty(t).is_union() {
+        if t.is_union() {
             // PORT: Go `core.FlatMap` over `t.Types()`.
-            let types = self.type_checker.ty(t).types().to_vec();
+            let types = t.types().to_vec();
             let mut result: Vec<SignatureId> = Vec::new();
             for member in types {
                 result.extend(self.type_checker.get_call_signatures(member));
@@ -635,12 +633,12 @@ impl<'a> MissingMemberFixer<'a> {
 
         let node_builder = self.create_node_builder();
         let mut max_args_signature = signatures[0];
-        let mut min_argument_count = self.type_checker.sig(signatures[0]).min_argument_count();
+        let mut min_argument_count = signatures[0].min_argument_count();
 
         let mut has_rest_parameter = false;
         for &signature in signatures {
-            let sig = self.type_checker.sig(signature);
-            let max_args = self.type_checker.sig(max_args_signature);
+            let sig = signature;
+            let max_args = max_args_signature;
             min_argument_count = min_argument_count.min(sig.min_argument_count());
             if sig.has_rest_parameter() {
                 has_rest_parameter = true;
@@ -652,13 +650,13 @@ impl<'a> MissingMemberFixer<'a> {
             }
         }
 
-        let max_args = self.type_checker.sig(max_args_signature);
+        let max_args = max_args_signature;
         let max_non_rest_args =
             max_args.parameters().len() as i32 - if max_args.has_rest_parameter() { 1 } else { 0 };
         let parameter_symbols: Vec<SymbolId> = max_args.parameters().to_vec();
         let mut parameter_names: Vec<String> = Vec::with_capacity(parameter_symbols.len());
         for symbol in parameter_symbols {
-            parameter_names.push(self.type_checker.sym(symbol).name.as_str().to_string());
+            parameter_names.push(symbol.name().as_str().to_string());
         }
         let mut parameters = create_dummy_parameters(
             self.change_tracker.node_factory(),
@@ -786,7 +784,6 @@ impl<'a> MissingMemberFixer<'a> {
 
         let (imported_type_node, symbols) =
             autoimport::try_get_auto_importable_reference_from_type_node(
-                &self.type_checker.symbols,
                 type_node,
                 id_to_symbol,
             );
@@ -832,7 +829,7 @@ impl<'a> MissingMemberFixer<'a> {
     // import adder.
     fn get_exported_symbol(type_checker: &Checker, symbol: SymbolId) -> SymbolId {
         let symbol = type_checker.get_export_symbol_of_symbol(symbol);
-        if symbol.is_nil() || type_checker.sym(symbol).parent.is_nil() {
+        if symbol.is_nil() || symbol.parent().is_nil() {
             return SymbolId::NIL;
         }
         symbol
@@ -973,9 +970,8 @@ fn create_declaration_name(
     declaration: Node,
 ) -> Node {
     if symbol.is_some()
-        && type_checker
-            .sym(symbol)
-            .check_flags
+        && symbol
+            .check_flags()
             .intersects(CheckFlags::MAPPED)
     {
         let name_type = type_checker.get_name_type_of_symbol(symbol);
@@ -988,7 +984,7 @@ fn create_declaration_name(
         return factory.clone_node(declaration.name());
     }
     if symbol.is_some() {
-        return factory.new_identifier(type_checker.sym(symbol).name.as_str());
+        return factory.new_identifier(symbol.name().as_str());
     }
     Node::NIL
 }

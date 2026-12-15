@@ -1480,7 +1480,7 @@ impl Checker {
                     // isSymbolAssigned: ensureAssignmentsMarked (flow.go:2674)
                     // writes nothing when its function is marked already.
                     let parent = find_ancestor(
-                        self.sym(symbol).value_declaration,
+                        symbol.value_declaration(),
                         is_function_or_source_file,
                     );
                     if parent.is_some()
@@ -1498,7 +1498,7 @@ impl Checker {
                         return Some(true);
                     }
                 }
-                let value_declaration = self.sym(symbol).value_declaration;
+                let value_declaration = symbol.value_declaration();
                 Some(value_declaration.is_some() && is_function_expression(value_declaration))
             }
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
@@ -1513,9 +1513,8 @@ impl Checker {
                     return Some(false);
                 }
                 // isReadonlyAssignmentDeclaration checks expressions: not pure.
-                if self
-                    .sym(symbol)
-                    .declarations
+                if symbol
+                    .declarations()
                     .iter()
                     .any(|&d| is_call_expression(d))
                 {
@@ -1764,7 +1763,7 @@ impl Checker {
             && self
                 .flow_skip_ref_keys(
                     reference,
-                    self.ty(declared_type).flags.intersects(TypeFlags::UNION),
+                    declared_type.flags().intersects(TypeFlags::UNION),
                 )
                 .is_some();
         (steps, passed)
@@ -1793,7 +1792,7 @@ impl Checker {
                 return Err(Refusal::Short);
             }
         }
-        let union = self.ty(declared_type).flags.intersects(TypeFlags::UNION);
+        let union = declared_type.flags().intersects(TypeFlags::UNION);
         let Some(keys) = self.flow_skip_ref_keys(reference, union) else {
             return Err(Refusal::Kind);
         };
@@ -2023,7 +2022,7 @@ impl Checker {
             return Err(Settle::Unsettled);
         }
         if self.is_constant_variable(symbol) {
-            let declaration = self.sym(symbol).value_declaration;
+            let declaration = symbol.value_declaration();
             if declaration.is_some()
                 && is_variable_declaration(declaration)
                 && declaration.type_().is_nil()
@@ -2067,7 +2066,7 @@ impl Checker {
         if !self.is_constant_variable(symbol) {
             return Ok(());
         }
-        let declaration = self.sym(symbol).value_declaration;
+        let declaration = symbol.value_declaration();
         let initializer = get_candidate_variable_declaration_initializer(declaration);
         let target = if initializer.is_some() && is_access_expression(initializer) {
             initializer.expression()
@@ -2241,8 +2240,8 @@ impl Checker {
             let declared_text = self.type_to_string(declared_type);
             Some(format!(
                 "the walk returned type {:?} ({result_text}), not the declared type {:?} ({declared_text})",
-                self.ty(result).id,
-                self.ty(declared_type).id,
+                result.id(),
+                declared_type.id(),
             ))
         } else if after != expected {
             Some(format!(

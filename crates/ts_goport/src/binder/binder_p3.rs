@@ -1410,27 +1410,27 @@ impl Binder {
         symbol_flags: SymbolFlags,
     ) {
         self.set_node_symbol(node, symbol);
-        let s = self.symbols.sym_mut(symbol);
-        s.flags |= symbol_flags;
+        let s = symbol;
+        s.set_flags(s.flags() | symbol_flags);
         // PORT: Go `newSingleDeclaration` for a nil list, else
         // `core.AppendIfUnique`. A push on the empty list makes the same
         // single declaration (`new_single_declaration`).
-        if !s.declarations.contains(&node) {
-            s.declarations.push(node);
+        if !s.declarations().contains(&node) {
+            s.declarations().push(node);
         }
         // On merge of const enum module with class or function, reset const enum only flag (namespaces will already recalculate)
-        if s.flags.intersects(SymbolFlags::CONST_ENUM_ONLY_MODULE)
-            && s.flags
+        if s.flags().intersects(SymbolFlags::CONST_ENUM_ONLY_MODULE)
+            && s.flags()
                 .intersects(SymbolFlags::FUNCTION | SymbolFlags::CLASS | SymbolFlags::REGULAR_ENUM)
         {
-            s.flags = s.flags.without(SymbolFlags::CONST_ENUM_ONLY_MODULE);
+            s.set_flags(s.flags().without(SymbolFlags::CONST_ENUM_ONLY_MODULE));
             self.not_const_enum_only_modules.insert(symbol);
         }
         // Go `SetValueDeclaration(symbol, node)`.
         if symbol_flags.intersects(SymbolFlags::VALUE)
-            && takes_value_declaration(s.value_declaration, node)
+            && takes_value_declaration(s.value_declaration(), node)
         {
-            s.value_declaration = node;
+            s.set_value_declaration(node);
         }
     }
 }
@@ -1484,9 +1484,9 @@ impl Binder {
 }
 
 // Go: binder/binder.go:2560 SetValueDeclaration
-pub fn set_value_declaration(symbols: &mut SymbolArena, symbol: SymbolId, node: Node) {
-    if takes_value_declaration(symbols.sym(symbol).value_declaration, node) {
-        symbols.sym_mut(symbol).value_declaration = node;
+pub fn set_value_declaration(heap: &Bump, symbol: SymbolId, node: Node) {
+    if takes_value_declaration(symbol.value_declaration(), node) {
+        symbol.set_value_declaration(node);
     }
 }
 
@@ -1832,8 +1832,8 @@ pub fn get_optional_symbol_flag_for_node(node: Node, d: LoadedData) -> SymbolFla
 }
 
 // Go: binder/binder.go:2761 isFunctionSymbol
-pub fn is_function_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    let d = symbols.sym(symbol).value_declaration;
+pub fn is_function_symbol( symbol: SymbolId) -> bool {
+    let d = symbol.value_declaration();
     if d.is_some() {
         if is_function_declaration(d) {
             return true;

@@ -489,7 +489,7 @@ impl LanguageService {
                         // without a checker. The binder symbols of the
                         // current program are `program::bound_symbols`.
                         let symbols = crate::program::bound_symbols();
-                        let declarations: Vec<Node> = symbols.sym(symbol).declarations.to_vec();
+                        let declarations: Vec<Node> = symbol.declarations().to_vec();
                         for d in declarations {
                             if node_test(d) {
                                 'outer: for c in get_children_from_non_js_doc_node(d, source_file) {

@@ -38,23 +38,23 @@ fn flow_data_mut(b: &mut Binder, flow: FlowNodeId) -> &mut FlowNode {
 
 /// Go `ast.GetExports(symbol)`: creates the table on first use.
 fn binder_get_exports(b: &mut Binder, symbol: SymbolId) -> SymbolTable {
-    let exports = b.symbols.sym(symbol).exports;
+    let exports = symbol.exports();
     if exports.is_some() {
         return exports;
     }
-    let table = b.symbols.new_table();
-    b.symbols.sym_mut(symbol).exports = table;
+    let table = SymbolTable::new(&b.heap);
+    symbol.set_exports(table);
     table
 }
 
 /// Go `ast.GetMembers(symbol)`: creates the table on first use.
 fn binder_get_members(b: &mut Binder, symbol: SymbolId) -> SymbolTable {
-    let members = b.symbols.sym(symbol).members;
+    let members = symbol.members();
     if members.is_some() {
         return members;
     }
-    let table = b.symbols.new_table();
-    b.symbols.sym_mut(symbol).members = table;
+    let table = SymbolTable::new(&b.heap);
+    symbol.set_members(table);
     table
 }
 
@@ -187,17 +187,17 @@ impl Binder {
         // that would clash with the built-in 'prototype' for the class.
         let prototype_symbol =
             self.new_symbol(SymbolFlags::PROPERTY | SymbolFlags::PROTOTYPE, "prototype");
-        let prototype_name = self.symbols.sym(prototype_symbol).name.clone();
+        let prototype_name = prototype_symbol.name();
         let exports = binder_get_exports(self, symbol);
-        let symbol_export = self.symbols.get_name(exports, &prototype_name);
+        let symbol_export = exports.get(&prototype_name);
         if symbol_export.is_some() {
-            let decl = self.symbols.sym(symbol_export).declarations[0];
-            let display = symbol_name(&self.symbols, prototype_symbol);
+            let decl = symbol_export.declarations()[0];
+            let display = symbol_name(prototype_symbol);
             self.error_on_node(decl, diag::Duplicate_identifier_0, args![display]);
         }
         let exports = binder_get_exports(self, symbol);
-        self.symbols.set(exports, prototype_name, prototype_symbol);
-        self.symbols.sym_mut(prototype_symbol).parent = symbol;
+        exports.set(&self.heap, prototype_name, prototype_symbol);
+        prototype_symbol.set_parent(symbol);
     }
 
     // Go: binder/binder.go:979 bindPropertyOrMethodOrAccessor
@@ -243,10 +243,10 @@ impl Binder {
         let type_literal_symbol =
             self.new_symbol(SymbolFlags::TYPE_LITERAL, INTERNAL_SYMBOL_NAME_TYPE);
         self.add_declaration_to_symbol(type_literal_symbol, node, SymbolFlags::TYPE_LITERAL);
-        let members = self.symbols.new_table();
-        self.symbols.sym_mut(type_literal_symbol).members = members;
-        let member_name = self.symbols.sym(symbol).name.clone();
-        self.symbols.set(members, member_name, symbol);
+        let members = SymbolTable::new(&self.heap);
+        type_literal_symbol.set_members(members);
+        let member_name = symbol.name();
+        members.set(&self.heap, member_name, symbol);
     }
 
     // Go: binder/binder.go:1008 addLateBoundAssignmentDeclarationToSymbol
@@ -256,23 +256,16 @@ impl Binder {
         symbol: SymbolId,
     ) {
         let exports = binder_get_exports(self, symbol);
-        let mut assignment_symbol = self
-            .symbols
-            .get(exports, INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION);
+        let mut assignment_symbol = exports.get(INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION);
         if assignment_symbol.is_nil() {
             assignment_symbol = self.new_symbol(
                 SymbolFlags::NONE,
                 INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION,
             );
-            self.symbols.set(
-                exports,
-                INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION,
-                assignment_symbol,
-            );
+            exports.set(&self.heap, INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION, assignment_symbol);
         }
-        self.symbols
-            .sym_mut(assignment_symbol)
-            .declarations
+        assignment_symbol
+            .declarations()
             .push(node);
     }
 
@@ -289,7 +282,7 @@ impl Binder {
             let exports = binder_get_exports(self, container_symbol);
             let symbol =
                 self.declare_symbol(exports, container_symbol, node, flags, SymbolFlags::NONE);
-            set_value_declaration(&mut self.symbols, symbol, node);
+            set_value_declaration(&self.heap, symbol, node);
         }
     }
 
@@ -320,22 +313,20 @@ impl Binder {
     // from the module symbol onto the export= symbol and, if any such exports exist, mark the export=
     // symbol as a namespace module.
     pub fn bind_common_js_type_exports(&mut self, module_symbol: SymbolId) {
-        let module_exports = self.symbols.sym(module_symbol).exports;
-        let export_equals = self
-            .symbols
-            .get(module_exports, INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
+        let module_exports = module_symbol.exports();
+        let export_equals = module_exports.get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
         if export_equals.is_some() {
-            for symbol in self.symbols.values(module_exports) {
+            for symbol in module_exports.values() {
                 let (name, flags) = {
-                    let s = self.symbols.sym(symbol);
-                    (s.name.clone(), s.flags)
+                    let s = symbol;
+                    (s.name(), s.flags())
                 };
                 if name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                     && flags.intersects(SymbolFlags::TYPE | SymbolFlags::NAMESPACE)
                 {
                     let exports = binder_get_exports(self, export_equals);
-                    self.symbols.set(exports, name, symbol);
-                    self.symbols.sym_mut(export_equals).flags |= SymbolFlags::NAMESPACE_MODULE;
+                    exports.set(&self.heap, name, symbol);
+                    export_equals.set_flags(export_equals.flags() | SymbolFlags::NAMESPACE_MODULE);
                 }
             }
         }
@@ -366,12 +357,10 @@ impl Binder {
                 // We declare expandos only when there are no non-expando declarations for that name.
                 let exports = binder_get_exports(self, symbol);
                 let declaration_name = self.get_declaration_name(node);
-                let existing = self.symbols.get_name(exports, &declaration_name);
+                let existing = exports.get(&declaration_name);
                 if existing.is_nil()
-                    || self
-                        .symbols
-                        .sym(existing)
-                        .flags
+                    || existing
+                        .flags()
                         .intersects(SymbolFlags::ASSIGNMENT)
                 {
                     self.declare_symbol(
@@ -424,10 +413,10 @@ impl Binder {
 // PORT: Go reads `initializer.Symbol()` from the node; during binding that lives in
 // the binder, so this takes the binder instead of only the symbol arena.
 pub fn get_initializer_symbol(b: &Binder, symbol: SymbolId) -> SymbolId {
-    if symbol.is_nil() || b.symbols.sym(symbol).value_declaration.is_nil() {
+    if symbol.is_nil() || symbol.value_declaration().is_nil() {
         return SymbolId::NIL;
     }
-    let declaration = b.symbols.sym(symbol).value_declaration;
+    let declaration = symbol.value_declaration();
     // For an assignment 'fn.xxx = ...', where 'fn' is a previously declared function or a previously
     // declared const variable initialized with a function expression or arrow function, we add expando
     // property declarations to the function's symbol. This also applies to class expressions in JS files,
@@ -695,7 +684,7 @@ impl Binder {
         if symbol_flags.intersects(SymbolFlags::ENUM_MEMBER | SymbolFlags::CLASS_MEMBER) {
             let container = self.container;
             let container_symbol = self.node_symbol(container);
-            self.symbols.sym_mut(symbol).parent = container_symbol;
+            symbol.set_parent(container_symbol);
         }
         self.add_declaration_to_symbol(symbol, node, symbol_flags);
     }
@@ -775,18 +764,18 @@ impl Binder {
             if symbol_table.is_some() {
                 let name = get_element_or_property_access_name(node);
                 if name.is_some() {
-                    return self.symbols.get(symbol_table, name.text());
+                    return symbol_table.get(name.text());
                 }
             }
             return SymbolId::NIL;
         }
         let entity = self.lookup_entity(node.expression(), container);
         let symbol = get_initializer_symbol(self, entity);
-        if symbol.is_some() && self.symbols.sym(symbol).exports.is_some() {
+        if symbol.is_some() && symbol.exports().is_some() {
             let name = get_element_or_property_access_name(node);
             if name.is_some() {
-                let exports = self.symbols.sym(symbol).exports;
-                return self.symbols.get(exports, name.text());
+                let exports = symbol.exports();
+                return exports.get(name.text());
             }
         }
         SymbolId::NIL
@@ -798,9 +787,9 @@ impl Binder {
         // node has a NodeBindData here, and nodes without that Go data keep nil locals/symbol.
         let locals = self.node_locals(container);
         if locals.is_some() {
-            let local = self.symbols.get(locals, name);
+            let local = locals.get(name);
             if local.is_some() {
-                let export_symbol = self.symbols.sym(local).export_symbol;
+                let export_symbol = local.export_symbol();
                 return if export_symbol.is_some() {
                     export_symbol
                 } else {
@@ -810,8 +799,8 @@ impl Binder {
         }
         let declaration_symbol = self.node_symbol(container);
         if declaration_symbol.is_some() {
-            let exports = self.symbols.sym(declaration_symbol).exports;
-            return self.symbols.get(exports, name);
+            let exports = declaration_symbol.exports();
+            return exports.get(name);
         }
         SymbolId::NIL
     }
@@ -1269,7 +1258,7 @@ impl Binder {
     pub fn declare_common_js_variable(&mut self, name: &str) {
         let file = self.file;
         let locals = binder_get_locals(self, file);
-        if self.symbols.get(locals, name).is_nil() {
+        if locals.get(name).is_nil() {
             let symbol = self.new_symbol(
                 SymbolFlags::FUNCTION_SCOPED_VARIABLE | SymbolFlags::MODULE_EXPORTS,
                 name,
@@ -1277,9 +1266,9 @@ impl Binder {
             let declarations = self.new_single_declaration(file);
             let value_declaration = declarations[0];
             {
-                let s = self.symbols.sym_mut(symbol);
-                s.declarations = declarations.clone();
-                s.value_declaration = value_declaration;
+                let s = symbol;
+                s.set_declarations(declarations.clone());
+                s.set_value_declaration(value_declaration);
             }
             if name == "module" {
                 let exports_property = self.new_symbol(
@@ -1287,16 +1276,16 @@ impl Binder {
                     "exports",
                 );
                 {
-                    let p = self.symbols.sym_mut(exports_property);
-                    p.declarations = declarations;
-                    p.value_declaration = value_declaration;
-                    p.parent = symbol;
+                    let p = exports_property;
+                    p.set_declarations(declarations);
+                    p.set_value_declaration(value_declaration);
+                    p.set_parent(symbol);
                 }
-                let members = self.symbols.new_table();
-                self.symbols.sym_mut(symbol).members = members;
-                self.symbols.set(members, "exports", exports_property);
+                let members = SymbolTable::new(&self.heap);
+                symbol.set_members(members);
+                members.set(&self.heap, "exports", exports_property);
             }
-            self.symbols.set(locals, name, symbol);
+            locals.set(&self.heap, name, symbol);
         }
     }
 

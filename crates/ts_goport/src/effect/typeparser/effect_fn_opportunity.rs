@@ -603,7 +603,7 @@ impl TypeParser<'_> {
 // PORT: Go reads `sym.Declarations` directly; the symbol arena is on the checker.
 // Go: typeparser/effect_fn_opportunity.go isSymbolDeclaredInRange
 fn is_symbol_declared_in_range(c: &Checker, sym: SymbolId, start: i32, end: i32) -> bool {
-    for &decl in c.sym(sym).declarations.iter() {
+    for &decl in sym.declarations().iter() {
         if decl.is_some() && decl.pos() >= start && decl.end() <= end {
             return true;
         }

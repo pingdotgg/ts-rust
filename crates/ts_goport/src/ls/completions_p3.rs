@@ -310,7 +310,7 @@ pub fn get_constraint_of_type_argument_property(node: Node, type_checker: &mut C
             let reparsed = get_reparsed_node_for_node(node);
             let symbol = reparsed.symbol();
             if symbol.is_some() {
-                let name = type_checker.sym(symbol).name.as_str();
+                let name = symbol.name().as_str();
                 return type_checker.get_type_of_property_of_contextual_type_exported(t, name);
             }
 
@@ -451,8 +451,8 @@ pub fn get_properties_for_object_expression(
     type_checker: &mut Checker,
 ) -> Vec<SymbolId> {
     let has_completions_type = completions_type.is_some() && completions_type != contextual_type;
-    let types: Vec<TypeId> = if type_checker.ty(contextual_type).is_union() {
-        type_checker.ty(contextual_type).types().to_vec()
+    let types: Vec<TypeId> = if contextual_type.is_union() {
+        contextual_type.types().to_vec()
     } else {
         vec![contextual_type]
     };
@@ -465,9 +465,8 @@ pub fn get_properties_for_object_expression(
     let promise_filtered_contextual_type = type_checker.get_union_type_exported(&filtered_types);
 
     let t = if has_completions_type
-        && !type_checker
-            .ty(completions_type)
-            .flags
+        && !completions_type
+            .flags()
             .intersects(TypeFlags::ANY_OR_UNKNOWN)
     {
         type_checker.get_union_type_exported(&[promise_filtered_contextual_type, completions_type])
@@ -481,7 +480,7 @@ pub fn get_properties_for_object_expression(
     // function f<T>(x: T) {}
     // f({ abc/**/: "" }) // `abc` is a member of `T` but only because it declares itself
     let has_declaration_other_than_self = |type_checker: &Checker, member: SymbolId| -> bool {
-        let declarations = &type_checker.sym(member).declarations;
+        let declarations = &member.declarations();
         if declarations.is_empty() {
             return true;
         }
@@ -489,7 +488,7 @@ pub fn get_properties_for_object_expression(
     };
 
     let properties = get_apparent_properties(t, obj, type_checker);
-    if type_checker.ty(t).is_class() && contains_non_public_properties(type_checker, &properties) {
+    if t.is_class() && contains_non_public_properties(type_checker, &properties) {
         Vec::new()
     } else if has_completions_type {
         properties
@@ -504,20 +503,19 @@ pub fn get_properties_for_object_expression(
 // Go: completions.go:4463 getApparentProperties
 // PORT: the ls package function, not the checker method of the same name.
 pub fn get_apparent_properties(t: TypeId, node: Node, type_checker: &mut Checker) -> Vec<SymbolId> {
-    if !type_checker.ty(t).is_union() {
+    if !t.is_union() {
         return type_checker.get_apparent_properties(t);
     }
-    let member_types = type_checker.ty(t).types().to_vec();
+    let member_types = t.types().to_vec();
     let mut filtered: Vec<TypeId> = Vec::new();
     for member_type in member_types {
-        let excluded = type_checker
-            .ty(member_type)
-            .flags
+        let excluded = member_type
+            .flags()
             .intersects(TypeFlags::PRIMITIVE)
             || type_checker.is_array_like_type_exported(member_type)
             || type_checker.is_type_invalid_due_to_union_discriminant(member_type, node)
             || type_checker.type_has_call_or_construct_signatures_exported(member_type)
-            || type_checker.ty(member_type).is_class() && {
+            || member_type.is_class() && {
                 let apparent_properties = type_checker.get_apparent_properties(member_type);
                 contains_non_public_properties(type_checker, &apparent_properties)
             };
@@ -605,7 +603,7 @@ pub fn filter_object_members_list(
     let filtered_symbols: Vec<SymbolId> = contextual_member_symbols
         .iter()
         .copied()
-        .filter(|&m| !existing_member_names.contains(type_checker.sym(m).name.as_str()))
+        .filter(|&m| !existing_member_names.contains(m.name().as_str()))
         .collect();
 
     (filtered_symbols, members_declared_by_spread_assignment)
@@ -631,19 +629,17 @@ pub fn set_member_declared_by_spread_assignment(
     }
     let mut properties: Vec<SymbolId> = Vec::new();
     if t.is_some()
-        && type_checker
-            .ty(t)
-            .flags
+        && t
+            .flags()
             .intersects(TypeFlags::STRUCTURED_TYPE)
     {
-        properties = type_checker
-            .ty(t)
+        properties = t
             .as_structured_type()
             .properties()
             .to_vec();
     }
     for property in properties {
-        members.insert(type_checker.sym(property).name.as_str().to_string());
+        members.insert(property.name().as_str().to_string());
     }
 }
 
@@ -857,17 +853,16 @@ pub fn filter_class_members_list(
         .iter()
         .copied()
         .filter(|&property_symbol| {
-            !existing_member_names.contains(&symbol_name(&type_checker.symbols, property_symbol))
-                && !type_checker.sym(property_symbol).declarations.is_empty()
+            !existing_member_names.contains(&symbol_name(property_symbol))
+                && !property_symbol.declarations().is_empty()
                 && !type_checker
                     .get_declaration_modifier_flags_from_symbol_exported(property_symbol)
                     .intersects(ModifierFlags::PRIVATE)
-                && !(type_checker
-                    .sym(property_symbol)
-                    .value_declaration
+                && !(property_symbol
+                    .value_declaration()
                     .is_some()
                     && is_private_identifier_class_element_declaration(
-                        type_checker.sym(property_symbol).value_declaration,
+                        property_symbol.value_declaration(),
                     ))
         })
         .collect()
@@ -997,7 +992,7 @@ pub fn filter_jsx_attributes(
         symbols
             .iter()
             .copied()
-            .filter(|&a| !existing_names.contains(type_checker.sym(a).name.as_str()))
+            .filter(|&a| !existing_names.contains(a.name().as_str()))
             .collect(),
         members_declared_by_spread_assignment,
     )

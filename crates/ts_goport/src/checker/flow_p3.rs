@@ -103,7 +103,7 @@ impl Checker {
             return self.map_type(type_with_primitives, &mut |c: &mut Checker,
                                                              t: TypeId|
              -> TypeId {
-                let flags = c.ty(t).flags;
+                let flags = t.flags();
                 if flags.intersects(TypeFlags::STRING) {
                     return c.extract_types_of_kind(
                         type_with_literals,
@@ -143,12 +143,11 @@ impl Checker {
     // PORT: Go package function on `*Type`; a `Checker` method here so it can
     // read the type arena.
     pub fn is_coercible_under_double_equals(&self, source: TypeId, target: TypeId) -> bool {
-        self.ty(source)
-            .flags
+        source
+            .flags()
             .intersects(TypeFlags::NUMBER | TypeFlags::STRING | TypeFlags::BOOLEAN_LITERAL)
-            && self
-                .ty(target)
-                .flags
+            && target
+                .flags()
                 .intersects(TypeFlags::NUMBER | TypeFlags::STRING | TypeFlags::BOOLEAN)
     }
 
@@ -191,9 +190,8 @@ impl Checker {
             let operand_constraint = self.get_base_constraint_or_type(expr_type);
             // Get the not-equal flags for all handled cases.
             let not_equal_facts = self.get_not_equal_facts_from_typeof_switch(0, 0, &witnesses);
-            if self
-                .ty(operand_constraint)
-                .flags
+            if operand_constraint
+                .flags()
                 .intersects(TypeFlags::ANY_OR_UNKNOWN)
             {
                 // We special case the top types to be exhaustive when all cases are handled.
@@ -227,8 +225,8 @@ impl Checker {
 
     // Go: checker/flow.go:1978 eachTypeContainedIn
     pub fn each_type_contained_in(&self, source: TypeId, types: &[TypeId]) -> bool {
-        if self.ty(source).flags.intersects(TypeFlags::UNION) {
-            return !self.ty(source).types().iter().any(|t| !types.contains(t));
+        if source.flags().intersects(TypeFlags::UNION) {
+            return !source.types().iter().any(|t| !types.contains(t));
         }
         types.contains(&source)
     }
@@ -345,7 +343,7 @@ impl Checker {
                 self.unknown_type
             };
             let signatures = self.get_signatures_of_type(target, SignatureKind::CALL);
-            if signatures.len() == 1 && self.sig(signatures[0]).type_parameters.is_empty() {
+            if signatures.len() == 1 && signatures[0].type_parameters().is_empty() {
                 signature = signatures[0];
             } else if signatures
                 .iter()
@@ -436,7 +434,7 @@ impl Checker {
                         let name = node.name();
                         let mut prop = SymbolId::NIL;
                         if is_private_identifier(name) {
-                            let t_symbol = self.ty(t).symbol;
+                            let t_symbol = t.symbol();
                             if t_symbol.is_some() {
                                 let prop_name =
                                     self.private_identifier_symbol_name(t_symbol, name.text());
@@ -488,7 +486,7 @@ impl Checker {
         symbol: SymbolId,
         mut diagnostic: Option<&mut Vec<Diagnostic>>,
     ) -> TypeId {
-        let flags = self.sym(symbol).flags;
+        let flags = symbol.flags();
         if flags.intersects(
             SymbolFlags::FUNCTION
                 | SymbolFlags::METHOD
@@ -498,7 +496,7 @@ impl Checker {
             return self.get_type_of_symbol(symbol);
         }
         if flags.intersects(SymbolFlags::VARIABLE | SymbolFlags::PROPERTY) {
-            if self.sym(symbol).check_flags.intersects(CheckFlags::MAPPED) {
+            if symbol.check_flags().intersects(CheckFlags::MAPPED) {
                 let origin = self.mapped_symbol_links.get(symbol).synthetic_origin;
                 if origin.is_some()
                     && self
@@ -508,7 +506,7 @@ impl Checker {
                     return self.get_type_of_symbol(symbol);
                 }
             }
-            let declaration = self.sym(symbol).value_declaration;
+            let declaration = symbol.value_declaration();
             if declaration.is_some() {
                 if self.is_declaration_with_explicit_type_annotation(declaration) {
                     return self.get_type_of_symbol(symbol);
@@ -574,13 +572,13 @@ impl Checker {
         if self.get_type_predicate_of_signature(sig).is_some() {
             return true;
         }
-        let declaration = self.sig(sig).declaration;
+        let declaration = sig.declaration();
         if declaration.is_some() {
             let mut return_type = self.get_return_type_from_annotation(declaration);
             if return_type.is_nil() {
                 return_type = self.unknown_type;
             }
-            return self.ty(return_type).flags.intersects(TypeFlags::NEVER);
+            return return_type.flags().intersects(TypeFlags::NEVER);
         }
         false
     }
@@ -593,7 +591,7 @@ impl Checker {
         );
         if is_function_like(container) {
             let signature = self.get_signature_from_declaration(container);
-            let this_parameter = self.sig(signature).this_parameter;
+            let this_parameter = signature.this_parameter();
             if this_parameter.is_some() {
                 return self.get_explicit_type_of_symbol(this_parameter, None);
             }
@@ -604,7 +602,7 @@ impl Checker {
                 return self.get_type_of_symbol(symbol);
             } else {
                 let declared = self.get_declared_type_of_symbol(symbol);
-                return self.ty(declared).as_interface_type().this_type;
+                return declared.as_interface_type().this_type();
             }
         }
         TypeId::NIL
@@ -808,7 +806,7 @@ impl Checker {
         }
         let index_info = self.get_applicable_index_info_for_name(t, &text);
         if index_info.is_some() {
-            let value_type = self.index_info(index_info).value_type;
+            let value_type = index_info.value_type();
             return self.include_undefined_in_index_signature(value_type);
         }
         self.error_type
@@ -848,12 +846,12 @@ impl Checker {
         if declared_type == assigned_type {
             return declared_type;
         }
-        if self.ty(assigned_type).flags.intersects(TypeFlags::NEVER) {
+        if assigned_type.flags().intersects(TypeFlags::NEVER) {
             return assigned_type;
         }
         let key = AssignmentReducedKey {
-            id1: self.ty(declared_type).id,
-            id2: self.ty(assigned_type).id,
+            id1: declared_type.id(),
+            id2: assigned_type.id(),
         };
         let mut result = self
             .assignment_reduced_types
@@ -879,9 +877,8 @@ impl Checker {
             });
         // Ensure that we narrow to fresh types if the assignment is a fresh boolean literal type.
         let mut reduced_type = filtered_type;
-        if self
-            .ty(assigned_type)
-            .flags
+        if assigned_type
+            .flags()
             .intersects(TypeFlags::BOOLEAN_LITERAL)
             && self.is_fresh_literal_type(assigned_type)
         {
@@ -901,15 +898,15 @@ impl Checker {
 
     // Go: checker/flow.go:2434 typeMaybeAssignableTo
     pub fn type_maybe_assignable_to(&mut self, source: TypeId, target: TypeId) -> bool {
-        if !self.ty(source).flags.intersects(TypeFlags::UNION) {
+        if !source.flags().intersects(TypeFlags::UNION) {
             return self.is_type_assignable_to(source, target);
         }
         // Quick exit when source union contains the target type
-        if self.contains_type(self.ty(source).types(), target) {
+        if self.contains_type(&source.types(), target) {
             return true;
         }
         // Otherwise, check if any constituent type of the source union is assignable to the target type
-        for t in self.ty(source).types_list() {
+        for t in source.types() {
             if self.is_type_assignable_to(t, target) {
                 return true;
             }
@@ -923,8 +920,8 @@ impl Checker {
         predicate: TypePredicateId,
         call_expression: Node,
     ) -> Node {
-        let kind = self.pred(predicate).kind;
-        let parameter_index = self.pred(predicate).parameter_index;
+        let kind = predicate.kind();
+        let parameter_index = predicate.parameter_index();
         if kind == TypePredicateKind::IDENTIFIER || kind == TypePredicateKind::ASSERTS_IDENTIFIER {
             let arguments = call_expression.arguments();
             if parameter_index >= 0 && (parameter_index as usize) < arguments.len() {
@@ -941,7 +938,7 @@ impl Checker {
 
     // Go: checker/flow.go:2466 getFlowTypeInConstructor
     pub fn get_flow_type_in_constructor(&mut self, symbol: SymbolId, constructor: Node) -> TypeId {
-        let name = self.sym(symbol).name.clone();
+        let name = symbol.name();
         let access_name = if name.starts_with(&format!("{}#", INTERNAL_SYMBOL_NAME_PREFIX)) {
             // Go: symbol.Name[strings.Index(symbol.Name, "@")+1:]
             let start = name.find('@').map_or(0, |i| i + 1);
@@ -963,7 +960,7 @@ impl Checker {
         if self.no_implicit_any
             && (flow_type == self.auto_type || flow_type == self.auto_array_type)
         {
-            let value_declaration = self.sym(symbol).value_declaration;
+            let value_declaration = symbol.value_declaration();
             let symbol_text = self.symbol_to_string(symbol);
             let type_text = self.type_to_string_exported(flow_type);
             self.error(
@@ -987,7 +984,7 @@ impl Checker {
         symbol: SymbolId,
         static_blocks: &[Node],
     ) -> TypeId {
-        let name = self.sym(symbol).name.clone();
+        let name = symbol.name();
         let access_name = if name.starts_with(&format!("{}#", INTERNAL_SYMBOL_NAME_PREFIX)) {
             // Go: symbol.Name[strings.Index(symbol.Name, "@")+1:]
             let start = name.find('@').map_or(0, |i| i + 1);
@@ -1010,7 +1007,7 @@ impl Checker {
             if self.no_implicit_any
                 && (flow_type == self.auto_type || flow_type == self.auto_array_type)
             {
-                let value_declaration = self.sym(symbol).value_declaration;
+                let value_declaration = symbol.value_declaration();
                 let symbol_text = self.symbol_to_string(symbol);
                 let type_text = self.type_to_string_exported(flow_type);
                 self.error(
@@ -1083,11 +1080,11 @@ impl Checker {
                 if signature.is_some() {
                     let predicate = self.get_type_predicate_of_signature(signature);
                     if predicate.is_some()
-                        && self.pred(predicate).kind == TypePredicateKind::ASSERTS_IDENTIFIER
-                        && self.pred(predicate).t.is_nil()
+                        && predicate.kind() == TypePredicateKind::ASSERTS_IDENTIFIER
+                        && predicate.type_().is_nil()
                     {
                         let arguments = flow_data.node.arguments();
-                        let parameter_index = self.pred(predicate).parameter_index;
+                        let parameter_index = predicate.parameter_index();
                         if parameter_index >= 0
                             && (parameter_index as usize) < arguments.len()
                             && self.is_false_expression(arguments.get(parameter_index as usize))
@@ -1096,7 +1093,7 @@ impl Checker {
                         }
                     }
                     let return_type = self.get_return_type_of_signature(signature);
-                    if self.ty(return_type).flags.intersects(TypeFlags::NEVER) {
+                    if return_type.flags().intersects(TypeFlags::NEVER) {
                         return false;
                     }
                 }
@@ -1273,7 +1270,7 @@ impl Checker {
     // Go: checker/flow.go:2674 ensureAssignmentsMarked
     pub fn ensure_assignments_marked(&mut self, symbol: SymbolId) {
         let parent = find_ancestor(
-            self.sym(symbol).value_declaration,
+            symbol.value_declaration(),
             is_function_or_source_file,
         );
         if parent.is_nil() {
@@ -1327,7 +1324,7 @@ impl Checker {
                             .get(symbol)
                             .last_assignment_pos;
                         if pos == 0 || pos != i32::MAX {
-                            let value_declaration = self.sym(symbol).value_declaration;
+                            let value_declaration = symbol.value_declaration();
                             let referencing_function =
                                 find_ancestor(node, is_function_or_source_file);
                             let declaring_function =

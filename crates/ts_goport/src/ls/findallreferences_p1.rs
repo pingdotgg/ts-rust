@@ -170,15 +170,15 @@ impl SymbolAndEntries {
     // Go: ls/findallreferences.go:130 DefinitionNode
     // DefinitionNode returns the defining AST node for this symbol, if any.
     // PORT: reading `symbol.Declarations` takes the symbol arena.
-    pub fn definition_node(&self, symbols: &SymbolArena) -> Node {
+    pub fn definition_node(&self,) -> Node {
         let Some(definition) = &self.definition else {
             return Node::NIL;
         };
         if definition.node.is_some() {
             return definition.node;
         }
-        if definition.symbol.is_some() && !symbols.sym(definition.symbol).declarations.is_empty() {
-            return symbols.sym(definition.symbol).declarations[0];
+        if definition.symbol.is_some() && !definition.symbol.declarations().is_empty() {
+            return definition.symbol.declarations()[0];
         }
         Node::NIL
     }
@@ -557,13 +557,12 @@ pub fn skip_past_export_or_import_specifier_or_union(
     }
     // If the symbol is declared as part of a declaration like `{ type: "a" } | { type: "b" }`, use the property on the union type to get more references.
     // Go: core.FirstNonNil(symbol.Declarations, ...)
-    let declarations = checker.sym(symbol).declarations.to_vec();
+    let declarations = symbol.declarations().to_vec();
     for decl in declarations {
         let result = if decl.parent().is_nil() {
             // Ignore UMD module and global merge and CJS module end exports symbols
-            if checker
-                .sym(symbol)
-                .flags
+            if symbol
+                .flags()
                 .intersects(SymbolFlags::TRANSIENT | SymbolFlags::MODULE_EXPORTS)
             {
                 SymbolId::NIL
@@ -572,14 +571,14 @@ pub fn skip_past_export_or_import_specifier_or_union(
                 crate::core::go_panic(format!(
                     "Unexpected symbol at {}: {}",
                     crate::gostd::debug::kind_string(node.kind()),
-                    checker.sym(symbol).name.as_str()
+                    symbol.name().as_str()
                 ));
             }
         } else if decl.parent().kind() == SyntaxKind::TypeLiteral
             && decl.parent().parent().kind() == SyntaxKind::UnionType
         {
             let t = checker.get_type_from_type_node_exported(decl.parent().parent());
-            let name = checker.sym(symbol).name.as_str();
+            let name = symbol.name().as_str();
             checker.get_property_of_type_exported(t, name)
         } else {
             SymbolId::NIL
@@ -596,7 +595,7 @@ pub fn skip_past_export_or_import_specifier_or_union(
 // function `checker.IsExternalModuleSymbol`, which is a `Checker` method
 // here. The checker is the first parameter.
 pub fn get_symbol_scope(c: &Checker, symbol: SymbolId) -> Node {
-    let s = c.sym(symbol);
+    let s = symbol;
     // If this is the symbol of a named function expression or named class expression,
     // then named references are limited to its own scope.
     let value_declaration = s.value_declaration;
@@ -646,7 +645,7 @@ pub fn get_symbol_scope(c: &Checker, symbol: SymbolId) -> Node {
     let exposed_by_parent = s.parent.is_some() && !s.flags.intersects(SymbolFlags::TYPE_PARAMETER);
     if exposed_by_parent
         && !(c.is_external_module_symbol(s.parent)
-            && !is_source_file_with_global_exports(c.sym(s.parent).value_declaration))
+            && !is_source_file_with_global_exports(s.parent.value_declaration()))
     {
         return Node::NIL;
     }
@@ -772,7 +771,7 @@ impl LanguageService {
             .as_ref()
             .unwrap_or_else(|| crate::core::go_nil_dereference())
             .symbol;
-        let declarations = checker.sym(symbol).declarations.to_vec();
+        let declarations = symbol.declarations().to_vec();
         for d in declarations {
             if is_definition_visible(&emit_resolver, checker, d) {
                 let (file, start_pos) = get_file_and_start_pos_from_declaration(d);
@@ -915,7 +914,7 @@ impl<P: ProgramView> LanguageService<P> {
                 .unwrap_or_else(|| crate::core::go_nil_dereference())
                 .symbol;
             let (checker, _done) = program.get_type_checker(ctx);
-            let declarations = checker.borrow().sym(symbol).declarations.to_vec();
+            let declarations = symbol.declarations().to_vec();
             declarations
         };
         for d in declarations {
@@ -1364,7 +1363,6 @@ impl LanguageService {
                 // Skip the declaration itself (already represented by the definition item)
                 if definition.symbol.is_some()
                     && is_declaration_of_symbol(
-                        &checker.borrow().symbols,
                         ref_node,
                         definition.symbol,
                     )
@@ -1444,7 +1442,7 @@ impl LanguageService {
                 // PORT: Go reads `symbol.Declarations` directly; see the file header.
                 let declarations = {
                     let (checker, _done) = ls_program::get_type_checker(self.get_program(), ctx);
-                    let declarations = checker.borrow().sym(symbol).declarations.to_vec();
+                    let declarations = symbol.declarations().to_vec();
                     declarations
                 };
                 let node = if !declarations.is_empty() {
@@ -1659,7 +1657,6 @@ impl LanguageService {
         let c = &mut *c.borrow_mut();
 
         let meaning = get_intersecting_meaning_from_declarations(
-            &c.symbols,
             original_node,
             symbol,
             SemanticMeaning::ALL,
@@ -1825,7 +1822,7 @@ impl<P: ProgramView> LanguageService<P> {
             let (checker, _done) = self.get_program().get_type_checker(ctx);
             let checker = checker.borrow();
             references.retain(|entry| {
-                !is_declaration_of_symbol(&checker.symbols, entry.borrow().node, definition.symbol)
+                !is_declaration_of_symbol(entry.borrow().node, definition.symbol)
             });
         }
 
@@ -1835,7 +1832,7 @@ impl<P: ProgramView> LanguageService<P> {
 
 // Go: ls/findallreferences.go:1081 isDeclarationOfSymbol
 // PORT: reading `target.Declarations` takes the symbol arena.
-pub fn is_declaration_of_symbol(symbols: &SymbolArena, node: Node, target: SymbolId) -> bool {
+pub fn is_declaration_of_symbol( node: Node, target: SymbolId) -> bool {
     if node.is_nil() || target.is_nil() {
         return false;
     }
@@ -1860,9 +1857,8 @@ pub fn is_declaration_of_symbol(symbols: &SymbolArena, node: Node, target: Symbo
     // const commonjsSource = source && isBinaryExpression(source) ? source.left as unknown as Declaration : undefined;
 
     source.is_some()
-        && symbols
-            .sym(target)
-            .declarations
+        && target
+            .declarations()
             .iter()
             .any(|&decl| decl == source)
 }
@@ -2077,7 +2073,7 @@ impl LanguageService {
                 if let Some(definition) = &entry.definition
                     && definition.symbol.is_some()
                 {
-                    for &decl in checker.sym(definition.symbol).declarations.iter() {
+                    for &decl in definition.symbol.declarations().iter() {
                         let n = decl.name();
                         if n.is_some() {
                             decl_names.insert(n, true);
@@ -2244,7 +2240,7 @@ impl<P: ProgramView> LanguageService<P> {
 
         let (symbol_name_is_export_equals, symbol_parent) = {
             let c = checker.borrow();
-            let s = c.sym(symbol);
+            let s = symbol;
             (s.name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS, s.parent)
         };
         if symbol_name_is_export_equals {
@@ -2274,10 +2270,8 @@ impl<P: ProgramView> LanguageService<P> {
             &source_files_set,
         );
         if let Some(module_references) = &module_references
-            && !checker
-                .borrow()
-                .sym(symbol)
-                .flags
+            && !symbol
+                .flags()
                 .intersects(SymbolFlags::TRANSIENT)
         {
             return module_references.clone();

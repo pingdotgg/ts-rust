@@ -361,7 +361,7 @@ impl ApiStabilityAnalysis {
     pub fn alias_arguments_are_self(
         &mut self,
         tp: &mut TypeParser<'_>,
-        alias: Option<&Rc<TypeAlias>>,
+        alias: Option<&TypeAliasId>,
     ) -> bool {
         let Some(alias) = alias else {
             return true;
@@ -824,7 +824,7 @@ impl TypeParser<'_> {
             return ApiStabilityDeclaration::default();
         }
         cached!(self, api_stability_declared_signature, raw, {
-            let declaration = self.checker.sig(raw).declaration();
+            let declaration = raw.declaration();
             self.declared_api_stability_of_declaration(declaration)
         })
     }
@@ -880,7 +880,7 @@ pub fn declared_stability_of_symbol_chain(
             break;
         }
         seen.insert(symbol);
-        let declarations: Vec<Node> = c.sym(symbol).declarations.to_vec();
+        let declarations: Vec<Node> = symbol.declarations().to_vec();
         for declaration in declarations {
             let stability = stability_of_declaration_tag(declaration);
             if !stability.is_empty() {
@@ -890,7 +890,7 @@ pub fn declared_stability_of_symbol_chain(
                 };
             }
         }
-        if !c.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+        if !symbol.flags().intersects(SymbolFlags::ALIAS) {
             break;
         }
         // The checker synthesizes a declaration-less `default` alias for `export =`
@@ -909,8 +909,8 @@ pub fn declared_stability_of_symbol_chain(
 
 // Go: typeparser/api_stability.go hasAliasDeclaration
 pub fn has_alias_declaration(c: &Checker, symbol: SymbolId) -> bool {
-    c.sym(symbol)
-        .declarations
+    symbol
+        .declarations()
         .iter()
         .any(|&declaration| is_alias_symbol_declaration(declaration))
 }
@@ -923,7 +923,7 @@ pub fn has_alias_declaration(c: &Checker, symbol: SymbolId) -> bool {
 /// Neither operation resolves or instantiates types.
 pub fn api_stability_immediate_aliased_symbol(c: &mut Checker, symbol: SymbolId) -> SymbolId {
     if symbol.is_nil()
-        || !c.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
+        || !symbol.flags().intersects(SymbolFlags::ALIAS)
         || !has_alias_declaration(c, symbol)
     {
         return SymbolId::NIL;
@@ -1232,12 +1232,12 @@ impl ApiStabilityAnalysis {
         if t.is_nil() {
             return ApiStabilityOwnTag::default();
         }
-        if let Some(alias) = tp.checker.ty(t).alias()
+        if let alias = t.alias()
             && alias.symbol().is_some()
         {
             return self.symbol_own_tag(tp, alias.symbol());
         }
-        let symbol = tp.checker.ty(t).symbol();
+        let symbol = t.symbol();
         if symbol.is_some() {
             return self.symbol_own_tag(tp, symbol);
         }
@@ -1378,8 +1378,8 @@ pub fn api_stability_dependency_sort_name(
     if !name.is_empty() {
         return name;
     }
-    if dependency.symbol.is_some() && !c.sym(dependency.symbol).name.as_str().is_empty() {
-        return c.sym(dependency.symbol).name.to_string();
+    if dependency.symbol.is_some() && !dependency.symbol.name().as_str().is_empty() {
+        return dependency.symbol.name().to_string();
     }
     if dependency.signature.is_some() {
         return "signature".to_string();
@@ -1405,8 +1405,8 @@ pub fn api_stability_dependency_name(c: &Checker, dependency: &ApiStabilityDepen
     if !name.is_empty() {
         return name;
     }
-    if dependency.symbol.is_some() && !c.sym(dependency.symbol).name.as_str().is_empty() {
-        return c.sym(dependency.symbol).name.to_string();
+    if dependency.symbol.is_some() && !dependency.symbol.name().as_str().is_empty() {
+        return dependency.symbol.name().to_string();
     }
     if dependency.declaration.is_some() {
         match dependency.declaration.kind() {
@@ -1421,7 +1421,7 @@ pub fn api_stability_dependency_name(c: &Checker, dependency: &ApiStabilityDepen
         }
     }
     if dependency.signature.is_some() {
-        if c.sig(dependency.signature)
+        if dependency.signature
             .flags()
             .intersects(SignatureFlags::CONSTRUCT)
         {
@@ -1441,7 +1441,7 @@ pub fn api_stability_usable_symbol_name(c: &Checker, symbol: SymbolId) -> String
     if symbol.is_nil() {
         return String::new();
     }
-    let name = c.sym(symbol).name.as_str();
+    let name = symbol.name().as_str();
     if name.is_empty() || name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX) || name.starts_with("__@") {
         return String::new();
     }
@@ -1458,7 +1458,7 @@ pub fn api_stability_late_bound_symbol_display_name(c: &Checker, symbol: SymbolI
     if symbol.is_nil() || !c.is_known_symbol(symbol) {
         return String::new();
     }
-    let full = c.sym(symbol).name.as_str();
+    let full = symbol.name().as_str();
     let prefix = format!("{INTERNAL_SYMBOL_NAME_PREFIX}@");
     let mut name = full.strip_prefix(prefix.as_str()).unwrap_or(full);
     if let Some(index) = name.rfind('@') {
@@ -1513,7 +1513,7 @@ pub fn api_stability_declaration_display_name(c: &Checker, declaration: Node) ->
         }
         let declaration_symbol = declaration.symbol();
         if declaration_symbol.is_some() {
-            let symbol_name = c.sym(declaration_symbol).name.as_str();
+            let symbol_name = declaration_symbol.name().as_str();
             if !symbol_name.is_empty() && !symbol_name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX) {
                 return Some(symbol_name.to_string());
             }

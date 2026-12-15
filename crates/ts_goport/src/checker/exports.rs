@@ -111,7 +111,7 @@ impl Checker {
 
     // Go: checker/exports.go:84 GetNameTypeOfSymbol
     pub fn get_name_type_of_symbol(&self, symbol: SymbolId) -> TypeId {
-        if let Some(links) = self.value_symbol_links.try_get_by_id(&self.symbols, symbol) {
+        if let Some(links) = self.value_symbol_links.try_get_by_id(symbol) {
             return links.name_type;
         }
         TypeId::NIL
@@ -338,7 +338,7 @@ impl Checker {
     // PORT: a Go package function; a `Checker` method here because it reads
     // the type arena.
     pub fn is_tuple_type_target(&self, t: TypeId) -> bool {
-        self.is_tuple_type(t) && self.ty(t).target() == t
+        self.is_tuple_type(t) && t.target() == t
     }
 
     // Go: checker/exports.go:239 IsArrayType
@@ -563,7 +563,7 @@ impl Checker {
         types: &[TypeId],
         union_reduction: UnionReduction,
     ) -> TypeId {
-        self.get_union_type_ex(types, union_reduction, None, TypeId::NIL)
+        self.get_union_type_ex(types, union_reduction, TypeAliasId::NIL, TypeId::NIL)
     }
 
     // Go: checker/exports.go:386 RequiresAddingImplicitUndefined
@@ -599,7 +599,7 @@ impl Checker {
     // PORT: a Go package function; a `Checker` method here because it reads
     // the type arena.
     pub fn is_distributed_type_parameter(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        ty.flags.intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_distributed
+        let ty = t;
+        ty.flags().intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_distributed()
     }
 }

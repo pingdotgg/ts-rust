@@ -178,13 +178,13 @@ impl SymbolExtractor<'_> {
     // normalization when available for source files.
     pub fn get_module_id_for_symbol(&self, symbol: SymbolId) -> (ModuleID, bool) {
         let (module_id, file_name, ok) =
-            try_get_module_id_and_file_name_of_module_symbol(&self.checker.symbols, symbol);
+            try_get_module_id_and_file_name_of_module_symbol(symbol);
         if !ok {
             return (ModuleID::default(), false);
         }
         // If fileName is set, this is a source file that may need realpath normalization
         if !file_name.is_empty() && self.realpath.is_some() {
-            let decl = get_non_augmentation_declaration(&self.checker.symbols, symbol);
+            let decl = get_non_augmentation_declaration(symbol);
             if decl.is_some() && decl.kind() == SyntaxKind::SourceFile {
                 return (self.get_module_id(decl), true);
             }
@@ -206,8 +206,8 @@ impl ExportExtractor<'_> {
                 if is_module_with_string_literal_name(statement)
                     && is_non_pattern_ambient_module_declaration(file, statement)
                 {
-                    let decl_exports = self.checker.sym(statement.symbol()).exports;
-                    export_count += self.checker.symbols.len(decl_exports);
+                    let decl_exports = statement.symbol().exports();
+                    export_count += decl_exports.len();
                 }
             }
             let mut exports: Vec<Rc<Export>> = Vec::with_capacity(export_count);
@@ -257,12 +257,12 @@ impl ExportExtractor<'_> {
         );
         let mut augmentation_export_count: usize = 0;
         for decl in &module_augmentations {
-            let decl_exports = self.checker.sym(decl.symbol()).exports;
-            augmentation_export_count += self.checker.symbols.len(decl_exports);
+            let decl_exports = decl.symbol().exports();
+            augmentation_export_count += decl_exports.len();
         }
         let module_id = self.get_module_id(file);
-        let file_exports_table = self.checker.sym(file.symbol()).exports;
-        let file_exports = self.checker.symbols.entries(file_exports_table);
+        let file_exports_table = file.symbol().exports();
+        let file_exports = file_exports_table.iter();
         let mut exports: Vec<Rc<Export>> =
             Vec::with_capacity(file_exports.len() + augmentation_export_count);
         for (name, symbol) in file_exports {
@@ -334,8 +334,8 @@ impl ExportExtractor<'_> {
         module_file_name: &str,
         exports: &mut Vec<Rc<Export>>,
     ) {
-        let decl_exports_table = self.checker.sym(decl.symbol()).exports;
-        for (name, symbol) in self.checker.symbols.entries(decl_exports_table) {
+        let decl_exports_table = decl.symbol().exports();
+        for (name, symbol) in decl_exports_table.iter() {
             self.extract_from_symbol(&name, symbol, module_id, module_file_name, file, exports);
         }
     }
@@ -352,25 +352,25 @@ impl SymbolExtractor<'_> {
         file: Node,
         exports: &mut Vec<Rc<Export>>,
     ) {
-        if should_ignore_symbol(&self.checker.symbols, symbol) {
+        if should_ignore_symbol(symbol) {
             return;
         }
 
         if name == INTERNAL_SYMBOL_NAME_EXPORT_STAR {
             let mut checker_lease = CheckerLease { used: false };
-            let symbol_parent = self.checker.sym(symbol).parent;
+            let symbol_parent = symbol.parent();
             let mut all_exports = self.checker.get_exports_of_module_exported(symbol_parent);
             // allExports includes named exports from the file that will be processed separately;
             // we want to add only the ones that come from the star
-            let parent_exports_table = self.checker.sym(symbol_parent).exports;
-            for (inner_name, named_export) in self.checker.symbols.entries(parent_exports_table) {
+            let parent_exports_table = symbol_parent.exports();
+            for (inner_name, named_export) in parent_exports_table.iter() {
                 if &*inner_name != INTERNAL_SYMBOL_NAME_EXPORT_STAR {
                     // Go: slices.Index(allExports, namedExport)
                     let idx: i32 = all_exports
                         .iter()
                         .position(|s| *s == named_export)
                         .map_or(-1, |i| i as i32);
-                    if idx >= 0 || should_ignore_symbol(&self.checker.symbols, named_export) {
+                    if idx >= 0 || should_ignore_symbol(named_export) {
                         // Go: slices.Delete(allExports, idx, idx+1) panics on idx -1.
                         // Its bound check is the 3-index `s[i:j:len(s)]`, so the
                         // runtime text is `[-1::]`.
@@ -397,14 +397,14 @@ impl SymbolExtractor<'_> {
                 if let Some(mut export) = export {
                     let parent = {
                         let checker = checker_lease.get_checker(&mut *self.checker);
-                        let reexported_parent = checker.sym(reexported_symbol).parent;
+                        let reexported_parent = reexported_symbol.parent();
                         checker.get_merged_symbol_exported(reexported_parent)
                     };
-                    if parent.is_some() && self.checker.sym(parent).is_external_module() {
+                    if parent.is_some() && parent.is_external_module() {
                         let (target_module_id, ok) = self.get_module_id_for_symbol(parent);
                         if ok {
                             export.target = ExportID {
-                                export_name: self.checker.sym(reexported_symbol).name.to_string(),
+                                export_name: reexported_symbol.name().to_string(),
                                 module_id: target_module_id,
                             };
                         }
@@ -416,7 +416,7 @@ impl SymbolExtractor<'_> {
             return;
         }
 
-        let syntax = get_syntax(&self.checker.symbols, symbol);
+        let syntax = get_syntax(symbol);
         let mut checker_lease = CheckerLease { used: false };
         let (export, target) = self.create_export(
             symbol,
@@ -434,14 +434,12 @@ impl SymbolExtractor<'_> {
 
         if target.is_some() {
             if syntax == ExportSyntax::EQUALS
-                && self
-                    .checker
-                    .sym(target)
-                    .flags
+                && target
+                    .flags()
                     .intersects(SymbolFlags::NAMESPACE)
             {
-                let target_exports_table = self.checker.sym(target).exports;
-                let target_exports = self.checker.symbols.entries(target_exports_table);
+                let target_exports_table = target.exports();
+                let target_exports = target_exports_table.iter();
                 exports.reserve(target_exports.len());
                 for (inner_name, named_export) in target_exports {
                     if &*inner_name != INTERNAL_SYMBOL_NAME_EXPORT_STAR {
@@ -461,7 +459,7 @@ impl SymbolExtractor<'_> {
                 }
             }
         } else if syntax == ExportSyntax::COMMON_JS_MODULE_EXPORTS {
-            let expression = self.checker.sym(symbol).declarations[0].right();
+            let expression = symbol.declarations()[0].right();
             if expression.kind() == SyntaxKind::ObjectLiteralExpression {
                 // what is actually desirable here? I think it would be reasonable to only treat these as exports
                 // if *every* property is a shorthand property or identifier: identifier
@@ -472,8 +470,8 @@ impl SymbolExtractor<'_> {
                         || is_property_assignment(prop)
                             && prop.name().kind() == SyntaxKind::Identifier
                     {
-                        let members = self.checker.sym(expression.symbol()).members;
-                        let member = self.checker.symbols.get(members, prop.name().text());
+                        let members = expression.symbol().members();
+                        let member = members.get(prop.name().text());
                         let (export, _) = self.create_export(
                             member,
                             module_id,
@@ -506,21 +504,19 @@ impl SymbolExtractor<'_> {
         file: Node,
         checker_lease: &mut CheckerLease,
     ) -> (Option<Export>, SymbolId) {
-        if should_ignore_symbol(&self.checker.symbols, symbol) {
+        if should_ignore_symbol(symbol) {
             return (None, SymbolId::NIL);
         }
 
         let mut export = Export {
             export_id: ExportID {
-                export_name: self.checker.sym(symbol).name.to_string(),
+                export_name: symbol.name().to_string(),
                 module_id: module_id.clone(),
             },
             module_file_name: module_file_name.to_string(),
             syntax,
-            flags: self
-                .checker
-                .sym(symbol)
-                .combined_local_and_export_symbol_flags(&self.checker.symbols),
+            flags: symbol
+                .combined_local_and_export_symbol_flags(),
             path: tspath::Path(source_file_info(file).path.clone()),
             package_name: self.package_name.clone(),
             ..Default::default()
@@ -528,45 +524,41 @@ impl SymbolExtractor<'_> {
 
         if syntax == ExportSyntax::UMD {
             export.export_id.export_name = INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.to_string();
-            export.local_name = self.checker.sym(symbol).name.to_string();
+            export.local_name = symbol.name().to_string();
         }
 
         let mut target_symbol = SymbolId::NIL;
-        if self
-            .checker
-            .sym(symbol)
-            .flags
+        if symbol
+            .flags()
             .intersects(SymbolFlags::ALIAS)
         {
             target_symbol = self.try_resolve_symbol(symbol, syntax, checker_lease);
             if target_symbol.is_some() {
                 let mut decl = Node::NIL;
-                if !self.checker.sym(target_symbol).declarations.is_empty() {
-                    decl = self.checker.sym(target_symbol).declarations[0];
-                } else if self
-                    .checker
-                    .sym(target_symbol)
-                    .check_flags
+                if !target_symbol.declarations().is_empty() {
+                    decl = target_symbol.declarations()[0];
+                } else if target_symbol
+                    .check_flags()
                     .intersects(CheckFlags::MAPPED)
                 {
                     let mapped_decl = checker_lease
                         .get_checker(&mut *self.checker)
                         .get_mapped_type_symbol_of_property(target_symbol);
                     if mapped_decl.is_some()
-                        && !self.checker.sym(mapped_decl).declarations.is_empty()
+                        && !mapped_decl.declarations().is_empty()
                     {
-                        decl = self.checker.sym(mapped_decl).declarations[0];
+                        decl = mapped_decl.declarations()[0];
                     }
                 }
                 if decl.is_nil() {
                     // !!! consider GetImmediateAliasedSymbol to go as far as we can
-                    decl = self.checker.sym(symbol).declarations[0];
+                    decl = symbol.declarations()[0];
                 }
                 if decl.is_nil() {
                     crate::core::go_panic("no declaration for aliased symbol".to_string());
                 }
 
-                let mut parent = self.checker.sym(target_symbol).parent;
+                let mut parent = target_symbol.parent();
                 if let Some(checker) = checker_lease.try_checker(&mut *self.checker) {
                     export.flags = checker.get_symbol_flags_exported(target_symbol);
                     export.is_type_only = checker
@@ -574,12 +566,10 @@ impl SymbolExtractor<'_> {
                         .is_some();
                     parent = checker.get_merged_symbol_exported(parent);
                 } else {
-                    export.flags = self.checker.sym(target_symbol).flags;
+                    export.flags = target_symbol.flags();
                     // Go: core.Some(symbol.Declarations, ast.IsPartOfTypeOnlyImportOrExportDeclaration)
-                    export.is_type_only = self
-                        .checker
-                        .sym(symbol)
-                        .declarations
+                    export.is_type_only = symbol
+                        .declarations()
                         .iter()
                         .any(|d| is_part_of_type_only_import_or_export_declaration(*d));
                 }
@@ -595,19 +585,19 @@ impl SymbolExtractor<'_> {
                 let mut target_module_id = file_module_id(tspath::Path(
                     source_file_info(get_source_file_of_node(decl)).path.clone(),
                 ));
-                if parent.is_some() && self.checker.sym(parent).is_external_module() {
+                if parent.is_some() && parent.is_external_module() {
                     let (id, ok) = self.get_module_id_for_symbol(parent);
                     if ok {
                         target_module_id = id;
                     }
                 }
                 export.target = ExportID {
-                    export_name: self.checker.sym(target_symbol).name.to_string(),
+                    export_name: target_symbol.name().to_string(),
                     module_id: target_module_id,
                 };
             }
         } else {
-            let first_declaration = self.checker.sym(symbol).declarations[0];
+            let first_declaration = symbol.declarations()[0];
             export.script_element_kind = lsutil::get_symbol_kind(
                 checker_lease.try_type_checker(&mut *self.checker),
                 symbol,
@@ -619,17 +609,17 @@ impl SymbolExtractor<'_> {
             );
         }
 
-        let symbol_name = self.checker.sym(symbol).name.to_string();
+        let symbol_name = symbol.name().to_string();
         if symbol_name == INTERNAL_SYMBOL_NAME_DEFAULT
             || symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
         {
             let mut named_symbol = symbol;
-            let s = get_local_symbol_for_export_default(&self.checker.symbols, symbol);
+            let s = get_local_symbol_for_export_default(symbol);
             if s.is_some() {
                 named_symbol = s;
             }
             export.local_name =
-                get_default_like_export_name_from_declaration(&self.checker.symbols, named_symbol);
+                get_default_like_export_name_from_declaration(named_symbol);
             if is_unusable_name(&export.local_name) {
                 export.local_name = export.target.export_name.clone();
             }
@@ -637,12 +627,11 @@ impl SymbolExtractor<'_> {
                 if target_symbol.is_some() {
                     named_symbol = target_symbol;
                     let s =
-                        get_local_symbol_for_export_default(&self.checker.symbols, target_symbol);
+                        get_local_symbol_for_export_default(target_symbol);
                     if s.is_some() {
                         named_symbol = s;
                     }
                     export.local_name = get_default_like_export_name_from_declaration(
-                        &self.checker.symbols,
                         named_symbol,
                     );
                 }
@@ -653,7 +642,6 @@ impl SymbolExtractor<'_> {
                 // file systems, losing PascalCase.
                 export.local_name = lsutil::module_specifier_to_valid_identifier(
                     &file_name_for_default_export_name(
-                        &self.checker.symbols,
                         target_symbol,
                         module_file_name,
                         module_id,
@@ -684,7 +672,7 @@ impl SymbolExtractor<'_> {
         syntax: ExportSyntax,
         checker_lease: &mut CheckerLease,
     ) -> SymbolId {
-        if !is_non_local_alias(&self.checker.symbols, symbol, SymbolFlags::NONE) {
+        if !is_non_local_alias(symbol, SymbolFlags::NONE) {
             return symbol;
         }
 
@@ -696,7 +684,6 @@ impl SymbolExtractor<'_> {
         match syntax {
             ExportSyntax::NAMED => {
                 let decl = get_declaration_of_kind(
-                    &self.checker.symbols,
                     symbol,
                     SyntaxKind::ExportSpecifier,
                 );
@@ -713,7 +700,7 @@ impl SymbolExtractor<'_> {
             }
             // !!! check if module.exports = foo is marked as an alias
             ExportSyntax::EQUALS => {
-                if self.checker.sym(symbol).name.as_str() == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS {
+                if symbol.name().as_str() == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS {
                     // Go: fallthrough
                     default_declaration = true;
                 }
@@ -726,7 +713,6 @@ impl SymbolExtractor<'_> {
         }
         if default_declaration {
             let decl = get_declaration_of_kind(
-                &self.checker.symbols,
                 symbol,
                 SyntaxKind::ExportAssignment,
             );
@@ -747,7 +733,7 @@ impl SymbolExtractor<'_> {
                 false,
             );
             if local.is_some()
-                && !is_non_local_alias(&self.checker.symbols, local, SymbolFlags::NONE)
+                && !is_non_local_alias(local, SymbolFlags::NONE)
             {
                 return local;
             }
@@ -764,8 +750,8 @@ impl SymbolExtractor<'_> {
 
 // Go: ls/autoimport/extract.go:410 shouldIgnoreSymbol
 // PORT: the arena parameter as in `try_get_module_id_and_file_name_of_module_symbol`.
-pub fn should_ignore_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
-    if symbols.sym(symbol).flags.intersects(SymbolFlags::PROTOTYPE) {
+pub fn should_ignore_symbol( symbol: SymbolId) -> bool {
+    if symbol.flags().intersects(SymbolFlags::PROTOTYPE) {
         return true;
     }
     false
@@ -773,8 +759,8 @@ pub fn should_ignore_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
 
 // Go: ls/autoimport/extract.go:417 getSyntax
 // PORT: the arena parameter as in `try_get_module_id_and_file_name_of_module_symbol`.
-pub fn get_syntax(symbols: &SymbolArena, symbol: SymbolId) -> ExportSyntax {
-    for &decl in symbols.sym(symbol).declarations.iter() {
+pub fn get_syntax( symbol: SymbolId) -> ExportSyntax {
+    for &decl in symbol.declarations().iter() {
         match decl.kind() {
             SyntaxKind::ExportSpecifier => {
                 return ExportSyntax::NAMED;
@@ -827,14 +813,13 @@ pub fn is_unusable_name(name: &str) -> bool {
 // original file name is available.
 // PORT: the arena parameter as in `try_get_module_id_and_file_name_of_module_symbol`.
 pub fn file_name_for_default_export_name(
-    symbols: &SymbolArena,
     target_symbol: SymbolId,
     module_file_name: &str,
     module_id: &ModuleID,
 ) -> String {
-    if target_symbol.is_some() && !symbols.sym(target_symbol).declarations.is_empty() {
+    if target_symbol.is_some() && !target_symbol.declarations().is_empty() {
         let fn_ = source_file_file_name(get_source_file_of_node(
-            symbols.sym(target_symbol).declarations[0],
+            target_symbol.declarations()[0],
         ));
         if !fn_.is_empty() {
             return fn_.to_string();

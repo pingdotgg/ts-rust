@@ -187,7 +187,7 @@ impl InlayHintState<'_> {
             .checker
             .get_type_predicate_of_signature_exported(signature);
 
-        if type_predicate.is_some() && self.checker.pred(type_predicate).type_().is_some() {
+        if type_predicate.is_some() && type_predicate.type_().is_some() {
             let hint_parts = self.type_predicate_to_inlay_hint_parts(type_predicate);
             let position = self.get_type_annotation_position(decl);
             self.add_type_hints(hint_parts, position);
@@ -232,9 +232,9 @@ impl InlayHintState<'_> {
             if is_spread_element(arg) {
                 let spread_type = self.checker.get_type_at_location(arg.expression());
                 if self.checker.is_tuple_type(spread_type) {
-                    let target = self.checker.ty(spread_type).target();
-                    let element_flags = self.checker.ty(target).as_tuple_type().element_flags();
-                    let fixed_length = self.checker.ty(target).as_tuple_type().fixed_length();
+                    let target = spread_type.target();
+                    let element_flags = target.as_tuple_type().element_flags();
+                    let fixed_length = target.as_tuple_type().fixed_length();
                     if fixed_length == 0 {
                         continue;
                     }
@@ -306,7 +306,7 @@ impl InlayHintState<'_> {
         if decl.initializer().is_nil()
             && !(is_property_declaration(decl) && {
                 let t = self.checker.get_type_at_location(decl);
-                !self.checker.ty(t).flags().intersects(TypeFlags::ANY)
+                !t.flags().intersects(TypeFlags::ANY)
             })
             || is_binding_pattern(decl.name())
             || (is_variable_declaration(decl) && !is_hintable_declaration(decl))
@@ -363,9 +363,9 @@ impl InlayHintState<'_> {
             if is_hintable_declaration(param) {
                 let symbol;
                 if is_this_parameter(param) {
-                    symbol = self.checker.sig(signature).this_parameter();
+                    symbol = signature.this_parameter();
                 } else {
-                    symbol = self.checker.sig(signature).parameters()[pos];
+                    symbol = signature.parameters()[pos];
                 }
                 self.add_parameter_type_hint(param, symbol);
             }
@@ -400,7 +400,7 @@ impl InlayHintState<'_> {
         &mut self,
         symbol: SymbolId,
     ) -> Option<lsproto::StringOrInlayHintLabelParts> {
-        let value_declaration = self.checker.sym(symbol).value_declaration;
+        let value_declaration = symbol.value_declaration();
         if value_declaration.is_nil() || !is_parameter_declaration(value_declaration) {
             return None;
         }
@@ -613,8 +613,8 @@ impl InlayHintState<'_> {
                 let identifier_text = node.text();
                 let mut name = Node::NIL;
                 let symbol = id_to_symbol.get(&node).copied().unwrap_or(SymbolId::NIL);
-                if symbol.is_some() && !self.checker.sym(symbol).declarations.is_empty() {
-                    name = get_name_of_declaration(self.checker.sym(symbol).declarations[0]);
+                if symbol.is_some() && !symbol.declarations().is_empty() {
+                    name = get_name_of_declaration(symbol.declarations()[0]);
                 }
                 if name.is_some() {
                     parts.push(self.get_node_display_part(identifier_text, name));
@@ -1028,16 +1028,16 @@ impl InlayHintState<'_> {
         signature: SignatureId,
         pos: i32,
     ) -> Option<ParameterInfo> {
-        let parameters = self.checker.sig(signature).parameters().to_vec();
+        let parameters = signature.parameters().to_vec();
         let param_count = parameters.len() as i32
-            - if self.checker.sig(signature).has_rest_parameter() {
+            - if signature.has_rest_parameter() {
                 1
             } else {
                 0
             };
         if pos < param_count {
             let param = parameters[pos as usize];
-            let param_id = get_parameter_declaration_identifier(&self.checker.symbols, param);
+            let param_id = get_parameter_declaration_identifier(param);
             if param_id.is_nil() {
                 return None;
             }
@@ -1052,7 +1052,7 @@ impl InlayHintState<'_> {
         let mut rest_id = Node::NIL;
         if param_count < parameters.len() as i32 {
             rest_parameter = parameters[param_count as usize];
-            rest_id = get_parameter_declaration_identifier(&self.checker.symbols, rest_parameter);
+            rest_id = get_parameter_declaration_identifier(rest_parameter);
         }
         if rest_id.is_nil() {
             return None;
@@ -1060,10 +1060,8 @@ impl InlayHintState<'_> {
 
         let rest_type = self.checker.get_type_of_symbol_exported(rest_parameter);
         if self.checker.is_tuple_type(rest_type) {
-            let target = self.checker.ty(rest_type).target();
-            let element_infos = self
-                .checker
-                .ty(target)
+            let target = rest_type.target();
+            let element_infos = target
                 .as_tuple_type()
                 .element_infos()
                 .to_vec();
@@ -1097,7 +1095,7 @@ impl InlayHintState<'_> {
         if pos == param_count {
             return Some(ParameterInfo {
                 parameter: rest_id,
-                name: self.checker.sym(rest_parameter).name.as_str().to_string(),
+                name: rest_parameter.name().as_str().to_string(),
                 is_rest_parameter: true,
             });
         }
@@ -1216,15 +1214,15 @@ fn is_hintable_literal(node: Node) -> bool {
 // Go: ls/inlay_hints.go:438 isModuleReferenceType
 // PORT: types and symbols live in the checker arenas, so the checker is a parameter.
 fn is_module_reference_type(c: &Checker, t: TypeId) -> bool {
-    let symbol = c.ty(t).symbol();
-    symbol.is_some() && c.sym(symbol).flags.intersects(SymbolFlags::MODULE)
+    let symbol = t.symbol();
+    symbol.is_some() && symbol.flags().intersects(SymbolFlags::MODULE)
 }
 
 // Go: ls/inlay_hints.go:901 getParameterDeclarationIdentifier
 // PORT: symbols live in the checker arena, so it is a parameter (PORTING
 // "Names": functions that take a symbol get `symbols: &SymbolArena`).
-fn get_parameter_declaration_identifier(symbols: &SymbolArena, symbol: SymbolId) -> Node {
-    let value_declaration = symbols.sym(symbol).value_declaration;
+fn get_parameter_declaration_identifier( symbol: SymbolId) -> Node {
+    let value_declaration = symbol.value_declaration();
     if value_declaration.is_some()
         && is_parameter_declaration(value_declaration)
         && is_identifier(value_declaration.name())

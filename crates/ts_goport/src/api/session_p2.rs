@@ -138,7 +138,7 @@ impl Session {
                 .0
                 .as_ref()
                 .map_or(Node::NIL, |lease| lease.source_file());
-            let symbol = get_source_file_symbol_index(&symbols, root)
+            let symbol = get_source_file_symbol_index(root)
                 .get(&reference.id)
                 .copied();
             let Some(symbol) = symbol else {
@@ -216,7 +216,7 @@ impl Session {
             ));
         }
         let symbols = crate::program::lineage_for_checker();
-        Ok(lease.file_symbol_response(&symbols, symbol))
+        Ok(lease.file_symbol_response(symbol))
     }
 
     // Go: api/session.go:3318 resolveSymbolPropertyOfSymbol
@@ -239,7 +239,7 @@ impl Session {
                 if result.is_nil() {
                     return Ok(None);
                 }
-                Ok(Some(lease.file_symbol_response(symbols, result)))
+                Ok(Some(lease.file_symbol_response(result)))
             }
             ResolvedSymbolReference::Snapshot {
                 sd,
@@ -276,18 +276,18 @@ impl Session {
                 _lease: lease,
             } => {
                 let symbol_table = getter(symbols, *symbol);
-                if symbol_table.is_nil() || symbols.len(symbol_table) == 0 {
+                if symbol_table.is_nil() || symbol_table.len() == 0 {
                     return Ok(Vec::new());
                 }
-                let mut subs = symbols.values(symbol_table);
+                let mut subs = symbol_table.values();
                 if subs.len() > 1 {
                     // Binder tables of a file-owned symbol only contain symbols from the same file, so they
                     // can be ordered by declaration position without a checker.
-                    let file = get_source_file_of_symbol(symbols, *symbol);
+                    let file = get_source_file_of_symbol(*symbol);
                     crate::gostd::slices::sort_func(&mut subs, |&left, &right| {
-                        go_assert!(get_source_file_of_symbol(symbols, left) == file);
-                        go_assert!(get_source_file_of_symbol(symbols, right) == file);
-                        let (l, r) = (symbols.sym(left), symbols.sym(right));
+                        go_assert!(get_source_file_of_symbol(left) == file);
+                        go_assert!(get_source_file_of_symbol(right) == file);
+                        let (l, r) = (left, right);
                         let left_has_declaration = !l.declarations.is_empty();
                         let right_has_declaration = !r.declarations.is_empty();
                         if left_has_declaration != right_has_declaration {
@@ -299,17 +299,17 @@ impl Session {
                             std::cmp::Ordering::Equal
                         }
                         .then_with(|| {
-                            go_symbol_name(symbols, left).cmp(&go_symbol_name(symbols, right))
+                            go_symbol_name(left).cmp(&go_symbol_name(right))
                         })
                         .then_with(|| {
-                            get_symbol_id(symbols, left).cmp(&get_symbol_id(symbols, right))
+                            get_symbol_id(left).cmp(&get_symbol_id(right))
                         });
                         order as i32
                     });
                 }
                 return Ok(subs
                     .into_iter()
-                    .map(|sub| Some(lease.file_symbol_response(symbols, sub)))
+                    .map(|sub| Some(lease.file_symbol_response(sub)))
                     .collect());
             }
             ResolvedSymbolReference::Snapshot {
@@ -323,11 +323,11 @@ impl Session {
         let _program = ls_program::enter_version(checker.borrow().program);
 
         let symbol_table = getter(&checker.borrow().symbols, symbol);
-        let table_len = checker.borrow().symbols.len(symbol_table);
+        let table_len = symbol_table.len();
         if symbol_table.is_nil() || table_len == 0 {
             return Ok(Vec::new());
         }
-        let subs = checker.borrow().symbols.values(symbol_table);
+        let subs = symbol_table.values();
         if table_len == 1 {
             return Ok(vec![sd.new_symbol_response(checker, subs[0], project)]);
         }
@@ -1159,7 +1159,7 @@ impl Session {
         {
             let c = setup.checker.borrow();
             for symbol in [unknown, undefined, arguments] {
-                go_assert!(c.sym(symbol).flags.intersects(SymbolFlags::TRANSIENT));
+                go_assert!(symbol.flags().intersects(SymbolFlags::TRANSIENT));
             }
         }
         let (unknown, _) = setup
@@ -1400,7 +1400,7 @@ impl Session {
 
         let (kind, parameter_index, parameter_name, pred_type) = {
             let c = setup.checker.borrow();
-            let p = c.pred(pred);
+            let p = pred;
             (
                 p.kind().0,
                 p.parameter_index(),
@@ -2085,11 +2085,8 @@ impl Session {
         // so that no Go assert panic is new on a CLI path; this request can
         // name any symbol, so it asserts here.
         go_assert!(
-            setup
-                .checker
-                .borrow()
-                .sym(symbol)
-                .flags
+            symbol
+                .flags()
                 .intersects(SymbolFlags::ALIAS),
             "Should only get Alias here."
         );
@@ -3116,7 +3113,7 @@ impl Session {
         let mut result: Vec<ReferencedSymbolEntry> = Vec::new();
         for entry in &entries {
             let entry = entry.borrow();
-            let def_node = entry.definition_node(&checker.borrow().symbols);
+            let def_node = entry.definition_node();
             if def_node.is_nil() {
                 continue;
             }
@@ -3486,12 +3483,12 @@ pub struct LeaseGuard(Option<Rc<project::SourceFileLease>>);
 impl LeaseGuard {
     /// Go `newFileSymbolResponse(symbol)` for a symbol of the leased file
     /// (`new_leased_file_symbol_response`).
-    fn file_symbol_response(&self, symbols: &SymbolArena, symbol: SymbolId) -> SymbolResponse {
+    fn file_symbol_response(&self, symbol: SymbolId) -> SymbolResponse {
         match &self.0 {
             Some(lease) => {
-                new_leased_file_symbol_response(symbols, symbol, lease.parsed_source_file())
+                new_leased_file_symbol_response(symbol, lease.parsed_source_file())
             }
-            None => new_file_symbol_response(symbols, symbol),
+            None => new_file_symbol_response(symbol),
         }
     }
 }

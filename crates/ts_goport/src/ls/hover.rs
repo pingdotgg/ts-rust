@@ -150,7 +150,7 @@ impl LanguageService {
                     // shows the icon for whatever `x` actually is (const, function, ...) rather than a
                     // generic alias icon. GetSymbolModifiers already accounts for the alias target itself.
                     let mut icon_symbol = symbol;
-                    if c.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+                    if symbol.flags().intersects(SymbolFlags::ALIAS) {
                         let resolved = c.get_aliased_symbol(symbol);
                         if resolved.is_some() && resolved != symbol {
                             icon_symbol = resolved;
@@ -404,7 +404,7 @@ pub fn documentation_from_signature(
     if signature.is_nil() {
         return String::new();
     }
-    let declaration = c.sig(signature).declaration;
+    let declaration = signature.declaration();
     if declaration.is_nil() {
         return String::new();
     }
@@ -432,7 +432,7 @@ pub fn documentation_from_alias(
     content_format: &lsproto::MarkupKind,
     comment_only: bool,
 ) -> String {
-    if symbol.is_nil() || !c.sym(symbol).flags.intersects(SymbolFlags::ALIAS) {
+    if symbol.is_nil() || !symbol.flags().intersects(SymbolFlags::ALIAS) {
         return String::new();
     }
 
@@ -442,18 +442,18 @@ pub fn documentation_from_alias(
     }
 
     let mut candidates = vec![aliased_symbol];
-    let export_symbol = c.sym(aliased_symbol).export_symbol;
+    let export_symbol = aliased_symbol.export_symbol();
     if export_symbol.is_some() {
         candidates.push(export_symbol);
     }
 
     for candidate in candidates {
-        let value_declaration = c.sym(candidate).value_declaration;
+        let value_declaration = candidate.value_declaration();
         let aliased_declaration = if value_declaration.is_some() {
             value_declaration
         } else {
-            c.sym(candidate)
-                .declarations
+            candidate
+                .declarations()
                 .first()
                 .copied()
                 .unwrap_or(Node::NIL)
@@ -502,8 +502,8 @@ pub fn documentation_from_root_symbols(
         if root_symbol.is_nil() {
             continue;
         }
-        let mut declarations = c.sym(root_symbol).declarations.clone();
-        let value_declaration = c.sym(root_symbol).value_declaration;
+        let mut declarations = root_symbol.declarations();
+        let value_declaration = root_symbol.value_declaration();
         if declarations.is_empty() && value_declaration.is_some() {
             declarations = vec![value_declaration].into();
         }
@@ -815,7 +815,7 @@ impl QuickInfoWriter<'_> {
             self.dpw.borrow_mut().write(&text);
             return;
         }
-        let is_constructor = self.c.sig(sig).flags.intersects(SignatureFlags::CONSTRUCT)
+        let is_constructor = sig.flags().intersects(SignatureFlags::CONSTRUCT)
             && !flags.intersects(TypeFormatFlags::WRITE_CALL_STYLE_SIGNATURE);
         let sig_output = if flags.intersects(TypeFormatFlags::WRITE_ARROW_STYLE_SIGNATURE) {
             if is_constructor {
@@ -895,10 +895,8 @@ impl QuickInfoWriter<'_> {
 
     // Go: ls/hover.go:523 writeModuleImportAttributes (closure)
     fn write_module_import_attributes(&mut self, symbol: SymbolId) {
-        let declaration = self
-            .c
-            .sym(symbol)
-            .declarations
+        let declaration = symbol
+            .declarations()
             .iter()
             .copied()
             .find(|&declaration| {
@@ -978,7 +976,7 @@ impl QuickInfoWriter<'_> {
                 SymbolFlags::NONE,
                 SYMBOL_FORMAT_FLAGS,
             );
-            if self.c.sym(symbol).flags.intersects(SymbolFlags::OPTIONAL) {
+            if symbol.flags().intersects(SymbolFlags::OPTIONAL) {
                 self.dpw.borrow_mut().write_punctuation("?");
             }
             self.write_signature_classified(
@@ -999,7 +997,7 @@ impl QuickInfoWriter<'_> {
                 if i != 0 {
                     self.dpw.borrow_mut().write_punctuation(", ");
                 }
-                let tp_symbol = self.c.ty(tp).symbol;
+                let tp_symbol = tp.symbol();
                 self.write_symbol_classified(
                     tp_symbol,
                     Node::NIL,
@@ -1029,7 +1027,7 @@ impl QuickInfoWriter<'_> {
         // Only offer symbol-level expansion for types that tryExpandSymbol handles:
         // class, interface, enum, namespace/module. For functions/variables/properties,
         // the node builder's probeTypeExpandability detects expandable type components.
-        let symbol_flags = self.c.sym(symbol).flags;
+        let symbol_flags = symbol.flags();
         if !symbol_flags
             .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE | SymbolFlags::NAMESPACE)
         {
@@ -1084,7 +1082,7 @@ impl QuickInfoWriter<'_> {
     // Go: ls/hover.go:661 writeSymbol (closure)
     fn write_symbol(&mut self, symbol: SymbolId) {
         // Recursively write all meanings of alias
-        if self.c.sym(symbol).flags.intersects(SymbolFlags::ALIAS)
+        if symbol.flags().intersects(SymbolFlags::ALIAS)
             && self.visited_aliases.insert(symbol)
         {
             let aliased_symbol = self.c.get_aliased_symbol(symbol);
@@ -1094,7 +1092,7 @@ impl QuickInfoWriter<'_> {
                 self.alias_level -= 1;
             }
         }
-        let symbol_flags = self.c.sym(symbol).flags;
+        let symbol_flags = symbol.flags();
         let mut flags = if self.meaning == SemanticMeaning::VALUE {
             symbol_flags & (SymbolFlags::VALUE | SymbolFlags::SIGNATURE)
         } else if self.meaning == SemanticMeaning::TYPE {
@@ -1121,7 +1119,7 @@ impl QuickInfoWriter<'_> {
                 return;
             }
         }
-        let value_declaration = self.c.sym(symbol).value_declaration;
+        let value_declaration = symbol.value_declaration();
         if flags.intersects(SymbolFlags::PROPERTY)
             && value_declaration.is_some()
             && is_method_declaration(value_declaration)
@@ -1132,10 +1130,8 @@ impl QuickInfoWriter<'_> {
         let node = self.node;
         if flags.intersects(SymbolFlags::VARIABLE | SymbolFlags::PROPERTY | SymbolFlags::ACCESSOR) {
             self.write_new_line();
-            if !self
-                .c
-                .sym(symbol)
-                .check_flags
+            if !symbol
+                .check_flags()
                 .intersects(CheckFlags::INDEX_SYMBOL)
             {
                 if flags.intersects(SymbolFlags::PROPERTY) {
@@ -1168,14 +1164,12 @@ impl QuickInfoWriter<'_> {
                         }
                     }
                 }
-                let symbol_name = self.c.sym(symbol).name.as_str();
-                let symbol_parent = self.c.sym(symbol).parent;
+                let symbol_name = symbol.name().as_str();
+                let symbol_parent = symbol.parent();
                 if symbol_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                     && symbol_parent.is_some()
-                    && self
-                        .c
-                        .sym(symbol_parent)
-                        .flags
+                    && symbol_parent
+                        .flags()
                         .intersects(SymbolFlags::MODULE)
                 {
                     self.dpw.borrow_mut().write("exports");
@@ -1187,7 +1181,7 @@ impl QuickInfoWriter<'_> {
                         SYMBOL_FORMAT_FLAGS,
                     );
                 }
-                if self.c.sym(symbol).flags.intersects(SymbolFlags::OPTIONAL) {
+                if symbol.flags().intersects(SymbolFlags::OPTIONAL) {
                     self.dpw.borrow_mut().write_punctuation("?");
                 }
                 self.dpw.borrow_mut().write_punctuation(": ");
@@ -1208,12 +1202,10 @@ impl QuickInfoWriter<'_> {
                 // Level 0: show just "T", signal canIncreaseVerbosity
                 // Level 1+: show "T extends Constraint" with the constraint expanded at level-1
                 // PORT: Go also tests `vc != nil`; vc is never nil here.
-                let t_symbol = self.c.ty(t).symbol;
+                let t_symbol = t.symbol();
                 if t_symbol.is_some()
-                    && self
-                        .c
-                        .sym(t_symbol)
-                        .flags
+                    && t_symbol
+                        .flags()
                         .intersects(SymbolFlags::TYPE_PARAMETER)
                     && self
                         .c
@@ -1246,9 +1238,8 @@ impl QuickInfoWriter<'_> {
             let declaration = if value_declaration.is_some() {
                 value_declaration
             } else {
-                self.c
-                    .sym(symbol)
-                    .declarations
+                symbol
+                    .declarations()
                     .first()
                     .copied()
                     .unwrap_or(Node::NIL)
@@ -1262,9 +1253,9 @@ impl QuickInfoWriter<'_> {
             self.dpw.borrow_mut().write_punctuation(") ");
             let t = self.c.get_type_of_symbol_exported(symbol);
             self.write_type_classified(t, container, TYPE_FORMAT_FLAGS);
-            if self.c.ty(t).flags.intersects(TypeFlags::LITERAL) {
+            if t.flags().intersects(TypeFlags::LITERAL) {
                 self.dpw.borrow_mut().write_operator(" = ");
-                let literal = self.c.ty(t).as_literal_type().string();
+                let literal = t.as_literal_type().string();
                 self.dpw.borrow_mut().write_literal(&literal);
             }
             self.set_declaration(value_declaration);
@@ -1276,7 +1267,7 @@ impl QuickInfoWriter<'_> {
                 && (is_function_like_declaration(node.parent())
                     || is_method_signature_declaration(node.parent()))
                 && node.parent().name() == node
-                && self.c.sym(symbol).declarations.contains(&node.parent())
+                && symbol.declarations().contains(&node.parent())
             {
                 self.set_declaration(node.parent());
                 let signatures = vec![
@@ -1288,7 +1279,7 @@ impl QuickInfoWriter<'_> {
                 let signatures =
                     get_signatures_at_location(self.c, symbol, SignatureKind::CALL, node);
                 if signatures.len() == 1 {
-                    let d = self.c.sig(signatures[0]).declaration;
+                    let d = signatures[0].declaration();
                     if d.is_some() && !d.flags().intersects(NodeFlags::JS_DOC) {
                         self.set_declaration(d);
                     }
@@ -1320,7 +1311,7 @@ impl QuickInfoWriter<'_> {
                         get_signatures_at_location(self.c, symbol, SignatureKind::CONSTRUCT, node);
                 }
                 if signatures.len() == 1 {
-                    let d = self.c.sig(signatures[0]).declaration;
+                    let d = signatures[0].declaration();
                     if d.is_some() && !d.flags().intersects(NodeFlags::JS_DOC) {
                         self.set_declaration(d);
                     }
@@ -1329,7 +1320,6 @@ impl QuickInfoWriter<'_> {
                     self.write_new_line();
                     if flags.intersects(SymbolFlags::CLASS) {
                         let class_expression = get_declaration_of_kind(
-                            &self.c.symbols,
                             symbol,
                             SyntaxKind::ClassExpression,
                         );
@@ -1341,10 +1331,8 @@ impl QuickInfoWriter<'_> {
                         }
                         if !self.try_expand_symbol(symbol, flags) {
                             if class_expression.is_nil() {
-                                if self
-                                    .c
-                                    .sym(symbol)
-                                    .declarations
+                                if symbol
+                                    .declarations()
                                     .iter()
                                     .any(|&d| is_class_declaration(d) && has_abstract_modifier(d))
                                 {
@@ -1359,9 +1347,7 @@ impl QuickInfoWriter<'_> {
                                 SYMBOL_FORMAT_FLAGS,
                             );
                             let declared_type = self.c.get_declared_type_of_symbol_exported(symbol);
-                            let params = self
-                                .c
-                                .ty(declared_type)
+                            let params = declared_type
                                 .as_interface_type()
                                 .local_type_parameters()
                                 .to_vec();
@@ -1376,9 +1362,7 @@ impl QuickInfoWriter<'_> {
                             SYMBOL_FORMAT_FLAGS,
                         );
                         let declared_type = self.c.get_declared_type_of_symbol_exported(symbol);
-                        let params = self
-                            .c
-                            .ty(declared_type)
+                        let params = declared_type
                             .as_interface_type()
                             .local_type_parameters()
                             .to_vec();
@@ -1389,10 +1373,8 @@ impl QuickInfoWriter<'_> {
             if flags.intersects(SymbolFlags::CLASS) {
                 self.set_declaration(value_declaration);
             } else {
-                let declaration = self
-                    .c
-                    .sym(symbol)
-                    .declarations
+                let declaration = symbol
+                    .declarations()
                     .iter()
                     .copied()
                     .find(|&d| is_interface_declaration(d))
@@ -1403,10 +1385,8 @@ impl QuickInfoWriter<'_> {
         if flags.intersects(SymbolFlags::ENUM) {
             self.write_new_line();
             if !self.try_expand_symbol(symbol, flags) {
-                if self
-                    .c
-                    .sym(symbol)
-                    .declarations
+                if symbol
+                    .declarations()
                     .iter()
                     .any(|&d| is_enum_declaration(d) && is_enum_const(d))
                 {
@@ -1420,10 +1400,8 @@ impl QuickInfoWriter<'_> {
                     SYMBOL_FORMAT_FLAGS,
                 );
             }
-            let declaration = self
-                .c
-                .sym(symbol)
-                .declarations
+            let declaration = symbol
+                .declarations()
                 .iter()
                 .copied()
                 .find(|&d| is_enum_declaration(d))
@@ -1448,10 +1426,8 @@ impl QuickInfoWriter<'_> {
                 );
                 self.write_module_import_attributes(symbol);
             }
-            let declaration = self
-                .c
-                .sym(symbol)
-                .declarations
+            let declaration = symbol
+                .declarations()
                 .iter()
                 .copied()
                 .find(|&d| is_module_declaration(d))
@@ -1479,7 +1455,7 @@ impl QuickInfoWriter<'_> {
                 self.write_type_classified(cons, container, TYPE_FORMAT_FLAGS);
             }
             // Show context: "in ClassName<T>" or "in funcName<T>(...)"
-            let symbol_parent = self.c.sym(symbol).parent;
+            let symbol_parent = symbol.parent();
             if symbol_parent.is_some() {
                 // Class/Interface type parameter
                 self.dpw.borrow_mut().write_keyword(" in ");
@@ -1492,10 +1468,8 @@ impl QuickInfoWriter<'_> {
                 let parent_type = self.c.get_declared_type_of_symbol_exported(symbol_parent);
                 // PORT: Go `AsInterfaceType()` returns nil for other types; the
                 // Option form of the accessor keeps that test.
-                let parent_params = self
-                    .c
-                    .ty(parent_type)
-                    .data
+                let parent_params = parent_type
+                    .data()
                     .as_interface_type()
                     .map(|parent_interface| parent_interface.local_type_parameters().to_vec());
                 if let Some(parent_params) = parent_params {
@@ -1504,7 +1478,7 @@ impl QuickInfoWriter<'_> {
             } else {
                 // Method/function type parameter
                 let decl =
-                    get_declaration_of_kind(&self.c.symbols, symbol, SyntaxKind::TypeParameter);
+                    get_declaration_of_kind(symbol, SyntaxKind::TypeParameter);
                 if decl.is_some() && decl.parent().is_some() {
                     let declaration = decl.parent();
                     if is_function_like(declaration) {
@@ -1547,10 +1521,8 @@ impl QuickInfoWriter<'_> {
                     }
                 }
             }
-            let declaration = self
-                .c
-                .sym(symbol)
-                .declarations
+            let declaration = symbol
+                .declarations()
                 .iter()
                 .copied()
                 .find(|&d| is_type_parameter_declaration(d))
@@ -1575,10 +1547,8 @@ impl QuickInfoWriter<'_> {
                 container,
                 TYPE_FORMAT_FLAGS | TypeFormatFlags::IN_TYPE_ALIAS,
             );
-            let declaration = self
-                .c
-                .sym(symbol)
-                .declarations
+            let declaration = symbol
+                .declarations()
                 .iter()
                 .copied()
                 .find(|&d| is_type_or_js_type_alias_declaration(d))
@@ -1727,7 +1697,7 @@ pub fn get_signatures_at_location(
     let t = c.remove_missing_or_undefined_type_exported(type_of_symbol);
     let signatures = c.get_signatures_of_type_exported(t, kind);
     if signatures.len() > 1
-        || signatures.len() == 1 && !c.sig(signatures[0]).type_parameters.is_empty()
+        || signatures.len() == 1 && !signatures[0].type_parameters().is_empty()
     {
         let call_node = get_call_or_new_expression(node);
         if call_node.is_some() {

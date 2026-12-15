@@ -1048,10 +1048,10 @@ pub fn get_node_id(node: Node) -> u64 {
 // than R229's; a new id is given out of line (`give_symbol_id`), so its
 // log call holds no register of this path (a log call between the read and
 // the store of the id cell cost hono 0.007% instructions, a flag 0.004%).
-pub fn get_symbol_id(symbols: &SymbolArena, symbol: SymbolId) -> u64 {
-    match known_symbol_id(symbols, symbol) {
+pub fn get_symbol_id( symbol: SymbolId) -> u64 {
+    match known_symbol_id(symbol) {
         Some(id) => id,
-        None => give_symbol_id(symbols, symbol),
+        None => give_symbol_id(symbol),
     }
 }
 
@@ -1059,7 +1059,7 @@ pub fn get_symbol_id(symbols: &SymbolArena, symbol: SymbolId) -> u64 {
 // PERF: `borrow_mut`, as the give path: a shared `borrow` takes 3 more
 // instructions.
 #[inline(always)]
-fn known_symbol_id(symbols: &SymbolArena, symbol: SymbolId) -> Option<u64> {
+fn known_symbol_id( symbol: SymbolId) -> Option<u64> {
     let slot = symbols.id_slot(symbol);
     let place = slot.place as usize;
     if slot.key == 0 {
@@ -1074,9 +1074,9 @@ fn known_symbol_id(symbols: &SymbolArena, symbol: SymbolId) -> Option<u64> {
 /// a new one (`log_global_id`).
 #[cold]
 #[inline(never)]
-fn give_symbol_id(symbols: &SymbolArena, symbol: SymbolId) -> u64 {
+fn give_symbol_id( symbol: SymbolId) -> u64 {
     let mut given = false;
-    let id = symbol_id_or(symbols, symbol, || {
+    let id = symbol_id_or(symbol, || {
         given = true;
         next_global_id()
     });
@@ -1088,7 +1088,7 @@ fn give_symbol_id(symbols: &SymbolArena, symbol: SymbolId) -> u64 {
 
 /// The id of `symbol`, assigned now by `give` when it has none.
 #[inline(always)]
-fn symbol_id_or(symbols: &SymbolArena, symbol: SymbolId, give: impl FnOnce() -> u64) -> u64 {
+fn symbol_id_or( symbol: SymbolId, give: impl FnOnce() -> u64) -> u64 {
     let slot = symbols.id_slot(symbol);
     let place = slot.place as usize;
     if slot.key == 0 {
@@ -1123,8 +1123,8 @@ impl SymbolIdGenerator {
     // into `ValueSymbolLinkStore::insert_new_by_id`, the path was split into
     // 3 calls (hono +0.6% instructions).
     #[inline(never)]
-    pub fn get_symbol_id(&self, symbols: &SymbolArena, symbol: SymbolId) -> u64 {
-        symbol_id_or(symbols, symbol, || self.next_id())
+    pub fn get_symbol_id(&self, symbol: SymbolId) -> u64 {
+        symbol_id_or(symbol, || self.next_id())
     }
 
     /// The next block id, from a new block when the last one is used up.
@@ -1169,26 +1169,26 @@ impl SymbolIdGenerator {
 // Go: ast/utilities.go:95 GetSymbolTable
 // PORT: Go takes `*SymbolTable` and allocates the map in place. The arena
 // must be mutable to allocate a table.
-pub fn get_symbol_table(symbols: &mut SymbolArena, data: &mut SymbolTable) -> SymbolTable {
+pub fn get_symbol_table(heap: &Bump, data: &mut SymbolTable) -> SymbolTable {
     if data.is_nil() {
-        *data = symbols.new_table();
+        *data = SymbolTable::new(heap);
     }
     *data
 }
 
 // Go: ast/utilities.go:102 GetMembers
-pub fn get_members(symbols: &mut SymbolArena, symbol: SymbolId) -> SymbolTable {
-    let mut members = symbols.sym(symbol).members;
-    let table = get_symbol_table(symbols, &mut members);
-    symbols.sym_mut(symbol).members = members;
+pub fn get_members(heap: &Bump, symbol: SymbolId) -> SymbolTable {
+    let mut members = symbol.members();
+    let table = get_symbol_table(heap, &mut members);
+    symbol.set_members(members);
     table
 }
 
 // Go: ast/utilities.go:106 GetExports
-pub fn get_exports(symbols: &mut SymbolArena, symbol: SymbolId) -> SymbolTable {
-    let mut exports = symbols.sym(symbol).exports;
-    let table = get_symbol_table(symbols, &mut exports);
-    symbols.sym_mut(symbol).exports = exports;
+pub fn get_exports(heap: &Bump, symbol: SymbolId) -> SymbolTable {
+    let mut exports = symbol.exports();
+    let table = get_symbol_table(heap, &mut exports);
+    symbol.set_exports(exports);
     table
 }
 
@@ -1198,13 +1198,13 @@ pub fn get_exports(symbols: &mut SymbolArena, symbol: SymbolId) -> SymbolTable {
 // mutable per-node bind data of the file it is binding, indexed by
 // `NodeId::index()`.
 pub fn get_locals(
-    symbols: &mut SymbolArena,
+    heap: &Bump,
     node_bind: &mut [NodeBindData],
     container: Node,
 ) -> SymbolTable {
     let index = container.node_id().index();
     let mut locals = node_bind[index].locals;
-    let table = get_symbol_table(symbols, &mut locals);
+    let table = get_symbol_table(heap, &mut locals);
     node_bind[index].locals = locals;
     table
 }
@@ -2562,7 +2562,7 @@ mod symbol_id_tests {
         assert_eq!(first.symbol_at_slot(second.id_slot(later)), None);
         first.catch_up(&binder, &[]);
         assert_eq!(first.symbol_at_slot(second.id_slot(later)), Some(later));
-        assert_eq!(first.sym(later).name.as_str(), "later");
+        assert_eq!(later.name().as_str(), "later");
         assert_eq!(get_symbol_id(&first, later), id_later);
         assert_eq!(get_symbol_id(&first, own_first), id_own_first);
 
@@ -2589,7 +2589,7 @@ mod symbol_id_tests {
         let own = first.new_symbol(SymbolFlags::TRANSIENT, "own");
 
         let origin = first.id_slot(own);
-        let shadow = second.push_shadow(first.sym(own).clone(), origin);
+        let shadow = second.push_shadow(own.clone(), origin);
         assert_eq!(second.symbol_at_slot(origin), Some(shadow));
         assert_eq!(first.symbol_at_slot(second.id_slot(shadow)), Some(own));
         let id = get_symbol_id(&second, shadow);
@@ -2598,7 +2598,7 @@ mod symbol_id_tests {
         let lineage = second.id_slot(later);
         assert_eq!(lineage.key, 0, "a binder symbol has the shared slot");
         assert_eq!(first.symbol_at_slot(lineage), None);
-        let shadow_later = first.push_shadow(second.sym(later).clone(), lineage);
+        let shadow_later = first.push_shadow(later.clone(), lineage);
         assert_eq!(
             get_symbol_id(&first, shadow_later),
             get_symbol_id(&binder, later)

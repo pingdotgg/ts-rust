@@ -49,8 +49,8 @@ impl Checker {
         if symbol.is_nil() {
             return t;
         }
-        let class_symbol = self.sym(symbol).parent;
-        let value_declaration = self.sym(symbol).value_declaration;
+        let class_symbol = symbol.parent();
+        let value_declaration = symbol.value_declaration();
         let target_type = if has_static_modifier(value_declaration) {
             self.get_type_of_symbol(class_symbol)
         } else {
@@ -90,7 +90,7 @@ impl Checker {
                 let record = self.get_type_alias_instantiation(
                     record_symbol,
                     &[name_type, unknown_type],
-                    None,
+                    TypeAliasId::NIL,
                 );
                 return self.get_intersection_type(&[t, record]);
             }
@@ -107,8 +107,8 @@ impl Checker {
     ) -> bool {
         let prop = self.get_property_of_type(t, prop_name);
         if prop.is_some() {
-            return self.sym(prop).flags.intersects(SymbolFlags::OPTIONAL)
-                || self.sym(prop).check_flags.intersects(CheckFlags::PARTIAL)
+            return prop.flags().intersects(SymbolFlags::OPTIONAL)
+                || prop.check_flags().intersects(CheckFlags::PARTIAL)
                 || assume_true;
         }
         self.get_applicable_index_info_for_name(t, prop_name)
@@ -147,12 +147,12 @@ impl Checker {
         // Note that we include any and unknown in the exclusion test because their domain includes null and undefined.
         let remove_nullable = equals_operator != assume_true
             && self.every_type(value_type, &mut |c: &mut Checker, t: TypeId| {
-                c.ty(t).flags.intersects(nullable_flags)
+                t.flags().intersects(nullable_flags)
             })
             || equals_operator == assume_true
                 && self.every_type(value_type, &mut |c: &mut Checker, t: TypeId| {
-                    !c.ty(t)
-                        .flags
+                    !t
+                        .flags()
                         .intersects(TypeFlags::ANY_OR_UNKNOWN | nullable_flags)
                 });
         if remove_nullable {
@@ -188,8 +188,8 @@ impl Checker {
                         t,
                         &data,
                         &mut |c: &mut Checker, t: TypeId| {
-                            !c.ty(t)
-                                .flags
+                            !t
+                                .flags()
                                 .intersects(TypeFlags::UNDEFINED | TypeFlags::NEVER)
                         },
                     );
@@ -200,8 +200,8 @@ impl Checker {
                         t,
                         &data,
                         &mut |c: &mut Checker, t: TypeId| {
-                            !(c.ty(t).flags.intersects(TypeFlags::NEVER)
-                                || c.ty(t).flags.intersects(TypeFlags::STRING_LITERAL)
+                            !(t.flags().intersects(TypeFlags::NEVER)
+                                || t.flags().intersects(TypeFlags::STRING_LITERAL)
                                     && c.get_string_literal_value_ref(t) == "undefined")
                         },
                     );
@@ -234,10 +234,10 @@ impl Checker {
         let never_type = self.never_type;
         let has_default_clause =
             data.clause_start == data.clause_end || clause_types.contains(&never_type);
-        if self.ty(t).flags.intersects(TypeFlags::UNKNOWN) && !has_default_clause {
+        if t.flags().intersects(TypeFlags::UNKNOWN) && !has_default_clause {
             let mut ground_clause_types: Option<Vec<TypeId>> = None;
             for (i, &s) in clause_types.iter().enumerate() {
-                let s_flags = self.ty(s).flags;
+                let s_flags = s.flags();
                 if s_flags.intersects(TypeFlags::PRIMITIVE | TypeFlags::NON_PRIMITIVE) {
                     if let Some(ground) = ground_clause_types.as_mut() {
                         ground.push(s);
@@ -262,16 +262,14 @@ impl Checker {
         }
         let discriminant_type = self.get_union_type(&clause_types);
         let mut case_type = TypeId::NIL;
-        if self
-            .ty(discriminant_type)
-            .flags
+        if discriminant_type
+            .flags()
             .intersects(TypeFlags::NEVER)
         {
             case_type = self.never_type;
         } else {
-            if self
-                .ty(discriminant_type)
-                .flags
+            if discriminant_type
+                .flags()
                 .intersects(TypeFlags::PRIMITIVE)
                 && self.is_uniform_union_type(t)
             {
@@ -295,7 +293,7 @@ impl Checker {
                 return true;
             }
             let mut u = c.undefined_type;
-            if !c.ty(t).flags.intersects(TypeFlags::UNDEFINED) {
+            if !t.flags().intersects(TypeFlags::UNDEFINED) {
                 let unit = c.extract_unit_type(t);
                 u = c.get_regular_type_of_literal_type(unit);
             }
@@ -303,7 +301,7 @@ impl Checker {
                 .iter()
                 .any(|&st| c.is_unit_type(st) && c.are_types_comparable(st, u))
         });
-        if self.ty(case_type).flags.intersects(TypeFlags::NEVER) {
+        if case_type.flags().intersects(TypeFlags::NEVER) {
             return default_type;
         }
         self.get_union_type(&[case_type, default_type])
@@ -443,7 +441,7 @@ impl Checker {
         access: Node,
         data: &FlowSwitchClauseData,
     ) -> TypeId {
-        if data.clause_start < data.clause_end && self.ty(t).flags.intersects(TypeFlags::UNION) {
+        if data.clause_start < data.clause_end && t.flags().intersects(TypeFlags::UNION) {
             let (accessed_name, _) = self.get_accessed_property_name(access);
             if !accessed_name.is_empty() && self.get_key_property_name(t) == accessed_name {
                 let clause_types: Vec<TypeId> = self.get_switch_clause_types(data.switch_statement)
@@ -526,7 +524,7 @@ impl Checker {
             // If the bypass flow contributes a type we haven't seen yet and the switch statement
             // isn't exhaustive, process the bypass flow type. Since exhaustiveness checks increase
             // the risk of circularities, we only want to perform them when they make a difference.
-            if !self.ty(flow_type.t).flags.intersects(TypeFlags::NEVER)
+            if !flow_type.t.flags().intersects(TypeFlags::NEVER)
                 && !self.antecedent_types[antecedent_start..].contains(&flow_type.t)
                 && !self.is_exhaustive_switch_statement(
                     bypass_flow
@@ -589,12 +587,12 @@ impl Checker {
         for &t in types {
             finalized.push(self.finalize_evolving_array_type(t));
         }
-        let union = self.get_union_type_ex(&finalized, subtype_reduction, None, TypeId::NIL);
+        let union = self.get_union_type_ex(&finalized, subtype_reduction, TypeAliasId::NIL, TypeId::NIL);
         let result = self.recombine_unknown_type(union);
         let declared_type = f.declared_type;
         if result != declared_type
-            && (self.ty(result).flags & self.ty(declared_type).flags).intersects(TypeFlags::UNION)
-            && self.ty(result).types() == self.ty(declared_type).types()
+            && (result.flags() & declared_type.flags()).intersects(TypeFlags::UNION)
+            && result.types() == declared_type.types()
         {
             return declared_type;
         }
@@ -756,9 +754,8 @@ impl Checker {
             let candidate = self.get_reference_candidate(expr);
             if self.is_matching_flow_reference(f, candidate) {
                 let flow_type = self.get_type_at_flow_node(f, flow_node.antecedent);
-                if self
-                    .ty(flow_type.t)
-                    .object_flags
+                if flow_type.t
+                    .object_flags()
                     .intersects(ObjectFlags::EVOLVING_ARRAY)
                 {
                     let mut evolved_type = flow_type.t;
@@ -797,15 +794,15 @@ impl Checker {
         // a discriminant property. In cases where the computed type isn't a subset, e.g because of a preceding type
         // predicate narrowing, we use the actual computed type.
         let declared_type = f.declared_type;
-        if self.ty(declared_type).flags.intersects(TypeFlags::UNION)
-            || self.ty(computed_type).flags.intersects(TypeFlags::UNION)
+        if declared_type.flags().intersects(TypeFlags::UNION)
+            || computed_type.flags().intersects(TypeFlags::UNION)
         {
             let access = self.get_candidate_discriminant_property_access(f, expr);
             if access.is_some() {
                 let (name, ok) = self.get_accessed_property_name(access);
                 if ok {
                     let mut t = computed_type;
-                    if self.ty(declared_type).flags.intersects(TypeFlags::UNION)
+                    if declared_type.flags().intersects(TypeFlags::UNION)
                         && self.is_type_subset_of(computed_type, declared_type)
                     {
                         t = declared_type;
@@ -844,7 +841,7 @@ impl Checker {
             if is_identifier(expr) {
                 let symbol = self.get_resolved_symbol(expr);
                 let export_symbol = self.get_export_symbol_of_value_symbol_if_exported(symbol);
-                let declaration = self.sym(export_symbol).value_declaration;
+                let declaration = export_symbol.value_declaration();
                 if declaration.is_some()
                     && (is_binding_element(declaration) || is_parameter_declaration(declaration))
                     && reference == declaration.parent()
@@ -862,7 +859,7 @@ impl Checker {
         } else if is_identifier(expr) {
             let symbol = self.get_resolved_symbol(expr);
             if self.is_constant_variable(symbol) {
-                let declaration = self.sym(symbol).value_declaration;
+                let declaration = symbol.value_declaration();
                 let mut initializer = get_candidate_variable_declaration_initializer(declaration);
                 // Given 'const x = obj.kind', allow 'x' as an alias for 'obj.kind'
                 if initializer.is_some()
@@ -909,14 +906,14 @@ impl Checker {
     pub fn get_evolving_array_type(&mut self, element_type: TypeId) -> TypeId {
         let key = CachedTypeKey {
             kind: CachedTypeKind::EVOLVING_ARRAY_TYPE,
-            type_id: self.ty(element_type).id,
+            type_id: element_type.id(),
         };
         let mut result = self.cached_types.get(&key).copied().unwrap_or_default();
         if result.is_nil() {
             result = self.new_object_type(ObjectFlags::EVOLVING_ARRAY, SymbolId::NIL);
-            self.ty_mut(result)
-                .as_evolving_array_type_mut()
-                .element_type = element_type;
+            result
+                .as_evolving_array_type()
+                .set_element_type(element_type);
             self.cached_types.insert(key, result);
         }
         result
@@ -924,12 +921,11 @@ impl Checker {
 
     // Go: checker/flow.go:1520 getElementTypeOfEvolvingArrayType
     pub fn get_element_type_of_evolving_array_type(&mut self, t: TypeId) -> TypeId {
-        if self
-            .ty(t)
-            .object_flags
+        if t
+            .object_flags()
             .intersects(ObjectFlags::EVOLVING_ARRAY)
         {
-            return self.ty(t).as_evolving_array_type().element_type;
+            return t.as_evolving_array_type().element_type();
         }
         self.never_type
     }
@@ -939,10 +935,9 @@ impl Checker {
     pub fn is_evolving_array_type_list(&self, types: &[TypeId]) -> bool {
         let mut has_evolving_array_type = false;
         for &t in types {
-            if !self.ty(t).flags.intersects(TypeFlags::NEVER) {
-                if !self
-                    .ty(t)
-                    .object_flags
+            if !t.flags().intersects(TypeFlags::NEVER) {
+                if !t
+                    .object_flags()
                     .intersects(ObjectFlags::EVOLVING_ARRAY)
                 {
                     return false;
@@ -998,10 +993,9 @@ impl Checker {
         let context_free = self.get_context_free_type_of_expression(node);
         let base = self.get_base_type_of_literal_type(context_free);
         let new_element_type = self.get_regular_type_of_object_literal(base);
-        let element_type = self
-            .ty(evolving_array_type)
+        let element_type = evolving_array_type
             .as_evolving_array_type()
-            .element_type;
+            .element_type();
         if self.is_type_subset_of(new_element_type, element_type) {
             return evolving_array_type;
         }
@@ -1011,9 +1005,8 @@ impl Checker {
 
     // Go: checker/flow.go:1566 finalizeEvolvingArrayType
     pub fn finalize_evolving_array_type(&mut self, t: TypeId) -> TypeId {
-        if self
-            .ty(t)
-            .object_flags
+        if t
+            .object_flags()
             .intersects(ObjectFlags::EVOLVING_ARRAY)
         {
             return self.get_final_array_type(t);
@@ -1024,28 +1017,27 @@ impl Checker {
     // Go: checker/flow.go:1573 getFinalArrayType
     // PORT: Go takes `*EvolvingArrayType`; this takes the evolving array `TypeId`.
     pub fn get_final_array_type(&mut self, t: TypeId) -> TypeId {
-        if self
-            .ty(t)
+        if t
             .as_evolving_array_type()
-            .final_array_type
+            .final_array_type()
             .is_nil()
         {
-            let element_type = self.ty(t).as_evolving_array_type().element_type;
+            let element_type = t.as_evolving_array_type().element_type();
             let final_array_type = self.create_final_array_type(element_type);
-            self.ty_mut(t).as_evolving_array_type_mut().final_array_type = final_array_type;
+            t.as_evolving_array_type().set_final_array_type(final_array_type);
         }
-        self.ty(t).as_evolving_array_type().final_array_type
+        t.as_evolving_array_type().final_array_type()
     }
 
     // Go: checker/flow.go:1580 createFinalArrayType
     pub fn create_final_array_type(&mut self, element_type: TypeId) -> TypeId {
-        let flags = self.ty(element_type).flags;
+        let flags = element_type.flags();
         if flags.intersects(TypeFlags::NEVER) {
             return self.auto_array_type;
         }
         if flags.intersects(TypeFlags::UNION) {
-            let types = self.ty(element_type).types_list();
-            let union = self.get_union_type_ex(&types, UnionReduction::SUBTYPE, None, TypeId::NIL);
+            let types = element_type.types();
+            let union = self.get_union_type_ex(&types, UnionReduction::SUBTYPE, TypeAliasId::NIL, TypeId::NIL);
             return self.create_array_type(union);
         }
         self.create_array_type(element_type)
@@ -1133,7 +1125,7 @@ impl Checker {
             && !memo.this_in_type_query
             && memo.export.is_some()
             && memo.export_merge_version == self.merge_version
-            && !self.sym(memo.export).declarations.contains(&target);
+            && !memo.export.declarations().contains(&target);
         debug_assert!(!says_no || self.merge_rule_holds(memo.export, target));
         says_no
     }
@@ -1179,7 +1171,7 @@ impl Checker {
         let symbol = target.symbol();
         symbol.is_nil()
             || self.get_merged_symbol(symbol) != export_symbol
-            || self.sym(export_symbol).declarations.contains(&target)
+            || export_symbol.declarations().contains(&target)
     }
 
     /// `is_matching_reference` for a caller that has read `target_kind`
@@ -1280,7 +1272,7 @@ impl Checker {
                     // false with no read of its symbol and no merge lookup.
                     // Debug builds check the rule (`merge_rule_holds`).
                     if export_symbol.is_some()
-                        && !self.sym(export_symbol).declarations.contains(&target)
+                        && !export_symbol.declarations().contains(&target)
                     {
                         debug_assert!(self.merge_rule_holds(export_symbol, target));
                         return false;
@@ -1541,7 +1533,7 @@ impl Checker {
                     if symbol == self.unknown_symbol {
                         return false;
                     }
-                    b.write_symbol(&self.symbols, symbol);
+                    b.write_symbol(symbol);
                 }
                 b.write_byte(b':');
                 b.write_type(declared_type);
@@ -1610,7 +1602,7 @@ impl Checker {
                             return false;
                         }
                         b.write_string(".@");
-                        b.write_symbol(&self.symbols, symbol);
+                        b.write_symbol(symbol);
                         return true;
                     }
                 }
@@ -1693,11 +1685,11 @@ impl Checker {
         );
         if symbol.is_nil()
             || !(self.is_constant_variable(symbol)
-                || self.sym(symbol).flags.intersects(SymbolFlags::ENUM_MEMBER))
+                || symbol.flags().intersects(SymbolFlags::ENUM_MEMBER))
         {
             return (Cow::Borrowed(""), false);
         }
-        let declaration = self.sym(symbol).value_declaration;
+        let declaration = symbol.value_declaration();
         if declaration.is_nil() {
             return (Cow::Borrowed(""), false);
         }
@@ -1736,16 +1728,15 @@ impl Checker {
 // exists (Go method `(*Checker).tryGetNameFromType`, checker.go:19158, which
 // behaves differently). This stays a free function that takes the checker.
 pub fn try_get_name_from_type(c: &Checker, t: TypeId) -> (String, bool) {
-    let flags = c.ty(t).flags;
+    let flags = t.flags();
     if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
-        return (c.ty(t).as_unique_es_symbol_type().name.clone(), true);
+        return (t.as_unique_es_symbol_type().name(), true);
     }
     if flags.intersects(TypeFlags::STRING_OR_NUMBER_LITERAL) {
         // PORT: Go passes the `any` value; a nil value panics in `AnyToString`.
-        let value = c
-            .ty(t)
+        let value = t
             .as_literal_type()
-            .value
+            .literal_value()
             .as_ref()
             .expect("Unhandled case in AnyToString");
         return (any_to_string(value), true);
@@ -1778,15 +1769,13 @@ impl Checker {
     // Go: checker/flow.go:1806 getLiteralPropertyNameText
     pub fn get_literal_property_name_text(&mut self, name: Node) -> (Cow<'static, str>, bool) {
         let t = self.get_literal_type_from_property_name(name);
-        if self
-            .ty(t)
-            .flags
+        if t
+            .flags()
             .intersects(TypeFlags::STRING_LITERAL | TypeFlags::NUMBER_LITERAL)
         {
-            let value = self
-                .ty(t)
+            let value = t
                 .as_literal_type()
-                .value
+                .literal_value()
                 .as_ref()
                 .expect("Unhandled case in AnyToString");
             // PERF: an identifier or string literal name gives a string literal
@@ -1821,7 +1810,7 @@ impl Checker {
                         || self.is_parameter_or_mutable_local_variable(symbol)
                             && !self.is_symbol_assigned(symbol)
                         || {
-                            let value_declaration = self.sym(symbol).value_declaration;
+                            let value_declaration = symbol.value_declaration();
                             value_declaration.is_some() && is_function_expression(value_declaration)
                         };
                 }

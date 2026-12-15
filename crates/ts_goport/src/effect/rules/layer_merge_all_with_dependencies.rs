@@ -132,9 +132,7 @@ fn analyze_layer_merge_all_call(
 
         // Filter out never types and pass-through types
         for provided_type in provided_members {
-            if tp
-                .checker
-                .ty(provided_type)
+            if provided_type
                 .flags()
                 .intersects(TypeFlags::NEVER)
             {

@@ -329,8 +329,8 @@ pub fn api_stability_symbol_visit_key(c: &Checker, symbol: SymbolId) -> String {
     if symbol.is_nil() {
         return String::new();
     }
-    let name = c.sym(symbol).name.as_str();
-    for &declaration in c.sym(symbol).declarations.iter() {
+    let name = symbol.name().as_str();
+    for &declaration in symbol.declarations().iter() {
         if declaration.is_some() {
             return format!("{}@{}", name, api_stability_node_visit_key(declaration));
         }
@@ -345,25 +345,25 @@ pub fn api_stability_symbol_visit_key(c: &Checker, symbol: SymbolId) -> String {
 pub fn api_stability_type_visit_key(c: &Checker, key: &ApiStabilityTypeKey) -> String {
     let mut name = String::new();
     if key.t.is_some() {
-        let symbol = c.ty(key.t).symbol();
+        let symbol = key.t.symbol();
         if symbol.is_some() {
-            name = c.sym(symbol).name.to_string();
+            name = symbol.name().to_string();
         }
         if name.is_empty()
-            && let Some(alias) = c.ty(key.t).alias()
+            && let alias = key.t.alias()
             && alias.symbol().is_some()
         {
-            name = c.sym(alias.symbol()).name.to_string();
+            name = alias.symbol().name().to_string();
         }
         if name.is_empty()
-            && c.ty(key.t)
+            && key.t
                 .object_flags()
                 .intersects(ObjectFlags::REFERENCE)
-            && c.ty(key.t).target().is_some()
+            && key.t.target().is_some()
         {
-            let symbol = c.ty(c.ty(key.t).target()).symbol();
+            let symbol = key.t.target().symbol();
             if symbol.is_some() {
-                name = c.sym(symbol).name.to_string();
+                name = symbol.name().to_string();
             }
         }
     }
@@ -381,7 +381,7 @@ pub fn api_stability_signature_visit_key(c: &Checker, key: &ApiStabilitySignatur
     if raw.is_nil() {
         return String::new();
     }
-    api_stability_node_visit_key(c.sig(raw).declaration())
+    api_stability_node_visit_key(raw.declaration())
 }
 
 impl ApiStabilityAnalysis {
@@ -803,14 +803,14 @@ impl ApiStabilityAnalysis {
     ) -> ApiStabilitySurface {
         let mut surface = new_api_stability_surface();
         let empty = ApiStabilitySubstitution::default();
-        let flags = tp.checker.sym(symbol).flags;
+        let flags = symbol.flags();
         let mut handled = false;
 
         // A default (or `export =`) assignment of an inline expression has no alias
         // target. The expression's represented checker type is the public surface;
         // it is materialized lazily when the checker has not computed it yet,
         // unless the expression would expand a recursive alias.
-        let declarations: Vec<Node> = tp.checker.sym(symbol).declarations.to_vec();
+        let declarations: Vec<Node> = symbol.declarations().to_vec();
         for declaration in declarations {
             if declaration.is_nil() || declaration.kind() != SyntaxKind::ExportAssignment {
                 continue;
@@ -872,7 +872,7 @@ impl ApiStabilityAnalysis {
         }
 
         if !handled {
-            let declarations: Vec<Node> = tp.checker.sym(symbol).declarations.to_vec();
+            let declarations: Vec<Node> = symbol.declarations().to_vec();
             for declaration in declarations {
                 let annotation = self.declaration_annotation_node(declaration);
                 self.collect_declared_tag_surface(tp, &mut surface, annotation);
@@ -883,7 +883,7 @@ impl ApiStabilityAnalysis {
         // Erased alias provenance: pair each declaration's annotation nodes with
         // the represented type the checker recorded for its annotation. The walk
         // only records alias symbols that survive in the represented component.
-        let declarations: Vec<Node> = tp.checker.sym(symbol).declarations.to_vec();
+        let declarations: Vec<Node> = symbol.declarations().to_vec();
         for declaration in declarations {
             if declaration.is_nil() || api_stability_has_function_like_data(declaration) {
                 continue;
@@ -1044,7 +1044,7 @@ impl ApiStabilityAnalysis {
     /// is bounded. It is only called for symbols with a value side, so a type-only
     /// export is never forced into a value lookup.
     pub fn value_type_of_symbol(&mut self, tp: &mut TypeParser<'_>, symbol: SymbolId) -> TypeId {
-        if symbol.is_nil() || !tp.checker.sym(symbol).flags.intersects(SymbolFlags::VALUE) {
+        if symbol.is_nil() || !symbol.flags().intersects(SymbolFlags::VALUE) {
             return TypeId::NIL;
         }
         self.type_of_symbol_safely(tp, symbol)
@@ -1259,7 +1259,7 @@ impl ApiStabilityAnalysis {
         // new, which terminates recursive aliases such as `Deep<T>` without
         // evaluating them.
         let mut deferred_alias_key = None;
-        if let Some(alias) = tp.checker.ty(t).alias() {
+        if let alias = t.alias() {
             self.record_symbol(tp, &mut surface, alias.symbol());
             if !self.alias_arguments_are_self(tp, Some(&alias))
                 && api_stability_represented_surface_accepts_arguments(tp.checker, t)
@@ -1287,10 +1287,10 @@ impl ApiStabilityAnalysis {
             deferred_alias_key = Some(alias_key);
         }
 
-        let flags = tp.checker.ty(t).flags();
+        let flags = t.flags();
         'switch: {
             if flags.intersects(TypeFlags::TYPE_PARAMETER) {
-                let symbol = tp.checker.ty(t).symbol();
+                let symbol = t.symbol();
                 self.record_symbol(tp, &mut surface, symbol);
                 let (mapped, parent, ok) = self.substitute(tp, subst, t);
                 if ok {
@@ -1308,7 +1308,7 @@ impl ApiStabilityAnalysis {
                 }
                 self.collect_type_parameter_components(tp, &mut surface, t, subst);
             } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-                let members = tp.checker.ty(t).types().to_vec();
+                let members = t.types().to_vec();
                 for member in members {
                     let child =
                         self.type_surface(tp, member, ApiStabilityInspection::Shallow, subst);
@@ -1318,8 +1318,8 @@ impl ApiStabilityAnalysis {
                 self.collect_conditional_surface(tp, &mut surface, t, subst);
             } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
                 // PORT: Go `indexed != nil` always holds for an indexed access type.
-                let indexed = tp.checker.ty(t).as_indexed_access_type();
-                let (object_type, index_type) = (indexed.object_type, indexed.index_type);
+                let indexed = t.as_indexed_access_type();
+                let (object_type, index_type) = (indexed.object_type(), indexed.index_type());
                 let child =
                     self.type_surface(tp, object_type, ApiStabilityInspection::Shallow, subst);
                 surface.merge(child);
@@ -1331,24 +1331,24 @@ impl ApiStabilityAnalysis {
                 // alone can never complete the surface.
                 surface.block();
             } else if flags.intersects(TypeFlags::INDEX) {
-                let target = tp.checker.ty(t).as_index_type().target;
+                let target = t.as_index_type().target();
                 let child = self.type_surface(tp, target, ApiStabilityInspection::Shallow, subst);
                 surface.merge(child);
             } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-                let parts = tp.checker.ty(t).as_template_literal_type().types.to_vec();
+                let parts = t.as_template_literal_type().types().to_vec();
                 for part in parts {
                     let child = self.type_surface(tp, part, ApiStabilityInspection::Shallow, subst);
                     surface.merge(child);
                 }
             } else if flags.intersects(TypeFlags::STRING_MAPPING) {
-                let symbol = tp.checker.ty(t).symbol();
+                let symbol = t.symbol();
                 self.record_symbol(tp, &mut surface, symbol);
-                let target = tp.checker.ty(t).as_string_mapping_type().target;
+                let target = t.as_string_mapping_type().target();
                 let child = self.type_surface(tp, target, ApiStabilityInspection::Shallow, subst);
                 surface.merge(child);
             } else if flags.intersects(TypeFlags::SUBSTITUTION) {
-                let substitution = tp.checker.ty(t).as_substitution_type();
-                let (base_type, constraint) = (substitution.base_type, substitution.constraint);
+                let substitution = t.as_substitution_type();
+                let (base_type, constraint) = (substitution.base_type(), substitution.constraint());
                 let child =
                     self.type_surface(tp, base_type, ApiStabilityInspection::Shallow, subst);
                 surface.merge(child);
@@ -1358,7 +1358,7 @@ impl ApiStabilityAnalysis {
             } else if flags.intersects(TypeFlags::OBJECT) {
                 self.collect_object_surface(tp, &mut surface, t, inspect, subst);
             } else if flags.intersects(TypeFlags::UNIQUE_ES_SYMBOL | TypeFlags::ENUM) {
-                let symbol = tp.checker.ty(t).symbol();
+                let symbol = t.symbol();
                 self.record_symbol(tp, &mut surface, symbol);
             }
         }
@@ -1450,9 +1450,9 @@ impl ApiStabilityAnalysis {
         self.active_conditionals.insert(conditional_key, true);
 
         'body: {
-            let conditional = tp.checker.ty(t).as_conditional_type();
-            let (check, extends) = (conditional.check_type, conditional.extends_type);
-            if tp.checker.ty(t).mapper().is_some()
+            let conditional = t.as_conditional_type();
+            let (check, extends) = (conditional.check_type(), conditional.extends_type());
+            if t.mapper().is_some()
                 || self.contains_substituted_parameter(tp, subst, check, &mut FxHashMap::default())
                 || self.contains_substituted_parameter(
                     tp,
@@ -1502,22 +1502,20 @@ impl ApiStabilityAnalysis {
         }
         active.insert(t, true);
         let result = 'body: {
-            let flags = tp.checker.ty(t).flags();
+            let flags = t.flags();
             if flags.intersects(TypeFlags::TYPE_PARAMETER) {
                 let (_, _, ok) = self.substitute(tp, subst, t);
                 break 'body ok;
             }
             if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-                let members = tp.checker.ty(t).types().to_vec();
+                let members = t.types().to_vec();
                 for member in members {
                     if self.contains_substituted_parameter(tp, subst, member, active) {
                         break 'body true;
                     }
                 }
             } else if flags.intersects(TypeFlags::OBJECT)
-                && tp
-                    .checker
-                    .ty(t)
+                && t
                     .object_flags()
                     .intersects(ObjectFlags::REFERENCE)
             {
@@ -1527,23 +1525,23 @@ impl ApiStabilityAnalysis {
                     }
                 }
             } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-                let indexed = tp.checker.ty(t).as_indexed_access_type();
-                let (object_type, index_type) = (indexed.object_type, indexed.index_type);
+                let indexed = t.as_indexed_access_type();
+                let (object_type, index_type) = (indexed.object_type(), indexed.index_type());
                 break 'body self.contains_substituted_parameter(tp, subst, object_type, active)
                     || self.contains_substituted_parameter(tp, subst, index_type, active);
             } else if flags.intersects(TypeFlags::INDEX) {
-                let target = tp.checker.ty(t).as_index_type().target;
+                let target = t.as_index_type().target();
                 break 'body self.contains_substituted_parameter(tp, subst, target, active);
             } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-                let parts = tp.checker.ty(t).as_template_literal_type().types.to_vec();
+                let parts = t.as_template_literal_type().types().to_vec();
                 for part in parts {
                     if self.contains_substituted_parameter(tp, subst, part, active) {
                         break 'body true;
                     }
                 }
             } else if flags.intersects(TypeFlags::CONDITIONAL) {
-                let conditional = tp.checker.ty(t).as_conditional_type();
-                let (check, extends) = (conditional.check_type, conditional.extends_type);
+                let conditional = t.as_conditional_type();
+                let (check, extends) = (conditional.check_type(), conditional.extends_type());
                 break 'body self.contains_substituted_parameter(tp, subst, check, active)
                     || self.contains_substituted_parameter(tp, subst, extends, active);
             }
@@ -1568,21 +1566,19 @@ impl ApiStabilityAnalysis {
         }
         active.insert(t, true);
         let result = 'body: {
-            let flags = tp.checker.ty(t).flags();
+            let flags = t.flags();
             if flags.intersects(TypeFlags::TYPE_PARAMETER) {
                 break 'body true;
             }
             if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-                let members = tp.checker.ty(t).types().to_vec();
+                let members = t.types().to_vec();
                 for member in members {
                     if self.represented_contains_type_parameter(tp, member, active) {
                         break 'body true;
                     }
                 }
             } else if flags.intersects(TypeFlags::OBJECT)
-                && tp
-                    .checker
-                    .ty(t)
+                && t
                     .object_flags()
                     .intersects(ObjectFlags::REFERENCE)
             {
@@ -1592,28 +1588,28 @@ impl ApiStabilityAnalysis {
                     }
                 }
             } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-                let indexed = tp.checker.ty(t).as_indexed_access_type();
-                let (object_type, index_type) = (indexed.object_type, indexed.index_type);
+                let indexed = t.as_indexed_access_type();
+                let (object_type, index_type) = (indexed.object_type(), indexed.index_type());
                 break 'body self.represented_contains_type_parameter(tp, object_type, active)
                     || self.represented_contains_type_parameter(tp, index_type, active);
             } else if flags.intersects(TypeFlags::INDEX) {
-                let target = tp.checker.ty(t).as_index_type().target;
+                let target = t.as_index_type().target();
                 break 'body self.represented_contains_type_parameter(tp, target, active);
             } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-                let parts = tp.checker.ty(t).as_template_literal_type().types.to_vec();
+                let parts = t.as_template_literal_type().types().to_vec();
                 for part in parts {
                     if self.represented_contains_type_parameter(tp, part, active) {
                         break 'body true;
                     }
                 }
             } else if flags.intersects(TypeFlags::CONDITIONAL) {
-                let conditional = tp.checker.ty(t).as_conditional_type();
-                let (check, extends) = (conditional.check_type, conditional.extends_type);
+                let conditional = t.as_conditional_type();
+                let (check, extends) = (conditional.check_type(), conditional.extends_type());
                 break 'body self.represented_contains_type_parameter(tp, check, active)
                     || self.represented_contains_type_parameter(tp, extends, active);
             } else if flags.intersects(TypeFlags::SUBSTITUTION) {
-                let substitution = tp.checker.ty(t).as_substitution_type();
-                let (base_type, constraint) = (substitution.base_type, substitution.constraint);
+                let substitution = t.as_substitution_type();
+                let (base_type, constraint) = (substitution.base_type(), substitution.constraint());
                 break 'body self.represented_contains_type_parameter(tp, base_type, active)
                     || self.represented_contains_type_parameter(tp, constraint, active);
             }
@@ -1705,7 +1701,7 @@ impl ApiStabilityAnalysis {
         inspect: ApiStabilityInspection,
         subst: &ApiStabilitySubstitution,
     ) {
-        let flags = tp.checker.ty(t).object_flags();
+        let flags = t.object_flags();
         if flags.intersects(ObjectFlags::REVERSE_MAPPED | ObjectFlags::EVOLVING_ARRAY) {
             return;
         }
@@ -1724,8 +1720,8 @@ impl ApiStabilityAnalysis {
             return;
         }
         if flags.intersects(ObjectFlags::ANONYMOUS) {
-            let symbol = tp.checker.ty(t).symbol();
-            if symbol.is_some() && tp.checker.sym(symbol).flags.intersects(SymbolFlags::CLASS) {
+            let symbol = t.symbol();
+            if symbol.is_some() && symbol.flags().intersects(SymbolFlags::CLASS) {
                 self.collect_class_static_surface(tp, surface, t, inspect, subst);
                 return;
             }
@@ -1734,9 +1730,9 @@ impl ApiStabilityAnalysis {
         // finite anonymous surface. Recording the module symbol keeps the traversal
         // bounded instead of enumerating and reporting every exported member; the
         // rule enumerates namespace members explicitly.
-        let symbol = tp.checker.ty(t).symbol();
+        let symbol = t.symbol();
         if symbol.is_some()
-            && tp.checker.sym(symbol).flags.intersects(
+            && symbol.flags().intersects(
                 SymbolFlags::MODULE | SymbolFlags::VALUE_MODULE | SymbolFlags::NAMESPACE_MODULE,
             )
         {
@@ -1744,11 +1740,11 @@ impl ApiStabilityAnalysis {
             return;
         }
         if flags.intersects(ObjectFlags::REFERENCE)
-            && tp.checker.ty(t).target().is_some()
-            && tp.checker.ty(t).target() != t
+            && t.target().is_some()
+            && t.target() != t
         {
-            let target = tp.checker.ty(t).target();
-            let target_symbol = tp.checker.ty(target).symbol();
+            let target = t.target();
+            let target_symbol = target.symbol();
             if self.should_inspect_symbol(tp, target_symbol) {
                 self.record_symbol(tp, surface, target_symbol);
             }
@@ -1760,9 +1756,7 @@ impl ApiStabilityAnalysis {
                 let child = self.type_surface(tp, argument, ApiStabilityInspection::Shallow, subst);
                 surface.merge(child);
             }
-            if tp
-                .checker
-                .ty(target)
+            if target
                 .object_flags()
                 .intersects(ObjectFlags::CLASS_OR_INTERFACE)
             {
@@ -1825,20 +1819,16 @@ impl ApiStabilityAnalysis {
         let empty = ApiStabilitySubstitution::default();
         let mut target = TypeId::NIL;
         let mut reference_subst = ApiStabilitySubstitution::default();
-        if tp
-            .checker
-            .ty(reference)
+        if reference
             .object_flags()
             .intersects(ObjectFlags::REFERENCE)
         {
-            target = tp.checker.ty(reference).target();
+            target = reference.target();
         }
-        let owner = tp.checker.ty(reference).symbol();
+        let owner = reference.symbol();
         if target.is_some()
             && target != reference
-            && tp
-                .checker
-                .ty(target)
+            && target
                 .object_flags()
                 .intersects(ObjectFlags::CLASS_OR_INTERFACE)
         {
@@ -1859,10 +1849,8 @@ impl ApiStabilityAnalysis {
                 self.note_materializing_read();
                 for member in tp.checker.get_properties_of_type_exported(reference) {
                     if member.is_nil()
-                        || tp
-                            .checker
-                            .sym(member)
-                            .flags
+                        || member
+                            .flags()
                             .intersects(SymbolFlags::TYPE_PARAMETER)
                         || api_stability_symbol_is_non_public(tp.checker, member)
                     {
@@ -1881,9 +1869,7 @@ impl ApiStabilityAnalysis {
                 }
             } else if target.is_some()
                 && target != reference
-                && tp
-                    .checker
-                    .ty(target)
+                && target
                     .object_flags()
                     .intersects(ObjectFlags::CLASS_OR_INTERFACE)
             {
@@ -1984,12 +1970,10 @@ impl ApiStabilityAnalysis {
         subst: &ApiStabilitySubstitution,
     ) {
         for name in sorted_symbol_table_keys(tp.checker, members) {
-            let member = tp.checker.symbols.get(members, &name);
+            let member = members.get(&name);
             if member.is_nil()
-                || tp
-                    .checker
-                    .sym(member)
-                    .flags
+                || member
+                    .flags()
                     .intersects(SymbolFlags::TYPE_PARAMETER)
                 || api_stability_symbol_is_non_public(tp.checker, member)
             {
@@ -2024,10 +2008,8 @@ impl ApiStabilityAnalysis {
         target: TypeId,
     ) -> Vec<TypeId> {
         if target.is_nil()
-            || !tp.checker.ty(target).flags().intersects(TypeFlags::OBJECT)
-            || !tp
-                .checker
-                .ty(target)
+            || !target.flags().intersects(TypeFlags::OBJECT)
+            || !target
                 .object_flags()
                 .intersects(ObjectFlags::CLASS_OR_INTERFACE)
         {
@@ -2061,17 +2043,14 @@ impl ApiStabilityAnalysis {
     /// no bindable type parameters and return nil.
     pub fn reference_type_parameters(&mut self, tp: &mut TypeParser<'_>, t: TypeId) -> Vec<TypeId> {
         if t.is_nil()
-            || !tp.checker.ty(t).flags().intersects(TypeFlags::OBJECT)
-            || !tp
-                .checker
-                .ty(t)
+            || !t.flags().intersects(TypeFlags::OBJECT)
+            || !t
                 .object_flags()
                 .intersects(ObjectFlags::CLASS_OR_INTERFACE)
         {
             return Vec::new();
         }
-        tp.checker
-            .ty(t)
+        t
             .as_interface_type()
             .type_parameters()
             .to_vec()

@@ -492,10 +492,10 @@ impl Checker {
         let mut source = source;
         let mut target = target;
         if self.is_fresh_literal_type(source) {
-            source = self.ty(source).as_literal_type().regular_type;
+            source = source.as_literal_type().regular_type();
         }
         if self.is_fresh_literal_type(target) {
-            target = self.ty(target).as_literal_type().regular_type;
+            target = target.as_literal_type().regular_type();
         }
         if source == target {
             return true;
@@ -503,28 +503,28 @@ impl Checker {
         let is_identity = kind == RelationKind::Identity;
         if !is_identity {
             if kind == RelationKind::Comparable
-                && !self.ty(target).flags.intersects(TypeFlags::NEVER)
+                && !target.flags().intersects(TypeFlags::NEVER)
                 && self.is_simple_type_related_to_kind(target, source, kind, None)
                 || self.is_simple_type_related_to_kind(source, target, kind, None)
             {
                 return true;
             }
-        } else if !(self.ty(source).flags | self.ty(target).flags).intersects(
+        } else if !(source.flags() | target.flags()).intersects(
             TypeFlags::UNION_OR_INTERSECTION
                 | TypeFlags::INDEXED_ACCESS
                 | TypeFlags::CONDITIONAL
                 | TypeFlags::SUBSTITUTION,
         ) {
             // We have excluded types that may simplify to other forms, so types must have identical flags
-            if self.ty(source).flags != self.ty(target).flags {
+            if source.flags() != target.flags() {
                 return false;
             }
-            if self.ty(source).flags.intersects(TypeFlags::SINGLETON) {
+            if source.flags().intersects(TypeFlags::SINGLETON) {
                 return true;
             }
         }
-        if self.ty(source).flags.intersects(TypeFlags::OBJECT)
-            && self.ty(target).flags.intersects(TypeFlags::OBJECT)
+        if source.flags().intersects(TypeFlags::OBJECT)
+            && target.flags().intersects(TypeFlags::OBJECT)
         {
             let (id, _) =
                 self.get_relation_key(source, target, IntersectionState::NONE, is_identity, false);
@@ -533,13 +533,11 @@ impl Checker {
                 return related.intersects(RelationComparisonResult::SUCCEEDED);
             }
         }
-        if self
-            .ty(source)
-            .flags
+        if source
+            .flags()
             .intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE)
-            || self
-                .ty(target)
-                .flags
+            || target
+                .flags()
                 .intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE)
         {
             let relation = self.relation_of(kind).clone();
@@ -575,8 +573,8 @@ impl Checker {
         kind: RelationKind,
         mut error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
     ) -> bool {
-        let s = self.ty(source).flags;
-        let t = self.ty(target).flags;
+        let s = source.flags();
+        let t = target.flags();
         if t.intersects(TypeFlags::ANY)
             || s.intersects(TypeFlags::NEVER)
             || source == self.wildcard_type
@@ -612,8 +610,8 @@ impl Checker {
                 && s.intersects(TypeFlags::ENUM_LITERAL)
                 && t.intersects(TypeFlags::STRING_LITERAL)
                 && !t.intersects(TypeFlags::ENUM_LITERAL)
-                && self.ty(source).as_literal_type().value
-                    == self.ty(target).as_literal_type().value
+                && source.as_literal_type().literal_value()
+                    == target.as_literal_type().literal_value()
             {
                 return true;
             }
@@ -624,8 +622,8 @@ impl Checker {
                 && s.intersects(TypeFlags::ENUM_LITERAL)
                 && t.intersects(TypeFlags::NUMBER_LITERAL)
                 && !t.intersects(TypeFlags::ENUM_LITERAL)
-                && self.ty(source).as_literal_type().value
-                    == self.ty(target).as_literal_type().value
+                && source.as_literal_type().literal_value()
+                    == target.as_literal_type().literal_value()
             {
                 return true;
             }
@@ -638,11 +636,11 @@ impl Checker {
             if s.intersects(TypeFlags::ES_SYMBOL_LIKE) && t.intersects(TypeFlags::ES_SYMBOL) {
                 return true;
             }
-            let source_symbol = self.ty(source).symbol;
-            let target_symbol = self.ty(target).symbol;
+            let source_symbol = source.symbol();
+            let target_symbol = target.symbol();
             if s.intersects(TypeFlags::ENUM)
                 && t.intersects(TypeFlags::ENUM)
-                && self.sym(source_symbol).name == self.sym(target_symbol).name
+                && source_symbol.name() == target_symbol.name()
                 && self.is_enum_type_related_to(
                     source_symbol,
                     target_symbol,
@@ -664,8 +662,8 @@ impl Checker {
                 }
                 if s.intersects(TypeFlags::LITERAL)
                     && t.intersects(TypeFlags::LITERAL)
-                    && self.ty(source).as_literal_type().value
-                        == self.ty(target).as_literal_type().value
+                    && source.as_literal_type().literal_value()
+                        == target.as_literal_type().literal_value()
                     && self.is_enum_type_related_to(
                         source_symbol,
                         target_symbol,
@@ -694,9 +692,8 @@ impl Checker {
             && t.intersects(TypeFlags::NON_PRIMITIVE)
             && !(kind == RelationKind::StrictSubtype
                 && self.is_empty_anonymous_object_type(source)
-                && !self
-                    .ty(source)
-                    .object_flags
+                && !source
+                    .object_flags()
                     .intersects(ObjectFlags::FRESH_LITERAL))
         {
             return true;
@@ -720,8 +717,8 @@ impl Checker {
                 && (t.intersects(TypeFlags::ENUM)
                     || t.intersects(TypeFlags::NUMBER_LITERAL)
                         && t.intersects(TypeFlags::ENUM_LITERAL)
-                        && self.ty(source).as_literal_type().value
-                            == self.ty(target).as_literal_type().value)
+                        && source.as_literal_type().literal_value()
+                            == target.as_literal_type().literal_value())
             {
                 return true;
             }
@@ -740,12 +737,12 @@ impl Checker {
         target: SymbolId,
         mut error_reporter: Option<&mut dyn FnMut(&mut Checker, &'static Message, Vec<String>)>,
     ) -> bool {
-        let source_symbol = if self.sym(source).flags.intersects(SymbolFlags::ENUM_MEMBER) {
+        let source_symbol = if source.flags().intersects(SymbolFlags::ENUM_MEMBER) {
             self.get_parent_of_symbol(source)
         } else {
             source
         };
-        let target_symbol = if self.sym(target).flags.intersects(SymbolFlags::ENUM_MEMBER) {
+        let target_symbol = if target.flags().intersects(SymbolFlags::ENUM_MEMBER) {
             self.get_parent_of_symbol(target)
         } else {
             target
@@ -753,14 +750,12 @@ impl Checker {
         if source_symbol == target_symbol {
             return true;
         }
-        if self.sym(source_symbol).name != self.sym(target_symbol).name
-            || !self
-                .sym(source_symbol)
-                .flags
+        if source_symbol.name() != target_symbol.name()
+            || !source_symbol
+                .flags()
                 .intersects(SymbolFlags::REGULAR_ENUM)
-            || !self
-                .sym(target_symbol)
-                .flags
+            || !target_symbol
+                .flags()
                 .intersects(SymbolFlags::REGULAR_ENUM)
         {
             return false;
@@ -768,8 +763,8 @@ impl Checker {
         // PORT: Go keys by `ast.GetSymbolId`; `EnumRelationKey` holds symbol handles.
         // The Go calls give the symbols their ids, so they are made too
         // (`ValueSymbolLinkStore`).
-        get_symbol_id(&self.symbols, source_symbol);
-        get_symbol_id(&self.symbols, target_symbol);
+        get_symbol_id(source_symbol);
+        get_symbol_id(target_symbol);
         let key = EnumRelationKey {
             source_id: source_symbol,
             target_id: target_symbol,
@@ -783,18 +778,16 @@ impl Checker {
         let target_enum_type = self.get_type_of_symbol(target_symbol);
         let source_enum_type = self.get_type_of_symbol(source_symbol);
         for source_property in self.get_properties_of_type(source_enum_type) {
-            if self
-                .sym(source_property)
-                .flags
+            if source_property
+                .flags()
                 .intersects(SymbolFlags::ENUM_MEMBER)
             {
-                let source_property_name = self.sym(source_property).name.clone();
+                let source_property_name = source_property.name();
                 let target_property =
                     self.get_property_of_type(target_enum_type, &source_property_name);
                 if target_property.is_nil()
-                    || !self
-                        .sym(target_property)
-                        .flags
+                    || !target_property
+                        .flags()
                         .intersects(SymbolFlags::ENUM_MEMBER)
                 {
                     if let Some(reporter) = error_reporter.as_mut() {
@@ -817,10 +810,10 @@ impl Checker {
                     return false;
                 }
                 let source_declaration =
-                    get_declaration_of_kind(&self.symbols, source_property, SyntaxKind::EnumMember);
+                    get_declaration_of_kind(source_property, SyntaxKind::EnumMember);
                 let source_value = self.get_enum_member_value(source_declaration).value;
                 let target_declaration =
-                    get_declaration_of_kind(&self.symbols, target_property, SyntaxKind::EnumMember);
+                    get_declaration_of_kind(target_property, SyntaxKind::EnumMember);
                 let target_value = self.get_enum_member_value(target_declaration).value;
                 if source_value != target_value {
                     // If we have 2 enums with *known* values that differ, they are incompatible.
@@ -1019,7 +1012,7 @@ impl Checker {
             self.report_diagnostic(diagnostic, diagnostic_output);
         } else if has_error_chain {
             // Check if we should issue an extra diagnostic to produce a quickfix for a slightly incorrect import statement
-            let source_symbol = self.ty(source).symbol;
+            let source_symbol = source.symbol();
             if head_message.is_some()
                 && error_node.is_some()
                 && result == Ternary::FALSE
@@ -1284,10 +1277,9 @@ impl Checker {
 
     // Go: checker/relater.go:474 isOrHasGenericConditional
     pub fn is_or_has_generic_conditional(&self, t: TypeId) -> bool {
-        self.ty(t).flags.intersects(TypeFlags::CONDITIONAL)
-            || (self.ty(t).flags.intersects(TypeFlags::INTERSECTION)
-                && self
-                    .ty(t)
+        t.flags().intersects(TypeFlags::CONDITIONAL)
+            || (t.flags().intersects(TypeFlags::INTERSECTION)
+                && t
                     .types()
                     .iter()
                     .any(|&t| self.is_or_has_generic_conditional(t)))
@@ -1310,9 +1302,8 @@ impl Checker {
         let mut some = false;
         for s in self.get_signatures_of_type(source, kind) {
             let return_type = self.get_return_type_of_signature(s);
-            if !self
-                .ty(return_type)
-                .flags
+            if !return_type
+                .flags()
                 .intersects(TypeFlags::ANY | TypeFlags::NEVER)
                 && self.check_type_related_to(
                     return_type,
@@ -1362,9 +1353,8 @@ impl Checker {
         relation: &Rc<RefCell<Relation>>,
         mut diagnostic_output: Option<&mut Vec<Diagnostic>>,
     ) -> bool {
-        if self
-            .ty(target)
-            .flags
+        if target
+            .flags()
             .intersects(TypeFlags::PRIMITIVE | TypeFlags::NEVER)
         {
             return false;
@@ -1380,7 +1370,7 @@ impl Checker {
                 TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE,
                 false,
             );
-            if name_type.is_nil() || self.ty(name_type).flags.intersects(TypeFlags::NEVER) {
+            if name_type.is_nil() || name_type.flags().intersects(TypeFlags::NEVER) {
                 continue;
             }
             match prop.kind() {
@@ -1434,9 +1424,8 @@ impl Checker {
         mut diagnostic_output: Option<&mut Vec<Diagnostic>>,
     ) -> bool {
         let mut source = source;
-        if self
-            .ty(target)
-            .flags
+        if target
+            .flags()
             .intersects(TypeFlags::PRIMITIVE | TypeFlags::NEVER)
         {
             return false;
@@ -1494,9 +1483,8 @@ impl Checker {
         let mut target_prop_type =
             self.get_best_match_indexed_access_type_or_undefined(source, target, name_type);
         if target_prop_type.is_nil()
-            || self
-                .ty(target_prop_type)
-                .flags
+            || target_prop_type
+                .flags()
                 .intersects(TypeFlags::INDEXED_ACCESS)
         {
             // Don't elaborate on indexes on generic variables
@@ -1507,7 +1495,7 @@ impl Checker {
             name_type,
             AccessFlags::NONE,
             Node::NIL,
-            None,
+            TypeAliasId::NIL,
         );
         if source_prop_type.is_nil()
             || self.check_type_related_to(
@@ -1560,17 +1548,15 @@ impl Checker {
             if target_prop.is_nil() {
                 target_prop = self.unknown_symbol;
             }
-            let target_is_optional = self
-                .sym(target_prop)
-                .flags
+            let target_is_optional = target_prop
+                .flags()
                 .intersects(SymbolFlags::OPTIONAL);
             let mut source_prop = self.get_property_of_type(source, &prop_name);
             if source_prop.is_nil() {
                 source_prop = self.unknown_symbol;
             }
-            let source_is_optional = self
-                .sym(source_prop)
-                .flags
+            let source_is_optional = source_prop
+                .flags()
                 .intersects(SymbolFlags::OPTIONAL);
             target_prop_type = self.remove_missing_type(target_prop_type, target_is_optional);
             source_prop_type = self
@@ -1609,7 +1595,7 @@ impl Checker {
         if target_prop.is_nil() {
             let index_info = self.get_applicable_index_info(target, name_type);
             if index_info.is_some() {
-                let declaration = self.index_info(index_info).declaration;
+                let declaration = index_info.declaration();
                 // PORT: Go `c.program.IsSourceFileDefaultLibrary(file.Path())` is a
                 // Program method, ported as a free function; `Path()` reads the
                 // `SourceFileInfo.path` field.
@@ -1627,21 +1613,20 @@ impl Checker {
                 }
             }
         }
-        let target_symbol = self.ty(target).symbol;
+        let target_symbol = target.symbol();
         if !issued_elaboration
-            && (target_prop.is_some() && !self.sym(target_prop).declarations.is_empty()
-                || target_symbol.is_some() && !self.sym(target_symbol).declarations.is_empty())
+            && (target_prop.is_some() && !target_prop.declarations().is_empty()
+                || target_symbol.is_some() && !target_symbol.declarations().is_empty())
         {
             let target_node =
-                if target_prop.is_some() && !self.sym(target_prop).declarations.is_empty() {
-                    self.sym(target_prop).declarations[0]
+                if target_prop.is_some() && !target_prop.declarations().is_empty() {
+                    target_prop.declarations()[0]
                 } else {
-                    self.sym(target_symbol).declarations[0]
+                    target_symbol.declarations()[0]
                 };
             if property_name.is_empty()
-                || self
-                    .ty(name_type)
-                    .flags
+                || name_type
+                    .flags()
                     .intersects(TypeFlags::UNIQUE_ES_SYMBOL)
             {
                 property_name = self.type_to_string(name_type);
@@ -1673,12 +1658,12 @@ impl Checker {
             name_type,
             AccessFlags::NONE,
             Node::NIL,
-            None,
+            TypeAliasId::NIL,
         );
         if idx.is_some() {
             return idx;
         }
-        if self.ty(target).flags.intersects(TypeFlags::UNION) {
+        if target.flags().intersects(TypeFlags::UNION) {
             let best = self.get_best_matching_type(
                 source,
                 target,
@@ -1692,7 +1677,7 @@ impl Checker {
                     name_type,
                     AccessFlags::NONE,
                     Node::NIL,
-                    None,
+                    TypeAliasId::NIL,
                 );
             }
         }
@@ -1770,9 +1755,9 @@ impl Checker {
         );
         if !diags.is_empty() {
             let mut diagnostic = diags.swap_remove(0);
-            let target_symbol = self.ty(target).symbol;
-            if target_symbol.is_some() && !self.sym(target_symbol).declarations.is_empty() {
-                let declaration = self.sym(target_symbol).declarations[0];
+            let target_symbol = target.symbol();
+            if target_symbol.is_some() && !target_symbol.declarations().is_empty() {
+                let declaration = target_symbol.declarations()[0];
                 diagnostic.add_related_info(Some(create_diagnostic_for_node(
                     declaration,
                     diag::The_expected_type_comes_from_the_return_type_of_this_signature,
@@ -1808,11 +1793,11 @@ impl Checker {
     // A type is 'weak' if it is an object type with at least one optional property
     // and no required properties, call/construct signatures or index signatures
     pub fn is_weak_type(&mut self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        if ty.flags.intersects(TypeFlags::OBJECT) {
+        let ty = t;
+        if ty.flags().intersects(TypeFlags::OBJECT) {
             // PERF: a resolved type reads its members here; the rest is out
             // of line (with the switch on, the Go body of #64475).
-            let object_flags = ty.object_flags;
+            let object_flags = ty.object_flags();
             if !object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED) {
                 return self.is_weak_unresolved_object_type(t);
             }
@@ -1830,12 +1815,12 @@ impl Checker {
             }
             return self.is_weak_resolved_object_type_stored(t);
         }
-        if self.ty(t).flags.intersects(TypeFlags::SUBSTITUTION) {
-            let base_type = self.ty(t).as_substitution_type().base_type;
+        if t.flags().intersects(TypeFlags::SUBSTITUTION) {
+            let base_type = t.as_substitution_type().base_type();
             return self.is_weak_type(base_type);
         }
-        if self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
-            for i in 0..self.ty(t).types().len() {
+        if t.flags().intersects(TypeFlags::INTERSECTION) {
+            for i in 0..t.types().len() {
                 if !self.is_weak_type(self.type_at(t, i)) {
                     return false;
                 }
@@ -1864,14 +1849,14 @@ impl Checker {
     fn is_weak_resolved_object_type_stored(&mut self, t: TypeId) -> bool {
         let weak = self.is_weak_resolved_object_type(t);
         if !self.weak_bits_off {
-            let ty = self.ty_mut(t);
-            ty.object_flags = ty.object_flags.without(ObjectFlags::WEAK_BITS)
+            let ty = t;
+            ty.set_object_flags(ty.object_flags().without(ObjectFlags::WEAK_BITS)
                 | ObjectFlags::WEAK_COMPUTED
                 | if weak {
                     ObjectFlags::IS_WEAK
                 } else {
                     ObjectFlags::NONE
-                };
+                });
         }
         weak
     }
@@ -1880,14 +1865,14 @@ impl Checker {
     // PORT: the resolved members are read in place, not copied.
     #[inline(always)]
     fn is_weak_resolved_object_type(&self, t: TypeId) -> bool {
-        let resolved = self.ty(t).as_structured_type();
+        let resolved = t.as_structured_type();
         resolved.signatures().is_empty()
             && resolved.index_infos().is_empty()
-            && !resolved.properties.is_empty()
+            && !resolved.properties().is_empty()
             && resolved
-                .properties
+                .properties()
                 .iter()
-                .all(|&p| self.sym(p).flags.intersects(SymbolFlags::OPTIONAL))
+                .all(|&p| p.flags().intersects(SymbolFlags::OPTIONAL))
     }
 
     // Go: checker/relater.go:695 hasCommonProperties
@@ -1898,7 +1883,7 @@ impl Checker {
         is_comparing_jsx_attributes: bool,
     ) -> bool {
         for prop in self.get_properties_of_type(source) {
-            let name = self.sym(prop).name.clone();
+            let name = prop.name();
             if self.is_known_property(target, &name, is_comparing_jsx_attributes) {
                 return true;
             }
@@ -1928,7 +1913,7 @@ impl Checker {
         name: &Name,
         is_comparing_jsx_attributes: bool,
     ) -> bool {
-        if self.ty(target_type).flags.intersects(TypeFlags::OBJECT) {
+        if target_type.flags().intersects(TypeFlags::OBJECT) {
             // For backwards compatibility a symbol-named property is satisfied by a string index signature. This
             // is incorrect and inconsistent with element access expressions, where it is an error, so eventually
             // we should remove this exception.
@@ -1949,21 +1934,19 @@ impl Checker {
                 return true;
             }
         }
-        if self
-            .ty(target_type)
-            .flags
+        if target_type
+            .flags()
             .intersects(TypeFlags::SUBSTITUTION)
         {
-            let base_type = self.ty(target_type).as_substitution_type().base_type;
+            let base_type = target_type.as_substitution_type().base_type();
             return self.is_known_property(base_type, name, is_comparing_jsx_attributes);
         }
-        if self
-            .ty(target_type)
-            .flags
+        if target_type
+            .flags()
             .intersects(TypeFlags::UNION_OR_INTERSECTION)
             && self.is_excess_property_check_target(target_type)
         {
-            for i in 0..self.ty(target_type).types().len() {
+            for i in 0..target_type.types().len() {
                 let t = self.type_at(target_type, i);
                 if self.is_known_property(t, name, is_comparing_jsx_attributes) {
                     return true;
@@ -1975,20 +1958,20 @@ impl Checker {
 
     // Go: checker/relater.go:747 isExcessPropertyCheckTarget
     pub fn is_excess_property_check_target(&self, t: TypeId) -> bool {
-        let ty = self.ty(t);
-        ty.flags.intersects(TypeFlags::OBJECT)
+        let ty = t;
+        ty.flags().intersects(TypeFlags::OBJECT)
             && !ty
-                .object_flags
+                .object_flags()
                 .intersects(ObjectFlags::OBJECT_LITERAL_PATTERN_WITH_COMPUTED_PROPERTIES)
-            || ty.flags.intersects(TypeFlags::NON_PRIMITIVE)
-            || ty.flags.intersects(TypeFlags::SUBSTITUTION)
-                && self.is_excess_property_check_target(ty.as_substitution_type().base_type)
-            || ty.flags.intersects(TypeFlags::UNION)
+            || ty.flags().intersects(TypeFlags::NON_PRIMITIVE)
+            || ty.flags().intersects(TypeFlags::SUBSTITUTION)
+                && self.is_excess_property_check_target(ty.as_substitution_type().base_type())
+            || ty.flags().intersects(TypeFlags::UNION)
                 && ty
                     .types()
                     .iter()
                     .any(|&t| self.is_excess_property_check_target(t))
-            || ty.flags.intersects(TypeFlags::INTERSECTION)
+            || ty.flags().intersects(TypeFlags::INTERSECTION)
                 && ty
                     .types()
                     .iter()
@@ -2010,8 +1993,8 @@ impl Checker {
     pub fn is_deeply_nested_type(&mut self, t: TypeId, stack: &[TypeId], max_depth: i32) -> bool {
         if stack.len() as i32 >= max_depth {
             let target = self.get_recursion_identity_target(t);
-            if self.ty(target).flags.intersects(TypeFlags::INTERSECTION) {
-                for i in 0..self.ty(target).types().len() {
+            if target.flags().intersects(TypeFlags::INTERSECTION) {
+                for i in 0..target.types().len() {
                     if self.is_deeply_nested_type(self.type_at(target, i), stack, max_depth) {
                         return true;
                     }
@@ -2052,10 +2035,10 @@ impl Checker {
     // (`RecursionKey::new`) also gives `NONE`, and its entry runs the Go call.
     #[inline]
     pub fn stack_recursion_key(&self, t: TypeId) -> RecursionKey {
-        let ty = self.ty(t);
-        if ty.object_flags.contains(ObjectFlags::INSTANTIATED_MAPPED)
+        let ty = t;
+        if ty.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED)
             || ty
-                .flags
+                .flags()
                 .intersects(TypeFlags::INTERSECTION | TypeFlags::INDEXED_ACCESS)
         {
             return RecursionKey::NONE;
@@ -2090,8 +2073,8 @@ impl Checker {
                 (identity.unwrap_or_default(), probe_key)
             } else {
                 let target = self.get_recursion_identity_target(t);
-                if self.ty(target).flags.intersects(TypeFlags::INTERSECTION) {
-                    for i in 0..self.ty(target).types().len() {
+                if target.flags().intersects(TypeFlags::INTERSECTION) {
+                    for i in 0..target.types().len() {
                         if self.is_deeply_nested_type_with_ids(
                             self.type_at(target, i),
                             RecursionKey::NONE,
@@ -2183,8 +2166,8 @@ impl Checker {
     // checker through `t.checker`, so they are Checker methods here.
     pub fn has_matching_recursion_identity(&mut self, t: TypeId, identity: RecursionId) -> bool {
         let target = self.get_recursion_identity_target(t);
-        if self.ty(target).flags.intersects(TypeFlags::INTERSECTION) {
-            for i in 0..self.ty(target).types().len() {
+        if target.flags().intersects(TypeFlags::INTERSECTION) {
+            for i in 0..target.types().len() {
                 if self.has_matching_recursion_identity(self.type_at(target, i), identity) {
                     return true;
                 }
@@ -2208,24 +2191,22 @@ impl Checker {
     // each of the mapped type applications will have a unique recursion identity (that of their target object type
     // literal) and thus avoid appearing deeply nested.
     pub fn get_recursion_identity_target(&mut self, t: TypeId) -> TypeId {
-        if self.ty(t).flags.intersects(TypeFlags::INDEXED_ACCESS) {
-            let object_type = self.ty(t).as_indexed_access_type().object_type;
+        if t.flags().intersects(TypeFlags::INDEXED_ACCESS) {
+            let object_type = t.as_indexed_access_type().object_type();
             return self.get_recursion_identity_target(object_type);
         }
-        if self
-            .ty(t)
-            .object_flags
+        if t
+            .object_flags()
             .contains(ObjectFlags::INSTANTIATED_MAPPED)
         {
             let target = self.get_modifiers_type_from_mapped_type(t);
             if target.is_some()
-                && (self.ty(target).symbol.is_some()
-                    || self.ty(target).flags.intersects(TypeFlags::INTERSECTION)
-                        && self
-                            .ty(target)
+                && (target.symbol().is_some()
+                    || target.flags().intersects(TypeFlags::INTERSECTION)
+                        && target
                             .types()
                             .iter()
-                            .any(|&t| self.ty(t).symbol.is_some()))
+                            .any(|&t| t.symbol().is_some()))
             {
                 return self.get_recursion_identity_target(target);
             }
@@ -2241,22 +2222,22 @@ impl Checker {
     // identity of the type, meaning that every type is unique. Generally, types with constituents that could circularly
     // reference the type have a recursion identity that differs from the object identity.
     pub fn get_recursion_identity_from_target(&self, t: TypeId) -> RecursionId {
-        let flags = self.ty(t).flags;
-        let object_flags = self.ty(t).object_flags;
-        let symbol = self.ty(t).symbol;
+        let flags = t.flags();
+        let object_flags = t.object_flags();
+        let symbol = t.symbol();
         // Object and array literals are known not to contain recursive references and don't need a recursion identity.
         if flags.intersects(TypeFlags::OBJECT) && !self.is_object_or_array_literal_type(t) {
             if object_flags.intersects(ObjectFlags::REFERENCE)
-                && self.ty(t).as_type_reference().node.is_some()
+                && t.as_type_reference().node().is_some()
             {
                 // Deferred type references are tracked through their associated AST node. This gives us finer
                 // granularity than using their associated target because each manifest type reference has a
                 // unique AST node.
-                return as_recursion_id(self.ty(t).as_type_reference().node);
+                return as_recursion_id(t.as_type_reference().node());
             }
             if symbol.is_some()
                 && !(object_flags.intersects(ObjectFlags::ANONYMOUS)
-                    && self.sym(symbol).flags.intersects(SymbolFlags::CLASS))
+                    && symbol.flags().intersects(SymbolFlags::CLASS))
                 && !object_flags.intersects(ObjectFlags::FROM_TYPE_NODE)
             {
                 // We track object types that have a symbol by that symbol (representing the origin of the type), but
@@ -2266,7 +2247,7 @@ impl Checker {
                 return as_recursion_id(symbol);
             }
             if self.is_tuple_type(t) && !object_flags.intersects(ObjectFlags::FROM_TYPE_NODE) {
-                return as_recursion_id(self.ty(t).target());
+                return as_recursion_id(t.target());
             }
         }
         if flags.intersects(TypeFlags::TYPE_PARAMETER) && symbol.is_some() {
@@ -2276,7 +2257,7 @@ impl Checker {
         }
         if flags.intersects(TypeFlags::CONDITIONAL) {
             // The root object represents the origin of the conditional type
-            let node = self.ty(t).as_conditional_type().root.borrow().node;
+            let node = t.as_conditional_type().root().node;
             return as_recursion_id(node);
         }
         as_recursion_id(t)
@@ -2318,21 +2299,21 @@ impl Checker {
         source: TypeId,
         union_target: TypeId,
     ) -> TypeId {
-        let source_object_flags = self.ty(source).object_flags;
+        let source_object_flags = source.object_flags();
         if source_object_flags.intersects(ObjectFlags::REFERENCE | ObjectFlags::ANONYMOUS)
-            && self.ty(union_target).flags.intersects(TypeFlags::UNION)
+            && union_target.flags().intersects(TypeFlags::UNION)
         {
-            for &target in self.ty(union_target).types() {
-                if self.ty(target).flags.intersects(TypeFlags::OBJECT) {
-                    let overlap_obj_flags = source_object_flags & self.ty(target).object_flags;
+            for *&target in union_target.types() {
+                if target.flags().intersects(TypeFlags::OBJECT) {
+                    let overlap_obj_flags = source_object_flags & target.object_flags();
                     if overlap_obj_flags.intersects(ObjectFlags::REFERENCE)
-                        && self.ty(source).target() == self.ty(target).target()
+                        && source.target() == target.target()
                     {
                         return target;
                     }
                     if overlap_obj_flags.intersects(ObjectFlags::ANONYMOUS) {
-                        if let (Some(source_alias), Some(target_alias)) =
-                            (&self.ty(source).alias, &self.ty(target).alias)
+                        if let (source_alias, Some(target_alias)) =
+                            (&source.alias(), &target.alias())
                         {
                             if source_alias.symbol == target_alias.symbol {
                                 return target;

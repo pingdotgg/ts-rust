@@ -12,7 +12,7 @@ impl Checker {
         signature: SignatureId,
         pos: i32,
     ) -> Node {
-        let parameters = self.sig(signature).parameters.clone();
+        let parameters = signature.parameters();
         let param_count = parameters.len() as i32
             - if self.signature_has_rest_parameter(signature) {
                 1
@@ -20,7 +20,7 @@ impl Checker {
                 0
             };
         if pos < param_count {
-            let decl = self.sym(parameters[pos as usize]).value_declaration;
+            let decl = parameters[pos as usize].value_declaration();
             if decl.is_some() && self.is_valid_declaration_for_tuple_label(decl) {
                 return decl;
             }
@@ -30,14 +30,14 @@ impl Checker {
             let rest_parameter = parameters[param_count as usize];
             let rest_type = self.get_type_of_symbol(rest_parameter);
             if self.is_tuple_type(rest_type) {
-                let element_infos = self.target_tuple_type(rest_type).element_infos.clone();
+                let element_infos = rest_type.target_tuple_type().element_infos.clone();
                 let index = pos - param_count;
                 if (index as usize) < element_infos.len() {
                     return element_infos[index as usize].labeled_declaration;
                 }
                 return Node::NIL;
             }
-            let value_declaration = self.sym(rest_parameter).value_declaration;
+            let value_declaration = rest_parameter.value_declaration();
             if value_declaration.is_some()
                 && self.is_valid_declaration_for_tuple_label(value_declaration)
             {
@@ -65,9 +65,8 @@ impl Checker {
     // Go: checker/relater.go:1899 getEffectiveRestType
     pub fn get_effective_rest_type(&mut self, signature: SignatureId) -> TypeId {
         if self.signature_has_rest_parameter(signature) {
-            let last = *self
-                .sig(signature)
-                .parameters
+            let last = *signature
+                .parameters()
                 .last()
                 .expect("rest parameter");
             let rest_type = self.get_type_of_symbol(last);
@@ -78,7 +77,7 @@ impl Checker {
                 return rest_type;
             }
             let (combined_flags, fixed_length) = {
-                let tuple = self.target_tuple_type(rest_type);
+                let tuple = rest_type.target_tuple_type();
                 (tuple.combined_flags, tuple.fixed_length)
             };
             if combined_flags.intersects(ElementFlags::VARIABLE) {
@@ -90,7 +89,7 @@ impl Checker {
 
     // Go: checker/relater.go:1915 sliceTupleType
     pub fn slice_tuple_type(&mut self, t: TypeId, index: i32, end_skip_count: i32) -> TypeId {
-        let fixed_length = self.target_tuple_type(t).fixed_length;
+        let fixed_length = t.target_tuple_type().fixed_length;
         let end_index = self.get_type_reference_arity(t) - end_skip_count.max(0);
         if index > fixed_length {
             let rest_array_type = self.get_rest_array_type_of_tuple_type(t);
@@ -104,7 +103,7 @@ impl Checker {
         }
         let type_arguments = self.get_type_arguments(t);
         let element_infos =
-            self.target_tuple_type(t).element_infos[index as usize..end_index as usize].to_vec();
+            t.target_tuple_type().element_infos[index as usize..end_index as usize].to_vec();
         self.create_tuple_type_ex(
             &type_arguments[index as usize..end_index as usize],
             &element_infos,
@@ -114,12 +113,12 @@ impl Checker {
 
     // Go: checker/relater.go:1930 getKnownKeysOfTupleType
     pub fn get_known_keys_of_tuple_type(&mut self, t: TypeId) -> TypeId {
-        let fixed_length = self.target_tuple_type(t).fixed_length;
+        let fixed_length = t.target_tuple_type().fixed_length;
         let mut keys: Vec<TypeId> = Vec::with_capacity(fixed_length as usize + 1);
         for i in 0..fixed_length {
             keys.push(self.get_string_literal_type(&i.to_string()));
         }
-        let array_type = if self.target_tuple_type(t).readonly {
+        let array_type = if t.target_tuple_type().readonly {
             self.global_readonly_array_type
         } else {
             self.global_array_type
@@ -139,7 +138,7 @@ impl Checker {
 
     // Go: checker/relater.go:1947 getThisTypeOfSignature
     pub fn get_this_type_of_signature(&mut self, signature: SignatureId) -> TypeId {
-        let this_parameter = self.sig(signature).this_parameter;
+        let this_parameter = signature.this_parameter();
         if this_parameter.is_some() {
             return self.get_type_of_symbol(this_parameter);
         }
@@ -148,7 +147,7 @@ impl Checker {
 
     // Go: checker/relater.go:1954 isInstantiatedGenericParameter
     pub fn is_instantiated_generic_parameter(&mut self, signature: SignatureId, pos: i32) -> bool {
-        let target = self.sig(signature).target;
+        let target = signature.target();
         if target.is_nil() {
             return false;
         }
@@ -158,7 +157,7 @@ impl Checker {
 
     // Go: checker/relater.go:1962 getParameterNameAtPosition
     pub fn get_parameter_name_at_position(&mut self, signature: SignatureId, pos: i32) -> String {
-        let parameters = self.sig(signature).parameters.clone();
+        let parameters = signature.parameters();
         let param_count = parameters.len() as i32
             - if self.signature_has_rest_parameter(signature) {
                 1
@@ -166,16 +165,16 @@ impl Checker {
                 0
             };
         if pos < param_count {
-            return self.sym(parameters[pos as usize]).name.to_string();
+            return parameters[pos as usize].name().to_string();
         }
         let rest_parameter = parameters[param_count as usize];
         let rest_type = self.get_type_of_symbol(rest_parameter);
         if self.is_tuple_type(rest_type) {
             let index = pos - param_count;
-            let element_info = self.target_tuple_type(rest_type).element_infos[index as usize];
+            let element_info = rest_type.target_tuple_type().element_infos[index as usize];
             return self.get_tuple_element_label(element_info, rest_parameter, index);
         }
-        self.sym(rest_parameter).name.to_string()
+        rest_parameter.name().to_string()
     }
 
     // Go: checker/relater.go:1976 getTupleElementLabel
@@ -185,21 +184,21 @@ impl Checker {
         rest_symbol: SymbolId,
         index: i32,
     ) -> String {
-        if element_info.labeled_declaration.is_some() {
-            return element_info.labeled_declaration.name().text().to_string();
+        if element_info.labeled_declaration().is_some() {
+            return element_info.labeled_declaration().name().text().to_string();
         }
         if rest_symbol.is_some() {
-            let value_declaration = self.sym(rest_symbol).value_declaration;
+            let value_declaration = rest_symbol.value_declaration();
             if value_declaration.is_some() && is_parameter_declaration(value_declaration) {
                 return self.get_tuple_element_label_from_binding_element(
                     value_declaration,
                     index,
-                    element_info.flags,
+                    element_info.flags(),
                 );
             }
         }
         let root_name = if rest_symbol.is_some() {
-            self.sym(rest_symbol).name.to_string()
+            rest_symbol.name().to_string()
         } else {
             "arg".to_string()
         };
@@ -293,56 +292,55 @@ impl Checker {
 
     // Go: checker/relater.go:2049 getTypePredicateOfSignature
     pub fn get_type_predicate_of_signature(&mut self, sig: SignatureId) -> TypePredicateId {
-        if self.sig(sig).resolved_type_predicate.is_nil() {
-            let target = self.sig(sig).target;
-            let composite = self.sig(sig).composite.clone();
+        if sig.resolved_type_predicate().is_nil() {
+            let target = sig.target();
+            let composite = sig.composite();
             if target.is_some() {
                 let target_type_predicate = self.get_type_predicate_of_signature(target);
                 if target_type_predicate.is_some() {
-                    let mapper = self.sig(sig).mapper;
+                    let mapper = sig.mapper();
                     let p = self.instantiate_type_predicate(target_type_predicate, mapper);
-                    self.sig_mut(sig).resolved_type_predicate = p;
+                    sig.set_resolved_type_predicate(p);
                 }
             } else if let Some(composite) = composite {
                 let p = self.get_union_or_intersection_type_predicate(
                     &composite.signatures,
                     composite.is_union,
                 );
-                self.sig_mut(sig).resolved_type_predicate = p;
+                sig.set_resolved_type_predicate(p);
             } else {
-                let declaration = self.sig(sig).declaration;
+                let declaration = sig.declaration();
                 if declaration.is_some() {
                     let type_node = declaration.type_();
                     if type_node.is_some() {
                         if is_type_predicate_node(type_node) {
                             let p =
                                 self.create_type_predicate_from_type_predicate_node(type_node, sig);
-                            self.sig_mut(sig).resolved_type_predicate = p;
+                            sig.set_resolved_type_predicate(p);
                         }
                     } else if is_function_like_declaration(declaration)
                         && {
-                            let resolved_return_type = self.sig(sig).resolved_return_type;
+                            let resolved_return_type = sig.resolved_return_type();
                             resolved_return_type.is_nil()
-                                || self
-                                    .ty(resolved_return_type)
-                                    .flags
+                                || resolved_return_type
+                                    .flags()
                                     .intersects(TypeFlags::BOOLEAN)
                         }
                         && self.get_parameter_count(sig) > 0
                     {
                         let no_type_predicate = self.no_type_predicate;
-                        self.sig_mut(sig).resolved_type_predicate = no_type_predicate; // avoid infinite loop
+                        sig.set_resolved_type_predicate(no_type_predicate); // avoid infinite loop
                         let p = self.get_type_predicate_from_body(declaration);
-                        self.sig_mut(sig).resolved_type_predicate = p;
+                        sig.set_resolved_type_predicate(p);
                     }
                 }
             }
-            if self.sig(sig).resolved_type_predicate.is_nil() {
+            if sig.resolved_type_predicate().is_nil() {
                 let no_type_predicate = self.no_type_predicate;
-                self.sig_mut(sig).resolved_type_predicate = no_type_predicate;
+                sig.set_resolved_type_predicate(no_type_predicate);
             }
         }
-        let resolved = self.sig(sig).resolved_type_predicate;
+        let resolved = sig.resolved_type_predicate();
         if resolved == self.no_type_predicate {
             return TypePredicateId::NIL;
         }
@@ -361,14 +359,14 @@ impl Checker {
             let pred = self.get_type_predicate_of_signature(sig);
             if pred.is_some() {
                 // Constituent type predicates must all have matching kinds. We don't create composite type predicates for assertions.
-                let kind = self.pred(pred).kind;
+                let kind = pred.kind();
                 if kind != TypePredicateKind::THIS && kind != TypePredicateKind::IDENTIFIER
                     || last.is_some() && !self.type_predicate_kinds_match(last, pred)
                 {
                     return TypePredicateId::NIL;
                 }
                 last = pred;
-                types.push(self.pred(pred).t);
+                types.push(pred.type_());
             } else {
                 // In composite union signatures we permit and ignore signatures with a return type `false`.
                 let mut return_type = TypeId::NIL;
@@ -386,16 +384,16 @@ impl Checker {
         let composite_type =
             self.get_union_or_intersection_type(&types, is_union, UnionReduction::LITERAL);
         let (kind, parameter_name, parameter_index) = {
-            let p = self.pred(last);
-            (p.kind, p.parameter_name.clone(), p.parameter_index)
+            let p = last;
+            (p.kind(), p.parameter_name(), p.parameter_index())
         };
         self.new_type_predicate(kind, &parameter_name, parameter_index, composite_type)
     }
 
     // Go: checker/relater.go:2114 typePredicateKindsMatch
     pub fn type_predicate_kinds_match(&self, a: TypePredicateId, b: TypePredicateId) -> bool {
-        let (a, b) = (self.pred(a), self.pred(b));
-        a.kind == b.kind && a.parameter_index == b.parameter_index
+        let (a, b) = (a, b);
+        a.kind() == b.kind() && a.parameter_index() == b.parameter_index()
     }
 
     // Go: checker/relater.go:2118 createTypePredicateFromTypePredicateNode
@@ -429,11 +427,10 @@ impl Checker {
             TypePredicateKind::IDENTIFIER
         };
         let name = parameter_name.text();
-        let index = self
-            .sig(signature)
-            .parameters
+        let index = signature
+            .parameters()
             .iter()
-            .position(|&p| self.sym(p).name == name)
+            .position(|&p| p.name() == name)
             .map_or(-1, |i| i as i32);
         self.new_type_predicate(kind, name, index, t)
     }
@@ -444,14 +441,14 @@ impl Checker {
         predicate: TypePredicateId,
         mapper: MapperId,
     ) -> TypePredicateId {
-        let predicate_type = self.pred(predicate).t;
+        let predicate_type = predicate.type_();
         let t = self.instantiate_type(predicate_type, mapper);
         if t == predicate_type {
             return predicate;
         }
         let (kind, parameter_name, parameter_index) = {
-            let p = self.pred(predicate);
-            (p.kind, p.parameter_name.clone(), p.parameter_index)
+            let p = predicate;
+            (p.kind(), p.parameter_name(), p.parameter_index())
         };
         self.new_type_predicate(kind, &parameter_name, parameter_index, t)
     }
@@ -478,14 +475,14 @@ impl Checker {
 
     // Go: checker/relater.go:2146 isResolvingReturnTypeOfSignature
     pub fn is_resolving_return_type_of_signature(&mut self, signature: SignatureId) -> bool {
-        if let Some(composite) = self.sig(signature).composite.clone() {
+        if let Some(composite) = signature.composite() {
             for &s in &composite.signatures {
                 if self.is_resolving_return_type_of_signature(s) {
                     return true;
                 }
             }
         }
-        self.sig(signature).resolved_return_type.is_nil()
+        signature.resolved_return_type().is_nil()
             && self.find_resolution_cycle_start_index(
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
@@ -499,7 +496,7 @@ impl Checker {
         signature: SignatureId,
         list_index: i32,
     ) -> Vec<SignatureId> {
-        if !self.sig(signature).type_parameters.is_empty() {
+        if !signature.type_parameters().is_empty() {
             // We require an exact match for generic signatures, so we only return signatures from the first
             // signature list and only if they have exact matches in the other signature lists.
             if list_index > 0 {
@@ -609,8 +606,8 @@ impl Checker {
             return Ternary::FALSE;
         }
         // Check that the two signatures have the same number of type parameters.
-        let source_type_parameters = self.sig(source).type_parameters.clone();
-        let target_type_parameters = self.sig(target).type_parameters.clone();
+        let source_type_parameters = source.type_parameters();
+        let target_type_parameters = target.type_parameters();
         if source_type_parameters.len() != target_type_parameters.len() {
             return Ternary::FALSE;
         }
@@ -757,7 +754,7 @@ impl Checker {
         if source.is_nil() || target.is_nil() || !self.type_predicate_kinds_match(source, target) {
             return Ternary::FALSE;
         }
-        let (source_type, target_type) = (self.pred(source).t, self.pred(target).t);
+        let (source_type, target_type) = (source.type_(), target.type_());
         if source_type == target_type {
             return Ternary::TRUE;
         }
@@ -776,12 +773,12 @@ impl Checker {
         let mut constraints: Vec<TypeId> = Vec::new();
         let mut has_disjoint_domain_type = false;
         for &t in types {
-            if self.ty(t).flags.intersects(TypeFlags::INSTANTIABLE) {
+            if t.flags().intersects(TypeFlags::INSTANTIABLE) {
                 // We keep following constraints as long as we have an instantiable type that is known
                 // not to be circular or infinite (hence we stop on index access types).
                 let mut constraint = self.get_constraint_of_type(t);
                 while constraint.is_some()
-                    && self.ty(constraint).flags.intersects(
+                    && constraint.flags().intersects(
                         TypeFlags::TYPE_PARAMETER | TypeFlags::INDEX | TypeFlags::CONDITIONAL,
                     )
                 {
@@ -793,7 +790,7 @@ impl Checker {
                         constraints.push(t);
                     }
                 }
-            } else if self.ty(t).flags.intersects(TypeFlags::DISJOINT_DOMAINS)
+            } else if t.flags().intersects(TypeFlags::DISJOINT_DOMAINS)
                 || self.is_empty_anonymous_object_type(t)
             {
                 has_disjoint_domain_type = true;
@@ -807,7 +804,7 @@ impl Checker {
                 // We add any types belong to one of the disjoint domains because they might cause the final
                 // intersection operation to reduce the union constraints.
                 for &t in types {
-                    if self.ty(t).flags.intersects(TypeFlags::DISJOINT_DOMAINS)
+                    if t.flags().intersects(TypeFlags::DISJOINT_DOMAINS)
                         || self.is_empty_anonymous_object_type(t)
                     {
                         constraints.push(t);
@@ -818,7 +815,7 @@ impl Checker {
             let intersection = self.get_intersection_type_ex(
                 &constraints,
                 IntersectionFlags::NO_CONSTRAINT_REDUCTION,
-                None,
+                TypeAliasId::NIL,
             );
             return self.get_normalized_type(intersection, false /*writing*/);
         }
@@ -855,7 +852,7 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) -> bool {
-        let target = self.ty(target).as_template_literal_type();
+        let target = target.as_template_literal_type();
         let value = go_bytes_of(
             self.get_string_literal_value_ref(source),
             self.string_literal_go_plain(source),
@@ -864,8 +861,8 @@ impl Checker {
             &value,
             &value,
             true,
-            &go_bytes_of(&target.texts[0], target.go_plain),
-            &go_bytes_of(&target.texts[target.texts.len() - 1], target.go_plain),
+            &go_bytes_of(&target.texts()[0], target.go_plain()),
+            &go_bytes_of(&target.texts()[target.texts().len() - 1], target.go_plain()),
         )
     }
 
@@ -877,24 +874,24 @@ impl Checker {
     // `is_type_matched_by_template_literal_type` is false, so a caller tests
     // this before it clones the template literal type `target`.
     pub fn template_literal_match_fails_early(&self, source: TypeId, target: TypeId) -> bool {
-        let flags = self.ty(source).flags;
+        let flags = source.flags();
         if flags.intersects(TypeFlags::STRING_LITERAL) {
             return self.string_literal_misses_template_literal_ends(source, target);
         }
         if !flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             return true;
         }
-        let source = self.ty(source).as_template_literal_type();
-        let target = self.ty(target).as_template_literal_type();
-        if source.texts == target.texts {
+        let source = source.as_template_literal_type();
+        let target = target.as_template_literal_type();
+        if source.texts() == target.texts() {
             return false;
         }
         !literal_part_ends_match(
-            &go_bytes_of(&source.texts[0], source.go_plain),
-            &go_bytes_of(&source.texts[source.texts.len() - 1], source.go_plain),
-            source.texts.len() == 1,
-            &go_bytes_of(&target.texts[0], target.go_plain),
-            &go_bytes_of(&target.texts[target.texts.len() - 1], target.go_plain),
+            &go_bytes_of(&source.texts()[0], source.go_plain()),
+            &go_bytes_of(&source.texts()[source.texts().len() - 1], source.go_plain()),
+            source.texts().len() == 1,
+            &go_bytes_of(&target.texts()[0], target.go_plain()),
+            &go_bytes_of(&target.texts()[target.texts().len() - 1], target.go_plain()),
         )
     }
 
@@ -969,7 +966,7 @@ impl Checker {
         target: &TemplateLiteralType,
         compare_types: &mut dyn FnMut(&mut Checker, TypeId, TypeId, bool) -> Ternary,
     ) -> TemplateLiteralInferences {
-        let flags = self.ty(source).flags;
+        let flags = source.flags();
         if flags.intersects(TypeFlags::STRING_LITERAL) {
             // PORT: perf. Go passes `[]string{getStringLiteralValue(source)}`.
             // Here the text is matched in place and read again from the type
@@ -1011,8 +1008,8 @@ impl Checker {
         }
         if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             let (source_texts, source_types, source_plain) = {
-                let tl = self.ty(source).as_template_literal_type();
-                (tl.texts.clone(), tl.types.clone(), tl.go_plain)
+                let tl = source.as_template_literal_type();
+                (tl.texts(), tl.types(), tl.go_plain())
             };
             if source_texts == target.texts {
                 let mut result = TemplateLiteralInferences::with_capacity(source_types.len());
@@ -1126,9 +1123,8 @@ impl Checker {
 
     // Go: checker/relater.go:2503 getStringLikeTypeForType
     pub fn get_string_like_type_for_type(&mut self, t: TypeId) -> TypeId {
-        if self
-            .ty(t)
-            .flags
+        if t
+            .flags()
             .intersects(TypeFlags::ANY | TypeFlags::STRING_LIKE)
         {
             return t;
@@ -1143,10 +1139,10 @@ impl Checker {
         target: TypeId,
         compare_types: &mut dyn FnMut(&mut Checker, TypeId, TypeId, bool) -> Ternary,
     ) -> bool {
-        let target_flags = self.ty(target).flags;
-        let source_flags = self.ty(source).flags;
+        let target_flags = target.flags();
+        let source_flags = source.flags();
         if target_flags.intersects(TypeFlags::INTERSECTION) {
-            let types = self.ty(target).types_list();
+            let types = target.types();
             for t in types {
                 if !(t == self.empty_type_literal_type
                     || self.is_valid_type_for_template_literal_placeholder(
@@ -1172,13 +1168,13 @@ impl Checker {
                 || target_flags.intersects(TypeFlags::BIG_INT)
                     && is_valid_big_int_string(&value, false /*roundTripOnly*/)
                 || target_flags.intersects(TypeFlags::BOOLEAN_LITERAL | TypeFlags::NULLABLE)
-                    && value == self.ty(target).as_intrinsic_type().intrinsic_name
+                    && value == target.as_intrinsic_type().name()
                 || target_flags.intersects(TypeFlags::STRING_MAPPING)
                     && self.is_member_of_string_mapping(source, target)
                 || target_flags.intersects(TypeFlags::TEMPLATE_LITERAL)
                     && !self.string_literal_misses_template_literal_ends(source, target)
                     && {
-                        let template = self.ty(target).as_template_literal_type().clone();
+                        let template = target.as_template_literal_type().clone();
                         self.is_type_matched_by_template_literal_type(
                             source,
                             &template,
@@ -1188,10 +1184,10 @@ impl Checker {
         }
         if source_flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             let (texts_match, first_type) = {
-                let tl = self.ty(source).as_template_literal_type();
+                let tl = source.as_template_literal_type();
                 (
-                    tl.texts.len() == 2 && tl.texts[0].is_empty() && tl.texts[1].is_empty(),
-                    tl.types.first().copied(),
+                    tl.texts().len() == 2 && tl.texts()[0].is_empty() && tl.texts()[1].is_empty(),
+                    tl.types().first().copied(),
                 )
             };
             return texts_match
@@ -1203,7 +1199,7 @@ impl Checker {
 
     // Go: checker/relater.go:2532 isMemberOfStringMapping
     pub fn is_member_of_string_mapping(&mut self, source: TypeId, target: TypeId) -> bool {
-        let target_flags = self.ty(target).flags;
+        let target_flags = target.flags();
         if target_flags.intersects(TypeFlags::ANY) {
             return true;
         }
@@ -1231,11 +1227,11 @@ impl Checker {
         target: TypeId,
     ) -> (TypeId, TypeId) {
         let mut source = source;
-        let mut inner = self.ty(target).as_string_mapping_type().target;
-        if self.ty(inner).flags.intersects(TypeFlags::STRING_MAPPING) {
+        let mut inner = target.as_string_mapping_type().target();
+        if inner.flags().intersects(TypeFlags::STRING_MAPPING) {
             (source, inner) = self.apply_target_string_mapping_to_source(source, inner);
         }
-        let symbol = self.ty(target).symbol;
+        let symbol = target.symbol();
         (self.get_string_mapping_type(symbol, source), inner)
     }
 }
@@ -1558,14 +1554,13 @@ impl Checker {
         let is_comparable = kind == RelationKind::Comparable;
         // Before normalization: if `source` is type an object type, and `target` is primitive,
         // skip all the checks we don't need and just return `isSimpleTypeRelatedTo` result
-        if self.ty(original_source).flags.intersects(TypeFlags::OBJECT)
-            && self
-                .ty(original_target)
-                .flags
+        if original_source.flags().intersects(TypeFlags::OBJECT)
+            && original_target
+                .flags()
                 .intersects(TypeFlags::PRIMITIVE)
         {
             if is_comparable
-                && !self.ty(original_target).flags.intersects(TypeFlags::NEVER)
+                && !original_target.flags().intersects(TypeFlags::NEVER)
                 && self.is_simple_type_related_to_kind(original_target, original_source, kind, None)
                 || if report_errors {
                     self.is_simple_type_related_to_kind(
@@ -1611,10 +1606,10 @@ impl Checker {
             return Ternary::TRUE;
         }
         if kind == RelationKind::Identity {
-            if self.ty(source).flags != self.ty(target).flags {
+            if source.flags() != target.flags() {
                 return Ternary::FALSE;
             }
-            if self.ty(source).flags.intersects(TypeFlags::SINGLETON) {
+            if source.flags().intersects(TypeFlags::SINGLETON) {
                 return Ternary::TRUE;
             }
             self.trace_unions_or_intersections_too_large(r, source, target);
@@ -1632,30 +1627,29 @@ impl Checker {
         // as we break down the _target_ union first, _then_ get the source constraint - so for every
         // member of the target, we attempt to find a match in the source. This avoids that in cases where
         // the target is exactly the constraint.
-        if self.ty(source).flags.intersects(TypeFlags::TYPE_PARAMETER)
+        if source.flags().intersects(TypeFlags::TYPE_PARAMETER)
             && self.get_constraint_of_type(source) == target
         {
             return Ternary::TRUE;
         }
         // See if we're relating a definitely non-nullable type to a union that includes null and/or undefined
         // plus a single non-nullable type. If so, remove null and/or undefined from the target type.
-        if self
-            .ty(source)
-            .flags
+        if source
+            .flags()
             .intersects(TypeFlags::DEFINITELY_NON_NULLABLE)
-            && self.ty(target).flags.intersects(TypeFlags::UNION)
+            && target.flags().intersects(TypeFlags::UNION)
         {
-            let types = self.ty(target).types_list();
+            let types = target.types();
             let mut candidate = TypeId::NIL;
-            if types.len() == 2 && self.ty(types[0]).flags.intersects(TypeFlags::NULLABLE) {
+            if types.len() == 2 && types[0].flags().intersects(TypeFlags::NULLABLE) {
                 candidate = types[1];
             } else if types.len() == 3
-                && self.ty(types[0]).flags.intersects(TypeFlags::NULLABLE)
-                && self.ty(types[1]).flags.intersects(TypeFlags::NULLABLE)
+                && types[0].flags().intersects(TypeFlags::NULLABLE)
+                && types[1].flags().intersects(TypeFlags::NULLABLE)
             {
                 candidate = types[2];
             }
-            if candidate.is_some() && !self.ty(candidate).flags.intersects(TypeFlags::NULLABLE) {
+            if candidate.is_some() && !candidate.flags().intersects(TypeFlags::NULLABLE) {
                 target = self.get_normalized_type(candidate, true /*writing*/);
                 if source == target {
                     return Ternary::TRUE;
@@ -1663,7 +1657,7 @@ impl Checker {
             }
         }
         if is_comparable
-            && !self.ty(target).flags.intersects(TypeFlags::NEVER)
+            && !target.flags().intersects(TypeFlags::NEVER)
             && self.is_simple_type_related_to_kind(target, source, kind, None)
             || if report_errors {
                 self.is_simple_type_related_to_kind(
@@ -1682,27 +1676,24 @@ impl Checker {
         {
             return Ternary::TRUE;
         }
-        if self
-            .ty(source)
-            .flags
+        if source
+            .flags()
             .intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE)
-            || self
-                .ty(target)
-                .flags
+            || target
+                .flags()
                 .intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE)
         {
             let is_performing_excess_property_checks = !intersection_state
                 .intersects(IntersectionState::TARGET)
                 && self.is_object_literal_type(source)
-                && self
-                    .ty(source)
-                    .object_flags
+                && source
+                    .object_flags()
                     .intersects(ObjectFlags::FRESH_LITERAL);
             if is_performing_excess_property_checks
                 && self.has_excess_properties(r, source, target, report_errors)
             {
                 if report_errors {
-                    let error_target = if self.ty(original_target).alias.is_some() {
+                    let error_target = if original_target.alias().is_some() {
                         original_target
                     } else {
                         target
@@ -1714,33 +1705,31 @@ impl Checker {
             let is_performing_common_property_checks =
                 (!is_comparable || self.is_unit_type(source))
                     && !intersection_state.intersects(IntersectionState::TARGET)
-                    && self.ty(source).flags.intersects(
+                    && source.flags().intersects(
                         TypeFlags::PRIMITIVE | TypeFlags::OBJECT | TypeFlags::INTERSECTION,
                     )
                     && source != self.global_object_type
-                    && self
-                        .ty(target)
-                        .flags
+                    && target
+                        .flags()
                         .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION)
                     && self.is_weak_type(target)
                     && (self.get_properties_of_type_count(source) != 0
                         || self.type_has_call_or_construct_signatures(source));
-            let is_comparing_jsx_attributes = self
-                .ty(source)
-                .object_flags
+            let is_comparing_jsx_attributes = source
+                .object_flags()
                 .intersects(ObjectFlags::JSX_ATTRIBUTES);
             if is_performing_common_property_checks
                 && !self.has_common_properties(source, target, is_comparing_jsx_attributes)
             {
                 if report_errors {
                     let source_string =
-                        self.type_to_string_exported(if self.ty(original_source).alias.is_some() {
+                        self.type_to_string_exported(if original_source.alias().is_some() {
                             original_source
                         } else {
                             source
                         });
                     let target_string =
-                        self.type_to_string_exported(if self.ty(original_target).alias.is_some() {
+                        self.type_to_string_exported(if original_target.alias().is_some() {
                             original_target
                         } else {
                             target
@@ -1782,14 +1771,13 @@ impl Checker {
                 return Ternary::FALSE;
             }
             self.trace_unions_or_intersections_too_large(r, source, target);
-            let skip_caching = self.ty(source).flags.intersects(TypeFlags::UNION)
-                && self.ty(source).types().len() < 4
-                && !self.ty(target).flags.intersects(TypeFlags::UNION)
-                || self.ty(target).flags.intersects(TypeFlags::UNION)
-                    && self.ty(target).types().len() < 4
-                    && !self
-                        .ty(source)
-                        .flags
+            let skip_caching = source.flags().intersects(TypeFlags::UNION)
+                && source.types().len() < 4
+                && !target.flags().intersects(TypeFlags::UNION)
+                || target.flags().intersects(TypeFlags::UNION)
+                    && target.types().len() < 4
+                    && !source
+                        .flags()
                         .intersects(TypeFlags::STRUCTURED_OR_INSTANTIABLE);
             let result = if skip_caching {
                 self.union_or_intersection_related_to(
@@ -1836,17 +1824,15 @@ impl Checker {
     ) -> bool {
         if !self.is_excess_property_check_target(target)
             || !self.no_implicit_any
-                && self
-                    .ty(target)
-                    .object_flags
+                && target
+                    .object_flags()
                     .intersects(ObjectFlags::JS_LITERAL)
         {
             // Disable excess property checks on JS literals to simulate having an implicit "index signature" - but only outside of noImplicitAny
             return false;
         }
-        let is_comparing_jsx_attributes = self
-            .ty(source)
-            .object_flags
+        let is_comparing_jsx_attributes = source
+            .object_flags()
             .intersects(ObjectFlags::JSX_ATTRIBUTES);
         let kind = r.borrow().kind;
         if (kind == RelationKind::Assignable || kind == RelationKind::Comparable)
@@ -1857,8 +1843,8 @@ impl Checker {
         }
         let mut reduced_target = target;
         // PORT: Go `checkTypes` is nil unless the target is a union; `None` stands for nil.
-        let mut check_types: Option<SharedList<TypeId>> = None;
-        if self.ty(target).flags.intersects(TypeFlags::UNION) {
+        let mut check_types: Option<List<TypeId>> = None;
+        if target.flags().intersects(TypeFlags::UNION) {
             reduced_target = self.find_matching_discriminant_type(
                 source,
                 target,
@@ -1867,14 +1853,14 @@ impl Checker {
             if reduced_target.is_nil() {
                 reduced_target = self.filter_primitives_if_contains_non_primitive(target);
             }
-            check_types = Some(self.ty(reduced_target).distributed());
+            check_types = Some(reduced_target.distributed());
         }
-        let source_symbol = self.ty(source).symbol;
+        let source_symbol = source.symbol();
         for prop in self.get_properties_of_type(source) {
             if self.should_check_as_excess_property(prop, source_symbol)
                 && !self.is_ignored_jsx_property(source, prop)
             {
-                let prop_symbol_name = self.sym(prop).name.clone();
+                let prop_symbol_name = prop.name();
                 if !self.is_known_property(
                     reduced_target,
                     &prop_symbol_name,
@@ -1900,7 +1886,7 @@ impl Checker {
                         {
                             // JsxAttributes has an object-literal flag and undergo same type-assignablity check as normal object-literal.
                             // However, using an object-literal error message will be very confusing to the users so we give different a message.
-                            let value_declaration = self.sym(prop).value_declaration;
+                            let value_declaration = prop.value_declaration();
                             if value_declaration.is_some()
                                 && is_jsx_attribute(value_declaration)
                                 && get_source_file_of_node(error_node)
@@ -1936,15 +1922,14 @@ impl Checker {
                             // use the property's value declaration if the property is assigned inside the literal itself
                             let mut object_literal_declaration = Node::NIL;
                             if source_symbol.is_some() {
-                                object_literal_declaration = self
-                                    .sym(source_symbol)
-                                    .declarations
+                                object_literal_declaration = source_symbol
+                                    .declarations()
                                     .first()
                                     .copied()
                                     .unwrap_or(Node::NIL);
                             }
                             let mut suggestion = String::new();
-                            let value_declaration = self.sym(prop).value_declaration;
+                            let value_declaration = prop.value_declaration();
                             if value_declaration.is_some()
                                 && is_object_literal_element(value_declaration)
                                 && find_ancestor(value_declaration, |d: Node| {
@@ -2065,12 +2050,12 @@ impl TemplateLiteralEnds {
         let spans = templates
             .iter()
             .map(|&template| {
-                if !c.ty(template).flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
+                if !template.flags().intersects(TypeFlags::TEMPLATE_LITERAL) {
                     return None;
                 }
-                let target = c.ty(template).as_template_literal_type();
-                let start = go_bytes_of(&target.texts[0], target.go_plain);
-                let end = go_bytes_of(&target.texts[target.texts.len() - 1], target.go_plain);
+                let target = template.as_template_literal_type();
+                let start = go_bytes_of(&target.texts()[0], target.go_plain());
+                let end = go_bytes_of(&target.texts()[target.texts().len() - 1], target.go_plain());
                 let offset = bytes.len();
                 bytes.extend_from_slice(&start);
                 bytes.extend_from_slice(&end);
@@ -2242,14 +2227,14 @@ type T9 = Uppercase<string>;
             let strings: Vec<TypeId> = types
                 .iter()
                 .copied()
-                .filter(|&t| c.ty(t).flags.intersects(TypeFlags::STRING_LITERAL))
+                .filter(|&t| t.flags().intersects(TypeFlags::STRING_LITERAL))
                 .collect();
             let templates: Vec<TypeId> = types
                 .iter()
                 .copied()
                 .filter(|&t| {
                     c.is_pattern_literal_type(t)
-                        || c.ty(t).flags.intersects(TypeFlags::STRING_MAPPING)
+                        || t.flags().intersects(TypeFlags::STRING_MAPPING)
                 })
                 .collect();
             // `${string}` is `string`, not a template.
@@ -2263,7 +2248,7 @@ type T9 = Uppercase<string>;
                     .iter()
                     .copied()
                     .filter(|&t| {
-                        !c.ty(t).flags.intersects(TypeFlags::TEMPLATE_LITERAL)
+                        !t.flags().intersects(TypeFlags::TEMPLATE_LITERAL)
                             || !c.string_literal_misses_template_literal_ends(s, t)
                     })
                     .collect();

@@ -148,11 +148,10 @@ pub fn get_quote_preference(source_file: Node, preferences: &UserPreferences) ->
 // PORT: reading `moduleSymbol.Name` needs the symbol arena, so it is the
 // first parameter (as for Go `ast` functions that take a symbol).
 pub fn module_symbol_to_valid_identifier(
-    symbols: &SymbolArena,
     module_symbol: SymbolId,
     force_capitalize: bool,
 ) -> String {
-    let mut module_name = symbols.sym(module_symbol).name.as_str().to_string();
+    let mut module_name = module_symbol.name().as_str().to_string();
     if let Some(ambient_module_name) = try_get_ambient_module_name_from_symbol_name(&module_name) {
         module_name = ambient_module_name.to_string();
     }

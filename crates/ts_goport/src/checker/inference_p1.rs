@@ -26,7 +26,7 @@ impl InferenceKey {
     /// PORT: perf. The two ids as one word.
     #[inline]
     fn ids_word(&self) -> u64 {
-        ((self.source.0 as u64) << 32) | self.target.0 as u64
+        ((self.source.bits() as u64) << 32) | self.target.bits() as u64
     }
 
     /// PORT: perf. The priority bits and the two variance flags as one word.
@@ -270,11 +270,11 @@ impl RecursionKey {
     pub fn new(id: Option<RecursionId>) -> Self {
         match id {
             Some(RecursionId::Node(n)) if n.0 as u32 != 0 => Self(n.0),
-            Some(RecursionId::Symbol(s)) if s.0 != 0 && s.0 < Self::TYPE_BIT => {
-                Self(u64::from(s.0) << 32)
+            Some(RecursionId::Symbol(s)) if s.bits() != 0 && s.bits() < Self::TYPE_BIT => {
+                Self(u64::from(s.bits()) << 32)
             }
-            Some(RecursionId::Type(t)) if t.0 < Self::TYPE_BIT => {
-                Self(u64::from(t.0 | Self::TYPE_BIT) << 32)
+            Some(RecursionId::Type(t)) if t.bits() < Self::TYPE_BIT => {
+                Self(u64::from(t.bits() | Self::TYPE_BIT) << 32)
             }
             _ => Self::NONE,
         }
@@ -613,20 +613,18 @@ impl Checker {
         // PORT: the aliases are compared by reference and cloned only when
         // they name the same symbol.
         let same_alias = matches!(
-            (&self.ty(source).alias, &self.ty(target).alias),
-            (Some(sa), Some(ta)) if sa.symbol == ta.symbol
+            (&source.alias(), &target.alias()),
+            (sa, ta) if sa.symbol == ta.symbol
         );
         if same_alias {
             let (sa_empty, ta_empty) = (
-                self.ty(source)
-                    .alias
-                    .as_ref()
+                source
+                    .alias()
                     .unwrap()
                     .type_arguments
                     .is_empty(),
-                self.ty(target)
-                    .alias
-                    .as_ref()
+                target
+                    .alias()
                     .unwrap()
                     .type_arguments
                     .is_empty(),
@@ -639,24 +637,23 @@ impl Checker {
             return;
         }
         if source == target
-            && self
-                .ty(source)
-                .flags
+            && source
+                .flags()
                 .intersects(TypeFlags::UNION_OR_INTERSECTION)
         {
             // When source and target are the same union or intersection type, just relate each constituent
             // type to itself.
-            for i in 0..self.ty(source).types().len() {
+            for i in 0..source.types().len() {
                 let t = self.type_at(source, i);
                 self.infer_from_types(n, t, t);
             }
             return;
         }
-        if self.ty(target).flags.intersects(TypeFlags::UNION) {
+        if target.flags().intersects(TypeFlags::UNION) {
             // PORT: a single source is read from a stack array, not a new list.
             let (source_list, single);
-            let source_types: &[TypeId] = if self.ty(source).flags.intersects(TypeFlags::UNION) {
-                source_list = self.ty(source).types_list();
+            let source_types: &[TypeId] = if source.flags().intersects(TypeFlags::UNION) {
+                source_list = source.types();
                 &source_list
             } else {
                 single = [source];
@@ -667,7 +664,7 @@ impl Checker {
             // PORT: perf. The shared list copies no elements.
             // PORT: perf (identmatch1). Go calls inferFromMatchingTypes with isTypeOrBaseIdenticalTo and sort
             // false. `infer_from_identical_types` is that call.
-            let target_types = self.ty(target).types_list();
+            let target_types = target.types();
             let (temp_sources, temp_targets) =
                 self.infer_from_identical_types(n, source_types, &target_types, true /*base*/);
             // Next, infer between closely matching source and target constituents and remove
@@ -694,19 +691,19 @@ impl Checker {
                 return;
             }
             source = self.get_union_type(&sources);
-        } else if self.ty(target).flags.intersects(TypeFlags::INTERSECTION)
-            && !(0..self.ty(target).types().len())
+        } else if target.flags().intersects(TypeFlags::INTERSECTION)
+            && !(0..target.types().len())
                 .all(|i| self.is_non_generic_object_type(self.type_at(target, i)))
         {
             // We reduce intersection types unless they're simple combinations of object types. For example,
             // when inferring from 'string[] & { extra: any }' to 'string[] & T' we want to remove string[] and
             // infer { extra: any } for T. But when inferring to 'string[] & Iterable<T>' we want to keep the
             // string[] on the source side and infer string for T.
-            if !self.ty(source).flags.intersects(TypeFlags::UNION) {
+            if !source.flags().intersects(TypeFlags::UNION) {
                 let (source_list, single);
                 let source_types: &[TypeId] =
-                    if self.ty(source).flags.intersects(TypeFlags::INTERSECTION) {
-                        source_list = self.ty(source).types_list();
+                    if source.flags().intersects(TypeFlags::INTERSECTION) {
+                        source_list = source.types();
                         &source_list
                     } else {
                         single = [source];
@@ -715,7 +712,7 @@ impl Checker {
                 // Infer between identically matching source and target constituents and remove the matching types.
                 // PORT: perf (identmatch1). Go calls inferFromMatchingTypes with isTypeIdenticalTo and sort
                 // false. `infer_from_identical_types` is that call.
-                let target_types = self.ty(target).types_list();
+                let target_types = target.types();
                 let (sources, targets) = self.infer_from_identical_types(
                     n,
                     source_types,
@@ -729,9 +726,8 @@ impl Checker {
                 target = self.get_intersection_type(&targets);
             }
         }
-        if self
-            .ty(target)
-            .flags
+        if target
+            .flags()
             .intersects(TypeFlags::INDEXED_ACCESS | TypeFlags::SUBSTITUTION)
         {
             if self.is_no_infer_type(target) {
@@ -739,7 +735,7 @@ impl Checker {
             }
             target = self.get_actual_type_variable(target);
         }
-        if self.ty(target).flags.intersects(TypeFlags::TYPE_VARIABLE) {
+        if target.flags().intersects(TypeFlags::TYPE_VARIABLE) {
             // Skip inference if the source is "blocked", which is used by the language service to
             // prevent inference on nodes currently being edited.
             if self.is_from_inference_blocked_source(source) {
@@ -763,9 +759,8 @@ impl Checker {
                 //
                 // As a special case, also ignore nonInferrableAnyType, which is a special form of the any type
                 // used as a stand-in for binding elements when they are being inferred.
-                if self
-                    .ty(source)
-                    .object_flags
+                if source
+                    .object_flags()
                     .intersects(ObjectFlags::NON_INFERRABLE_TYPE)
                     || source == self.non_inferrable_any_type
                 {
@@ -816,7 +811,7 @@ impl Checker {
                         }
                     }
                     if !priority.intersects(InferencePriority::RETURN_TYPE)
-                        && self.ty(target).flags.intersects(TypeFlags::TYPE_PARAMETER)
+                        && target.flags().intersects(TypeFlags::TYPE_PARAMETER)
                         && self.inference_context(ctx).inferences[inference].top_level
                     {
                         let original_target = n.original_target;
@@ -836,18 +831,17 @@ impl Checker {
             let simplified = self.get_simplified_type(target, false /*writing*/);
             if simplified != target {
                 self.infer_from_types(n, source, simplified);
-            } else if self.ty(target).flags.intersects(TypeFlags::INDEXED_ACCESS) {
-                let target_index_type = self.ty(target).as_indexed_access_type().index_type;
+            } else if target.flags().intersects(TypeFlags::INDEXED_ACCESS) {
+                let target_index_type = target.as_indexed_access_type().index_type();
                 let index_type =
                     self.get_simplified_type(target_index_type, false /*writing*/);
                 // Generally simplifications of instantiable indexes are avoided to keep relationship checking correct, however if our target is an access, we can consider
                 // that key of that access to be "instantiated", since we're looking to find the infernce goal in any way we can.
-                if self
-                    .ty(index_type)
-                    .flags
+                if index_type
+                    .flags()
                     .intersects(TypeFlags::INSTANTIABLE)
                 {
-                    let target_object_type = self.ty(target).as_indexed_access_type().object_type;
+                    let target_object_type = target.as_indexed_access_type().object_type();
                     let simplified_object_type =
                         self.get_simplified_type(target_object_type, false /*writing*/);
                     let simplified = self.distribute_index_over_object_type(
@@ -861,21 +855,19 @@ impl Checker {
                 }
             }
         }
-        let source_flags = self.ty(source).flags;
-        let target_flags = self.ty(target).flags;
-        if self
-            .ty(source)
-            .object_flags
+        let source_flags = source.flags();
+        let target_flags = target.flags();
+        if source
+            .object_flags()
             .intersects(ObjectFlags::REFERENCE)
-            && self
-                .ty(target)
-                .object_flags
+            && target
+                .object_flags()
                 .intersects(ObjectFlags::REFERENCE)
-            && (self.ty(source).as_type_reference().object.target
-                == self.ty(target).as_type_reference().object.target
+            && (source.as_type_reference().target()
+                == target.as_type_reference().target()
                 || self.is_array_type(source) && self.is_array_type(target))
-            && !(self.ty(source).as_type_reference().node.is_some()
-                && self.ty(target).as_type_reference().node.is_some())
+            && !(source.as_type_reference().node().is_some()
+                && target.as_type_reference().node().is_some())
         {
             // If source and target are references to the same generic type, infer from type arguments
             // ts#64553 (Go N' inference.go:230)
@@ -888,14 +880,14 @@ impl Checker {
         } else if source_flags.intersects(TypeFlags::INDEX)
             && target_flags.intersects(TypeFlags::INDEX)
         {
-            let s = self.ty(source).as_index_type().target;
-            let t = self.ty(target).as_index_type().target;
+            let s = source.as_index_type().target();
+            let t = target.as_index_type().target();
             self.infer_from_contravariant_types(n, s, t);
         } else if (self.is_literal_type(source) || source_flags.intersects(TypeFlags::STRING))
             && target_flags.intersects(TypeFlags::INDEX)
         {
             let empty = self.create_empty_object_type_from_string_literal(source);
-            let t = self.ty(target).as_index_type().target;
+            let t = target.as_index_type().target();
             self.infer_from_contravariant_types_with_priority(
                 n,
                 empty,
@@ -906,25 +898,25 @@ impl Checker {
             && target_flags.intersects(TypeFlags::INDEXED_ACCESS)
         {
             let (s_object, s_index) = {
-                let a = self.ty(source).as_indexed_access_type();
-                (a.object_type, a.index_type)
+                let a = source.as_indexed_access_type();
+                (a.object_type(), a.index_type())
             };
             let (t_object, t_index) = {
-                let a = self.ty(target).as_indexed_access_type();
-                (a.object_type, a.index_type)
+                let a = target.as_indexed_access_type();
+                (a.object_type(), a.index_type())
             };
             self.infer_from_types(n, s_object, t_object);
             self.infer_from_types(n, s_index, t_index);
         } else if source_flags.intersects(TypeFlags::STRING_MAPPING)
             && target_flags.intersects(TypeFlags::STRING_MAPPING)
         {
-            if self.ty(source).symbol == self.ty(target).symbol {
-                let s = self.ty(source).as_string_mapping_type().target;
-                let t = self.ty(target).as_string_mapping_type().target;
+            if source.symbol() == target.symbol() {
+                let s = source.as_string_mapping_type().target();
+                let t = target.as_string_mapping_type().target();
                 self.infer_from_types(n, s, t);
             }
         } else if source_flags.intersects(TypeFlags::SUBSTITUTION) {
-            let base_type = self.ty(source).as_substitution_type().base_type;
+            let base_type = source.as_substitution_type().base_type();
             self.infer_from_types(n, base_type, target);
             // Make substitute inference at a lower priority
             let substitution_intersection = self.get_substitution_intersection(source);
@@ -937,16 +929,16 @@ impl Checker {
         } else if target_flags.intersects(TypeFlags::CONDITIONAL) {
             self.invoke_once(n, source, target, Checker::infer_to_conditional_type);
         } else if target_flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
-            let target_types = self.ty(target).types_list();
+            let target_types = target.types();
             self.infer_to_multiple_types(n, source, &target_types, target_flags);
         } else if source_flags.intersects(TypeFlags::UNION) {
             // Source is a union or intersection type, infer from each constituent type
-            for i in 0..self.ty(source).types().len() {
+            for i in 0..source.types().len() {
                 let source_type = self.type_at(source, i);
                 self.infer_from_types(n, source_type, target);
             }
         } else if target_flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-            let template_literal = self.ty(target).as_template_literal_type().clone();
+            let template_literal = target.as_template_literal_type().clone();
             self.infer_to_template_literal_type(n, source, &template_literal);
         } else {
             source = self.get_reduced_type(source);
@@ -955,9 +947,8 @@ impl Checker {
             }
             let priority = n.priority;
             if !(priority.intersects(InferencePriority::NO_CONSTRAINTS)
-                && self
-                    .ty(source)
-                    .flags
+                && source
+                    .flags()
                     .intersects(TypeFlags::INTERSECTION | TypeFlags::INSTANTIABLE))
             {
                 let apparent_source = self.get_apparent_type(source);
@@ -965,9 +956,8 @@ impl Checker {
                 // If that occurs and it doesn't simplify to an object or intersection, we'll need to restart `inferFromTypes`
                 // with the simplified source.
                 if apparent_source != source
-                    && !self
-                        .ty(apparent_source)
-                        .flags
+                    && !apparent_source
+                        .flags()
                         .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION)
                 {
                     self.infer_from_types(n, apparent_source, target);
@@ -975,9 +965,8 @@ impl Checker {
                 }
                 source = apparent_source;
             }
-            if self
-                .ty(source)
-                .flags
+            if source
+                .flags()
                 .intersects(TypeFlags::OBJECT | TypeFlags::INTERSECTION)
             {
                 self.invoke_once(n, source, target, Checker::infer_from_object_types);
@@ -992,12 +981,12 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) {
-        let sa = self.ty(source).alias.clone().unwrap();
-        let ta = self.ty(target).alias.clone().unwrap();
+        let sa = source.alias().unwrap();
+        let ta = target.alias().unwrap();
         // Source and target are types originating in the same generic type alias declaration.
         // Simply infer from source type arguments to target type arguments, with defaults applied.
         let params_len = self.type_alias_links.get(sa.symbol).type_parameters.len();
-        let node_is_in_js_file = is_in_js_file(self.sym(sa.symbol).value_declaration);
+        let node_is_in_js_file = is_in_js_file(sa.symbol.value_declaration());
         // PERF: when no argument is missing and the alias is not in a
         // JS file, Go fillMissingTypeArguments returns its input and
         // getMinTypeArgumentCount only reads declarations, so the
@@ -1038,7 +1027,7 @@ impl Checker {
     ) {
         let source_type_arguments = self.get_type_arguments(source);
         let target_type_arguments = self.get_type_arguments(target);
-        let source_target = self.ty(source).as_type_reference().object.target;
+        let source_target = source.as_type_reference().target();
         let variances = self.get_variances(source_target);
         self.infer_from_type_arguments(
             n,
@@ -1265,8 +1254,8 @@ impl Checker {
         max_depth: i32,
     ) -> bool {
         let target = self.get_recursion_identity_target(t);
-        if self.ty(target).flags.intersects(TypeFlags::INTERSECTION) {
-            for i in 0..self.ty(target).types().len() {
+        if target.flags().intersects(TypeFlags::INTERSECTION) {
+            for i in 0..target.types().len() {
                 let t = self.type_at(target, i);
                 if self.is_deeply_nested_inference_type(t, stack, max_depth) {
                     return true;
@@ -1342,10 +1331,10 @@ impl Checker {
     // valid while the entry is on the stack.
     #[inline]
     pub fn inference_stack_ids(&self, t: TypeId, out: &mut Vec<RecursionKey>) -> StackIds {
-        let ty = self.ty(t);
-        if !ty.object_flags.contains(ObjectFlags::INSTANTIATED_MAPPED)
+        let ty = t;
+        if !ty.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED)
             && !ty
-                .flags
+                .flags()
                 .intersects(TypeFlags::INTERSECTION | TypeFlags::INDEXED_ACCESS)
         {
             // `t` is its own recursion identity target.
@@ -1374,25 +1363,25 @@ impl Checker {
     fn push_recursion_identities(&self, t: TypeId, out: &mut Vec<RecursionKey>) -> bool {
         let mut target = t;
         loop {
-            let ty = self.ty(target);
-            if ty.flags.intersects(TypeFlags::INDEXED_ACCESS) {
-                target = ty.as_indexed_access_type().object_type;
+            let ty = target;
+            if ty.flags().intersects(TypeFlags::INDEXED_ACCESS) {
+                target = ty.as_indexed_access_type().object_type();
                 continue;
             }
-            if ty.object_flags.contains(ObjectFlags::INSTANTIATED_MAPPED) {
-                let modifiers = ty.as_mapped_type().modifiers_type;
+            if ty.object_flags().contains(ObjectFlags::INSTANTIATED_MAPPED) {
+                let modifiers = ty.as_mapped_type().modifiers_type();
                 if modifiers.is_nil() {
                     return false;
                 }
-                let m = self.ty(modifiers);
+                let m = modifiers;
                 if m.symbol.is_some()
                     || m.flags.intersects(TypeFlags::INTERSECTION)
-                        && m.types().iter().any(|&t| self.ty(t).symbol.is_some())
+                        && m.types().iter().any(|&t| t.symbol().is_some())
                 {
                     target = modifiers;
                     continue;
                 }
-            } else if ty.flags.intersects(TypeFlags::INTERSECTION) {
+            } else if ty.flags().intersects(TypeFlags::INTERSECTION) {
                 return ty
                     .types()
                     .iter()
@@ -1543,26 +1532,23 @@ impl Checker {
     // Go: checker/inference.go:434 getTypeDepth
     pub fn get_type_depth(&mut self, t: TypeId, max_depth: i32) -> i32 {
         if max_depth != 0 {
-            if let Some(alias) = self
-                .ty(t)
-                .alias
-                .clone()
+            if let Some(alias) = t
+                .alias()
                 .filter(|alias| !alias.type_arguments.is_empty())
             {
                 return self.get_type_list_depth(&alias.type_arguments, max_depth - 1) + 1;
             }
-            if self.ty(t).object_flags.intersects(ObjectFlags::REFERENCE) {
+            if t.object_flags().intersects(ObjectFlags::REFERENCE) {
                 let type_arguments = self.get_type_arguments(t);
                 if !type_arguments.is_empty() {
                     return self.get_type_list_depth(&type_arguments, max_depth - 1) + 1;
                 }
             }
-            if self
-                .ty(t)
-                .flags
+            if t
+                .flags()
                 .intersects(TypeFlags::UNION_OR_INTERSECTION)
             {
-                let types = self.ty(t).types_list();
+                let types = t.types();
                 return self.get_type_list_depth(&types, max_depth);
             }
         }
@@ -1590,8 +1576,8 @@ impl Checker {
         if target_flags.intersects(TypeFlags::UNION) {
             let mut naked_type_variable = TypeId::NIL;
             let (source_list, single);
-            let sources: &[TypeId] = if self.ty(source).flags.intersects(TypeFlags::UNION) {
-                source_list = self.ty(source).types_list();
+            let sources: &[TypeId] = if source.flags().intersects(TypeFlags::UNION) {
+                source_list = source.types();
                 &source_list
             } else {
                 single = [source];
@@ -1695,12 +1681,12 @@ impl Checker {
     ) -> TypeId {
         let mut type_variable = TypeId::NIL;
         for &t in types {
-            if !self.ty(t).flags.intersects(TypeFlags::INTERSECTION) {
+            if !t.flags().intersects(TypeFlags::INTERSECTION) {
                 return TypeId::NIL;
             }
             let v = {
                 let state = &*n;
-                self.ty(t)
+                t
                     .types()
                     .iter()
                     .copied()
@@ -1737,14 +1723,14 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) {
-        if self.ty(source).flags.intersects(TypeFlags::CONDITIONAL) {
+        if source.flags().intersects(TypeFlags::CONDITIONAL) {
             let (s_check, s_extends) = {
-                let c = self.ty(source).as_conditional_type();
-                (c.check_type, c.extends_type)
+                let c = source.as_conditional_type();
+                (c.check_type(), c.extends_type())
             };
             let (t_check, t_extends) = {
-                let c = self.ty(target).as_conditional_type();
-                (c.check_type, c.extends_type)
+                let c = target.as_conditional_type();
+                (c.check_type(), c.extends_type())
             };
             let s_check = self.get_non_distributed_type_parameter(s_check);
             self.infer_from_types(n, s_check, t_check);
@@ -1768,7 +1754,7 @@ impl Checker {
             } else {
                 InferencePriority::NONE
             };
-            let target_flags = self.ty(target).flags;
+            let target_flags = target.flags();
             self.infer_to_multiple_types_with_priority(
                 n,
                 source,
@@ -1808,8 +1794,8 @@ impl Checker {
                 };
                 // If we are inferring from a string literal type to a type variable whose constraint includes one of the
                 // allowed template literal placeholder types, infer from a literal type corresponding to the constraint.
-                if self.ty(source).flags.intersects(TypeFlags::STRING_LITERAL)
-                    && self.ty(target).flags.intersects(TypeFlags::TYPE_VARIABLE)
+                if source.flags().intersects(TypeFlags::STRING_LITERAL)
+                    && target.flags().intersects(TypeFlags::TYPE_VARIABLE)
                 {
                     let inference_context = self.get_inference_info_for_type(n, target);
                     if let Some(inference_context) = inference_context {
@@ -1820,8 +1806,8 @@ impl Checker {
                         let constraint = self.get_base_constraint_of_type(type_parameter);
                         if constraint.is_some() && !self.is_type_any(constraint) {
                             let mut all_type_flags = TypeFlags::NONE;
-                            for t in self.ty(constraint).distributed() {
-                                all_type_flags |= self.ty(t).flags;
+                            for t in constraint.distributed() {
+                                all_type_flags |= t.flags();
                             }
                             // If the constraint contains `string`, we don't need to look for a more preferred type
                             if !all_type_flags.intersects(TypeFlags::STRING) {
@@ -1843,8 +1829,8 @@ impl Checker {
                                               left: TypeId,
                                               right: TypeId|
                                  -> TypeId {
-                                    let left_flags = c.ty(left).flags;
-                                    let right_flags = c.ty(right).flags;
+                                    let left_flags = left.flags();
+                                    let right_flags = right.flags();
                                     if !right_flags.intersects(all_type_flags) {
                                         left
                                     } else if left_flags.intersects(TypeFlags::STRING) {
@@ -1858,7 +1844,7 @@ impl Checker {
                                         && !c.string_literal_misses_template_literal_ends(source, right)
                                         && {
                                             let right_template =
-                                                c.ty(right).as_template_literal_type().clone();
+                                                right.as_template_literal_type().clone();
                                             let cmp = c.compare_types_assignable.clone();
                                             c.is_type_matched_by_template_literal_type(
                                             source,
@@ -1871,7 +1857,7 @@ impl Checker {
                                     } else if left_flags.intersects(TypeFlags::STRING_MAPPING) {
                                         left
                                     } else if right_flags.intersects(TypeFlags::STRING_MAPPING)
-                                        && str == c.apply_string_mapping(c.ty(right).symbol, &str)
+                                        && str == c.apply_string_mapping(right.symbol(), &str)
                                     {
                                         source
                                     } else if left_flags.intersects(TypeFlags::STRING_LITERAL) {
@@ -1930,13 +1916,13 @@ impl Checker {
                                     } else if left_flags.intersects(TypeFlags::UNDEFINED) {
                                         left
                                     } else if right_flags.intersects(TypeFlags::UNDEFINED)
-                                        && c.ty(right).as_intrinsic_type().intrinsic_name() == str
+                                        && right.as_intrinsic_type().intrinsic_name() == str
                                     {
                                         right
                                     } else if left_flags.intersects(TypeFlags::NULL) {
                                         left
                                     } else if right_flags.intersects(TypeFlags::NULL)
-                                        && c.ty(right).as_intrinsic_type().intrinsic_name() == str
+                                        && right.as_intrinsic_type().intrinsic_name() == str
                                     {
                                         right
                                     } else {
@@ -1944,10 +1930,10 @@ impl Checker {
                                     }
                                 };
                                 let mut matching_type = self.never_type;
-                                for t in self.ty(constraint).distributed() {
+                                for t in constraint.distributed() {
                                     matching_type = choose(self, matching_type, t);
                                 }
-                                if !self.ty(matching_type).flags.intersects(TypeFlags::NEVER) {
+                                if !matching_type.flags().intersects(TypeFlags::NEVER) {
                                     self.infer_from_types(n, matching_type, target);
                                     continue 'outer;
                                 }
@@ -1989,15 +1975,13 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) {
-        if self
-            .ty(source)
-            .object_flags
+        if source
+            .object_flags()
             .intersects(ObjectFlags::REFERENCE)
-            && self
-                .ty(target)
-                .object_flags
+            && target
+                .object_flags()
                 .intersects(ObjectFlags::REFERENCE)
-            && (self.ty(source).target() == self.ty(target).target()
+            && (source.target() == target.target()
                 || self.is_array_type(source) && self.is_array_type(target))
         {
             // If source and target are references to the same generic type, infer from type arguments
@@ -2008,9 +1992,8 @@ impl Checker {
         if self.is_generic_mapped_type(source) && self.is_generic_mapped_type(target) {
             self.infer_from_generic_mapped_types(n, source, target);
         }
-        if self.ty(target).object_flags.intersects(ObjectFlags::MAPPED)
-            && self
-                .ty(target)
+        if target.object_flags().intersects(ObjectFlags::MAPPED)
+            && target
                 .as_mapped_type()
                 .declaration()
                 .name_type()
@@ -2032,7 +2015,7 @@ impl Checker {
         // first call, and the type resolutions under way are the same at
         // every call of one inference (a nested inference has its own
         // state).
-        let pair = (u64::from(source.0) << 32) | u64::from(target.0);
+        let pair = (u64::from(source.bits()) << 32) | u64::from(target.bits());
         let generation = n.generation;
         let cache = n.definitely_unrelated.get_or_insert_with(Default::default);
         let unrelated = match cache.get(pair, generation) {
@@ -2057,7 +2040,7 @@ impl Checker {
                 // PERF: Go reads the element infos in place; the port reads
                 // their flags through `target_element_flags`, not a copy.
                 let target_element_flags =
-                    |c: &Checker, i: usize| c.target_tuple_type(target).element_infos[i].flags;
+                    |c: &Checker, i: usize| target.target_tuple_type().element_infos[i].flags;
                 // When source and target are tuple types with the same structure (fixed, variadic, and rest are matched
                 // to the same kind in each position), simply infer between the element types.
                 if self.is_tuple_type(source)
@@ -2073,21 +2056,20 @@ impl Checker {
                 let mut end_length: i32 = 0;
                 if self.is_tuple_type(source) {
                     start_length = std::cmp::min(
-                        self.target_tuple_type(source).fixed_length,
-                        self.target_tuple_type(target).fixed_length,
+                        source.target_tuple_type().fixed_length,
+                        target.target_tuple_type().fixed_length,
                     );
-                    if self
-                        .target_tuple_type(target)
+                    if target.target_tuple_type()
                         .combined_flags
                         .intersects(ElementFlags::VARIABLE)
                     {
                         end_length = std::cmp::min(
                             get_end_element_count(
-                                self.target_tuple_type(source),
+                                source.target_tuple_type(),
                                 ElementFlags::FIXED,
                             ),
                             get_end_element_count(
-                                self.target_tuple_type(target),
+                                target.target_tuple_type(),
                                 ElementFlags::FIXED,
                             ),
                         );
@@ -2100,7 +2082,7 @@ impl Checker {
                 }
                 if !self.is_tuple_type(source)
                     || source_arity - start_length - end_length == 1
-                        && self.target_tuple_type(source).element_infos[start_length as usize]
+                        && source.target_tuple_type().element_infos[start_length as usize]
                             .flags
                             .intersects(ElementFlags::REST)
                 {
@@ -2158,13 +2140,12 @@ impl Checker {
                                 let constraint = self.get_base_constraint_of_type(type_parameter);
                                 if constraint.is_some()
                                     && self.is_tuple_type(constraint)
-                                    && !self
-                                        .target_tuple_type(constraint)
+                                    && !constraint.target_tuple_type()
                                         .combined_flags
                                         .intersects(ElementFlags::VARIABLE)
                                 {
                                     let implied_arity =
-                                        self.target_tuple_type(constraint).fixed_length;
+                                        constraint.target_tuple_type().fixed_length;
                                     let slice = self.slice_tuple_type(
                                         source,
                                         start_length,
@@ -2196,23 +2177,22 @@ impl Checker {
                                 let constraint = self.get_base_constraint_of_type(type_parameter);
                                 if constraint.is_some()
                                     && self.is_tuple_type(constraint)
-                                    && !self
-                                        .target_tuple_type(constraint)
+                                    && !constraint.target_tuple_type()
                                         .combined_flags
                                         .intersects(ElementFlags::VARIABLE)
                                 {
                                     let implied_arity =
-                                        self.target_tuple_type(constraint).fixed_length;
+                                        constraint.target_tuple_type().fixed_length;
                                     let end_index = source_arity
                                         - get_end_element_count(
-                                            self.target_tuple_type(target),
+                                            target.target_tuple_type(),
                                             ElementFlags::FIXED,
                                         );
                                     let start_index = end_index - implied_arity;
                                     if start_index >= start_length {
                                         let source_type_arguments = self.get_type_arguments(source);
                                         let source_element_infos: Vec<TupleElementInfo> =
-                                            self.target_tuple_type(source).element_infos
+                                            source.target_tuple_type().element_infos
                                                 [start_index as usize..end_index as usize]
                                                 .to_vec();
                                         let trailing_slice = self.create_tuple_type_ex(
@@ -2300,28 +2280,25 @@ impl Checker {
         for target_prop in properties {
             // PORT: perf. The lookup takes the `Name`, so the member table
             // compares ids instead of hashing and comparing text.
-            let name = self.sym(target_prop).name.clone();
+            let name = target_prop.name();
             let source_prop = self.get_property_of_type_name(source, &name);
             // PERF: the skip set is empty outside the language service, and
             // then no declaration is in it, so the scan is skipped.
             if source_prop.is_some()
                 && (self.skip_direct_inference_nodes.is_empty()
-                    || !self
-                        .sym(source_prop)
-                        .declarations
+                    || !source_prop
+                        .declarations()
                         .iter()
                         .any(|&d| self.is_skip_direct_inference_node(d)))
             {
                 let source_type = self.get_type_of_symbol(source_prop);
-                let source_optional = self
-                    .sym(source_prop)
-                    .flags
+                let source_optional = source_prop
+                    .flags()
                     .intersects(SymbolFlags::OPTIONAL);
                 let s = self.remove_missing_type(source_type, source_optional);
                 let target_type = self.get_type_of_symbol(target_prop);
-                let target_optional = self
-                    .sym(target_prop)
-                    .flags
+                let target_optional = target_prop
+                    .flags()
                     .intersects(SymbolFlags::OPTIONAL);
                 let t = self.remove_missing_type(target_type, target_optional);
                 self.infer_from_types(n, s, t);
@@ -2360,14 +2337,13 @@ impl Checker {
         source: SignatureId,
         target: SignatureId,
     ) {
-        if !self
-            .sig(source)
-            .flags
+        if !source
+            .flags()
             .intersects(SignatureFlags::IS_NON_INFERRABLE)
         {
             let save_bivariant = n.bivariant;
             let mut kind = SyntaxKind::Unknown;
-            let declaration = self.sig(target).declaration;
+            let declaration = target.declaration();
             if declaration.is_some() {
                 kind = declaration.kind();
             }
@@ -2450,11 +2426,11 @@ impl Checker {
             let source_type_predicate = self.get_type_predicate_of_signature(source);
             if source_type_predicate.is_some()
                 && self.type_predicate_kinds_match(source_type_predicate, target_type_predicate)
-                && self.pred(source_type_predicate).t.is_some()
-                && self.pred(target_type_predicate).t.is_some()
+                && source_type_predicate.type_().is_some()
+                && target_type_predicate.type_().is_some()
             {
-                let s = self.pred(source_type_predicate).t;
-                let t = self.pred(target_type_predicate).t;
+                let s = source_type_predicate.type_();
+                let t = target_type_predicate.type_();
                 callback(self, s, t);
                 return;
             }
@@ -2475,7 +2451,7 @@ impl Checker {
     ) {
         // Inferences across mapped type index signatures are pretty much the same a inferences to homomorphic variables
         let mut priority = InferencePriority::NONE;
-        if (self.ty(source).object_flags & self.ty(target).object_flags)
+        if (source.object_flags() & target.object_flags())
             .intersects(ObjectFlags::MAPPED)
         {
             priority = InferencePriority::HOMOMORPHIC_MAPPED_TYPE;
@@ -2483,8 +2459,8 @@ impl Checker {
         let index_infos = self.get_index_infos_of_type(target);
         if self.is_object_type_with_inferable_index(source) {
             for &target_info in &index_infos {
-                let target_key_type = self.index_info(target_info).key_type;
-                let target_value_type = self.index_info(target_info).value_type;
+                let target_key_type = target_info.key_type();
+                let target_value_type = target_info.value_type();
                 // PERF: a temporary list, on the stack up to 8 types.
                 let mut prop_types: SmallVec<[TypeId; 8]> = SmallVec::new();
                 for prop in self.get_properties_of_type(source) {
@@ -2495,16 +2471,16 @@ impl Checker {
                     );
                     if self.is_applicable_index_type(literal, target_key_type) {
                         let mut prop_type = self.get_type_of_symbol(prop);
-                        if self.sym(prop).flags.intersects(SymbolFlags::OPTIONAL) {
+                        if prop.flags().intersects(SymbolFlags::OPTIONAL) {
                             prop_type = self.remove_missing_or_undefined_type(prop_type);
                         }
                         prop_types.push(prop_type);
                     }
                 }
                 for info in self.get_index_infos_of_type(source) {
-                    let key_type = self.index_info(info).key_type;
+                    let key_type = info.key_type();
                     if self.is_applicable_index_type(key_type, target_key_type) {
-                        prop_types.push(self.index_info(info).value_type);
+                        prop_types.push(info.value_type());
                     }
                 }
                 if !prop_types.is_empty() {
@@ -2514,11 +2490,11 @@ impl Checker {
             }
         }
         for &target_info in &index_infos {
-            let target_key_type = self.index_info(target_info).key_type;
+            let target_key_type = target_info.key_type();
             let source_info = self.get_applicable_index_info(source, target_key_type);
             if source_info.is_some() {
-                let s = self.index_info(source_info).value_type;
-                let t = self.index_info(target_info).value_type;
+                let s = source_info.value_type();
+                let t = target_info.value_type();
                 self.infer_with_priority(n, s, t, priority);
             }
         }
@@ -2532,25 +2508,24 @@ impl Checker {
         target: TypeId,
         constraint_type: TypeId,
     ) -> bool {
-        if self.ty(constraint_type).flags.intersects(TypeFlags::UNION)
-            || self
-                .ty(constraint_type)
-                .flags
+        if constraint_type.flags().intersects(TypeFlags::UNION)
+            || constraint_type
+                .flags()
                 .intersects(TypeFlags::INTERSECTION)
         {
             let mut result = false;
-            for t in self.ty(constraint_type).types_list() {
+            for t in constraint_type.types() {
                 let r = self.infer_to_mapped_type(n, source, target, t);
                 result = r || result;
             }
             return result;
         }
-        if self.ty(constraint_type).flags.intersects(TypeFlags::INDEX) {
+        if constraint_type.flags().intersects(TypeFlags::INDEX) {
             // We're inferring from some source type S to a homomorphic mapped type { [P in keyof T]: X },
             // where T is a type variable. Use inferTypeForHomomorphicMappedType to infer a suitable source
             // type and then make a secondary inference from that type to T. We make a secondary inference
             // such that direct inferences to T get priority over inferences to Partial<T>, for example.
-            let index_target = self.ty(constraint_type).as_index_type().target;
+            let index_target = constraint_type.as_index_type().target();
             let inference = self.get_inference_info_for_type(n, index_target);
             if let Some(inference) = inference {
                 let ctx = n.inferences;
@@ -2568,9 +2543,8 @@ impl Checker {
                         // We assign a lower priority to inferences made from types containing non-inferrable
                         // types because we may only have a partial result (i.e. we may have failed to make
                         // reverse inferences for some properties).
-                        let priority = if self
-                            .ty(source)
-                            .object_flags
+                        let priority = if source
+                            .object_flags()
                             .intersects(ObjectFlags::NON_INFERRABLE_TYPE)
                         {
                             InferencePriority::PARTIAL_HOMOMORPHIC_MAPPED_TYPE
@@ -2583,9 +2557,8 @@ impl Checker {
             }
             return true;
         }
-        if self
-            .ty(constraint_type)
-            .flags
+        if constraint_type
+            .flags()
             .intersects(TypeFlags::TYPE_PARAMETER)
         {
             // We're inferring from some source type S to a mapped type { [P in K]: X }, where K is a type
@@ -2625,7 +2598,7 @@ impl Checker {
             let mut index_types: Vec<TypeId> = Vec::new();
             for info in self.get_index_infos_of_type(source) {
                 if info != self.enum_number_index_info {
-                    index_types.push(self.index_info(info).value_type);
+                    index_types.push(info.value_type());
                 } else {
                     index_types.push(self.never_type);
                 }

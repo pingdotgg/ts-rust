@@ -274,7 +274,7 @@ impl NameResolver {
                         // - parameters are only in the scope of function body
                         // This restriction does not apply to JSDoc comment types because they are parented
                         // at a higher level than type parameters would normally be
-                        let result_flags = c.symbol_arena().sym(result).flags;
+                        let result_flags = result.flags();
                         if (meaning & result_flags).intersects(SymbolFlags::TYPE)
                             && last_location.kind() != SyntaxKind::JsDoc
                         {
@@ -304,7 +304,7 @@ impl NameResolver {
                                 // however it is detected separately when checking initializers of parameters
                                 // to make sure that they reference no variables declared after them.
                                 let value_declaration =
-                                    c.symbol_arena().sym(result).value_declaration;
+                                    result.value_declaration();
                                 use_result = last_location.kind() == SyntaxKind::Parameter
                                     || last_location.flags().intersects(NodeFlags::SYNTHESIZED)
                                     || last_location == location.type_()
@@ -345,7 +345,7 @@ impl NameResolver {
                         if module_symbol.is_nil() {
                             break 'switch_;
                         }
-                        let module_exports = c.symbol_arena().sym(module_symbol).exports;
+                        let module_exports = module_symbol.exports();
                         if kind == SyntaxKind::SourceFile
                             || (kind == SyntaxKind::ModuleDeclaration
                                 && location.flags().intersects(NodeFlags::AMBIENT)
@@ -360,8 +360,8 @@ impl NameResolver {
                                 let local_symbol =
                                     get_local_symbol_for_export_default(c.symbol_arena(), result);
                                 if local_symbol.is_some()
-                                    && c.symbol_arena().sym(result).flags.intersects(meaning)
-                                    && c.symbol_arena().sym(local_symbol).name == name_key
+                                    && result.flags().intersects(meaning)
+                                    && local_symbol.name() == name_key
                                 {
                                     break 'loop_;
                                 }
@@ -381,7 +381,7 @@ impl NameResolver {
                             let module_export =
                                 c.symbol_arena().get_name(module_exports, &name_key);
                             if module_export.is_some()
-                                && c.symbol_arena().sym(module_export).flags == SymbolFlags::ALIAS
+                                && module_export.flags() == SymbolFlags::ALIAS
                                 && (get_declaration_of_kind(
                                     c.symbol_arena(),
                                     module_export,
@@ -411,10 +411,8 @@ impl NameResolver {
                                         info.common_js_module_indicator
                                     })
                                     .is_some()
-                                    && !c
-                                        .symbol_arena()
-                                        .sym(result)
-                                        .flags
+                                    && !result
+                                        .flags()
                                         .intersects(SymbolFlags::TYPE)
                                 {
                                     result = SymbolId::NIL;
@@ -429,7 +427,7 @@ impl NameResolver {
                         if enum_symbol.is_nil() {
                             break 'switch_;
                         }
-                        let enum_exports = c.symbol_arena().sym(enum_symbol).exports;
+                        let enum_exports = enum_symbol.exports();
                         result = self.lookup(
                             c,
                             enum_exports,
@@ -442,7 +440,7 @@ impl NameResolver {
                                 && !location.flags().intersects(NodeFlags::AMBIENT)
                                 && get_source_file_of_node(location)
                                     != get_source_file_of_node(
-                                        c.symbol_arena().sym(result).value_declaration,
+                                        result.value_declaration(),
                                     )
                             {
                                 let isolated_modules_like_flag_name =
@@ -453,7 +451,7 @@ impl NameResolver {
                                     } else {
                                         "isolatedModules"
                                     };
-                                let qualified = c.symbol_arena().sym(enum_symbol).name.to_string()
+                                let qualified = enum_symbol.name().to_string()
                                     + "."
                                     + name_key.as_str();
                                 self.error(
@@ -493,7 +491,7 @@ impl NameResolver {
                     | SyntaxKind::ClassExpression
                     | SyntaxKind::InterfaceDeclaration => {
                         let decl_symbol = self.get_symbol_of_declaration(c, location);
-                        let members = c.symbol_arena().sym(decl_symbol).members;
+                        let members = decl_symbol.members();
                         result = self.lookup(c, members, &name_key, meaning & SymbolFlags::TYPE);
                         if result.is_some() {
                             if !is_type_parameter_symbol_declared_in_container(
@@ -539,7 +537,7 @@ impl NameResolver {
                             let container = location.parent().parent();
                             if is_class_like(container) {
                                 let container_symbol = self.get_symbol_of_declaration(c, container);
-                                let members = c.symbol_arena().sym(container_symbol).members;
+                                let members = container_symbol.members();
                                 result =
                                     self.lookup(c, members, &name_key, meaning & SymbolFlags::TYPE);
                                 if result.is_some() {
@@ -563,7 +561,7 @@ impl NameResolver {
                         if is_class_like(grandparent) || is_interface_declaration(grandparent) {
                             // A reference to this grandparent's type parameters would be an error
                             let grandparent_symbol = self.get_symbol_of_declaration(c, grandparent);
-                            let members = c.symbol_arena().sym(grandparent_symbol).members;
+                            let members = grandparent_symbol.members();
                             result =
                                 self.lookup(c, members, &name_key, meaning & SymbolFlags::TYPE);
                             if result.is_some() {
@@ -791,7 +789,7 @@ impl NameResolver {
     ) -> bool {
         if is_parameter_declaration(last_location) {
             let body = location.body();
-            let value_declaration = c.symbol_arena().sym(result).value_declaration;
+            let value_declaration = result.value_declaration();
             if body.is_some()
                 && value_declaration.is_some()
                 && value_declaration.pos() >= body.pos()
@@ -920,7 +918,7 @@ impl NameResolver {
         if meaning != SymbolFlags::NONE {
             let symbol = c.symbol_arena().get_name(symbols, name);
             if symbol.is_some() {
-                if c.symbol_arena().sym(symbol).flags.intersects(meaning) {
+                if symbol.flags().intersects(meaning) {
                     return symbol;
                 }
             }
@@ -944,11 +942,11 @@ impl NameResolver {
 }
 
 // Go: binder/nameresolver.go:452 GetLocalSymbolForExportDefault
-pub fn get_local_symbol_for_export_default(symbols: &SymbolArena, symbol: SymbolId) -> SymbolId {
-    if !is_export_default_symbol(symbols, symbol) || symbols.sym(symbol).declarations.is_empty() {
+pub fn get_local_symbol_for_export_default( symbol: SymbolId) -> SymbolId {
+    if !is_export_default_symbol(symbol) || symbol.declarations().is_empty() {
         return SymbolId::NIL;
     }
-    for &decl in &symbols.sym(symbol).declarations {
+    for &decl in &symbol.declarations() {
         let local_symbol = decl.local_symbol();
         if local_symbol.is_some() {
             return local_symbol;
@@ -958,10 +956,10 @@ pub fn get_local_symbol_for_export_default(symbols: &SymbolArena, symbol: Symbol
 }
 
 // Go: binder/nameresolver.go:465 isExportDefaultSymbol
-pub fn is_export_default_symbol(symbols: &SymbolArena, symbol: SymbolId) -> bool {
+pub fn is_export_default_symbol( symbol: SymbolId) -> bool {
     symbol.is_some()
-        && !symbols.sym(symbol).declarations.is_empty()
-        && has_syntactic_modifier(symbols.sym(symbol).declarations[0], ModifierFlags::DEFAULT)
+        && !symbol.declarations().is_empty()
+        && has_syntactic_modifier(symbol.declarations()[0], ModifierFlags::DEFAULT)
 }
 
 // Go: binder/nameresolver.go:469 getIsDeferredContext
@@ -998,11 +996,10 @@ pub fn get_is_deferred_context(location: Node, kind: SyntaxKind, last_location: 
 
 // Go: binder/nameresolver.go:487 isTypeParameterSymbolDeclaredInContainer
 pub fn is_type_parameter_symbol_declared_in_container(
-    symbols: &SymbolArena,
     symbol: SymbolId,
     container: Node,
 ) -> bool {
-    for &decl in &symbols.sym(symbol).declarations {
+    for &decl in &symbol.declarations() {
         if decl.kind() == SyntaxKind::TypeParameter {
             let parent = decl.parent();
             if parent == container {

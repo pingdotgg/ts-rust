@@ -299,7 +299,7 @@ impl SymbolTracker for SymbolTrackerImpl {
                     .get_properties_of_container_function_worker(c, n);
                 props
                     .into_iter()
-                    .map(|p| c.sym(p).value_declaration)
+                    .map(|p| p.value_declaration())
                     .collect()
             });
         }
@@ -354,16 +354,14 @@ impl SymbolTracker for SymbolTrackerImpl {
         parent_symbol: SymbolId,
         augmenting_symbol: SymbolId,
     ) {
-        let primary_declaration = c
-            .sym(parent_symbol)
-            .declarations
+        let primary_declaration = parent_symbol
+            .declarations()
             .iter()
             .copied()
             .find(|&d| get_source_file_of_node(d) == containing_file)
             .unwrap_or(Node::NIL);
-        let augmenting_declarations: Vec<Node> = c
-            .sym(augmenting_symbol)
-            .declarations
+        let augmenting_declarations: Vec<Node> = augmenting_symbol
+            .declarations()
             .iter()
             .copied()
             .filter(|&d| get_source_file_of_node(d) != containing_file)
@@ -427,7 +425,7 @@ impl SymbolTracker for SymbolTrackerImpl {
         enclosing_declaration: Node,
         meaning: SymbolFlags,
     ) -> bool {
-        if c.sym(symbol).flags.intersects(SymbolFlags::TYPE_PARAMETER) {
+        if symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
             return false;
         }
         // When watching for a class expression symbol, record its usage without

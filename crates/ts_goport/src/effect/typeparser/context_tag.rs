@@ -28,14 +28,14 @@ impl TypeParser<'_> {
                 if prop.is_nil() {
                     continue;
                 }
-                let s = self.checker.sym(prop);
-                if !s.flags.intersects(SymbolFlags::PROPERTY) {
+                let s = prop;
+                if !s.flags().intersects(SymbolFlags::PROPERTY) {
                     continue;
                 }
-                if s.flags.intersects(SymbolFlags::OPTIONAL) {
+                if s.flags().intersects(SymbolFlags::OPTIONAL) {
                     continue;
                 }
-                if s.value_declaration.is_nil() {
+                if s.value_declaration().is_nil() {
                     continue;
                 }
                 candidates.push(prop);
@@ -48,8 +48,8 @@ impl TypeParser<'_> {
             // Go sort.SliceStable with less(i, j) = iHas && !jHas.
             let c = &*self.checker;
             crate::gostd::slices::stable_sort_by(&mut candidates, |&i, &j| {
-                let i_has = c.sym(i).name.as_str().contains("TypeId");
-                let j_has = c.sym(j).name.as_str().contains("TypeId");
+                let i_has = i.name().as_str().contains("TypeId");
+                let j_has = j.name().as_str().contains("TypeId");
                 if i_has && !j_has {
                     Ordering::Less
                 } else if j_has && !i_has {
