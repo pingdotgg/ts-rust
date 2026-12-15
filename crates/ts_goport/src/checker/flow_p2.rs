@@ -610,7 +610,7 @@ impl Checker {
             .find(|loop_info| loop_info.key == key && !loop_info.types.is_empty())
             .map(|loop_info| (loop_info.time, loop_info.types.clone()));
         if let Some((time, loop_types)) = in_process {
-            self.depends_on_open_loop(time);
+            self.reads_loop(time);
             let union =
                 self.get_union_or_evolving_array_type(f, &loop_types, UnionReduction::LITERAL);
             return self.new_flow_type(union, true /*incomplete*/);
@@ -652,8 +652,9 @@ impl Checker {
                 // PORT: Go appends a slice header that shares `antecedentTypes`; this
                 // frame does not change `antecedentTypes` while the entry is on the
                 // stack, so a copy is equivalent.
+                let time = self.now();
                 self.flow_loop_stack.push(FlowLoopInfo {
-                    time: self.now(),
+                    time,
                     key,
                     types: antecedent_types.clone(),
                 });
@@ -663,6 +664,7 @@ impl Checker {
                 flow_type = self.get_type_at_flow_node(f, antecedent);
                 self.flow_type_cache = save_flow_type_cache;
                 self.flow_loop_stack.pop();
+                self.ends_loop(time);
                 // If we see a value appear in the cache it is a sign that control flow analysis
                 // was restarted and completed by checkExpressionCached. We can simply pick up
                 // the resulting type and bail out.
@@ -1588,7 +1590,8 @@ impl Checker {
             SyntaxKind::PropertyAccessExpression | SyntaxKind::ElementAccessExpression => {
                 // The resolvedSymbol property is initialized by checkPropertyAccess or checkElementAccess before we get here.
                 if self.is_constant_reference(node.expression()) {
-                    let symbol = self.get_resolved_symbol_or_nil(node);
+                    // The one of the check that asks (`link_property`).
+                    let symbol = self.get_own(NodeSymbol(node));
                     if symbol.is_some() {
                         return self.is_readonly_symbol(symbol);
                     }

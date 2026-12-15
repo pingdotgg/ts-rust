@@ -11,7 +11,9 @@
 //! - the job starts with the errors that the start found in the file;
 //! - a computation can find work for the job of another file: a node to
 //!   check later (`ForeignNodes`);
-//! - a job can find an error in another file (`Reach`).
+//! - a job can find an error in another file (`Reach`);
+//! - a use of a private member in another file counts only when Go checks
+//!   that file first, with the same checker (`ForeignNodes::hidden_uses`).
 //!
 //! # The errors of a fact
 //!
@@ -41,9 +43,8 @@ pub struct FileJob {
     reach: Vec<Reach>,
     pub suggestion_diagnostics: DiagnosticsCollection,
     pub deferred_diagnostic_callbacks: Vec<Callback>,
-    /// Who needs the errors of the statement that runs: the reach of a
-    /// callback.
-    statement: Reach,
+    /// The reach of the callback that runs. All its errors have it.
+    callback: Option<Reach>,
     /// The errors of this callback that all need. When the callback has ended:
     /// it can be lost.
     reported: Vec<usize>,
@@ -146,11 +147,25 @@ pub(crate) enum Once {
     HelpersModule,
     /// Go `NodeLinks.hasReportedStatementInAmbientContext`.
     AmbientStatement,
+    /// The signature of a function expression (checker.go:10430).
+    Signature,
 }
 
 /// The nodes that a thread found in the files of other jobs, by the index of
 /// the file. The job of the file checks them.
-pub(crate) struct ForeignNodes(Vec<Option<Mutex<FxIndexSet<Node>>>>);
+pub(crate) struct ForeignNodes(Vec<Option<Mutex<NodesOfFile>>>);
+
+#[derive(Default)]
+struct NodesOfFile {
+    nodes: FxIndexSet<Node>,
+    /// The job has ended, and `nodes` are all nodes that it has checked later.
+    has_ended: bool,
+    /// The private members of the classes here that another file uses, with the
+    /// index of that file.
+    uses: FxHashSet<(SymbolId, usize)>,
+    /// The private members that are not used here. Each has an error.
+    unused: FxHashSet<SymbolId>,
+}
 
 impl ForeignNodes {
     /// With the nodes that the start found. A file that is not checked has
@@ -167,14 +182,31 @@ impl ForeignNodes {
             }
             let found = start.files.get(&file);
             let found = found.map(|links| links.deferred_nodes.clone());
-            nodes[index] = Some(Mutex::new(found.unwrap_or_default()));
+            nodes[index] = Some(Mutex::new(NodesOfFile {
+                nodes: found.unwrap_or_default(),
+                ..NodesOfFile::default()
+            }));
         }
         Self(nodes)
     }
 
-    fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, FxIndexSet<Node>>> {
+    fn of(&self, file: Node) -> Option<std::sync::MutexGuard<'_, NodesOfFile>> {
         let nodes = self.0.get(file.file_index())?.as_ref()?;
         Some(nodes.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The files with an unused private member that another file uses: the
+    /// index of the other file, then the one of the class.
+    pub fn hidden_uses(&self) -> Vec<(usize, usize)> {
+        let mut hidden = Vec::new();
+        for (file, found) in self.0.iter().enumerate() {
+            let Some(found) = found else { continue };
+            let found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            let uses = found.uses.iter();
+            let uses = uses.filter(|(member, _)| found.unused.contains(member));
+            hidden.extend(uses.map(|&(_, user)| (user, file)));
+        }
+        hidden
     }
 }
 
@@ -212,15 +244,6 @@ impl FileJob {
             Found::Error(at) => self.reach[at] = Reach::All,
             Found::Callback(at) => self.deferred_diagnostic_callbacks[at].reach = Reach::All,
         }
-    }
-
-    /// Takes the callbacks: those of public facts, and the others. When no
-    /// computation runs.
-    fn take_callbacks(&mut self) -> (Vec<Callback>, Vec<Callback>) {
-        self.keep_changes();
-        std::mem::take(&mut self.deferred_diagnostic_callbacks)
-            .into_iter()
-            .partition(|callback| callback.reach == Reach::All)
     }
 
     /// The number of changes that `undo` can take back. Each computation keeps
@@ -369,7 +392,7 @@ impl Checker {
         let job = &mut self.job;
         let object = object.to_bits();
         if check == Once::Node {
-            if job.statement == Reach::All {
+            if job.callback == Some(Reach::All) {
                 check = Once::PublicNode;
             } else if job.checked.contains_key(&(Once::PublicNode, object)) {
                 return false;
@@ -445,10 +468,10 @@ impl Checker {
         if let Some(reach) = special.filter(|&reach| is_foreign || reach == Reach::Job) {
             job.reach[at] = job.reach[at].max(reach);
             self.only_for_job();
-        } else if in_statement && job.statement == Reach::All {
+        } else if in_statement && job.callback == Some(Reach::All) {
             return job.reported.push(at);
         } else if in_statement && is_foreign {
-            job.reach[at] = job.reach[at].max(job.statement);
+            job.reach[at] = job.reach[at].max(job.callback.unwrap_or_default());
             self.only_for_job();
         } else {
             self.wait_to_share(Found::Error(at));
@@ -465,8 +488,9 @@ impl Checker {
     // Each time in a new place: a fact inside of this one can have found the
     // same error, and it can be public before this one.
     fn wait_to_share(&mut self, found: Found) {
-        // An error that comes from such a type depends on who asks first.
-        if self.has_read_open_loop() {
+        // An error of such a type is there or not by who asks first. So each
+        // file has only the ones that its own check finds.
+        if self.can_know_loop() {
             self.only_for_job();
         }
         self.job.reports += 1;
@@ -509,10 +533,16 @@ impl Checker {
         let in_statement = self.frames.runs_only_statements();
         self.job.deferred_diagnostic_callbacks.push(Callback {
             run: callback,
-            reach: if in_statement { Reach::Later } else { Reach::Job },
+            reach: if in_statement {
+                Reach::Later
+            } else {
+                Reach::Job
+            },
         });
         self.log_change(Undo::Callback);
-        if in_statement {
+        // Go drops a callback that another one adds. So who needs the same fact
+        // in a statement must add it again.
+        if in_statement || self.job.callback.is_some() {
             self.only_for_job();
         } else if self.foreign_nodes.is_some() {
             self.wait_to_share(Found::Callback(at));
@@ -520,36 +550,28 @@ impl Checker {
     }
 
     // Go: checker/checker.go:14247 produceDeferredDiagnostics
-    // PORT: Go drops a callback that another callback adds. In a store the one
-    // of a public fact runs, because no other job has it.
     pub fn produce_deferred_diagnostics(&mut self) {
-        let (public, others) = self.job.take_callbacks();
-        self.produce_public_diagnostics(public);
-        for callback in others {
-            self.run_callback(&callback);
-        }
-        let (public, _) = self.job.take_callbacks();
-        self.produce_public_diagnostics(public);
-    }
-
-    fn produce_public_diagnostics(&mut self, mut callbacks: Vec<Callback>) {
-        while !callbacks.is_empty() {
-            for callback in callbacks {
-                self.run_callback(&callback);
+        self.job.keep_changes();
+        let callbacks = std::mem::take(&mut self.job.deferred_diagnostic_callbacks);
+        // First the ones that report for all (`first_check`).
+        let (public, others): (Vec<_>, Vec<_>) = callbacks
+            .into_iter()
+            .partition(|callback| callback.reach == Reach::All);
+        for callback in public.into_iter().chain(others) {
+            self.job.callback = Some(callback.reach);
+            self.run_statement(|c| {
+                c.job.reported.clear();
+                (callback.run)(c);
+            });
+            for at in std::mem::take(&mut self.job.reported) {
+                self.job.reach[at] = Reach::All;
             }
-            callbacks = self.job.take_callbacks().0;
         }
-    }
-
-    fn run_callback(&mut self, callback: &Callback) {
-        self.job.statement = callback.reach;
-        self.run_statement(|c| {
-            c.job.reported.clear();
-            (callback.run)(c);
-        });
-        self.job.statement = Reach::default();
-        for at in std::mem::take(&mut self.job.reported) {
-            self.job.reach[at] = Reach::All;
+        self.job.callback = None;
+        // The errors that these callbacks added are lost, as in Go.
+        if !self.job.deferred_diagnostic_callbacks.is_empty() {
+            self.cycle_decides();
+            self.job.deferred_diagnostic_callbacks = Vec::new();
         }
     }
 
@@ -592,14 +614,62 @@ impl Checker {
         if file == self.checking_file {
             return false;
         }
-        if let Some(mut nodes) = foreign.of(file) {
-            nodes.insert(node);
+        if let Some(mut found) = foreign.of(file)
+            && found.nodes.insert(node)
+            && found.has_ended
+        {
+            self.come_late(node);
         }
         true
     }
 
+    /// The job of the file of `node` has ended, and it did not check `node`.
+    // `take_foreign_nodes` says why this cannot be. The program is checked
+    // again then, because an error can be lost.
+    #[cold]
+    fn come_late(&self, node: Node) {
+        // The job checks each type node where it is. Others leave the ones of
+        // another file to its job (`check_source_element`).
+        if !is_type_node(node) {
+            debug_assert!(false, "a node came after the end of its file");
+            self.stop_workers("a node came after the end of its file");
+        }
+    }
+
+    /// Leaves the use of the private `member` at `node` to the job of its class.
+    /// False when that is the file of `node`, or without a store.
+    pub(crate) fn leave_use(&self, member: SymbolId, node: Node) -> bool {
+        let Some(foreign) = self.foreign_nodes.get() else {
+            return false;
+        };
+        let user = if node.is_some() {
+            get_source_file_of_node(node)
+        } else {
+            self.checking_file
+        };
+        let file = get_source_file_of_node(member.value_declaration());
+        if user == file {
+            return false;
+        }
+        if let Some(mut found) = foreign.of(file) {
+            found.uses.insert((member, user.file_index()));
+        }
+        true
+    }
+
+    /// The job gives an error for the private `member`: its file does not use it.
+    pub(crate) fn note_unused(&self, member: SymbolId) {
+        if self.compiler_options.no_unused_locals.is_true()
+            && let Some(foreign) = self.foreign_nodes.get()
+            && let Some(mut found) = foreign.of(self.checking_file)
+        {
+            found.unused.insert(member);
+        }
+    }
+
     /// Adds the nodes that other threads have left to the job of `file` since
-    /// the last call. False when there is no new one.
+    /// the last call. False when there is no new one: then the job has checked
+    /// all of its nodes, and it gives them away.
     // A thread adds a node before it publishes the fact that needs the check.
     // So the job, which has all facts of its statements now, finds each node
     // that it did not add itself.
@@ -607,13 +677,18 @@ impl Checker {
         let Some(foreign) = self.foreign_nodes.get().cloned() else {
             return false;
         };
-        let Some(nodes) = foreign.of(file) else {
+        let Some(mut found) = foreign.of(file) else {
             return false;
         };
-        let taken = std::mem::replace(&mut self.job.taken, nodes.len());
+        let taken = std::mem::replace(&mut self.job.taken, found.nodes.len());
         let mine = &mut self.source_file_links(file).deferred_nodes;
         let old = mine.len();
-        mine.extend(nodes.iter().skip(taken).copied());
-        mine.len() > old
+        mine.extend(found.nodes.iter().skip(taken).copied());
+        if mine.len() > old {
+            return true;
+        }
+        found.nodes = std::mem::take(mine);
+        found.has_ended = true;
+        false
     }
 }
