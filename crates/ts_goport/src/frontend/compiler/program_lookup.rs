@@ -518,16 +518,22 @@ impl NewProgram {
 
         // Check other dependencies for symlinks
         let mut seen_package_jsons: FxHashSet<Path> = FxHashSet::default();
+        // PERF: most files have the directory of a file before them. Go asks
+        // this last, after the lookup of the file.
+        let mut seen_directories: FxHashSet<&str> = FxHashSet::default();
         let mut packages = Vec::new();
         for (file_path, meta) in self.processed_files.source_file_meta_datas.iter() {
-            if meta.package_json_directory.is_empty() {
+            let directory = meta.package_json_directory.as_str();
+            if directory.is_empty() || seen_directories.contains(directory) {
                 continue;
             }
             // PORT: Go passes a possibly nil file to `SourceFileMayBeEmitted`.
             let source_file = self.get_source_file_by_path(file_path);
-            if !source_file.is_some_and(|f| self.source_file_may_be_emitted(&f, false))
-                || !seen_package_jsons.insert(self.to_path(&meta.package_json_directory))
-            {
+            if !source_file.is_some_and(|f| self.source_file_may_be_emitted(&f, false)) {
+                continue;
+            }
+            seen_directories.insert(directory);
+            if !seen_package_jsons.insert(self.to_path(directory)) {
                 continue;
             }
             let package_json_name = combine_paths(&meta.package_json_directory, &["package.json"]);
@@ -733,11 +739,17 @@ impl KnownSymlinks {
             Option<&SourceFile>,
         ),
     ) {
+        // PERF: files of one directory share their resolutions, and the first
+        // call for a resolution makes all of its entries.
+        let mut seen: FxHashSet<*const ResolvedModule> = FxHashSet::default();
         for_each_resolved_module(
             &mut |resolution: &Arc<ResolvedModule>,
                   _module_name: &str,
                   _mode: ResolutionMode,
                   _file_path: &Path| {
+                if resolution.original_path.is_empty() || !seen.insert(Arc::as_ptr(resolution)) {
+                    return;
+                }
                 self.process_resolution(&resolution.original_path, &resolution.resolved_file_name);
             },
             None,
