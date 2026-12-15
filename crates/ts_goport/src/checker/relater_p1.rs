@@ -7,6 +7,7 @@ use crate::checker::tables::Table;
 use crate::diagnostics::Message;
 use crate::prelude::*;
 use goport_cell::shared::{PairMap, pair};
+use goport_cell::store_only::StoreOnly;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // PORT: the Go flag types `SignatureCheckMode`, `MinArgumentCountFlags`,
@@ -354,7 +355,7 @@ pub struct Relation {
     /// The number of `TemplateResults::failed` bits.
     failed_templates: usize,
     /// In a store, instead of `plain`, `plain_wide` and `templates`.
-    store: Option<Arc<StoreResults>>,
+    store: StoreOnly<Arc<StoreResults>>,
     /// The results that `Checker::managed_attributes` did not make again. In a
     /// store all results of this checker (`StoreResults::count`).
     counted: usize,
@@ -398,7 +399,7 @@ impl Relation {
         };
         Self {
             generic: Table::new(shared),
-            store: shared.then(|| Arc::new(store())),
+            store: StoreOnly::new(shared, || Arc::new(store())),
             ..Self::default()
         }
     }
@@ -474,7 +475,7 @@ impl Relation {
 
     #[inline]
     fn get_plain(&self, key: PlainRelationKey) -> RelationComparisonResult {
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get() {
             return store.plain[key.intersection_state as usize]
                 .get(pair(key.source, key.target))
                 .unwrap_or_default();
@@ -505,7 +506,7 @@ impl Relation {
         let old = match key {
             RelationKey::Plain(key) => return self.set_plain(key, result),
             RelationKey::Generic(key) => {
-                if let Some(store) = &self.store {
+                if let Some(store) = self.store.get() {
                     store.count(&mut self.counted, 1);
                     return self.generic.insert(heap, key, result);
                 }
@@ -524,7 +525,7 @@ impl Relation {
         key: PlainRelationKey,
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get() {
             store.count(&mut self.counted, 1);
             let map = &store.plain[key.intersection_state as usize];
             return map.insert(pair(key.source, key.target), result);
@@ -545,7 +546,7 @@ impl Relation {
     /// calls of the others (`StoreResults::count`).
     #[inline]
     pub fn size(&self) -> i32 {
-        if let Some(store) = &self.store {
+        if let Some(store) = self.store.get() {
             return store.size(self.counted);
         }
         let plain = self.plain.used + self.plain_wide.len();
@@ -563,7 +564,7 @@ impl Relation {
 
     /// Counts `n` results without a key.
     pub(super) fn add_skipped(&mut self, n: usize) {
-        match &self.store {
+        match self.store.get() {
             Some(store) => store.count(&mut self.counted, n),
             None => self.counted += n,
         }
