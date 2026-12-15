@@ -45,16 +45,10 @@ impl Checker {
         // 'let f: (x: string) => number = wrap(s => s.length)', we infer from the declared type of 'f' to the
         // return type of 'wrap'.
         if !is_decorator(node) && !is_binary_expression(node) {
-            // PERF: the type parameters are read from the signature in place,
-            // not copied.
-            let mut skip_binding_patterns = true;
-            for i in 0..signature.type_parameters().len() {
-                let p = signature.type_parameters()[i];
-                if self.get_default_from_type_parameter(p).is_nil() {
-                    skip_binding_patterns = false;
-                    break;
-                }
-            }
+            let skip_binding_patterns = signature
+                .type_parameters()
+                .iter()
+                .all(|&p| self.get_default_from_type_parameter(p).is_some());
             let contextual_type = self.get_contextual_type(
                 node,
                 if skip_binding_patterns {
@@ -101,12 +95,10 @@ impl Checker {
                         let inference_source_type = if contextual_signature.is_some()
                             && !contextual_signature.type_parameters().is_empty()
                         {
-                            let type_parameters =
-                                contextual_signature.type_parameters();
                             let instantiated = self
                                 .get_signature_instantiation_without_filling_in_type_arguments(
                                     contextual_signature,
-                                    &type_parameters,
+                                    &contextual_signature.type_parameters(),
                                 );
                             self.get_or_create_type_from_signature(instantiated)
                         } else {
@@ -130,8 +122,12 @@ impl Checker {
                     // This protects against circular inferences, i.e. avoiding situations where inferences reference
                     // type parameters for which the inferences are being made.
                     let context_flags = self.inference_context(context).flags;
-                    let return_context =
-                        self.new_inference_context_of_signature(signature, context_flags);
+                    let return_context = self.new_inference_context(
+                        &signature.type_parameters(),
+                        signature,
+                        context_flags,
+                        None,
+                    );
                     let outer_return_mapper = if outer_context.is_some() {
                         self.create_outer_return_mapper(outer_context)
                     } else {
@@ -170,11 +166,7 @@ impl Checker {
         if rest_type.is_some() {
             arg_count = (self.get_parameter_count(signature) - 1).min(arg_count);
         }
-        if rest_type.is_some()
-            && rest_type
-                .flags()
-                .intersects(TypeFlags::TYPE_PARAMETER)
-        {
+        if rest_type.is_some() && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER) {
             let info = self
                 .inference_context(context)
                 .inferences
@@ -259,9 +251,7 @@ impl Checker {
         // because then we want the chosen best candidate to be one of the overloads, not a combination.
         if has_candidates_out_array
             || candidates.len() == 1
-            || candidates
-                .iter()
-                .any(|&s| !s.type_parameters().is_empty())
+            || candidates.iter().any(|&s| !s.type_parameters().is_empty())
         {
             return self.pick_longest_candidate_signature(node, candidates, args, check_mode);
         }
@@ -430,7 +420,7 @@ impl Checker {
             let mut symbols: Vec<SymbolId> = Vec::new();
             for &s in candidates {
                 let has_rest = self.signature_has_rest_parameter(s);
-                let sig_parameters = &s.parameters();
+                let sig_parameters = s.parameters();
                 let symbol = if has_rest {
                     if iu + 1 < sig_parameters.len() {
                         sig_parameters[iu]
@@ -459,11 +449,7 @@ impl Checker {
         let mut rest_parameter_symbols: Vec<SymbolId> = Vec::new();
         for &s in candidates {
             if self.signature_has_rest_parameter(s) {
-                let last = s
-                    .parameters()
-                    .last()
-                    .copied()
-                    .unwrap_or(SymbolId::NIL);
+                let last = s.parameters().last().copied().unwrap_or(SymbolId::NIL);
                 if last.is_some() {
                     rest_parameter_symbols.push(last);
                 }
@@ -478,8 +464,12 @@ impl Checker {
                     rest_types.push(t);
                 }
             }
-            let union =
-                self.get_union_type_ex(&rest_types, UnionReduction::SUBTYPE, TypeAliasId::NIL, TypeId::NIL);
+            let union = self.get_union_type_ex(
+                &rest_types,
+                UnionReduction::SUBTYPE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
             let t = self.create_array_type(union);
             let combined =
                 self.create_combined_symbol_for_overload_failure(&rest_parameter_symbols, t);
@@ -498,12 +488,13 @@ impl Checker {
             return_types.push(self.get_return_type_of_signature(s));
         }
         let return_type = self.get_intersection_type(&return_types);
+        let parameters = self.list(&parameters);
         self.new_signature(
             flags,
             declaration,
-            &[],
+            List::NIL,
             this_parameter,
-            &parameters,
+            parameters,
             return_type,
             TypePredicateId::NIL,
             min_argument_count,
@@ -516,7 +507,12 @@ impl Checker {
         sources: &[SymbolId],
         types: &[TypeId],
     ) -> SymbolId {
-        let union = self.get_union_type_ex(types, UnionReduction::SUBTYPE, TypeAliasId::NIL, TypeId::NIL);
+        let union = self.get_union_type_ex(
+            types,
+            UnionReduction::SUBTYPE,
+            TypeAliasId::NIL,
+            TypeId::NIL,
+        );
         self.create_combined_symbol_for_overload_failure(sources, union)
     }
 
@@ -1048,17 +1044,13 @@ impl Checker {
             return true;
         }
         if self.is_type_any(apparent_func_type)
-            && func_type
-                .flags()
-                .intersects(TypeFlags::TYPE_PARAMETER)
+            && func_type.flags().intersects(TypeFlags::TYPE_PARAMETER)
         {
             return true;
         }
         if num_call_signatures == 0
             && num_construct_signatures == 0
-            && !apparent_func_type
-                .flags()
-                .intersects(TypeFlags::UNION)
+            && !apparent_func_type.flags().intersects(TypeFlags::UNION)
         {
             let reduced = self.get_reduced_type(apparent_func_type);
             if !reduced.flags().intersects(TypeFlags::NEVER) {
@@ -1410,9 +1402,9 @@ impl Checker {
                         let return_only_signature = self.new_signature(
                             SignatureFlags::IS_NON_INFERRABLE,
                             Node::NIL,
-                            &[],           /*typeParameters*/
+                            List::NIL,     /*typeParameters*/
                             SymbolId::NIL, /*thisParameter*/
-                            &[],
+                            List::NIL,
                             return_type,
                             TypePredicateId::NIL, /*resolvedTypePredicate*/
                             0,
@@ -1424,7 +1416,9 @@ impl Checker {
                             &[],
                             &[],
                         );
-                        return_only_type.set_object_flags(return_only_type.object_flags() | ObjectFlags::NON_INFERRABLE_TYPE);
+                        return_only_type.set_object_flags(
+                            return_only_type.object_flags() | ObjectFlags::NON_INFERRABLE_TYPE,
+                        );
                         self.context_free_types.insert(node, return_only_type);
                         return return_only_type;
                     }
@@ -1500,9 +1494,7 @@ impl Checker {
                             );
                             let rest_type = self.get_effective_rest_type(contextual_signature);
                             if rest_type.is_some()
-                                && rest_type
-                                    .flags()
-                                    .intersects(TypeFlags::TYPE_PARAMETER)
+                                && rest_type.flags().intersects(TypeFlags::TYPE_PARAMETER)
                             {
                                 let non_fixing_mapper =
                                     self.inference_context(inference_context).non_fixing_mapper;

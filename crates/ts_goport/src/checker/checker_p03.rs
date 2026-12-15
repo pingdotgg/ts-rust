@@ -123,9 +123,7 @@ impl Checker {
         meaning: SymbolFlags,
     ) -> Node {
         let mut symbol = symbol;
-        while symbol.flags().intersects(SymbolFlags::ALIAS)
-            && !symbol.flags().intersects(meaning)
-        {
+        while symbol.flags().intersects(SymbolFlags::ALIAS) && !symbol.flags().intersects(meaning) {
             let resolved = self.resolve_alias(symbol);
             let type_only_declaration = self.alias_symbol_links.get(symbol).type_only_declaration;
             if type_only_declaration.is_some() {

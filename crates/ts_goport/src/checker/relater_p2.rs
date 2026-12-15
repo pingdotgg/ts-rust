@@ -2,6 +2,7 @@
 //! error elaboration, discriminants, variances and signature relations.
 
 use crate::prelude::*;
+use goport_cell::map::HMap;
 
 impl Checker {
     // Go: checker/relater.go:909 findBestTypeForInvokable
@@ -12,13 +13,11 @@ impl Checker {
         kind: SignatureKind,
     ) -> TypeId {
         if !self.get_signatures_of_type(source, kind).is_empty() {
-            for i in 0..union_target.types().len() {
-                let t = self.type_at(union_target, i);
+            for t in union_target.types() {
                 if !self.get_signatures_of_type(t, kind).is_empty() {
                     return t;
                 }
             }
-            return TypeId::NIL;
         }
         TypeId::NIL
     }
@@ -31,8 +30,7 @@ impl Checker {
             .intersects(TypeFlags::PRIMITIVE | TypeFlags::INSTANTIABLE_PRIMITIVE)
         {
             let mut matching_count: i32 = 0;
-            let types = union_target.types();
-            for target in types {
+            for target in union_target.types() {
                 if !target
                     .flags()
                     .intersects(TypeFlags::PRIMITIVE | TypeFlags::INSTANTIABLE_PRIMITIVE)
@@ -81,13 +79,11 @@ impl Checker {
                 c.is_array_like_type(t)
             })
         {
-            for i in 0..union_target.types().len() {
-                let t = self.type_at(union_target, i);
+            for t in union_target.types() {
                 if !self.is_array_like_type(t) {
                     return t;
                 }
             }
-            return TypeId::NIL;
         }
         TypeId::NIL
     }
@@ -169,21 +165,16 @@ impl Checker {
         match_discriminant_properties: bool,
         mut props_out: Option<&mut Vec<SymbolId>>,
     ) -> SymbolId {
-        let properties = self.get_properties_of_type(target);
-        for target_prop in properties {
+        for target_prop in self.get_properties_of_type(target) {
             // TODO: remove this when we support static private identifier fields and find other solutions to get privateNamesAndStaticFields test to pass
             if self.is_static_private_identifier_property(target_prop) {
                 continue;
             }
-            let (target_prop_flags, target_prop_check_flags, target_prop_name) = {
-                let s = target_prop;
-                (s.flags(), s.check_flags(), s.name())
-            };
             if require_optional_properties
-                || !target_prop_flags.intersects(SymbolFlags::OPTIONAL)
-                    && !target_prop_check_flags.intersects(CheckFlags::PARTIAL)
+                || !target_prop.flags().intersects(SymbolFlags::OPTIONAL)
+                    && !target_prop.check_flags().intersects(CheckFlags::PARTIAL)
             {
-                let source_prop = self.get_property_of_type_name(source, &target_prop_name);
+                let source_prop = self.get_property_of_type(source, target_prop.name());
                 if source_prop.is_nil() {
                     match props_out.as_deref_mut() {
                         None => return target_prop,
@@ -210,15 +201,13 @@ impl Checker {
         SymbolId::NIL
     }
 
-    // PORT: Go package function `excludeProperties` reads symbol names, so it
-    // is a `Checker` method. Go `collections.Set[string]` is `FxHashSet<String>`.
+    // PORT: Go package function; it makes a list, so it is a `Checker` method.
+    // Go `collections.Set[string]` is `FxHashSet<Name>`.
     // Go: checker/relater.go:1008 excludeProperties
-    // PORT: takes the list by value and returns it unchanged when nothing is
-    // excluded, instead of copying it.
     pub fn exclude_properties(
         &self,
         properties: List<SymbolId>,
-        excluded_properties: &FxHashSet<String>,
+        excluded_properties: &FxHashSet<Name>,
     ) -> List<SymbolId> {
         if excluded_properties.is_empty() || properties.is_empty() {
             return properties;
@@ -226,7 +215,7 @@ impl Checker {
         let mut reduced: Vec<SymbolId> = Vec::new();
         let mut excluded = false;
         for (i, &prop) in properties.iter().enumerate() {
-            if !excluded_properties.contains(prop.name().as_str()) {
+            if !excluded_properties.contains(&prop.name()) {
                 if excluded {
                     reduced.push(prop);
                 }
@@ -236,7 +225,7 @@ impl Checker {
             }
         }
         if excluded {
-            return reduced.into();
+            return self.list(&reduced);
         }
         properties
     }
@@ -280,7 +269,7 @@ impl<'a> Discriminator for TypeDiscriminator<'a> {
     // Go: checker/relater.go:1044 TypeDiscriminator.matches
     fn matches(&mut self, c: &mut Checker, index: i32, t: TypeId) -> bool {
         let prop_type = c.get_type_of_symbol(self.props[index as usize]);
-        for &s in prop_type.distributed().iter() {
+        for s in prop_type.distributed() {
             if (self.is_related_to)(c, s, t) != Ternary::FALSE {
                 return true;
             }
@@ -333,8 +322,7 @@ impl Checker {
     ) -> Vec<SymbolId> {
         let mut result: Vec<SymbolId> = Vec::new();
         for &source_property in source_properties {
-            let name = source_property.name();
-            if self.is_discriminant_property_key(target, TableKey::Name(&name)) {
+            if self.is_discriminant_property(target, source_property.name()) {
                 result.push(source_property);
             }
         }
@@ -380,9 +368,7 @@ impl Checker {
                         prop.set_check_flags(prop.check_flags() | CheckFlags::IS_DISCRIMINANT);
                     }
                 }
-                return prop
-                    .check_flags()
-                    .intersects(CheckFlags::IS_DISCRIMINANT);
+                return prop.check_flags().intersects(CheckFlags::IS_DISCRIMINANT);
             }
         }
         false
@@ -409,16 +395,17 @@ impl Checker {
     // constituent types keyed by the literal types of the property by that name in each constituent type. Return
     // an empty string if no such discriminant property exists.
     // Go: checker/relater.go:1111 getKeyPropertyName
-    pub fn get_key_property_name(&mut self, t: TypeId) -> String {
-        if t.as_union_type().key_property_name().is_empty() {
-            let (key_property_name, constituent_map) = self.compute_key_property_name_and_map(t);
-            let u = t.as_union_type();
-            u.set_key_property_name(key_property_name);
-            u.constituent_map = constituent_map;
-        }
+    // PORT: Go `UnionType.constituentMap` is in `Checker::constituent_maps`.
+    pub fn get_key_property_name(&mut self, t: TypeId) -> Name {
         let u = t.as_union_type();
-        if u.key_property_name() == INTERNAL_SYMBOL_NAME_MISSING {
-            return String::new();
+        if !u.key_property_known() {
+            let (key_property_name, constituent_map) = self.compute_key_property_name_and_map(t);
+            u.set_key_property_name(key_property_name);
+            u.set_key_property_known(true);
+            match constituent_map {
+                Some(map) => self.constituent_maps.insert(t, map),
+                None => self.constituent_maps.remove(&t),
+            };
         }
         u.key_property_name()
     }
@@ -428,12 +415,10 @@ impl Checker {
     // Go: checker/relater.go:1124 getConstituentTypeForKeyType
     pub fn get_constituent_type_for_key_type(&mut self, t: TypeId, key_type: TypeId) -> TypeId {
         let key = self.get_regular_type_of_literal_type(key_type);
-        let result = t
-            .as_union_type()
-            .constituent_map()
-            .as_ref()
-            .and_then(|m| m.get(&key).copied())
-            .unwrap_or(TypeId::NIL);
+        let result = self
+            .constituent_maps
+            .get(&t)
+            .map_or(TypeId::NIL, |m| m.at(key));
         if result != self.unknown_type {
             return result;
         }
@@ -444,27 +429,25 @@ impl Checker {
     pub fn compute_key_property_name_and_map(
         &mut self,
         t: TypeId,
-    ) -> (String, Option<FxHashMap<TypeId, TypeId>>) {
+    ) -> (Name, Option<HMap<TypeId, TypeId>>) {
         let types = t.types();
         if types.len() < 10
-            || t
-                .object_flags()
-                .intersects(ObjectFlags::PRIMITIVE_UNION)
+            || t.object_flags().intersects(ObjectFlags::PRIMITIVE_UNION)
             || types
                 .iter()
                 .filter(|&&t| self.is_object_or_instantiable_non_primitive(t))
                 .count()
                 < 10
         {
-            return (INTERNAL_SYMBOL_NAME_MISSING.to_string(), None);
+            return (Name::EMPTY, None);
         }
         let key_property_name = self.get_key_property_candidate_name(&types);
         if key_property_name.is_empty() {
-            return (INTERNAL_SYMBOL_NAME_MISSING.to_string(), None);
+            return (Name::EMPTY, None);
         }
-        let map_by_key_property = self.map_types_by_key_property(&types, &key_property_name);
+        let map_by_key_property = self.map_types_by_key_property(&types, key_property_name);
         if map_by_key_property.is_none() {
-            return (INTERNAL_SYMBOL_NAME_MISSING.to_string(), None);
+            return (Name::EMPTY, None);
         }
         (key_property_name, map_by_key_property)
     }
@@ -472,27 +455,25 @@ impl Checker {
     // PORT: Go package function; reads type data, so it is a `Checker` method.
     // Go: checker/relater.go:1148 isObjectOrInstantiableNonPrimitive
     pub fn is_object_or_instantiable_non_primitive(&self, t: TypeId) -> bool {
-        t
-            .flags()
+        t.flags()
             .intersects(TypeFlags::OBJECT | TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
     }
 
     // Go: checker/relater.go:1152 getKeyPropertyCandidateName
-    pub fn get_key_property_candidate_name(&mut self, types: &[TypeId]) -> String {
+    pub fn get_key_property_candidate_name(&mut self, types: &[TypeId]) -> Name {
         for &t in types {
-            if t
-                .flags()
+            if t.flags()
                 .intersects(TypeFlags::OBJECT | TypeFlags::INSTANTIABLE_NON_PRIMITIVE)
             {
                 for p in self.get_properties_of_type(t) {
                     let p_type = self.get_type_of_symbol(p);
                     if self.is_unit_type(p_type) {
-                        return p.name().to_string();
+                        return p.name();
                     }
                 }
             }
         }
-        String::new()
+        Name::EMPTY
     }
 
     // Given a set of constituent types and a property name, create and return a map keyed by the literal
@@ -503,9 +484,9 @@ impl Checker {
     pub fn map_types_by_key_property(
         &mut self,
         types: &[TypeId],
-        key_property_name: &str,
-    ) -> Option<FxHashMap<TypeId, TypeId>> {
-        let mut types_by_key: FxHashMap<TypeId, TypeId> = FxHashMap::default();
+        key_property_name: Name,
+    ) -> Option<HMap<TypeId, TypeId>> {
+        let mut types_by_key: HMap<TypeId, TypeId> = HMap::new();
         let mut count: usize = 0;
         for &t in types {
             if t.flags().intersects(
@@ -516,9 +497,9 @@ impl Checker {
                     return None;
                 }
                 let mut duplicate = false;
-                for &d in discriminant.distributed().iter() {
+                for d in discriminant.distributed() {
                     let key = self.get_regular_type_of_literal_type(d);
-                    let existing = types_by_key.get(&key).copied().unwrap_or(TypeId::NIL);
+                    let existing = types_by_key.at(key);
                     if existing.is_nil() {
                         types_by_key.insert(key, t);
                     } else if existing != self.unknown_type {
@@ -593,8 +574,12 @@ impl Checker {
                     filtered_types.push(t);
                 }
             }
-            let filtered =
-                self.get_union_type_ex(&filtered_types, UnionReduction::NONE, TypeAliasId::NIL, TypeId::NIL);
+            let filtered = self.get_union_type_ex(
+                &filtered_types,
+                UnionReduction::NONE,
+                TypeAliasId::NIL,
+                TypeId::NIL,
+            );
             if !filtered.flags().intersects(TypeFlags::NEVER) {
                 return filtered;
             }
@@ -679,12 +664,8 @@ impl Checker {
         if t.flags().intersects(TypeFlags::BOOLEAN) {
             return false;
         }
-        if t
-            .flags()
-            .intersects(TypeFlags::UNION_OR_INTERSECTION)
-        {
-            for i in 0..t.types().len() {
-                let s = self.type_at(t, i);
+        if t.flags().intersects(TypeFlags::UNION_OR_INTERSECTION) {
+            for s in t.types() {
                 if self.type_could_have_top_level_singleton_types(s) {
                     return true;
                 }
@@ -709,21 +690,14 @@ impl Checker {
             || t == self.global_readonly_array_type
             || t.object_flags().intersects(ObjectFlags::TUPLE)
         {
-            return self.array_variances.clone();
+            return self.array_variances;
         }
-        let symbol = t.symbol();
-        // PORT: the cached result is returned before the type parameters are
-        // copied; `get_variances_worker` would return the same list.
-        if self.variance_links.has(symbol) {
-            return self.variance_links.get(symbol).variances.clone();
-        }
-        let type_parameters = t.as_interface_type().type_parameters().to_vec();
-        self.get_variances_worker(symbol, &type_parameters)
+        self.get_variances_worker(t.symbol(), &t.as_interface_type().type_parameters())
     }
 
     // Go: checker/relater.go:1325 getAliasVariances
     pub fn get_alias_variances(&mut self, symbol: SymbolId) -> List<VarianceFlags> {
-        let type_parameters = self.type_alias_links.get(symbol).type_parameters.clone();
+        let type_parameters = self.type_alias_links.get(symbol).type_parameters;
         self.get_variances_worker(symbol, &type_parameters)
     }
 
@@ -732,20 +706,13 @@ impl Checker {
     // generic type are structurally compared. We infer the variance information by comparing
     // instantiations of the generic type for type arguments with known relations. The function
     // returns an empty slice when invoked recursively for the given generic type.
-    //
-    // PORT: Go distinguishes a nil `links.variances` (not computed) from an
-    // empty slice (circular, or no type parameters). `VarianceLinks` holds a
-    // `SharedList`, and `varianceLinks` is only used here, so "the link record
-    // exists" stands for "variances != nil": the record is created only where
-    // Go assigns `links.variances`. Go `len(links.variances)` is the length of
-    // the record's list, or 0 without a record.
     // Go: checker/relater.go:1334 getVariancesWorker
     pub fn get_variances_worker(
         &mut self,
         symbol: SymbolId,
         type_parameters: &[TypeId],
     ) -> List<VarianceFlags> {
-        if !self.variance_links.has(symbol) {
+        if self.variance_links.get(symbol).variances.is_nil() {
             // Go defers the end of the event to the function return and adds
             // the final variances to its args first (see the end of this block).
             let mut trace = self.tracer.map(|tr| {
@@ -775,15 +742,13 @@ impl Checker {
                 if min_index > stack_index {
                     let save_variance_stack = std::mem::take(&mut self.variance_stack);
                     let entry = &save_variance_stack[min_index];
-                    let (min_symbol, min_type_parameters) =
-                        (entry.symbol, entry.type_parameters.clone());
-                    self.get_variances_worker(min_symbol, &min_type_parameters);
+                    self.get_variances_worker(entry.symbol, &entry.type_parameters);
                     self.variance_stack = save_variance_stack;
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
-                if !self.variance_links.has(symbol) {
-                    self.variance_links.get(symbol).variances = List::NIL;
+                if self.variance_links.get(symbol).variances.is_nil() {
+                    self.variance_links.get(symbol).variances = self.list_non_nil(&[]);
                 }
             } else {
                 let save_resolution_start = self.resolution_start;
@@ -856,22 +821,14 @@ impl Checker {
                     }
                     // If variance computation was restarted due to a circularity we may have already
                     // computed variances for this generic type. If so, we exit early.
-                    if self
-                        .variance_links
-                        .try_get(symbol)
-                        .is_some_and(|links| !links.variances.is_empty())
-                    {
+                    if !self.variance_links.get(symbol).variances.is_empty() {
                         break;
                     }
                     variances[i] = variance;
                 }
                 // Store the results unless a restarted computation has already stored them.
-                if self
-                    .variance_links
-                    .try_get(symbol)
-                    .is_none_or(|links| links.variances.is_empty())
-                {
-                    self.variance_links.get(symbol).variances = variances.into();
+                if self.variance_links.get(symbol).variances.is_empty() {
+                    self.variance_links.get(symbol).variances = self.list_non_nil(&variances);
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -890,7 +847,7 @@ impl Checker {
             }
             drop(trace);
         }
-        self.variance_links.get(symbol).variances.clone()
+        self.variance_links.get(symbol).variances
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
@@ -915,11 +872,11 @@ impl Checker {
         }
         let result: TypeId;
         if symbol.flags().intersects(SymbolFlags::TYPE_ALIAS) {
-            let type_parameters = self.type_alias_links.get(symbol).type_parameters.clone();
+            let type_parameters = self.type_alias_links.get(symbol).type_parameters;
             let type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.get_type_alias_instantiation(symbol, &type_arguments, TypeAliasId::NIL);
         } else {
-            let type_parameters = t.as_interface_type().type_parameters().to_vec();
+            let type_parameters = t.as_interface_type().type_parameters();
             let type_arguments = self.instantiate_types(&type_parameters, mapper);
             result = self.create_type_reference(t, &type_arguments);
         }
@@ -935,12 +892,8 @@ impl Checker {
     // Go: checker/relater.go:1466 getTypeParameterModifiers
     pub fn get_type_parameter_modifiers(&mut self, tp: TypeId) -> ModifierFlags {
         let mut flags = ModifierFlags::default();
-        let symbol = tp.symbol();
-        if symbol.is_some() {
-            let declarations = symbol.declarations();
-            for &d in declarations.iter() {
-                flags |= d.modifier_flags();
-            }
+        for d in tp.symbol().declarations() {
+            flags |= d.modifier_flags();
         }
         flags & (ModifierFlags::IN | ModifierFlags::OUT | ModifierFlags::CONST)
     }
@@ -1274,11 +1227,8 @@ impl Checker {
                     // The errors reported here serve as markers that trigger error chain reduction in the (*Relater).reportError
                     // method. The markers are elided in the final diagnostic chain and never actually reported.
                     let message: &'static crate::diagnostics::Message;
-                    let source_is_construct =
-                        source.flags().intersects(SignatureFlags::CONSTRUCT);
-                    if source.parameters().is_empty()
-                        && target.parameters().is_empty()
-                    {
+                    let source_is_construct = source.flags().intersects(SignatureFlags::CONSTRUCT);
+                    if source.parameters().is_empty() && target.parameters().is_empty() {
                         message = if source_is_construct {
                             diag::Construct_signatures_with_no_arguments_have_incompatible_return_types_0_and_1
                         } else {
@@ -1310,9 +1260,7 @@ impl Checker {
         mut error_reporter: Option<ErrorReporter>,
         compare_types: TypeComparer,
     ) -> Ternary {
-        let source_pred = source.clone();
-        let target_pred = target.clone();
-        if source_pred.kind() != target_pred.kind() {
+        if source.kind() != target.kind() {
             if report_errors {
                 let reporter = error_reporter.as_deref_mut().expect("call of nil func");
                 reporter(self, diag::A_this_based_type_guard_is_not_compatible_with_a_parameter_based_type_guard, args![]);
@@ -1326,16 +1274,16 @@ impl Checker {
             }
             return Ternary::FALSE;
         }
-        if source_pred.kind() == TypePredicateKind::IDENTIFIER
-            || source_pred.kind() == TypePredicateKind::ASSERTS_IDENTIFIER
+        if source.kind() == TypePredicateKind::IDENTIFIER
+            || source.kind() == TypePredicateKind::ASSERTS_IDENTIFIER
         {
-            if source_pred.parameter_index() != target_pred.parameter_index() {
+            if source.parameter_index() != target.parameter_index() {
                 if report_errors {
                     let reporter = error_reporter.as_deref_mut().expect("call of nil func");
                     reporter(
                         self,
                         diag::Parameter_0_is_not_in_the_same_position_as_parameter_1,
-                        args![source_pred.parameter_name(), target_pred.parameter_name()],
+                        args![source.parameter_name(), target.parameter_name()],
                     );
                     let source_str = self.type_predicate_to_string(source);
                     let target_str = self.type_predicate_to_string(target);
@@ -1348,10 +1296,10 @@ impl Checker {
                 return Ternary::FALSE;
             }
         }
-        let related: Ternary = if source_pred.type_() == target_pred.type_() {
+        let related: Ternary = if source.type_() == target.type_() {
             Ternary::TRUE
-        } else if source_pred.type_().is_some() && target_pred.type_().is_some() {
-            compare_types(self, source_pred.type_(), target_pred.type_(), report_errors)
+        } else if source.type_().is_some() && target.type_().is_some() {
+            compare_types(self, source.type_(), target.type_(), report_errors)
         } else {
             Ternary::FALSE
         };
@@ -1392,9 +1340,7 @@ impl Checker {
                 .intersects(TypeFlags::ANY | TypeFlags::NEVER)
                 && {
                     let return_type = self.get_return_type_of_signature(s);
-                    return_type
-                        .flags()
-                        .intersects(TypeFlags::ANY_OR_UNKNOWN)
+                    return_type.flags().intersects(TypeFlags::ANY_OR_UNKNOWN)
                 };
         }
         false
@@ -1495,7 +1441,8 @@ impl Checker {
             let last = signature.parameters()[parameters_len - 1];
             let rest_type = self.get_type_of_symbol(last);
             return !self.is_tuple_type(rest_type)
-                || rest_type.target_tuple_type()
+                || rest_type
+                    .target_tuple_type()
                     .combined_flags()
                     .intersects(ElementFlags::VARIABLE);
         }
@@ -1536,7 +1483,8 @@ impl Checker {
             let rest_type = self.get_type_of_symbol(rest_parameter);
             let index = pos - param_count;
             if !self.is_tuple_type(rest_type)
-                || rest_type.target_tuple_type()
+                || rest_type
+                    .target_tuple_type()
                     .combined_flags()
                     .intersects(ElementFlags::VARIABLE)
                 || index < rest_type.target_tuple_type().fixed_length()

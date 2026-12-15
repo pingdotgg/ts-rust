@@ -50,10 +50,7 @@ impl TypeParser<'_> {
             return None;
         }
 
-        let resolved_declaration = {
-            let raw = raw_signature(self.checker, resolved);
-            raw.declaration()
-        };
+        let resolved_declaration = raw_signature(resolved).declaration();
         let mut resolved_symbol = SymbolId::NIL;
         if resolved_declaration.is_some() {
             resolved_symbol = self.checker.get_symbol_of_declaration(resolved_declaration);
@@ -73,9 +70,9 @@ impl TypeParser<'_> {
         if call_arguments.len() == 2 {
             let last = call_arguments.len() - 1;
             let mut prefer_first = false;
-            let params = resolved.parameters().to_vec();
+            let params = resolved.parameters();
             if !params.is_empty() {
-                prefer_first = is_likely_self_parameter(self.checker, params[0]);
+                prefer_first = is_likely_self_parameter(params[0]);
             }
             if prefer_first {
                 subject_indexes = vec![0, last];
@@ -105,10 +102,7 @@ impl TypeParser<'_> {
                     continue;
                 }
                 if resolved_symbol.is_some() {
-                    let candidate_declaration = {
-                        let raw = raw_signature(self.checker, candidate);
-                        raw.declaration()
-                    };
+                    let candidate_declaration = raw_signature(candidate).declaration();
                     if candidate_declaration.is_nil() {
                         continue;
                     }
@@ -137,10 +131,9 @@ impl TypeParser<'_> {
                 if let Some(matched) = &matched
                     && matched.subject_index != subject_index as i32
                 {
-                    let resolved_parameters = resolved.parameters().to_vec();
+                    let resolved_parameters = resolved.parameters();
                     if (matched.subject_index as usize) < resolved_parameters.len()
                         && is_likely_self_parameter(
-                            self.checker,
                             resolved_parameters[matched.subject_index as usize],
                         )
                     {
@@ -177,7 +170,7 @@ pub fn matches_pipeable_signature(
     if data_first.is_nil() || candidate.is_nil() {
         return false;
     }
-    let params = data_first.parameters().to_vec();
+    let params = data_first.parameters();
     if subject_index < 0 || subject_index as usize >= params.len() {
         return false;
     }
@@ -209,7 +202,7 @@ pub fn argument_types_match_parameters(c: &mut Checker, args: &[TypeId], sig: Si
     if sig.is_nil() || (args.len() as i32) < sig.min_argument_count() {
         return false;
     }
-    let params = sig.parameters().to_vec();
+    let params = sig.parameters();
     if params.is_empty() {
         return args.is_empty();
     }
@@ -246,17 +239,12 @@ pub fn candidate_accepts_subject(
         return false;
     }
     for returned in c.get_signatures_of_type_exported(candidate_return, SignatureKind::CALL) {
-        if returned.is_nil()
-            || returned.parameters().len() != 1
-            || returned.has_rest_parameter()
-        {
+        if returned.is_nil() || returned.parameters().len() != 1 || returned.has_rest_parameter() {
             continue;
         }
-        let returned_parameter = returned.parameters()[0];
-        let parameter_type = c.get_type_of_symbol_exported(returned_parameter);
+        let parameter_type = c.get_type_of_symbol_exported(returned.parameters()[0]);
         if type_accepts_argument(c, subject_type, parameter_type)
-            || (!candidate.type_parameters().is_empty()
-                || !returned.type_parameters().is_empty())
+            || (!candidate.type_parameters().is_empty() || !returned.type_parameters().is_empty())
                 && has_compatible_call_shape(c, subject_type, parameter_type)
         {
             return true;
@@ -284,10 +272,7 @@ pub fn type_accepts_argument(c: &mut Checker, argument: TypeId, parameter: TypeI
     if argument.is_nil() || parameter.is_nil() {
         return false;
     }
-    if parameter
-        .flags()
-        .intersects(TypeFlags::TYPE_PARAMETER)
-    {
+    if parameter.flags().intersects(TypeFlags::TYPE_PARAMETER) {
         let constraint = c.get_constraint_of_type_parameter_exported(parameter);
         return constraint.is_nil() || type_accepts_argument(c, argument, constraint);
     }
@@ -318,20 +303,15 @@ pub fn same_shallow_type_origin(c: &mut Checker, left: TypeId, right: TypeId) ->
         if left_target == right_target {
             return true;
         }
-        let left_target_symbol = left_target.symbol();
-        let right_target_symbol = right_target.symbol();
-        return same_symbol_reference(c, left_target_symbol, right_target_symbol);
+        return same_symbol_reference(c, left_target.symbol(), right_target.symbol());
     }
 
     let left_alias = left.alias();
     let right_alias = right.alias();
     if left_alias.is_some() || right_alias.is_some() {
-        return match (left_alias, right_alias) {
-            (left_alias, right_alias) => {
-                same_symbol_reference(c, left_alias.symbol(), right_alias.symbol())
-            }
-            _ => false,
-        };
+        return left_alias.is_some()
+            && right_alias.is_some()
+            && same_symbol_reference(c, left_alias.symbol(), right_alias.symbol());
     }
 
     let left_symbol = left.symbol();
@@ -359,7 +339,7 @@ pub fn derive_pipeable_signature_from_data_first(
     if sig.is_nil() {
         return SignatureId::NIL;
     }
-    let params = sig.parameters().to_vec();
+    let params = sig.parameters();
     if subject_index < 0 || subject_index as usize >= params.len() {
         return SignatureId::NIL;
     }
@@ -381,20 +361,17 @@ pub fn derive_pipeable_signature_from_data_first(
     if inner_fn_type.is_nil() {
         return SignatureId::NIL;
     }
-    let type_parameters = sig.type_parameters().to_vec();
-    let this_parameter = sig.this_parameter();
     c.new_call_signature(
-        &type_parameters,
-        this_parameter,
+        &sig.type_parameters(),
+        sig.this_parameter(),
         &outer_params,
         inner_fn_type,
     )
 }
 
 // Go: typeparser/data_first_signature.go isLikelySelfParameter
-// PORT: Go reads `sym.Name` without a checker; the symbol arena is on the
-// checker here. Go `strings.ToLower` maps each rune with `unicode.ToLower`.
-pub fn is_likely_self_parameter(c: &Checker, sym: SymbolId) -> bool {
+// PORT: Go `strings.ToLower` maps each rune with `unicode.ToLower`.
+pub fn is_likely_self_parameter(sym: SymbolId) -> bool {
     if sym.is_nil() {
         return false;
     }

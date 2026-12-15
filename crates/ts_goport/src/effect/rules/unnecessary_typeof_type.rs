@@ -110,7 +110,7 @@ fn analyze_unnecessary_typeof_type_node(
     if inner_type.is_nil() {
         return None;
     }
-    if is_self_referential_type_alias_reference(c, inner_symbol, node) {
+    if is_self_referential_type_alias_reference(inner_symbol, node) {
         return None;
     }
 
@@ -244,8 +244,7 @@ fn resolve_alias_symbol(c: &mut Checker, mut symbol: SymbolId) -> SymbolId {
 }
 
 // Go: rules/unnecessary_typeof_type.go isSelfReferentialTypeAliasReference
-// PORT: takes the checker to read `symbol.Declarations`.
-fn is_self_referential_type_alias_reference(c: &Checker, symbol: SymbolId, location: Node) -> bool {
+fn is_self_referential_type_alias_reference(symbol: SymbolId, location: Node) -> bool {
     if symbol.is_nil() || location.is_nil() {
         return false;
     }

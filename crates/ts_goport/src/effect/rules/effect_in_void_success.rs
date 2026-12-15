@@ -38,10 +38,7 @@ fn run_effect_in_void_success(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic> 
         };
 
         // Check if the expected Effect's success type is void
-        if !expected_effect.a
-            .flags()
-            .intersects(TypeFlags::VOID)
-        {
+        if !expected_effect.a.flags().intersects(TypeFlags::VOID) {
             continue;
         }
 

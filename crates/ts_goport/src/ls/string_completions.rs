@@ -214,10 +214,11 @@ impl LanguageService {
                 .types
                 .iter()
                 .map(|&t| {
-                    let Some(LiteralValue::String(value)) = t.as_literal_type().value() else {
+                    let Some(LiteralValue::String(value)) = t.as_literal_type().literal_value()
+                    else {
                         panic!("interface conversion: interface {{}} is not string");
                     };
-                    let name = escape_string(value, quote_char);
+                    let name = escape_string(&value, quote_char);
                     let lsp_item = self.create_lsp_completion_item(
                         ctx,
                         &name,
@@ -504,10 +505,10 @@ impl LanguageService {
                     .filter(|&t| {
                         // PORT: Go passes the `any` value; nil makes `hasValue`
                         // panic with this text.
-                        let value = t.as_literal_type().value().unwrap_or_else(|| {
+                        let value = t.as_literal_type().literal_value().unwrap_or_else(|| {
                             crate::core::go_panic("Unsupported type: <nil>".to_string())
                         });
-                        !tracker.has_value(value)
+                        !tracker.has_value(&value)
                     })
                     .collect();
                 Some(StringLiteralCompletions {
@@ -550,8 +551,8 @@ impl LanguageService {
                 let uniques: Vec<SymbolId> = exports
                     .into_iter()
                     .filter(|&e| {
-                        let name = e.name().as_str();
-                        name != INTERNAL_SYMBOL_NAME_DEFAULT && !existing.contains(name)
+                        e.name() != INTERNAL_SYMBOL_NAME_DEFAULT
+                            && !existing.contains(e.name().as_str())
                     })
                     .collect();
                 Some(StringLiteralCompletions {
@@ -571,10 +572,9 @@ impl LanguageService {
                             symbols: properties
                                 .into_iter()
                                 .filter(|&s| {
-                                    let value_declaration = s.value_declaration();
-                                    value_declaration.is_nil()
+                                    s.value_declaration().is_nil()
                                         || !is_private_identifier_class_element_declaration(
-                                            value_declaration,
+                                            s.value_declaration(),
                                         )
                                 })
                                 .collect(),
@@ -704,10 +704,7 @@ fn from_unionable_literal_type(
                         symbols: result
                             .symbols
                             .into_iter()
-                            .filter(|&s| {
-                                let name = s.name().as_str();
-                                !already_used_types.iter().any(|used| used == name)
-                            })
+                            .filter(|&s| !already_used_types.iter().any(|used| s.name() == *used))
                             .collect(),
                         has_index_signature: result.has_index_signature,
                     }),
@@ -720,11 +717,12 @@ fn from_unionable_literal_type(
                             .types
                             .into_iter()
                             .filter(|&t| {
-                                let Some(LiteralValue::String(value)) = t.as_literal_type().value()
+                                let Some(LiteralValue::String(value)) =
+                                    t.as_literal_type().literal_value()
                                 else {
                                     panic!("interface conversion: interface {{}} is not string");
                                 };
-                                !already_used_types.iter().any(|used| used == value)
+                                !already_used_types.iter().any(|used| value == *used)
                             })
                             .collect(),
                         is_new_identifier: false,
@@ -786,9 +784,8 @@ fn string_literal_completions_from_properties(
         .get_apparent_properties(t)
         .into_iter()
         .filter(|&s| {
-            let value_declaration = s.value_declaration();
-            !(value_declaration.is_some()
-                && is_private_identifier_class_element_declaration(value_declaration))
+            !(s.value_declaration().is_some()
+                && is_private_identifier_class_element_declaration(s.value_declaration()))
         })
         .collect();
     CompletionsFromProperties {
@@ -1317,14 +1314,12 @@ fn get_ambient_module_completions(
 }
 
 // Go: ls/string_completions.go:927 getAmbientModuleName
-// PORT: reading the symbol takes the symbol arena (as for Go `ast`
-// functions that take a symbol).
 fn get_ambient_module_name(symbol: SymbolId) -> String {
     let declaration = get_non_augmentation_declaration(symbol);
     if declaration.is_some() && is_module_with_string_literal_name(declaration) {
         return declaration.name().text().to_string();
     }
-    strip_quotes(symbol.name().as_str())
+    strip_quotes(&symbol.name())
 }
 
 impl LanguageService {
@@ -2618,7 +2613,7 @@ fn walk_up_parentheses(node: Node) -> Node {
 // nil makes a fresh set as in Go.
 fn get_string_literal_types(
     t: TypeId,
-    uniques: Option<&mut FxHashSet<String>>,
+    uniques: Option<&mut FxHashSet<Name>>,
     type_checker: &mut Checker,
 ) -> Vec<TypeId> {
     if t.is_nil() {
@@ -2632,7 +2627,7 @@ fn get_string_literal_types(
     let t = skip_constraint(t, type_checker);
     if t.is_union() {
         let mut types = Vec::new();
-        for element_type in t.types().to_vec() {
+        for element_type in t.types() {
             types.extend(get_string_literal_types(
                 element_type,
                 Some(&mut *uniques),
@@ -2642,10 +2637,10 @@ fn get_string_literal_types(
         return types;
     }
     if t.is_string_literal() && !t.is_enum_literal() {
-        let Some(LiteralValue::String(value)) = t.as_literal_type().value() else {
+        let Some(LiteralValue::String(value)) = t.as_literal_type().literal_value() else {
             panic!("interface conversion: interface {{}} is not string");
         };
-        if uniques.insert(value.clone()) {
+        if uniques.insert(value) {
             return vec![t];
         }
     }
@@ -2720,7 +2715,7 @@ fn get_string_literal_completions_from_signature(
     type_checker: &mut Checker,
 ) -> Option<CompletionsFromTypes> {
     let mut is_new_identifier = false;
-    let mut uniques: FxHashSet<String> = FxHashSet::default();
+    let mut uniques: FxHashSet<Name> = FxHashSet::default();
     let editing_argument;
     if is_jsx_opening_like_element(call) {
         editing_argument = find_ancestor(arg.parent(), is_jsx_attribute);
@@ -2819,7 +2814,7 @@ impl LanguageService {
             return item;
         } else if let Some(properties) = &completion.from_properties {
             for &symbol in &properties.symbols {
-                if symbol.name().as_str() == name {
+                if symbol.name() == name {
                     return self.create_completion_details_for_symbol(
                         item, symbol, checker, location, position, doc_format,
                     );
@@ -2827,7 +2822,7 @@ impl LanguageService {
             }
         } else if let Some(types) = &completion.from_types {
             for &t in &types.types {
-                let Some(LiteralValue::String(value)) = t.as_literal_type().value() else {
+                let Some(LiteralValue::String(value)) = t.as_literal_type().literal_value() else {
                     panic!("interface conversion: interface {{}} is not string");
                 };
                 if value == name {

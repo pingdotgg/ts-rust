@@ -132,10 +132,7 @@ fn analyze_layer_merge_all_call(
 
         // Filter out never types and pass-through types
         for provided_type in provided_members {
-            if provided_type
-                .flags()
-                .intersects(TypeFlags::NEVER)
-            {
+            if provided_type.flags().intersects(TypeFlags::NEVER) {
                 continue;
             }
             // A pass-through type is both provided (ROut) and required (RIn) by the same layer

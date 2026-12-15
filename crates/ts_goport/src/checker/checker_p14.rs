@@ -484,9 +484,7 @@ impl Checker {
                 // if a user tries to apply a bitwise operator to 2 boolean operands
                 // try and return them a helpful suggestion
                 if left_type.flags().intersects(TypeFlags::BOOLEAN_LIKE)
-                    && right_type
-                        .flags()
-                        .intersects(TypeFlags::BOOLEAN_LIKE)
+                    && right_type.flags().intersects(TypeFlags::BOOLEAN_LIKE)
                 {
                     let suggested_operator = self.get_suggested_boolean_operator(operator);
                     if suggested_operator != SyntaxKind::Unknown {
@@ -1470,8 +1468,7 @@ impl Checker {
 
     // Go: checker/checker.go:13102 isTypeEqualityComparableTo
     pub fn is_type_equality_comparable_to(&mut self, source: TypeId, target: TypeId) -> bool {
-        target.flags().intersects(TypeFlags::NULLABLE)
-            || self.is_type_comparable_to(source, target)
+        target.flags().intersects(TypeFlags::NULLABLE) || self.is_type_comparable_to(source, target)
     }
 
     // Go: checker/checker.go:13106 checkTruthinessOfType

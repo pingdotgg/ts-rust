@@ -44,7 +44,7 @@ impl Checker {
                 }
                 return t;
             }
-            let prop = self.get_property_of_type_name(object_type, &prop_name);
+            let prop = self.get_property_of_type(object_type, &prop_name);
             if prop.is_some() {
                 if access_flags.intersects(AccessFlags::REPORT_DEPRECATED)
                     && access_node.is_some()
@@ -245,9 +245,7 @@ impl Checker {
                             .flags()
                             .intersects(SymbolFlags::REGULAR_ENUM | SymbolFlags::CONST_ENUM)
                         && (index_symbol.is_some()
-                            && index_type
-                                .flags()
-                                .intersects(TypeFlags::ENUM_LITERAL)
+                            && index_type.flags().intersects(TypeFlags::ENUM_LITERAL)
                             && self.get_parent_of_symbol(index_symbol) == object_symbol);
                     if !is_own_enum_access {
                         let missing_type = self.missing_type;
@@ -278,8 +276,7 @@ impl Checker {
                         ));
                         return self.undefined_type;
                     } else if index_flags.intersects(TypeFlags::NUMBER | TypeFlags::STRING) {
-                        let properties =
-                            object_type.as_structured_type().properties();
+                        let properties = object_type.as_structured_type().properties();
                         let mut types: Vec<TypeId> = Vec::with_capacity(properties.len() + 1);
                         for prop in properties {
                             types.push(self.get_type_of_symbol(prop));
@@ -293,8 +290,7 @@ impl Checker {
                     object_type.symbol() == global_this_symbol && has_prop_name && {
                         let exports = global_this_symbol.exports();
                         let export = exports.get(&prop_name);
-                        export.is_some()
-                            && export.flags().intersects(SymbolFlags::BLOCK_SCOPED)
+                        export.is_some() && export.flags().intersects(SymbolFlags::BLOCK_SCOPED)
                     };
                 if is_block_scoped_global_this_property {
                     let type_string = self.type_to_string_exported(object_type);
@@ -376,8 +372,7 @@ impl Checker {
                                         args![format!("[{}]", symbol_name), type_string],
                                     ));
                                 } else if index_flags.intersects(TypeFlags::STRING_LITERAL) {
-                                    let value_string =
-                                        index_type.as_literal_type().value_arg();
+                                    let value_string = index_type.as_literal_type().value_arg();
                                     let type_string = self.type_to_string_exported(object_type);
                                     diagnostic = Some(new_diagnostic_for_node(
                                         access_expression,
@@ -385,8 +380,7 @@ impl Checker {
                                         args![value_string, type_string],
                                     ));
                                 } else if index_flags.intersects(TypeFlags::NUMBER_LITERAL) {
-                                    let value_string =
-                                        index_type.as_literal_type().value_arg();
+                                    let value_string = index_type.as_literal_type().value_arg();
                                     let type_string = self.type_to_string_exported(object_type);
                                     diagnostic = Some(new_diagnostic_for_node(
                                         access_expression,
@@ -536,27 +530,15 @@ impl Checker {
         source: TypeId,
         target: TypeId,
     ) -> TypeId {
-        // PORT: Go `getStringLiteralValue(t)` is `t.AsLiteralType().value.(string)`; it is read
-        // inline here so the name callback only needs `&self`.
-        let string_literal_value = |c: &Checker, t: TypeId| -> String {
-            match t.as_literal_type().literal_value() {
-                Some(LiteralValue::String(s)) => s.clone(),
-                _ => panic!("interface conversion: value is not a string"),
-            }
-        };
-        let candidates: Vec<TypeId> = target
+        let candidates = target
             .types()
-            .iter()
-            .copied()
-            .filter(|&t| t.flags().intersects(TypeFlags::STRING_LITERAL))
-            .collect();
-        let source_value = string_literal_value(self, source);
-        let this: &Checker = self;
+            .into_iter()
+            .filter(|t| t.flags().intersects(TypeFlags::STRING_LITERAL));
         get_spelling_suggestion_with_max_candidate_count(
-            &source_value,
+            self.get_string_literal_value_ref(source),
             candidates,
-            |t: &TypeId| string_literal_value(this, *t),
-            |a: &TypeId, b: &TypeId| this.compare_types(*a, *b),
+            |&t: &TypeId| self.get_string_literal_value_ref(t),
+            |&a: &TypeId, &b: &TypeId| self.compare_types(a, b),
             1000,
         )
     }
@@ -666,10 +648,7 @@ impl Checker {
             let node = skip_parentheses(expr.expression());
             if is_identifier(node) {
                 let expression_symbol = self.get_resolved_symbol(node);
-                if expression_symbol
-                    .flags()
-                    .intersects(SymbolFlags::ALIAS)
-                {
+                if expression_symbol.flags().intersects(SymbolFlags::ALIAS) {
                     let declaration = self.get_declaration_of_alias_symbol(expression_symbol);
                     return declaration.is_some() && is_namespace_import(declaration);
                 }
@@ -712,7 +691,7 @@ impl Checker {
     // Go: checker/checker.go:27950 getDeclaringConstructor
     pub fn get_declaring_constructor(&mut self, symbol: SymbolId) -> Node {
         let declarations = symbol.declarations();
-        for &declaration in declarations.iter() {
+        for declaration in declarations {
             let container = get_this_container(
                 declaration,
                 false, /*includeArrowFunctions*/
@@ -770,15 +749,16 @@ impl Checker {
         }
         (flags.intersects(TypeFlags::OBJECT)
             && !self.is_generic_mapped_type(t)
-            && self.get_properties_of_type_count(t) == 0
+            && self.get_properties_of_type(t).is_empty()
             && self.get_index_infos_of_type(t).len() == 1
             && {
                 let string_type = self.string_type;
                 self.get_index_info_of_type(t, string_type).is_some()
             })
             || (flags.intersects(TypeFlags::UNION_OR_INTERSECTION)
-                && (0..t.types().len())
-                    .all(|i| self.is_string_index_signature_only_type(self.type_at(t, i))))
+                && t.types()
+                    .into_iter()
+                    .all(|t| self.is_string_index_signature_only_type(t)))
     }
 
     // Go: checker/checker.go:27975 shouldDeferIndexedAccessType
@@ -808,10 +788,7 @@ impl Checker {
     // Go: checker/checker.go:27986 indexTypeLessThan
     pub fn index_type_less_than(&mut self, index_type: TypeId, limit: i32) -> bool {
         self.every_type(index_type, &mut |c: &mut Checker, t: TypeId| {
-            if t
-                .flags()
-                .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL)
-            {
+            if t.flags().intersects(TypeFlags::STRING_OR_NUMBER_LITERAL) {
                 let prop_name = c.get_property_name_from_type(t);
                 if is_numeric_literal_name(&prop_name) {
                     let index = Number::from_string(&prop_name);
@@ -850,9 +827,7 @@ impl Checker {
 
     // Go: checker/checker.go:28016 getSubstitutionType
     pub fn get_substitution_type(&mut self, base_type: TypeId, constraint: TypeId) -> TypeId {
-        if constraint
-            .flags()
-            .intersects(TypeFlags::ANY_OR_UNKNOWN)
+        if constraint.flags().intersects(TypeFlags::ANY_OR_UNKNOWN)
             || constraint == base_type
             || base_type.flags().intersects(TypeFlags::ANY)
         {
@@ -892,24 +867,12 @@ impl Checker {
 
     // Go: checker/checker.go:28041 getBaseConstraintOfType
     // PERF: chkfacts1. Inline: a resolved constraint is read here, as Go
-    // `getResolvedBaseConstraint` returns it first, with no call (and for an
-    // intersection with no `as_constrained_type` dispatch). The rest is
+    // `getResolvedBaseConstraint` returns it first, with no call. The rest is
     // `get_base_constraint_of_type_slow`.
     #[inline]
     pub fn get_base_constraint_of_type(&mut self, t: TypeId) -> TypeId {
-        let ty = t;
-        if ty.flags().intersects(BASE_CONSTRAINT_FLAGS) {
-            let resolved = match &ty.data {
-                TypeData::Intersection(d, _) => {
-                    d.union_or_intersection
-                        .structured
-                        .constrained
-                        .resolved_base_constraint
-                }
-                data => data
-                    .as_constrained_type()
-                    .map_or(TypeId::NIL, |c| c.resolved_base_constraint),
-            };
+        if t.flags().intersects(BASE_CONSTRAINT_FLAGS) {
+            let resolved = t.as_constrained_type().resolved_base_constraint();
             if resolved.is_some() {
                 if resolved != self.no_constraint_type && resolved != self.circular_constraint_type
                 {
@@ -937,11 +900,15 @@ impl Checker {
 
     // Go: checker/checker.go:28052 getResolvedBaseConstraint
     pub fn get_resolved_base_constraint(&mut self, t: TypeId, stack: &[RecursionId]) -> TypeId {
-        let Some(constrained) = t.data().as_constrained_type() else {
+        // Go `t.AsConstrainedType()` is nil.
+        if matches!(
+            t.kind(),
+            TypeKind::Nil | TypeKind::Intrinsic | TypeKind::Literal | TypeKind::UniqueESSymbol
+        ) {
             return t;
-        };
-        if constrained.resolved_base_constraint.is_some() {
-            return constrained.resolved_base_constraint;
+        }
+        if t.resolved_base_constraint().is_some() {
+            return t.resolved_base_constraint();
         }
         if !self.push_type_resolution(
             TypeSystemEntity::Type(t),
@@ -1001,9 +968,8 @@ impl Checker {
         if constraint.is_nil() {
             constraint = self.no_constraint_type;
         }
-        let constrained = t.as_constrained_type();
-        if constrained.resolved_base_constraint().is_nil() {
-            constrained.set_resolved_base_constraint(constraint);
+        if t.resolved_base_constraint().is_nil() {
+            t.set_resolved_base_constraint(constraint);
         }
         constraint
     }
@@ -1021,7 +987,7 @@ impl Checker {
             let types = t.types();
             let mut constraints: Vec<TypeId> = Vec::with_capacity(types.len());
             let mut different = false;
-            for &s in &types {
+            for s in types {
                 let constraint = self.get_next_base_constraint(s, stack);
                 if constraint.is_some() {
                     if constraint != s {
@@ -1042,9 +1008,8 @@ impl Checker {
             }
             return TypeId::NIL;
         } else if flags.intersects(TypeFlags::INDEX) {
-            let target = t.as_index_type().target();
-            if self.is_generic_mapped_type(target) {
-                let mapped_type = target;
+            let mapped_type = t.as_index_type().target();
+            if self.is_generic_mapped_type(mapped_type) {
                 if self.get_name_type_from_mapped_type(mapped_type).is_some()
                     && !self.is_mapped_type_with_keyof_constraint_declaration(mapped_type)
                 {
@@ -1057,7 +1022,7 @@ impl Checker {
         } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
             let types = t.types();
             let mut constraints: Vec<TypeId> = Vec::with_capacity(types.len());
-            for &s in &types {
+            for s in types {
                 let constraint = self.get_next_base_constraint(s, stack);
                 if constraint.is_some() {
                     constraints.push(constraint);
@@ -1072,8 +1037,7 @@ impl Checker {
             let target = t.target();
             let constraint = self.get_next_base_constraint(target, stack);
             if constraint.is_some() && constraint != target {
-                let symbol = t.symbol();
-                return self.get_string_mapping_type(symbol, constraint);
+                return self.get_string_mapping_type(t.symbol(), constraint);
             }
             return self.string_type;
         } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
@@ -1090,11 +1054,10 @@ impl Checker {
             if base_object_type.is_nil() || base_index_type.is_nil() {
                 return TypeId::NIL;
             }
-            let access_flags = t.as_indexed_access_type().access_flags();
             let indexed = self.get_indexed_access_type_or_undefined(
                 base_object_type,
                 base_index_type,
-                access_flags,
+                t.access_flags(),
                 Node::NIL,
                 TypeAliasId::NIL,
             );
@@ -1115,9 +1078,8 @@ impl Checker {
             // non-variadic tuple types as we want to avoid further (possibly unbounded) recursion.
             let element_types = self.get_element_types(t);
             let element_infos = t.target_tuple_type().element_infos();
-            let readonly = t.target_tuple_type().readonly();
             let mut new_elements: Vec<TypeId> = Vec::with_capacity(element_types.len());
-            for (i, &v) in element_types.iter().enumerate() {
+            for (i, v) in element_types.into_iter().enumerate() {
                 let mut new_element = v;
                 if v.flags().intersects(TypeFlags::TYPE_PARAMETER)
                     && element_infos[i].flags().intersects(ElementFlags::VARIADIC)
@@ -1134,7 +1096,11 @@ impl Checker {
                 }
                 new_elements.push(new_element);
             }
-            return self.create_tuple_type_ex(&new_elements, &element_infos, readonly);
+            return self.create_tuple_type_ex(
+                &new_elements,
+                &element_infos,
+                t.target_tuple_type().readonly(),
+            );
         }
         t
     }
@@ -1156,12 +1122,12 @@ impl Checker {
     // Go: checker/checker.go:28211 maybeTypeOfKind
     // PERF: memberflags1. Go's walk over the members of a union or
     // intersection (and into nested ones) is a test of the member mask that
-    // the constructor stored (`Type::member_mask`): the walk is true exactly
+    // the constructor stored (`member_mask`): the walk is true exactly
     // when some member's flags, or a nested member's, intersect `kind`. The
     // walk is pure, so the order of its reads has no effect.
     pub fn maybe_type_of_kind(&self, t: TypeId, kind: TypeFlags) -> bool {
-        let ty = t;
-        ty.flags().intersects(kind) || ty.member_mask().is_some_and(|mask| mask.intersects(kind))
+        t.flags().intersects(kind)
+            || t.kind().is_union_or_intersection() && t.member_mask().intersects(kind)
     }
 
     // Go: checker/checker.go:28225 maybeTypeOfKindConsideringBaseConstraint
@@ -1190,10 +1156,10 @@ impl Checker {
         strict: bool,
     ) -> bool {
         if source.flags().intersects(TypeFlags::UNION) {
-            return (0..source.types().len()).all(|i| {
-                let sub_type = self.type_at(source, i);
-                self.all_types_assignable_to_kind_ex(sub_type, kind, strict)
-            });
+            return source
+                .types()
+                .into_iter()
+                .all(|sub_type| self.all_types_assignable_to_kind_ex(sub_type, kind, strict));
         }
         self.is_type_assignable_to_kind_ex(source, kind, strict)
     }
@@ -1259,10 +1225,9 @@ impl Checker {
 
     // Go: checker/checker.go:28269 isConstEnumObjectType
     pub fn is_const_enum_object_type(&self, t: TypeId) -> bool {
-        let ty = t;
-        ty.object_flags().intersects(ObjectFlags::ANONYMOUS)
-            && ty.symbol().is_some()
-            && self.is_const_enum_symbol(ty.symbol())
+        t.object_flags().intersects(ObjectFlags::ANONYMOUS)
+            && t.symbol().is_some()
+            && self.is_const_enum_symbol(t.symbol())
     }
 
     // Go: checker/checker.go:28273 isConstEnumSymbol
@@ -1328,11 +1293,8 @@ impl Checker {
         node_for_check_write_only: Node,
         is_self_type_access: bool,
     ) {
-        let (prop_flags, value_declaration, check_flags) = {
-            let s = prop;
-            (s.flags(), s.value_declaration(), s.check_flags())
-        };
-        if !prop_flags.intersects(SymbolFlags::CLASS_MEMBER) || value_declaration.is_nil() {
+        let value_declaration = prop.value_declaration();
+        if !prop.flags().intersects(SymbolFlags::CLASS_MEMBER) || value_declaration.is_nil() {
             return;
         }
         let has_private_modifier = has_modifier(value_declaration, ModifierFlags::PRIVATE);
@@ -1343,7 +1305,7 @@ impl Checker {
         }
         if node_for_check_write_only.is_some()
             && is_write_only_access(node_for_check_write_only)
-            && !prop_flags.intersects(SymbolFlags::SET_ACCESSOR)
+            && !prop.flags().intersects(SymbolFlags::SET_ACCESSOR)
         {
             return;
         }
@@ -1356,11 +1318,8 @@ impl Checker {
             }
         }
         let mut target = prop;
-        if check_flags.intersects(CheckFlags::INSTANTIATED) {
-            target = self
-                .value_symbol_links
-                .get_by_id(prop)
-                .target;
+        if prop.check_flags().intersects(CheckFlags::INSTANTIATED) {
+            target = self.value_symbol_links.get_by_id(prop).target;
         }
         self.symbol_reference_links.get(target).reference_kinds |= SymbolFlags::ALL;
     }
@@ -1381,7 +1340,7 @@ impl Checker {
         let mut expanded: Vec<SymbolId> =
             Vec::with_capacity(rest_index as usize + element_types.len());
         expanded.extend_from_slice(&signature.parameters()[..rest_index as usize]);
-        for (i, &t) in element_types.iter().enumerate() {
+        for (i, t) in element_types.into_iter().enumerate() {
             let flags = element_infos[i].flags();
             let mut check_flags = CheckFlags::NONE;
             if flags.intersects(ElementFlags::VARIABLE) {
@@ -1399,9 +1358,7 @@ impl Checker {
             } else {
                 t
             };
-            self.value_symbol_links
-                .get_by_id(symbol)
-                .resolved_type = resolved_type;
+            self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
             expanded.push(symbol);
         }
         expanded
@@ -1417,8 +1374,8 @@ impl Checker {
         let element_infos = t.target_tuple_type().element_infos();
         let mut names: Vec<String> = vec![String::new(); element_infos.len()];
         let mut counters: FxHashMap<String, i32> = FxHashMap::default();
-        for (i, info) in element_infos.iter().enumerate() {
-            names[i] = self.get_tuple_element_label(*info, rest_symbol, i as i32);
+        for (i, info) in element_infos.into_iter().enumerate() {
+            names[i] = self.get_tuple_element_label(info, rest_symbol, i as i32);
             // count duplicates using negative values
             *counters.entry(names[i].clone()).or_insert(0) -= 1;
         }
@@ -1456,17 +1413,16 @@ pub fn is_rest_parameter(param: Node) -> bool {
     param.dot_dot_dot_token().is_some()
 }
 
-impl Checker {
-    // Go: checker/checker.go:28401 getNameFromIndexInfo
-    // PORT: a Checker method because it reads the IndexInfo arena.
-    pub fn get_name_from_index_info(&self, info: IndexInfoId) -> String {
-        let declaration = info.declaration();
-        if declaration.is_some() {
-            return declaration_name_to_string(declaration.parameters().to_vec()[0].name());
-        }
-        "x".to_string()
+// Go: checker/checker.go:28401 getNameFromIndexInfo
+pub fn get_name_from_index_info(info: IndexInfoId) -> String {
+    let declaration = info.declaration();
+    if declaration.is_some() {
+        return declaration_name_to_string(declaration.parameters().to_vec()[0].name());
     }
+    "x".to_string()
+}
 
+impl Checker {
     // Go: checker/checker.go:28408 isUnknownLikeUnionType
     pub fn is_unknown_like_union_type(&mut self, t: TypeId) -> bool {
         if self.strict_null_checks && t.flags().intersects(TypeFlags::UNION) {
@@ -1475,15 +1431,13 @@ impl Checker {
                 .intersects(ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED)
             {
                 t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION_COMPUTED);
-                let count = t.types().len();
-                if count >= 3
-                    && self.type_at(t, 0)
-                        .flags()
-                        .intersects(TypeFlags::UNDEFINED)
-                    && self.type_at(t, 1)
-                        .flags()
-                        .intersects(TypeFlags::NULL)
-                    && (0..count).any(|i| self.is_empty_anonymous_object_type(self.type_at(t, i)))
+                let types = t.types();
+                if types.len() >= 3
+                    && types[0].flags().intersects(TypeFlags::UNDEFINED)
+                    && types[1].flags().intersects(TypeFlags::NULL)
+                    && types
+                        .into_iter()
+                        .any(|t| self.is_empty_anonymous_object_type(t))
                 {
                     t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNKNOWN_LIKE_UNION);
                 }
@@ -1500,25 +1454,21 @@ impl Checker {
     // types, and (b) the union doesn't contain both enum literals and string or number literals.
     // Go: checker/checker.go:28425 isUniformUnionType
     pub fn is_uniform_union_type(&mut self, t: TypeId) -> bool {
-        if t
-            .object_flags()
-            .intersects(ObjectFlags::PRIMITIVE_UNION)
-        {
+        if t.object_flags().intersects(ObjectFlags::PRIMITIVE_UNION) {
             if !t
                 .object_flags()
                 .intersects(ObjectFlags::IS_UNIFORM_ENUM_COMPUTED)
             {
-                let types = t.types();
-                let uniform = if self.compute_is_uniform_union_type(&types) {
+                let uniform = if self.compute_is_uniform_union_type(&t.types()) {
                     ObjectFlags::IS_UNIFORM_ENUM
                 } else {
                     ObjectFlags::NONE
                 };
-                t.set_object_flags(t.object_flags() | ObjectFlags::IS_UNIFORM_ENUM_COMPUTED | uniform);
+                t.set_object_flags(
+                    t.object_flags() | ObjectFlags::IS_UNIFORM_ENUM_COMPUTED | uniform,
+                );
             }
-            return t
-                .object_flags()
-                .intersects(ObjectFlags::IS_UNIFORM_ENUM);
+            return t.object_flags().intersects(ObjectFlags::IS_UNIFORM_ENUM);
         }
         false
     }
@@ -1533,8 +1483,7 @@ impl Checker {
                 if has_string_or_number_literal {
                     return false;
                 }
-                let symbol = t.symbol();
-                let parent = self.get_parent_of_symbol(symbol);
+                let parent = self.get_parent_of_symbol(t.symbol());
                 if enum_symbol.is_nil() {
                     enum_symbol = parent;
                 } else if enum_symbol != parent {
@@ -1684,10 +1633,7 @@ impl Checker {
             return distributed_over_index;
         }
         // Only do the inner distributions if the index can no longer be instantiated to cause index distribution again
-        if !index_type
-            .flags()
-            .intersects(TypeFlags::INSTANTIABLE)
-        {
+        if !index_type.flags().intersects(TypeFlags::INSTANTIABLE) {
             // (T | U)[K] -> T[K] | U[K] (reading)
             // (T | U)[K] -> T[K] & U[K] (writing)
             // (T & U)[K] -> T[K] & U[K]

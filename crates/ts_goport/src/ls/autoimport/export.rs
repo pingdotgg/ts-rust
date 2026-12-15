@@ -161,7 +161,7 @@ impl Export {
         if !self.local_name.is_empty() {
             return self.local_name.clone();
         }
-        if self.export_id.export_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS {
+        if self.export_id.export_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str() {
             return self.target.export_name.clone();
         }
         self.export_id.export_name.clone()
@@ -169,8 +169,8 @@ impl Export {
 
     // Go: ls/autoimport/export.go:81 IsRenameable
     pub fn is_renameable(&self) -> bool {
-        self.export_id.export_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
-            || self.export_id.export_name == INTERNAL_SYMBOL_NAME_DEFAULT
+        self.export_id.export_name == INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str()
+            || self.export_id.export_name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
     }
 
     // Go: ls/autoimport/export.go:132 AmbientModuleName
@@ -220,7 +220,7 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
     let target = ch.get_merged_symbol_exported(skipped);
 
     if let Some(export) = try_get_module_export(
-        INTERNAL_SYMBOL_NAME_DEFAULT,
+        INTERNAL_SYMBOL_NAME_DEFAULT.as_str(),
         target,
         module_symbol,
         ch,
@@ -231,7 +231,7 @@ pub fn symbol_to_export(symbol: SymbolId, ch: &mut Checker) -> Option<Rc<Export>
         return Some(export);
     }
     if let Some(export) = try_get_module_export(
-        INTERNAL_SYMBOL_NAME_EXPORT_EQUALS,
+        INTERNAL_SYMBOL_NAME_EXPORT_EQUALS.as_str(),
         target,
         module_symbol,
         ch,

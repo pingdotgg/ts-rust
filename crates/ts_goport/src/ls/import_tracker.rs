@@ -574,8 +574,7 @@ impl<F: FnMut(Node) -> bool> ImportersForExport<'_, F> {
             return self.source_files.to_vec();
         }
         // Module augmentations may use this module's exports without importing it.
-        let declarations = self.export_info.exporting_module_symbol.declarations();
-        for decl in declarations {
+        for decl in self.export_info.exporting_module_symbol.declarations() {
             if is_external_module_augmentation(decl)
                 && self
                     .source_files_set
@@ -682,7 +681,8 @@ impl SearchesFromDirectImports<'_> {
     fn is_name_match(&self, name: &str) -> bool {
         // Use name of "default" even in `export =` case because we may have allowSyntheticDefaultImports
         name == self.export_symbol.name().as_str()
-            || self.export_kind != ExportKind::NAMED && name == INTERNAL_SYMBOL_NAME_DEFAULT
+            || self.export_kind != ExportKind::NAMED
+                && name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
     }
 
     // Go: ls/importTracker.go:366 handleNamespaceImportLike (closure)
@@ -836,14 +836,9 @@ pub fn get_import_or_export_symbol(
     }
 
     // Go: ls/importTracker.go:476 getExportAssignmentExport (closure in getExport)
-    fn get_export_assignment_export(
-        checker: &mut Checker,
-        symbol: SymbolId,
-        ex: Node,
-    ) -> Option<ImportExportSymbol> {
+    fn get_export_assignment_export(symbol: SymbolId, ex: Node) -> Option<ImportExportSymbol> {
         // Get the symbol for the `export =` node; its parent is the module it's the export of.
-        let ex_symbol_parent = ex.symbol().parent();
-        if ex_symbol_parent.is_nil() {
+        if ex.symbol().parent().is_nil() {
             return None;
         }
         let export_kind = if ex.is_export_equals() {
@@ -855,7 +850,7 @@ pub fn get_import_or_export_symbol(
             kind: ImpExpKind::EXPORT,
             symbol,
             export_info: Some(ExportInfo {
-                exporting_module_symbol: ex_symbol_parent,
+                exporting_module_symbol: ex.symbol().parent(),
                 export_kind,
             }),
         })
@@ -949,9 +944,9 @@ pub fn get_import_or_export_symbol(
             } else if is_namespace_export(parent) {
                 return export_info(checker, symbol, ExportKind::NAMED);
             } else if is_export_assignment(parent) {
-                return get_export_assignment_export(checker, symbol, parent);
+                return get_export_assignment_export(symbol, parent);
             } else if is_export_assignment(grandparent) {
-                return get_export_assignment_export(checker, symbol, grandparent);
+                return get_export_assignment_export(symbol, grandparent);
             } else if is_binary_expression(parent) {
                 return get_special_property_export(
                     checker, symbol, parent, true, /*useLhsSymbol*/
@@ -995,7 +990,7 @@ pub fn get_import_or_export_symbol(
             return None;
         }
         // Similarly, skip past the symbol for 'export ='
-        if imported_symbol.name().as_str() == "export=" {
+        if imported_symbol.name() == "export=" {
             imported_symbol = get_export_equals_local_symbol(imported_symbol, checker);
             if imported_symbol.is_nil() {
                 return None;
@@ -1006,7 +1001,7 @@ pub fn get_import_or_export_symbol(
         // (All imports returned from this function will be ignored anyway if we are in rename and this is a not a named export.)
         let imported_name = symbol_name_no_default(imported_symbol);
         if imported_name.is_empty()
-            || imported_name == INTERNAL_SYMBOL_NAME_DEFAULT
+            || imported_name == INTERNAL_SYMBOL_NAME_DEFAULT.as_str()
             || imported_name == symbol.name().as_str()
         {
             return Some(ImportExportSymbol {
@@ -1032,11 +1027,10 @@ pub fn get_export_info(
     c: &mut Checker,
 ) -> Option<ExportInfo> {
     // Parent can be nil if an `export` is not at the top-level (which is a compile error).
-    let parent = export_symbol.parent();
-    if parent.is_some() {
-        let exporting_module_symbol = c.get_merged_symbol_exported(parent);
+    if export_symbol.parent().is_some() {
+        let exporting_module_symbol = c.get_merged_symbol_exported(export_symbol.parent());
         // `export` may appear in a namespace. In that case, just rely on global search.
-        if c.is_external_module_symbol(exporting_module_symbol) {
+        if exporting_module_symbol.is_external_module() {
             return Some(ExportInfo {
                 exporting_module_symbol,
                 export_kind,
@@ -1104,8 +1098,7 @@ pub fn is_external_module_import_equals(node: Node) -> bool {
 // If at an export specifier, go to the symbol it refers to. */
 pub fn skip_export_specifier_symbol(symbol: SymbolId, checker: &mut Checker) -> SymbolId {
     // For `export { foo } from './bar", there's nothing to skip, because it does not create a new alias. But `export { foo } does.
-    let declarations = symbol.declarations();
-    for declaration in declarations {
+    for declaration in symbol.declarations() {
         if is_export_specifier(declaration)
             && declaration.property_name().is_nil()
             && declaration.parent().parent().module_specifier().is_nil()
@@ -1156,11 +1149,10 @@ pub fn get_export_equals_local_symbol(
 
 // Go: ls/importTracker.go:702 symbolNameNoDefault
 pub fn symbol_name_no_default(symbol: SymbolId) -> String {
-    let s = symbol;
-    if s.name.as_str() != INTERNAL_SYMBOL_NAME_DEFAULT {
-        return s.name.as_str().to_string();
+    if symbol.name() != INTERNAL_SYMBOL_NAME_DEFAULT {
+        return symbol.name().to_string();
     }
-    for &decl in s.declarations.iter() {
+    for decl in symbol.declarations() {
         let name = get_name_of_declaration(decl);
         if name.is_some() && is_identifier(name) {
             return name.text().to_string();

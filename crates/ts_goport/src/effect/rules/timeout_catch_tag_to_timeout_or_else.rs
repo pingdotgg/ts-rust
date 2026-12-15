@@ -197,10 +197,7 @@ fn timeout_error_excluded(tp: &mut TypeParser<'_>, error_type: TypeId) -> bool {
             return false;
         }
         for value in tp.unroll_union_members(tag) {
-            if !value
-                .flags()
-                .intersects(TypeFlags::STRING_LITERAL)
-            {
+            if !value.flags().intersects(TypeFlags::STRING_LITERAL) {
                 return false;
             }
             match value.as_literal_type().literal_value() {

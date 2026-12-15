@@ -173,8 +173,7 @@ pub fn get_declared_index_infos_of_symbol(c: &mut Checker, symbol: SymbolId) -> 
         return Vec::new();
     }
     let mut infos = Vec::new();
-    let symbol_declarations: Vec<Node> = symbol.declarations().to_vec();
-    for symbol_declaration in symbol_declarations {
+    for symbol_declaration in symbol.declarations() {
         if symbol_declaration.is_nil() {
             continue;
         }
@@ -309,9 +308,7 @@ pub fn get_resolved_base_types_of_type_if_materialized(
 pub fn get_resolved_members_of_type_if_materialized(c: &Checker, t: TypeId) -> (SymbolTable, bool) {
     if t.is_nil()
         || !t.flags().intersects(TypeFlags::OBJECT)
-        || !t
-            .object_flags()
-            .intersects(ObjectFlags::MEMBERS_RESOLVED)
+        || !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
     {
         return (SymbolTable::NIL, false);
     }
@@ -330,9 +327,7 @@ pub fn get_resolved_signatures_of_type_if_materialized(
 ) -> (Vec<SignatureId>, bool) {
     if t.is_nil()
         || !t.flags().intersects(TypeFlags::OBJECT)
-        || !t
-            .object_flags()
-            .intersects(ObjectFlags::MEMBERS_RESOLVED)
+        || !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
     {
         return (Vec::new(), false);
     }
@@ -354,9 +349,7 @@ pub fn get_resolved_index_infos_of_type_if_materialized(
 ) -> (Vec<IndexInfoId>, bool) {
     if t.is_nil()
         || !t.flags().intersects(TypeFlags::OBJECT)
-        || !t
-            .object_flags()
-            .intersects(ObjectFlags::MEMBERS_RESOLVED)
+        || !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
     {
         return (Vec::new(), false);
     }
@@ -369,11 +362,7 @@ pub fn get_resolved_index_infos_of_type_if_materialized(
 /// instantiates the symbol's type, so a caller can map an uninstantiated binder
 /// forward without evaluating a recursive alias member.
 pub fn get_instantiated_symbol_mapper(c: &Checker, symbol: SymbolId) -> MapperId {
-    if symbol.is_nil()
-        || !symbol
-            .check_flags()
-            .intersects(CheckFlags::INSTANTIATED)
-    {
+    if symbol.is_nil() || !symbol.check_flags().intersects(CheckFlags::INSTANTIATED) {
         return MapperId::NIL;
     }
     match materialized_value_symbol_links(c, symbol) {

@@ -479,8 +479,8 @@ pub fn get_properties_for_object_expression(
     //
     // function f<T>(x: T) {}
     // f({ abc/**/: "" }) // `abc` is a member of `T` but only because it declares itself
-    let has_declaration_other_than_self = |type_checker: &Checker, member: SymbolId| -> bool {
-        let declarations = &member.declarations();
+    let has_declaration_other_than_self = |member: SymbolId| -> bool {
+        let declarations = member.declarations();
         if declarations.is_empty() {
             return true;
         }
@@ -493,7 +493,7 @@ pub fn get_properties_for_object_expression(
     } else if has_completions_type {
         properties
             .into_iter()
-            .filter(|&member| has_declaration_other_than_self(&*type_checker, member))
+            .filter(|&member| has_declaration_other_than_self(member))
             .collect()
     } else {
         properties
@@ -506,9 +506,8 @@ pub fn get_apparent_properties(t: TypeId, node: Node, type_checker: &mut Checker
     if !t.is_union() {
         return type_checker.get_apparent_properties(t);
     }
-    let member_types = t.types().to_vec();
     let mut filtered: Vec<TypeId> = Vec::new();
-    for member_type in member_types {
+    for member_type in t.types() {
         let excluded = member_type.flags().intersects(TypeFlags::PRIMITIVE)
             || type_checker.is_array_like_type_exported(member_type)
             || type_checker.is_type_invalid_due_to_union_discriminant(member_type, node)
@@ -526,8 +525,8 @@ pub fn get_apparent_properties(t: TypeId, node: Node, type_checker: &mut Checker
 
 // Go: completions.go:4476 containsNonPublicProperties
 // PORT: Go calls the package function `checker.GetDeclarationModifierFlagsFromSymbol`;
-// in Rust it is a `Checker` method (symbols live in the checker arena), so
-// the checker is an extra first parameter.
+// in Rust it is a `Checker` method, so the checker is an extra first
+// parameter.
 pub fn contains_non_public_properties(type_checker: &mut Checker, props: &[SymbolId]) -> bool {
     props.iter().any(|&p| {
         type_checker
@@ -625,12 +624,12 @@ pub fn set_member_declared_by_spread_assignment(
     if symbol.is_some() {
         t = type_checker.get_type_of_symbol_at_location(symbol, expression);
     }
-    let mut properties: Vec<SymbolId> = Vec::new();
+    let mut properties: List<SymbolId> = List::NIL;
     if t.is_some() && t.flags().intersects(TypeFlags::STRUCTURED_TYPE) {
-        properties = t.as_structured_type().properties().to_vec();
+        properties = t.as_structured_type().properties();
     }
     for property in properties {
-        members.insert(property.name().as_str().to_string());
+        members.insert(property.name().to_string());
     }
 }
 
@@ -797,9 +796,9 @@ pub fn is_from_object_type_declaration(node: Node) -> bool {
 
 // Go: completions.go:4697 filterClassMembersList
 // Filters out completion suggestions for class elements.
-// PORT: Go reads the symbols through pointers and calls the package function
-// `checker.GetDeclarationModifierFlagsFromSymbol`. In Rust both need the
-// checker (symbol arena), so it is an extra first parameter.
+// PORT: Go calls the package function `checker.GetDeclarationModifierFlagsFromSymbol`;
+// in Rust it is a `Checker` method, so the checker is an extra first
+// parameter.
 pub fn filter_class_members_list(
     type_checker: &mut Checker,
     base_symbols: &[SymbolId],

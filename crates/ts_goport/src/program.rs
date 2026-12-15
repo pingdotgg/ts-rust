@@ -1826,12 +1826,23 @@ impl BindThreads {
         // while they bind. A later seed (the checker pool) finds it built.
         // Go builds it on first use (program.go:2330).
         go_frontend::build_lazy_shared_state();
-        let mut bound = self.queue.run();
-        for thread in self.threads.drain(..) {
-            match thread.join() {
+        let own = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.queue.run()));
+        let mut bound = Vec::new();
+        let mut panic = None;
+        // Every thread ends before a panic goes on, so a later bind of these
+        // files does not run beside an old one.
+        let others = self.threads.drain(..).map(std::thread::JoinHandle::join);
+        for files in std::iter::once(own).chain(others) {
+            match files {
                 Ok(files) => bound.extend(files),
-                Err(payload) => std::panic::resume_unwind(payload),
+                Err(payload) => {
+                    panic.get_or_insert(payload);
+                }
             }
+        }
+        if let Some(payload) = panic {
+            drop(bound);
+            std::panic::resume_unwind(payload);
         }
         for file in bound {
             file.install();
@@ -3372,8 +3383,7 @@ fn send_thread_job<R: Send + 'static>(
     let id = prog().id;
     // The pool borrow ends before the checker is made and before the job
     // runs: a job reads the pool (`checker_index_for_file`).
-    let slot =
-        with_pool(|pool| std::mem::replace(&mut pool.checkers[index], InlineChecker::Busy));
+    let slot = with_pool(|pool| std::mem::replace(&mut pool.checkers[index], InlineChecker::Busy));
     let checker = slot.into_checker(index);
     WORKER_CHECKER.with(|slot| *slot.borrow_mut() = Some(checker));
     WORKER_INDEX.with(|slot| slot.set(Some(index)));
@@ -5743,7 +5753,9 @@ mod tests {
                     .iter()
                     .map(|class| {
                         let id = crate::ast::get_symbol_id(class.symbol());
-                        (class.name().text().to_string(), id)
+                        let name = class.name();
+                        let name = if name.is_nil() { "" } else { name.text() };
+                        (name.to_string(), id)
                     })
                     .collect()
             })
@@ -5835,7 +5847,10 @@ mod tests {
             assert_eq!(names(a), ["C", "A", "B"], "the classes in binder order");
             assert_eq!(names(b), ["D"]);
             let ids = [b[0].1, a[0].1, a[1].1, a[2].1];
-            assert!(ids.is_sorted(), "Go gives the ids in this order: {classes:?}");
+            assert!(
+                ids.is_sorted(),
+                "Go gives the ids in this order: {classes:?}"
+            );
             // The output writes the internal prefix as U+FFFD, as Go's does.
             let (b, d) = (a[2].1, b[0].1);
             assert!(

@@ -357,15 +357,14 @@ impl ApiStabilityAnalysis {
     /// exactly its own declared type parameters. The declared type of a generic
     /// alias is parameterized that way; such arguments are declaration operands and
     /// are never part of an application's exposed surface.
-    // PORT: Go `alias == nil` is `None`.
     pub fn alias_arguments_are_self(
         &mut self,
         tp: &mut TypeParser<'_>,
-        alias: Option<&TypeAliasId>,
+        alias: TypeAliasId,
     ) -> bool {
-        let Some(alias) = alias else {
+        if alias.is_nil() {
             return true;
-        };
+        }
         let arguments = alias.type_arguments();
         if arguments.is_empty() {
             return true;
@@ -819,7 +818,7 @@ impl TypeParser<'_> {
         if signature.is_nil() {
             return ApiStabilityDeclaration::default();
         }
-        let raw = raw_signature(self.checker, signature);
+        let raw = raw_signature(signature);
         if raw.is_nil() {
             return ApiStabilityDeclaration::default();
         }
@@ -880,8 +879,7 @@ pub fn declared_stability_of_symbol_chain(
             break;
         }
         seen.insert(symbol);
-        let declarations: Vec<Node> = symbol.declarations().to_vec();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             let stability = stability_of_declaration_tag(declaration);
             if !stability.is_empty() {
                 return ApiStabilityDeclaration {
@@ -895,7 +893,7 @@ pub fn declared_stability_of_symbol_chain(
         }
         // The checker synthesizes a declaration-less `default` alias for `export =`
         // and JSON modules and panics when asked for its immediate target.
-        if !has_alias_declaration(c, symbol) {
+        if !has_alias_declaration(symbol) {
             break;
         }
         let next = api_stability_immediate_aliased_symbol(c, symbol);
@@ -908,7 +906,7 @@ pub fn declared_stability_of_symbol_chain(
 }
 
 // Go: typeparser/api_stability.go hasAliasDeclaration
-pub fn has_alias_declaration(c: &Checker, symbol: SymbolId) -> bool {
+pub fn has_alias_declaration(symbol: SymbolId) -> bool {
     symbol
         .declarations()
         .iter()
@@ -924,7 +922,7 @@ pub fn has_alias_declaration(c: &Checker, symbol: SymbolId) -> bool {
 pub fn api_stability_immediate_aliased_symbol(c: &mut Checker, symbol: SymbolId) -> SymbolId {
     if symbol.is_nil()
         || !symbol.flags().intersects(SymbolFlags::ALIAS)
-        || !has_alias_declaration(c, symbol)
+        || !has_alias_declaration(symbol)
     {
         return SymbolId::NIL;
     }
@@ -1182,19 +1180,13 @@ impl ApiStabilityOwnTag {
     /// excludes reports whether one stored finding is the root's own declared tag.
     /// A nil root field never matches, so a child-only conversion (a component, a
     /// nil owner) excludes nothing.
-    // PORT: Go `rawSignature` reads `Target()` without a checker; here it takes `c`.
-    pub fn excludes(
-        &self,
-        c: &Checker,
-        key: &ApiStabilityFindingKey,
-        finding: &ApiStabilityFinding,
-    ) -> bool {
+    pub fn excludes(&self, key: &ApiStabilityFindingKey, finding: &ApiStabilityFinding) -> bool {
         if self.symbol.is_some() && key.signature.is_nil() && key.symbol == self.symbol {
             return true;
         }
         if self.signature.is_some()
             && key.signature.is_some()
-            && raw_signature(c, key.signature) == raw_signature(c, self.signature)
+            && raw_signature(key.signature) == raw_signature(self.signature)
         {
             return true;
         }
@@ -1232,10 +1224,9 @@ impl ApiStabilityAnalysis {
         if t.is_nil() {
             return ApiStabilityOwnTag::default();
         }
-        if let alias = t.alias()
-            && alias.symbol().is_some()
-        {
-            return self.symbol_own_tag(tp, alias.symbol());
+        let alias_symbol = t.alias().symbol();
+        if alias_symbol.is_some() {
+            return self.symbol_own_tag(tp, alias_symbol);
         }
         let symbol = t.symbol();
         if symbol.is_some() {
@@ -1252,7 +1243,7 @@ impl ApiStabilityAnalysis {
         tp: &mut TypeParser<'_>,
         signature: SignatureId,
     ) -> ApiStabilityOwnTag {
-        let raw = raw_signature(tp.checker, signature);
+        let raw = raw_signature(signature);
         if raw.is_nil() {
             return ApiStabilityOwnTag::default();
         }
@@ -1300,7 +1291,7 @@ pub fn api_stability_used_of_own(
         ..Default::default()
     };
     for (key, finding) in &surface.findings {
-        if own.excludes(c, key, finding) {
+        if own.excludes(key, finding) {
             continue;
         }
         let mut declaration = finding.declaration;
@@ -1367,11 +1358,11 @@ pub fn api_stability_dependency_sort_name(
     c: &Checker,
     dependency: &ApiStabilityDependency,
 ) -> String {
-    let name = api_stability_usable_symbol_name(c, dependency.symbol);
+    let name = api_stability_usable_symbol_name(dependency.symbol);
     if !name.is_empty() {
         return name;
     }
-    if let Some(name) = api_stability_declaration_display_name(c, dependency.declaration) {
+    if let Some(name) = api_stability_declaration_display_name(dependency.declaration) {
         return name;
     }
     let name = api_stability_late_bound_symbol_display_name(c, dependency.symbol);
@@ -1394,11 +1385,11 @@ pub fn api_stability_dependency_sort_name(
 /// never evaluated; its display spelling comes from its declaration symbol or
 /// its well-known symbol expression.
 pub fn api_stability_dependency_name(c: &Checker, dependency: &ApiStabilityDependency) -> String {
-    let name = api_stability_usable_symbol_name(c, dependency.symbol);
+    let name = api_stability_usable_symbol_name(dependency.symbol);
     if !name.is_empty() {
         return name;
     }
-    if let Some(name) = api_stability_declaration_display_name(c, dependency.declaration) {
+    if let Some(name) = api_stability_declaration_display_name(dependency.declaration) {
         return name;
     }
     let name = api_stability_late_bound_symbol_display_name(c, dependency.symbol);
@@ -1421,7 +1412,8 @@ pub fn api_stability_dependency_name(c: &Checker, dependency: &ApiStabilityDepen
         }
     }
     if dependency.signature.is_some() {
-        if dependency.signature
+        if dependency
+            .signature
             .flags()
             .intersects(SignatureFlags::CONSTRUCT)
         {
@@ -1437,7 +1429,7 @@ pub fn api_stability_dependency_name(c: &Checker, dependency: &ApiStabilityDepen
 /// excluding the binder's `__computed` placeholder and the checker's `__@`
 /// late-bound member spellings. A computed declaration renders its own readable
 /// spelling instead of exposing those internal names.
-pub fn api_stability_usable_symbol_name(c: &Checker, symbol: SymbolId) -> String {
+pub fn api_stability_usable_symbol_name(symbol: SymbolId) -> String {
     if symbol.is_nil() {
         return String::new();
     }
@@ -1479,7 +1471,7 @@ pub fn api_stability_late_bound_symbol_display_name(c: &Checker, symbol: SymbolI
 /// other computed name reports no name so the caller can fall back
 /// deterministically. The boolean reports whether a name was available.
 // PORT: Go `(string, bool)` is `Option<String>`.
-pub fn api_stability_declaration_display_name(c: &Checker, declaration: Node) -> Option<String> {
+pub fn api_stability_declaration_display_name(declaration: Node) -> Option<String> {
     if declaration.is_nil() {
         return None;
     }

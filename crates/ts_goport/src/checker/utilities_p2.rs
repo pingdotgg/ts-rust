@@ -106,8 +106,7 @@ pub fn is_late_bound_name(name: &str) -> bool {
 impl Checker {
     // Go: checker/utilities.go:1112 isObjectOrArrayLiteralType
     pub fn is_object_or_array_literal_type(&self, t: TypeId) -> bool {
-        t
-            .object_flags()
+        t.object_flags()
             .intersects(ObjectFlags::OBJECT_LITERAL | ObjectFlags::ARRAY_LITERAL)
     }
 }

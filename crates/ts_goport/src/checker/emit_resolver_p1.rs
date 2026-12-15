@@ -228,8 +228,7 @@ impl EmitResolver {
             }
 
             let mut next_symbol = SymbolId::NIL;
-            let declarations = export_symbol.declarations();
-            for declaration in declarations {
+            for declaration in export_symbol.declarations() {
                 c.emit_resolver_links
                     .declaration_links
                     .get(declaration)
@@ -446,9 +445,7 @@ impl Checker {
         );
 
         if symbol.is_some()
-            && symbol
-                .flags()
-                .intersects(SymbolFlags::TYPE_PARAMETER)
+            && symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER)
             && meaning.intersects(SymbolFlags::TYPE)
         {
             return SymbolAccessibilityResult {
@@ -519,9 +516,7 @@ impl Checker {
                 }
             };
 
-        let symbol_flags = symbol.flags();
-        let declarations = symbol.declarations();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             if is_identifier(declaration) {
                 continue;
             }
@@ -552,7 +547,7 @@ impl Checker {
                     continue;
                 }
                 if is_binding_element(declaration) {
-                    if symbol_flags.intersects(SymbolFlags::ALIAS)
+                    if symbol.flags().intersects(SymbolFlags::ALIAS)
                         && is_in_js_file(declaration)
                         && declaration.parent().is_some()
                         && declaration.parent().parent().is_some() // exported import-like top-level JS require statement
@@ -570,7 +565,10 @@ impl Checker {
                         );
                         continue;
                     }
-                    if symbol_flags.intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE) {
+                    if symbol
+                        .flags()
+                        .intersects(SymbolFlags::BLOCK_SCOPED_VARIABLE)
+                    {
                         let root_declaration = walk_up_binding_elements_and_patterns(declaration);
                         if is_parameter_declaration(root_declaration) {
                             return None;
@@ -870,7 +868,7 @@ impl crate::printer::EmitResolver for EmitResolver {
 
     // PORT: not in Go (Go reads `symbol.ValueDeclaration` directly).
     fn symbol_value_declaration(&self, symbol: SymbolId) -> Node {
-        self.with_checker(|c| symbol.value_declaration())
+        symbol.value_declaration()
     }
 
     // Go: checker/emitresolver.go:387 EmitResolver.IsReferencedAliasDeclaration
@@ -1081,19 +1079,15 @@ impl crate::printer::EmitResolver for EmitResolver {
             return false;
         }
         self.with_checker(|c| {
-            let exports = c.get_exports_of_module(file_symbol);
-            for s in exports.values() {
+            for s in c.get_exports_of_module(file_symbol).values() {
                 let merged = c.get_merged_symbol(s);
-                if merged != s {
-                    let merged_declarations = merged.declarations();
-                    if !merged_declarations.is_empty() {
-                        for d in merged_declarations {
-                            let decl_file = get_source_file_of_node(d);
-                            if decl_file == import_target {
-                                return true;
-                            }
-                        }
-                    }
+                if merged != s
+                    && merged
+                        .declarations()
+                        .iter()
+                        .any(|&d| get_source_file_of_node(d) == import_target)
+                {
+                    return true;
                 }
             }
             false

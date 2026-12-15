@@ -14,10 +14,7 @@ impl TypeParser<'_> {
         }
         cached!(self, is_global_error_type, t, 'compute: {
             // Exclude any/unknown — they are bidirectionally assignable to everything
-            if t
-                .flags()
-                .intersects(TypeFlags::ANY | TypeFlags::UNKNOWN)
-            {
+            if t.flags().intersects(TypeFlags::ANY | TypeFlags::UNKNOWN) {
                 break 'compute false;
             }
 

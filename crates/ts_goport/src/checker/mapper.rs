@@ -56,17 +56,20 @@ pub enum MapperData {
     Inference,
 }
 
-crate::checker::type_objects::scalar_enum!(MapperData, [
-    MapperData::Base,
-    MapperData::Simple,
-    MapperData::Array,
-    MapperData::ArrayToSingle,
-    MapperData::Deferred,
-    MapperData::Function,
-    MapperData::Merged,
-    MapperData::Composite,
-    MapperData::Inference,
-]);
+crate::checker::type_objects::scalar_enum!(
+    MapperData,
+    [
+        MapperData::Base,
+        MapperData::Simple,
+        MapperData::Array,
+        MapperData::ArrayToSingle,
+        MapperData::Deferred,
+        MapperData::Function,
+        MapperData::Merged,
+        MapperData::Composite,
+        MapperData::Inference,
+    ]
+);
 
 goport_cell::heap_struct! {
     // Go: checker/mapper.go:26 TypeMapper

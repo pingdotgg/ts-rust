@@ -41,17 +41,16 @@ impl TypeParser<'_> {
                 if prop.is_nil() {
                     continue;
                 }
-                let s = prop;
-                if !s.flags().intersects(SymbolFlags::PROPERTY) {
+                if !prop.flags().intersects(SymbolFlags::PROPERTY) {
                     continue;
                 }
-                if s.flags().intersects(SymbolFlags::OPTIONAL) {
+                if prop.flags().intersects(SymbolFlags::OPTIONAL) {
                     continue;
                 }
-                if s.value_declaration().is_nil() {
+                if prop.value_declaration().is_nil() {
                     continue;
                 }
-                if s.name().as_str().contains("ScopeTypeId") {
+                if prop.name().as_str().contains("ScopeTypeId") {
                     break 'compute true;
                 }
             }

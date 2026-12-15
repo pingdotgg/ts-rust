@@ -93,7 +93,7 @@ fn run_write_tag_class_accessors(ctx: &mut RefactorContext<'_, '_>) -> Vec<CodeA
 
     // Unroll union and filter out primitives
     let services = ctx.tp.unroll_union_members(context_tag.shape);
-    let non_primitive_services = filter_non_primitive_types(ctx.tp.checker, services);
+    let non_primitive_services = filter_non_primitive_types(services);
     if non_primitive_services.is_empty() {
         return Vec::new();
     }
@@ -180,7 +180,7 @@ fn has_accessors_true(options: Node) -> bool {
 
 // Go: refactors/write_tag_class_accessors.go:172 filterNonPrimitiveTypes
 // filterNonPrimitiveTypes filters out primitive types (number, string, boolean, literals).
-fn filter_non_primitive_types(c: &Checker, types: Vec<TypeId>) -> Vec<TypeId> {
+fn filter_non_primitive_types(types: Vec<TypeId>) -> Vec<TypeId> {
     types
         .into_iter()
         .filter(|&t| {
@@ -228,7 +228,7 @@ fn generate_accessors(
 
         // Build signature type strings
         let mut sig_type_strs: Vec<String> = Vec::new();
-        for &sig in call_signatures.iter() {
+        for sig in call_signatures {
             let sig_str = build_proxy_signature_text(
                 ctx.tp,
                 sig,
@@ -298,7 +298,7 @@ fn build_proxy_signature_text(
     let mut sb = String::new();
 
     // Type parameters
-    let type_params = sig.type_parameters().to_vec();
+    let type_params = sig.type_parameters();
     if !type_params.is_empty() {
         sb.push('<');
         for (i, &type_param) in type_params.iter().enumerate() {
@@ -306,8 +306,7 @@ fn build_proxy_signature_text(
                 sb.push_str(", ");
             }
             let c = &mut *tp.checker;
-            let type_param_symbol = type_param.symbol();
-            sb.push_str(type_param_symbol.name().as_str());
+            sb.push_str(type_param.symbol().name().as_str());
             let constraint_type = c.get_constraint_of_type_parameter_exported(type_param);
             if constraint_type.is_some() {
                 sb.push_str(" extends ");
@@ -324,7 +323,7 @@ fn build_proxy_signature_text(
 
     // Parameters
     sb.push('(');
-    let params = sig.parameters().to_vec();
+    let params = sig.parameters();
     let has_rest_parameter = sig.has_rest_parameter();
     for (i, &param) in params.iter().enumerate() {
         if i > 0 {

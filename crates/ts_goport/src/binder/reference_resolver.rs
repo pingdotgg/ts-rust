@@ -237,7 +237,8 @@ impl ReferenceResolver {
                 return get_export_symbol_of_value_symbol_if_exported(c.hook_checker(), symbol);
             }
             let data = symbol;
-            if data.flags().intersects(SymbolFlags::EXPORT_VALUE) && data.export_symbol().is_some() {
+            if data.flags().intersects(SymbolFlags::EXPORT_VALUE) && data.export_symbol().is_some()
+            {
                 symbol = data.export_symbol();
             }
             return self.get_merged_symbol(c, symbol);
@@ -262,10 +263,7 @@ impl ReferenceResolver {
             && node == node.parent().name();
         let mut symbol = self.get_referenced_value_symbol(c, node, start_in_declaration_container);
         if symbol.is_some() {
-            if symbol
-                .flags()
-                .intersects(SymbolFlags::EXPORT_VALUE)
-            {
+            if symbol.flags().intersects(SymbolFlags::EXPORT_VALUE) {
                 // If we reference an exported entity within the same module declaration, then whether
                 // we prefix depends on the kind of entity. SymbolFlags.ExportHasLocal encompasses all the
                 // kinds that we do NOT prefix.
@@ -282,11 +280,8 @@ impl ReferenceResolver {
             }
             let parent_symbol = self.get_parent_of_symbol(c, symbol);
             if parent_symbol.is_some() {
-                let parent_value_declaration =
-                    parent_symbol.value_declaration();
-                if parent_symbol
-                    .flags()
-                    .intersects(SymbolFlags::VALUE_MODULE)
+                let parent_value_declaration = parent_symbol.value_declaration();
+                if parent_symbol.flags().intersects(SymbolFlags::VALUE_MODULE)
                     && parent_value_declaration.is_some()
                     && parent_value_declaration.kind() == SyntaxKind::SourceFile
                 {
@@ -322,10 +317,8 @@ impl ReferenceResolver {
         if symbol.is_some() {
             // We should only get the declaration of an alias if there isn't a local value
             // declaration for the symbol
-            if is_non_local_alias(
-                symbol,
-                SymbolFlags::VALUE, /*excludes*/
-            ) && !self.is_type_only_alias_declaration(c, symbol)
+            if is_non_local_alias(symbol, SymbolFlags::VALUE /*excludes*/)
+                && !self.is_type_only_alias_declaration(c, symbol)
             {
                 return self.get_declaration_of_alias_symbol(c, symbol);
             }

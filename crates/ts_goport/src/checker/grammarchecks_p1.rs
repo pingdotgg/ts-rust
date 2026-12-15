@@ -1616,8 +1616,7 @@ impl Checker {
         }
         let t = self.get_type_from_type_node(type_node);
         if self.some_type(t, &mut |c: &mut Checker, t: TypeId| {
-            t
-                .flags()
+            t.flags()
                 .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE)
         }) || self.is_generic_type(t)
         {

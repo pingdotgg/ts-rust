@@ -332,7 +332,7 @@ fn get_fixes_info_for_umd_import(
         }
         result.push(FixInfo {
             fix,
-            symbol_name: umd_symbol.name().as_str().to_string(),
+            symbol_name: umd_symbol.name().to_string(),
             error_identifier_text,
             is_jsx_namespace_fix: false,
         });
@@ -376,7 +376,6 @@ fn get_umd_symbol(token: Node, ch: &mut Checker) -> SymbolId {
 }
 
 // Go: ls/codeactions_importfixes.go:297 isUMDExportSymbol
-// PORT: Go reads the symbol through its pointer; here through the arena.
 fn is_umd_export_symbol(symbol: SymbolId) -> bool {
     symbol.is_some()
         && !symbol.declarations().is_empty()

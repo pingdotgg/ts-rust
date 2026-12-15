@@ -197,7 +197,7 @@ impl InlayHintState<'_> {
         let return_type = self
             .checker
             .get_return_type_of_signature_exported(signature);
-        if is_module_reference_type(&*self.checker, return_type) {
+        if is_module_reference_type(return_type) {
             return;
         }
 
@@ -232,9 +232,9 @@ impl InlayHintState<'_> {
             if is_spread_element(arg) {
                 let spread_type = self.checker.get_type_at_location(arg.expression());
                 if self.checker.is_tuple_type(spread_type) {
-                    let target = spread_type.target();
-                    let element_flags = target.as_tuple_type().element_flags();
-                    let fixed_length = target.as_tuple_type().fixed_length();
+                    let target = spread_type.target().as_tuple_type();
+                    let element_flags = target.element_flags();
+                    let fixed_length = target.fixed_length();
                     if fixed_length == 0 {
                         continue;
                     }
@@ -320,7 +320,7 @@ impl InlayHintState<'_> {
         }
 
         let declaration_type = self.checker.get_type_at_location(decl);
-        if is_module_reference_type(&*self.checker, declaration_type) {
+        if is_module_reference_type(declaration_type) {
             return;
         }
 
@@ -408,7 +408,7 @@ impl InlayHintState<'_> {
         let signature_param_type = self
             .checker
             .get_type_of_symbol_at_location(symbol, value_declaration);
-        if is_module_reference_type(&*self.checker, signature_param_type) {
+        if is_module_reference_type(signature_param_type) {
             return None;
         }
 
@@ -1028,7 +1028,7 @@ impl InlayHintState<'_> {
         signature: SignatureId,
         pos: i32,
     ) -> Option<ParameterInfo> {
-        let parameters = signature.parameters().to_vec();
+        let parameters = signature.parameters();
         let param_count =
             parameters.len() as i32 - if signature.has_rest_parameter() { 1 } else { 0 };
         if pos < param_count {
@@ -1056,16 +1056,10 @@ impl InlayHintState<'_> {
 
         let rest_type = self.checker.get_type_of_symbol_exported(rest_parameter);
         if self.checker.is_tuple_type(rest_type) {
-            let target = rest_type.target();
-            let element_infos = target.as_tuple_type().element_infos().to_vec();
-            let mut associated_names: Vec<Node> = Vec::with_capacity(element_infos.len());
-            for element_info in &element_infos {
-                let labeled_element = element_info.labeled_declaration();
-                associated_names.push(labeled_element);
-            }
+            let element_infos = rest_type.target().as_tuple_type().element_infos();
             let index = pos - param_count;
-            if index < associated_names.len() as i32 {
-                let associated_name = associated_names[index as usize];
+            if index < element_infos.len() as i32 {
+                let associated_name = element_infos[index as usize].labeled_declaration();
                 if associated_name.is_some() {
                     crate::go_assert!(is_identifier(associated_name.name()));
                     let is_rest_tuple_element;
@@ -1088,7 +1082,7 @@ impl InlayHintState<'_> {
         if pos == param_count {
             return Some(ParameterInfo {
                 parameter: rest_id,
-                name: rest_parameter.name().as_str().to_string(),
+                name: rest_parameter.name().to_string(),
                 is_rest_parameter: true,
             });
         }
@@ -1205,15 +1199,12 @@ fn is_hintable_literal(node: Node) -> bool {
 }
 
 // Go: ls/inlay_hints.go:438 isModuleReferenceType
-// PORT: types and symbols live in the checker arenas, so the checker is a parameter.
-fn is_module_reference_type(c: &Checker, t: TypeId) -> bool {
+fn is_module_reference_type(t: TypeId) -> bool {
     let symbol = t.symbol();
     symbol.is_some() && symbol.flags().intersects(SymbolFlags::MODULE)
 }
 
 // Go: ls/inlay_hints.go:901 getParameterDeclarationIdentifier
-// PORT: symbols live in the checker arena, so it is a parameter (PORTING
-// "Names": functions that take a symbol get `symbols: &SymbolArena`).
 fn get_parameter_declaration_identifier(symbol: SymbolId) -> Node {
     let value_declaration = symbol.value_declaration();
     if value_declaration.is_some()

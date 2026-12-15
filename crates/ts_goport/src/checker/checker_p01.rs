@@ -1,6 +1,5 @@
 //! Port of `checker/checker.go` lines 1-1115: checker-wide key and state
-//! types, `Checker` itself (with the arenas from `PORTING.md`), and
-//! `NewChecker` as `Checker::new`.
+//! types, `Checker` itself, and `NewChecker` as `Checker::new`.
 //!
 //! PORT: Go consts in this range (`CheckMode`, `TypeSystemPropertyName`,
 //! `WideningKind`, `CachedTypeKind`, `InferenceFlags`, `InferencePriority`,
@@ -833,8 +832,7 @@ impl FlatKey for TypeId {
 // PORT: Go fields keep their order and snake names. Differences:
 // - `program Program` is `&'static GoProgram` (the installed `prog()`).
 // - `symbolArena`, `signatureArena`, `indexInfoArena` are replaced by the
-//   arenas at the end (`symbols`, `types`, `signatures`, `index_infos`,
-//   `type_predicates`, `mappers`, `inference_contexts`), see `PORTING.md`.
+//   object heap of the checker (`heap`), see `checker/type_objects.rs`.
 // - `regExpScanner` (Go scanner) and `mu` are out of scope (scanner object,
 //   concurrency) and are not fields. The nil-able Go `ctx` is
 //   `Option<Context>`. `tracer` is the last field (see `crate::tracing`).
@@ -863,6 +861,11 @@ pub struct Checker {
     /// Go `LocalTypeParameters()` of each class: Go returns the same slice on
     /// every call (`class_local_type_parameters`).
     pub class_local_type_parameters: HMap<TypeId, List<TypeId>>,
+    /// Go `UnionType.constituentMap`, by union type (`get_key_property_name`).
+    pub constituent_maps: FxHashMap<TypeId, HMap<TypeId, TypeId>>,
+    /// Go `StructuredType.objectTypeWithoutAbstractConstructSignatures`, by
+    /// type. Only the node builder fills it.
+    pub object_type_without_abstract_construct_signatures: FxHashMap<TypeId, TypeId>,
     pub total_instantiation_count: u32,
     /// PERF (identmatch1, not in Go): the count of member resolves of
     /// anonymous object types (ObjectFlags `ANONYMOUS`, so also reverse
@@ -1255,7 +1258,7 @@ pub struct Checker {
     /// `OPTIONAL` in place to a transient target. The test looks at any
     /// transient symbol, not only a property, so it can turn the bits off
     /// when no property changed. From then on, `is_weak_type` does not read
-    /// or store `ObjectFlags::WEAK_BITS`. It never resets: a long-lived
+    /// or store `weak_known` and `is_weak`. It never resets: a long-lived
     /// checker (an editor session) then runs without the cache. That costs
     /// only speed.
     pub(crate) weak_bits_off: bool,
@@ -1325,10 +1328,7 @@ impl Checker {
 // so `id = checker_index + 1`.
 // PORT: Go binds every file (`program.BindSourceFiles`) before it creates
 // checkers. Here the checker binds the program first if nothing has
-// (`program::bind_all`), then copies the program's binder symbols
-// (`program::bound_symbols`) as its own symbol arena
-// (`SymbolArena::for_checker`). `with_symbols` takes another copy (the
-// API's persistent checker, `ls_program::new_api_checker`).
+// (`program::bind_all`).
 // PORT: the checker reads its program through `program` and
 // `compiler_options`, but the `program.rs` functions it calls read the
 // current program (`prog()`). A thread that holds checkers of several
@@ -1355,6 +1355,8 @@ impl Checker {
             symbol_count: 0,
             signature_count: 0,
             class_local_type_parameters: HMap::new(),
+            constituent_maps: FxHashMap::default(),
+            object_type_without_abstract_construct_signatures: FxHashMap::default(),
             total_instantiation_count: 0,
             empty_anonymous_resolves: 0,
             instantiation_count: 0,
@@ -1719,9 +1721,7 @@ impl Checker {
             Rc::new(|c: &mut Checker, a: &[SymbolId], b: &[SymbolId]| -> i32 {
                 c.compare_symbol_chains_worker(a, b)
             });
-        // PORT: Go `make(ast.SymbolTable, n)` sizes the map; the arena table
-        // reserves the same capacity. `countGlobalSymbols` (checker_p02) is a
-        // `Checker` method because it reads the symbol arena.
+        // PORT: Go `make(ast.SymbolTable, n)` sizes the map, and so does this.
         let global_symbol_count =
             usize::try_from(c.count_global_symbols(&c.files)).expect("negative symbol count");
         c.globals = SymbolTable::with_capacity(&c.heap, global_symbol_count);
@@ -1840,7 +1840,9 @@ impl Checker {
             c.regular_true_type,
         );
         let (regular_true_type, true_type) = (c.regular_true_type, c.true_type);
-        regular_true_type.as_literal_type().set_fresh_type(true_type);
+        regular_true_type
+            .as_literal_type()
+            .set_fresh_type(true_type);
         true_type.as_literal_type().set_fresh_type(true_type);
         c.boolean_type = c.get_union_type(&[c.regular_false_type, c.regular_true_type]);
         c.es_symbol_type = c.new_intrinsic_type(TypeFlags::ES_SYMBOL, "symbol");
@@ -1936,7 +1938,8 @@ impl Checker {
             &[],
         );
         let any_function_type = c.any_function_type;
-        any_function_type.set_object_flags(any_function_type.object_flags() | ObjectFlags::NON_INFERRABLE_TYPE);
+        any_function_type
+            .set_object_flags(any_function_type.object_flags() | ObjectFlags::NON_INFERRABLE_TYPE);
         c.no_constraint_type = c.new_anonymous_type(
             SymbolId::NIL, /*symbol*/
             SymbolTable::NIL,
@@ -1961,7 +1964,9 @@ impl Checker {
         c.marker_super_type = c.new_type_parameter(SymbolId::NIL);
         c.marker_sub_type = c.new_type_parameter(SymbolId::NIL);
         let (marker_sub_type, marker_super_type) = (c.marker_sub_type, c.marker_super_type);
-        marker_sub_type.as_type_parameter().set_constraint(marker_super_type);
+        marker_sub_type
+            .as_type_parameter()
+            .set_constraint(marker_super_type);
         c.marker_other_type = c.new_type_parameter(SymbolId::NIL);
         c.marker_super_type_for_check = c.new_type_parameter(SymbolId::NIL);
         c.marker_sub_type_for_check = c.new_type_parameter(SymbolId::NIL);
@@ -2018,10 +2023,8 @@ impl Checker {
             0,
         );
         let (number_type, string_type, any_type) = (c.number_type, c.string_type, c.any_type);
-        c.enum_number_index_info =
-            c.new_index_info(number_type, string_type, true, Node::NIL, &[]);
-        c.any_base_type_index_info =
-            c.new_index_info(string_type, any_type, false, Node::NIL, &[]);
+        c.enum_number_index_info = c.new_index_info(number_type, string_type, true, Node::NIL, &[]);
+        c.any_base_type_index_info = c.new_index_info(string_type, any_type, false, Node::NIL, &[]);
         c.empty_string_type = c.get_string_literal_type("");
         c.zero_type = c.get_number_literal_type(Number(0.0));
         c.zero_big_int_type = c.get_big_int_literal_type(PseudoBigInt::default());

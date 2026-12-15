@@ -227,9 +227,7 @@ impl Checker {
             .copied()
             .filter(|&s| !is_hash_private(s))
             .collect();
-        let has_private = symbol_props
-            .iter()
-            .any(|&s| is_hash_private(s));
+        let has_private = symbol_props.iter().any(|&s| is_hash_private(s));
 
         let mut instance_members =
             self.serialize_properties_with_truncation(b, public_props, Vec::new());
@@ -364,15 +362,12 @@ impl Checker {
 
         // Members: reuse existing serialization functions
         let resolved = self.resolve_structured_type_members(interface_type);
-        let construct_signatures = resolved.construct_signatures().to_vec();
-        let call_signatures = resolved.call_signatures().to_vec();
-        let resolved_properties = resolved.properties.clone();
         let mut members: Vec<Node> = Vec::new();
 
         // Index signatures, filtering those identical to base
         members.extend(self.serialize_index_signatures_of_type(b, interface_type, base_type));
         // Construct signatures (skip abstract)
-        for sig in construct_signatures {
+        for sig in resolved.construct_signatures() {
             if sig.flags().intersects(SignatureFlags::ABSTRACT) {
                 continue;
             }
@@ -384,7 +379,7 @@ impl Checker {
             ));
         }
         // Call signatures
-        for sig in call_signatures {
+        for sig in resolved.call_signatures() {
             members.push(self.signature_to_signature_declaration_helper(
                 b,
                 sig,
@@ -396,7 +391,7 @@ impl Checker {
         let filtered_props = self.filter_inherited_properties(
             interface_type,
             &base_types,
-            resolved_properties.to_vec(),
+            resolved.properties().to_vec(),
         );
         members = self.serialize_properties_with_truncation(b, filtered_props, members);
 
@@ -518,11 +513,7 @@ impl Checker {
         let signatures = self.get_signatures_of_type(static_type, SignatureKind::CONSTRUCT);
         if static_base_type.is_some() {
             let base_sigs = self.get_signatures_of_type(static_base_type, SignatureKind::CONSTRUCT);
-            if base_sigs.is_empty()
-                && signatures
-                    .iter()
-                    .all(|&sig| sig.parameters().is_empty())
-            {
+            if base_sigs.is_empty() && signatures.iter().all(|&sig| sig.parameters().is_empty()) {
                 return Vec::new();
             }
             if base_sigs.len() == signatures.len() {
@@ -546,7 +537,7 @@ impl Checker {
                 }
             }
             let mut private_protected = ModifierFlags::NONE;
-            for &sig in &signatures {
+            for sig in signatures {
                 let declaration = sig.declaration();
                 if declaration.is_some() {
                     private_protected = private_protected
@@ -565,10 +556,7 @@ impl Checker {
                     Node::NIL,
                 )];
             }
-        } else if signatures
-            .iter()
-            .all(|&sig| sig.parameters().is_empty())
-        {
+        } else if signatures.iter().all(|&sig| sig.parameters().is_empty()) {
             return Vec::new();
         }
         let mut result = Vec::new();
@@ -594,14 +582,11 @@ impl Checker {
         let mut result = Vec::new();
         for info in self.get_index_infos_of_type(input) {
             if base_type.is_some() {
-                let key_type = info.key_type();
-                let base_info = self.get_index_info_of_type(base_type, key_type);
-                if base_info.is_some() {
-                    let value_type = info.value_type();
-                    let base_value_type = base_info.value_type();
-                    if self.is_type_identical_to(value_type, base_value_type) {
-                        continue;
-                    }
+                let base_info = self.get_index_info_of_type(base_type, info.key_type());
+                if base_info.is_some()
+                    && self.is_type_identical_to(info.value_type(), base_info.value_type())
+                {
+                    continue;
                 }
             }
             result.push(self.index_info_to_index_signature_declaration_helper(b, info, Node::NIL));
@@ -793,7 +778,7 @@ impl Checker {
                 let sigs = self.get_signatures_of_type(t, SignatureKind::CALL);
                 for sig in sigs {
                     hv_ctx(b).borrow_mut().approximate_length += 1;
-                    let name = b.borrow().f().new_identifier(m_name.clone());
+                    let name = b.borrow().f().new_identifier(m_name);
                     let decl = self.signature_to_signature_declaration_helper(
                         b,
                         sig,
@@ -949,21 +934,19 @@ impl Checker {
             return properties;
         }
         // Build a lookup from property name to symbol for parent-identity comparison.
-        let mut props_by_name: FxHashMap<String, SymbolId> = FxHashMap::default();
+        let mut props_by_name: FxHashMap<Name, SymbolId> = FxHashMap::default();
         for &p in &properties {
-            props_by_name.insert(p.name().to_string(), p);
+            props_by_name.insert(p.name(), p);
         }
         // Collect names of properties inherited unchanged from base types.
-        let mut inherited: FxHashSet<String> = FxHashSet::default();
+        let mut inherited: FxHashSet<Name> = FxHashSet::default();
         for &base in base_types {
-            let target = self.get_target_type(t);
-            let this_type = target.as_interface_type().this_type();
+            let this_type = self.get_target_type(t).as_interface_type().this_type();
             let base_with_this = self.get_type_with_this_argument(base, this_type, false);
             for prop in self.get_properties_of_type(base_with_this) {
-                let prop_name = &prop.name();
-                if let Some(&existing) = props_by_name.get(prop_name.as_str()) {
+                if let Some(&existing) = props_by_name.get(&prop.name()) {
                     if prop.parent() == existing.parent() {
-                        inherited.insert(prop_name.to_string());
+                        inherited.insert(prop.name());
                     }
                 }
             }
@@ -973,21 +956,20 @@ impl Checker {
         }
         properties
             .into_iter()
-            .filter(|&p| !inherited.contains(p.name().as_str()))
+            .filter(|p| !inherited.contains(&p.name()))
             .collect()
     }
 
     // Go: checker/nodebuilder_hover.go:598 isNamespaceMember
     // PORT: the builder is not used, so no `b` parameter.
     pub(crate) fn is_namespace_member(&self, p: SymbolId) -> bool {
-        let s = p;
-        s.flags()
+        p.flags()
             .intersects(SymbolFlags::TYPE | SymbolFlags::NAMESPACE | SymbolFlags::ALIAS)
-            || !(s.flags().intersects(SymbolFlags::PROTOTYPE)
-                || s.name() == "prototype"
-                || (s.value_declaration().is_some()
-                    && has_static_modifier(s.value_declaration())
-                    && is_class_like(s.value_declaration().parent())))
+            || !(p.flags().intersects(SymbolFlags::PROTOTYPE)
+                || p.name() == "prototype"
+                || (p.value_declaration().is_some()
+                    && has_static_modifier(p.value_declaration())
+                    && is_class_like(p.value_declaration().parent())))
     }
 }
 
@@ -1025,7 +1007,7 @@ pub fn type_elements_to_class_elements(f: &NodeFactory, mut members: Vec<Node>) 
 }
 
 // Go: checker/nodebuilder_hover.go:603 isHashPrivate
-pub fn is_hash_private( s: SymbolId) -> bool {
+pub fn is_hash_private(s: SymbolId) -> bool {
     let value_declaration = s.value_declaration();
     value_declaration.is_some()
         && value_declaration.name().is_some()

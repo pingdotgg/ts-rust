@@ -1257,9 +1257,9 @@ impl LanguageService {
             }
             // Go: core.MapNonNil (a nil value is dropped)
             for t in types {
-                if is_literal(s.type_checker, t) && !t.is_enum_literal() {
-                    if let Some(value) = t.as_literal_type().value() {
-                        literals.push(value.clone());
+                if is_literal(t) && !t.is_enum_literal() {
+                    if let Some(value) = t.as_literal_type().literal_value() {
+                        literals.push(value);
                     }
                 }
             }
@@ -1396,7 +1396,7 @@ impl GetCompletionDataState<'_> {
         // If this is e.g. [Symbol.iterator], add a completion for `Symbol`.
         // Go: core.FirstNonNil
         let mut computed_property_name = Node::NIL;
-        for decl in symbol.declarations().iter().copied() {
+        for decl in symbol.declarations() {
             let name = get_name_of_declaration(decl);
             if name.is_some() && name.kind() == SyntaxKind::ComputedPropertyName {
                 computed_property_name = name;
@@ -1598,12 +1598,12 @@ impl GetCompletionDataState<'_> {
                         let is_valid_access;
                         if is_namespace_name {
                             // At `namespace N.M/**/`, if this is the only declaration of `M`, don't include `M` as a completion.
-                            let exported = exported_symbol;
-                            is_valid_access = exported.flags.intersects(SymbolFlags::NAMESPACE)
-                                && !exported
-                                    .declarations
-                                    .iter()
-                                    .all(|declaration| declaration.parent() == node.parent());
+                            is_valid_access =
+                                exported_symbol.flags().intersects(SymbolFlags::NAMESPACE)
+                                    && !exported_symbol
+                                        .declarations()
+                                        .iter()
+                                        .all(|declaration| declaration.parent() == node.parent());
                         } else if is_rhs_of_import_declaration {
                             // Any kind is allowed when dotting off namespace in internal import equals declaration
                             is_valid_access =
@@ -2146,7 +2146,7 @@ impl GetCompletionDataState<'_> {
         let mut uniques: Vec<SymbolId> = Vec::new();
         for symbol in exports {
             let name = symbol_name(symbol);
-            if name != INTERNAL_SYMBOL_NAME_DEFAULT && !existing.contains(name.as_str()) {
+            if name != INTERNAL_SYMBOL_NAME_DEFAULT.as_str() && !existing.contains(name.as_str()) {
                 uniques.push(symbol);
             }
         }
@@ -2238,9 +2238,9 @@ impl GetCompletionDataState<'_> {
             local_exports = local_symbol.exports();
         }
         // PORT: Go map order is random; the table keeps insertion order.
-        for (name, symbol) in locals_container.locals().iter() {
+        for (name, symbol) in locals_container.locals() {
             self.symbols.push(symbol);
-            if local_exports.get(&name).is_some() {
+            if local_exports.get(name).is_some() {
                 let symbol_id = get_symbol_id(symbol);
                 self.symbol_to_sort_text_map
                     .insert(symbol_id, SORT_TEXT_OPTIONAL_MEMBER.to_string());

@@ -1207,7 +1207,7 @@ pub fn is_parameter_like(node: Node) -> bool {
 }
 
 // Go: ast/utilities.go:2618 GetDeclarationOfKind
-pub fn get_declaration_of_kind( symbol: SymbolId, kind: SyntaxKind) -> Node {
+pub fn get_declaration_of_kind(symbol: SymbolId, kind: SyntaxKind) -> Node {
     for &declaration in &symbol.declarations() {
         if declaration.kind() == kind {
             return declaration;
@@ -1380,7 +1380,7 @@ pub fn get_declaration_container(node: Node) -> Node {
 // Indicates that a symbol is an alias that does not merge with a local declaration.
 // OR Is a JSContainer which may merge an alias with a local declaration
 // Go: ast/utilities.go:2737 IsNonLocalAlias
-pub fn is_non_local_alias( symbol: SymbolId, excludes: SymbolFlags) -> bool {
+pub fn is_non_local_alias(symbol: SymbolId, excludes: SymbolFlags) -> bool {
     if symbol.is_nil() {
         return false;
     }

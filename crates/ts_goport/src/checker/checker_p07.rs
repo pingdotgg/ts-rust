@@ -25,8 +25,7 @@ impl Checker {
         module_symbol: SymbolId,
         kind: SymbolFlags,
     ) -> bool {
-        let exports = module_symbol.exports();
-        for symbol in exports.values() {
+        for symbol in module_symbol.exports().values() {
             if symbol.name() != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                 && self.get_symbol_flags(symbol).intersects(kind)
             {
@@ -654,9 +653,7 @@ impl Checker {
         }
         // if we fail to get a signature and return type here, we will have already reported a grammar error in `checkDecorators`.
         let decorator_signature = self.get_decorator_call_signature(node);
-        if decorator_signature.is_nil()
-            || decorator_signature.resolved_return_type().is_nil()
-        {
+        if decorator_signature.is_nil() || decorator_signature.resolved_return_type().is_nil() {
             return;
         }
         let expected_return_type = decorator_signature.resolved_return_type();
@@ -778,9 +775,8 @@ impl Checker {
                 // based on whether the result of filter is a new array.
                 let array_types = input_type.types();
                 let filtered_types: Vec<TypeId> = array_types
-                    .iter()
-                    .copied()
-                    .filter(|&t| !t.flags().intersects(TypeFlags::STRING_LIKE))
+                    .into_iter()
+                    .filter(|t| !t.flags().intersects(TypeFlags::STRING_LIKE))
                     .collect();
                 // PORT: Go `core.Same(filteredTypes, arrayTypes)` is true exactly when
                 // `core.Filter` kept every element (it then returns the input slice).
@@ -976,7 +972,7 @@ impl Checker {
             };
         }
         let key = IterationTypesKey {
-            type_id: t.id(),
+            type_id: t,
             use_: use_ & IterationUse::CACHE_FLAGS,
         };
         // If we are reporting errors and encounter a cached `noIterationTypes`, we should ignore the cached value and continue as if nothing was cached.
@@ -1200,9 +1196,7 @@ impl IterationTypesResolver {
 impl Checker {
     // Go: checker/checker.go:6589 isReferenceToType
     pub fn is_reference_to_type(&self, t: TypeId, target: TypeId) -> bool {
-        t.is_some()
-            && t.object_flags().intersects(ObjectFlags::REFERENCE)
-            && t.target() == target
+        t.is_some() && t.object_flags().intersects(ObjectFlags::REFERENCE) && t.target() == target
     }
 
     // Go: checker/checker.go:6593 isReferenceToSomeType
@@ -1332,12 +1326,9 @@ impl Checker {
                     next_type: self.any_type,
                 };
             }
-            let all_signatures = self
-                .get_signatures_of_type(method_type, SignatureKind::CALL)
-                .to_vec();
+            let all_signatures = self.get_signatures_of_type(method_type, SignatureKind::CALL);
             let valid_signatures: Vec<SignatureId> = all_signatures
-                .iter()
-                .copied()
+                .into_iter()
                 .filter(|&sig| self.get_min_argument_count(sig) == 0)
                 .collect();
             if !valid_signatures.is_empty() {
@@ -1525,11 +1516,9 @@ impl Checker {
             };
         }
         // Both async and non-async iterators *must* have a `next` method.
-        let mut method_signatures: Vec<SignatureId> = Vec::new();
+        let mut method_signatures = List::NIL.all();
         if method_type.is_some() {
-            method_signatures = self
-                .get_signatures_of_type(method_type, SignatureKind::CALL)
-                .to_vec();
+            method_signatures = self.get_signatures_of_type(method_type, SignatureKind::CALL);
         }
         if method_signatures.is_empty() {
             if error_node.is_some() {
@@ -1558,23 +1547,18 @@ impl Checker {
             let method_type_symbol = method_type.symbol();
             let global_generator_symbol = global_generator_type.symbol();
             let is_generator_method = global_generator_symbol.is_some()
-                && global_generator_symbol.members().get(method_name)
-                    == method_type_symbol;
+                && global_generator_symbol.members().get(method_name) == method_type_symbol;
             let global_iterator_symbol = global_iterator_type.symbol();
             let is_iterator_method = !is_generator_method
                 && global_iterator_symbol.is_some()
-                && global_iterator_symbol.members().get(method_name)
-                    == method_type_symbol;
+                && global_iterator_symbol.members().get(method_name) == method_type_symbol;
             if is_generator_method || is_iterator_method {
                 let global_type = if is_generator_method {
                     global_generator_type
                 } else {
                     global_iterator_type
                 };
-                let type_parameters = global_type
-                    .as_interface_type()
-                    .type_parameters()
-                    .to_vec();
+                let type_parameters = global_type.type_parameters();
                 let mapper = method_type.mapper();
                 let mut next_type = TypeId::NIL;
                 if method_name == "next" {
@@ -1592,7 +1576,7 @@ impl Checker {
         // Extract the first parameter and return type of each signature.
         let mut method_parameter_types: Vec<TypeId> = Vec::new();
         let mut method_return_types: Vec<TypeId> = Vec::new();
-        for &signature in &method_signatures {
+        for signature in method_signatures {
             if method_name != "throw" && !signature.parameters().is_empty() {
                 let parameter_type = self.get_type_at_position(signature, 0);
                 method_parameter_types.push(parameter_type);

@@ -43,7 +43,7 @@ impl TypeParser<'_> {
             return TypeId::NIL;
         }
 
-        let params = signatures[0].parameters().to_vec();
+        let params = signatures[0].parameters();
         if params.is_empty() {
             return TypeId::NIL;
         }

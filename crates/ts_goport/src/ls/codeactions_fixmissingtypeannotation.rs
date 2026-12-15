@@ -15,8 +15,6 @@ use crate::ls::prelude::*;
 //   Go passes the factory to some helpers as a parameter; in Rust a
 //   factory borrowed from the tracker cannot live across a `&mut self`
 //   call, so those helpers read it from the tracker again (same factory).
-// - Go reads `*ast.Symbol` and `*checker.Type` fields directly. Here they
-//   are read from the checker arenas (`checker.sym(s)`, `checker.ty(t)`).
 
 use crate::flags_macros::go_enum;
 use std::sync::LazyLock;
@@ -1712,18 +1710,12 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: TypeId) -> i32 {
         return 0;
     }
     let target = t.target();
-    // PORT: Go `target.AsInterfaceType()` returns nil for other types; the
-    // Option form of the Rust accessor is `data.as_interface_type()`.
-    if target.is_nil() || target.data().as_interface_type().is_none() {
+    // Go `target.AsInterfaceType()` returns nil for other types.
+    if target.is_nil() || !target.kind().is_interface() {
         return type_args.len() as i32;
     }
-    let (type_params, local_type_params) = {
-        let interface_type = target.data().as_interface_type().expect("interface type");
-        (
-            interface_type.type_parameters().to_vec(),
-            interface_type.local_type_parameters().to_vec(),
-        )
-    };
+    let type_params = target.type_parameters();
+    let local_type_params = target.local_type_parameters();
     let outer_count = type_params.len() as i32 - local_type_params.len() as i32;
     for cutoff in 0..type_args.len() {
         // Skip cutoff positions where the local type parameter has no default.
@@ -1733,7 +1725,7 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: TypeId) -> i32 {
         let local_idx = cutoff as i32 - outer_count;
         if local_idx < 0
             || local_idx >= local_type_params.len() as i32
-            || !type_param_has_default(ch, local_type_params[local_idx as usize])
+            || !type_param_has_default(local_type_params[local_idx as usize])
         {
             continue;
         }
@@ -1759,13 +1751,12 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: TypeId) -> i32 {
 
 // Go: ls/codeactions_fixmissingtypeannotation.go:1247 typeParamHasDefault
 // typeParamHasDefault checks if a type parameter has a default type declaration.
-// PORT: `ch` is added to read the type and symbol arenas.
-fn type_param_has_default(ch: &Checker, tp: TypeId) -> bool {
+fn type_param_has_default(tp: TypeId) -> bool {
     let sym = tp.symbol();
     if sym.is_nil() {
         return false;
     }
-    for &decl in sym.declarations().iter() {
+    for decl in sym.declarations() {
         if is_type_parameter_declaration(decl) && decl.default_type().is_some() {
             return true;
         }

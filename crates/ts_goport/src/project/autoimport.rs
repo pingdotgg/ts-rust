@@ -244,9 +244,9 @@ impl autoimport::RegistryCloneHost for AutoImportRegistryCloneHost {
     // Dispose implements autoimport.RegistryCloneHost.
     // PORT: Go derefs every key, and its GC frees the parses. Here a file
     // that the clone parsed is kept for good anyway: the alias resolver
-    // publishes it (`program::publish_parsed_files`) and binds it into the
-    // binder lineage. A released entry only makes the next clone parse, bind
-    // and keep the same file again. An idle warm that the next edit cancels
+    // publishes it (`program::publish_parsed_files`) and binds it. A
+    // released entry only makes the next clone parse, bind and keep the
+    // same file again. An idle warm that the next edit cancels
     // then kept about 870 node_modules files (about 155 MiB) per edit. So the
     // session keeps one reference per path, for the newest key, and a newer
     // key for the same path releases the older one. A later clone gets the

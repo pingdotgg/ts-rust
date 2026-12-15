@@ -738,11 +738,8 @@ impl LanguageService {
             label_dpw.borrow_mut().write_from(&info.writer.borrow());
             label_dpw.borrow_mut().write_from(&suffix_dpw.borrow());
 
-            // PORT: the display parts writer records symbol runs while the
-            // printer runs and classifies them from the checker when the runs
-            // are read.
             let label = label_dpw.borrow().string();
-            let colorized_runs = label_dpw.borrow().get_runs(c);
+            let colorized_runs = label_dpw.borrow().get_runs();
             result.push(SignatureInformation {
                 label,
                 documentation: documentation.clone(),
@@ -825,15 +822,14 @@ impl LanguageService {
             Some(emit_context.clone()),
         );
 
-        let type_parameters: Vec<TypeId> = if candidate_signature.target().is_some() {
-            let target = candidate_signature.target();
-            target.type_parameters()
+        let type_parameters = if candidate_signature.target().is_some() {
+            candidate_signature.target().type_parameters()
         } else {
             candidate_signature.type_parameters()
         };
         let mut signature_help_type_parameters: Vec<SignatureHelpParameter> =
             Vec::with_capacity(type_parameters.len());
-        for &type_parameter in &type_parameters {
+        for type_parameter in type_parameters {
             signature_help_type_parameters.push(
                 create_signature_help_parameter_for_type_parameter(
                     type_parameter,
@@ -847,10 +843,9 @@ impl LanguageService {
         }
 
         let mut this_parameter: Vec<SignatureHelpParameter> = Vec::new();
-        let candidate_this_parameter = candidate_signature.this_parameter();
-        if candidate_this_parameter.is_some() {
+        if candidate_signature.this_parameter().is_some() {
             this_parameter = vec![self.create_signature_help_parameter_for_parameter(
-                candidate_this_parameter,
+                candidate_signature.this_parameter(),
                 enclosing_declaration,
                 &builder,
                 &mut p,
@@ -966,7 +961,7 @@ impl LanguageService {
         let mut signature_help_type_parameters: Vec<SignatureHelpParameter> =
             Vec::with_capacity(candidate_type_parameters.len());
         if !candidate_type_parameters.is_empty() {
-            for &type_parameter in &candidate_type_parameters {
+            for type_parameter in candidate_type_parameters {
                 signature_help_type_parameters.push(
                     create_signature_help_parameter_for_type_parameter(
                         type_parameter,
@@ -1675,10 +1670,9 @@ pub struct ContextualSignatureLocationInfo {
 pub fn get_spread_element_count(node: Node, c: &mut Checker) -> i32 {
     let spread_type = c.get_type_at_location(node.expression());
     if c.is_tuple_type_exported(spread_type) {
-        let target = spread_type.target();
-        // PORT: Go tests `tupleType == nil`. Its type assertion panics instead
-        // of returning nil, as the Rust accessor does, so the test is dropped.
-        let tuple_type = target.as_tuple_type();
+        // PORT: Go tests `tupleType == nil`. The target of a tuple type is
+        // always a tuple type, so the test is dropped.
+        let tuple_type = spread_type.target().as_tuple_type();
         let element_flags = tuple_type.element_flags();
         let fixed_length = tuple_type.fixed_length();
         if fixed_length == 0 {
@@ -1947,10 +1941,9 @@ pub fn try_get_parameter_info(
 }
 
 // Go: ls/signaturehelp.go:1309 chooseBetterSymbol
-// PORT: symbol data lives in the checker arena, so the arena is the first parameter.
 pub fn choose_better_symbol(s: SymbolId) -> SymbolId {
-    if s.name().as_str() == INTERNAL_SYMBOL_NAME_TYPE {
-        for &d in s.declarations().iter() {
+    if s.name() == INTERNAL_SYMBOL_NAME_TYPE {
+        for d in s.declarations() {
             if is_function_type_node(d) && can_have_symbol(d.parent()) {
                 return d.parent().symbol();
             }

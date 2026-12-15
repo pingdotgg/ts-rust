@@ -4,7 +4,7 @@
 
 use super::{FlowFlags, Node};
 use crate::flags::{CheckFlags, SymbolFlags};
-use goport_cell::atom::Atom;
+use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
 use goport_cell::list::List;
 use goport_cell::table::{NameMap, NameMapIter};
@@ -73,7 +73,8 @@ impl Name {
     #[inline]
     #[must_use]
     pub fn is_internal(self) -> bool {
-        self.as_str().starts_with(crate::ast::INTERNAL_SYMBOL_NAME_PREFIX)
+        self.as_str()
+            .starts_with(crate::ast::INTERNAL_SYMBOL_NAME_PREFIX)
     }
 
     /// True when the text is `INTERNAL_SYMBOL_NAME_DEFAULT` ("default").
@@ -159,6 +160,27 @@ impl From<&String> for Name {
 impl From<&Name> for Name {
     fn from(s: &Name) -> Self {
         *s
+    }
+}
+
+impl From<Known> for Name {
+    #[inline(always)]
+    fn from(s: Known) -> Self {
+        Self(s.atom())
+    }
+}
+
+impl PartialEq<Known> for Name {
+    #[inline(always)]
+    fn eq(&self, other: &Known) -> bool {
+        self.0 == other.atom()
+    }
+}
+
+impl PartialEq<Name> for Known {
+    #[inline(always)]
+    fn eq(&self, other: &Name) -> bool {
+        other.0 == self.atom()
     }
 }
 
@@ -255,6 +277,12 @@ impl From<&Name> for TableKey<'_> {
     #[inline(always)]
     fn from(name: &Name) -> Self {
         TableKey::Name(*name)
+    }
+}
+impl From<Known> for TableKey<'_> {
+    #[inline(always)]
+    fn from(name: Known) -> Self {
+        TableKey::Name(name.into())
     }
 }
 impl<'a> From<&'a str> for TableKey<'a> {
@@ -447,7 +475,6 @@ impl SymbolId {
 
 // ── Flow node ─────────────────────────────────────────────────────────
 
-
 heap_struct! {
     // Go: ast/flow.go:43 FlowNode
     /// Go `*ast.FlowNode`. A binder makes it in the memory of its file, or a
@@ -479,4 +506,3 @@ impl FlowNodeId {
         if self.is_nil() { None } else { Some(self) }
     }
 }
-

@@ -16,10 +16,10 @@ impl Checker {
         alias: TypeAliasId,
     ) -> TypeId {
         let t_object_flags = t.object_flags();
-        let declaration = if t_object_flags.intersects(
-            // Deferred type reference
-            ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE,
-        ) {
+        let declaration = if t_object_flags
+            .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
+        {
+            // Deferred type reference or instantiation expression
             t.node()
         } else {
             t.symbol().declarations()[0]
@@ -42,9 +42,9 @@ impl Checker {
             let mut type_parameters =
                 self.get_outer_type_parameters(declaration, true /*includeThisTypes*/);
             if target.alias().type_arguments().is_empty() {
-                if t_object_flags.intersects(
-                    ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE,
-                ) {
+                if t_object_flags
+                    .intersects(ObjectFlags::REFERENCE | ObjectFlags::INSTANTIATION_EXPRESSION_TYPE)
+                {
                     type_parameters
                         .retain(|&tp| self.is_type_parameter_possibly_referenced(tp, declaration));
                 } else if target
@@ -81,11 +81,7 @@ impl Checker {
         let mut alias_type_arguments: SmallVec<[TypeId; 8]> = SmallVec::new();
         if alias.is_nil() {
             alias_symbol = t.alias().symbol();
-            self.instantiate_types_into(
-                &t.alias().type_arguments(),
-                m,
-                &mut alias_type_arguments,
-            );
+            self.instantiate_types_into(&t.alias().type_arguments(), m, &mut alias_type_arguments);
         } else {
             alias_type_arguments.extend_from_slice(&alias.type_arguments());
         }
@@ -212,8 +208,7 @@ impl Checker {
                 let first_identifier = get_first_identifier(entity_name);
                 if !is_this_identifier(first_identifier) {
                     let first_identifier_symbol = self.get_resolved_symbol(first_identifier);
-                    let tp_symbol = tp.symbol();
-                    let tp_declaration = tp_symbol.declarations()[0]; // There is exactly one declaration, otherwise `containsReference` is not called
+                    let tp_declaration = tp.symbol().declarations()[0]; // There is exactly one declaration, otherwise `containsReference` is not called
                     let tp_scope = if is_type_parameter_declaration(tp_declaration) {
                         tp_declaration.parent() // Type parameter is a regular type parameter, e.g. foo<T>
                     } else if tp.as_type_parameter().is_this_type() {
@@ -222,8 +217,8 @@ impl Checker {
                         Node::NIL
                     };
                     if tp_scope.is_some() {
-                        let declarations = first_identifier_symbol.declarations();
-                        return declarations
+                        return first_identifier_symbol
+                            .declarations()
                             .iter()
                             .any(|&d| is_node_descendant_of(d, tp_scope))
                             || node
@@ -272,35 +267,31 @@ impl Checker {
         );
         if t_object_flags.intersects(ObjectFlags::MAPPED) {
             // Go: checker/checker.go:22988
-            let declaration = t.as_mapped_type().declaration();
             result
                 .as_mapped_type()
-                .set_declaration(declaration);
+                .set_declaration(t.as_mapped_type().declaration());
             // C.f. instantiateSignature
             let orig_type_parameter = self.get_type_parameter_from_mapped_type(t);
             let fresh_type_parameter = self.clone_type_parameter(orig_type_parameter);
-            result.as_mapped_type().set_type_parameter(fresh_type_parameter);
+            result
+                .as_mapped_type()
+                .set_type_parameter(fresh_type_parameter);
             let simple = self.new_simple_type_mapper(orig_type_parameter, fresh_type_parameter);
             m = self.combine_type_mappers(simple, m);
-            fresh_type_parameter
-                .as_type_parameter()
-                .set_mapper(m);
+            fresh_type_parameter.as_type_parameter().set_mapper(m);
         } else if t_object_flags.intersects(ObjectFlags::INSTANTIATION_EXPRESSION_TYPE) {
-            let node = t.as_instantiation_expression_type().node();
             result
                 .as_instantiation_expression_type()
-                .set_node(node);
+                .set_node(t.as_instantiation_expression_type().node());
         }
         if alias.is_nil() {
-            let t_alias = t.alias();
-            alias = self.instantiate_type_alias(t_alias, m);
+            alias = self.instantiate_type_alias(t.alias(), m);
         }
-        result.set_alias(alias.clone());
-        if let a = &alias {
-            if !a.type_arguments().is_empty() {
-                let flags = self.get_propagating_flags_of_types(&a.type_arguments(), TypeFlags::NONE);
-                result.set_object_flags(result.object_flags() | flags);
-            }
+        result.set_alias(alias);
+        if !alias.type_arguments().is_empty() {
+            let flags =
+                self.get_propagating_flags_of_types(&alias.type_arguments(), TypeFlags::NONE);
+            result.set_object_flags(result.object_flags() | flags);
         }
         let d = result.as_object_type();
         d.set_target(t);
@@ -326,8 +317,8 @@ impl Checker {
     }
 
     /// Go `getConditionalTypeInstantiation(t, c.combineTypeMappers(m1, m2), ...)`.
-    /// PORT: the mapper is only used to map the outer type parameters, so
-    /// the combined mapper is applied without adding it to the arena.
+    /// PERF: the mapper is only used to map the outer type parameters, so
+    /// the combined mapper is applied and not made.
     pub fn get_conditional_type_instantiation_combined(
         &mut self,
         t: TypeId,
@@ -352,8 +343,8 @@ impl Checker {
             );
             let mut result = self.instantiations.get(&key).copied().unwrap_or_default();
             if result.is_nil() {
-                let new_mapper = self
-                    .new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
+                let new_mapper =
+                    self.new_type_mapper_shared(outer_type_parameters, self.list(&type_arguments));
                 let check_type = root.check_type();
                 let mut distribution_type = TypeId::NIL;
                 if root.is_distributive() {
@@ -394,8 +385,7 @@ impl Checker {
 
     // Go: checker/checker.go:23044 cloneTypeParameter
     pub fn clone_type_parameter(&mut self, tp: TypeId) -> TypeId {
-        let symbol = tp.symbol();
-        let result = self.new_type_parameter(symbol);
+        let result = self.new_type_parameter(tp.symbol());
         result.as_type_parameter().set_target(tp);
         result
     }
@@ -406,10 +396,7 @@ impl Checker {
         if constraint_type.flags().intersects(TypeFlags::INDEX) {
             let index_target = constraint_type.as_index_type().target();
             let type_variable = self.get_actual_type_variable(index_target);
-            if type_variable
-                .flags()
-                .intersects(TypeFlags::TYPE_PARAMETER)
-            {
+            if type_variable.flags().intersects(TypeFlags::TYPE_PARAMETER) {
                 return type_variable;
             }
         }
@@ -477,7 +464,7 @@ impl Checker {
         {
             return s;
         }
-        if t.as_mapped_type().declaration_name_type().is_nil() {
+        if t.as_mapped_type().declaration().name_type().is_nil() {
             if self.is_array_type(s)
                 || s_flags.intersects(TypeFlags::ANY)
                     && self.find_resolution_cycle_start_index(
@@ -493,9 +480,11 @@ impl Checker {
                 return self.instantiate_mapped_tuple_type(s, t, type_variable, m);
             }
             if self.is_array_or_tuple_or_intersection(s) {
-                let mapped = self.map_constituents(s, &mut |c, constituent| {
-                    c.instantiate_mapped_type_constituent_p25(constituent, t, type_variable, m)
-                });
+                let mapped: Vec<TypeId> = s
+                    .types()
+                    .into_iter()
+                    .map(|u| self.instantiate_mapped_type_constituent_p25(u, t, type_variable, m))
+                    .collect();
                 return self.get_intersection_type(&mapped);
             }
         }
@@ -563,8 +552,8 @@ impl Checker {
         let modifiers = self.get_mapped_type_modifiers(mapped_type);
         let element_types = self.get_element_types(tuple_type);
         let mut new_element_types: Vec<TypeId> = vec![TypeId::NIL; element_types.len()];
-        let mut new_element_infos = element_infos.clone();
-        for (i, &e) in element_types.iter().enumerate() {
+        let mut new_element_infos = element_infos.to_vec();
+        for (i, e) in element_types.into_iter().enumerate() {
             let flags = element_infos[i].flags();
             let mapped: TypeId;
             if (i as i32) < fixed_length {
@@ -591,11 +580,19 @@ impl Checker {
             }
             if modifiers.intersects(MappedTypeModifiers::INCLUDE_OPTIONAL) {
                 if flags.intersects(ElementFlags::REQUIRED) {
-                    new_element_infos[i].set_flags(ElementFlags::OPTIONAL);
+                    new_element_infos[i] = TupleElementInfo::new(
+                        &self.heap,
+                        ElementFlags::OPTIONAL,
+                        element_infos[i].labeled_declaration(),
+                    );
                 }
             } else if modifiers.intersects(MappedTypeModifiers::EXCLUDE_OPTIONAL) {
                 if flags.intersects(ElementFlags::OPTIONAL) {
-                    new_element_infos[i].set_flags(ElementFlags::REQUIRED);
+                    new_element_infos[i] = TupleElementInfo::new(
+                        &self.heap,
+                        ElementFlags::REQUIRED,
+                        element_infos[i].labeled_declaration(),
+                    );
                 }
             }
             new_element_types[i] = mapped;
@@ -667,7 +664,6 @@ impl Checker {
     }
 
     // Go: checker/checker.go:23204 getConstraintTypeFromMappedType
-    // PERF: the cached path reads the mapped data once.
     pub fn get_constraint_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
         let constraint_type = t.as_mapped_type().constraint_type();
         if constraint_type.is_some() {
@@ -689,23 +685,17 @@ impl Checker {
     }
 
     // Go: checker/checker.go:23212 getNameTypeFromMappedType
-    // PERF: reads `declaration_name_type` (Go `m.declaration.NameType`), and
-    // the mapped data once on the cached path.
     pub fn get_name_type_from_mapped_type(&mut self, t: TypeId) -> TypeId {
-        let (name_type_node, name_type, mapper) = {
-            let m = t.as_mapped_type();
-            (m.declaration_name_type(), m.name_type(), m.mapper())
-        };
+        let m = t.as_mapped_type();
+        let name_type_node = m.declaration().name_type();
         if name_type_node.is_nil() {
             return TypeId::NIL;
         }
-        if name_type.is_some() {
-            return name_type;
+        if m.name_type().is_nil() {
+            let type_from_node = self.get_type_from_type_node(name_type_node);
+            m.set_name_type(self.instantiate_type(type_from_node, m.mapper()));
         }
-        let type_from_node = self.get_type_from_type_node(name_type_node);
-        let name_type = self.instantiate_type(type_from_node, mapper);
-        t.as_mapped_type().set_name_type(name_type);
-        name_type
+        m.name_type()
     }
 
     // Go: checker/checker.go:23223 getTemplateTypeFromMappedType
@@ -719,8 +709,7 @@ impl Checker {
                     .intersects(MappedTypeModifiers::INCLUDE_OPTIONAL);
                 let with_optionality =
                     self.add_optionality_ex(type_from_node /*isProperty*/, true, is_optional);
-                let mapper = t.as_mapped_type().mapper();
-                self.instantiate_type(with_optionality, mapper)
+                self.instantiate_type(with_optionality, t.as_mapped_type().mapper())
             } else {
                 self.error_type
             };
@@ -738,8 +727,7 @@ impl Checker {
 
     // Go: checker/checker.go:23240 getConstraintDeclarationForMappedType
     pub fn get_constraint_declaration_for_mapped_type(&self, t: TypeId) -> Node {
-        t
-            .as_mapped_type()
+        t.as_mapped_type()
             .declaration()
             .type_parameter()
             .constraint()
@@ -759,9 +747,8 @@ impl Checker {
             TypeFlags::STRING_OR_NUMBER_LITERAL_OR_UNIQUE,
             false,
             &mut |c: &mut Checker, t: TypeId| {
-                let target_mapper = target_type.mapper();
                 let type_parameter = c.get_type_parameter_from_mapped_type(target_type);
-                let mapper = c.append_type_mapping(target_mapper, type_parameter, t);
+                let mapper = c.append_type_mapping(target_type.mapper(), type_parameter, t);
                 mapped_keys.push(c.instantiate_type(name_type, mapper));
             },
         );
@@ -827,14 +814,12 @@ impl Checker {
     }
 
     // Go: checker/checker.go:23286 instantiateTypeAlias
-    pub fn instantiate_type_alias(
-        &mut self,
-        alias: TypeAliasId,
-        m: MapperId,
-    ) -> TypeAliasId {
-        let alias = alias?;
-        let type_arguments = self.instantiate_types(&alias.type_arguments, m);
-        TypeAliasId::new(&self.heap, alias.symbol, self.list(&type_arguments))
+    pub fn instantiate_type_alias(&mut self, alias: TypeAliasId, m: MapperId) -> TypeAliasId {
+        if alias.is_nil() {
+            return TypeAliasId::NIL;
+        }
+        let type_arguments = self.instantiate_types(&alias.type_arguments(), m);
+        TypeAliasId::new(&self.heap, alias.symbol(), self.list(&type_arguments))
     }
 
     // Go: checker/checker.go:23293 instantiateTypes
@@ -1078,16 +1063,14 @@ impl Checker {
             // Deferred resolution of members is handled by resolveObjectTypeMembers
             let alias = self.get_alias_for_type_node(node);
             let sym = node.symbol();
-            let resolved = if sym.is_nil() || {
-                let members = self.get_members_of_symbol(sym);
-                members.len() == 0 && alias.is_nil()
-            } {
-                self.empty_type_literal_type
-            } else {
-                let t = self.new_object_type(ObjectFlags::ANONYMOUS, node.symbol());
-                t.set_alias(alias);
-                t
-            };
+            let resolved =
+                if sym.is_nil() || self.get_members_of_symbol(sym).is_empty() && alias.is_nil() {
+                    self.empty_type_literal_type
+                } else {
+                    let t = self.new_object_type(ObjectFlags::ANONYMOUS, node.symbol());
+                    t.set_alias(alias);
+                    t
+                };
             self.type_node_links.get(node).resolved_type = resolved;
         }
         self.type_node_links.get(node).resolved_type
@@ -1217,8 +1200,7 @@ impl Checker {
     // Go: checker/checker.go:23561 getDistributedTypeFromTypeParameter
     pub fn get_distributed_type_from_type_parameter(&mut self, t: TypeId) -> TypeId {
         if t.as_type_parameter().distributed_type().is_nil() {
-            let symbol = t.symbol();
-            let distributed_type = self.new_type_parameter(symbol);
+            let distributed_type = self.new_type_parameter(t.symbol());
             t.as_type_parameter().set_distributed_type(distributed_type);
             let tp = distributed_type.as_type_parameter();
             tp.set_is_distributed(true);
@@ -1228,12 +1210,10 @@ impl Checker {
     }
 
     // Go: checker/checker.go:23571 getNonDistributedTypeParameter
-    // PORT: a Go package function; a `Checker` method here because it reads
-    // the type arena.
     pub fn get_non_distributed_type_parameter(&self, t: TypeId) -> TypeId {
-        let ty = t;
-        if ty.flags().intersects(TypeFlags::TYPE_PARAMETER) && ty.as_type_parameter().is_distributed() {
-            return ty.as_type_parameter().constraint();
+        if t.flags().intersects(TypeFlags::TYPE_PARAMETER) && t.as_type_parameter().is_distributed()
+        {
+            return t.as_type_parameter().constraint();
         }
         t
     }
@@ -1440,10 +1420,7 @@ impl Checker {
     ) -> TypeId {
         let merged = self.get_merged_symbol(symbol);
         let t = self.get_declared_type_of_class_or_interface(merged);
-        let type_parameters = t
-            .as_interface_type()
-            .local_type_parameters()
-            .to_vec();
+        let type_parameters = t.as_interface_type().local_type_parameters();
         if !type_parameters.is_empty() {
             let num_type_arguments = node.type_arguments().len() as i32;
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
@@ -1496,8 +1473,8 @@ impl Checker {
                 return self.create_deferred_type_reference(
                     t,
                     node,
-                    MapperId::NIL, /*mapper*/
-                    TypeAliasId::NIL,          /*alias*/
+                    MapperId::NIL,    /*mapper*/
+                    TypeAliasId::NIL, /*alias*/
                 );
             }
             // In a type reference, the outer type parameters of the referenced class or interface are automatically
@@ -1516,7 +1493,7 @@ impl Checker {
             let outer_type_parameters = t.as_interface_type().outer_type_parameters();
             let mut type_arguments: SmallVec<[TypeId; 8]> =
                 SmallVec::with_capacity(outer_type_parameters.len() + local_type_arguments.len());
-            type_arguments.extend(outer_type_parameters.iter().copied());
+            type_arguments.extend(outer_type_parameters);
             type_arguments.extend(local_type_arguments);
             return self.create_type_reference_ex(t, &type_arguments, ObjectFlags::FROM_TYPE_NODE);
         }

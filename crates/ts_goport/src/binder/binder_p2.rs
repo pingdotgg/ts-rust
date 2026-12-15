@@ -197,7 +197,11 @@ impl Binder {
             self.set_flow_node(node, current_flow);
         }
         if has_dynamic_name_in(node, d) {
-            self.bind_anonymous_declaration(node, symbol_flags, INTERNAL_SYMBOL_NAME_COMPUTED);
+            self.bind_anonymous_declaration(
+                node,
+                symbol_flags,
+                INTERNAL_SYMBOL_NAME_COMPUTED.as_str(),
+            );
         } else {
             self.declare_symbol_and_add_to_symbol_table(node, symbol_flags, symbol_excludes);
         }
@@ -236,7 +240,11 @@ impl Binder {
                 SymbolFlags::NONE,
                 INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION,
             );
-            exports.set(&self.heap, INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION, assignment_symbol);
+            exports.set(
+                &self.heap,
+                INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION,
+                assignment_symbol,
+            );
         }
         assignment_symbol.set_declarations(assignment_symbol.declarations().push(&self.heap, node));
     }
@@ -322,7 +330,7 @@ impl Binder {
                 self.bind_anonymous_declaration(
                     node,
                     SymbolFlags::PROPERTY | SymbolFlags::ASSIGNMENT,
-                    INTERNAL_SYMBOL_NAME_COMPUTED,
+                    INTERNAL_SYMBOL_NAME_COMPUTED.as_str(),
                 );
                 self.add_late_bound_assignment_declaration_to_symbol(node, symbol);
             } else {
@@ -330,11 +338,7 @@ impl Binder {
                 let exports = binder_get_exports(self, symbol);
                 let declaration_name = self.get_declaration_name(node);
                 let existing = exports.get(&declaration_name);
-                if existing.is_nil()
-                    || existing
-                        .flags()
-                        .intersects(SymbolFlags::ASSIGNMENT)
-                {
+                if existing.is_nil() || existing.flags().intersects(SymbolFlags::ASSIGNMENT) {
                     self.declare_symbol(
                         exports,
                         symbol,
@@ -1135,10 +1139,7 @@ impl Binder {
                 node,
                 NodeFlags::REACHABILITY_AND_EMIT_FLAGS | NodeFlags::CONTAINS_THIS,
             );
-            if !self
-                .current_flow
-                .flags()
-                .intersects(FlowFlags::UNREACHABLE)
+            if !self.current_flow.flags().intersects(FlowFlags::UNREACHABLE)
                 && container_flags.intersects(ContainerFlags::IS_FUNCTION_LIKE)
             {
                 if has_body_data(node.kind()) && node_is_present(node.body()) {

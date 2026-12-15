@@ -361,9 +361,7 @@ impl Checker {
         flags: TypeFormatFlags,
         vc: Option<&VerbosityContext>,
     ) -> String {
-        let is_constructor = signature
-            .flags()
-            .intersects(SignatureFlags::CONSTRUCT)
+        let is_constructor = signature.flags().intersects(SignatureFlags::CONSTRUCT)
             && !flags.intersects(TypeFormatFlags::WRITE_CALL_STYLE_SIGNATURE);
         let sig_output = if flags.intersects(TypeFormatFlags::WRITE_ARROW_STYLE_SIGNATURE) {
             if is_constructor {

@@ -266,9 +266,8 @@ impl IsZero for project::SyntheticProjectID {
 }
 
 // Go: proto.go:55 SymbolHandle
-// PORT: `symbols` is the arena that holds `symbol` (the rule for `ast`
-// functions that take a symbol). Go dereferences a nil symbol and panics.
-pub fn symbol_handle( symbol: SymbolId) -> SymbolID {
+// PORT: Go dereferences a nil symbol and panics.
+pub fn symbol_handle(symbol: SymbolId) -> SymbolID {
     if symbol.is_nil() {
         panic!("runtime error: invalid memory address or nil pointer dereference");
     }
@@ -276,23 +275,21 @@ pub fn symbol_handle( symbol: SymbolId) -> SymbolID {
 }
 
 // Go: proto.go:59 TypeHandle
-// PORT: Go reads `t.Id()`. A `TypeId` is the checker arena index, which
-// equals the Go type id, so no checker is needed.
+// PORT: Go dereferences a nil type and panics.
 pub fn type_handle(t: TypeId) -> TypeID {
     if t.is_nil() {
         panic!("runtime error: invalid memory address or nil pointer dereference");
     }
-    TypeID(t.0)
+    TypeID(t.id())
 }
 
 // Go: proto.go:63 SignatureHandle
-// PORT: Go reads `sig.Id()`. A `SignatureId` is the checker arena index,
-// which equals the Go signature id (`newSignature` numbers them from 1).
+// PORT: Go dereferences a nil signature and panics.
 pub fn signature_handle(sig: SignatureId) -> SignatureID {
     if sig.is_nil() {
         panic!("runtime error: invalid memory address or nil pointer dereference");
     }
-    SignatureID(u64::from(sig.0))
+    SignatureID(u64::from(sig.id()))
 }
 
 // ts#64319: Go `parseProjectHandle` is gone.
@@ -3710,27 +3707,26 @@ impl MarshalerTo for TypeResponse {
 }
 
 // Go: proto.go:1242 newTypeResponse
-// PORT: Go reads the type through its pointer; the port reads it from the
-// checker arena that owns `t`.
+// PORT: Go `checker.IsTupleType` and `checker.IsTupleTypeTarget` are
+// methods of the checker here, so this takes `c`.
 pub fn new_type_response(c: &Checker, t: TypeId, id: TypeID) -> TypeResponse {
-    let ty = t;
     let mut resp = TypeResponse {
         id,
-        flags: ty.flags().0,
+        flags: t.flags().0,
         ..TypeResponse::default()
     };
 
     // ts#64518: the symbol and alias symbol references are set by
     // `SnapshotData::new_type_response`.
-    if let Some(alias) = ty.alias() {
-        resp.alias_type_arguments = type_handles(alias.type_arguments());
+    if t.alias().is_some() {
+        resp.alias_type_arguments = type_handles(&t.alias().type_arguments());
     }
 
-    let flags = ty.flags();
+    let flags = t.flags();
     if flags.intersects(TypeFlags::FRESHABLE) {
-        let lit = ty.as_literal_type();
+        let lit = t.as_literal_type();
         if flags.intersects(TypeFlags::LITERAL) {
-            resp.value = literal_value_to_json(lit.value());
+            resp.value = literal_value_to_json(lit.literal_value().as_ref());
         }
         if lit.fresh_type().is_some() {
             resp.fresh_type = type_handle(lit.fresh_type());
@@ -3739,63 +3735,58 @@ pub fn new_type_response(c: &Checker, t: TypeId, id: TypeID) -> TypeResponse {
             resp.regular_type = type_handle(lit.regular_type());
         }
     } else if flags.intersects(TypeFlags::OBJECT) {
-        resp.object_flags = ty.object_flags().0;
+        resp.object_flags = t.object_flags().0;
         // ts#64080
         resp.is_tuple_type = c.is_tuple_type_exported(t);
-        let object_flags = ty.object_flags();
+        let object_flags = t.object_flags();
         if object_flags.intersects(ObjectFlags::REFERENCE) {
-            // PORT: Go takes `ref := t.AsTypeReference()` and calls the
-            // promoted `Type.Target()` of the same type.
-            let _ = ty.as_type_reference();
+            let reference = t.as_type_reference();
             if c.is_tuple_type_target(t) {
-                let tuple = ty.as_tuple_type();
-                resp.element_flags = tuple.element_flags();
-                let fixed_len = tuple.fixed_length();
-                resp.fixed_length = Some(fixed_len);
-                let is_readonly = tuple.is_readonly();
-                resp.tuple_readonly = Some(is_readonly);
+                let tuple = t.as_tuple_type();
+                resp.element_flags = tuple.element_flags().to_vec();
+                resp.fixed_length = Some(tuple.fixed_length());
+                resp.tuple_readonly = Some(tuple.is_readonly());
             }
-            if ty.target().is_some() {
-                resp.target = type_handle(ty.target());
+            if reference.target().is_some() {
+                resp.target = type_handle(reference.target());
             }
         }
         if object_flags.intersects(ObjectFlags::CLASS_OR_INTERFACE) {
-            let iface = ty.as_interface_type();
-            resp.type_parameters = type_handles(iface.type_parameters());
-            resp.outer_type_parameters = type_handles(iface.outer_type_parameters());
-            resp.local_type_parameters = type_handles(iface.local_type_parameters());
+            let iface = t.as_interface_type();
+            resp.type_parameters = type_handles(&iface.type_parameters());
+            resp.outer_type_parameters = type_handles(&iface.outer_type_parameters());
+            resp.local_type_parameters = type_handles(&iface.local_type_parameters());
             // ts#64264
-            // PORT: Go `iface.ThisType()` returns this field.
-            if iface.this_type.is_some() {
-                resp.this_type = type_handle(iface.this_type);
+            if iface.this_type().is_some() {
+                resp.this_type = type_handle(iface.this_type());
             }
         }
     } else if flags.intersects(TypeFlags::UNION_OR_INTERSECTION) {
         // types omitted; fetched via separate request
     } else if flags.intersects(TypeFlags::INDEX) {
-        resp.target = type_handle(ty.as_index_type().target());
+        resp.target = type_handle(t.as_index_type().target());
     } else if flags.intersects(TypeFlags::INDEXED_ACCESS) {
-        let data = ty.as_indexed_access_type();
+        let data = t.as_indexed_access_type();
         resp.object_type = type_handle(data.object_type());
         resp.index_type = type_handle(data.index_type());
     } else if flags.intersects(TypeFlags::CONDITIONAL) {
-        let data = ty.as_conditional_type();
+        let data = t.as_conditional_type();
         resp.check_type = type_handle(data.check_type());
         resp.extends_type = type_handle(data.extends_type());
     } else if flags.intersects(TypeFlags::SUBSTITUTION) {
-        let data = ty.as_substitution_type();
+        let data = t.as_substitution_type();
         resp.base_type = type_handle(data.base_type());
-        resp.subst_constraint = type_handle(data.subst_constraint());
+        resp.subst_constraint = type_handle(data.constraint());
     } else if flags.intersects(TypeFlags::TEMPLATE_LITERAL) {
-        let tl = ty.as_template_literal_type();
-        resp.texts = tl.texts().to_vec();
+        let tl = t.as_template_literal_type();
+        resp.texts = tl.texts().into_iter().map(|s| s.to_string()).collect();
         // types omitted; fetched via separate request
     } else if flags.intersects(TypeFlags::STRING_MAPPING) {
-        resp.target = type_handle(ty.as_string_mapping_type().target());
+        resp.target = type_handle(t.as_string_mapping_type().target());
     } else if flags.intersects(TypeFlags::TYPE_PARAMETER) {
-        resp.is_this_type = ty.as_type_parameter().is_this_type();
+        resp.is_this_type = t.as_type_parameter().is_this_type();
     } else if flags.intersects(TypeFlags::INTRINSIC) {
-        resp.intrinsic_name = ty.as_intrinsic_type().intrinsic_name().to_string();
+        resp.intrinsic_name = t.as_intrinsic_type().name().to_string();
     }
 
     resp
@@ -3818,7 +3809,7 @@ pub fn type_handles(types: &[TypeId]) -> Vec<TypeID> {
 // result holds the same JSON primitive as `LspAny`.
 pub fn literal_value_to_json(value: Option<&LiteralValue>) -> LspAny {
     match value {
-        Some(LiteralValue::String(v)) => LspAny::String(v.clone()),
+        Some(LiteralValue::String(v)) => LspAny::String(v.to_string()),
         Some(LiteralValue::Number(v)) => {
             // ts#64241
             if v.is_infinite() {

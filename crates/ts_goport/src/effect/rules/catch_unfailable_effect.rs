@@ -55,11 +55,7 @@ fn run_catch_unfailable_effect(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagnostic>
             };
 
             // Check if E is never
-            if effect.e.is_nil()
-                || !effect.e
-                    .flags()
-                    .intersects(TypeFlags::NEVER)
-            {
+            if effect.e.is_nil() || !effect.e.flags().intersects(TypeFlags::NEVER) {
                 continue;
             }
 

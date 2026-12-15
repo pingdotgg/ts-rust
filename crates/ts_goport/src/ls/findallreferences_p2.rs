@@ -26,7 +26,7 @@ use std::borrow::Cow;
 //   (`*collections.Set[string]`) is `&FxHashSet<String>`.
 // - Go positions (`int`) are `i32` byte offsets.
 // - Go `func(...)` parameters are `&mut dyn FnMut(...)`. A callback that
-//   calls the checker gets it as its first argument.
+//   needs the search state gets it as its first argument.
 // - A Go function that returns `[]*SymbolAndEntries` returns a `Vec`; Go nil
 //   and empty are the same `Vec` unless a caller tells them apart (then the
 //   function returns `Option<Vec<..>>` and says so).
@@ -690,9 +690,8 @@ impl<P: ProgramView> LanguageService<P> {
             .collect();
 
         // Add references to the module declarations themselves
-        let declarations = symbol.declarations();
-        if !declarations.is_empty() {
-            for decl in declarations {
+        if !symbol.declarations().is_empty() {
+            for decl in symbol.declarations() {
                 match decl.kind() {
                     SyntaxKind::SourceFile => {
                         // Don't include the source file itself. (This may not be ideal behavior, but awkward to include an entire file as a reference.)
@@ -716,8 +715,7 @@ impl<P: ProgramView> LanguageService<P> {
         // Handle export equals declarations
         let exported = symbol.exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
         if exported.is_some() && !exported.declarations().is_empty() {
-            let exported_declarations = exported.declarations();
-            for decl in exported_declarations {
+            for decl in exported.declarations() {
                 let source_file = get_source_file_of_node(decl);
                 if source_files_set.contains(source_file_file_name(source_file)) {
                     let node: Node;
@@ -848,16 +846,15 @@ pub fn get_referenced_symbols_for_symbol<P: ProgramView>(
         );
     } else if node.is_some()
         && node.kind() == SyntaxKind::DefaultKeyword
-        && symbol.name().as_str() == INTERNAL_SYMBOL_NAME_DEFAULT
+        && symbol.name() == INTERNAL_SYMBOL_NAME_DEFAULT
         && symbol.parent().is_some()
     {
         state.add_reference(node, symbol, EntryKind::NODE);
-        let exporting_module_symbol = symbol.parent();
         state.search_for_imports_of_export(
             node,
             symbol,
             &ExportInfo {
-                exporting_module_symbol,
+                exporting_module_symbol: symbol.parent(),
                 export_kind: ExportKind::DEFAULT,
             },
         );
@@ -1109,11 +1106,10 @@ pub fn get_reference_entries_for_shorthand_property_assignment(
     if ref_symbol.is_nil() || ref_symbol.value_declaration().is_nil() {
         return;
     }
-    let ref_value_declaration = ref_symbol.value_declaration();
-    let shorthand_symbol = checker.get_shorthand_assignment_value_symbol(ref_value_declaration);
+    let shorthand_symbol =
+        checker.get_shorthand_assignment_value_symbol(ref_symbol.value_declaration());
     if shorthand_symbol.is_some() && !shorthand_symbol.declarations().is_empty() {
-        let declarations = shorthand_symbol.declarations();
-        for declaration in declarations {
+        for declaration in shorthand_symbol.declarations() {
             // PORT: Go calls `ast.GetMeaningFromDeclaration` (the ls prelude
             // picks the ls function of the same name, which differs).
             if crate::ast::get_meaning_from_declaration(declaration)
@@ -1140,7 +1136,6 @@ pub fn try_get_class_by_extending_identifier(node: Node) -> Node /*ClassLikeDecl
 }
 
 // Go: ls/findallreferences.go:2040 getClassConstructorSymbol
-// PORT: Go reads the symbol fields directly; they are in the checker's arena.
 pub fn get_class_constructor_symbol(class_symbol: SymbolId) -> SymbolId {
     let members = class_symbol.members();
     if members.is_nil() {
@@ -1162,7 +1157,7 @@ pub fn find_own_constructor_references(
 ) {
     let constructor_symbol = get_class_constructor_symbol(class_symbol);
     if constructor_symbol.is_some() && !constructor_symbol.declarations().is_empty() {
-        for &decl in constructor_symbol.declarations().iter() {
+        for decl in constructor_symbol.declarations() {
             if decl.kind() == SyntaxKind::Constructor {
                 let ctr_keyword =
                     astnav::find_child_of_kind(decl, SyntaxKind::ConstructorKeyword, source_file);
@@ -1176,7 +1171,7 @@ pub fn find_own_constructor_references(
     let class_exports = class_symbol.exports();
     if class_exports.is_some() {
         // PORT: Go map order is random; this walks the table in insertion order.
-        for (_, member) in class_exports.iter() {
+        for member in class_exports.values() {
             let decl = member.value_declaration();
             if decl.is_some() && decl.kind() == SyntaxKind::MethodDeclaration {
                 let body = decl.body();
@@ -1206,7 +1201,7 @@ pub fn find_super_constructor_accesses(
         return;
     }
 
-    for &decl in constructor_symbol.declarations().iter() {
+    for decl in constructor_symbol.declarations() {
         if decl.kind() == SyntaxKind::Constructor {
             let body = decl.body();
             if body.is_some() {
@@ -1309,13 +1304,10 @@ impl<'c, P: ProgramView> RefState<'c, P> {
     }
 
     // Go: ls/findallreferences.go:2170 (*refState).getReferencesInContainerOrFiles
-    // PORT: `getSymbolScope` (findallreferences_p1.rs) takes the checker as its
-    // first parameter, because it reads the symbol and calls
-    // `IsExternalModuleSymbol` through it.
     pub fn get_references_in_container_or_files(&mut self, symbol: SymbolId, search: &RefSearch) {
         // Try to get the smallest valid scope that we can limit our search to;
         // otherwise we'll need to search globally (i.e. include each file).
-        let scope = get_symbol_scope(&*self.checker, symbol);
+        let scope = get_symbol_scope(symbol);
         if scope.is_some() {
             let add_references_here =
                 scope.kind() != SyntaxKind::SourceFile || self.source_files.contains(&scope);
@@ -1492,9 +1484,6 @@ impl<'c, P: ProgramView> RefState<'c, P> {
     }
 
     // Go: ls/findallreferences.go:2289 (*refState).addConstructorReferences
-    // PORT: Go `pusher` calls `referenceAdder` once for each node that the
-    // walks find. The walks read no search state, so they collect the nodes
-    // and `pusher()` runs after each walk, in the same order.
     pub fn add_constructor_references(
         &mut self,
         reference_location: Node,
@@ -1512,20 +1501,16 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         if is_class_like(reference_location.parent()) {
             // This is the class declaration containing the constructor.
             let source_file = get_source_file_of_node(reference_location);
-            let mut nodes: Vec<Node> = Vec::new();
-            find_own_constructor_references(search.symbol, source_file, &mut |n| nodes.push(n));
-            for n in nodes {
+            find_own_constructor_references(search.symbol, source_file, &mut |n| {
                 pusher(&mut *self)(n, EntryKind::NODE);
-            }
+            });
         } else {
             // If this class appears in `extends C`, then the extending class' "super" calls are references.
             let class_extending = try_get_class_by_extending_identifier(reference_location);
             if class_extending.is_some() {
-                let mut nodes: Vec<Node> = Vec::new();
-                find_super_constructor_accesses(class_extending, &mut |n| nodes.push(n));
-                for n in nodes {
+                find_super_constructor_accesses(class_extending, &mut |n| {
                     pusher(&mut *self)(n, EntryKind::NODE);
-                }
+                });
                 self.find_inherited_constructor_references(class_extending);
             }
         }
@@ -1729,8 +1714,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
     // Go: ls/findallreferences.go:2452 (*refState).searchForImportedSymbol
     // Go to the symbol we imported from and find references for it.
     pub fn search_for_imported_symbol(&mut self, symbol: SymbolId) {
-        let declarations = symbol.declarations();
-        for declaration in declarations {
+        for declaration in symbol.declarations() {
             let exporting_file = get_source_file_of_node(declaration);
             // Need to search in the file even if it's not in the search-file set, because it might export the symbol.
             let search =
@@ -1879,7 +1863,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
             location,
             is_for_rename,
             !(is_for_rename && provide_prefix_and_suffix_text),
-            &mut |c: &mut Checker, sym: SymbolId, root: SymbolId, mut base: SymbolId| -> SymbolId {
+            &mut |sym: SymbolId, root: SymbolId, mut base: SymbolId| -> SymbolId {
                 // static method/property and instance method/property might have the same name. Only include static or only include instance.
                 if base.is_some() && is_static_symbol(symbol) != is_static_symbol(base) {
                     base = SymbolId::NIL;
@@ -1914,11 +1898,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
             reference_location,
             false, /*isForRenamePopulateSearchSymbolSet*/
             only_include_binding_element_at_reference_location,
-            &mut |c: &mut Checker,
-                  sym: SymbolId,
-                  root_symbol: SymbolId,
-                  mut base_symbol: SymbolId|
-             -> SymbolId {
+            &mut |sym: SymbolId, root_symbol: SymbolId, mut base_symbol: SymbolId| -> SymbolId {
                 // check whether the symbol used to search itself is just the searched one.
                 if base_symbol.is_some() {
                     // static method/property and instance method/property might have the same name. Only check static or only check instance.
@@ -1945,12 +1925,10 @@ impl<'c, P: ProgramView> RefState<'c, P> {
                 SymbolId::NIL
             },
             &mut |state: &mut Self, root_symbol: SymbolId| -> bool {
-                let root_symbol_parent = root_symbol.parent();
                 !(!search.parents.is_empty()
-                    && !search
-                        .parents
-                        .iter()
-                        .any(|&parent| state.explicitly_inherits_from(root_symbol_parent, parent)))
+                    && !search.parents.iter().any(|&parent| {
+                        state.explicitly_inherits_from(root_symbol.parent(), parent)
+                    }))
             },
         )
     }
@@ -1962,7 +1940,7 @@ impl<'c, P: ProgramView> RefState<'c, P> {
     fn for_each_related_symbol_from_root(
         &mut self,
         sym: SymbolId,
-        cb_symbol: &mut dyn FnMut(&mut Checker, SymbolId, SymbolId, SymbolId) -> SymbolId,
+        cb_symbol: &mut dyn FnMut(SymbolId, SymbolId, SymbolId) -> SymbolId,
         allow_base_types: &mut dyn FnMut(&mut Self, SymbolId) -> bool,
     ) -> SymbolId {
         // If this is a union property:
@@ -1972,31 +1950,23 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         //   - In populateSearchSymbolsSet, add the root the list
         //   - In findRelatedSymbol, return the source symbol if that is in the search. (Do not return the instantiation symbol.)
         for root_symbol in self.checker.get_root_symbols(sym) {
-            let result = cb_symbol(
-                &mut *self.checker,
-                sym,
-                root_symbol,
-                SymbolId::NIL, /*baseSymbol*/
-            );
+            let result = cb_symbol(sym, root_symbol, SymbolId::NIL /*baseSymbol*/);
             if result.is_some() {
                 return result;
             }
             // Add symbol of properties/methods of the same name in base classes and implemented interfaces definitions
-            let root_symbol_parent = root_symbol.parent();
-            if root_symbol_parent.is_some()
-                && root_symbol_parent
+            if root_symbol.parent().is_some()
+                && root_symbol
+                    .parent()
                     .flags()
                     .intersects(SymbolFlags::CLASS | SymbolFlags::INTERFACE)
                 && allow_base_types(&mut *self, root_symbol)
             {
-                let root_symbol_name = root_symbol.name().as_str();
                 let result = get_property_symbols_from_base_types(
-                    root_symbol_parent,
-                    root_symbol_name,
+                    root_symbol.parent(),
+                    root_symbol.name().as_str(),
                     self.checker,
-                    &mut |c: &mut Checker, base: SymbolId| -> SymbolId {
-                        cb_symbol(c, sym, root_symbol, base)
-                    },
+                    &mut |base: SymbolId| -> SymbolId { cb_symbol(sym, root_symbol, base) },
                 );
                 if result.is_some() {
                     return result;
@@ -2007,16 +1977,15 @@ impl<'c, P: ProgramView> RefState<'c, P> {
     }
 
     // Go: ls/findallreferences.go:2592 (*refState).forEachRelatedSymbol
-    // PORT: `cbSymbol` gets the checker as its first argument, and
-    // `allowBaseTypes` gets the state, because the callers' closures call
-    // them.
+    // PORT: `allowBaseTypes` gets the state, because a caller's closure calls
+    // it.
     pub fn for_each_related_symbol(
         &mut self,
         symbol: SymbolId,
         location: Node,
         is_for_rename_populate_search_symbol_set: bool,
         only_include_binding_element_at_reference_location: bool,
-        cb_symbol: &mut dyn FnMut(&mut Checker, SymbolId, SymbolId, SymbolId) -> SymbolId,
+        cb_symbol: &mut dyn FnMut(SymbolId, SymbolId, SymbolId) -> SymbolId,
         allow_base_types: &mut dyn FnMut(&mut Self, SymbolId) -> bool,
     ) -> (SymbolId, EntryKind) {
         let containing_object_literal_element = get_containing_object_literal_element(location);
@@ -2040,7 +2009,6 @@ impl<'c, P: ProgramView> RefState<'c, P> {
                 // When renaming 'x' in `const o = { x }`, just rename the local variable, not the property.
                 return (
                     cb_symbol(
-                        &mut *self.checker,
                         shorthand_value_symbol,
                         SymbolId::NIL, /*rootSymbol*/
                         SymbolId::NIL, /*baseSymbol*/
@@ -2080,7 +2048,6 @@ impl<'c, P: ProgramView> RefState<'c, P> {
                 .get_property_symbol_of_destructuring_assignment(location);
             if property_symbol.is_some() {
                 let res = cb_symbol(
-                    &mut *self.checker,
                     property_symbol,
                     SymbolId::NIL, /*rootSymbol*/
                     SymbolId::NIL, /*baseSymbol*/
@@ -2091,7 +2058,6 @@ impl<'c, P: ProgramView> RefState<'c, P> {
             }
             if shorthand_value_symbol.is_some() {
                 let res = cb_symbol(
-                    &mut *self.checker,
                     shorthand_value_symbol,
                     SymbolId::NIL, /*rootSymbol*/
                     SymbolId::NIL, /*baseSymbol*/
@@ -2110,7 +2076,6 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         if aliased_symbol.is_some() {
             // In case of UMD module and global merging, search for global as well
             let res = cb_symbol(
-                &mut *self.checker,
                 aliased_symbol,
                 SymbolId::NIL, /*rootSymbol*/
                 SymbolId::NIL, /*baseSymbol*/
@@ -2130,10 +2095,11 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         if value_declaration.is_some()
             && is_parameter_property_declaration(value_declaration, value_declaration.parent())
         {
-            let symbol_name = symbol.name().as_str();
-            let (param_prop1, param_prop2) = self
-                .checker
-                .get_symbols_of_parameter_property_declaration(value_declaration, symbol_name);
+            let (param_prop1, param_prop2) =
+                self.checker.get_symbols_of_parameter_property_declaration(
+                    value_declaration,
+                    symbol.name().as_str(),
+                );
             crate::go_assert!(
                 param_prop1
                     .flags()
@@ -2170,7 +2136,6 @@ impl<'c, P: ProgramView> RefState<'c, P> {
                 .get_export_specifier_local_target_symbol(export_specifier);
             if local_symbol.is_some() {
                 let res = cb_symbol(
-                    &mut *self.checker,
                     local_symbol,
                     SymbolId::NIL, /*rootSymbol*/
                     SymbolId::NIL, /*baseSymbol*/
@@ -2272,9 +2237,8 @@ impl<'c, P: ProgramView> RefState<'c, P> {
         }
 
         // core.Some(declarations, core.Some(superTypeNodes, ..))
-        let declarations = symbol.declarations();
         let mut inherits = false;
-        'declarations: for declaration in declarations {
+        'declarations: for declaration in symbol.declarations() {
             let super_type_nodes = get_all_super_type_nodes(declaration);
             for type_reference in super_type_nodes {
                 let typ = self.checker.get_type_at_location(type_reference);

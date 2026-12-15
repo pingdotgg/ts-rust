@@ -196,11 +196,7 @@ fn check_lazy_effect_service(ctx: &mut RuleContext<'_, '_>, stmt: Node) -> Vec<D
             continue;
         };
 
-        let message_subject = format!(
-            "Service '{}' member '{}'",
-            service_name,
-            member.name()
-        );
+        let message_subject = format!("Service '{}' member '{}'", service_name, member.name());
         let sf = ctx.source_file;
         diags.push(ctx.new_diagnostic(
             sf,

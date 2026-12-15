@@ -82,7 +82,7 @@ pub fn analyze_catch_to_ignore(tp: &mut TypeParser<'_>, sf: Node) -> Vec<CatchTo
             let Some(effect) = effect else {
                 continue;
             };
-            if !is_void_like_effect_success(tp.checker, effect.a) {
+            if !is_void_like_effect_success(effect.a) {
                 continue;
             }
 
@@ -131,7 +131,7 @@ fn is_effect_void_reference(tp: &mut TypeParser<'_>, node: Node) -> bool {
 }
 
 // Go: rules/catch_to_ignore.go isVoidLikeEffectSuccess
-fn is_void_like_effect_success(c: &Checker, t: TypeId) -> bool {
+fn is_void_like_effect_success(t: TypeId) -> bool {
     if t.is_nil() {
         return false;
     }
@@ -146,10 +146,7 @@ fn is_void_like_effect_success(c: &Checker, t: TypeId) -> bool {
     if types.is_empty() {
         return false;
     }
-    for *&member in types {
-        if !is_void_like_effect_success(c, member) {
-            return false;
-        }
-    }
-    true
+    types
+        .iter()
+        .all(|&member| is_void_like_effect_success(member))
 }

@@ -50,7 +50,7 @@ fn check_missing_pipeable_signatures(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagn
         let mut pipeable_targets: FxHashMap<SignatureId, bool> = FxHashMap::default();
         let mut has_pipeable_signature: FxHashMap<SignatureId, bool> = FxHashMap::default();
         for &data_first in signatures.iter() {
-            if !is_eligible_data_first_signature(ctx.tp.checker, data_first) {
+            if !is_eligible_data_first_signature(data_first) {
                 continue;
             }
             let params_len = data_first.parameters().len() as i32;
@@ -74,7 +74,7 @@ fn check_missing_pipeable_signatures(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagn
         }
 
         for &signature in signatures.iter() {
-            if !is_eligible_data_first_signature(ctx.tp.checker, signature)
+            if !is_eligible_data_first_signature(signature)
                 || pipeable_targets.get(&signature).copied().unwrap_or(false)
                 || has_pipeable_signature
                     .get(&signature)
@@ -83,7 +83,7 @@ fn check_missing_pipeable_signatures(ctx: &mut RuleContext<'_, '_>) -> Vec<Diagn
             {
                 continue;
             }
-            let export_name = export_symbol.name().as_str().to_string();
+            let export_name = export_symbol.name().to_string();
             let signature_text = ctx.tp.checker.signature_to_string_ex(
                 signature,
                 location,
@@ -110,10 +110,7 @@ fn local_export_target(ctx: &mut RuleContext<'_, '_>, export_symbol: SymbolId) -
     }
 
     let mut target = export_symbol;
-    if target
-        .flags()
-        .intersects(SymbolFlags::ALIAS)
-    {
+    if target.flags().intersects(SymbolFlags::ALIAS) {
         target = ctx.tp.checker.get_aliased_symbol(target);
     }
     if target.is_nil() {
@@ -121,7 +118,7 @@ fn local_export_target(ctx: &mut RuleContext<'_, '_>, export_symbol: SymbolId) -
     }
 
     let mut target_declaration = Node::NIL;
-    for &declaration in target.declarations().iter() {
+    for declaration in target.declarations() {
         if declaration.is_some() && get_source_file_of_node(declaration) == ctx.source_file {
             target_declaration = declaration;
             break;
@@ -142,8 +139,6 @@ fn local_export_target(ctx: &mut RuleContext<'_, '_>, export_symbol: SymbolId) -
 }
 
 // Go: rules/missing_pipeable_signature.go isEligibleDataFirstSignature
-fn is_eligible_data_first_signature(c: &Checker, signature: SignatureId) -> bool {
-    signature.is_some()
-        && !signature.has_rest_parameter()
-        && signature.parameters().len() >= 2
+fn is_eligible_data_first_signature(signature: SignatureId) -> bool {
+    signature.is_some() && !signature.has_rest_parameter() && signature.parameters().len() >= 2
 }

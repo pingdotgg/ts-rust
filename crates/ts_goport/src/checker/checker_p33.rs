@@ -97,12 +97,12 @@ impl Checker {
                 // in the type. It will just be "__computed", which does not appear in any
                 // SymbolTable.
                 let symbol = self.get_symbol_of_declaration(element);
-                let name = symbol.name();
-                let name_type = self
-                    .value_symbol_links
-                    .get_by_id(symbol)
-                    .name_type;
-                return self.get_type_of_property_of_contextual_type_ex(t, &name, name_type);
+                let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
+                return self.get_type_of_property_of_contextual_type_ex(
+                    t,
+                    symbol.name(),
+                    name_type,
+                );
             }
             if has_dynamic_name(element) {
                 let name = get_name_of_declaration(element);
@@ -347,11 +347,9 @@ impl Checker {
                 }
                 if spread_type.is_some() && self.is_tuple_type(spread_type) {
                     let element_types = self.get_element_types(spread_type);
+                    let element_infos = spread_type.target_tuple_type().element_infos();
                     for (i, t) in element_types.into_iter().enumerate() {
-                        let flags = spread_type.target_tuple_type().element_infos()[i].flags();
-                        let labeled_declaration = spread_type.target_tuple_type().element_infos()
-                            [i]
-                            .labeled_declaration();
+                        let flags = element_infos[i].flags();
                         let mut synthetic_type = t;
                         if flags.intersects(ElementFlags::REST) {
                             synthetic_type = self.create_array_type(t);
@@ -360,7 +358,7 @@ impl Checker {
                             arg,
                             synthetic_type,
                             flags.intersects(ElementFlags::VARIABLE),
-                            labeled_declaration,
+                            element_infos[i].labeled_declaration(),
                         );
                         effective_args.push(synthetic_arg);
                     }
@@ -1032,9 +1030,9 @@ impl Checker {
         self.new_signature(
             SignatureFlags::NONE,
             decl,
-            type_parameters,
+            self.list(type_parameters),
             this_parameter,
-            parameters,
+            self.list(parameters),
             return_type,
             TypePredicateId::NIL,
             parameters.len() as i32,
@@ -1103,8 +1101,7 @@ impl Checker {
                     let mut types: Vec<TypeId> = Vec::new();
                     let mut index_info_candidates: Vec<TypeId> = Vec::new();
                     let mut ignore_index_infos = false;
-                    for i in 0..t.types().len() {
-                        let constituent_type = c.type_at(t, i);
+                    for constituent_type in t.types() {
                         if !constituent_type.flags().intersects(TypeFlags::OBJECT) {
                             continue;
                         }
@@ -1213,30 +1210,22 @@ impl Checker {
         if t.flags().intersects(TypeFlags::CONDITIONAL) {
             let true_type = self.get_true_type_from_conditional_type(t);
             let reduced_true_type = self.get_reduced_type(true_type);
-            if !reduced_true_type
-                .flags()
-                .intersects(TypeFlags::NEVER)
-            {
+            if !reduced_true_type.flags().intersects(TypeFlags::NEVER) {
                 return false;
             }
             let false_type = self.get_false_type_from_conditional_type(t);
-            let check_type = t.as_conditional_type().check_type();
             if self.get_actual_type_variable(false_type)
-                != self.get_actual_type_variable(check_type)
+                != self.get_actual_type_variable(t.check_type())
             {
                 return false;
             }
-            let extends_type = t.as_conditional_type().extends_type();
-            return self.is_type_assignable_to(property_name_type, extends_type);
+            return self.is_type_assignable_to(property_name_type, t.extends_type());
         }
         if t.flags().intersects(TypeFlags::INTERSECTION) {
-            for i in 0..t.types().len() {
-                let t = self.type_at(t, i);
-                if self.is_excluded_mapped_property_name(t, property_name_type) {
-                    return true;
-                }
-            }
-            return false;
+            return t
+                .types()
+                .into_iter()
+                .any(|t| self.is_excluded_mapped_property_name(t, property_name_type));
         }
         false
     }
@@ -1270,10 +1259,9 @@ impl Checker {
             && is_numeric_literal_name(name)
             && crate::jsnum::from_string(name) >= Number::new(0.0)
         {
-            let fixed_length = t.target_tuple_type().fixed_length();
             let rest_type = self.get_element_type_of_slice_of_tuple_type(
                 t,
-                fixed_length,
+                t.target_tuple_type().fixed_length(),
                 0,     /*endSkipCount*/
                 false, /*writing*/
                 true,  /*noReductions*/
@@ -1297,10 +1285,7 @@ impl Checker {
     // Go: checker/checker.go:31307 isCircularMappedProperty
     pub fn is_circular_mapped_property(&mut self, symbol: SymbolId) -> bool {
         if symbol.check_flags().intersects(CheckFlags::MAPPED) {
-            let resolved_type = self
-                .value_symbol_links
-                .get_by_id(symbol)
-                .resolved_type;
+            let resolved_type = self.value_symbol_links.get_by_id(symbol).resolved_type;
             return resolved_type.is_nil()
                 && self.find_resolution_cycle_start_index(
                     TypeSystemEntity::Symbol(symbol),
@@ -1365,8 +1350,7 @@ impl Checker {
                 && is_object_literal_expression(node)
             {
                 return self.discriminate_contextual_type_by_object_members(node, apparent_type);
-            } else if apparent_type.flags().intersects(TypeFlags::UNION)
-                && is_jsx_attributes(node)
+            } else if apparent_type.flags().intersects(TypeFlags::UNION) && is_jsx_attributes(node)
             {
                 return self.discriminate_contextual_type_by_jsx_attributes(node, apparent_type);
             } else {
@@ -1393,7 +1377,7 @@ impl Discriminator for ObjectLiteralDiscriminator {
     }
 
     // Go: checker/checker.go:31367 ObjectLiteralDiscriminator.name
-    fn name(&self, c: &Checker, index: i32) -> Name {
+    fn name(&self, _c: &Checker, index: i32) -> Name {
         let index = index as usize;
         if index < self.props.len() {
             return self.props[index].symbol().name();
@@ -1420,12 +1404,10 @@ impl Discriminator for ObjectLiteralDiscriminator {
         } else {
             prop_type = c.undefined_type;
         }
-        for &s in prop_type.distributed().iter() {
-            if c.is_type_assignable_to(s, t) {
-                return true;
-            }
-        }
-        false
+        prop_type
+            .distributed()
+            .into_iter()
+            .any(|s| c.is_type_assignable_to(s, t))
     }
 }
 
@@ -1454,12 +1436,16 @@ impl Checker {
                 let keep = if symbol.is_nil() {
                     false
                 } else if is_property_assignment(p) {
-                    let name = symbol.name();
                     self.is_possibly_discriminant_value(p.initializer())
-                        && self.is_discriminant_property_key(contextual_type, TableKey::Name(&name))
+                        && self.is_discriminant_property_key(
+                            contextual_type,
+                            TableKey::Name(symbol.name()),
+                        )
                 } else if is_shorthand_property_assignment(p) {
-                    let name = symbol.name();
-                    self.is_discriminant_property_key(contextual_type, TableKey::Name(&name))
+                    self.is_discriminant_property_key(
+                        contextual_type,
+                        TableKey::Name(symbol.name()),
+                    )
                 } else {
                     false
                 };
@@ -1470,10 +1456,9 @@ impl Checker {
             let mut discriminant_members: Vec<SymbolId> = Vec::new();
             let node_members = node.symbol().members();
             for s in self.get_properties_of_type(contextual_type) {
-                let name = s.name();
                 if s.flags().intersects(SymbolFlags::OPTIONAL)
-                    && node_members.get(&name).is_nil()
-                    && self.is_discriminant_property_key(contextual_type, TableKey::Name(&name))
+                    && node_members.get(s.name()).is_nil()
+                    && self.is_discriminant_property_key(contextual_type, TableKey::Name(s.name()))
                 {
                     discriminant_members.push(s);
                 }
@@ -1594,10 +1579,8 @@ impl Checker {
                     if !t.flags().intersects(TypeFlags::ANY_OR_UNKNOWN) {
                         if t.flags().intersects(TypeFlags::UNION) {
                             let types = t.types();
-                            let (regular_false_type, regular_true_type) =
-                                (self.regular_false_type, self.regular_true_type);
-                            if self.contains_type(&types, regular_false_type)
-                                && self.contains_type(&types, regular_true_type)
+                            if self.contains_type(&types, self.regular_false_type)
+                                && self.contains_type(&types, self.regular_true_type)
                             {
                                 return self.filter_type(t, &mut |c: &mut Checker, t: TypeId| {
                                     t != c.regular_false_type && t != c.regular_true_type

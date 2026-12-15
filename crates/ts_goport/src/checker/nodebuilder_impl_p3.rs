@@ -147,11 +147,7 @@ impl Checker {
             declaration = symbol.value_declaration();
             if declaration.is_nil() {
                 // TODO: prefer annotated declarations like in strada (but does this ever even matter in practice? All callers should supply a declaration!)
-                declaration = symbol
-                    .declarations()
-                    .first()
-                    .copied()
-                    .unwrap_or(Node::NIL);
+                declaration = symbol.declarations().first().copied().unwrap_or(Node::NIL);
             }
         }
         if symbol.is_nil() {
@@ -235,9 +231,7 @@ impl Checker {
             && (is_accessor(declaration)
                 || (has_inferred_type(declaration)
                     && !node_is_synthesized(declaration)
-                    && !t
-                        .object_flags()
-                        .intersects(ObjectFlags::REQUIRES_WIDENING)))
+                    && !t.object_flags().intersects(ObjectFlags::REQUIRES_WIDENING)))
         {
             let mut remove = None;
             if symbol.is_some() {
@@ -530,26 +524,13 @@ impl Checker {
                 return nb_e(b).factory().deep_clone_node(decl_name);
             }
         }
-        // PERF: printfast1. Go ranges over `symbol.Declarations`; the port
-        // reads it by index, with no copy of the slice. Go `range` reads the
-        // length once, as `count` does here.
-        let count = symbol.declarations().len();
-        let mut string_named = count != 0;
-        for i in 0..count {
-            let d = symbol.declarations()[i];
-            if !self.is_string_named(b, d) {
-                string_named = false;
-                break;
-            }
-        }
-        let mut single_quote = count != 0;
-        for i in 0..count {
-            let d = symbol.declarations()[i];
-            if !self.is_single_quoted_string_named(b, d) {
-                single_quote = false;
-                break;
-            }
-        }
+        let declarations = symbol.declarations();
+        let string_named =
+            !declarations.is_empty() && declarations.iter().all(|&d| self.is_string_named(b, d));
+        let single_quote = !declarations.is_empty()
+            && declarations
+                .iter()
+                .all(|&d| self.is_single_quoted_string_named(b, d));
         let is_method = symbol.flags().intersects(SymbolFlags::METHOD);
         let from_name_type = self.get_property_name_node_for_symbol_from_name_type(
             b,
@@ -638,9 +619,9 @@ impl Checker {
             .flags()
             .intersects(TypeFlags::STRING_OR_NUMBER_LITERAL)
         {
-            let name = match &name_type.as_literal_type().literal_value() {
+            let name = match name_type.as_literal_type().literal_value() {
                 Some(LiteralValue::Number(n)) => n.to_string(),
-                Some(LiteralValue::String(s)) => s.clone(),
+                Some(LiteralValue::String(s)) => s.to_string(),
                 _ => String::new(),
             };
             if !is_identifier_text(&name, LanguageVariant::STANDARD)
@@ -671,15 +652,12 @@ impl Checker {
                 symbol,
             );
         }
-        if name_type
-            .flags()
-            .intersects(TypeFlags::UNIQUE_ES_SYMBOL)
-        {
+        if name_type.flags().intersects(TypeFlags::UNIQUE_ES_SYMBOL) {
             // PORT: Go `nameType.AsUniqueESSymbolType().symbol` is the embedded `Type.symbol`.
-            let unique_symbol = name_type.symbol();
             // The reference was tracked in the destination scope by trackComputedName.
             // Reconstructing its spelling in the source scope must not paint that scope's declarations visible.
-            let expression = self.symbol_to_expression_worker(b, unique_symbol, SymbolFlags::VALUE);
+            let expression =
+                self.symbol_to_expression_worker(b, name_type.symbol(), SymbolFlags::VALUE);
             return f.new_computed_property_name(expression);
         }
         Node::NIL
@@ -768,28 +746,18 @@ impl Checker {
 
         let e = nb_e(b);
         let f = e.factory();
-        if property_symbol
-            .flags()
-            .intersects(SymbolFlags::ACCESSOR)
-        {
+        if property_symbol.flags().intersects(SymbolFlags::ACCESSOR) {
             let write_type = self.get_write_type_of_symbol(property_symbol);
             if !self.is_error_type(property_type) && !self.is_error_type(write_type) {
-                let prop_declaration = get_declaration_of_kind(
-                    property_symbol,
-                    SyntaxKind::PropertyDeclaration,
-                );
+                let prop_declaration =
+                    get_declaration_of_kind(property_symbol, SyntaxKind::PropertyDeclaration);
                 let parent = property_symbol.parent();
                 let parent_is_class =
                     parent.is_some() && parent.flags().intersects(SymbolFlags::CLASS);
                 if property_type != write_type || parent_is_class && prop_declaration.is_nil() {
-                    let symbol_mapper = self
-                        .value_symbol_links
-                        .get_by_id(property_symbol)
-                        .mapper;
-                    let getter_declaration = get_declaration_of_kind(
-                        property_symbol,
-                        SyntaxKind::GetAccessor,
-                    );
+                    let symbol_mapper = self.value_symbol_links.get_by_id(property_symbol).mapper;
+                    let getter_declaration =
+                        get_declaration_of_kind(property_symbol, SyntaxKind::GetAccessor);
                     if getter_declaration.is_some() {
                         let mut getter_signature =
                             self.get_signature_from_declaration(getter_declaration);
@@ -809,10 +777,8 @@ impl Checker {
                         self.set_comment_range(b, getter, getter_declaration);
                         type_elements.push(getter);
                     }
-                    let setter_declaration = get_declaration_of_kind(
-                        property_symbol,
-                        SyntaxKind::SetAccessor,
-                    );
+                    let setter_declaration =
+                        get_declaration_of_kind(property_symbol, SyntaxKind::SetAccessor);
                     if setter_declaration.is_some() {
                         let mut setter_signature =
                             self.get_signature_from_declaration(setter_declaration);
@@ -843,9 +809,9 @@ impl Checker {
                     let fake_getter_signature = self.new_signature(
                         SignatureFlags::NONE,
                         Node::NIL,
-                        &[],
+                        List::NIL,
                         SymbolId::NIL,
-                        &[],
+                        List::NIL,
                         property_type,
                         TypePredicateId::NIL,
                         0,
@@ -867,14 +833,13 @@ impl Checker {
                     self.value_symbol_links
                         .get_by_id(setter_param)
                         .resolved_type = write_type;
-                    let void_type = self.void_type;
                     let fake_setter_signature = self.new_signature(
                         SignatureFlags::NONE,
                         Node::NIL,
-                        &[],
+                        List::NIL,
                         SymbolId::NIL,
-                        &[setter_param],
-                        void_type,
+                        self.list(&[setter_param]),
+                        self.void_type,
                         TypePredicateId::NIL,
                         0,
                     );
@@ -893,10 +858,7 @@ impl Checker {
             }
         }
 
-        let optional_token = if property_symbol
-            .flags()
-            .intersects(SymbolFlags::OPTIONAL)
-        {
+        let optional_token = if property_symbol.flags().intersects(SymbolFlags::OPTIONAL) {
             f.new_token(SyntaxKind::QuestionToken)
         } else {
             Node::NIL
@@ -911,7 +873,7 @@ impl Checker {
                 !t.flags().intersects(TypeFlags::UNDEFINED)
             });
             let signatures = self.get_signatures_of_type(filtered, SignatureKind::CALL);
-            for &signature in &signatures {
+            for signature in signatures {
                 let method_declaration = self.signature_to_signature_declaration_helper(
                     b,
                     signature,
@@ -973,16 +935,13 @@ impl Checker {
             Node::NIL,
         );
 
-        let value_declaration = property_symbol.value_declaration();
-        self.set_comment_range(b, property_signature, value_declaration);
+        self.set_comment_range(b, property_signature, property_symbol.value_declaration());
         type_elements.push(property_signature);
 
         type_elements
     }
 
-    // PORT: Go takes the `*StructuredType` returned by
-    // `resolveStructuredTypeMembers`. Here the caller passes the resolved
-    // type's `TypeId` and the members are read from it.
+    /// `resolved_type` is the result of `resolve_structured_type_members`.
     // Go: checker/nodebuilderimpl.go:2735 createTypeNodesFromResolvedType
     pub fn create_type_nodes_from_resolved_type(
         &mut self,
@@ -1009,17 +968,8 @@ impl Checker {
                 Node::NIL,
             )]);
         }
-        let (call_signatures, construct_signatures, index_infos, properties) = {
-            let resolved = self.resolve_structured_type_members(resolved_type);
-            (
-                resolved.call_signatures().to_vec(),
-                resolved.construct_signatures().to_vec(),
-                resolved.index_infos_list(),
-                resolved.properties.clone(),
-            )
-        };
         let mut type_elements: Vec<Node> = Vec::new();
-        for signature in call_signatures {
+        for signature in resolved_type.call_signatures() {
             type_elements.push(self.signature_to_signature_declaration_helper(
                 b,
                 signature,
@@ -1027,11 +977,8 @@ impl Checker {
                 None,
             ));
         }
-        for signature in construct_signatures {
-            if signature
-                .flags()
-                .intersects(SignatureFlags::ABSTRACT)
-            {
+        for signature in resolved_type.construct_signatures() {
+            if signature.flags().intersects(SignatureFlags::ABSTRACT) {
                 continue;
             }
             type_elements.push(self.signature_to_signature_declaration_helper(
@@ -1041,7 +988,7 @@ impl Checker {
                 None,
             ));
         }
-        for info in index_infos {
+        for info in resolved_type.index_infos() {
             // ts#64558 (Go N' nodebuilderimpl.go:2742): the placeholder is
             // made (and adds to approximateLength) only for a reverse mapped
             // type in display.
@@ -1061,16 +1008,15 @@ impl Checker {
             type_elements.extend(nodes);
         }
 
+        let properties = resolved_type.properties();
         if properties.is_empty() {
             return f.new_node_list(&type_elements);
         }
 
         let mut i = 0usize;
-        for &property_symbol in &properties {
+        for property_symbol in properties {
             if nb_ctx(b, |c| is_expanding(c))
-                && property_symbol
-                    .flags()
-                    .intersects(SymbolFlags::PROTOTYPE)
+                && property_symbol.flags().intersects(SymbolFlags::PROTOTYPE)
             {
                 continue;
             }
@@ -1079,10 +1025,7 @@ impl Checker {
                 c.flags
                     .intersects(NodeBuilderFlags::WRITE_CLASS_EXPRESSION_AS_TYPE_LITERAL)
             }) {
-                if property_symbol
-                    .flags()
-                    .intersects(SymbolFlags::PROTOTYPE)
-                {
+                if property_symbol.flags().intersects(SymbolFlags::PROTOTYPE) {
                     continue;
                 }
                 // PORT: a private name holds the key of its class, where Go's
@@ -1158,15 +1101,11 @@ impl Checker {
             return self.create_mapped_type_node_from_type(b, t);
         }
 
-        let (call_sigs, ctor_sigs, properties, index_info_count) = {
-            let resolved = self.resolve_structured_type_members(t);
-            (
-                resolved.call_signatures().to_vec(),
-                resolved.construct_signatures().to_vec(),
-                resolved.properties.clone(),
-                resolved.index_infos().len(),
-            )
-        };
+        let resolved = self.resolve_structured_type_members(t);
+        let call_sigs = resolved.call_signatures();
+        let ctor_sigs = resolved.construct_signatures();
+        let properties = resolved.properties();
+        let index_info_count = resolved.index_infos().len();
         let e = nb_e(b);
         let f = e.factory();
         if properties.is_empty() && index_info_count == 0 {
@@ -1201,13 +1140,8 @@ impl Checker {
         }
 
         let abstract_signatures: Vec<SignatureId> = ctor_sigs
-            .iter()
-            .copied()
-            .filter(|&signature| {
-                signature
-                    .flags()
-                    .intersects(SignatureFlags::ABSTRACT)
-            })
+            .into_iter()
+            .filter(|signature| signature.flags().intersects(SignatureFlags::ABSTRACT))
             .collect();
         if !abstract_signatures.is_empty() {
             let mut types: Vec<TypeId> = abstract_signatures
@@ -1235,8 +1169,9 @@ impl Checker {
             // and not `(abstract new () => {}) & {}`
             if type_element_count != 0 {
                 // create a copy of the object type without any abstract construct signatures.
-                // PORT: Go passes the resolved `*StructuredType`; here it is `t`.
-                types.push(self.get_resolved_type_without_abstract_construct_signatures(b, t));
+                types.push(
+                    self.get_resolved_type_without_abstract_construct_signatures(b, resolved),
+                );
             }
             let intersection = self.get_intersection_type(&types);
             return self.type_to_type_node(b, intersection);
@@ -1246,7 +1181,7 @@ impl Checker {
         nb_ctx_mut(b, |c| {
             c.flags = c.flags | NodeBuilderFlags::IN_OBJECT_TYPE_LITERAL
         });
-        let members = self.create_type_nodes_from_resolved_type(b, t);
+        let members = self.create_type_nodes_from_resolved_type(b, resolved);
         restore_flags();
         let type_literal_node = f.new_type_literal_node(members);
         nb_ctx_mut(b, |c| c.approximate_length += 2);
@@ -1296,7 +1231,7 @@ impl Checker {
         if symbol.flags().intersects(SymbolFlags::METHOD)
             && is_identifier_text(&symbol.name(), LanguageVariant::STANDARD)
         {
-            for &declaration in &declarations {
+            for declaration in declarations {
                 if is_static(declaration)
                     && !self.is_late_bindable_index_signature(get_name_of_declaration(declaration))
                 {
@@ -1311,7 +1246,7 @@ impl Checker {
             if symbol.parent().is_some() {
                 is_non_local_function_symbol = true;
             } else {
-                for &declaration in &declarations {
+                for declaration in declarations {
                     let parent_kind = declaration.parent().kind();
                     if parent_kind == SyntaxKind::SourceFile
                         || parent_kind == SyntaxKind::ModuleBlock
@@ -1420,7 +1355,6 @@ impl Checker {
         force_class_expansion: bool,
         force_expansion: bool,
     ) -> Node {
-        let type_id = t.id();
         let symbol = t.symbol();
         if symbol.is_some() {
             let is_instantiation_expression_type = t
@@ -1443,10 +1377,10 @@ impl Checker {
                     // fallback re-enters typeToTypeNode with the very same instantiation type, which would
                     // in turn try to reuse the same node again. Mark the type as visited around the reuse
                     // attempt so the inner recursion bottoms out via the visitedTypes guard below.
-                    if nb_ctx(b, |c| c.visited_types.contains(&type_id)) {
+                    if nb_ctx(b, |c| c.visited_types.contains(&t)) {
                         return self.create_cyclic_structure_placeholder(b);
                     }
-                    nb_ctx_mut(b, |c| c.visited_types.insert(type_id));
+                    nb_ctx_mut(b, |c| c.visited_types.insert(t));
                     let type_node = self.try_reuse_existing_non_parameter_type_node(
                         b,
                         existing,
@@ -1454,12 +1388,12 @@ impl Checker {
                         Node::NIL,
                         TypeId::NIL,
                     );
-                    nb_ctx_mut(b, |c| c.visited_types.remove(&type_id));
+                    nb_ctx_mut(b, |c| c.visited_types.remove(&t));
                     if type_node.is_some() {
                         return type_node;
                     }
                 }
-                if nb_ctx(b, |c| c.visited_types.contains(&type_id)) {
+                if nb_ctx(b, |c| c.visited_types.contains(&t)) {
                     return self.create_cyclic_structure_placeholder(b);
                 }
                 return self.visit_and_transform_type(
@@ -1485,7 +1419,7 @@ impl Checker {
                 force_class_expansion,
                 is_instance_type,
                 symbol,
-                type_id,
+                t,
             );
             if ok {
                 if self.should_expand_type(b, t, false /*isAlias*/) {
@@ -1499,7 +1433,7 @@ impl Checker {
                     );
                 }
             }
-            if nb_ctx(b, |c| c.visited_types.contains(&type_id)) {
+            if nb_ctx(b, |c| c.visited_types.contains(&t)) {
                 // If type is an anonymous type literal in a type alias declaration, use type alias name
                 let type_alias = self.get_type_alias_for_type_literal(t);
                 if type_alias.is_some() {
@@ -1511,16 +1445,14 @@ impl Checker {
             } else {
                 self.visit_and_transform_type(b, t, Checker::create_type_node_from_object_type)
             }
-        } else if t
-            .object_flags()
-            .intersects(ObjectFlags::REVERSE_MAPPED)
+        } else if t.object_flags().intersects(ObjectFlags::REVERSE_MAPPED)
             && !nb_ctx(b, |c| {
                 c.flags
                     .intersects(NodeBuilderFlags::ALLOW_ANONYMOUS_IDENTIFIER)
             })
         {
             // ts#64558 (Go N' nodebuilderimpl.go:2979)
-            if nb_ctx(b, |c| c.visited_types.contains(&type_id)) {
+            if nb_ctx(b, |c| c.visited_types.contains(&t)) {
                 return self.create_cyclic_structure_placeholder(b);
             }
             self.visit_and_transform_type(b, t, Checker::create_type_node_from_object_type)
@@ -1564,8 +1496,7 @@ impl Checker {
         t: TypeId,
     ) -> Node {
         if t.flags().intersects(TypeFlags::UNION) {
-            let id = t.id();
-            if nb_ctx(b, |c| c.visited_types.contains(&id)) {
+            if nb_ctx(b, |c| c.visited_types.contains(&t)) {
                 return self.create_cyclic_structure_placeholder(b);
             }
             return self.visit_and_transform_type(b, t, Checker::type_to_type_node);
@@ -1592,16 +1523,13 @@ impl Checker {
     pub fn conditional_type_to_type_node(
         &mut self,
         b: &Rc<RefCell<NodeBuilderImpl>>,
-        t_: TypeId,
+        t: TypeId,
     ) -> Node {
         if self.check_truncation_length(b) {
             return self.create_elided_information_placeholder(b);
         }
-        let (check_type, extends_type, mapper, root) = {
-            let t = t_.as_conditional_type();
-            (t.check_type(), t.extends_type(), t.mapper(), t.root())
-        };
-        let check_type_node = self.type_to_type_node(b, check_type);
+        let root = t.as_conditional_type().root();
+        let check_type_node = self.type_to_type_node(b, t.check_type());
         nb_ctx_mut(b, |c| c.approximate_length += 15);
         let e = nb_e(b);
         let f = e.factory();
@@ -1609,9 +1537,7 @@ impl Checker {
             c.flags
                 .intersects(NodeBuilderFlags::GENERATE_NAMES_FOR_SHADOWED_TYPE_PARAMS)
         }) && root.is_distributive()
-            && !check_type
-                .flags()
-                .intersects(TypeFlags::TYPE_PARAMETER)
+            && !t.check_type().flags().intersects(TypeFlags::TYPE_PARAMETER)
         {
             let new_param_symbol =
                 self.new_symbol(SymbolFlags::TYPE_PARAMETER, "T" /* as __String */);
@@ -1620,25 +1546,18 @@ impl Checker {
             let new_type_variable = f.new_type_reference_node(name, NodeList::NIL);
             nb_ctx_mut(b, |c| c.approximate_length += 37);
             // 15 each for two added conditionals, 7 for an added infer type
-            let (root_check_type, root_extends_type, root_node, root_infer_type_parameters) = {
-                let r = root;
-                (
-                    r.check_type(),
-                    r.extends_type(),
-                    r.node(),
-                    r.infer_type_parameters(),
-                )
-            };
-            let new_mapper = self.prepend_type_mapping(root_check_type, new_param, mapper);
-            let save_infer_type_parameters = nb_ctx(b, |c| c.infer_type_parameters.clone());
-            nb_ctx_mut(b, |c| c.infer_type_parameters = root_infer_type_parameters);
-            let instantiated_extends = self.instantiate_type(root_extends_type, new_mapper);
+            let new_mapper = self.prepend_type_mapping(root.check_type(), new_param, t.mapper());
+            let save_infer_type_parameters = nb_ctx(b, |c| c.infer_type_parameters);
+            nb_ctx_mut(b, |c| {
+                c.infer_type_parameters = root.infer_type_parameters()
+            });
+            let instantiated_extends = self.instantiate_type(root.extends_type(), new_mapper);
             let extends_type_node = self.type_to_type_node(b, instantiated_extends);
             nb_ctx_mut(b, |c| c.infer_type_parameters = save_infer_type_parameters);
-            let true_type = self.nb_get_type_from_type_node(b, root_node.true_type(), false);
+            let true_type = self.nb_get_type_from_type_node(b, root.node().true_type(), false);
             let true_type = self.instantiate_type(true_type, new_mapper);
             let true_type_node = self.type_to_type_node_or_circularity_elision(b, true_type);
-            let false_type = self.nb_get_type_from_type_node(b, root_node.false_type(), false);
+            let false_type = self.nb_get_type_from_type_node(b, root.node().false_type(), false);
             let false_type = self.instantiate_type(false_type, new_mapper);
             let false_type_node = self.type_to_type_node_or_circularity_elision(b, false_type);
 
@@ -1680,14 +1599,15 @@ impl Checker {
                 f.new_keyword_type_node(SyntaxKind::NeverKeyword),
             );
         }
-        let save_infer_type_parameters = nb_ctx(b, |c| c.infer_type_parameters.clone());
-        let root_infer_type_parameters = root.infer_type_parameters();
-        nb_ctx_mut(b, |c| c.infer_type_parameters = root_infer_type_parameters);
-        let extends_type_node = self.type_to_type_node(b, extends_type);
+        let save_infer_type_parameters = nb_ctx(b, |c| c.infer_type_parameters);
+        nb_ctx_mut(b, |c| {
+            c.infer_type_parameters = root.infer_type_parameters()
+        });
+        let extends_type_node = self.type_to_type_node(b, t.extends_type());
         nb_ctx_mut(b, |c| c.infer_type_parameters = save_infer_type_parameters);
-        let true_type = self.get_true_type_from_conditional_type(t_);
+        let true_type = self.get_true_type_from_conditional_type(t);
         let true_type_node = self.type_to_type_node_or_circularity_elision(b, true_type);
-        let false_type = self.get_false_type_from_conditional_type(t_);
+        let false_type = self.get_false_type_from_conditional_type(t);
         let false_type_node = self.type_to_type_node_or_circularity_elision(b, false_type);
         f.new_conditional_type_node(
             check_type_node,
@@ -1697,17 +1617,13 @@ impl Checker {
         )
     }
 
-    // PORT: Go takes `*TypeParameter`; here the type parameter's `TypeId`.
     // Go: checker/nodebuilderimpl.go:3084 getParentSymbolOfTypeParameter
     pub fn get_parent_symbol_of_type_parameter(
         &mut self,
         _b: &Rc<RefCell<NodeBuilderImpl>>,
         type_parameter: TypeId,
     ) -> SymbolId {
-        let tp = get_declaration_of_kind(
-            type_parameter.symbol(),
-            SyntaxKind::TypeParameter,
-        );
+        let tp = get_declaration_of_kind(type_parameter.symbol(), SyntaxKind::TypeParameter);
         // !!! JSDoc support
         // if ast.IsJSDocTemplateTag(tp.Parent) {
         // 	host = getEffectiveContainerForJSDocTemplateTag(tp.Parent)
@@ -1742,8 +1658,7 @@ impl Checker {
                 } else {
                     "ReadonlyArray"
                 };
-                let target_symbol = target.symbol();
-                let type_name = self.nb_new_identifier(b, name, target_symbol);
+                let type_name = self.nb_new_identifier(b, name, target.symbol());
                 return f
                     .new_type_reference_node(type_name, f.new_node_list(&[type_argument_node]));
             }
@@ -1756,9 +1671,8 @@ impl Checker {
             }
         } else {
             debug_assert!(target.object_flags().intersects(ObjectFlags::TUPLE));
-            let element_infos: Vec<TupleElementInfo> =
-                target.as_tuple_type().element_infos();
-            let readonly = target.as_tuple_type().readonly();
+            let element_infos = target.as_tuple_type().element_infos();
+            let readonly = target.is_readonly();
             for (i, arg) in type_arguments.iter_mut().enumerate() {
                 let mut is_optional = false;
                 if i < element_infos.len() {
@@ -1855,10 +1769,8 @@ impl Checker {
         b: &Rc<RefCell<NodeBuilderImpl>>,
         t: TypeId,
     ) -> Node {
-        let mut type_arguments: Vec<TypeId> = self.get_type_arguments(t).to_vec();
+        let type_arguments = self.get_type_arguments(t);
         let target = t.target();
-        let e = nb_e(b);
-        let f = e.factory();
         if nb_ctx(b, |c| {
             c.flags
                 .intersects(NodeBuilderFlags::WRITE_CLASS_EXPRESSION_AS_TYPE_LITERAL)
@@ -1866,16 +1778,12 @@ impl Checker {
             let value_declaration = t.symbol().value_declaration();
             value_declaration.is_some() && is_class_like(value_declaration)
         } && {
-            let symbol = t.symbol();
             let enclosing_declaration = nb_ctx(b, |c| c.enclosing_declaration);
-            !self.is_value_symbol_accessible(symbol, enclosing_declaration)
+            !self.is_value_symbol_accessible(t.symbol(), enclosing_declaration)
         } {
             self.create_anonymous_type_node(b, t)
         } else {
-            let outer_type_parameters: Vec<TypeId> = target
-                .as_interface_type()
-                .outer_type_parameters()
-                .to_vec();
+            let outer_type_parameters = target.as_interface_type().outer_type_parameters();
             let mut i = 0usize;
             let mut result_type = Node::NIL;
             // PORT: Go checks `outerTypeParameters != nil`; an empty slice
@@ -1930,14 +1838,13 @@ impl Checker {
             let mut type_argument_nodes = NodeList::NIL;
             if !type_arguments.is_empty() {
                 let mut type_parameter_count = 0usize;
-                let target_type = target.as_interface_type();
                 // PORT: Go `typeParams != nil` (nodebuilderimpl.go:3198 at N').
                 // `TypeParameters()` (types.go:1046) is nil only when
                 // `allTypeParameters` is empty. A class or interface that has only a
                 // `this` type gives an empty slice that is not nil, so Go still runs the
                 // global `Iterable` checks below, and they resolve (create) those types.
-                let has_type_params = !target_type.all_type_parameters().is_empty();
-                let type_params: Vec<TypeId> = target_type.type_parameters().to_vec();
+                let has_type_params = !target.all_type_parameters().is_empty();
+                let type_params = target.type_parameters();
                 if has_type_params {
                     type_parameter_count = type_params.len().min(type_arguments.len());
 
@@ -1992,9 +1899,8 @@ impl Checker {
             nb_ctx_mut(b, |c| {
                 c.flags = c.flags | NodeBuilderFlags::FORBID_INDEXED_ACCESS_SYMBOL_REFERENCES
             });
-            let symbol = t.symbol();
             let final_ref =
-                self.symbol_to_type_node(b, symbol, SymbolFlags::TYPE, type_argument_nodes);
+                self.symbol_to_type_node(b, t.symbol(), SymbolFlags::TYPE, type_argument_nodes);
             restore_flags();
             if result_type.is_nil() {
                 final_ref

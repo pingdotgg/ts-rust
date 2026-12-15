@@ -112,6 +112,18 @@ pub fn can_have_module_specifier(node: Node) -> bool {
 // PORT: both are already ported as `try_get_module_specifier_from_declaration`
 // in checker/extras.rs. This file calls that function.
 
+// Go: checker/nodebuilderimpl.go:1729 getEffectiveParameterDeclaration
+fn get_effective_parameter_declaration(symbol: SymbolId) -> Node {
+    let parameter_declaration = get_declaration_of_kind(symbol, SyntaxKind::Parameter);
+    if parameter_declaration.is_some() {
+        return parameter_declaration;
+    }
+    if !symbol.flags().intersects(SymbolFlags::TRANSIENT) {
+        return get_declaration_of_kind(symbol, SyntaxKind::JsDocParameterTag);
+    }
+    Node::NIL
+}
+
 // Go: checker/nodebuilderimpl.go:2247 hasTypeAnnotation
 pub fn has_type_annotation(declaration: Node) -> bool {
     if declaration.is_nil() || declaration.type_().is_nil() {
@@ -191,9 +203,7 @@ impl Checker {
     ) -> Vec<SymbolId> {
         // Try to get qualified name if the symbol is not a type parameter and there is an enclosing declaration.
         let mut chain: Vec<SymbolId> = Vec::new();
-        let is_type_parameter = symbol
-            .flags()
-            .intersects(SymbolFlags::TYPE_PARAMETER);
+        let is_type_parameter = symbol.flags().intersects(SymbolFlags::TYPE_PARAMETER);
         let (has_enclosing, flags, internal_flags) = {
             let b = b.borrow();
             let ctx = b.ctx.borrow();
@@ -259,10 +269,10 @@ impl Checker {
                 let mut parent_specifiers: Vec<SortedSymbolNamePair> =
                     Vec::with_capacity(parents.len());
                 for parent in parents {
-                    let declarations = parent.declarations();
-                    if declarations
-                        .iter()
-                        .any(|&d| has_non_global_augmentation_external_module_symbol(d))
+                    if parent
+                        .declarations()
+                        .into_iter()
+                        .any(has_non_global_augmentation_external_module_symbol)
                     {
                         let name = self
                             .get_specifier_for_module_symbol(b, parent, ResolutionMode::NONE)
@@ -289,19 +299,16 @@ impl Checker {
                         yield_module_symbol,
                     );
                     if !parent_chain.is_empty() {
-                        let exports = parent.exports();
-                        if exports.is_some() {
-                            let exported = exports.get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
-                            if exported.is_some()
-                                && self
-                                    .get_symbol_if_same_reference(exported, symbol)
-                                    .is_some()
-                            {
-                                // parentChain root _is_ symbol - symbol is a module export=, so it kinda looks like it's own parent
-                                // No need to lookup an alias for the symbol in itself
-                                accessible_symbol_chain = parent_chain;
-                                break;
-                            }
+                        let exported = parent.exports().get(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
+                        if exported.is_some()
+                            && self
+                                .get_symbol_if_same_reference(exported, symbol)
+                                .is_some()
+                        {
+                            // parentChain root _is_ symbol - symbol is a module export=, so it kinda looks like it's own parent
+                            // No need to lookup an alias for the symbol in itself
+                            accessible_symbol_chain = parent_chain;
+                            break;
                         }
                         let mut next_syms = accessible_symbol_chain;
                         if next_syms.is_empty() {
@@ -390,9 +397,8 @@ impl Checker {
 
         let mut file = get_declaration_of_kind(symbol, SyntaxKind::SourceFile);
         if file.is_nil() {
-            let declarations = symbol.declarations();
             let mut equivalent_symbol = SymbolId::NIL;
-            for d in declarations {
+            for d in symbol.declarations() {
                 let s = self.get_file_symbol_if_file_symbol_export_equals_container(d, symbol);
                 if s.is_some() {
                     equivalent_symbol = s;
@@ -400,10 +406,7 @@ impl Checker {
                 }
             }
             if equivalent_symbol.is_some() {
-                file = get_declaration_of_kind(
-                    equivalent_symbol,
-                    SyntaxKind::SourceFile,
-                );
+                file = get_declaration_of_kind(equivalent_symbol, SyntaxKind::SourceFile);
             }
         }
 
@@ -411,8 +414,7 @@ impl Checker {
         if file.is_nil() {
             let declaration = symbol
                 .declarations()
-                .iter()
-                .copied()
+                .into_iter()
                 .find(|&d| is_module_with_string_literal_name(d))
                 .unwrap_or(Node::NIL);
             if declaration.is_some() {
@@ -452,8 +454,7 @@ impl Checker {
                 };
             }
             return ModuleSpecifierResult {
-                specifier: source_file_file_name(get_source_file_of_module(symbol))
-                    .to_string(),
+                specifier: source_file_file_name(get_source_file_of_module(symbol)).to_string(),
                 import_attributes_type: TypeId::NIL,
             };
         }
@@ -659,18 +660,15 @@ impl Checker {
             ); // `"resolution-mode": "value"`
         }
         for property in properties {
-            let name = property.name().as_str().to_string();
+            let name = property.name();
             let property_type = self.get_type_of_symbol(property);
-            if !property_type
-                .flags()
-                .intersects(TypeFlags::STRING_LITERAL)
-            {
+            if !property_type.flags().intersects(TypeFlags::STRING_LITERAL) {
                 continue;
             }
             let value = self.get_string_literal_value(property_type);
             let name_node;
             if is_identifier_text(&name, LanguageVariant::STANDARD) {
-                name_node = f.new_identifier(&name);
+                name_node = f.new_identifier(name);
             } else {
                 name_node = self.nb_new_string_literal(b, &name);
                 nb_add_approximate_length(b, 2);
@@ -780,11 +778,7 @@ impl Checker {
     ) -> bool {
         let enclosing = nb_enclosing_declaration(b);
         let result = self.resolve_name(enclosing, name, SymbolFlags::TYPE, None, false, false);
-        if result.is_some()
-            && result
-                .flags()
-                .intersects(SymbolFlags::TYPE_PARAMETER)
-        {
+        if result.is_some() && result.flags().intersects(SymbolFlags::TYPE_PARAMETER) {
             return result != type_parameter.symbol();
         }
         false
@@ -893,10 +887,7 @@ impl Checker {
     pub fn create_mapped_type_node_from_type(&mut self, b: &Nb, t: TypeId) -> Node {
         debug_assert!(t.flags().intersects(TypeFlags::OBJECT));
         let e = nb_e(b);
-        let (declaration, mapped_mapper) = {
-            let mapped = t.as_mapped_type();
-            (mapped.declaration(), mapped.mapper())
-        };
+        let declaration = t.as_mapped_type().declaration();
         let mut readonly_token = Node::NIL;
         if declaration.readonly_token().is_some() {
             readonly_token = e.factory.new_token(declaration.readonly_token().kind());
@@ -1034,13 +1025,10 @@ impl Checker {
                 raw_constraint_type_from_declaration = self.unknown_type;
             }
             let original_constraint =
-                self.instantiate_type(raw_constraint_type_from_declaration, mapped_mapper);
+                self.instantiate_type(raw_constraint_type_from_declaration, t.mapper());
 
             let mut original_constraint_node = Node::NIL;
-            if !original_constraint
-                .flags()
-                .intersects(TypeFlags::UNKNOWN)
-            {
+            if !original_constraint.flags().intersects(TypeFlags::UNKNOWN) {
                 original_constraint_node = self.type_to_type_node(b, original_constraint);
             }
 
@@ -1097,10 +1085,7 @@ impl Checker {
         predicate: TypePredicateId,
     ) -> Node {
         let e = nb_e(b);
-        let (kind, parameter_name_text, pt) = {
-            let p = predicate;
-            (p.kind(), p.parameter_name(), p.type_())
-        };
+        let kind = predicate.kind();
         let mut asserts_modifier = Node::NIL;
         if kind == TypePredicateKind::ASSERTS_IDENTIFIER || kind == TypePredicateKind::ASSERTS_THIS
         {
@@ -1108,14 +1093,14 @@ impl Checker {
         }
         let parameter_name;
         if kind == TypePredicateKind::IDENTIFIER || kind == TypePredicateKind::ASSERTS_IDENTIFIER {
-            parameter_name = e.factory.new_identifier(parameter_name_text);
+            parameter_name = e.factory.new_identifier(predicate.parameter_name());
             e.add_emit_flags(parameter_name, EmitFlags::NO_ASCII_ESCAPING);
         } else {
             parameter_name = e.factory.new_this_type_node();
         }
         let mut type_node = Node::NIL;
-        if pt.is_some() {
-            type_node = self.type_to_type_node(b, pt);
+        if predicate.type_().is_some() {
+            type_node = self.type_to_type_node(b, predicate.type_());
         }
         e.factory
             .new_type_predicate_node(asserts_modifier, parameter_name, type_node)
@@ -1184,28 +1169,12 @@ impl Checker {
             return results;
         } else if target_flags.intersects(SymbolFlags::FUNCTION) {
             let mut results = Vec::new();
-            let value_declaration = symbol.value_declaration();
-            for param in self.get_type_parameters_from_declaration(value_declaration) {
+            for param in self.get_type_parameters_from_declaration(symbol.value_declaration()) {
                 results.push(self.type_parameter_to_declaration(b, param));
             }
             return results;
         }
         Vec::new()
-    }
-
-    // Go: checker/nodebuilderimpl.go:1729 getEffectiveParameterDeclaration
-    // PORT: a free function in Go. It reads symbols, so it is a `&self`
-    // Checker method here.
-    pub fn get_effective_parameter_declaration(&self, symbol: SymbolId) -> Node {
-        let parameter_declaration =
-            get_declaration_of_kind(symbol, SyntaxKind::Parameter);
-        if parameter_declaration.is_some() {
-            return parameter_declaration;
-        }
-        if !symbol.flags().intersects(SymbolFlags::TRANSIENT) {
-            return get_declaration_of_kind(symbol, SyntaxKind::JsDocParameterTag);
-        }
-        Node::NIL
     }
 
     // Go: checker/nodebuilderimpl.go:1740 symbolToParameterDeclaration
@@ -1215,7 +1184,7 @@ impl Checker {
         parameter_symbol: SymbolId,
         preserve_modifier_flags: bool,
     ) -> Node {
-        let parameter_declaration = self.get_effective_parameter_declaration(parameter_symbol);
+        let parameter_declaration = get_effective_parameter_declaration(parameter_symbol);
 
         let parameter_type = self.get_type_of_symbol(parameter_symbol);
         let parameter_type_node = self.serialize_type_for_declaration(
@@ -1283,8 +1252,7 @@ impl Checker {
         parameter_declaration: Node,
     ) -> Node {
         if parameter_declaration.is_nil() || parameter_declaration.name().is_nil() {
-            let name = parameter_symbol.name();
-            return self.nb_new_identifier(b, &name, parameter_symbol);
+            return self.nb_new_identifier(b, &parameter_symbol.name(), parameter_symbol);
         }
 
         let name = parameter_declaration.name();
@@ -1403,10 +1371,7 @@ impl Checker {
         type_predicate: TypePredicateId,
     ) -> Node {
         let e = nb_e(b);
-        let (kind, parameter_name_text, pt) = {
-            let p = type_predicate;
-            (p.kind(), p.parameter_name(), p.type_())
-        };
+        let kind = type_predicate.kind();
         let asserts_modifier = if kind == TypePredicateKind::ASSERTS_THIS
             || kind == TypePredicateKind::ASSERTS_IDENTIFIER
         {
@@ -1416,15 +1381,18 @@ impl Checker {
         };
         let parameter_name;
         if kind == TypePredicateKind::IDENTIFIER || kind == TypePredicateKind::ASSERTS_IDENTIFIER {
-            parameter_name =
-                self.nb_new_identifier(b, &parameter_name_text, SymbolId::NIL /*symbol*/);
+            parameter_name = self.nb_new_identifier(
+                b,
+                &type_predicate.parameter_name(),
+                SymbolId::NIL, /*symbol*/
+            );
             e.set_emit_flags(parameter_name, EmitFlags::NO_ASCII_ESCAPING);
         } else {
             parameter_name = e.factory.new_this_type_node();
         }
         let mut type_node = Node::NIL;
-        if pt.is_some() {
-            type_node = self.type_to_type_node(b, pt);
+        if type_predicate.type_().is_some() {
+            type_node = self.type_to_type_node(b, type_predicate.type_());
         }
         e.factory
             .new_type_predicate_node(asserts_modifier, parameter_name, type_node)
@@ -1444,32 +1412,17 @@ impl Checker {
         nb_add_approximate_length(b, 3);
         // Usually a signature contributes a few more characters than this, but 3 is the minimum
 
-        let (sig_target, sig_mapper, sig_type_parameters, sig_parameters, sig_flags) = {
-            let s = signature;
-            (
-                s.target(),
-                s.mapper(),
-                s.type_parameters(),
-                s.parameters(),
-                s.flags(),
-            )
-        };
-        let target_type_parameters = if sig_target.is_some() {
-            sig_target.type_parameters()
-        } else {
-            Vec::new()
-        };
         if nb_flags(b).intersects(NodeBuilderFlags::WRITE_TYPE_ARGUMENTS_OF_SIGNATURE)
-            && sig_target.is_some()
-            && sig_mapper.is_some()
-            && !target_type_parameters.is_empty()
+            && signature.target().is_some()
+            && signature.mapper().is_some()
+            && !signature.target().type_parameters().is_empty()
         {
-            for parameter in target_type_parameters {
-                let instantiated = self.instantiate_type(parameter, sig_mapper);
+            for parameter in signature.target().type_parameters() {
+                let instantiated = self.instantiate_type(parameter, signature.mapper());
                 type_parameters.push(self.type_to_type_node(b, instantiated));
             }
         } else {
-            for parameter in sig_type_parameters {
+            for parameter in signature.type_parameters() {
                 type_parameters.push(self.type_parameter_to_declaration(b, parameter));
             }
         }
@@ -1479,17 +1432,16 @@ impl Checker {
         // If the expanded parameter list had a variadic in a non-trailing position, don't expand it
         let has_non_trailing_rest = expanded_params.iter().any(|&p| {
             p != expanded_params[expanded_params.len() - 1]
-                && p
-                    .check_flags()
-                    .intersects(CheckFlags::REST_PARAMETER)
+                && p.check_flags().intersects(CheckFlags::REST_PARAMETER)
         });
-        let source_params = if has_non_trailing_rest {
-            sig_parameters
+        let sig_parameters = signature.parameters();
+        let source_params: &[SymbolId] = if has_non_trailing_rest {
+            &sig_parameters
         } else {
-            expanded_params
+            &expanded_params
         };
         let mut parameters: Vec<Node> = Vec::with_capacity(source_params.len() + 1);
-        for parameter in source_params {
+        for &parameter in source_params {
             parameters.push(self.symbol_to_parameter_declaration(
                 b,
                 parameter,
@@ -1513,7 +1465,9 @@ impl Checker {
         if let Some(options) = options {
             modifiers = options.modifiers.clone();
         }
-        if kind == SyntaxKind::ConstructorType && sig_flags.intersects(SignatureFlags::ABSTRACT) {
+        if kind == SyntaxKind::ConstructorType
+            && signature.flags().intersects(SignatureFlags::ABSTRACT)
+        {
             let flags = modifiers_to_flags(&modifiers);
             modifiers =
                 create_modifiers_from_modifier_flags(flags | ModifierFlags::ABSTRACT, &mut |k| {
@@ -1683,16 +1637,10 @@ impl Checker {
                 )];
             } else if !skip_union_expanding
                 && rest_type.flags().intersects(TypeFlags::UNION)
-                && rest_type
-                    .as_union_type()
-                    .types()
-                    .iter()
-                    .all(|&t| self.is_tuple_type(t))
+                && rest_type.types().iter().all(|&t| self.is_tuple_type(t))
             {
-                let types = rest_type
-                    .as_union_type()
-                    .types();
-                return types
+                return rest_type
+                    .types()
                     .into_iter()
                     .map(|t| {
                         self.get_expanded_parameters_expand_tuple_members(
@@ -1705,7 +1653,7 @@ impl Checker {
                     .collect();
             }
         }
-        vec![sig_parameters]
+        vec![sig_parameters.to_vec()]
     }
 
     // Go: checker/nodebuilderimpl.go:2003 getExpandedParameters.getUniqAssociatedNamesFromTupleType
@@ -1717,12 +1665,12 @@ impl Checker {
         t: TypeId,
         rest_symbol: SymbolId,
     ) -> Vec<String> {
-        let target = t.target();
-        let element_infos = target.as_tuple_type().element_infos();
-        let mut names: Vec<String> = element_infos
-            .iter()
+        let mut names: Vec<String> = t
+            .target_tuple_type()
+            .element_infos()
+            .into_iter()
             .enumerate()
-            .map(|(i, &info)| self.get_tuple_element_label(info, rest_symbol, i as i32))
+            .map(|(i, info)| self.get_tuple_element_label(info, rest_symbol, i as i32))
             .collect();
         if !names.is_empty() {
             let mut duplicates: Vec<usize> = Vec::new();
@@ -1770,13 +1718,12 @@ impl Checker {
         let element_types = self.get_type_arguments(rest_type);
         let associated_names =
             self.get_expanded_parameters_uniq_associated_names(rest_type, rest_symbol);
-        let target = rest_type.target();
+        let element_infos = rest_type.target_tuple_type().element_infos();
         let mut rest_params: Vec<SymbolId> = Vec::with_capacity(element_types.len());
         for (i, &t) in element_types.iter().enumerate() {
             // Lookup the label from the individual tuple passed in before falling back to the signature `rest` parameter name
             // TODO: getTupleElementLabel can no longer fail, investigate if this lack of falliability meaningfully changes output
-            let name = associated_names[i].clone();
-            let flags = target.as_tuple_type().element_infos()[i].flags();
+            let flags = element_infos[i].flags();
             let check_flags = if flags.intersects(ElementFlags::VARIABLE) {
                 CheckFlags::REST_PARAMETER
             } else if flags.intersects(ElementFlags::OPTIONAL) {
@@ -1784,16 +1731,17 @@ impl Checker {
             } else {
                 CheckFlags::NONE
             };
-            let symbol =
-                self.new_symbol_ex(SymbolFlags::FUNCTION_SCOPED_VARIABLE, &name, check_flags);
+            let symbol = self.new_symbol_ex(
+                SymbolFlags::FUNCTION_SCOPED_VARIABLE,
+                &associated_names[i],
+                check_flags,
+            );
             let resolved_type = if flags.intersects(ElementFlags::REST) {
                 self.create_array_type(t)
             } else {
                 t
             };
-            self.value_symbol_links
-                .get_by_id(symbol)
-                .resolved_type = resolved_type;
+            self.value_symbol_links.get_by_id(symbol).resolved_type = resolved_type;
             rest_params.push(symbol);
         }
         let mut result = sig_parameters[0..rest_index].to_vec();
@@ -1803,13 +1751,10 @@ impl Checker {
 
     // Go: checker/nodebuilderimpl.go:2086 tryGetThisParameterDeclaration
     fn try_get_this_parameter_declaration(&mut self, b: &Nb, signature: SignatureId) -> Node {
-        let (this_parameter, declaration) = {
-            let s = signature;
-            (s.this_parameter(), s.declaration())
-        };
-        if this_parameter.is_some() {
-            return self.symbol_to_parameter_declaration(b, this_parameter, false);
+        if signature.this_parameter().is_some() {
+            return self.symbol_to_parameter_declaration(b, signature.this_parameter(), false);
         }
+        let declaration = signature.declaration();
         if declaration.is_some() && is_in_js_file(declaration) {
             // !!! JSDoc Support
             // thisTag := getJSDocThisTag(signature.declaration)
@@ -1957,16 +1902,13 @@ impl Checker {
         index_info: IndexInfoId,
         type_node: Node,
     ) -> Vec<Node> {
-        let (components, is_readonly) = {
-            let info = index_info;
-            (info.components(), info.is_readonly())
-        };
+        let components = index_info.components();
         if !components.is_empty() {
             // Index info is derived from object or class computed property names (plus explicit named members) - we can clone those instead of writing out the result computed index signature
             let mut all_component_computed_names_serializable =
                 nb_enclosing_declaration(b).is_some();
             if all_component_computed_names_serializable {
-                for &c in &components {
+                for c in components {
                     if !self.is_trivially_serializable_computed_name(b, c) {
                         all_component_computed_names_serializable = false;
                         break;
@@ -1993,7 +1935,7 @@ impl Checker {
                         let enclosing = nb_enclosing_declaration(b);
                         self.track_computed_name(b, e.name().expression(), enclosing);
                         let mut mods = ModifierList::NIL;
-                        if is_readonly {
+                        if index_info.is_readonly() {
                             mods = e_ctx.factory.new_modifier_list(&[e_ctx
                                 .factory
                                 .new_modifier(SyntaxKind::ReadonlyKeyword)]);
@@ -2037,12 +1979,8 @@ impl Checker {
         index_info: IndexInfoId,
         mut type_node: Node,
     ) -> Node {
-        let name = self.get_name_from_index_info(index_info);
-        let (key_type, value_type, is_readonly) = {
-            let info = index_info;
-            (info.key_type(), info.value_type(), info.is_readonly())
-        };
-        let indexer_type_node = self.type_to_type_node(b, key_type);
+        let name = get_name_from_index_info(index_info);
+        let indexer_type_node = self.type_to_type_node(b, index_info.key_type());
 
         let name_node = self.nb_new_identifier(b, &name, SymbolId::NIL /*symbol*/);
         let e = nb_e(b);
@@ -2055,20 +1993,20 @@ impl Checker {
             Node::NIL,
         );
         if type_node.is_nil() {
-            if value_type.is_nil() {
+            if index_info.value_type().is_nil() {
                 type_node = e.factory.new_keyword_type_node(SyntaxKind::AnyKeyword);
             } else {
-                type_node = self.type_to_type_node(b, value_type);
+                type_node = self.type_to_type_node(b, index_info.value_type());
             }
         }
-        if value_type.is_nil()
+        if index_info.value_type().is_nil()
             && !nb_flags(b).intersects(NodeBuilderFlags::ALLOW_EMPTY_INDEX_INFO_TYPE)
         {
             b.borrow().ctx.borrow_mut().encountered_error = true;
         }
         nb_add_approximate_length(b, go_len(&name) as i32 + 4);
         let mut modifiers = ModifierList::NIL;
-        if is_readonly {
+        if index_info.is_readonly() {
             nb_add_approximate_length(b, 9);
             modifiers = e
                 .factory

@@ -7,10 +7,6 @@ use crate::ls::prelude::*;
 // - Go text scanning (`utf8.DecodeRuneInString`, `utf8.DecodeLastRuneInString`,
 //   `unicode.IsSpace`, `unicode.IsDigit`) runs on byte offsets with the
 //   scanner's rune decoders. A Go `rune` is an `i32`.
-// - Go `*ast.Symbol` reads without a checker take the symbol arena as the
-//   first parameter (`symbols: &SymbolArena`), as the ast helpers do.
-// - Go `*checker.Type` is `TypeId`; its methods read the checker arena
-//   (`type_checker.ty(t)`).
 // - Go `*symbolOriginInfo` parameters are `Option<&SymbolOriginInfo>`.
 // - Go `collections.Set[string]` results are `FxHashSet<String>`.
 
@@ -818,9 +814,8 @@ impl LanguageService {
                 && !(t.is_union() && t.types().iter().any(|&t| t.is_boolean_like()))
             {
                 if t.is_string_like()
-                    || t.is_union() && {
-                        let types = t.types().to_vec();
-                        types.iter().all(|&t| {
+                    || t.is_union()
+                        && t.types().iter().all(|&t| {
                             t.flags()
                                 .intersects(TypeFlags::STRING_LIKE | TypeFlags::UNDEFINED)
                                 || is_string_and_empty_anonymous_object_intersection(
@@ -828,7 +823,6 @@ impl LanguageService {
                                     t,
                                 )
                         })
-                    }
                 {
                     // If type is string-like or undefined, use quotes.
                     insert_text = format!(
@@ -1017,14 +1011,12 @@ impl LanguageService {
         let mut effective_type = type_checker.get_widened_type_exported(type_of_symbol);
         if effective_type.flags().intersects(TypeFlags::UNION) && effective_type.types().len() < 10
         {
-            let types = effective_type.types().to_vec();
-            effective_type =
-                type_checker.get_union_type_ex_exported(&types, UnionReduction::SUBTYPE);
+            effective_type = type_checker
+                .get_union_type_ex_exported(&effective_type.types(), UnionReduction::SUBTYPE);
         }
         if effective_type.flags().intersects(TypeFlags::UNION) {
             let mut function_type = TypeId::NIL;
-            let types = effective_type.types().to_vec();
-            for union_type in types {
+            for union_type in effective_type.types() {
                 if type_checker
                     .get_signatures_of_type_exported(union_type, SignatureKind::CALL)
                     .is_empty()
@@ -1175,8 +1167,6 @@ impl LanguageService {
 }
 
 // Go: ls/completions.go:2623 isObjectLiteralMethodSymbol
-// PORT: Go reads `symbol.Flags` through the pointer; `symbols` is the arena
-// that holds `symbol`.
 pub fn is_object_literal_method_symbol(symbol: SymbolId) -> bool {
     symbol
         .flags()
@@ -1807,8 +1797,6 @@ pub fn get_line_end_of_position(file: Node, pos: i32) -> i32 {
 }
 
 // Go: ls/completions.go:3052 isClassLikeMemberCompletion
-// PORT: Go reads `symbol.Flags` through the pointer; `symbols` is the arena
-// that holds `symbol`.
 pub fn is_class_like_member_completion(symbol: SymbolId, location: Node, file: Node) -> bool {
     if is_in_js_file(location) {
         return false;
@@ -1831,7 +1819,7 @@ pub fn is_class_like_member_completion(symbol: SymbolId, location: Node, file: N
 pub fn symbol_appears_to_be_type_only(symbol: SymbolId, type_checker: &mut Checker) -> bool {
     let target = type_checker.skip_alias(symbol);
     let flags = target.combined_local_and_export_symbol_flags();
-    let declarations = &symbol.declarations();
+    let declarations = symbol.declarations();
     !flags.intersects(SymbolFlags::VALUE)
         && (declarations.is_empty()
             || !is_in_js_file(declarations[0])
@@ -1952,8 +1940,9 @@ pub fn should_include_symbol(
 }
 
 // Go: ls/completions.go:3161 getCompletionEntryDisplayNameForSymbol
-// PORT: `checker.IsKnownSymbol(symbol)` is `isLateBoundName(symbol.Name)`;
-// it reads the arena directly (the port has it as a `Checker` method).
+// PORT: `checker.IsKnownSymbol(symbol)` is `isLateBoundName(symbol.Name)`
+// here: the port has it as a `Checker` method, and this function gets no
+// checker.
 pub fn get_completion_entry_display_name_for_symbol(
     file: Node,
     preferences: &lsutil::UserPreferences,
@@ -2329,9 +2318,8 @@ fn check_each_defined(s: Vec<SymbolId>, msg: &str) -> Vec<SymbolId> {
 // excludes array-like types or callable/constructable types.
 pub fn get_properties_for_completion(t: TypeId, type_checker: &mut Checker) -> Vec<SymbolId> {
     if t.is_union() {
-        let types = t.types().to_vec();
         check_each_defined(
-            type_checker.get_all_possible_properties_of_types(&types),
+            type_checker.get_all_possible_properties_of_types(&t.types()),
             "getAllPossiblePropertiesOfTypes() should all be defined.",
         )
     } else {
@@ -2597,9 +2585,7 @@ pub fn is_equality_operator_kind(kind: SyntaxKind) -> bool {
 
 // Go: ls/completions.go:3575 isLiteral
 // We disregard boolean literals for completion purposes.
-// PORT: Go reads the `*checker.Type`; the port reads the checker arena.
-pub fn is_literal(type_checker: &Checker, t: TypeId) -> bool {
-    let t = t;
+pub fn is_literal(t: TypeId) -> bool {
     t.is_string_literal() || t.is_number_literal() || t.is_big_int_literal()
 }
 
@@ -2718,7 +2704,7 @@ pub fn is_in_type_parameter_default(context_token: Node) -> bool {
 // Go: ls/completions.go:3672 isDeprecated
 pub fn is_deprecated(symbol: SymbolId, type_checker: &mut Checker) -> bool {
     let target = type_checker.skip_alias(symbol);
-    let declarations: Vec<Node> = target.declarations().to_vec();
+    let declarations = target.declarations();
     !declarations.is_empty()
         && declarations
             .iter()
@@ -2804,7 +2790,7 @@ pub fn is_string_and_empty_anonymous_object_intersection(
         return false;
     }
 
-    let types = t.types().to_vec();
+    let types = t.types();
     types.len() == 2
         && (are_intersected_types_avoiding_string_reduction(type_checker, types[0], types[1])
             || are_intersected_types_avoiding_string_reduction(type_checker, types[1], types[0]))

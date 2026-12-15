@@ -5,6 +5,7 @@
 //! `crate::flags`).
 
 use crate::prelude::*;
+use goport_cell::atom::Known;
 
 // ---------------------------------------------------------------------------
 // symbol.go
@@ -14,11 +15,9 @@ use crate::prelude::*;
 // GetSourceFileOfSymbol returns the owning file of a published binder symbol, or
 // nil for a non-file-owned symbol, even if it borrows declarations from a file.
 // Ownership recovery walks only the first declaration's AST parents.
-// PORT: Go reads `symbol.Parent` directly; here the arena that owns the
-// symbol is passed in. The result is the SourceFile node (`Node::NIL` for
-// Go nil).
+// PORT: the result is the SourceFile node (`Node::NIL` for Go nil).
 #[must_use]
-pub fn get_source_file_of_symbol( symbol: SymbolId) -> Node {
+pub fn get_source_file_of_symbol(symbol: SymbolId) -> Node {
     go_assert!(symbol.is_some(), "Expected a symbol");
     let mut s = symbol;
     if s.flags().intersects(SymbolFlags::TRANSIENT) {
@@ -85,36 +84,36 @@ impl SymbolId {
 // `name[0] == '\xFE'` port to `name.starts_with(INTERNAL_SYMBOL_NAME_PREFIX)`.
 pub const INTERNAL_SYMBOL_NAME_PREFIX: &str = "\u{FDD0}\u{10F7FE}"; // Invalid as IdentifierName
 
-pub const INTERNAL_SYMBOL_NAME_CALL: &str = "\u{FDD0}\u{10F7FE}call"; // Call signatures
-pub const INTERNAL_SYMBOL_NAME_CONSTRUCTOR: &str = "\u{FDD0}\u{10F7FE}constructor"; // Constructor implementations
-pub const INTERNAL_SYMBOL_NAME_NEW: &str = "\u{FDD0}\u{10F7FE}new"; // Constructor signatures
-pub const INTERNAL_SYMBOL_NAME_INDEX: &str = "\u{FDD0}\u{10F7FE}index"; // Index signatures
-pub const INTERNAL_SYMBOL_NAME_EXPORT_STAR: &str = "\u{FDD0}\u{10F7FE}export"; // Module export * declarations
-pub const INTERNAL_SYMBOL_NAME_GLOBAL: &str = "\u{FDD0}\u{10F7FE}global"; // Global self-reference
-pub const INTERNAL_SYMBOL_NAME_MISSING: &str = "\u{FDD0}\u{10F7FE}missing"; // Indicates missing symbol
-pub const INTERNAL_SYMBOL_NAME_TYPE: &str = "\u{FDD0}\u{10F7FE}type"; // Anonymous type literal symbol
-pub const INTERNAL_SYMBOL_NAME_OBJECT: &str = "\u{FDD0}\u{10F7FE}object"; // Anonymous object literal declaration
-pub const INTERNAL_SYMBOL_NAME_JSX_ATTRIBUTES: &str = "\u{FDD0}\u{10F7FE}jsxAttributes"; // Anonymous JSX attributes object literal declaration
-pub const INTERNAL_SYMBOL_NAME_CLASS: &str = "\u{FDD0}\u{10F7FE}class"; // Unnamed class expression
-pub const INTERNAL_SYMBOL_NAME_FUNCTION: &str = "\u{FDD0}\u{10F7FE}function"; // Unnamed function expression
-pub const INTERNAL_SYMBOL_NAME_COMPUTED: &str = "\u{FDD0}\u{10F7FE}computed"; // Computed property name declaration with dynamic name
-pub const INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION: &str = "\u{FDD0}\u{10F7FE}assignment"; // Assignment declarations
-pub const INTERNAL_SYMBOL_NAME_INSTANTIATION_EXPRESSION: &str =
-    "\u{FDD0}\u{10F7FE}instantiationExpression"; // Instantiation expressions
-pub const INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES: &str = "\u{FDD0}\u{10F7FE}importAttributes";
-pub const INTERNAL_SYMBOL_NAME_EXPORT_EQUALS: &str = "export="; // Export assignment symbol
-/// `INTERNAL_SYMBOL_NAME_EXPORT_EQUALS` as a `Name`, interned once, so a
-/// table lookup of it compares ids and hashes no text.
-// PERF (jsxname1): the module resolution lookups of `export=`.
-pub static EXPORT_EQUALS_NAME: std::sync::LazyLock<Name> =
-    std::sync::LazyLock::new(|| Name::from(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS));
-pub const INTERNAL_SYMBOL_NAME_DEFAULT: &str = "default"; // Default export symbol (technically not wholly internal, but included here for usability)
-pub const INTERNAL_SYMBOL_NAME_THIS: &str = "this";
-pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: &str = "module.exports";
+// PORT: `Known` names, so a compare with a `Name` or a table lookup hashes
+// no text.
+pub const INTERNAL_SYMBOL_NAME_CALL: Known = Known::new("\u{FDD0}\u{10F7FE}call"); // Call signatures
+pub const INTERNAL_SYMBOL_NAME_CONSTRUCTOR: Known = Known::new("\u{FDD0}\u{10F7FE}constructor"); // Constructor implementations
+pub const INTERNAL_SYMBOL_NAME_NEW: Known = Known::new("\u{FDD0}\u{10F7FE}new"); // Constructor signatures
+pub const INTERNAL_SYMBOL_NAME_INDEX: Known = Known::new("\u{FDD0}\u{10F7FE}index"); // Index signatures
+pub const INTERNAL_SYMBOL_NAME_EXPORT_STAR: Known = Known::new("\u{FDD0}\u{10F7FE}export"); // Module export * declarations
+pub const INTERNAL_SYMBOL_NAME_GLOBAL: Known = Known::new("\u{FDD0}\u{10F7FE}global"); // Global self-reference
+pub const INTERNAL_SYMBOL_NAME_MISSING: Known = Known::new("\u{FDD0}\u{10F7FE}missing"); // Indicates missing symbol
+pub const INTERNAL_SYMBOL_NAME_TYPE: Known = Known::new("\u{FDD0}\u{10F7FE}type"); // Anonymous type literal symbol
+pub const INTERNAL_SYMBOL_NAME_OBJECT: Known = Known::new("\u{FDD0}\u{10F7FE}object"); // Anonymous object literal declaration
+pub const INTERNAL_SYMBOL_NAME_JSX_ATTRIBUTES: Known =
+    Known::new("\u{FDD0}\u{10F7FE}jsxAttributes"); // Anonymous JSX attributes object literal declaration
+pub const INTERNAL_SYMBOL_NAME_CLASS: Known = Known::new("\u{FDD0}\u{10F7FE}class"); // Unnamed class expression
+pub const INTERNAL_SYMBOL_NAME_FUNCTION: Known = Known::new("\u{FDD0}\u{10F7FE}function"); // Unnamed function expression
+pub const INTERNAL_SYMBOL_NAME_COMPUTED: Known = Known::new("\u{FDD0}\u{10F7FE}computed"); // Computed property name declaration with dynamic name
+pub const INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION: Known =
+    Known::new("\u{FDD0}\u{10F7FE}assignment"); // Assignment declarations
+pub const INTERNAL_SYMBOL_NAME_INSTANTIATION_EXPRESSION: Known =
+    Known::new("\u{FDD0}\u{10F7FE}instantiationExpression"); // Instantiation expressions
+pub const INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES: Known =
+    Known::new("\u{FDD0}\u{10F7FE}importAttributes");
+pub const INTERNAL_SYMBOL_NAME_EXPORT_EQUALS: Known = Known::new("export="); // Export assignment symbol
+pub const INTERNAL_SYMBOL_NAME_DEFAULT: Known = Known::new("default"); // Default export symbol (technically not wholly internal, but included here for usability)
+pub const INTERNAL_SYMBOL_NAME_THIS: Known = Known::new("this");
+pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: Known = Known::new("module.exports");
 
 // Go: ast/symbol.go:195 SymbolName
 #[must_use]
-pub fn symbol_name( symbol: SymbolId) -> String {
+pub fn symbol_name(symbol: SymbolId) -> String {
     symbol_name_str(symbol).to_string()
 }
 
@@ -123,7 +122,7 @@ pub fn symbol_name( symbol: SymbolId) -> String {
 // only read the text (the node builder's `len(ast.SymbolName(...))`) use
 // this.
 #[must_use]
-pub fn symbol_name_str( symbol: SymbolId) -> &'static str {
+pub fn symbol_name_str(symbol: SymbolId) -> &'static str {
     let s = symbol;
     if s.value_declaration().is_some()
         && is_private_identifier_class_element_declaration(s.value_declaration())

@@ -121,7 +121,7 @@ impl TypeParser<'_> {
 
         // Go `Cached(&tp.links.ReferenceSymbol, node, ..)`.
         if let Some(cached) = self.links().reference_symbol.try_get(node) {
-            return SymbolId(cached.get());
+            return SymbolId::of(cached.get());
         }
         let mut sym = self.get_symbol_at_location(node);
         if sym.is_nil() && node.kind() == SyntaxKind::PropertyAccessExpression {
@@ -220,8 +220,7 @@ impl TypeParser<'_> {
         desc: &PackageSourceFileDescriptor,
         member_name: &str,
     ) -> bool {
-        let declarations = sym.declarations().to_vec();
-        for decl in declarations {
+        for decl in sym.declarations() {
             if decl.is_nil() {
                 continue;
             }
@@ -264,8 +263,7 @@ impl TypeParser<'_> {
             return false;
         }
 
-        let declarations = sym.declarations().to_vec();
-        for decl in declarations {
+        for decl in sym.declarations() {
             if decl.is_nil() {
                 continue;
             }

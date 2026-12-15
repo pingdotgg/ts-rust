@@ -98,7 +98,7 @@ pub struct NodeBuilderContext {
     pub expansion_truncated: bool,
     pub enclosing_declaration: Node,
     pub enclosing_file: Node,
-    pub infer_type_parameters: Vec<TypeId>,
+    pub infer_type_parameters: List<TypeId>,
     pub visited_types: FxHashSet<TypeId>,
     pub symbol_depth: FxHashMap<CompositeSymbolIdentity, i32>,
     pub tracked_symbols: Vec<TrackedSymbolArgs>,
@@ -140,7 +140,7 @@ impl NodeBuilderContext {
             expansion_truncated: false,
             enclosing_declaration: Node::NIL,
             enclosing_file: Node::NIL,
-            infer_type_parameters: Vec::new(),
+            infer_type_parameters: List::NIL,
             visited_types: FxHashSet::default(),
             symbol_depth: FxHashMap::default(),
             tracked_symbols: Vec::new(),
@@ -281,6 +281,13 @@ fn array_is_homogeneous<T>(array: &[T], comparer: impl Fn(&T, &T) -> bool) -> bo
     true
 }
 
+// Go: checker/nodebuilderimpl.go:482 typesAreSameReference
+fn types_are_same_reference(a: TypeId, b: TypeId) -> bool {
+    a == b
+        || a.symbol().is_some() && a.symbol() == b.symbol()
+        || a.alias().is_some() && a.alias() == b.alias()
+}
+
 // Go: checker/nodebuilderimpl.go:746 getTopmostIndexedAccessType
 fn get_topmost_indexed_access_type(node: Node) -> Node {
     if is_indexed_access_type_node(node.object_type()) {
@@ -389,17 +396,16 @@ impl Checker {
         if self.is_lib_type_for_hover_verbosity(t) {
             return false;
         }
-        let ty = t;
-        let object_flags = ty.object_flags();
-        if ty.flags().intersects(TypeFlags::ENUM_LIKE)
+        let object_flags = t.object_flags();
+        if t.flags().intersects(TypeFlags::ENUM_LIKE)
             || object_flags.intersects(ObjectFlags::REFERENCE)
             || object_flags.intersects(ObjectFlags::CLASS_OR_INTERFACE)
         {
             return true;
         }
         if object_flags.intersects(ObjectFlags::ANONYMOUS)
-            && ty.symbol().is_some()
-            && ty.symbol().flags().intersects(
+            && t.symbol().is_some()
+            && t.symbol().flags().intersects(
                 SymbolFlags::CLASS
                     | SymbolFlags::ENUM
                     | SymbolFlags::VALUE_MODULE
@@ -569,15 +575,12 @@ impl Checker {
     // Go: checker/nodebuilderimpl.go:338 isClassInstanceSide
     // PORT: a free function that takes the checker in Go.
     pub fn is_class_instance_side(&mut self, t: TypeId) -> bool {
-        let (symbol, flags, object_flags) = {
-            let ty = t;
-            (ty.symbol(), ty.flags(), ty.object_flags())
-        };
-        symbol.is_some()
-            && symbol.flags().intersects(SymbolFlags::CLASS)
-            && (t == self.get_declared_type_of_class_or_interface(symbol)
-                || (flags.intersects(TypeFlags::OBJECT)
-                    && object_flags.intersects(ObjectFlags::IS_CLASS_INSTANCE_CLONE)))
+        t.symbol().is_some()
+            && t.symbol().flags().intersects(SymbolFlags::CLASS)
+            && (t == self.get_declared_type_of_class_or_interface(t.symbol())
+                || (t.flags().intersects(TypeFlags::OBJECT)
+                    && t.object_flags()
+                        .intersects(ObjectFlags::IS_CLASS_INSTANCE_CLONE)))
     }
 
     // Go: checker/nodebuilderimpl.go:342 createElidedInformationPlaceholder
@@ -717,7 +720,7 @@ impl Checker {
                 c.flags = c.flags | NodeBuilderFlags::USE_FULLY_QUALIFIED_TYPE;
             }
             for types in seen_names.values() {
-                if !array_is_homogeneous(types, |a, b| self.types_are_same_reference(a.0, b.0)) {
+                if !array_is_homogeneous(types, |a, b| types_are_same_reference(a.0, b.0)) {
                     for &(t, i) in types {
                         result[i] = self.type_to_type_node(b, t);
                     }
@@ -761,19 +764,6 @@ impl Checker {
             return Node::NIL;
         }
         self.symbol_to_type_node(b, resolved_symbol, meaning, type_arguments)
-    }
-
-    // Go: checker/nodebuilderimpl.go:482 typesAreSameReference
-    // PORT: a free function in Go. It reads type data, so it is a Checker
-    // method here. Go compares `*TypeAlias` pointers; `Rc::ptr_eq` does the same.
-    pub fn types_are_same_reference(&self, a: TypeId, b: TypeId) -> bool {
-        let (ta, tb) = (a, b);
-        a == b
-            || ta.symbol().is_some() && ta.symbol() == tb.symbol()
-            || match (&ta.alias(), &tb.alias()) {
-                (x, y) => Rc::ptr_eq(x, y),
-                _ => false,
-            }
     }
 
     // Go: checker/nodebuilderimpl.go:486 setCommentRange
@@ -871,11 +861,7 @@ impl Checker {
         if existing_target.is_nil() || existing_target != target {
             return true;
         }
-        let type_parameters = target
-            .as_interface_type()
-            .type_parameters()
-            .to_vec();
-        let min = self.get_min_type_argument_count(&type_parameters);
+        let min = self.get_min_type_argument_count(&target.as_interface_type().type_parameters());
         existing.type_arguments().len() as i64 >= i64::from(min)
     }
 
@@ -913,47 +899,37 @@ impl Checker {
         _b: &Rc<RefCell<NodeBuilderImpl>>,
         t: TypeId,
     ) -> TypeId {
-        let (symbol, members, call_signatures, construct_signatures, index_infos, cached) = {
-            let ty = t;
-            let st = ty.as_structured_type();
-            (
-                ty.symbol(),
-                st.members(),
-                st.call_signatures().to_vec(),
-                st.construct_signatures().to_vec(),
-                st.index_infos(),
-                st.object_type_without_abstract_construct_signatures(),
-            )
-        };
-        if construct_signatures.is_empty() {
+        let all = t.as_structured_type().construct_signatures();
+        if all.is_empty() {
             return t;
         }
-        if cached.is_some() {
+        // PORT: Go keeps the answer in `StructuredType.extra`.
+        if let Some(&cached) = self
+            .object_type_without_abstract_construct_signatures
+            .get(&t)
+        {
             return cached;
         }
-        let filtered: Vec<SignatureId> = construct_signatures
-            .iter()
-            .copied()
-            .filter(|&signature| {
-                !signature
-                    .flags()
-                    .intersects(SignatureFlags::ABSTRACT)
-            })
+        let construct_signatures: Vec<SignatureId> = all
+            .into_iter()
+            .filter(|signature| !signature.flags().intersects(SignatureFlags::ABSTRACT))
             .collect();
-        if filtered.len() == construct_signatures.len() {
-            t
-                .as_structured_type()
-                .set_object_type_without_abstract_construct_signatures(t);
+        if construct_signatures.len() == all.len() {
+            self.object_type_without_abstract_construct_signatures
+                .insert(t, t);
             return t;
         }
-        let type_copy =
-            self.new_anonymous_type(symbol, members, &call_signatures, &filtered, &index_infos);
-        t
-            .as_structured_type()
-            .set_object_type_without_abstract_construct_signatures(type_copy);
-        type_copy
-            .as_structured_type()
-            .set_object_type_without_abstract_construct_signatures(type_copy);
+        let type_copy = self.new_anonymous_type(
+            t.symbol(),
+            t.members(),
+            &t.call_signatures(),
+            &construct_signatures,
+            &t.index_infos(),
+        );
+        self.object_type_without_abstract_construct_signatures
+            .insert(t, type_copy);
+        self.object_type_without_abstract_construct_signatures
+            .insert(type_copy, type_copy);
         type_copy
     }
 
@@ -978,10 +954,7 @@ impl Checker {
                 }
             }
             if self.value_symbol_links.has_by_id(symbol) {
-                let name_type = self
-                    .value_symbol_links
-                    .get_by_id(symbol)
-                    .name_type;
+                let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
                 if name_type.is_some()
                     && name_type
                         .flags()
@@ -1069,11 +1042,9 @@ impl Checker {
         b: &Rc<RefCell<NodeBuilderImpl>>,
         symbol: SymbolId,
     ) -> Node {
-        let name = symbol.name();
-        let identifier = self.nb_new_identifier(b, &name, symbol);
-        let parent = symbol.parent();
-        if parent.is_some() {
-            let left = self.symbol_to_entity_name_node(b, parent);
+        let identifier = self.nb_new_identifier(b, &symbol.name(), symbol);
+        if symbol.parent().is_some() {
+            let left = self.symbol_to_entity_name_node(b, symbol.parent());
             return p1_e(b).factory().new_qualified_name(left, identifier);
         }
         identifier
@@ -1170,11 +1141,10 @@ impl Checker {
                     // since declaration files with these kinds of references are liable to fail when published :(
                     b.borrow().ctx.borrow_mut().encountered_error = true;
                     let tracker = b.borrow().ctx.borrow().tracker.clone();
-                    let symbol_name = symbol.name();
                     tracker.report_likely_unsafe_import_required_error(
                         self,
                         &old_specifier_result.specifier,
-                        &symbol_name,
+                        &symbol.name(),
                     );
                 }
             }
@@ -1274,32 +1244,33 @@ impl Checker {
                 let exports = self.get_exports_of_symbol(parent);
                 if exports.is_some() {
                     // avoid exhaustive iteration in the common case
-                    let name = symbol.name().to_string();
-                    let res = exports.get(&name);
+                    let name = symbol.name();
+                    let res = exports.get(name);
                     if name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                         && !is_late_bound_name(&name)
                         && res.is_some()
                         && self.get_symbol_if_same_reference(res, symbol).is_some()
                     {
-                        symbol_name = name;
+                        symbol_name = name.to_string();
                     } else {
                         // PORT: Go collects into `map[*ast.Symbol]string`. A
                         // later name for the same symbol overwrites an earlier
-                        // one, as in the Go map.
-                        let mut results: FxHashMap<SymbolId, String> = FxHashMap::default();
+                        // one, as in the Go map. An `IndexMap`, so the sort
+                        // starts from the same order on each run.
+                        let mut results: IndexMap<SymbolId, Name> = IndexMap::new();
                         for (name, ex) in exports.iter() {
                             if self.get_symbol_if_same_reference(ex, symbol).is_some()
                                 && !is_late_bound_name(&name)
                                 && name != INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                             {
-                                results.insert(ex, name.to_string());
+                                results.insert(ex, name);
                                 // break // must collect all results and sort them - exports are randomly iterated
                             }
                         }
                         let mut result_symbols: Vec<SymbolId> = results.keys().copied().collect();
                         if !result_symbols.is_empty() {
                             self.sort_symbols(&mut result_symbols);
-                            symbol_name = results[&result_symbols[0]].clone();
+                            symbol_name = results[&result_symbols[0]].to_string();
                         }
                     }
                     // PORT: a private name holds the key of its class, where
@@ -1319,7 +1290,7 @@ impl Checker {
 
         if symbol_name.is_empty() {
             let mut name = Node::NIL;
-            for &d in &symbol.declarations() {
+            for d in symbol.declarations() {
                 name = get_name_of_declaration(d);
                 if name.is_some() {
                     break;
@@ -1353,13 +1324,8 @@ impl Checker {
         if !p1_flags(b).intersects(NodeBuilderFlags::FORBID_INDEXED_ACCESS_SYMBOL_REFERENCES)
             && parent.is_some()
         {
-            let members = self.get_members_of_symbol(parent);
-            let name = symbol.name();
-            let member = members.get(&name);
-            if members.is_some()
-                && member.is_some()
-                && self.get_symbol_if_same_reference(member, symbol).is_some()
-            {
+            let member = self.get_members_of_symbol(parent).get(symbol.name());
+            if member.is_some() && self.get_symbol_if_same_reference(member, symbol).is_some() {
                 // Should use an indexed access
                 let lhs = self.create_access_from_symbol_chain(
                     b,
@@ -1520,10 +1486,7 @@ impl Checker {
         symbol: SymbolId,
     ) -> String {
         if self.value_symbol_links.has_by_id(symbol) {
-            let name_type = self
-                .value_symbol_links
-                .get_by_id(symbol)
-                .name_type;
+            let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
             if name_type.is_nil() {
                 return String::new();
             }
@@ -1531,7 +1494,7 @@ impl Checker {
             if name_type_flags.intersects(TypeFlags::STRING_OR_NUMBER_LITERAL) {
                 let value = name_type.as_literal_type().literal_value();
                 let name = match &value {
-                    Some(LiteralValue::String(v)) => v.clone(),
+                    Some(LiteralValue::String(v)) => v.to_string(),
                     Some(LiteralValue::Number(v)) => v.to_string(),
                     _ => String::new(),
                 };
@@ -1616,10 +1579,7 @@ impl Checker {
                     && !symbol.check_flags().intersects(CheckFlags::LATE)
                 {
                     if self.value_symbol_links.has_by_id(symbol) {
-                        let name_type = self
-                            .value_symbol_links
-                            .get_by_id(symbol)
-                            .name_type;
+                        let name_type = self.value_symbol_links.get_by_id(symbol).name_type;
                         if name_type.is_some()
                             && name_type
                                 .flags()

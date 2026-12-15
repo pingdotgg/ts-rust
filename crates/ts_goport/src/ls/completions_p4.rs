@@ -1392,7 +1392,7 @@ impl LanguageService {
         let switch_type = c.get_type_at_location(case_block.parent().expression());
         if switch_type.is_some()
             && switch_type.is_union()
-            && switch_type.types().iter().all(|&t| is_literal(&*c, t))
+            && switch_type.types().iter().all(|&t| is_literal(t))
         {
             // Collect constant values in existing clauses.
             let mut tracker = new_case_clause_tracker(c, &clauses);
@@ -1419,8 +1419,7 @@ impl LanguageService {
 
             let mut elements: Vec<Node> = Vec::new();
             let factory = NodeFactory::new_with_hooks(NodeFactoryHooks::default());
-            let switch_types = switch_type.types().to_vec();
-            for t in switch_types {
+            for t in switch_type.types() {
                 // Enums
                 if t.is_enum_literal() {
                     debug_assert!(
@@ -1472,7 +1471,7 @@ impl LanguageService {
                     // Literals
                     // PORT: Go passes a nil value to `hasValue`, which panics
                     // with "Unsupported type"; a non-enum literal always has one.
-                    let value = t.as_literal_type().value().cloned().unwrap_or_else(|| {
+                    let value = t.as_literal_type().literal_value().unwrap_or_else(|| {
                         crate::core::go_panic("Unsupported type: <nil>".to_string())
                     });
                     if !tracker.has_value(&value) {

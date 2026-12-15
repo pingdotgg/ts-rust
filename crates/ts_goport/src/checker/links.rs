@@ -49,7 +49,7 @@ impl ValueSymbolLinkStore {
     pub fn get_by_id(&mut self, symbol: SymbolId) -> &mut ValueSymbolLinks {
         let links = self.links.get(symbol);
         if !links.has_id {
-            give_id(&self.ids,symbol, links);
+            give_id(&self.ids, symbol, links);
         }
         links
     }
@@ -70,13 +70,10 @@ impl ValueSymbolLinkStore {
 
     /// Go `symbolLinkStore.TryGet`.
     #[inline]
-    pub fn try_get_by_id(
-        &self,
-        symbol: SymbolId,
-    ) -> Option<&ValueSymbolLinks> {
+    pub fn try_get_by_id(&self, symbol: SymbolId) -> Option<&ValueSymbolLinks> {
         let links = self.links.try_get(symbol);
         if !links.is_some_and(|links| links.has_id) {
-            give_id_without_record(&self.ids,symbol);
+            give_id_without_record(&self.ids, symbol);
         }
         links
     }
@@ -112,11 +109,7 @@ impl ValueSymbolLinkStore {
 // PERF: out of line, so each inlined read adds only the test.
 #[cold]
 #[inline(never)]
-fn give_id(
-    ids: &SymbolIdGenerator,
-    symbol: SymbolId,
-    links: &mut ValueSymbolLinks,
-) {
+fn give_id(ids: &SymbolIdGenerator, symbol: SymbolId, links: &mut ValueSymbolLinks) {
     ids.get_symbol_id(symbol);
     links.has_id = true;
 }
@@ -157,18 +150,19 @@ mod tests {
         let explicit = get_symbol_id(global);
         assert!((1..BLOCK_ID_OFFSET).contains(&explicit), "an explicit call");
         store.get_by_id(global);
-        assert_eq!(global.go_id(), explicit);
-        let first = tried.go_id();
+        assert_eq!(get_symbol_id(global), explicit);
+        let first = get_symbol_id(tried);
         assert!(first >= BLOCK_ID_OFFSET && (first - BLOCK_ID_OFFSET).is_multiple_of(256));
         assert_eq!(
-            [had, got, inserted].map(SymbolId::go_id),
+            [had, got, inserted].map(get_symbol_id),
             [first + 1, first + 2, first + 3],
             "Get, TryGet and Has give block ids in read order"
         );
         let second = ValueSymbolLinkStore::default();
         second.has_by_id(other);
-        assert!((other.go_id() - BLOCK_ID_OFFSET).is_multiple_of(256));
-        assert_ne!(other.go_id(), first);
+        let other = get_symbol_id(other);
+        assert!(other > BLOCK_ID_OFFSET && (other - BLOCK_ID_OFFSET).is_multiple_of(256));
+        assert_ne!(other, first);
         // The text of a block id has 15 digits (late-bound names).
         assert_eq!(BLOCK_ID_OFFSET.to_string(), "281474976710656");
     }

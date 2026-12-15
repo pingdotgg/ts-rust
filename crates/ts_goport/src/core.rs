@@ -58,6 +58,7 @@ handle!(
 pub use crate::ast::node::Node;
 
 mod symbols;
+pub use goport_cell::heap::live_bytes;
 pub use symbols::*;
 
 /// Go `ast.PatternAmbientModule`.
@@ -833,9 +834,8 @@ pub struct GoProgram {
     /// (`program::intern_compiler_options`), so program versions with the
     /// same options share it.
     pub options: &'static crate::options::CompilerOptions,
-    // The binder symbols of the program and its file order
-    // (`source_file_order`) are in its tables (`program::bound_symbols`,
-    // lsshells M2c), so a release frees them.
+    // The file order of the program (`source_file_order`) is in its tables,
+    // so a release frees it (lsshells M2c).
     /// Program state (`program::state()`). Set once, after the files are
     /// published.
     // PORT: the shell (this struct with its state) stays leaked, because

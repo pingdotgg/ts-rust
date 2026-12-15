@@ -1033,3 +1033,13 @@ mod tests {
         assert_eq!(free, [(10, 9), (40, 1)]);
     }
 }
+
+/// The bytes that the living owners hold. Tests compare it before and after
+/// an owner dies.
+#[must_use]
+pub fn live_bytes() -> usize {
+    let free = FREE.lock().map_or(0, |free| {
+        free.iter().map(|&(_, pages)| pages as usize).sum::<usize>()
+    });
+    used_bytes() - free * PAGE
+}

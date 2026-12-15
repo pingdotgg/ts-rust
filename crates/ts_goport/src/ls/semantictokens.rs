@@ -430,9 +430,7 @@ impl SemanticTokenCollector<'_> {
                         {
                             token_modifier |= TokenModifier::DEFAULT_LIBRARY;
                         }
-                    } else if !symbol.declarations().is_empty() {
-                        // PORT: Go `symbol.Declarations != nil`; a Rust
-                        // `Declarations` has no nil, and an empty list adds nothing.
+                    } else if symbol.declarations().is_some() {
                         for decl in symbol.declarations() {
                             let decl_source_file = get_source_file_of_node(decl);
                             if decl_source_file.is_some()
@@ -463,8 +461,6 @@ impl SemanticTokenCollector<'_> {
 }
 
 // Go: ls/semantictokens.go:342 classifySymbol
-// PORT: symbols live in the checker arena, so it is a parameter (PORTING
-// "Names": functions that take a symbol get `symbols: &SymbolArena`).
 fn classify_symbol(symbol: SymbolId, meaning: SemanticMeaning) -> (TokenType, bool) {
     let flags = symbol.flags();
     if flags.intersects(SymbolFlags::CLASS) {
@@ -543,9 +539,8 @@ fn reclassify_by_type(c: &mut Checker, node: Node, tt: TokenType) -> TokenType {
                     return true;
                 }
                 if typ.flags().intersects(TypeFlags::UNION) {
-                    let types = typ.as_union_type().types().to_vec();
                     // PORT: Go `slices.ContainsFunc`.
-                    if types.iter().any(|&t| condition(c, t)) {
+                    if typ.types().into_iter().any(|t| condition(c, t)) {
                         return true;
                     }
                 }
@@ -569,10 +564,9 @@ fn reclassify_by_type(c: &mut Checker, node: Node, tt: TokenType) -> TokenType {
                     .is_empty()
             });
             if has_call_signatures {
-                let has_no_properties = !test(c, &mut |c: &mut Checker, t: TypeId| {
-                    // PORT: Go `t.AsObjectType()` is nil for non-object type data.
-                    let obj_type = t.data().as_object_type();
-                    obj_type.is_some_and(|o| !o.structured.properties().is_empty())
+                let has_no_properties = !test(c, &mut |_: &mut Checker, t: TypeId| {
+                    // Go: t.AsObjectType() != nil
+                    t.kind().is_object() && !t.properties().is_empty()
                 });
                 if has_no_properties || is_expression_in_call_expression(node) {
                     if tt == TokenType::PROPERTY {

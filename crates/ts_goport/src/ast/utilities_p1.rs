@@ -5,7 +5,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 // Atomic ids
 
-// PORT: `Node::id` gives the node ids of Go `GetNodeId` (`get_node_id`).
+// PORT: `Node::id` gives the node ids of Go `GetNodeId` (`get_node_id`). All
+// callers use the id as a key; no id is printed. The one Go id that is in a
+// symbol name is `next_pattern_id`.
+/// The last id of `next_pattern_id`.
+static LAST_PATTERN_ID: AtomicU32 = AtomicU32::new(0);
 static NEXT_SYMBOL_ID: AtomicU32 = AtomicU32::new(0);
 /// Go `nextSymbolBlockId`: the start of the next block of symbol ids that a
 /// link store takes (`SymbolIdGenerator`).
@@ -22,11 +26,20 @@ const BLOCK_ID_SIZE: u32 = 256;
 /// `BLOCK_ID | n`.
 const BLOCK_ID: u32 = 1 << 31;
 
+/// The id in the name of the symbol of an ambient module with a pattern and
+/// import attributes (binder.go:314), where Go writes `GetNodeId` of the
+/// attributes. This counts from 1 in bind order, as Go's node ids do there.
+pub fn next_pattern_id() -> u32 {
+    LAST_PATTERN_ID.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 // Go: ast/utilities.go:36 GetSymbolId
 // PORT: Go `ast.SymbolId` is a `uint64`; returned here as `u64`.
 #[inline]
 pub fn get_symbol_id(symbol: SymbolId) -> u64 {
-    symbol_id_or(symbol, || NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed) + 1)
+    symbol_id_or(symbol, || {
+        NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed) + 1
+    })
 }
 
 /// The id of `symbol`, from `give` when it has none.

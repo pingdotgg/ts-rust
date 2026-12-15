@@ -585,10 +585,7 @@ impl TypeParser<'_> {
         if pipeable.is_nil() {
             return;
         }
-        let pipeable_declaration = {
-            let raw = raw_signature(self.checker, pipeable);
-            raw.declaration()
-        };
+        let pipeable_declaration = raw_signature(pipeable).declaration();
         if pipeable_declaration.is_nil() {
             return;
         }
@@ -619,10 +616,7 @@ impl TypeParser<'_> {
             if data_first.is_nil() || data_first == pipeable {
                 continue;
             }
-            let declaration = {
-                let raw = raw_signature(self.checker, data_first);
-                raw.declaration()
-            };
+            let declaration = raw_signature(data_first).declaration();
             if declaration.is_nil() {
                 continue;
             }
@@ -1207,7 +1201,7 @@ impl TypeParser<'_> {
                 if !call_sigs.is_empty() {
                     // For the first transformation, extract the subject type from the first parameter
                     if i == 0 {
-                        let params = call_sigs[0].parameters().to_vec();
+                        let params = call_sigs[0].parameters();
                         if !params.is_empty() {
                             subject_type = self.checker.get_type_of_symbol_exported(params[0]);
                         }
@@ -1281,6 +1275,5 @@ pub(crate) fn get_type_arguments_for_resolved_signature(
     if type_params.is_empty() {
         return Vec::new();
     }
-    let mapper = sig.mapper();
-    c.instantiate_types(&type_params, mapper)
+    c.instantiate_types(&type_params, sig.mapper())
 }

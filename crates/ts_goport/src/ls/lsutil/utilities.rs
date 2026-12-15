@@ -145,17 +145,15 @@ pub fn get_quote_preference(source_file: Node, preferences: &UserPreferences) ->
 }
 
 // Go: ls/lsutil/utilities.go:115 ModuleSymbolToValidIdentifier
-// PORT: reading `moduleSymbol.Name` needs the symbol arena, so it is the
-// first parameter (as for Go `ast` functions that take a symbol).
 pub fn module_symbol_to_valid_identifier(
     module_symbol: SymbolId,
     force_capitalize: bool,
 ) -> String {
-    let mut module_name = module_symbol.name().as_str().to_string();
-    if let Some(ambient_module_name) = try_get_ambient_module_name_from_symbol_name(&module_name) {
-        module_name = ambient_module_name.to_string();
+    let mut module_name = module_symbol.name().as_str();
+    if let Some(ambient_module_name) = try_get_ambient_module_name_from_symbol_name(module_name) {
+        module_name = ambient_module_name;
     }
-    module_specifier_to_valid_identifier(&module_name, force_capitalize)
+    module_specifier_to_valid_identifier(module_name, force_capitalize)
 }
 
 // Go: ls/lsutil/utilities.go:123 ModuleSpecifierToValidIdentifier

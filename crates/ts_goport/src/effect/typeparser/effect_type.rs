@@ -56,14 +56,13 @@ impl TypeParser<'_> {
                 if prop.is_nil() {
                     continue;
                 }
-                let symbol = prop;
-                if !symbol.flags().intersects(SymbolFlags::PROPERTY) {
+                if !prop.flags().intersects(SymbolFlags::PROPERTY) {
                     continue;
                 }
-                if symbol.flags().intersects(SymbolFlags::OPTIONAL) {
+                if prop.flags().intersects(SymbolFlags::OPTIONAL) {
                     continue;
                 }
-                if symbol.value_declaration().is_nil() {
+                if prop.value_declaration().is_nil() {
                     continue;
                 }
                 candidates.push(prop);
@@ -77,15 +76,7 @@ impl TypeParser<'_> {
             // PORT: Go sort.SliceStable with less(i, j) = iHas && !jHas.
             let mut keyed: Vec<(SymbolId, bool)> = candidates
                 .iter()
-                .map(|&prop| {
-                    (
-                        prop,
-                        prop
-                            .name()
-                            .as_str()
-                            .contains("EffectTypeId"),
-                    )
-                })
+                .map(|&prop| (prop, prop.name().as_str().contains("EffectTypeId")))
                 .collect();
             crate::gostd::slices::stable_sort_by(&mut keyed, |(_, i_has), (_, j_has)| {
                 j_has.cmp(i_has)
