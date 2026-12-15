@@ -149,7 +149,7 @@ setup() {
     echo '{ "private": true }' > "$deps/package.json"
     (cd "$deps" && npm install --ignore-scripts --no-audit --no-fund --no-package-lock --legacy-peer-deps \
       --before="$npm_before" --loglevel=error "$@")
-    if [[ -n $exe ]]; then link_dir "$deps/node_modules" "$p/node_modules"; else ln -s "../../deps/$name/node_modules" "$p/node_modules"; fi
+    link_dir "$deps/node_modules" "$p/node_modules"
     touch "$deps/.done"
   }
   projects
@@ -246,6 +246,7 @@ profile() {
     rm -rf "$shm"
     mkdir "$shm"
     tar -C "$dir" --sort=name --mtime=2026-01-01 -cf - projects deps | tar -C "$shm" -xf -
+    for set in "$shm"/projects/*; do ln -sfn "../../deps/${set##*/}/node_modules" "$set/node_modules"; done
     for set in 1 2 3 4 5 6 7 8; do
       mkdir "$shm/profiles"
       # shellcheck disable=SC2024 # the log is not root's

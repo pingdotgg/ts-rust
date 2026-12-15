@@ -1,6 +1,7 @@
 // Linked into the two instrumented tsc of build-release.sh, never into the shipped one (static musl Linux only). It takes
 // away what differs between two equal runs: random numbers, the clock, and the moment at which a timed wait ends.
 // The linker option --wrap puts the __wrap_ functions in place of musl's (__real_).
+#include <errno.h>
 #include <linux/futex.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -20,6 +21,14 @@ long getrandom(void *buf, unsigned long len, unsigned flags) {
   (void)flags;
   for (unsigned long i = 0; i < len; i++) ((volatile unsigned char *)buf)[i] = 0x5a;
   return (long)len;
+}
+
+// Without fanotify the watcher uses inotify, which names a directory by a small number. fanotify names it by a file handle with
+// a random number of the kernel in it, so the watcher's hash tables would differ.
+int __wrap_fanotify_init(unsigned flags, unsigned event_flags) {
+  (void)flags, (void)event_flags;
+  errno = ENOSYS;
+  return -1;
 }
 
 // All clocks: they start at 2100-01-01 (later than each file) and move one microsecond with each look.

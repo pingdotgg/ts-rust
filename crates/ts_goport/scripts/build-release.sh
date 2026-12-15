@@ -14,8 +14,9 @@
 #      Linux: rustc does not do the LTO, lld does. pgo-link.sh is the linker: it counts and trains once more after the
 #      inliner (cs.profdata), makes the unwind tables smaller, and links. macOS and Windows: rustc does the LTO.
 #
-# Two Linux builds of one commit give the same bytes, if the paths of <out-dir>, cargo, rustup and RELEASE_TRAIN are the same.
-# On macOS and Windows the profile differs a little each time; RELEASE_PROFILES gives the same bytes there.
+# Two Linux builds of one commit give the same bytes, on any machine and at any path, if they have the same cc (it compiles
+# memfast.c and calls the linker). On macOS and Windows the profile differs a little each time; RELEASE_PROFILES gives the
+# same bytes there.
 #
 # env: RELEASE_TRAIN     dir of the training projects (default /tmp/tsc-train). pgo-train.sh setup fills it: git and npm.
 #      RELEASE_PROFILES  an <out-dir> of the same commit and target: take its profiles, no training
@@ -72,7 +73,7 @@ case $target in
     flags+=" -Ctarget-feature=+crt-static -Crelocation-model=static"
     flags+="$(link -fuse-ld=lld "-B$llvm/gcc-ld" -Wl,--icf=all -Wl,-z,keep-text-section-prefix)"
     [[ $target != x86_64-* ]] || flags+=" $("$here/memfast.sh" "$work/memfast.o")"
-    wrap=-Wl,--wrap=syscall,--wrap=read,--wrap=clock_gettime,--wrap=clock_nanosleep
+    wrap=-Wl,--wrap=syscall,--wrap=read,--wrap=clock_gettime,--wrap=clock_nanosleep,--wrap=fanotify_init
     "$CC" -O1 -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt.o"
     "$CC" -O1 -DCONTEXT_SENSITIVE -c "$here/pgo-train-rt.c" -o "$work/pgo-train-rt-cs.o"
     gen+=" -Clinker=$CC$(link "$work/pgo-train-rt.o" $wrap)"

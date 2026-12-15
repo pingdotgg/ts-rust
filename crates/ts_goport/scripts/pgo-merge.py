@@ -10,9 +10,8 @@ Counts: a block that ran less than LOW times gets the count RAN; the rest keeps 
 not change the profile. The watch run and the editor sessions are short here, so they only say what is not cold: a block
 that ran only there gets RAN too.
 
-Tiers (the file of the LLVM option -forceattrs-csv-path): the smallest set of functions that has HOT of the counts of a
-project is compiled for speed, for each project. All others get minsize. (With one set for the sum of all projects, a small
-project, where parsing and binding are a larger part, would run more code that is compiled for size.)
+Tiers (the file of the LLVM option -forceattrs-csv-path): the smallest set of functions that has HOT of all counts is
+compiled for speed. All others get minsize. HOT = 0.99 makes the tsc 0.24 MB smaller and 1.3% slower.
 """
 
 import collections
@@ -24,9 +23,8 @@ import sys
 LOW, RAN = 4096, 256
 HOT = 0.999
 SESSIONS = ("watch", "lsp")
-# These functions do not do the same on each machine: std looks for CPU features, and a hash map of fanotify_linux.rs has
-# file handles as keys, which the kernel makes up. They get no counts.
-SKIP = ("std_detect", "fanotify")
+# std looks for CPU features, so these functions do not do the same on each machine. They get no counts.
+SKIP = "std_detect"
 
 
 def merge(profdata, files, *args):
@@ -42,17 +40,6 @@ def read(profdata, files):
         if line == "# Num Counters:":
             functions[lines[i - 3], lines[i - 1]] = range(i + 3, i + 3 + int(lines[i + 1]))
     return lines, functions
-
-
-def hot(total):
-    """The smallest set of functions that has HOT of the counts."""
-    names, rest = set(), sum(total.values()) * HOT
-    for name in sorted(total, key=lambda n: (-total[n], n)):
-        if rest <= 0:
-            break
-        names.add(name)
-        rest -= total[name]
-    return names
 
 
 def pick(sets, names, key):
@@ -72,10 +59,6 @@ def pick(sets, names, key):
     return files
 
 
-def skip(name):
-    return any(word in name for word in SKIP)
-
-
 def main():
     profdata, raw, out, *tiers = sys.argv[1:]
     sets = sorted(pathlib.Path(raw).iterdir())
@@ -91,16 +74,19 @@ def main():
                 added[d / name] = frozenset(
                     at[n]
                     for function, at in functions.items()
-                    if not skip(function[0])
+                    if SKIP not in function[0]
                     for n, i in enumerate(others.get(function, ()))
                     if text[i] != "0" and lines[at[n]] == "0"
                 )
     sessions = pick(sets, [n for n in names if n.startswith(SESSIONS)], added.get)
     added = frozenset().union(*map(added.get, sessions))
 
+    total = collections.Counter()
     for (name, _), at in functions.items():
+        if SKIP not in name:
+            total[name] += sum(int(lines[i]) for i in at)
         for i in at:
-            if skip(name):
+            if SKIP in name:
                 lines[i] = "0"
             elif int(lines[i]) < LOW:
                 lines[i] = str(RAN if lines[i] != "0" or i in added else 0)
@@ -110,17 +96,12 @@ def main():
     text.unlink()
     if not tiers:
         return
-    projects = collections.defaultdict(list)
-    for f in runs:
-        projects[f.name.rsplit("-", 1)[0]].append(f)
-    speed = set()
-    for files in projects.values():
-        text, functions = read(profdata, files)
-        total = collections.Counter()
-        for (name, _), at in functions.items():
-            if not skip(name):
-                total[name] += sum(int(text[i]) for i in at)
-        speed |= hot(total)
+    speed, rest = set(), sum(total.values()) * HOT
+    for name in sorted(total, key=lambda n: (-total[n], n)):
+        if rest <= 0:
+            break
+        speed.add(name)
+        rest -= total[name]
     # The name of a local function has its file in front.
     size = sorted({name.rsplit(";", 1)[-1] for name, _ in functions if name not in speed})
     with open(tiers[0], "w") as f:
