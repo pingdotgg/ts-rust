@@ -401,6 +401,11 @@ impl<T: Word> Column<T> {
         self.object
     }
 
+    /// Value `i`.
+    ///
+    /// # Panics
+    ///
+    /// When there is no value `i`.
     #[inline(always)]
     #[must_use]
     pub fn get(self, i: usize) -> T {

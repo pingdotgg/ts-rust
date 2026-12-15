@@ -1,5 +1,5 @@
 //! tsgo under a memory limit (`ulimit -v`, `ulimit -d`). Its object heap and
-//! its allocator each have a range of addresses (goport_cell `sys.rs`), but
+//! its allocator each have a range of addresses (`goport_cell`: `sys.rs`), but
 //! they take only what the run needs, so a limit that is far smaller than
 //! the ranges changes nothing.
 #![cfg(target_os = "linux")]

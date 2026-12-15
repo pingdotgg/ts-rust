@@ -1448,6 +1448,7 @@ mod tests {
         AheadLookups, AheadQueue, Job, KeyList, ResolverConfig, Task, WorkerStats, WorkerView,
         Workers, run_task, write_debug_line,
     };
+    use crate::switch::OfThreads;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -1470,7 +1471,7 @@ mod tests {
             known_files: Arc::default(),
             closed: AtomicBool::new(false),
             left: AtomicUsize::new(0),
-            answers: Arc::default(),
+            answers: OfThreads::default(),
             view: WorkerView {
                 current_directory: root.to_string(),
                 use_case_sensitive_file_names: true,

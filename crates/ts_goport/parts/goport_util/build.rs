@@ -31,6 +31,9 @@
 //! MB, and with one stream per lib 0.48 MB: lib.webworker.d.ts repeats much of
 //! lib.dom.d.ts. Native builds embed the libs as they are.
 
+// As in the crates whose files this script compiles.
+#![allow(clippy::pedantic, clippy::all)]
+
 #[path = "../../src/frontend/bundled/blanks.rs"]
 mod blanks;
 mod catalog_texts;

@@ -16,6 +16,8 @@
     clippy::all,
     non_snake_case
 )]
+// `switch::Threads` has no value on wasm, so no code after one can run.
+#![cfg_attr(target_family = "wasm", allow(unreachable_code))]
 
 /// The global allocator of the binaries.
 pub use goport_cell::alloc;
