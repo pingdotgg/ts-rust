@@ -207,6 +207,9 @@ kind_fields! {
     access_flags, set_access_flags: AccessFlags = 36;
 
     // Go: checker/types.go:1443 TemplateLiteralType
+    /// PORT: no Go field. The number of this type among the template literal
+    /// types of its checker, from 0 (`TemplatePairs`).
+    template_index, set_template_index: u32 = 24;
     /// Always one element longer than types.
     texts, set_texts: List<Name> = 32;
 

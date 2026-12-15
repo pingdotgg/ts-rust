@@ -933,6 +933,9 @@ pub struct Checker {
     /// matches that property in each of the first 32 constituents, 2 bits
     /// each (`discriminate_type_by_discriminable_items`).
     pub undefined_answers: FxHashMap<(TypeId, Name), u64>,
+    /// Not in Go: the pairs that `template_literal_rejects` rejected for the
+    /// assignable relation.
+    pub rejected_templates: TemplatePairs,
     /// Not in Go: the `resolve_structured_type_members_slow` calls that run
     /// now. Such a type can have an incomplete member table.
     pub members_in_progress: u32,
@@ -1430,6 +1433,7 @@ impl Checker {
             assignment_reduced_types: FxHashMap::default(),
             discriminated_contextual_types: FxHashMap::default(),
             undefined_answers: FxHashMap::default(),
+            rejected_templates: TemplatePairs::default(),
             members_in_progress: 0,
             instantiation_expression_types: FxHashMap::default(),
             substitution_types: FxHashMap::default(),

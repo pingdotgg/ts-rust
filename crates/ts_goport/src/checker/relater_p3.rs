@@ -878,6 +878,10 @@ impl Checker {
         kind: RelationKind,
     ) -> bool {
         let is_template = source.flags().intersects(TypeFlags::TEMPLATE_LITERAL);
+        let is_assignable = kind == RelationKind::Assignable;
+        if is_template && is_assignable && self.rejected_templates.contains(source, target) {
+            return true;
+        }
         if !is_template && !source.flags().intersects(TypeFlags::STRING_LITERAL)
             || self.tracer.is_some()
             || !self.template_literal_match_fails_early(source, target)
@@ -894,33 +898,36 @@ impl Checker {
         {
             return false;
         }
-        if crate::fast_mode::enabled() {
-            return true;
-        }
         // What Go counts for a new pair: one relation result, and one
         // instantiation (which gives `source` back) for a template literal.
-        // A pair that would reach a limit takes Go's path.
-        let key = RelationKey::Plain(PlainRelationKey {
-            source: source.id(),
-            target: target.id(),
-            intersection_state: 0,
-        });
-        let mut relation = self.relation_of(kind).borrow_mut();
-        if relation.get(key) == RelationComparisonResult::NONE {
-            if relation.size() >= 15_000_000
-                || is_template
-                    && (self.instantiation_stack.len() == 100
-                        || self.instantiation_count >= 5_000_000
-                        || self.find_active_mapper(self.report_unreliable_mapper) != -1)
-            {
-                return false;
+        // A pair that would reach a limit takes Go's path. Fast mode does
+        // not keep Go's counts.
+        if !crate::fast_mode::enabled() {
+            let key = RelationKey::Plain(PlainRelationKey {
+                source: source.id(),
+                target: target.id(),
+                intersection_state: 0,
+            });
+            let mut relation = self.relation_of(kind).borrow_mut();
+            if relation.get(key) == RelationComparisonResult::NONE {
+                if relation.size() >= 15_000_000
+                    || is_template
+                        && (self.instantiation_stack.len() == 100
+                            || self.instantiation_count >= 5_000_000
+                            || self.find_active_mapper(self.report_unreliable_mapper) != -1)
+                {
+                    return false;
+                }
+                relation.set(key, RelationComparisonResult::FAILED);
+                drop(relation);
+                if is_template {
+                    self.total_instantiation_count += 1;
+                    self.instantiation_count += 1;
+                }
             }
-            relation.set(key, RelationComparisonResult::FAILED);
-            drop(relation);
-            if is_template {
-                self.total_instantiation_count += 1;
-                self.instantiation_count += 1;
-            }
+        }
+        if is_template && is_assignable {
+            self.rejected_templates.insert(source, target);
         }
         true
     }
@@ -2067,6 +2074,38 @@ fn template_literal_end_texts(t: TypeId) -> (Cow<'static, [u8]>, Cow<'static, [u
         go_bytes_of(texts[0], plain),
         go_bytes_of(texts[texts.len() - 1], plain),
     )
+}
+
+/// A set of pairs of template literal types: bit `target` of row `source`, by
+/// `TypeId::template_index`. Not in Go.
+// PERF: a mapped type over template keys asks for the same pairs as the last
+// one (Sentry: 6.1 M pairs, 0.7 M distinct). A bit test reads no text and no
+// relation table entry.
+#[derive(Default)]
+pub struct TemplatePairs(Vec<Vec<u64>>);
+
+impl TemplatePairs {
+    #[inline]
+    fn contains(&self, source: TypeId, target: TypeId) -> bool {
+        let bit = target.template_index() as usize;
+        self.0
+            .get(source.template_index() as usize)
+            .and_then(|row| row.get(bit / 64))
+            .is_some_and(|word| word >> (bit % 64) & 1 != 0)
+    }
+
+    fn insert(&mut self, source: TypeId, target: TypeId) {
+        let row = source.template_index() as usize;
+        if row >= self.0.len() {
+            self.0.resize_with(row + 1, Vec::new);
+        }
+        let row = &mut self.0[row];
+        let bit = target.template_index() as usize;
+        if bit / 64 >= row.len() {
+            row.resize(bit / 64 + 1, 0);
+        }
+        row[bit / 64] |= 1 << (bit % 64);
+    }
 }
 
 /// The start and end texts (Go bytes) of the template literals in a list of
