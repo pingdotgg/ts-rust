@@ -711,7 +711,7 @@ mod unmarshal_error_tests {
         );
     }
 
-    // A Go `map[string]V` field whose value is not an object (`unmarshal_go_map`).
+    // A Go `map[string]V` field whose value is not an object (`go_map`).
     // Expected texts come from Go at 3e9236361fa9: a probe test in package lsproto
     // that calls `(&RequestMessage{Params: ...}).UnmarshalParams[T]()`.
     #[test]
