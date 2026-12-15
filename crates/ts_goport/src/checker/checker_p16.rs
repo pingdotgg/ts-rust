@@ -336,8 +336,18 @@ impl Checker {
             if source.value_declaration().is_some() {
                 set_value_declaration(target, source.value_declaration());
             }
-            target
-                .set_declarations(self.concat_lists(target.declarations(), source.declarations()));
+            // Each worker of a store binds late names for itself, and `target`
+            // can be a symbol of the start, which all have.
+            let is_known = self.foreign_nodes.is_some()
+                && source
+                    .declarations()
+                    .iter()
+                    .all(|d| target.declarations().contains(d));
+            if !is_known {
+                target.set_declarations(
+                    self.concat_lists(target.declarations(), source.declarations()),
+                );
+            }
             if source.members().is_some() {
                 let table = get_members(&self.heap, target);
                 self.merge_symbol_table(table, source.members(), unidirectional, SymbolId::NIL);
@@ -631,7 +641,13 @@ impl Checker {
     // Go: checker/checker.go:14642 recordMergedSymbol
     pub fn record_merged_symbol(&mut self, target: SymbolId, source: SymbolId) {
         self.merge_version += 1;
-        let _ = self.set(Merged(source), target);
+        if self.foreign_nodes.is_some() {
+            let _ = self.set(Merged(source), target);
+        } else {
+            // Go keeps the last target. At the start a pattern module can get
+            // two, also in a store.
+            Merged(source).store(self, target);
+        }
         source.mark_merged();
     }
 

@@ -227,7 +227,7 @@ macro_rules! fact_maps {
                 }
                 #[inline(always)]
                 fn store(self, c: &mut Checker, value: $value) {
-                    let _ = c.frames.maps.$map.insert(&c.heap, self.0, value);
+                    c.frames.maps.$map.put(&c.heap, self.0, value);
                 }
                 fn write(self, c: &Checker, value: $value) -> Option<Write<'static>> {
                     let fact = c.frames.maps.$map.fact(&c.heap, self.0)?;
@@ -503,8 +503,13 @@ impl Slot for UnionProperty {
         let cache = c.property_cache_table(self.t, self.without_augment);
         cache.set(&c.heap, self.name, value);
     }
-    fn fact(self, c: &Checker) -> Option<Fact> {
-        c.tables.union_properties.fact(&c.heap, self)
+    fn write(self, c: &Checker, value: SymbolId) -> Option<Write<'static>> {
+        let fact = c.tables.union_properties.fact(&c.heap, self)?;
+        Some(fact.with(value.to_bits()))
+    }
+    fn complete(self, _: &mut Checker, _: SymbolId) {}
+    fn publish(self, c: &mut Checker, value: SymbolId) -> SymbolId {
+        c.tables.union_properties.insert(&c.heap, self, value)
     }
     #[inline(always)]
     fn place(self) -> Place {
