@@ -418,7 +418,7 @@ impl Checker {
             if symbol.flags().intersects(SymbolFlags::ENUM) {
                 let declared_type = self.get_declared_type_of_symbol(symbol);
                 if declared_type.flags().intersects(TypeFlags::ENUM)
-                    || d.properties().into_iter().any(|prop| {
+                    || self.get_properties(d).into_iter().any(|prop| {
                         let prop_type = self.get_type_of_symbol(prop);
                         prop_type.flags().intersects(TypeFlags::NUMBER_LIKE)
                     })
@@ -475,43 +475,43 @@ impl Checker {
         result
     }
 
-    // Go: checker/checker.go:21185 instantiateSymbolTable
-    pub fn instantiate_symbol_table(&mut self, symbols: SymbolTable, m: MapperId) -> SymbolTable {
-        if symbols.is_empty() {
-            return SymbolTable::NIL;
+    // Go: checker/checker.go:21198 instantiateSymbol
+    pub fn instantiate_symbol(&mut self, symbol: SymbolId, m: MapperId) -> SymbolId {
+        if symbol.is_nil() || self.is_unaffected_by_instantiation(symbol, m) {
+            return symbol;
         }
-        let result = SymbolTable::with_capacity(&self.heap, symbols.len());
-        for (id, symbol) in symbols {
-            if self.is_named_member(symbol, &id) {
-                let instantiated = self.instantiate_symbol(symbol, m);
-                result.set(&self.heap, id, instantiated);
-            }
-        }
-        result
+        self.new_instantiated_symbol(symbol, m)
     }
 
-    // Go: checker/checker.go:21198 instantiateSymbol
-    pub fn instantiate_symbol(&mut self, mut symbol: SymbolId, mut m: MapperId) -> SymbolId {
-        if symbol.is_nil() {
-            return SymbolId::NIL;
-        }
+    /// The first part of Go `instantiateSymbol`: it returns the symbol itself.
+    /// The answer can change when the type of the symbol is resolved.
+    #[inline]
+    pub(crate) fn is_unaffected_by_instantiation(&mut self, symbol: SymbolId, m: MapperId) -> bool {
         let links = self.value_symbol_links(symbol);
         let resolved_type = links.resolved_type();
         if m.is_some() && m.maps_this_only() && self.is_thisless(symbol) {
-            return symbol;
+            return true;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
         if resolved_type.is_some() && !self.could_contain_type_variables(resolved_type) {
             if !symbol.flags().intersects(SymbolFlags::SET_ACCESSOR) {
-                return symbol;
+                return true;
             }
             // If we're a setter, check writeType.
             let write_type = links.write_type();
             if write_type.is_some() && !self.could_contain_type_variables(write_type) {
-                return symbol;
+                return true;
             }
         }
+        false
+    }
+
+    /// The second part of Go `instantiateSymbol`.
+    pub(crate) fn new_instantiated_symbol(&mut self, symbol: SymbolId, m: MapperId) -> SymbolId {
+        let mut symbol = symbol;
+        let mut m = m;
+        let links = self.value_symbol_links(symbol);
         if symbol.check_flags().intersects(CheckFlags::INSTANTIATED) {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
             // type mappers. This ensures that original type identities are properly preserved and that aliases

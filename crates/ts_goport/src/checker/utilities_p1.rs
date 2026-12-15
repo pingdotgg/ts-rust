@@ -532,6 +532,7 @@ impl Checker {
         if symbol.is_nil() {
             return SymbolSortKey {
                 symbol,
+                index: 0,
                 has_declaration: false,
                 declaration: Node::NIL,
                 file: Node::NIL,
@@ -569,6 +570,7 @@ impl Checker {
         };
         SymbolSortKey {
             symbol,
+            index: 0,
             has_declaration,
             declaration,
             file,
@@ -687,6 +689,8 @@ impl Checker {
 /// Cached `compareSymbolsWorker` inputs for `sort_symbols`.
 pub(crate) struct SymbolSortKey {
     pub(crate) symbol: SymbolId,
+    /// The place in the input of `sort_named_members`.
+    pub(crate) index: u32,
     has_declaration: bool,
     /// First declaration, or nil.
     declaration: Node,

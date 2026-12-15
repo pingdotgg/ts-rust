@@ -284,14 +284,17 @@ pub fn get_resolved_base_types_of_type_if_materialized(
 /// member surface was materialized at all: a deferred reference keeps false so
 /// callers inspect the declaration instead of forcing member resolution, which
 /// would instantiate index annotations and inherited members.
-pub fn get_resolved_members_of_type_if_materialized(c: &Checker, t: TypeId) -> (SymbolTable, bool) {
+pub fn get_resolved_members_of_type_if_materialized(
+    c: &mut Checker,
+    t: TypeId,
+) -> (SymbolTable, bool) {
     if t.is_nil()
         || !t.flags().intersects(TypeFlags::OBJECT)
         || !t.object_flags().intersects(ObjectFlags::MEMBERS_RESOLVED)
     {
         return (SymbolTable::NIL, false);
     }
-    (t.as_structured_type().members(), true)
+    (c.get_members(t), true)
 }
 
 // Go: shim/checker/integration.go GetResolvedSignaturesOfTypeIfMaterialized

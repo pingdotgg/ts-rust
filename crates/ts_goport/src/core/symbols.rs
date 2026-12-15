@@ -6,7 +6,7 @@ use crate::checker::ValueSymbolLinks;
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
 use goport_cell::heap::Bump;
-use goport_cell::list::List;
+use goport_cell::list::{List, Word};
 use goport_cell::table::{NameMap, NameMapIter};
 use goport_cell::{heap_struct, scalar_newtype};
 
@@ -21,7 +21,7 @@ pub struct Name(pub(crate) Atom);
 
 scalar_newtype!(Name: Atom;);
 
-impl goport_cell::list::Word for Name {
+impl Word for Name {
     #[inline(always)]
     fn to_bits(self) -> u32 {
         self.id()
@@ -226,6 +226,17 @@ pub struct SymbolTable(NameMap<SymbolId>);
 
 scalar_newtype!(SymbolTable: NameMap<SymbolId>;);
 
+impl Word for SymbolTable {
+    #[inline(always)]
+    fn to_bits(self) -> u32 {
+        self.0.bits()
+    }
+    #[inline(always)]
+    fn from_bits(bits: u32) -> Self {
+        Self(NameMap::from_bits(bits))
+    }
+}
+
 impl std::hash::Hash for SymbolTable {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         state.write_u32(self.0.bits());
@@ -319,6 +330,15 @@ impl SymbolTable {
         Self(NameMap::new(heap, room))
     }
 
+    /// Puts `n` symbols, each with another name, into a new table
+    /// (`NameMap::fill`).
+    pub fn fill(self, heap: &Bump, n: usize, mut symbol: impl FnMut(usize) -> SymbolId) {
+        self.0.fill(heap, n, |i| {
+            let symbol = symbol(i);
+            (symbol.name().0, symbol)
+        });
+    }
+
     #[inline(always)]
     #[must_use]
     pub const fn is_nil(self) -> bool {
@@ -346,6 +366,28 @@ impl SymbolTable {
             Some(name) => self.0.get(name.0),
             None => SymbolId::NIL,
         }
+    }
+
+    /// The place of the name in insert order, for `symbol_at`. Only for a
+    /// table from which nothing is deleted.
+    #[inline]
+    #[must_use]
+    pub fn position<'a>(self, name: impl Into<TableKey<'a>>) -> Option<usize> {
+        self.0.position(name.into().name()?.0)
+    }
+
+    /// The symbol that was inserted as number `i`, from 0.
+    #[inline]
+    #[must_use]
+    pub fn symbol_at(self, i: usize) -> SymbolId {
+        self.0.entry_at(i).1
+    }
+
+    /// The number of entries, with deleted ones. PERF: `len` counts them.
+    #[inline(always)]
+    #[must_use]
+    pub fn slots(self) -> usize {
+        self.0.slots()
     }
 
     /// Go `_, ok := table[name]`.

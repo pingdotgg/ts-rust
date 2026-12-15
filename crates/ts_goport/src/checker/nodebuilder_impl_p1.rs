@@ -916,9 +916,10 @@ impl Checker {
                 .insert(t, t);
             return t;
         }
+        let members = self.get_members(t);
         let type_copy = self.new_anonymous_type(
             t.symbol(),
-            t.members(),
+            members,
             &t.call_signatures(),
             &construct_signatures,
             &t.index_infos(),

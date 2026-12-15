@@ -726,7 +726,7 @@ impl Checker {
     // reads its `StructuredType`. Callers resolve members first as Go does.
     pub fn is_empty_resolved_type(&self, t: TypeId) -> bool {
         t != self.any_function_type
-            && t.properties().is_empty()
+            && !t.has_properties()
             && t.signatures().is_empty()
             && t.index_infos().is_empty()
     }
