@@ -152,7 +152,8 @@ fn main() -> MainResult {
 /// memory. With 4 KiB pages that unmap takes about 50 ms for effect (1.3 GB);
 /// with huge pages it takes about 4 ms, less than a second process costs
 /// (about 1 ms on query check). So by default the worker runs only when
-/// `alloc::start` says the run gets 4 KiB pages (`huge_pages` false).
+/// `alloc::start` says the run gets 4 KiB pages (`huge_pages` false), and
+/// when something reaps the worker (`orphans_are_reaped`).
 /// `GOPORT_LAUNCH=0` never starts a worker and `GOPORT_LAUNCH=1` always
 /// does. None when this process runs the work: it is a worker, no worker is
 /// wanted, `--lsp`, `--api` or watch mode (`long_running`: they end on
@@ -171,7 +172,7 @@ fn launch(huge_pages: bool) -> Option<i32> {
     let wanted = match std::env::var_os("GOPORT_LAUNCH") {
         Some(v) if v == "0" => false,
         Some(v) if v == "1" => true,
-        _ => !huge_pages,
+        _ => !huge_pages && ts_goport::alloc::orphans_are_reaped(),
     };
     if !wanted || worker().is_some() || long_running() {
         return None;

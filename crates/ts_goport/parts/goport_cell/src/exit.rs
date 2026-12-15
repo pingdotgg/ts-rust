@@ -12,7 +12,8 @@ const SMALL: u64 = 16 << 20;
 /// The kernel unmaps the memory of a process when its last user ends, and who
 /// waits for the process waits for that too: 5 ms for 150 MB, up to 100 ms for
 /// 3 GB. Now the child is the last user, and nobody waits for it: 2 ms. Call
-/// it right before the exit. When it fails, the exit takes as long as before.
+/// it right before the exit. When it fails, the exit takes as long as before,
+/// and also where nothing would reap the child (`orphans_are_reaped`).
 pub fn unmap_after_exit() {
     /// Closes every file but `pipe`, so that who reads the output gets its
     /// end, and waits until the last thread of the process has ended.
@@ -29,7 +30,7 @@ pub fn unmap_after_exit() {
         0
     }
     const STACK: usize = 16 << 10;
-    if crate::alloc::stats().bytes < SMALL {
+    if crate::alloc::stats().bytes < SMALL || !orphans_are_reaped() {
         return;
     }
     let stack = Box::leak(vec![0u128; STACK / 16].into_boxed_slice());
@@ -50,4 +51,24 @@ pub fn unmap_after_exit() {
             );
         }
     }
+}
+
+/// Whether process 1 reaps a process that outlives its parent. In a container
+/// it is often a `tail` or a `sleep`, which does not, and then each such
+/// process is a zombie until the container ends. An init needs SIGCHLD, so it
+/// catches it, or blocks it to wait for it. True when that is not known.
+#[must_use]
+pub fn orphans_are_reaped() -> bool {
+    let status = std::fs::read_to_string("/proc/1/status").unwrap_or_default();
+    // The signals that it blocks, ignores and catches.
+    let masks: Vec<u64> = status
+        .lines()
+        .filter_map(|line| {
+            let (name, mask) = line.split_once(':')?;
+            let wanted = matches!(name, "SigBlk" | "SigIgn" | "SigCgt");
+            wanted.then(|| u64::from_str_radix(mask.trim(), 16).ok())?
+        })
+        .collect();
+    let sigchld = 1 << (libc::SIGCHLD - 1);
+    masks.is_empty() || masks.iter().any(|mask| mask & sigchld != 0)
 }
