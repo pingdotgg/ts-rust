@@ -144,7 +144,7 @@ impl Checker {
                 //               ^^^^^^
                 // variable renaming in function type notation is confusing,
                 // so we forbid it even if noUnusedLocals is not enabled
-                self.add_renamed_element(node);
+                self.job.renamed_binding_elements_in_types.push(node);
                 return;
             }
             if is_object_binding_pattern(node.parent())

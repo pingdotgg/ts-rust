@@ -36,8 +36,10 @@ pub struct FileJob {
     /// How many of the nodes in `ForeignNodes` this job has.
     taken: usize,
     /// How to take back each change of a running computation, in a store.
-    // The deferred nodes are a set of all that the file needs to check, so
-    // they can stay.
+    // The lists of nodes that the file must check later stay: the deferred
+    // nodes, the ones for the check of unused names and the renamed elements.
+    // A fact that has added one can be public now, so nobody computes it
+    // again. A second entry does nothing: equal errors are dropped.
     log: Vec<Undo>,
     /// Each list of statements is checked from its end
     /// (`Pass::is_same_backwards`).
@@ -55,11 +57,8 @@ enum Undo {
     /// had this many before.
     MoreText(usize, usize),
     Callback,
-    RenamedElement,
     UnreachableNode,
     Check,
-    /// `SourceFileLinks.identifierCheckNodes` of the file.
-    UnusedCheck(Node),
     /// The requested and the missing helpers of the file.
     Helpers(Node, ExternalEmitHelpers, ExternalEmitHelpers),
 }
@@ -161,21 +160,11 @@ impl FileJob {
                 Undo::Callback => {
                     self.deferred_diagnostic_callbacks.pop();
                 }
-                Undo::RenamedElement => {
-                    self.renamed_binding_elements_in_types.pop();
-                }
                 Undo::UnreachableNode => {
                     let nodes = &mut self.reported_unreachable_nodes;
                     nodes.truncate(nodes.len() - 1);
                 }
                 Undo::Check => self.checked.truncate(self.checked.len() - 1),
-                Undo::UnusedCheck(file) => {
-                    self.files
-                        .entry(file)
-                        .or_default()
-                        .identifier_check_nodes
-                        .pop();
-                }
                 Undo::Helpers(file, requested, missing) => {
                     let links = self.files.entry(file).or_default();
                     links.requested_external_emit_helpers = requested;
@@ -312,11 +301,6 @@ impl Checker {
         self.log_change(Undo::Callback);
     }
 
-    pub(crate) fn add_renamed_element(&mut self, node: Node) {
-        self.job.renamed_binding_elements_in_types.push(node);
-        self.log_change(Undo::RenamedElement);
-    }
-
     pub(crate) fn add_unreachable_node(&mut self, node: Node) {
         if self.job.reported_unreachable_nodes.insert(node) {
             self.log_change(Undo::UnreachableNode);
@@ -329,7 +313,6 @@ impl Checker {
         self.source_file_links(file)
             .identifier_check_nodes
             .push(node);
-        self.log_change(Undo::UnusedCheck(file));
     }
 
     /// The file has asked for these helpers. `are_missing`: with an error.
