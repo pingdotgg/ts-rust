@@ -602,6 +602,14 @@ impl Checker {
             TypePredicateId::NIL, /*resolvedTypePredicate*/
             min_argument_count,
         );
+        // `assign_contextual_parameter_types` can still write into it, so
+        // until then no other thread gets it.
+        if self.has_frames()
+            && self.is_context_sensitive_function_or_object_literal_method(declaration)
+            && self.get(ContextChecked(declaration)) == NodeCheckFlags::NONE
+        {
+            self.never_final();
+        }
         self.finish(frame, NodeSignature(declaration), sig)
     }
 

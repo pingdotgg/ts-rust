@@ -29,6 +29,13 @@
 //! A statement that is lost many times runs with `keep`: all its values stay
 //! private, so it comes to an end.
 //!
+//! # Values that are never final
+//!
+//! A computation that stops at a limit or reports an error is never final. Its
+//! values are in no commit, so nobody would see that another thread has
+//! published other ones for the same places. The statement can then have read
+//! both: `first_mixed` finds that, and the statement is lost.
+//!
 //! # Without threads
 //!
 //! `Frames::new(false)` is for a thread that shares nothing. All its times are
@@ -47,6 +54,9 @@ pub type Time = u32;
 
 /// Newer than all: nothing unfinished was read.
 pub const FINAL: Time = Time::MAX;
+
+/// `first_mixed` has found no value.
+const NONE: usize = usize::MAX;
 
 /// The first number of chains of private values: a power of two.
 const CHAINS: usize = if cfg!(miri) { 4 } else { 1 << 11 };
@@ -72,6 +82,8 @@ pub struct Private<P> {
 #[derive(Debug)]
 pub struct Group<P> {
     pub values: Vec<Private<P>>,
+    /// The number of private values that are older than the computation.
+    older: usize,
 }
 
 /// A computation between `begin` and `end`.
@@ -92,6 +104,8 @@ struct Running {
 pub struct Statement {
     /// The statement around it is lost.
     outer_lost: bool,
+    /// `mixed` of the statement around it.
+    outer_mixed: usize,
     /// `first_low` of the statement around it.
     outer_first_low: Time,
 }
@@ -102,7 +116,7 @@ pub enum Ended<P> {
     Final,
     /// These values are final now. When their commit is lost, the statement is
     /// lost, too: it has seen its own values, and perhaps also the ones of the
-    /// other thread.
+    /// other thread. Then call `drop_lost`.
     Group(Group<P>),
     /// The errors of the statement can be wrong. It must run again.
     Lost,
@@ -114,6 +128,9 @@ pub struct Frames<P> {
     on: bool,
     /// The running statement is lost.
     lost: bool,
+    /// What `first_mixed` has found for the statements inside of the running
+    /// one, when it is older than they are.
+    mixed: usize,
     low: Cell<Time>,
     /// `low` of a computation that has read nothing.
     first_low: Time,
@@ -146,6 +163,7 @@ impl<P: Copy + PartialEq> Frames<P> {
         Self {
             on,
             lost: false,
+            mixed: NONE,
             low: Cell::new(FINAL),
             first_low: FINAL,
             reads: Cell::new(0),
@@ -340,7 +358,7 @@ impl<P: Copy + PartialEq> Frames<P> {
                 low >= start
             });
         }
-        (!values.is_empty()).then_some(Group { values })
+        (!values.is_empty()).then_some(Group { values, older })
     }
 
     /// A statement starts: code that has no result but its errors. `keep`: all
@@ -350,29 +368,71 @@ impl<P: Copy + PartialEq> Frames<P> {
         let first_low = if keep { 0 } else { self.first_low };
         let statement = Statement {
             outer_lost: std::mem::replace(&mut self.lost, false),
+            outer_mixed: std::mem::replace(&mut self.mixed, NONE),
             outer_first_low: std::mem::replace(&mut self.first_low, first_low),
         };
         self.begin();
         statement
     }
 
+    /// The oldest private value of which the place has another value now that
+    /// all threads see. The statement that ends can have read both. `known`
+    /// gives the value of a place that all threads see, or 0. When a thread
+    /// commits it now, `known` waits: other values of that group can be
+    /// visible already.
+    ///
+    /// # Panics
+    ///
+    /// See `start`.
+    #[must_use]
+    pub fn first_mixed(&self, known: impl Fn(P) -> u32) -> usize {
+        if self.first_low == 0 || self.mixed != NONE {
+            // With `keep` it ends in any case.
+            return self.mixed;
+        }
+        let &Running { start, older, .. } = self.running.last().expect("a statement runs");
+        // The older values say nothing about a statement that has read no
+        // older state.
+        let from = if self.low() < start { 0 } else { older };
+        let mut numbers = from..self.privates.len();
+        let found = numbers.find(|&at| {
+            let Private { place, value, .. } = self.privates[at];
+            value != 0 && ![0, value].contains(&known(place))
+        });
+        found.unwrap_or(NONE)
+    }
+
     /// The statement ends. What it has read says nothing about the code around
-    /// it.
+    /// it. `mixed` is the answer of `first_mixed`.
     ///
     /// # Panics
     ///
     /// See `start`.
     #[inline]
-    pub fn end_statement(&mut self, statement: Statement) -> Ended<P> {
+    pub fn end_statement(&mut self, statement: Statement, mixed: usize) -> Ended<P> {
         let Running {
             start,
             outer,
-            older,
+            mut older,
             ..
         } = self.pop();
         let low = self.low.replace(outer);
         self.first_low = statement.outer_first_low;
-        if std::mem::replace(&mut self.lost, statement.outer_lost) {
+        self.mixed = statement.outer_mixed;
+        let lost = std::mem::replace(&mut self.lost, statement.outer_lost);
+        if mixed < older && !self.running.is_empty() {
+            // The statement around this one runs again, and this one with it.
+            let _ = self.take(older, 0, FINAL);
+            self.mixed = self.mixed.min(mixed);
+            self.lost = true;
+            self.depends_on(0);
+            return Ended::Final;
+        }
+        if lost || mixed != NONE {
+            if mixed < older {
+                // A statement before this one has made it.
+                older = 0;
+            }
             let _ = self.take(older, 0, FINAL);
             return Ended::Lost;
         }
@@ -398,6 +458,13 @@ impl<P: Copy + PartialEq> Frames<P> {
                 self.add(Private { low: 0, ..private });
             }
         }
+    }
+
+    /// The commit of `group` was lost, and the caller goes on with a value of
+    /// another thread, or its statement runs again. The other private values
+    /// of the computation can refer to the lost ones.
+    pub fn drop_lost(&mut self, group: Group<P>) {
+        let _ = self.take(group.older, 0, FINAL);
     }
 
     /// Takes all private values out, when no computation runs. The memos must
