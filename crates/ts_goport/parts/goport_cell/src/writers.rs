@@ -220,3 +220,35 @@ mod on {
 
 pub use on::{begin, stop};
 pub(crate) use on::{check, give, note, take};
+
+#[cfg(all(test, debug_assertions, target_pointer_width = "64"))]
+mod tests {
+    use super::*;
+    use crate::heap::Bump;
+    use std::panic::catch_unwind;
+
+    crate::heap_struct! {
+        struct Thing: (8) [ fact: Thing = 0; ] {
+            number, set_number: u32 = 4;
+        }
+    }
+
+    #[test]
+    fn a_plain_write_to_a_shared_object_stops() {
+        let _one = crate::heap::ONE_TEST.lock();
+        let heap = Bump::new();
+        let other = Thing::alloc(&heap);
+        let worker = move || {
+            begin();
+            let heap = Bump::new();
+            let (holder, thing) = (Thing::alloc(&heap), Thing::alloc(&heap));
+            thing.set_number(1);
+            assert_eq!(holder.fact().publish(thing), thing);
+            assert!(catch_unwind(|| thing.set_number(2)).is_err());
+            assert!(catch_unwind(|| other.set_number(2)).is_err());
+            allow(|| other.set_number(2));
+            assert_eq!((thing.number(), other.number()), (1, 2));
+        };
+        std::thread::spawn(worker).join().unwrap();
+    }
+}

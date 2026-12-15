@@ -898,6 +898,8 @@ fn chunk_end(chunk: u32) -> u32 {
 
 /// Writes `word` to the units from `from` to `to`.
 fn write_all(from: u32, to: u32, word: u64) {
+    // Also the objects that were public.
+    let _all = crate::writers::Shared::new();
     for h in (from..to).step_by(units(ALIGN) as usize) {
         raw::store64(h, 0, word);
     }
