@@ -19,6 +19,12 @@ pub(crate) struct SharedRules {
     /// is marked as its own restrictive instantiation
     /// (`Checker::has_restrictive_parameter`).
     pub(crate) distributive: bool,
+    /// `checkArrayLiteral` reads the `as` clause of a mapped type, not the
+    /// name type that is made from it.
+    pub(crate) as_clause: bool,
+    /// `getTypeForBindingElementParent` reads the type of a parameter only
+    /// when contextual typing gives it.
+    pub(crate) binding: bool,
 }
 
 impl SharedRules {
@@ -32,6 +38,8 @@ impl SharedRules {
             Self {
                 empty: on("empty"),
                 distributive: on("distributive"),
+                as_clause: on("as-clause"),
+                binding: on("binding"),
             }
         })
     }

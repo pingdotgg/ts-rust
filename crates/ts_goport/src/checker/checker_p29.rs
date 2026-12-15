@@ -733,6 +733,7 @@ impl Checker {
     /// For the others it knows only the type literal `{}`, and calls each
     /// other type "not empty". This is the answer after the resolution, at any
     /// time. It resolves only what can be empty and is no type literal.
+    #[inline(never)]
     fn has_no_members(&mut self, t: TypeId) -> bool {
         let symbol = t.symbol();
         let flags = if symbol.is_some() {

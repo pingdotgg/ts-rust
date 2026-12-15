@@ -750,6 +750,7 @@ impl Checker {
 
     /// Does `t` have a type parameter that getRestrictiveTypeParameter made?
     /// `seen` has the types that this question visited.
+    #[inline(never)]
     fn has_restrictive_parameter(&mut self, t: TypeId, seen: &mut FxHashSet<TypeId>) -> bool {
         if t.is_nil() || !self.could_contain_type_variables(t) || !seen.insert(t) {
             return false;
@@ -1990,7 +1991,14 @@ impl Checker {
         node: Node,
         check_mode: CheckMode,
     ) -> TypeId {
-        if check_mode == CheckMode::NORMAL {
+        // Rule `binding`: the type of the symbol is widened, so an element with
+        // a default can get an error from it that the type of the initializer
+        // does not give. Go reads it when somebody asked for it before. The
+        // rule reads it only for a parameter that has its type by contextual
+        // typing. For each other parameter the declaration gives the type.
+        if check_mode == CheckMode::NORMAL
+            && (!self.shared_rules.binding || is_parameter_typed_by_context(node))
+        {
             // We can use a cached resolved type if no optionality was included in that type.
             let symbol = self.get_symbol_of_declaration(node);
             if symbol.is_some() {
@@ -2007,6 +2015,14 @@ impl Checker {
             check_mode,
         )
     }
+}
+
+/// Does assignParameterType (checker.go:10632) give this parameter its type?
+fn is_parameter_typed_by_context(node: Node) -> bool {
+    is_parameter_declaration(node)
+        && node.type_().is_nil()
+        && (is_function_expression_or_arrow_function(node.parent())
+            || is_object_literal_method(node.parent()))
 }
 
 #[cfg(test)]
