@@ -927,9 +927,9 @@ pub struct Checker {
     pub narrowed_types: FxHashMap<NarrowedTypeKey, TypeId>,
     pub assignment_reduced_types: FxHashMap<AssignmentReducedKey, TypeId>,
     pub discriminated_contextual_types: FxHashMap<DiscriminatedContextualTypeKey, TypeId>,
-    /// By the specifier node: the last `location` and its module symbol
-    /// (`resolve_external_module_name`).
-    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId)>,
+    /// By the specifier node: the last `location`, its module symbol and the
+    /// `merge_version` then (`resolve_external_module_name`).
+    pub resolved_specifiers: FxHashMap<Node, (Node, SymbolId, u64)>,
     /// Not in Go: the results of `find_applicable_index_info` for the long
     /// lists, by the list and the key type.
     pub applicable_index_infos: FxHashMap<(u32, TypeId), IndexInfoId>,
