@@ -15,7 +15,7 @@
 //! All reads and writes of the two fields go through this file.
 
 use crate::prelude::*;
-use goport_cell::list::{Scalar, Slots};
+use goport_cell::list::{Scalar, Slots, Word};
 use goport_cell::map::{HashIndex, PairMap, hash_words};
 use smallvec::SmallVec;
 
@@ -30,15 +30,14 @@ goport_cell::heap_struct! {
     /// instantiation. No field changes after the layout was made, except
     /// `properties`, which goes from nil to the list.
     // Go: checker/types.go MemberLayout (ts#64915)
-    pub struct MemberLayout: (16) {
-        /// The symbols before instantiation, in property order.
-        members, set_members: SymbolTable = 0;
+    pub struct MemberLayout: (goport_cell::table::BYTES + 12) {
+        // At 0: `members`.
         /// Where each member comes from: see `INHERITED` and `SELF`.
-        origins, set_origins: List<u32> = 4;
+        origins, set_origins: List<u32> = goport_cell::table::BYTES;
         /// The symbols of `members`, made on first use.
-        properties, set_properties: List<SymbolId> = 8;
+        properties, set_properties: List<SymbolId> = goport_cell::table::BYTES + 4;
         /// `Checker::member_layout`.
-        key, set_key: List<u32> = 12;
+        key, set_key: List<u32> = goport_cell::table::BYTES + 8;
     }
 
     /// The members of one type.
@@ -93,6 +92,16 @@ impl MemberLayouts {
     /// Go `mergeModuleAugmentation` can change a declared table in place.
     pub(super) fn clear(&mut self) {
         *self = Self::default();
+    }
+}
+
+impl MemberLayout {
+    /// The symbols before instantiation, in property order: the place of a
+    /// member is its number.
+    // PERF: a part of the object, so a lookup reads one object less.
+    #[inline(always)]
+    pub fn members(self) -> SymbolTable {
+        SymbolTable::from_bits(self.bits())
     }
 }
 
@@ -170,11 +179,10 @@ impl Checker {
         if !t.has_lazy_members() {
             return t.layout_members();
         }
-        let members = self.get_properties(t);
-        if members.is_empty() {
-            return SymbolTable::NIL;
-        }
-        SymbolTable::from_symbols(&self.heap, members.len(), |i| members[i])
+        let properties = self.get_properties(t);
+        let members = SymbolTable::new(&self.heap);
+        members.fill(&self.heap, properties.len(), |i| properties[i]);
+        members
     }
 
     /// Go `t.properties`: all members, in property order.
@@ -448,9 +456,9 @@ impl Checker {
         self.sort_named_members(source.symbol(), &mut scratch);
         let sorted = &scratch.keys;
         let layout = MemberLayout::alloc(&self.heap);
-        layout.set_members(SymbolTable::from_symbols(&self.heap, sorted.len(), |i| {
-            sorted[i].symbol
-        }));
+        layout
+            .members()
+            .fill(&self.heap, sorted.len(), |i| sorted[i].symbol);
         layout.set_origins(List::build(&self.heap, sorted.len(), |i| {
             origins[sorted[i].index as usize]
         }));

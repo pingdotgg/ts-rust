@@ -227,7 +227,6 @@ pub struct SymbolTable(NameMap<SymbolId>);
 
 scalar_newtype!(SymbolTable: NameMap<SymbolId>;);
 
-/// For keys of kernel maps.
 impl Word for SymbolTable {
     #[inline(always)]
     fn to_bits(self) -> u32 {
@@ -332,14 +331,13 @@ impl SymbolTable {
         Self(NameMap::new(heap, room))
     }
 
-    /// A table of `n` symbols, each with another name, that takes no memory
-    /// for more (`NameMap::from_entries`).
-    #[must_use]
-    pub fn from_symbols(heap: &Bump, n: usize, mut symbol: impl FnMut(usize) -> SymbolId) -> Self {
-        Self(NameMap::from_entries(heap, n, |i| {
+    /// Puts `n` symbols, each with another name, into a new table
+    /// (`NameMap::fill`).
+    pub fn fill(self, heap: &Bump, n: usize, mut symbol: impl FnMut(usize) -> SymbolId) {
+        self.0.fill(heap, n, |i| {
             let symbol = symbol(i);
             (symbol.name().0, symbol)
-        }))
+        });
     }
 
     #[inline(always)]

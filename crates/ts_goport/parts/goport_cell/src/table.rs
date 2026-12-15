@@ -25,14 +25,15 @@ const ENTRIES: usize = 8;
 /// Nil while the map has at most `SCAN` entries. Then a table of twice the
 /// room, a power of two, of entry numbers from 1 on, or 0.
 const INDEX: usize = 12;
-const BYTES: usize = 16;
+/// The size of the object. Zeros are an empty map (`fill`).
+pub const BYTES: usize = 16;
 
 /// A map with this many entries or fewer has no index: a lookup compares
 /// each name.
 const SCAN: u32 = 8;
 
-/// The bit of `CAP` of a map that `from_entries` made. It has no effect on
-/// the size of the index, which is `CAP * 2` in 32 bits.
+/// The bit of `CAP` of a map that `fill` made. It has no effect on the size
+/// of the index, which is `CAP * 2` in 32 bits.
 const FULL: u32 = 1 << 31;
 
 impl<V> Clone for NameMap<V> {
@@ -147,11 +148,13 @@ impl<V: Word> NameMap<V> {
         }
     }
 
-    /// A map of `n` entries, each with another name. It takes only the
-    /// memory of these entries, so the next `set` of a new name copies them.
-    #[must_use]
-    pub fn from_entries(heap: &Bump, n: usize, mut entry: impl FnMut(usize) -> (Atom, V)) -> Self {
-        let (map, entries) = (heap.alloc_bytes(BYTES), heap.alloc_bytes(n * 8));
+    /// Puts `n` entries, each with another name, into a new map. It takes
+    /// only the memory of these entries, so the next `set` of a new name
+    /// copies them. The map can be the first `BYTES` of a larger object.
+    pub fn fill(self, heap: &Bump, n: usize, mut entry: impl FnMut(usize) -> (Atom, V)) {
+        let map = self.0;
+        assert!(raw::load64(map, LEN) == 0, "the map is not new");
+        let entries = heap.alloc_bytes(n * 8);
         for i in 0..n {
             let (name, value) = entry(i);
             raw::store32(entries, i * 8, name.bits());
@@ -161,7 +164,6 @@ impl<V: Word> NameMap<V> {
         raw::store32(map, ENTRIES, entries);
         make_index(map, heap, (n as u32).next_power_of_two());
         raw::store32(map, CAP, raw::load32(map, CAP) | FULL);
-        Self(map, PhantomData)
     }
 
     /// The place of `name` in insert order, for `entry_at`. Only for a map
@@ -410,7 +412,8 @@ mod tests {
                 assert_eq!(map.get(name(n)), 0);
                 assert!(map.values().eq(1..=n));
                 let copy = map.copy(&heap);
-                let full = NameMap::from_entries(&heap, n as usize, |i| map.entry_at(i));
+                let full = NameMap::new(&heap, 0);
+                full.fill(&heap, n as usize, |i| map.entry_at(i));
                 for i in 0..n {
                     assert_eq!(full.position(name(i)), Some(i as usize));
                     assert_eq!(full.entry_at(i as usize), (name(i), i + 1));

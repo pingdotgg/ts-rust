@@ -1532,8 +1532,10 @@ impl Checker {
             scratch.symbols.retain(|&s| self.symbol_is_value(s));
         }
         self.sort_named_members(container, &mut scratch);
-        let keys = &scratch.keys;
-        let result = List::build(&self.heap, keys.len(), |i| keys[i].symbol);
+        let NamedMembersScratch { symbols, keys, .. } = &mut scratch;
+        symbols.clear();
+        symbols.extend(keys.iter().map(|key| key.symbol));
+        let result = self.list(symbols);
         self.named_members_scratch = scratch;
         result
     }
