@@ -1023,11 +1023,11 @@ impl Checker {
                             self.create_marker_type(symbol, tp, marker_super_type);
                         let type_with_sub = self.create_marker_type(symbol, tp, marker_sub_type);
                         variance =
-                            (if self.is_type_assignable_to(type_with_sub, type_with_super) {
+                            (if self.is_marker_assignable_to(type_with_sub, type_with_super) {
                                 VarianceFlags::COVARIANT
                             } else {
                                 VarianceFlags::default()
-                            }) | (if self.is_type_assignable_to(type_with_super, type_with_sub) {
+                            }) | (if self.is_marker_assignable_to(type_with_super, type_with_sub) {
                                 VarianceFlags::CONTRAVARIANT
                             } else {
                                 VarianceFlags::default()
@@ -1040,7 +1040,7 @@ impl Checker {
                             let marker_other_type = self.marker_other_type;
                             let type_with_other =
                                 self.create_marker_type(symbol, tp, marker_other_type);
-                            self.is_type_assignable_to(type_with_other, type_with_super)
+                            self.is_marker_assignable_to(type_with_other, type_with_super)
                         } {
                             variance = VarianceFlags::INDEPENDENT;
                         }
@@ -1096,6 +1096,23 @@ impl Checker {
         // An open computation can show an empty list.
         self.infer_memo.unsettled += u32::from(variances.is_empty());
         variances
+    }
+
+    /// `is_type_assignable_to` for two marker types. When the relation is
+    /// known, that gives only the answer. Go does not know it here, but
+    /// another thread can have computed it. So the reliability flags come
+    /// from the entry.
+    fn is_marker_assignable_to(&mut self, source: TypeId, target: TypeId) -> bool {
+        let is_assignable = self.is_type_assignable_to(source, target);
+        if self.has_frames() {
+            let (id, _) =
+                self.get_relation_key(source, target, IntersectionState::NONE, false, false);
+            let known = self.get(Related(RelationKind::Assignable, id));
+            self.reliability_flags |= known
+                & (RelationComparisonResult::REPORTS_UNMEASURABLE
+                    | RelationComparisonResult::REPORTS_UNRELIABLE);
+        }
+        is_assignable
     }
 
     /// Fast mode: the variances of `symbol` that a checker has shared.
