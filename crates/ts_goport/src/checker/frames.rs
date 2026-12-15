@@ -1118,39 +1118,6 @@ impl Checker {
         }
     }
 
-    /// As `finish`, where Go keeps the value that a computation inside of this
-    /// one gave to the slot (`if links.x == nil { links.x = t }`). A value of
-    /// another thread is not that: then this computation is lost.
-    #[inline(always)]
-    #[must_use = "the slot can have another value"]
-    pub(crate) fn finish_first<S: Slot>(
-        &mut self,
-        frame: Frame,
-        slot: S,
-        value: S::Value,
-    ) -> S::Value {
-        let inner = if self.shares() {
-            self.inner_value(slot)
-        } else {
-            self.get(slot)
-        };
-        if inner.to_bits() != 0 {
-            self.end(frame);
-            return inner;
-        }
-        self.finish(frame, slot, value)
-    }
-
-    /// The private value of a slot that is not final, or nil.
-    #[inline(never)]
-    fn inner_value<S: Slot>(&self, slot: S) -> S::Value {
-        let values = &self.frames.values;
-        if values.may_have(slot.code()) && self.settled(slot).to_bits() == 0 {
-            return S::Value::from_bits(values.get(slot.code()));
-        }
-        S::Value::from_bits(0)
-    }
-
     #[inline(never)]
     fn finish_shared<S: Slot>(&mut self, slot: S, value: S::Value) -> S::Value {
         let has_value = value.to_bits() != 0;
@@ -1168,7 +1135,11 @@ impl Checker {
         // Another thread was faster. A computation of the same slot inside of
         // this one can not be the reason (`begin_fact`).
         let winner = self.settled(slot);
-        if winner.to_bits() != 0 && winner.to_bits() != value.to_bits() {
+        if winner.to_bits() != 0 {
+            // Also with an equal value. This computation can have read what
+            // the other one has left, as the types of the parameters of a
+            // lambda, and have errors that are none. And its private values
+            // can refer to an object that it has dropped for the winner.
             return self.lose_running(slot, value, winner);
         }
         if has_value && self.frames.values.is_alone(slot.code()) {
@@ -1331,6 +1302,38 @@ impl Checker {
         if self.shares() {
             self.end_shared();
         }
+    }
+
+    /// As `end`, for a computation that has no value for `slot`, because the
+    /// slot has one now. When that is the one of another thread, the
+    /// computation is lost.
+    #[inline]
+    pub(crate) fn end_known<S: Slot>(&mut self, frame: Frame, slot: S) {
+        if self.has_frames()
+            && let known = self.settled(slot)
+            && known.to_bits() != 0
+        {
+            let _ = self.finish(frame, slot, known);
+        } else {
+            self.end(frame);
+        }
+    }
+
+    /// As `finish`, where Go keeps the value that a computation inside of this
+    /// one gave to the slot (`if links.x == nil { links.x = t }`).
+    #[inline(always)]
+    #[must_use = "the slot can have another value"]
+    pub(crate) fn finish_first<S: Slot>(
+        &mut self,
+        frame: Frame,
+        slot: S,
+        value: S::Value,
+    ) -> S::Value {
+        if self.get(slot).to_bits() == 0 {
+            return self.finish(frame, slot, value);
+        }
+        self.end_known(frame, slot);
+        self.get(slot)
     }
 
     #[inline(never)]
