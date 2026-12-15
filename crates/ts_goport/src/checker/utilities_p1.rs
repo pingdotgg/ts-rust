@@ -522,72 +522,77 @@ impl Checker {
     // `c.compareSymbolsWorker` ("closure optimization"), so this needs only
     // `&self`.
     pub fn sort_symbols(&self, symbols: &mut [SymbolId]) {
+        // Consecutive symbols mostly come from one file, so the last file
+        // index lookup is reused.
         let mut last_file = (Node::NIL, 0);
-        let mut keyed: Vec<_> = symbols
+        let mut keys: Vec<SymbolSortKey> = symbols
             .iter()
-            .map(|&s| (self.symbol_order(s, &mut last_file), s))
+            .map(|&s| self.symbol_sort_key(s, &mut last_file))
             .collect();
-        self.sort_ordered_symbols(&mut keyed);
-        for (slot, &(_, symbol)) in symbols.iter_mut().zip(&keyed) {
-            *slot = symbol;
+        self.sort_symbol_sort_keys(&mut keys);
+        for (slot, key) in symbols.iter_mut().zip(&keys) {
+            *slot = key.symbol;
         }
     }
 
-    /// `sort_symbols` for symbols with their `symbol_order`.
+    /// `sort_symbols` on keys that are already built.
     // Go: checker/utilities.go:363 slices.SortFunc(symbols, c.compareSymbols)
     // PERF: when each symbol has an order, `compareSymbolsWorker` is a strict
     // total order, and there is one sorted list. So a list that is sorted
     // already stays as it is, and the fast sort of Rust sorts the others. If
     // a compare needs a symbol id (see `TypeOrder::merging`), Go's sort runs,
     // so the ids come in Go's order. It also runs for a symbol without an
-    // order: two files with one index tie, that order is not transitive (the
-    // auto-import registry checks package files that are not in the program),
-    // and the sort of Rust can panic on it.
-    pub(crate) fn sort_ordered_symbols(&self, symbols: &mut [(u64, SymbolId)]) {
-        let compare = |a: &(u64, SymbolId), b: &(u64, SymbolId)| {
-            a.0.cmp(&b.0)
-                .then_with(|| self.compare_symbols_worker(a.1, b.1).cmp(&0))
+    // order: a file that is not in `file_index_map` reads as index 0, as in
+    // Go, so it ties with the file at index 0, and that order is not
+    // transitive (the auto-import registry checks package files that are not
+    // in the program). The sort of Rust can panic on it.
+    pub(crate) fn sort_symbol_sort_keys(&self, keys: &mut [SymbolSortKey]) {
+        let compare = |a: &SymbolSortKey, b: &SymbolSortKey| {
+            a.order
+                .cmp(&b.order)
+                .then_with(|| self.compare_symbols_worker(a.symbol, b.symbol).cmp(&0))
         };
-        if symbols.iter().all(|s| s.0 != NO_SYMBOL_ORDER) {
+        if keys.iter().all(|key| key.order != NO_SORT_ORDER) {
             self.type_order.merging.set(true);
             let mut sorted: SmallVec<[_; 32]> = SmallVec::new();
-            if !symbols.is_sorted_by(|a, b| compare(a, b).is_lt()) {
-                sorted.extend_from_slice(symbols);
+            if !keys.is_sorted_by(|a, b| compare(a, b).is_lt()) {
+                sorted.extend_from_slice(keys);
                 sorted.sort_unstable_by(compare);
             }
             self.type_order.merging.set(false);
             if !self.type_order.needs_id.replace(false) {
                 if !sorted.is_empty() {
-                    symbols.copy_from_slice(&sorted);
+                    keys.copy_from_slice(&sorted);
                 }
                 return;
             }
         }
-        crate::gostd::slices::sort_func(symbols, |a, b| self.compare_symbols_worker(a.1, b.1));
+        crate::gostd::slices::sort_func(keys, |a, b| {
+            self.compare_symbols_worker(a.symbol, b.symbol)
+        });
     }
 
-    /// A number for the place of `symbol` in the order of
-    /// `compareSymbolsWorker`: two different numbers have the order of the
-    /// symbols. Equal numbers say nothing.
-    /// - A declaration in a file of `file_index_map`: the file index and the
-    ///   position (`compareNodes`), below 2^63. Two files have two indexes.
-    /// - No declaration: these symbols come after the others, by name. So
-    ///   the high bit and the first 63 bits of the name (`go_bytes_prefix`).
-    /// - `NO_SYMBOL_ORDER` for a nil symbol, a nil first declaration or a
-    ///   file that is not in `file_index_map`.
-    ///
     /// `last_file` caches the last `(file, file_index_map[file])` lookup,
     /// with -1 for a file that is not in the map.
     #[inline]
-    pub(crate) fn symbol_order(&self, symbol: SymbolId, last_file: &mut (Node, i32)) -> u64 {
+    pub(crate) fn symbol_sort_key(
+        &self,
+        symbol: SymbolId,
+        last_file: &mut (Node, i32),
+    ) -> SymbolSortKey {
+        let mut key = SymbolSortKey {
+            order: NO_SORT_ORDER,
+            symbol,
+        };
         if symbol.is_nil() {
-            return NO_SYMBOL_ORDER;
+            return key;
         }
         let Some(&declaration) = symbol.declarations().first() else {
-            return 1 << 63 | go_bytes_prefix(&symbol.name()) >> 1;
+            key.order = NO_DECLARATION_ORDER | go_bytes_prefix(&symbol.name()) >> 1;
+            return key;
         };
         if declaration.is_nil() {
-            return NO_SYMBOL_ORDER;
+            return key;
         }
         // PERF: noderef1 G2. The file and the position through one view
         // (`NodeRef`).
@@ -598,12 +603,12 @@ impl Checker {
         if file != last_file.0 || file.is_nil() {
             *last_file = (file, self.file_index_map.get(&file).copied().unwrap_or(-1));
         }
-        if last_file.1 < 0 {
-            return NO_SYMBOL_ORDER;
+        if last_file.1 >= 0 {
+            // The sign bit flip maps `i32` order onto `u32` order.
+            let pos = declaration_ref.loc().pos() as u32 ^ 0x8000_0000;
+            key.order = u64::from(last_file.1 as u32) << 32 | u64::from(pos);
         }
-        // The sign bit flip maps `i32` order onto `u32` order.
-        let pos = declaration_ref.loc().pos() as u32 ^ 0x8000_0000;
-        u64::from(last_file.1 as u32) << 32 | u64::from(pos)
+        key
     }
 
     // Go: checker/utilities.go:366 compareSymbolsWorker
@@ -674,9 +679,30 @@ impl Checker {
     }
 }
 
-/// The `symbol_order` of a symbol that only `compareSymbolsWorker` can place.
-/// `go_bytes_prefix` never gives all one bits.
-pub(crate) const NO_SYMBOL_ORDER: u64 = u64::MAX;
+/// A symbol of `sort_symbols`, with a number for its place.
+#[derive(Clone, Copy)]
+pub(crate) struct SymbolSortKey {
+    /// Two different numbers have the order of `compareSymbolsWorker`. Equal
+    /// numbers say nothing (one declaration, one position, or names with one
+    /// prefix).
+    /// - A declaration in a file of `file_index_map`: the file index and the
+    ///   position (`compareNodes`), below 2^63. Two files have two indexes.
+    /// - No declaration: these symbols come after the others, by name. So
+    ///   `NO_DECLARATION_ORDER` and the first 63 bits of the name
+    ///   (`go_bytes_prefix`).
+    /// - `NO_SORT_ORDER` for a nil symbol, a nil first declaration or a file
+    ///   that is not in `file_index_map`.
+    pub(crate) order: u64,
+    pub(crate) symbol: SymbolId,
+}
+
+/// `SymbolSortKey::order` of a symbol that only `compareSymbolsWorker` can
+/// place (`go_bytes_prefix` never gives all one bits).
+pub(crate) const NO_SORT_ORDER: u64 = u64::MAX;
+
+/// The bit of `SymbolSortKey::order` that marks a symbol without a
+/// declaration.
+const NO_DECLARATION_ORDER: u64 = 1 << 63;
 
 // PORT: Go `strings.Compare` (byte order, returns -1/0/1). It compares the
 // Go bytes, so lone surrogates and the internal symbol name prefix sort as in
@@ -1806,7 +1832,7 @@ type H = { [P in keyof I]: 2 };
 type U = I & M & O;
 "#;
 
-    /// `symbol_order` never contradicts `compareSymbolsWorker`, and
+    /// The `SymbolSortKey` order never contradicts `compareSymbolsWorker`, and
     /// `sort_symbols` gives Go's sort (`gostd` with
     /// `compare_symbols_worker`) on many orders of the symbols.
     #[test]
@@ -1821,19 +1847,20 @@ type U = I & M & O;
                 }
             }
             let mut last_file = (Node::NIL, 0);
-            let keys: Vec<(u64, SymbolId)> = symbols
+            let keys: Vec<SymbolSortKey> = symbols
                 .iter()
-                .map(|&s| (c.symbol_order(s, &mut last_file), s))
+                .map(|&s| c.symbol_sort_key(s, &mut last_file))
                 .collect();
             let mut decided = 0;
             let mut by_name = 0;
             let mut ties = 0;
-            for &(order_a, a) in &keys {
-                for &(order_b, b) in &keys {
+            for a in &keys {
+                for b in &keys {
+                    let (order_a, order_b, a, b) = (a.order, b.order, a.symbol, b.symbol);
                     if a == b {
                         continue;
                     }
-                    assert!(order_a != NO_SYMBOL_ORDER, "{:?}", a.name());
+                    assert!(order_a != NO_SORT_ORDER, "{:?}", a.name());
                     let s = c.compare_symbols_worker(a, b).signum();
                     match order_a.cmp(&order_b) {
                         Ordering::Less => assert_eq!(s, -1, "{:?} {:?}", a.name(), b.name()),
@@ -1852,9 +1879,9 @@ type U = I & M & O;
             // bits of them).
             let key = |name: &str| {
                 keys.iter()
-                    .find(|(_, s)| s.declarations().is_empty() && &*s.name() == name)
+                    .find(|k| k.symbol.declarations().is_empty() && &*k.symbol.name() == name)
                     .unwrap_or_else(|| panic!("no member {name:?} without a declaration"))
-                    .0
+                    .order
             };
             assert_eq!(key("abcdefghij1"), key("abcdefghij2"));
             assert_eq!(key("abcdefgh"), key("abcdefghX"));

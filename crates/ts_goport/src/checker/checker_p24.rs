@@ -2,7 +2,7 @@
 //! intersection properties, apparent and reduced types, type arguments and
 //! defaults, named members, and the core of type instantiation.
 
-use crate::checker::utilities_p1::NO_SYMBOL_ORDER;
+use crate::checker::utilities_p1::{NO_SORT_ORDER, SymbolSortKey};
 use crate::prelude::*;
 use smallvec::SmallVec;
 use std::sync::OnceLock;
@@ -40,11 +40,11 @@ pub(crate) type TemporaryPropertyCounts = FxIndexMap<u32, i32>;
 pub(crate) struct NamedMembersScratch {
     /// Candidate members, then the sorted result.
     symbols: Vec<SymbolId>,
-    /// Members with their `symbol_order`: contained members first when the
-    /// container is a class or interface, else all members.
-    keys: Vec<(u64, SymbolId)>,
-    /// The members that are not contained.
-    other_keys: Vec<(u64, SymbolId)>,
+    /// Sort keys: contained members first when the container is a class or
+    /// interface, else all members.
+    keys: Vec<SymbolSortKey>,
+    /// Sort keys of the members that are not contained.
+    other_keys: Vec<SymbolSortKey>,
     /// Ranges of the container's declarations, read once per call.
     container_ranges: Vec<TextRange>,
 }
@@ -819,7 +819,8 @@ impl Checker {
      * no constituent property has type 'never', but the intersection of the constituent property types is 'never'.
      */
     // Go: checker/checker.go:22281 getReducedType
-    // PORT: split in two. This part has no call for a known answer.
+    // PORT: split in two. This part has the answers that need no work and no
+    // frame. The slow part repeats the same tests.
     #[inline]
     pub fn get_reduced_type(&mut self, t: TypeId) -> TypeId {
         if t.flags().intersects(TypeFlags::UNION) {
@@ -840,32 +841,42 @@ impl Checker {
         {
             return t;
         }
-        self.compute_reduced_type(t)
+        self.get_reduced_type_slow(t)
     }
 
-    /// `get_reduced_type` of a union with intersections or of an intersection.
+    /// The full `get_reduced_type` body. Only `get_reduced_type` calls it.
     #[inline(never)]
-    fn compute_reduced_type(&mut self, t: TypeId) -> TypeId {
-        if t.flags().intersects(TypeFlags::UNION) {
-            let reduced_type = self.get_reduced_union_type(t);
-            t.as_union_type().set_resolved_reduced_type(reduced_type);
-            return reduced_type;
-        }
-        if !t
-            .object_flags()
-            .intersects(ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED)
-        {
-            t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED);
-            if !self.is_mapping_of_same_object_type(&t.types())
-                && self.some_property_reduces_to_never(t)
+    fn get_reduced_type_slow(&mut self, t: TypeId) -> TypeId {
+        let flags = t.flags();
+        if flags.intersects(TypeFlags::UNION) {
+            if t.object_flags()
+                .intersects(ObjectFlags::CONTAINS_INTERSECTIONS)
             {
-                t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION);
+                let reduced_type = t.as_union_type().resolved_reduced_type();
+                if reduced_type.is_some() {
+                    return reduced_type;
+                }
+                let reduced_type = self.get_reduced_union_type(t);
+                t.as_union_type().set_resolved_reduced_type(reduced_type);
+                return reduced_type;
             }
-        }
-        if t.object_flags()
-            .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
-        {
-            return self.never_type;
+        } else if flags.intersects(TypeFlags::INTERSECTION) {
+            if !t
+                .object_flags()
+                .intersects(ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED)
+            {
+                t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION_COMPUTED);
+                if !self.is_mapping_of_same_object_type(&t.types())
+                    && self.some_property_reduces_to_never(t)
+                {
+                    t.set_object_flags(t.object_flags() | ObjectFlags::IS_NEVER_INTERSECTION);
+                }
+            }
+            if t.object_flags()
+                .intersects(ObjectFlags::IS_NEVER_INTERSECTION)
+            {
+                return self.never_type;
+            }
         }
         t
     }
@@ -1568,7 +1579,7 @@ impl Checker {
             if !self.symbol_is_value(symbol) {
                 continue;
             }
-            let key = (self.symbol_order(symbol, &mut last_file), symbol);
+            let key = self.symbol_sort_key(symbol, &mut last_file);
             if is_class_or_interface_container
                 && !self.is_declaration_contained_in(symbol, container_ranges)
             {
@@ -1583,10 +1594,10 @@ impl Checker {
             0
         };
         keys.append(other_keys);
-        self.sort_ordered_symbols(&mut keys[..contained_count]);
-        self.sort_ordered_symbols(&mut keys[contained_count..]);
+        self.sort_symbol_sort_keys(&mut keys[..contained_count]);
+        self.sort_symbol_sort_keys(&mut keys[contained_count..]);
         candidates.clear();
-        candidates.extend(keys.iter().map(|key| key.1));
+        candidates.extend(keys.iter().map(|key| key.symbol));
         let result = self.list(candidates.as_slice());
         self.named_members_scratch = scratch;
         result
@@ -1601,7 +1612,7 @@ impl Checker {
     // member, so each position of every such table has the same
     // `get_named_members` inputs, except the symbol id. When no member is an
     // alias (then `symbol_is_value` reads only the flags) and each sorted part
-    // is in strictly increasing sort order (`symbol_order`: the
+    // is in strictly increasing sort order (`SymbolSortKey::order`: the
     // packed declaration position, or for a member with no declaration the
     // name prefix; then the sort compares only those orders: no name text
     // and no `get_symbol_id`), every such table gives the same result
@@ -1678,8 +1689,8 @@ impl Checker {
         for &symbol in result {
             let contained = !is_class_or_interface_container
                 || self.is_declaration_contained_in(symbol, &container_ranges);
-            let order = self.symbol_order(symbol, &mut last_file);
-            if order == NO_SYMBOL_ORDER {
+            let order = self.symbol_sort_key(symbol, &mut last_file).order;
+            if order == NO_SORT_ORDER {
                 return None;
             }
             match previous {
