@@ -479,7 +479,7 @@ impl Checker {
             let more_than_one_real_children = valid_children.len() > 1;
             let array_like_target_parts;
             let non_array_like_target_parts;
-            let iterable_type = (self.get_global_iterable_type.clone())(self);
+            let iterable_type = self.get_global_iterable_type();
             if iterable_type != self.empty_generic_type {
                 let any_type = self.any_type;
                 let any_iterable = self.create_iterable_type(any_type);

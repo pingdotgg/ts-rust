@@ -1,292 +1,34 @@
-//! Method wrappers for Go function-valued Checker fields, so ported code can
-//! write `self.resolve_name(..)` like Go `c.resolveName(..)`. Generated.
+//! Go keeps these functions in fields of the checker, so that it makes each
+//! closure once (Go: checker/checker.go:1282 initializeClosures). Here they are
+//! methods.
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
 
 impl Checker {
     pub fn compare_symbols(&mut self, a: SymbolId, b: SymbolId) -> i32 {
-        let f = self.compare_symbols.clone();
-        f(self, a, b)
+        self.compare_symbols_worker(a, b)
     }
 
     pub fn compare_symbol_chains(&mut self, a: &[SymbolId], b: &[SymbolId]) -> i32 {
-        let f = self.compare_symbol_chains.clone();
-        f(self, a, b)
+        self.compare_symbol_chains_worker(a, b)
     }
 
-    pub fn get_global_es_symbol_type(&mut self) -> TypeId {
-        let f = self.get_global_es_symbol_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_big_int_type(&mut self) -> TypeId {
-        let f = self.get_global_big_int_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_import_meta_type(&mut self) -> TypeId {
-        let f = self.get_global_import_meta_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_import_attributes_type(&mut self) -> TypeId {
-        let f = self.get_global_import_attributes_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_import_attributes_type_checked(&mut self) -> TypeId {
-        let f = self.get_global_import_attributes_type_checked.clone();
-        f(self)
-    }
-
-    pub fn get_global_non_nullable_type_alias_or_nil(&mut self) -> SymbolId {
-        let f = self.get_global_non_nullable_type_alias_or_nil.clone();
-        f(self)
-    }
-
-    pub fn get_global_extract_symbol(&mut self) -> SymbolId {
-        let f = self.get_global_extract_symbol.clone();
-        f(self)
-    }
-
-    pub fn get_global_disposable_type(&mut self) -> TypeId {
-        let f = self.get_global_disposable_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_async_disposable_type(&mut self) -> TypeId {
-        let f = self.get_global_async_disposable_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_awaited_symbol(&mut self) -> SymbolId {
-        let f = self.get_global_awaited_symbol.clone();
-        f(self)
-    }
-
-    pub fn get_global_awaited_symbol_or_nil(&mut self) -> SymbolId {
-        let f = self.get_global_awaited_symbol_or_nil.clone();
-        f(self)
-    }
-
-    pub fn get_global_na_n_symbol_or_nil(&mut self) -> SymbolId {
-        let f = self.get_global_na_n_symbol_or_nil.clone();
-        f(self)
-    }
-
-    pub fn get_global_record_symbol(&mut self) -> SymbolId {
-        let f = self.get_global_record_symbol.clone();
-        f(self)
-    }
-
-    pub fn get_global_template_strings_array_type(&mut self) -> TypeId {
-        let f = self.get_global_template_strings_array_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_es_symbol_constructor_symbol_or_nil(&mut self) -> SymbolId {
-        let f = self.get_global_es_symbol_constructor_symbol_or_nil.clone();
-        f(self)
-    }
-
-    pub fn get_global_es_symbol_constructor_type_symbol_or_nil(&mut self) -> SymbolId {
-        let f = self
-            .get_global_es_symbol_constructor_type_symbol_or_nil
-            .clone();
-        f(self)
-    }
-
-    pub fn get_global_import_call_options_type(&mut self) -> TypeId {
-        let f = self.get_global_import_call_options_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_import_call_options_type_checked(&mut self) -> TypeId {
-        let f = self.get_global_import_call_options_type_checked.clone();
-        f(self)
-    }
-
-    pub fn get_global_promise_type(&mut self) -> TypeId {
-        let f = self.get_global_promise_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_promise_type_checked(&mut self) -> TypeId {
-        let f = self.get_global_promise_type_checked.clone();
-        f(self)
-    }
-
-    pub fn get_global_promise_like_type(&mut self) -> TypeId {
-        let f = self.get_global_promise_like_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_abstract_module_source_type(&mut self) -> TypeId {
-        let f = self.get_global_abstract_module_source_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_promise_constructor_symbol(&mut self) -> SymbolId {
-        let f = self.get_global_promise_constructor_symbol.clone();
-        f(self)
-    }
-
-    pub fn get_global_promise_constructor_symbol_or_nil(&mut self) -> SymbolId {
-        let f = self.get_global_promise_constructor_symbol_or_nil.clone();
-        f(self)
-    }
-
-    pub fn get_global_omit_symbol(&mut self) -> SymbolId {
-        let f = self.get_global_omit_symbol.clone();
-        f(self)
-    }
-
-    pub fn get_global_no_infer_symbol_or_nil(&mut self) -> SymbolId {
-        let f = self.get_global_no_infer_symbol_or_nil.clone();
-        f(self)
-    }
-
-    pub fn get_global_iterator_type(&mut self) -> TypeId {
-        let f = self.get_global_iterator_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_iterable_type(&mut self) -> TypeId {
-        let f = self.get_global_iterable_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_iterable_type_checked(&mut self) -> TypeId {
-        let f = self.get_global_iterable_type_checked.clone();
-        f(self)
-    }
-
-    pub fn get_global_iterable_iterator_type(&mut self) -> TypeId {
-        let f = self.get_global_iterable_iterator_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_iterable_iterator_type_checked(&mut self) -> TypeId {
-        let f = self.get_global_iterable_iterator_type_checked.clone();
-        f(self)
-    }
-
-    pub fn get_global_iterator_object_type(&mut self) -> TypeId {
-        let f = self.get_global_iterator_object_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_generator_type(&mut self) -> TypeId {
-        let f = self.get_global_generator_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_async_iterator_type(&mut self) -> TypeId {
-        let f = self.get_global_async_iterator_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_async_iterable_type(&mut self) -> TypeId {
-        let f = self.get_global_async_iterable_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_async_iterable_type_checked(&mut self) -> TypeId {
-        let f = self.get_global_async_iterable_type_checked.clone();
-        f(self)
-    }
-
-    pub fn get_global_async_iterable_iterator_type(&mut self) -> TypeId {
-        let f = self.get_global_async_iterable_iterator_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_async_iterable_iterator_type_checked(&mut self) -> TypeId {
-        let f = self.get_global_async_iterable_iterator_type_checked.clone();
-        f(self)
-    }
-
-    pub fn get_global_async_iterator_object_type(&mut self) -> TypeId {
-        let f = self.get_global_async_iterator_object_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_async_generator_type(&mut self) -> TypeId {
-        let f = self.get_global_async_generator_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_iterator_yield_result_type(&mut self) -> TypeId {
-        let f = self.get_global_iterator_yield_result_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_iterator_return_result_type(&mut self) -> TypeId {
-        let f = self.get_global_iterator_return_result_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_typed_property_descriptor_type(&mut self) -> TypeId {
-        let f = self.get_global_typed_property_descriptor_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_class_decorator_context_type(&mut self) -> TypeId {
-        let f = self.get_global_class_decorator_context_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_class_method_decorator_context_type(&mut self) -> TypeId {
-        let f = self.get_global_class_method_decorator_context_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_class_getter_decorator_context_type(&mut self) -> TypeId {
-        let f = self.get_global_class_getter_decorator_context_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_class_setter_decorator_context_type(&mut self) -> TypeId {
-        let f = self.get_global_class_setter_decorator_context_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_class_accessor_decorator_contxt_type(&mut self) -> TypeId {
-        let f = self.get_global_class_accessor_decorator_contxt_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_class_accessor_decorator_context_type(&mut self) -> TypeId {
-        let f = self
-            .get_global_class_accessor_decorator_context_type
-            .clone();
-        f(self)
-    }
-
-    pub fn get_global_class_accessor_decorator_target_type(&mut self) -> TypeId {
-        let f = self.get_global_class_accessor_decorator_target_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_class_accessor_decorator_result_type(&mut self) -> TypeId {
-        let f = self.get_global_class_accessor_decorator_result_type.clone();
-        f(self)
-    }
-
-    pub fn get_global_class_field_decorator_context_type(&mut self) -> TypeId {
-        let f = self.get_global_class_field_decorator_context_type.clone();
-        f(self)
+    pub fn evaluate(&mut self, expr: Node, location: Node) -> EvaluatorResult {
+        let evaluate_entity =
+            |c: &mut Self, expr: Node, location: Node| c.evaluate_entity(expr, location);
+        crate::evaluator::evaluate_expression(self, &evaluate_entity, expr, location)
     }
 
     pub fn is_primitive_or_object_or_empty_type(&mut self, t: TypeId) -> bool {
-        let f = self.is_primitive_or_object_or_empty_type.clone();
-        f(self, t)
+        t.flags()
+            .intersects(TypeFlags::PRIMITIVE | TypeFlags::NON_PRIMITIVE)
+            || self.is_empty_anonymous_object_type(t)
     }
 
-    pub fn contains_missing_type(&mut self, t: TypeId) -> bool {
-        let f = self.contains_missing_type.clone();
-        f(self, t)
+    pub fn contains_missing_type(&self, t: TypeId) -> bool {
+        t == self.missing_type
+            || t.flags().intersects(TypeFlags::UNION) && t.types()[0] == self.missing_type
     }
 
     /// Go `c.couldContainTypeVariables(t)`. Go stores a func field that only
@@ -308,7 +50,6 @@ impl Checker {
     }
 
     pub fn is_string_index_signature_only_type(&mut self, t: TypeId) -> bool {
-        let f = self.is_string_index_signature_only_type.clone();
-        f(self, t)
+        self.is_string_index_signature_only_type_worker(t)
     }
 }
