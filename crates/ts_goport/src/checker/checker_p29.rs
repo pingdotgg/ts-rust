@@ -711,12 +711,17 @@ impl Checker {
     pub fn is_empty_anonymous_object_type(&mut self, t: TypeId) -> bool {
         let object_flags = t.object_flags();
         let symbol = t.symbol();
-        object_flags.intersects(ObjectFlags::ANONYMOUS)
-            && (object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED)
-                && self.is_empty_resolved_type(t)
-                || symbol.is_some()
-                    && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
-                    && self.get_members_of_symbol(symbol).is_empty())
+        if !object_flags.intersects(ObjectFlags::ANONYMOUS) {
+            return false;
+        }
+        let resolved = object_flags.intersects(ObjectFlags::MEMBERS_RESOLVED);
+        let empty = resolved && self.is_empty_resolved_type(t)
+            || symbol.is_some()
+                && symbol.flags().intersects(SymbolFlags::TYPE_LITERAL)
+                && self.get_members_of_symbol(symbol).is_empty();
+        // The answer can be another one after the members are resolved.
+        self.infer_memo.unsettled += u32::from(!resolved && !empty);
+        empty
     }
 
     // Go: checker/checker.go:27082 isEmptyResolvedType

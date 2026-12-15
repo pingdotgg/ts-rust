@@ -262,6 +262,9 @@ heap_bits! {
     key_property_known, set_key_property_known = 12;
     /// PORT: the type has `LazyMembers` (`member_layout.rs`).
     has_lazy_members, set_has_lazy_members = 13;
+    /// PERF: no Go field. An inference walk to this type was long
+    /// (`infer_memo.rs`).
+    long_inference, set_long_inference = 14;
 }
 
 /// The Go struct that a type's data is.

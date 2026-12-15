@@ -463,11 +463,14 @@ impl Checker {
                 return true;
             }
         }
-        signature.resolved_return_type().is_nil()
+        let resolving = signature.resolved_return_type().is_nil()
             && self.find_resolution_cycle_start_index(
                 TypeSystemEntity::Signature(signature),
                 TypeSystemPropertyName::RESOLVED_RETURN_TYPE,
-            ) >= 0
+            ) >= 0;
+        // The answer is another one after the resolution.
+        self.infer_memo.unsettled += u32::from(resolving);
+        resolving
     }
 
     // Go: checker/relater.go:2153 findMatchingSignatures

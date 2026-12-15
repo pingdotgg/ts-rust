@@ -980,7 +980,10 @@ impl Checker {
             }
             drop(trace);
         }
-        links.variances()
+        let variances = links.variances();
+        // An open computation can show an empty list.
+        self.infer_memo.unsettled += u32::from(variances.is_empty());
+        variances
     }
 
     // PORT: Go returns -1 when the symbol is not on the stack; that is `None`.
