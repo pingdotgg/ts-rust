@@ -1,33 +1,104 @@
-//! The rules that a type store for all checkers needs. Not in Go.
+//! The rules for checkers that share one type store. Not in Go.
 //!
-//! A checker of Go knows only what its own files asked for, in the order of
-//! the files. When a value can be there because another file asked for it,
-//! the checker must give the same answer as without it.
+//! In such a store the threads make types and symbols in another order in
+//! each run, and any thread can compute a lazy value at any time. Go has
+//! answers that depend on this: which of two types is newer, whether a value
+//! is computed yet, who asked first, whether a limit is reached. Each rule
+//! replaces such an answer with one that depends only on the types. Where
+//! that is not possible, the rule leaves a sign (`OrderSigns::decided`), and
+//! `fast_check` checks the program again as Go does.
+//!
+//! All rules are off when a checker has its own types: then it does what Go
+//! does, also with ids.
+
+use std::sync::OnceLock;
 
 use crate::diagnostics::Message;
 use crate::prelude::*;
 
-/// The rules that are on. Without them the checker does what Go does.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SharedRules {
+macro_rules! rules {
+    ($($(#[$meta:meta])* $name:ident,)*) => {
+        /// The rules that a checker follows. Set once at creation.
+        #[derive(Clone, Copy, Debug, Default)]
+        pub struct SharedRules {
+            $($(#[$meta])* pub $name: bool,)*
+            /// For tests, 0 is off: the last step of each order and the ids
+            /// of types are random (`SharedRules::place`).
+            pub scramble: u32,
+        }
+
+        impl SharedRules {
+            /// The rules in `names`, with commas between them, or `all`.
+            fn named(names: &str) -> SharedRules {
+                let on = |name: &str| names.split(',').any(|n| n == name || n == "all");
+                SharedRules { $($name: on(stringify!($name)),)* scramble: 0 }
+            }
+        }
+    };
+}
+
+rules! {
+    /// `TypeId::number` holds a height, not a creation number
+    /// (`Checker::type_height`), and `TypeId::id` gives the handle.
+    heights,
+    /// `compare_types` ends with the structure of the types, not with their
+    /// ids (`Checker::compare_type_structure`).
+    type_order,
+    /// `compare_symbols_worker` reads no symbol id, also not the id in the
+    /// name of a unique symbol.
+    symbol_order,
     /// A limit counts what a known value needed, and a result that a limit
-    /// can change is a sign for `fast_check` (`OrderSigns::decided`).
-    pub limits: bool,
+    /// can change is a sign (`Checker::reach_limit`).
+    limits,
     /// An object that is found by its content has no attribute that only its
     /// first creator decides. Where such an attribute changes a result, that
-    /// is a sign too.
-    pub creators: bool,
+    /// is a sign (`Checker::first_decides`).
+    creators,
+    /// The value of a base constraint does not depend on the chain that
+    /// first reached its type (`Checker::get_resolved_base_constraint`).
+    depth,
+    /// `IsEmptyAnonymousObjectType` does not ask if the members are resolved
+    /// (`Checker::has_no_members`).
+    empty,
+    /// `getConstraintOfDistributiveConditionalType` does not ask if the type
+    /// is marked as its own restrictive instantiation
+    /// (`Checker::has_restrictive_parameter`).
+    distributive,
+    /// `checkArrayLiteral` reads the `as` clause of a mapped type, not the
+    /// name type that is made from it when somebody asks.
+    as_clause,
+    /// `getTypeForBindingElementParent` reads the type of a parameter only
+    /// when contextual typing gives it.
+    binding,
 }
 
 impl SharedRules {
-    /// The rules in `GOPORT_SHARED_RULES`: names with commas, or `all`.
+    /// The rules of `GOPORT_SHARED_RULES`: names with commas, or `all`. The
+    /// only reader of the variable. Later the mode of the checker decides.
     pub fn from_env() -> SharedRules {
-        let names = std::env::var("GOPORT_SHARED_RULES").unwrap_or_default();
-        let on = |name| names.split(',').any(|n| n == name || n == "all");
-        SharedRules {
-            limits: on("limits"),
-            creators: on("creators"),
+        static RULES: OnceLock<SharedRules> = OnceLock::new();
+        *RULES.get_or_init(|| {
+            let names = std::env::var("GOPORT_SHARED_RULES").unwrap_or_default();
+            let seed = std::env::var("GOPORT_SCRAMBLE");
+            SharedRules {
+                scramble: seed.map_or(0, |seed| seed.parse().unwrap_or(0)),
+                ..SharedRules::named(&names)
+            }
+        })
+    }
+
+    /// The place of an object in an order that nothing else decides. The
+    /// output must not depend on it: `scramble` makes it random.
+    pub fn place(self, handle: u32) -> u32 {
+        if self.scramble == 0 {
+            return handle;
         }
+        // One to one, so two objects never have one place.
+        let mut x = handle ^ self.scramble.wrapping_mul(0x9E37_79B9);
+        for _ in 0..2 {
+            x = (x ^ (x >> 15)).wrapping_mul(0x2C1B_3C6D);
+        }
+        x ^ (x >> 16)
     }
 }
 
