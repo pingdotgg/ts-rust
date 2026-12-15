@@ -29,7 +29,7 @@ pub struct FileJob {
     pub reported_unreachable_nodes: FxIndexSet<Node>,
     /// The number of errors before each check.
     checked: FxIndexMap<(Once, u32), usize>,
-    /// How many errors the job has given, also in other files.
+    /// How many errors the job has given in all files that are checked.
     errors: usize,
     /// Go `sourceFileLinks`.
     files: FxHashMap<Node, SourceFileLinks>,
@@ -159,8 +159,13 @@ impl Checker {
     // The thread that checks the file of the error must find it. So it must
     // compute the fact itself.
     pub(crate) fn add_error(&mut self, diagnostic: Diagnostic) -> &mut Diagnostic {
-        self.never_final();
-        self.job.errors += 1;
+        // PERF: one error in a library can keep most types private.
+        let nobody_looks =
+            |file: Node| file.is_some() && crate::program::skip_type_checking(file, false);
+        if self.has_frames() && !nobody_looks(diagnostic.file()) {
+            self.never_final();
+            self.job.errors += 1;
+        }
         self.job.diagnostics.add(diagnostic)
     }
 
