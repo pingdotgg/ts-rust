@@ -108,10 +108,10 @@ mod region {
     /// no instruction on x86-64.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     pub const BASE: usize = 1 << 30;
-    /// Windows: 16 TiB and 16 GiB. The stacks, the heaps and the PEB start at
-    /// a random place in the first TiB (high-entropy ASLR), and the images are
-    /// near 128 TiB. Without a bit that a handle also has, the compiler takes
-    /// more instructions for a field on arm64.
+    /// Windows: 16 TiB and 16 GiB. High-entropy ASLR puts stacks, heaps and
+    /// mapped files at a random place in the first TiB, and images near 128
+    /// TiB. Without a bit that a handle also has, the compiler takes more
+    /// instructions for a field on arm64.
     #[cfg(windows)]
     pub const BASE: usize = (16 << 40) + (16 << 30);
     /// macOS: 16 GiB. The low 4 GiB are `__PAGEZERO`, and on arm64 the dyld
@@ -879,13 +879,14 @@ pub fn live_bytes() -> usize {
 #[cfg(test)]
 pub(crate) static ONE_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-#[cfg(all(test, target_pointer_width = "64", not(miri)))]
+#[cfg(all(test, target_os = "linux", target_pointer_width = "64", not(miri)))]
 mod tests {
     use super::*;
     use crate::list::List;
 
     /// Something else is where the region grows to. The region uses the
-    /// space before it, goes on after it, and does not change it.
+    /// space before it, goes on after it, and does not change it. (macOS and
+    /// Windows reserve the region, so nothing else can be in it.)
     #[test]
     fn the_region_goes_on_after_other_memory() {
         let _one = ONE_TEST.lock();

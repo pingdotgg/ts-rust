@@ -1573,12 +1573,13 @@ mod tests {
         let other = address(other);
         // SAFETY: the memory was mapped just now.
         unsafe { other.write(7) };
-        let mut random = Random(5);
-        let blocks: Vec<_> = (0..64)
-            .map(|_| Block::new(2 << 20, 8, &mut random))
-            .collect();
-        assert!(blocks.iter().any(|block| block.p > other));
-        drop(blocks);
+        // More than the other tests gave back, so the region has to grow.
+        let layout = Layout::from_size_align(1 << 30, 8).unwrap();
+        // SAFETY: the size is not zero.
+        let block = unsafe { Alloc.alloc(layout) };
+        assert!(block > other);
+        // SAFETY: from `alloc` with this layout.
+        unsafe { Alloc.dealloc(block, layout) };
         // SAFETY: as above.
         assert_eq!(unsafe { other.read() }, 7);
     }
