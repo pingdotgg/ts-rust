@@ -1432,7 +1432,8 @@ impl Checker {
 
     // Go: checker/checker.go:24674 getTypeFromTypeQueryNode
     pub fn get_type_from_type_query_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             // TypeScript 1.0 spec (April 2014): 3.6.3
             // The expression is processed as an identifier expression (section 4.3)
             // or property access expression(section 4.10),
@@ -1440,14 +1441,16 @@ impl Checker {
             let t = self.check_expression_with_type_arguments(node);
             let widened = self.get_widened_type(t);
             let resolved = self.get_regular_type_of_literal_type(widened);
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:24687 getTypeFromArrayOrTupleTypeNode
     pub fn get_type_from_array_or_tuple_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let target = self.get_array_or_tuple_target_type(node);
             let resolved_type;
             if target == self.empty_generic_type {
@@ -1497,8 +1500,9 @@ impl Checker {
                     );
                 }
             }
-            self.link_type(node, resolved_type);
+            linked = resolved_type;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 }

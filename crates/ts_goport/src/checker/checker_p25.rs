@@ -1022,11 +1022,13 @@ impl Checker {
 
     // Go: checker/checker.go:23426 getTypeFromThisTypeNode
     pub fn get_type_from_this_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let t = self.get_this_type(node);
-            self.link_type(node, t);
+            linked = t;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:23434 getThisType
@@ -1067,12 +1069,14 @@ impl Checker {
         if node.literal().kind() == SyntaxKind::NullKeyword {
             return self.null_type;
         }
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let t = self.check_expression(node.literal());
             let resolved = self.get_regular_type_of_literal_type(t);
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:23459 getTypeFromTypeLiteralOrFunctionOrConstructorTypeNode
@@ -1080,7 +1084,8 @@ impl Checker {
         &mut self,
         node: Node,
     ) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             // Deferred resolution of members is handled by resolveObjectTypeMembers
             let alias = self.get_alias_for_type_node(node);
             let sym = node.symbol();
@@ -1092,14 +1097,16 @@ impl Checker {
                     t.set_alias(alias);
                     t
                 };
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:23475 getTypeFromIndexedAccessTypeNode
     pub fn get_type_from_indexed_access_type_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let object_type = self.get_type_from_type_node(node.object_type());
             let index_type = self.get_type_from_type_node(node.index_type());
             let potential_alias = self.get_alias_for_type_node(node);
@@ -1110,14 +1117,16 @@ impl Checker {
                 node,
                 potential_alias,
             );
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:23486 getTypeFromTypeOperatorNode
     pub fn get_type_from_type_operator_node(&mut self, node: Node) -> TypeId {
-        if self.linked_type(node).is_nil() {
+        let mut linked = self.linked_type(node);
+        if linked.is_nil() {
             let arg_type = node.type_();
             let resolved = match node.operator() {
                 SyntaxKind::KeyOfKeyword => {
@@ -1136,9 +1145,10 @@ impl Checker {
                 SyntaxKind::ReadonlyKeyword => self.get_type_from_type_node(arg_type),
                 _ => panic!("Unhandled case in getTypeFromTypeOperatorNode"),
             };
-            self.link_type(node, resolved);
+            linked = resolved;
+            self.link_type(node, linked);
         }
-        self.linked_type(node)
+        linked
     }
 
     // Go: checker/checker.go:23508 getESSymbolLikeTypeForNode
@@ -1319,7 +1329,8 @@ impl Checker {
 
     // Go: checker/checker.go:23639 getSymbolFromTypeReference
     pub fn get_symbol_from_type_reference(&mut self, node: Node) -> SymbolId {
-        if self.linked_symbol(node).is_nil() {
+        let mut linked = self.linked_symbol(node);
+        if linked.is_nil() {
             // The `const` in a `const` assertion resolves to nothing; resolveName knows not to
             // report an error for it, so no special-casing is needed here.
             let resolved = self.resolve_type_reference_name(
@@ -1327,9 +1338,10 @@ impl Checker {
                 SymbolFlags::TYPE,
                 false, /*ignoreErrors*/
             );
-            self.link_symbol(node, resolved);
+            linked = resolved;
+            self.link_symbol(node, linked);
         }
-        self.linked_symbol(node)
+        linked
     }
 
     // Go: checker/checker.go:23649 resolveTypeReferenceName

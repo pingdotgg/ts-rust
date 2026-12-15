@@ -519,11 +519,13 @@ impl Checker {
 
     // Go: checker/checker.go:8044 getSymbolForPrivateIdentifierExpression
     pub fn get_symbol_for_private_identifier_expression(&mut self, node: Node) -> SymbolId {
-        if self.linked_symbol(node).is_nil() {
+        let mut linked = self.linked_symbol(node);
+        if linked.is_nil() {
             let resolved = self.lookup_symbol_for_private_identifier_declaration(node.text(), node);
-            self.link_symbol(node, resolved);
+            linked = resolved;
+            self.link_symbol(node, linked);
         }
-        self.linked_symbol(node)
+        linked
     }
 
     // Go: checker/checker.go:8052 checkSuperExpression
