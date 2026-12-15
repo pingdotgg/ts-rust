@@ -2301,9 +2301,13 @@ type I<T, U> = T & U;
             let (e, i) = (types[0], types[1]);
             let nil = || {
                 [
-                    self.get(e.as_type_reference().resolved_type_arguments())
+                    e.as_type_reference()
+                        .resolved_type_arguments()
+                        .published()
                         .is_nil(),
-                    self.get(i.as_union_or_intersection_type().resolved_properties())
+                    i.as_union_or_intersection_type()
+                        .resolved_properties()
+                        .published()
                         .is_nil(),
                 ]
             };
