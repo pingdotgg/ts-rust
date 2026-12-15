@@ -10,7 +10,7 @@
 //!   still wins, and `tsc -b` keeps Go's 4 (it can check several projects
 //!   at once);
 //! - lazy member tables (`GOPORT_LAZY_MEMBERS`, `checker/lazy_members.rs`);
-//! - the fast name order of `some_property_reduces_to_never`
+//! - the fast form of `some_property_reduces_to_never`
 //!   (`GOPORT_FAST_NEVER_ORDER`, `checker/checker_p24.rs`);
 //! - one jemalloc arena per checker (`jemalloc_layout::ArenaClaims`).
 //!

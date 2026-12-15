@@ -930,10 +930,8 @@ pub struct Checker {
     /// The module symbol by the specifier node (`resolve_external_module_name`).
     pub resolved_specifiers: FxHashMap<Node, SymbolId>,
     /// Only in fast mode: the signature of the intrinsic JSX elements with
-    /// this attributes type, and the signatures of the elements with this
-    /// union type, by JSX namespace.
+    /// this JSX namespace and attributes type.
     pub jsx_intrinsic_signatures: FxHashMap<(SymbolId, TypeId), SignatureId>,
-    pub jsx_union_signatures: FxHashMap<(SymbolId, TypeId), Vec<SignatureId>>,
     pub instantiation_expression_types: FxHashMap<InstantiationExpressionKey, TypeId>,
     pub substitution_types: FxHashMap<SubstitutionTypeKey, TypeId>,
     pub reverse_mapped_cache: FxHashMap<ReverseMappedTypeKey, TypeId>,
@@ -1428,7 +1426,6 @@ impl Checker {
             discriminated_contextual_types: FxHashMap::default(),
             resolved_specifiers: FxHashMap::default(),
             jsx_intrinsic_signatures: FxHashMap::default(),
-            jsx_union_signatures: FxHashMap::default(),
             instantiation_expression_types: FxHashMap::default(),
             substitution_types: FxHashMap::default(),
             reverse_mapped_cache: FxHashMap::default(),

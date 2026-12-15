@@ -1672,24 +1672,13 @@ impl Checker {
             signatures = self.get_signatures_of_type(apparent_elem_type, SignatureKind::CALL);
         }
         if signatures.is_empty() && apparent_elem_type.flags().intersects(TypeFlags::UNION) {
-            // PERF: Go makes new signatures for each element. In fast mode the
-            // elements with this type share them.
-            let key = (self.get_jsx_namespace_at(caller), apparent_elem_type);
-            if let Some(signatures) = self.jsx_union_signatures.get(&key) {
-                return signatures.clone();
-            }
             // If each member has some combination of new/call signatures; make a union signature list for those
             let lists: Vec<Vec<SignatureId>> = apparent_elem_type
                 .types()
                 .into_iter()
                 .map(|t| self.get_uninstantiated_jsx_signatures_of_type(t, caller))
                 .collect();
-            let signatures = self.get_union_signatures(&lists);
-            // An empty list can come with an error at `caller`.
-            if crate::fast_mode::enabled() && !signatures.is_empty() {
-                self.jsx_union_signatures.insert(key, signatures.clone());
-            }
-            return signatures;
+            return self.get_union_signatures(&lists);
         }
         signatures.to_vec()
     }

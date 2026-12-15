@@ -8,7 +8,7 @@ use smallvec::SmallVec;
 use std::sync::OnceLock;
 
 /// `GOPORT_FAST_NEVER_ORDER`, read once per process. `1` turns on the
-/// faster name order of `some_property_reduces_to_never`
+/// faster form of `some_property_reduces_to_never`
 /// (`some_property_reduces_to_never_fast`), `0` turns it off; else it
 /// follows fast mode (`crate::fast_mode`). `Checker::new` stores it in
 /// `Checker::fast_never_order`. Off by default, so the output, counts
@@ -939,7 +939,7 @@ impl Checker {
     // property (a Symbol, and Types and Instantiations when a constituent
     // property type is new), and `--extendedDiagnostics` prints those
     // counts. So the port tests the names in Go's order too.
-    // With `GOPORT_FAST_NEVER_ORDER=1` the port uses its own faster order
+    // With `GOPORT_FAST_NEVER_ORDER=1` the port tests fewer names
     // (`some_property_reduces_to_never_fast`).
     // PERF: the counts are keyed by the name id with FxHash, and each lookup
     // passes the `Name`, so no name text is hashed, compared or copied (Go
@@ -1021,60 +1021,37 @@ impl Checker {
         self.free_property_counts.push(counts);
     }
 
-    /// `some_property_reduces_to_never` in a faster order, used when
-    /// `GOPORT_FAST_NEVER_ORDER=1` (`Checker::fast_never_order`). The answer
-    /// is the same. It makes fewer synthetic properties, so the
-    /// `--extendedDiagnostics` Symbols, Types and Instantiations (and the
-    /// `--generateTrace` type ids) can be lower than Go's. Diagnostics and
-    /// emit equal Go, except near the TS2589 limit of 5,000,000
-    /// instantiations: there the lower count can remove a TS2589 that Go
-    /// reports, and change the types after it.
-    // PORT: not in Go. This is the port's order before ts#64521 was ported
-    // (int3 b78f6653b): first the names that are not a public method in
-    // some constituent, then the names that are a public method in every
-    // constituent, each group in the order in which the names are first
-    // seen (constituent order, then property order), and stop at the first
-    // name that reduces to never. A method's type is a function type, never
-    // a literal type, so a method is no discriminant. A method reduces to
-    // never only as a conflicting private member, so a method that can be
-    // private (the `getDeclarationModifierFlagsFromSymbol` test that sets
-    // `CheckFlagsContainsPrivate`) stays in the first group, and a
-    // conflicting private method is found as early as in first-seen order.
-    // A `#private` name sets no such flag and is unique to its class, so it
-    // is no conflicting private member. In first-seen order, the `length`
-    // of a tuple intersection (`[] & [a: A] & ...`) comes after the array
-    // methods: the mongodb test check makes 6.9 times the symbols and takes
-    // 5.7 times as long (Go N' makes as many symbols as first-seen order).
+    /// `some_property_reduces_to_never` with fewer synthetic properties, used
+    /// when `GOPORT_FAST_NEVER_ORDER=1` (`Checker::fast_never_order`). The
+    /// answer is the same. The `--extendedDiagnostics` Symbols, Types and
+    /// Instantiations (and the `--generateTrace` type ids) can be lower than
+    /// Go's. Diagnostics and emit equal Go, except near the TS2589 limit of
+    /// 5,000,000 instantiations: there the lower count can remove a TS2589
+    /// that Go reports, and change the types after it.
+    // PORT: not in Go. A property reduces an intersection to never as a
+    // required property with a literal type in some constituent
+    // (`is_discriminant_with_never_type`), or as a private member with more
+    // than one declaration (`is_conflicting_private_property`). So a name
+    // needs no test when it is a public optional property in each
+    // constituent (the props of React elements), or the same or another
+    // public method in each constituent (a function type is no literal
+    // type). Go makes a synthetic property for each name that two
+    // constituents have: 6.9 times the symbols in the mongodb test check,
+    // whose tuple intersections share the array methods.
     fn some_property_reduces_to_never_fast(&mut self, t: TypeId) -> bool {
-        // PORT: with each count, whether every declaration of the name is a
-        // public method (`is_public_method`), and the value declaration of
-        // the first property of the name.
-        // PERF: a name seen again with that value declaration is not tested
-        // again. That is almost always the same member (an instantiation of
-        // it). It can be another symbol: a union or intersection property of
-        // two or more properties is a property, not a method, with their
-        // value declaration when they have one and the same (Go
-        // `createUnionOrIntersectionProperty`, checker.go:21888 and :22055).
-        // So in `A<string> & T`, where `T extends A<string> | A<number>` and
-        // `A.m` is a public method, the `m` of `T` (a property of its
-        // apparent type `A<string> | A<number>`, checker.go:19254) is
-        // skipped, and `m` stays with the public methods
-        // (`tests::fast_never_order_can_skip_a_union_property`). An
-        // intersection has no union constituent: Go distributes
-        // `A & (A | B)` over the union (checker.go:26577), so that type is
-        // the union `A | (A & B)`. That changes only the order of the tests
-        // below, not the answer: both groups are tested. The tuples of an
-        // intersection share the lib declarations of their array methods,
-        // so this saves a test for each method of each tuple (mongodb test
-        // check: the test cost 6.5% more instructions, 1.6% with the parent
-        // of the first declaration as the key). The key is not the parent:
-        // an instance and a static member of one class have the same
-        // parent, so in `A & typeof A` a `private static m()` after a public
-        // `m()` went last, after every property of the class.
-        let mut counts: FxIndexMap<u32, (i32, bool, Node)> = FxIndexMap::default();
+        // The names that are not public and optional in some constituent: the
+        // number of constituents that have the name, whether each has it as a
+        // public method, and the value declaration of the first property.
+        // PERF: a property with that value declaration is not tested again.
+        // It is an instantiation of the method, or a synthetic property that
+        // has the type of the method in its type.
+        let mut names: FxIndexMap<u32, (i32, bool, Node)> = FxIndexMap::default();
         for u in t.types() {
             for prop in self.get_properties_of_type(u) {
-                match counts.entry(prop.name().id()) {
+                if self.is_public_optional_property(prop) {
+                    continue;
+                }
+                match names.entry(prop.name().id()) {
                     indexmap::map::Entry::Occupied(entry) => {
                         let entry = entry.into_mut();
                         entry.0 += 1;
@@ -1088,37 +1065,52 @@ impl Checker {
                 }
             }
         }
-        for public_methods in [false, true] {
-            for (&id, &(count, all_public_methods, _)) in &counts {
-                if count > 1 && all_public_methods == public_methods {
-                    let prop = self.get_property_of_union_or_intersection_type_key(
-                        t,
-                        TableKey::Name(Name::from_id(id)),
-                        true, /*skipObjectFunctionPropertyAugment*/
-                    );
-                    if prop.is_some() && self.is_never_reduced_property(prop) {
-                        return true;
-                    }
+        if names.is_empty() {
+            return false;
+        }
+        for u in t.types() {
+            for prop in self.get_properties_of_type(u) {
+                if self.is_public_optional_property(prop)
+                    && let Some(entry) = names.get_mut(&prop.name().id())
+                {
+                    entry.0 += 1;
+                    entry.1 = false;
+                }
+            }
+        }
+        for (&id, &(count, public_method, _)) in &names {
+            if count > 1 && !public_method {
+                let prop = self.get_property_of_union_or_intersection_type_key(
+                    t,
+                    TableKey::Name(Name::from_id(id)),
+                    true, /*skipObjectFunctionPropertyAugment*/
+                );
+                if prop.is_some() && self.is_never_reduced_property(prop) {
+                    return true;
                 }
             }
         }
         false
     }
 
-    /// Whether `prop` is a method that cannot be private, for the name order
-    /// of `some_property_reduces_to_never_fast`.
-    // PORT: no Go counterpart. A method is never synthetic, and Go
-    // `getDeclarationModifierFlagsFromSymbol` drops the accessibility
-    // modifiers of a member whose parent is no class, so only a class method
-    // needs the modifier test. A method that is also a property takes the
-    // property's type, so it does not count as a method.
+    /// True for a method that is not a private class member.
     fn is_public_method(&self, prop: SymbolId) -> bool {
         prop.flags() & (SymbolFlags::METHOD | SymbolFlags::PROPERTY) == SymbolFlags::METHOD
-            && !(prop.parent().is_some()
-                && prop.parent().flags().intersects(SymbolFlags::CLASS)
+            && !self.is_private_property(prop)
+    }
+
+    fn is_public_optional_property(&self, prop: SymbolId) -> bool {
+        prop.flags().intersects(SymbolFlags::OPTIONAL) && !self.is_private_property(prop)
+    }
+
+    /// True when `create_union_or_intersection_property` sets
+    /// `CONTAINS_PRIVATE` for `prop`.
+    fn is_private_property(&self, prop: SymbolId) -> bool {
+        prop.check_flags().intersects(CheckFlags::CONTAINS_PRIVATE)
+            || prop.parent().flags().intersects(SymbolFlags::CLASS)
                 && self
                     .get_declaration_modifier_flags_from_symbol(prop)
-                    .intersects(ModifierFlags::PRIVATE))
+                    .intersects(ModifierFlags::PRIVATE)
     }
 
     // Go: checker/checker.go:22341 getReducedUnionType
@@ -2435,8 +2427,7 @@ type KM = C & D;
     }
 
     /// With `GOPORT_FAST_NEVER_ORDER=1`, `some_property_reduces_to_never`
-    /// tests the public methods last: in `A & B` and in `C & D` `kind` ends
-    /// the test before `m` is tested, so neither property cache has `m`.
+    /// does not test the public methods: neither property cache has `m`.
     #[test]
     fn fast_never_order_tests_public_methods_last() {
         const SOURCE: &str = r#"
@@ -2468,10 +2459,9 @@ type KM = C & D;
     /// method of `A<string>`. The `m` of `T` comes next: the union property
     /// of `A<string> | A<number>`, a property with the same value
     /// declaration (Go `createUnionOrIntersectionProperty`, checker.go:21888
-    /// and :22055). So it is skipped, and `m` stays with the public methods:
-    /// `kind` (`"a" & "a" & "b"` is never) is tested first, though `m` is
-    /// seen first, and the test returns there. The property cache of the
-    /// intersection then has no `m`. Go keeps the order of an intersection
+    /// and :22055). So `m` stays a public method and is not tested: the
+    /// property cache of the intersection has only `kind`
+    /// (`"a" & "a" & "b"` is never). Go keeps the order of an intersection
     /// (`addTypeToIntersection`, checker.go:26792), and distributes an
     /// intersection over a union (checker.go:26577), so
     /// `A<string> & (A<string> | B)` is a union.
