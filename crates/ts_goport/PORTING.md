@@ -68,9 +68,8 @@ the most literal port and add a `// PORT:` comment that explains the choice.
   `&'static diagnostics::Message`).
 - Go package-level functions in `checker` -> `impl Checker` methods when they
   touch type, symbol, signature, mapper or checker data, else free `pub fn`.
-  Package-level functions in `ast`, `scanner`, `binder` that take a symbol
-  get `symbols: &SymbolArena` as the first parameter; all other `ast`
-  functions are free `pub fn`s with the Go snake name.
+  Package-level functions in `ast`, `scanner` and `binder` are free `pub fn`s
+  with the Go snake name.
 - Go methods on `*Checker` -> `impl Checker` methods (`&mut self`; `&self`
   only when Go clearly only reads). Go methods on other structs -> methods on
   the Rust struct.
@@ -94,7 +93,7 @@ the most literal port and add a `// PORT:` comment that explains the choice.
 | `*InferenceInfo` | `usize` index into `inference_contexts[ctx].inferences` (pass the context id too) |
 | `*diagnostics.Message` | `&'static Message` (`diagnostics::Message`) |
 | `*ast.Diagnostic` | `Diagnostic` (owned, `core::Diagnostic`) |
-| `[]*T` param | `&[T]` ; `[]*T` field or return | `Vec<T>` |
+| `[]*T` param | `&[T]` ; `[]*T` field | `List<T>`, of nodes `NodeSlice` (Copy handle, `NIL` = nil) ; a new list as a return | `Vec<T>` |
 | `string` param | `&str` ; field or return | `String` |
 | `int` | `i32` ; `int64` | `i64` ; `uint32` | `u32` ; `jsnum.Number` | `jsnum::Number` |
 | `bool` | `bool` |
@@ -113,110 +112,61 @@ Handles are nil when zero. Go `x == nil` -> `x.is_nil()`, `x != nil` ->
 `x.is_some()`. Do not use `Option<Handle>`. Pointer equality -> `==` on
 handles.
 
-Borrowing: arenas live in `Checker`. Copy what you need out of an arena entry
-before calling another `&mut self` method. Clone `Vec`s you iterate while
-calling `&mut self` methods. After a call, re-fetch links
-(`self.value_symbol_links.get_by_id(&self.symbols, s)`) instead of holding a
-reference across it.
+Borrowing: types, symbols, signatures, nodes and their lists are objects of
+the compiler heap. Their handles are `Copy`, and a read or a write of a field
+borrows nothing, so a loop over a list can call `&mut self` methods. Do not
+copy a list to a `Vec` for it. Only the tables of `Checker` (the link stores,
+the caches, `inference_contexts`) are borrowed: after a call, read the links
+again (`self.value_symbol_links.get_by_id(s)`), and do not hold a reference
+across it.
 
-### Go `int` past the int32 range
+## Checker data (owned by checker_p01 and type_objects)
 
-Go `int` is 64 bits, and the port holds it as `i32` (the table above). This
-is safe for real sizes and positions. Values from a `.tsbuildinfo` are not
-safe: a diagnostic `pos`, `end` or `start+length` can be near ±2^31 (the i32
-wrap class). Where Go adds or compares such values as `int`, do it in `i64`
-and give Go's panic text (`write_code_snippet`,
-`scanner_util::panic_past_text`).
+`checker/type_objects.rs` has the Go structs `Type` with its kinds,
+`Signature`, `CompositeSignature`, `TypePredicate`, `IndexInfo`, `TypeAlias`,
+`TupleElementInfo` and `ConditionalRoot`. Each is an object of the compiler
+heap (`goport_cell::heap`), and `TypeId`, `SignatureId`, ... are 4-byte
+handles that work as the Go pointers. Every thread and every checker can read
+every object.
 
-The identifier count is not safe in `i32`: the speculative JSDoc tag parses
-of one file can make more than 2^31 identifiers (idcount64). So it is `i64`
-(`Parser::identifier_count`, `SourceFile::identifier_count`,
-`program::identifier_count` and the `Identifiers` row of the statistics). Go's
-`int` wraps past 2^63, so its adds use `wrapping_add`: a debug build gives the
-release result and does not panic.
-
-PORT limit: in a text with bytes that are not valid UTF-8, the port form is
-longer than Go's bytes (marker units, `gostring::go_byte_offset`). Past the
-units, a port offset is `extra` more than its Go offset. A Go offset within
-`extra` of `i32::MAX` has no `i32` port offset, so it wraps to a negative
-one. Go panics `slice bounds out of range [:N]`. The port panics `index out
-of range [-1]`, or with `--pretty` gives the text of the negative Go `end`
-that has the same port offset, or writes the negative value to a
-`.tsbuildinfo`. Do not keep such an offset in `i32`: that only moves the
-error to the `extra` Go offsets below it (followups25 round b, 158 runs lost
-against R172). The full fix needs i64 diagnostic offsets in core.rs.
-
-## Checker data (owned by checker_p01 and types)
-
-`checker/types.rs` defines (Go names, snake fields):
-`Type { flags: TypeFlags, object_flags: ObjectFlags, id: TypeId, symbol: SymbolId, alias: Option<Rc<TypeAlias>>, data: TypeData }`,
-`enum TypeData { Intrinsic(IntrinsicType), Literal(LiteralType), UniqueESSymbol(UniqueESSymbolType), TypeParameter(TypeParameter), Index(IndexType), IndexedAccess(IndexedAccessType), TemplateLiteral(TemplateLiteralType), StringMapping(StringMappingType), Substitution(SubstitutionType), Conditional(ConditionalType), Object(ObjectType), TypeReference(TypeReference), Interface(InterfaceType), Tuple(TupleType), InstantiationExpression(InstantiationExpressionType), Mapped(MappedType), ReverseMapped(ReverseMappedType), EvolvingArray(EvolvingArrayType), Union(UnionType), Intersection(IntersectionType) }`.
-Go embedding becomes nesting: `TupleType { interface: InterfaceType, .. }`,
-`InterfaceType { reference: TypeReference, .. }`, `TypeReference { object: ObjectType, .. }`,
-`ObjectType { structured: StructuredType, .. }`, `StructuredType { constrained: ConstrainedType, .. }`,
-`UnionType { union_or_intersection: UnionOrIntersectionType, .. }`, and so on
-exactly as in Go. Every Go `AsX()` accessor on `*Type` is a method on `Type`:
-`as_x(&self) -> &X` and `as_x_mut(&mut self) -> &mut X`, working for every
-variant that embeds `X` (panic otherwise). Every other Go method on `*Type`
-(`Target()`, `Types()`, `TargetTupleType()`, `Distributive()`, ...) is a
-`Type` method with the snake name, returning handles by value and slices as
-`&[T]`. Same for `Signature`, `IndexInfo`, `TypePredicate`, `TypeAlias`,
-`ConditionalRoot`, and all `*Links` structs (all `Default`).
-
-`checker/checker_p01.rs` defines `pub struct Checker` with every Go
-`Checker` field (snake), and these arenas and accessors:
-- `symbols: SymbolArena` (starts as a clone of the program's binder
-  symbols, `program::bound_symbols()`).
-  Access: `self.symbols.sym(s)`, `self.symbols.sym_mut(s)`; shorthand
-  methods `self.sym(s) -> &Symbol` and `self.sym_mut(s)`.
-- `types: ChunkedArena<Type>` -> `self.ty(t) -> &Type`, `self.ty_mut(t) -> &mut Type`.
-- `signatures: Vec<Signature>` -> `self.sig(s)`, `self.sig_mut(s)`.
-- `index_infos: Vec<IndexInfo>` -> `self.index_info(i)`, `self.index_info_mut(i)`.
-- `type_predicates: Vec<TypePredicate>` -> `self.pred(p)`, `self.pred_mut(p)`.
-- `mappers: ChunkedArena<TypeMapper>` -> `self.mapper(m)`, `self.mapper_mut(m)`.
-- `inference_contexts: ChunkedArena<InferenceContext>` -> `self.inference_context(c)`, `self.inference_context_mut(c)`.
-A `ChunkedArena` (`checker/types.rs`) keeps its entries in chunks of
-8,192, so it does not copy every entry when it grows, as a doubling `Vec`
-does (infermem1: the `inference_contexts` `Vec` kept buffers of 512 and
-256 MiB on typebox).
-Each arena has a dummy entry at index 0. New entries are pushed; ids are
-`TypeId(len as u32)` etc. Go `c.newType`, `c.newSignature`,
-`newIndexInfo`, `newTypePredicate`, mapper constructors push into these.
-Go `t.id` equals the arena index, so Go's per-checker `TypeId` counter order
-is kept. Link stores: `mapped_symbol_links: LinkStore<SymbolId, MappedSymbolLinks>`
-etc. with the Go field names (`value_symbol_links` is a
-`ValueSymbolLinkStore`, whose reads give symbol ids; see Threads). A store
-keeps its values in 64-key pages. A `LinkStore` page holds a value for each
-key, used or not, so a value over 32 bytes (a compile-time check in
-`LinkStore`) goes in a `Box`. A `SparseLinkStore` page holds only the
-values that its keys have, of any size, so a store whose values few keys
-have uses it (lspage1: `type_node_links: SparseLinkStore<Node,
-TypeNodeLinks>`).
-
-`checker/mapper.rs` defines `TypeMapper` (an enum over the Go mapper kinds)
-and its constructors. Go `m.Map(t)` -> `self.mapper_map(m, t)`,
-`m.Kind()` -> `self.mapper(m).kind()`, `m.MapsThisOnly()` ->
-`self.mapper(m).maps_this_only()`.
-
-The port keeps every mapper and inference context of a run (typebox: 21.4M
-mappers, about 3.9M contexts), so these types are small (infermem1). A
-compile-time assert holds each size on 64-bit targets. Keep the asserts: a
-new field that few values set goes in the box.
-- `TypeMapper` is 16 bytes. The `Array`, `ArrayToSingle`, `Deferred` and
-  `Function` payloads are boxed. The `Array` bool (the cached Go
-  `MapsThisOnly`) is outside its box, so the box is 48 bytes. Mapper ids
-  and their order do not change.
-- `InferenceContext` is 56 bytes. The fields that only signature inference
-  sets (the return mappers, the inferred type parameters and their origin,
-  the intra-expression inference sites) are in `rare`, a box made on the
-  first write (`rare_mut`). Their accessors (`return_mapper()` and the
-  others) give Go's zero values while it is absent. `inferences` is a boxed
-  slice: its length never changes.
-- `InferenceInfo` is 32 bytes. Its first candidate is inline
-  (`first_candidate`), and the second moves both into one box of the two
-  candidate lists (`candidate_lists`). `candidates()` and
-  `contra_candidates()` give Go's lists from either, and Go's nil lists
-  while there is no candidate.
+- Fields: `t.flags()` is Go `t.flags`, and `t.set_flags(f)` is
+  `t.flags = f`. A read of nil gives zero, nil or an empty list. Go panics
+  there: when Go's panic is expected output, test for nil first
+  (`core::go_nil_dereference_at`).
+- Kinds: all kinds of `Type` share `TypeId`. A field has one place in every
+  kind that has it, so `t.as_union_type().origin()` and `t.origin()` are the
+  same read, and a cast checks the kind only in a debug build. Do not read a
+  field that the kind does not have: it is the value of another field.
+- Lists: `List<T>` is a Go slice: a handle of an immutable shared list.
+  `Span<T>` is a part of one. `self.list(&vec)` makes one. `a.same(b)`
+  compares the identity (Go `core.Same`), `*a == *b` the elements.
+- Symbols (`core/symbols.rs`): `SymbolId` is Go `*ast.Symbol`. `SymbolTable`
+  is a Go map that keeps the insertion order. `Name` is an interned text, so
+  a compare of two names compares handles. `Known::new("then")` is the
+  constant name of a text that is in `known_names.in`.
+- Memory: the heap of the checker (`self.heap`) owns what the checker makes,
+  and frees it with the checker.
+- Order: `t.id()` and `sig.id()` are the Go ids (creation order in the
+  checker), and `get_symbol_id(s)` is Go `ast.GetSymbolId`. `x.bits()` is the
+  handle. It is a good key of a map, but it depends on the memory: an order,
+  a text or output never uses it.
+- Mappers (`checker/mapper.rs`): Go `*TypeMapper` is a `MapperId`, and
+  `m.Map(t)` is `self.mapper_map(m, t)`.
+- Inference contexts: `InferenceContextId` is an index into
+  `self.inference_contexts`, and entry 0 is nil. The port keeps every context
+  of a run (typebox: about 3.9 M), so `InferenceContext` is 56 bytes and
+  `InferenceInfo` is 32 bytes on a 64-bit target. A compile-time assert holds
+  each size. Keep the asserts: a field that few contexts set goes in the box
+  `rare`, and its accessor gives Go's zero value while the box is absent. The
+  first candidate of an `InferenceInfo` is inline, and the second one moves
+  both to a box (`candidates()`, `contra_candidates()`).
+- Link stores: `mapped_symbol_links: LinkStore<SymbolId, MappedSymbolLinks>`
+  etc. with the Go field names (`value_symbol_links` is a
+  `ValueSymbolLinkStore`, whose reads give symbol ids; see Threads). A store
+  keeps its values in 64-key pages. A `LinkStore` page holds a value for each
+  key, used or not, so a value over 32 bytes (a compile-time check) goes in a
+  `Box`. A `SparseLinkStore` page holds only the values that its keys have, so
+  a store whose values few keys have uses it (`type_node_links`).
 
 ## AST (owned by ast/)
 
@@ -902,147 +852,40 @@ process (bin/tsgo.rs `unblock_go_signals`, `go_runtime_start`).
 - Every thread can read the nodes of every parsed file, and of a synthetic
   tree while its owner lives (`ast/heaps.rs` has the owners). A worker
   starts with the current program and its tables (`WorkerSeed`).
-- Symbol ids: Go has two kinds (ts#64711). A `valueSymbolLinks` read (Go
-  `symbolLinkStore`) gives a symbol that has no id a block id: 2^48 + n,
-  from a block of 256 ids that the store's generator takes from the block
-  counter (`ast::SymbolIdGenerator` in `ValueSymbolLinkStore`). An explicit
-  `ast.GetSymbolId` call (node builder, symbol accessibility, key builder,
-  enum relation key, emit resolver, `compareSymbols`, private names, LS,
-  API) gives a global id. A symbol keeps its first id, of either kind. The
-  port gives each kind where Go does. The store is a type of its own, so a
-  read that gives no id does not compile; the 2 reads of a pushed type
-  resolution (`get_noted`) and the parameter memo (`try_get_without_id`)
-  are the named exceptions. Ids reach output: a late-bound name holds an id
-  (`__@k@<id>`), the node builder counts its length toward truncation, and
-  `compareSymbols` compares names as text before ids (the member order of a
-  mapped type over unique symbols). So the block offset is Go's (15
-  digits). Go's node link stores also give block node ids; the port gives
-  none, as no node id reaches output. Each thread keeps both counters
-  (`ast::id_seed`): a lineage cell can hold a block id, so a thread must
-  not count blocks from 0 again. Go's checkers share the counters: a worker
-  skips the global ids that the other checkers' `NewChecker` gave to their
-  own symbols (`program::new_pool_checker`; none at the pin, as
-  `initializeChecker` reads links). It does not skip block ids: only their
-  order and length reach output. It does not skip the ids of binder
-  symbols that `NewChecker` gave (merge error texts): Go gives each of
-  those once in the pool. Go also gives each class with private names an
-  id at bind time (binder.go:375). The port's binds give no ids: the
-  binder notes the class (`FileBindData::private_name_classes`), and
-  `program::bind_all` gives the ids on the loading thread after the binds,
-  before the checkers copy its ids, in Go's `--singleThreaded` bind order
-  (last file first; Go's parallel bind races). The names hold a class key,
-  and the node builder and the API print Go's id (`go_symbol_name`). The 4
-  check-time private name sites give an id to the symbol that they look
-  in, as Go does: the class, or the symbol of the type that the site looks
-  in (`Checker::private_identifier_symbol_name`).
-
-  What is equal to Go and what is not:
-  - One checker (`--singleThreaded`, `--checkers 1`): each id comes where
-    Go's does, and the output of the gate projects is equal. The number of
-    blocks is not always equal: on Effect the port takes about 7% more
-    blocks than Go (linkids1 skeptic trace: Go 4,187, port 4,501; the first
-    difference is early). Only the order and length of block ids reach
-    output, so that output stays equal.
-  - More checkers in one program: each checker has its own id cells, and
-    does not see the ids that the other checkers gave. In Go the id is on
-    the symbol, so a checker sees them. Known gap: the idcarry1 case
-    b4only (a local `unique symbol` `hasInstance` and a mapped type over it
-    and `SymbolConstructor["hasInstance"]`) prints `2; 1` on Go with every
-    checker count (80 of 80 runs), and `1; 2` here with 3 and 4 checkers.
-    The fix is Go's model (one id per symbol for all threads, process
-    counters), which also makes the port's output race where Go's does.
-  - Ids that Go's checkers give at the same time race in Go (a lost
-    compare-and-swap burns an id, `ast/utilities.go:40`); the port burns
-    none.
-- Several programs in one process: Go's counters run on from one program
-  to the next, and a bound file keeps the ids of its symbols. Each checker
-  pool here hands the ids of its checkers back to the loading thread
-  (`program::CheckerPool::carry_symbol_ids`, `ast::carry_symbol_ids`), so
-  the next program's checkers start from them:
-  - `tsc -b` and watch mode (`program::carry_symbol_ids_of_every_pool`,
-    set while a build or a watch cycle runs): every pool made then, when its
-    task is built or before watch mode makes the next program
-    (`program::carry_symbol_ids_of`), or else when its program is
-    released. Each worker logs the global ids that it gave. The merge
-    keeps an id that the loading thread has. Else
-    the worker that gave the symbol an id first wins, by a clock (the ids
-    that the worker gave before it, of both kinds), as the first id wins in
-    Go. Only a pool of more than one worker counts its block ids for the
-    clock (`ast::record_symbol_ids`): each one then takes the other path of
-    `SymbolIdGenerator::next_id` (`at_last`). One worker's log order is
-    its clock order, so a one-checker pool, a `--singleThreaded` program
-    and a `tsc -p` without watch pay nothing per block id. A worker has one
-    generator and only it moves its block counter, so the log does not
-    list the blocks: block k starts k blocks after the counter at
-    `record_symbol_ids`. On a worker that counts its block ids, k * 256
-    block ids come before block k. A worker that does not count them (the
-    one worker of its pool) logs 0 there, as no clock is read. The global
-    counter counts on by the winning global ids and the
-    global ids of the workers' own symbols, in clock order; the block
-    counter counts on by every block, whole blocks in clock order of the
-    takes. The ids are new numbers, so two workers' ids do not collide.
-    With one worker and no id on the loading thread since the pool was
-    made, every id stays. This gives Go's output on the idcarry1 cases
-    build-def (default `#37 #38`, `--checkers 1` and `2` `#38 #39`), w1
-    (watch: default `#39`, `#40`, `--checkers 1` and `2` `#40`, `#41`) and
-    the main Go variant of b2 and build3def. The clock is a model of time:
-    with 4 checkers Go gives `SharedArrayBuffer` a block id before another
-    checker names it, and with 2 checkers the name comes first; the clock
-    picks both.
-  - A pool hands its ids on once, and only when it has no job, so the
-    loading thread does not wait for a check. Projects that Go's builders
-    build at the same time race in Go; here a task that is not built yet
-    when another starts hands its ids on later (idcarry1 privb-def: the
-    port prints `#1 #2 #3 #4`, one of Go's 4 variants; with `--builders 1`
-    both print `#1 #2 #5 #6`). Which tasks are built when another starts
-    depends on timing outside tests, as in Go; a test builds each task to
-    the end before the next one starts.
-  - wasm makes each checker of a pool at its first job. Before a pool
-    that carries hands its ids on (when its task is built or watch mode
-    makes the next program, when its program is released, and before the
-    next `--singleThreaded` pool takes them), it makes each checker that
-    had no job (`program::make_unmade_checkers`), with the pool's program
-    current and outside the `POOLS` borrow. Go makes every checker of a
-    pool at once
-    (checkerpool.go:367), and a native worker makes its checker when it
-    starts, so the ids of each `NewChecker` count. A checker has no job
-    when a syntax error stops the check (program.go:2066) and it owns no
-    emitted file.
-  - A one-checker pool of a `--singleThreaded` program (on the command
-    line or in the project tsconfig, `program::single_threaded`) also
-    hands its ids on when the next such pool is made or the next such
-    program binds, after its jobs. With more `tsc -b` builders the pool of
-    each such project first waits for the check and emit of the last one
-    (`symbol_id_carry_start`), so their checks run one after the other,
-    where Go's builders run them at once. This is a speed cost only.
-  - The API `emitProgram` of a project whose tsconfig has
-    `"singleThreaded": true`. Its one-checker compile pool is on the
-    dispatch thread. When the pool stops or the next such pool is made, and
-    the dispatch thread gave no ids after the pool was made, the dispatch
-    thread counts on from the ids of the emit. Such a pool, outside `tsc -b`
-    and watch mode (`program::IdCarry::only_from`), keeps no log: its
-    worker's ids keep their numbers, and its counters become the dispatch
-    thread's. So the API symbol handles
-    (symbol ids) that come after are larger. The handles that the client
-    already has do not change. Go emits with the project's checkers, which
-    share the one counter with the other requests, so its later handles
-    also count on after an emit, but not by the same number.
-
-  Other API pools and the language server's programs and search threads
-  do not carry ids: each program's checkers count from the loading
-  thread's ids. This includes the API build orchestrator (`handleBuild`,
-  ts#64158): it builds `tsc -b` tasks but does not call
-  `carry_symbol_ids_of_every_pool`, so only its one-checker
-  `--singleThreaded` pools carry, as above. Go's builds there share the
-  process counters with the other requests, so a later build counts on
-  from the ids before it. Known gap; no test covers it.
+- Symbol ids: as in Go, the id is on the symbol (`SymbolId::go_id`), all
+  threads and all programs of the process share the counters, and the first
+  id stays. Go has two kinds (ts#64711). A `valueSymbolLinks` read (Go
+  `symbolLinkStore`) gives a symbol that has no id a block id: 2^48 + n, from
+  a block of 256 ids that the store takes (`ast::SymbolIdGenerator` in
+  `ValueSymbolLinkStore`). An explicit `ast.GetSymbolId` call (node builder,
+  symbol accessibility, key builder, enum relation key, emit resolver,
+  `compareSymbols`, private names, LS, API) gives a global id. The port gives
+  each kind where Go does. The store is a type of its own, so a read that
+  gives no id does not compile. `get_noted` (a pushed type resolution) and
+  `try_get_without_id` (the parameter memo) are the named exceptions.
+  - Ids reach output. A late-bound name holds an id (`__@k@<id>`), the node
+    builder counts its length toward truncation, and `compareSymbols`
+    compares names as text before ids (the member order of a mapped type over
+    unique symbols). So the block offset is Go's (15 digits).
+  - Go's node link stores also give block node ids. The port gives none, as
+    no node id reaches output.
+  - Go gives each class with private names an id at bind time
+    (binder.go:375). A bind here gives no ids: the binder notes the class
+    (`FileBindData::private_name_classes`), and `program::bind_all` gives the
+    ids on the loading thread after the binds, in Go's `--singleThreaded`
+    bind order (last file first; Go's parallel bind races). The names hold a
+    class key, and the node builder and the API print Go's id
+    (`go_symbol_name`). The 4 check-time private name sites give an id to the
+    symbol that they look in, as Go does
+    (`Checker::private_identifier_symbol_name`).
+  - With one checker each id comes where Go's does. With more checkers, or
+    with more builders of `tsc -b`, the ids depend on the timing of the
+    threads, as in Go.
 - One thread can hold checkers of several programs (the language server's
   dispatch thread). Make a checker's program current while the checker runs
   (`core::enter_program`): the `program.rs` functions that checker code
-  calls read `prog()`. The ids of the symbols that a checker adds are kept
-  per checker arena (`SymbolArena::for_checker`, `ast::get_symbol_id`), and
-  the module specifier caches per program (`modulespecifiers/host.rs`), so
-  checkers of different programs do not share them.
+  calls read `prog()`. Each program has its own module specifier caches
+  (`modulespecifiers/host.rs`).
 - The Go frontend program is not thread-safe. Only the loading thread reads
   it (one frontend per program version); checker code reads the maps that
   it shares with `program::go_frontend::GoSharedState`.
