@@ -680,7 +680,7 @@ impl Checker {
                 slot,
                 Call::TypeAlias(symbol, type_arguments.to_vec(), alias),
             );
-            let frame = self.begin();
+            let frame = self.begin_fact(slot);
             let min_type_argument_count = self.get_min_type_argument_count(&type_parameters);
             let filled = self.fill_missing_type_arguments(
                 type_arguments,
@@ -1451,7 +1451,7 @@ impl Checker {
     pub fn get_type_from_type_query_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             // TypeScript 1.0 spec (April 2014): 3.6.3
             // The expression is processed as an identifier expression (section 4.3)
             // or property access expression(section 4.10),
@@ -1469,7 +1469,7 @@ impl Checker {
     pub fn get_type_from_array_or_tuple_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let target = self.get_array_or_tuple_target_type(node);
             let resolved_type;
             if target == self.empty_generic_type {

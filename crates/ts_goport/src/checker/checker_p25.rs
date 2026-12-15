@@ -105,7 +105,7 @@ impl Checker {
                 Instantiation(key),
                 Call::ObjectType(target, new_mapper, new_alias),
             );
-            let frame = self.begin();
+            let frame = self.begin_fact(Instantiation(key));
             result = self.instantiate_mapped_type(target, new_mapper, new_alias);
             result = self.finish(frame, Instantiation(key), result);
         } else {
@@ -1125,7 +1125,7 @@ impl Checker {
     pub fn get_type_from_this_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let t = self.get_this_type(node);
             linked = t;
             linked = self.finish(frame, NodeType(node), linked);
@@ -1173,7 +1173,7 @@ impl Checker {
         }
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let t = self.check_expression(node.literal());
             let resolved = self.get_regular_type_of_literal_type(t);
             linked = resolved;
@@ -1189,7 +1189,7 @@ impl Checker {
     ) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             // Deferred resolution of members is handled by resolveObjectTypeMembers
             let alias = self.get_alias_for_type_node(node);
             let sym = node.symbol();
@@ -1211,7 +1211,7 @@ impl Checker {
     pub fn get_type_from_indexed_access_type_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let object_type = self.get_type_from_type_node(node.object_type());
             let index_type = self.get_type_from_type_node(node.index_type());
             let potential_alias = self.get_alias_for_type_node(node);
@@ -1232,7 +1232,7 @@ impl Checker {
     pub fn get_type_from_type_operator_node(&mut self, node: Node) -> TypeId {
         let mut linked = self.linked_type(node);
         if linked.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             let arg_type = node.type_();
             let resolved = match node.operator() {
                 SyntaxKind::KeyOfKeyword => {
@@ -1287,7 +1287,7 @@ impl Checker {
         // result and returns it, which is what Go reads back from the links.
         let cached = self.linked_type(node);
         if cached.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             // Cache both the resolved symbol and the resolved type. The resolved symbol is needed when we check the
             // type reference in checkTypeReferenceNode.
             // handle LS queries on the `const` in `x as const` by resolving to the type of `x`

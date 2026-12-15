@@ -1574,7 +1574,7 @@ impl Checker {
         }
         let mut t = self.linked_type(node);
         if t.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             // When computing a type that we're going to cache, we need to ignore any ongoing control flow
             // analysis because variables may have transient types in indeterminable states. Moving flowLoopStart
             // to the top of the stack ensures all transient types are computed from a known point.
@@ -1601,7 +1601,7 @@ impl Checker {
         if cached.is_some() {
             return cached;
         }
-        let frame = self.begin();
+        let frame = self.begin_fact(slot);
         let any_type = self.any_type;
         self.push_contextual_type(node, any_type, false /*isCache*/);
         let t = self.check_expression_ex(node, CheckMode::SKIP_CONTEXT_SENSITIVE);

@@ -1390,7 +1390,7 @@ impl Checker {
     pub fn check_computed_property_name(&mut self, node: Node) -> TypeId {
         let mut resolved_type = self.linked_type(node);
         if resolved_type.is_nil() {
-            let frame = self.begin();
+            let frame = self.begin_fact(NodeType(node));
             self.set_unfinished(NodeType(node), self.circular_constraint_type);
             if is_invalid_computed_property_name(node) {
                 resolved_type = self.error_type;
