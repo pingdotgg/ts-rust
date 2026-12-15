@@ -434,7 +434,8 @@ impl Checker {
             for prop in self.get_properties_of_type(current) {
                 let name = prop.name();
                 let mut others = types.into_iter().enumerate();
-                match others.position(|(j, u)| j != i && is_value_member(u, u.layout_members().get(name)))
+                match others
+                    .position(|(j, u)| j != i && is_value_member(u, u.layout_members().get(name)))
                 {
                     None => props.push(prop),
                     Some(j) if j < i => {} // in the list

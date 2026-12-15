@@ -2531,14 +2531,17 @@ fn checker_count() -> usize {
         program.single_threaded(),
         program.options.checkers,
         files,
-        || np.as_deref().map_or_else(crate::fast_mode::Size::default, program_size),
+        || {
+            np.as_deref()
+                .map_or_else(crate::fast_mode::Size::default, program_size)
+        },
     )
 }
 
 /// What the checker count of fast mode depends on.
 fn program_size(np: &crate::frontend::compiler::NewProgram) -> crate::fast_mode::Size {
     let mut size = crate::fast_mode::Size::default();
-    for file in &np.files {
+    for file in np.files.iter() {
         if file.is_declaration_file {
             size.declaration_nodes += file.node_count;
         } else {
