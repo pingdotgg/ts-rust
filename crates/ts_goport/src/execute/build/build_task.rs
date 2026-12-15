@@ -10,7 +10,6 @@ use crate::execute::incremental::build_info::{
 use crate::execute::incremental::emit_files::{
     buffer_early_emit_writes, flush_writes_on_this_thread, fs_error_text,
 };
-use crate::execute::incremental::incremental::Host as IncrementalHost;
 use crate::execute::incremental::program::{
     NestedEmitNow, Program as IncrementalProgram, build_info_program,
     new_program as new_incremental_program,
@@ -1012,7 +1011,6 @@ impl BuildTask {
             };
             let incremental_program = new_incremental_program(
                 old_program.as_ref(),
-                host as Rc<dyn IncrementalHost>,
                 Some(nested_emit_now),
                 testing.is_some(),
             );

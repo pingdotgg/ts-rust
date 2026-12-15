@@ -147,12 +147,13 @@ impl ToProgramSnapshot<'_> {
         // PORT: perf. Go hashes each file text in the file's WorkGroup job.
         // Here another thread hashes the texts while the files bind and the
         // checkers start (`start_text_hashes`), and the loop takes each hash
-        // in file order. The hash values do not depend on the thread.
-        let versions = start_text_hashes(
-            &files,
-            self.snapshot.hash_with_text,
-            self.program.single_threaded(),
-        );
+        // in file order. With one thread (the program's own flag, as in Go
+        // `core.NewWorkGroup(t.program.SingleThreaded())`,
+        // programtosnapshot.go:99) the loop makes the hash. The hash values
+        // do not depend on the thread.
+        let hash_with_text = self.snapshot.hash_with_text;
+        let versions = (crate::switch::THREADS && !self.program.single_threaded())
+            .then(|| start_text_hashes(&files, hash_with_text));
         // PORT: perf. Go runs this loop in a WorkGroup. `getReferencedFiles`
         // runs on the file's checker thread (`start_referenced_files_job`),
         // so the jobs of every file are sent first and run in parallel; the
@@ -164,7 +165,7 @@ impl ToProgramSnapshot<'_> {
         // returns that set when the new set is the same (see
         // `ReferencedFileSet::finish`). It also compares the two sets
         // (`ReferencedFiles::same_as_old`).
-        let mut reference_jobs: std::collections::VecDeque<_> = files
+        let reference_jobs: Vec<ReferencedFilesJob> = files
             .iter()
             .map(|&file| {
                 let old = old_snapshot.and_then(|old| {
@@ -174,9 +175,12 @@ impl ToProgramSnapshot<'_> {
                 start_referenced_files_job(file, old)
             })
             .collect();
-        for file in files {
+        for (file, references) in files.into_iter().zip(reference_jobs) {
             let file_path = source_file_info(file).path().clone();
-            let version = versions.recv().expect("one text hash per file");
+            let version = match &versions {
+                Some(versions) => versions.recv().expect("one text hash per file"),
+                None => compute_hash(&version_text(file), hash_with_text),
+            };
             let implied_node_format = get_source_file_meta_data(&file_path).implied_node_format;
             let affects_global_scope = file_affects_global_scope(file);
             let mut signature = String::new();
@@ -185,10 +189,7 @@ impl ToProgramSnapshot<'_> {
             let ReferencedFiles {
                 set: new_references,
                 same_as_old,
-            } = reference_jobs
-                .pop_front()
-                .expect("one referenced files job per file")
-                .wait();
+            } = references.wait();
             if let Some(new_references) = &new_references {
                 self.snapshot
                     .referenced_map
@@ -425,70 +426,43 @@ impl ToProgramSnapshot<'_> {
     }
 }
 
-/// Go `newReferences.Equals(oldReferences)`: both absent, or the same
-/// paths in any order.
-// PORT: perf. A file whose imports did not change gets the old snapshot's
-// set itself (`ReferencedFileSet::finish`), so the pointer is checked
-// first, then an equal order, without a hash of each path.
-fn same_references(a: Option<&FxIndexSet<Path>>, b: Option<&FxIndexSet<Path>>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => {
-            std::ptr::eq(a, b) || (a.len() == b.len() && (a.iter().eq(b.iter()) || a == b))
-        }
-        (a, b) => a.is_none() && b.is_none(),
+/// The Go `versionText` of `file`, whose hash is the file version.
+// Go: incremental/programtosnapshot.go:102 (tsgo#4712): a content-mapped
+// file's version text is its original text and its transform identity.
+fn version_text(file: Node) -> FileText {
+    if source_file_content_mapper(file).is_empty() {
+        return source_file_text(file);
     }
+    let text = format!(
+        "{}\x00{}",
+        source_file_original_text(file),
+        source_file_content_mapper_transform_identity(file)
+    );
+    FileText::new(text, true)
 }
 
 /// Starts the Go `t.snapshot.computeHash(versionText)` of each file in
 /// `files`. The receiver gives the hashes in file order as they are ready.
-/// `single_threaded` is the program's own flag (Go
-/// `core.NewWorkGroup(t.program.SingleThreaded())`,
-/// programtosnapshot.go:99).
 // PORT: perf. The hashes run on one new thread, so that they overlap the
-// bind and the checker start in `compute_program_file_changes`. With
-// `--singleThreaded` they run here, before the bind. One thread is enough:
-// it reads each text once (about 16 MB for Effect), which takes much less
-// time than the bind.
+// bind and the checker start in `compute_program_file_changes`. One thread
+// is enough: it reads each text once (about 16 MB for Effect), which takes
+// much less time than the bind.
 fn start_text_hashes(
     files: &[Node],
     hash_with_text: bool,
-    single_threaded: bool,
 ) -> goport_cell::channel::Receiver<String> {
-    let texts: Vec<FileText> = files
-        .iter()
-        .map(|&file| {
-            // Go: incremental/programtosnapshot.go:102 (tsgo#4712): a
-            // content-mapped file's version text is its original text and
-            // its transform identity.
-            if source_file_content_mapper(file).is_empty() {
-                source_file_text(file)
-            } else {
-                let text = format!(
-                    "{}\x00{}",
-                    source_file_original_text(file),
-                    source_file_content_mapper_transform_identity(file)
-                );
-                FileText::new(text, true)
-            }
-        })
-        .collect();
+    let texts: Vec<FileText> = files.iter().map(|&file| version_text(file)).collect();
     let (sender, receiver) = goport_cell::channel::channel();
-    let hash_texts = move || {
-        for text in texts {
-            // A send fails only when the loop stopped (it panicked).
-            if sender.send(compute_hash(&text, hash_with_text)).is_err() {
-                return;
+    crate::core::GoThread::new()
+        .name("goport-text-hash".to_string())
+        .spawn(move || {
+            for text in texts {
+                // A send fails only when the loop stopped (it panicked).
+                if sender.send(compute_hash(&text, hash_with_text)).is_err() {
+                    return;
+                }
             }
-        }
-    };
-    // wasm has one thread.
-    if single_threaded || cfg!(target_family = "wasm") {
-        hash_texts();
-    } else {
-        crate::core::GoThread::new()
-            .name("goport-text-hash".to_string())
-            .spawn(hash_texts);
-    }
+        });
     receiver
 }
 
@@ -581,53 +555,44 @@ fn add_referenced_files_from_import_literal(
 #[derive(Default)]
 struct ReferencedFileSet {
     /// What Go adds to the set, in order. A path can repeat.
-    candidates: Vec<ReferencedCandidate>,
+    candidates: Vec<Path>,
     /// The files that `add_file` added.
     files: FxHashSet<Node>,
-}
-
-/// One path that `getReferencedFiles` adds: the path of a source file, or
-/// a path from a file name.
-enum ReferencedCandidate {
-    File(Node),
-    Path(Path),
+    /// True when a candidate comes from a file name (`add_paths`), so it can
+    /// be a file outside the program.
+    has_file_names: bool,
 }
 
 impl ReferencedFileSet {
     /// Adds the path of `file`.
     fn add_file(&mut self, file: Node) {
         if self.files.insert(file) {
-            self.candidates.push(ReferencedCandidate::File(file));
+            self.candidates.push(source_file_info(file).path().clone());
         }
     }
 
     /// Adds `paths`, in order.
     fn add_paths(&mut self, paths: Vec<Path>) {
-        self.candidates
-            .extend(paths.into_iter().map(ReferencedCandidate::Path));
+        self.has_file_names |= !paths.is_empty();
+        self.candidates.extend(paths);
     }
 
     /// The set: None when it is empty (Go stores no set then). `old` is the
     /// file's set in the old snapshot; when the new set is the same
     /// (`same_as`), `old` itself is the result.
-    fn finish(self, old: Option<Arc<FxIndexSet<Path>>>) -> Option<Arc<FxIndexSet<Path>>> {
-        if let Some(old) = old
-            && self.same_as(&old)
+    fn finish(self, old: Option<Arc<FxIndexSet<Path>>>) -> ReferencedFiles {
+        if let Some(old) = &old
+            && self.same_as(old)
         {
-            return Some(old);
+            return ReferencedFiles {
+                set: Some(Arc::clone(old)),
+                same_as_old: true,
+            };
         }
-        let mut paths = FxIndexSet::default();
-        for candidate in self.candidates {
-            match candidate {
-                ReferencedCandidate::File(file) => {
-                    paths.insert(source_file_info(file).path().clone());
-                }
-                ReferencedCandidate::Path(path) => {
-                    paths.insert(path);
-                }
-            }
-        }
-        (!paths.is_empty()).then(|| Arc::new(paths))
+        let paths: FxIndexSet<Path> = self.candidates.into_iter().collect();
+        let set = (!paths.is_empty()).then(|| Arc::new(paths));
+        let same_as_old = set == old;
+        ReferencedFiles { set, same_as_old }
     }
 
     /// True when the new set can be `old`: inserting the candidates in order
@@ -648,47 +613,21 @@ impl ReferencedFileSet {
     // triple slash or type reference path can be a file outside the
     // program, so a set with one keeps the order rule.
     fn same_as(&self, old: &FxIndexSet<Path>) -> bool {
-        if self
-            .candidates
-            .iter()
-            .any(|candidate| matches!(candidate, ReferencedCandidate::Path(_)))
-        {
-            return self.same_in_order_as(old);
-        }
         let mut seen = vec![false; old.len()];
         let mut count = 0;
-        for candidate in &self.candidates {
-            let index = match candidate {
-                ReferencedCandidate::File(file) => old.get_index_of(source_file_info(*file).path()),
-                ReferencedCandidate::Path(path) => old.get_index_of(path),
-            };
-            let Some(index) = index else {
+        for path in &self.candidates {
+            let Some(index) = old.get_index_of(path) else {
                 return false;
             };
             if !seen[index] {
+                if self.has_file_names && index != count {
+                    return false;
+                }
                 seen[index] = true;
                 count += 1;
             }
         }
         count == old.len()
-    }
-
-    /// True when inserting the candidates in order into an empty set gives
-    /// `old`, in the same order.
-    fn same_in_order_as(&self, old: &FxIndexSet<Path>) -> bool {
-        let mut next = 0;
-        for candidate in &self.candidates {
-            let index = match candidate {
-                ReferencedCandidate::File(file) => old.get_index_of(source_file_info(*file).path()),
-                ReferencedCandidate::Path(path) => old.get_index_of(path),
-            };
-            match index {
-                Some(index) if index == next => next += 1,
-                Some(index) if index < next => {}
-                _ => return false,
-            }
-        }
-        next == old.len()
     }
 }
 
@@ -730,8 +669,8 @@ pub type ReferencedFilesJob = CheckerJob<ReferencedFiles>;
 pub struct ReferencedFiles {
     /// The set of `get_referenced_files`.
     pub set: Option<Arc<FxIndexSet<Path>>>,
-    /// Go `newReferences.Equals(oldReferences)` (`same_references`) of
-    /// `set` and the old set that the job got.
+    /// Go `newReferences.Equals(oldReferences)` of `set` and the old set that
+    /// the job got: both absent, or the same paths in any order.
     // PORT: perf (t3inc2). Go compares on the loading goroutine, where the
     // old set is looked up again. The job has that set, so it compares on
     // the checker thread.
@@ -791,9 +730,7 @@ pub fn start_referenced_files_job(
                 referenced_files.add_file(file_of_decl);
             }
         }
-        let set = referenced_files.finish(old.clone());
-        let same_as_old = same_references(set.as_deref(), old.as_deref());
-        ReferencedFiles { set, same_as_old }
+        referenced_files.finish(old)
     })
 }
 

@@ -66,17 +66,18 @@ pub struct EmitFilesHandler<'a> {
 // `fswatch::syscall::io_error_text` on every target). The other errors are
 // the Go `io/fs` errors.
 pub fn fs_error_text(err: &FsError) -> String {
-    match err {
-        FsError::Path { op, path, err } => crate::pprof::path_error(op, path, err).error(),
-        FsError::Invalid => "invalid argument".to_string(),
-        FsError::Permission => "permission denied".to_string(),
-        FsError::Exist => "file already exists".to_string(),
-        FsError::NotExist => "file does not exist".to_string(),
-        FsError::Closed => "file already closed".to_string(),
-        FsError::SkipAll => "skip everything and stop the walk".to_string(),
-        FsError::SkipDir => "skip this directory".to_string(),
-        FsError::Other(message) => message.clone(),
-    }
+    let text = match err {
+        FsError::Path { op, path, err } => return crate::pprof::path_error(op, path, err).error(),
+        FsError::Invalid => "invalid argument",
+        FsError::Permission => "permission denied",
+        FsError::Exist => "file already exists",
+        FsError::NotExist => "file does not exist",
+        FsError::Closed => "file already closed",
+        FsError::SkipAll => "skip everything and stop the walk",
+        FsError::SkipDir => "skip this directory",
+        FsError::Other(message) => message,
+    };
+    text.to_string()
 }
 
 impl<'a> EmitFilesHandler<'a> {
@@ -123,16 +124,14 @@ impl<'a> EmitFilesHandler<'a> {
                     // Result from cache
                     // #4699: Go `core.FlatMap` over the target files.
                     let mut snapshot = self.program.snapshot.borrow_mut();
-                    let diagnostics = target_files
-                        .iter()
-                        .flat_map(|&target_file| {
-                            snapshot
-                                .emit_diagnostics_per_file
-                                .get_mut(&path_of(target_file))
-                                .expect("emit diagnostics of the target file")
-                                .get_diagnostics(target_file)
-                        })
-                        .collect();
+                    let mut diagnostics = Vec::new();
+                    for &target_file in target_files {
+                        let cached = snapshot
+                            .emit_diagnostics_per_file
+                            .get_mut(&path_of(target_file))
+                            .expect("emit diagnostics of the target file");
+                        diagnostics.extend(cached.get_diagnostics(target_file));
+                    }
                     drop(snapshot);
                     let result = EmitResult {
                         emit_skipped: true,
@@ -162,13 +161,11 @@ impl<'a> EmitFilesHandler<'a> {
         } else {
             // #4699: Go nil targets ask for all files; else `core.FlatMap`
             // over the target files.
-            let diagnostics = match &options.target_source_files {
-                None => get_declaration_diagnostics(Node::NIL),
-                Some(target_files) => target_files
-                    .iter()
-                    .flat_map(|&target_source_file| get_declaration_diagnostics(target_source_file))
-                    .collect(),
-            };
+            let targets = options.target_source_files.unwrap_or(vec![Node::NIL]);
+            let mut diagnostics = Vec::new();
+            for target_source_file in targets {
+                diagnostics.extend(get_declaration_diagnostics(target_source_file));
+            }
             let result = EmitResult {
                 emit_skipped: true,
                 diagnostics,
@@ -600,7 +597,7 @@ impl<'a> EmitFilesHandler<'a> {
                     snapshot.build_info_emit_pending = true;
                     snapshot.has_changed_dts_file = true;
                 }
-                if let Some(update) = self.emit_updates.get(&path) {
+                if let Some(update) = self.emit_updates.get_mut(&path) {
                     if !update.dts_errors_from_cache {
                         if update.pending_kind.is_empty() {
                             snapshot.affected_files_pending_emit.shift_remove(&path);
@@ -611,17 +608,17 @@ impl<'a> EmitFilesHandler<'a> {
                         }
                         snapshot.build_info_emit_pending = true;
                     }
-                    if let Some(result) = &update.result {
-                        results.push(result.clone());
+                    if let Some(result) = update.result.take() {
                         if !result.diagnostics.is_empty() {
                             snapshot.emit_diagnostics_per_file.insert(
-                                path.clone(),
+                                path,
                                 DiagnosticsOrBuildInfoDiagnosticsWithFileName {
                                     diagnostics: Some(result.diagnostics.clone()),
                                     ..Default::default()
                                 },
                             );
                         }
+                        results.push(result);
                     }
                 }
             }

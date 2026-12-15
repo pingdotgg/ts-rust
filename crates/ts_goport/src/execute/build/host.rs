@@ -960,21 +960,6 @@ impl ParseConfigHost for BuildHost {
     }
 }
 
-// Go: build/host.go:35 `_ incremental.Host = (*host)(nil)`
-impl incremental::Host for BuildHost {
-    fn fs(&self) -> Rc<dyn Fs> {
-        CompilerHost::fs(self)
-    }
-
-    fn get_m_time(&self, file_name: &str) -> Option<SystemTime> {
-        BuildHost::get_m_time(self, file_name)
-    }
-
-    fn set_m_time(&self, file_name: &str, m_time: Option<SystemTime>) -> Result<(), FsError> {
-        BuildHost::set_m_time(self, file_name, m_time)
-    }
-}
-
 // Go: build/compilerHost.go:13 compilerHost
 // PORT: the host that the build task gives `compiler.NewProgram`: the
 // build host with the task's trace writer. Go nil `contentMapperProject`

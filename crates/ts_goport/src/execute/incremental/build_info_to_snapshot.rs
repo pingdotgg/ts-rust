@@ -24,10 +24,8 @@ pub fn build_info_to_snapshot(
         &config.get_build_info_file_name(),
         config.get_current_directory(),
     ));
-    let file_paths: Vec<Path> = build_info
-        .file_names
+    let file_paths: Vec<Path> = items(&build_info.file_names)
         .iter()
-        .flatten()
         .map(|file_name| {
             if is_build_info_file_name_default_library(file_name) {
                 return to_path(
@@ -52,20 +50,14 @@ pub fn build_info_to_snapshot(
         file_paths,
         file_path_set: Vec::new(),
     };
-    let file_path_set: Vec<Arc<FxIndexSet<Path>>> = build_info
-        .file_ids_list
-        .iter()
-        .flatten()
-        .map(|file_id_list| {
-            let mut file_set =
-                FxIndexSet::with_capacity_and_hasher(file_id_list.len(), Default::default());
-            for &file_id in file_id_list {
-                file_set.insert(to.to_file_path(file_id));
-            }
-            Arc::new(file_set)
-        })
-        .collect();
-    to.file_path_set = file_path_set;
+    for file_id_list in items(&build_info.file_ids_list) {
+        let mut file_set =
+            FxIndexSet::with_capacity_and_hasher(file_id_list.len(), Default::default());
+        for &file_id in file_id_list {
+            file_set.insert(to.to_file_path(file_id));
+        }
+        to.file_path_set.push(Arc::new(file_set));
+    }
     to.set_compiler_options();
     to.set_file_info_and_emit_signatures();
     to.set_referenced_map();
@@ -149,8 +141,7 @@ impl ToSnapshot<'_> {
     // Go: incremental/buildinfotosnapshot.go:115 setFileInfoAndEmitSignatures
     fn set_file_info_and_emit_signatures(&mut self) {
         let is_composite = self.snapshot.options.composite.is_true();
-        for (index, build_info_file_info) in self.build_info.file_infos.iter().flatten().enumerate()
-        {
+        for (index, build_info_file_info) in items(&self.build_info.file_infos).iter().enumerate() {
             let path = self.to_file_path(BuildInfoFileId(index as i32 + 1));
             let info = build_info_file_info.get_file_info().clone();
             // Add default emit signature as file's signature
@@ -166,7 +157,7 @@ impl ToSnapshot<'_> {
             self.snapshot.file_infos.insert(path, info);
         }
         // Fix up emit signatures
-        for value in self.build_info.emit_signatures.iter().flatten() {
+        for value in items(&self.build_info.emit_signatures) {
             if value.no_emit_signature() {
                 self.snapshot
                     .emit_signatures
@@ -181,7 +172,7 @@ impl ToSnapshot<'_> {
 
     // Go: incremental/buildinfotosnapshot.go:137 setReferencedMap
     fn set_referenced_map(&mut self) {
-        for entry in self.build_info.referenced_map.iter().flatten() {
+        for entry in items(&self.build_info.referenced_map) {
             let path = self.to_file_path(entry.file_id);
             let set = self.to_file_path_set(entry.file_id_list_id);
             self.snapshot.referenced_map.store_references(path, set);
@@ -190,7 +181,7 @@ impl ToSnapshot<'_> {
 
     // Go: incremental/buildinfotosnapshot.go:143 setChangeFileSet
     fn set_change_file_set(&mut self) {
-        for &file_id in self.build_info.change_file_set.iter().flatten() {
+        for &file_id in items(&self.build_info.change_file_set) {
             let file_path = self.to_file_path(file_id);
             self.snapshot.changed_files_set.insert(file_path);
         }
@@ -208,12 +199,7 @@ impl ToSnapshot<'_> {
                 );
             }
         }
-        for diagnostic in self
-            .build_info
-            .semantic_diagnostics_per_file
-            .iter()
-            .flatten()
-        {
+        for diagnostic in items(&self.build_info.semantic_diagnostics_per_file) {
             if diagnostic.file_id.0 != 0 {
                 let file_path = self.to_file_path(diagnostic.file_id);
                 self.snapshot
@@ -240,7 +226,7 @@ impl ToSnapshot<'_> {
 
     // Go: incremental/buildinfotosnapshot.go:169 setEmitDiagnostics
     fn set_emit_diagnostics(&mut self) {
-        for diagnostic in self.build_info.emit_diagnostics_per_file.iter().flatten() {
+        for diagnostic in items(&self.build_info.emit_diagnostics_per_file) {
             let file_path = self.to_file_path(diagnostic.file_id);
             let value = self.to_diagnostics_or_build_info_diagnostics_with_file_name(diagnostic);
             self.snapshot
@@ -251,16 +237,8 @@ impl ToSnapshot<'_> {
 
     // Go: incremental/buildinfotosnapshot.go:176 setAffectedFilesPendingEmit
     fn set_affected_files_pending_emit(&mut self) {
-        let Some(affected_files_pending_emit) = self
-            .build_info
-            .affected_files_pending_emit
-            .as_ref()
-            .filter(|list| !list.is_empty())
-        else {
-            return;
-        };
         let own_options_emit_kind = get_file_emit_kind(self.snapshot.options);
-        for pending_emit in affected_files_pending_emit {
+        for pending_emit in items(&self.build_info.affected_files_pending_emit) {
             let path = self.to_file_path(pending_emit.file_id);
             self.snapshot.affected_files_pending_emit.insert(
                 path,
@@ -275,22 +253,14 @@ impl ToSnapshot<'_> {
 
     // Go: incremental/buildinfotosnapshot.go:186 setPackageJsons
     fn set_package_jsons(&mut self) {
-        self.snapshot.package_jsons = Some(
-            self.build_info
-                .package_jsons
-                .iter()
-                .flatten()
-                .map(|package_json| self.to_absolute_path(package_json))
-                .collect(),
-        );
-        self.snapshot.missing_package_jsons = Some(
-            self.build_info
-                .missing_package_jsons
-                .iter()
-                .flatten()
-                .map(|package_json| self.to_absolute_path(package_json))
-                .collect(),
-        );
+        let absolute = |package_jsons: &Option<Vec<String>>| {
+            let paths = items(package_jsons).iter();
+            Some(paths.map(|path| self.to_absolute_path(path)).collect())
+        };
+        let package_jsons = absolute(&self.build_info.package_jsons);
+        let missing_package_jsons = absolute(&self.build_info.missing_package_jsons);
+        self.snapshot.package_jsons = package_jsons;
+        self.snapshot.missing_package_jsons = missing_package_jsons;
     }
 }
 

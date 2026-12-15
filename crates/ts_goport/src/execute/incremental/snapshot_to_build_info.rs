@@ -23,7 +23,8 @@ fn non_empty<T>(items: Vec<T>) -> Option<Vec<T>> {
 
 /// The paths in the order of Go `slices.Sort`: by the bytes of the paths
 /// (see `compare_go_bytes`).
-fn sorted(mut paths: Vec<Path>) -> Vec<Path> {
+fn sorted<'p>(paths: &mut dyn Iterator<Item = &'p Path>) -> Vec<Path> {
+    let mut paths: Vec<Path> = paths.cloned().collect();
     stable_sort_by(&mut paths, |a, b| compare_go_bytes(a.as_str(), b.as_str()));
     paths
 }
@@ -357,25 +358,21 @@ impl ToBuildInfo<'_> {
     fn set_compiler_options(&mut self) {
         let options = self.snapshot.options;
         let field_values = compiler_options_field_values(options);
-        let mut values: Vec<(&'static CommandLineOption, CompilerOptionsValue)> = Vec::new();
+        let mut values = IndexMap::default();
         for_each_compiler_option_value(
             options,
             &|option| option.affects_build_info,
             &mut |option, value, i| {
-                if is_zero_compiler_option_value(field_values[i].0, &value, options) {
-                    return false;
+                if !is_zero_compiler_option_value(field_values[i].0, &value, options) {
+                    // Make it relative to buildInfo directory if file path
+                    let value = self.to_relative_to_build_info_compiler_option_value(option, value);
+                    values.insert(option.name.to_string(), value);
                 }
-                values.push((option, value));
                 false
             },
         );
-        for (option, value) in values {
-            // Make it relative to buildInfo directory if file path
-            let value = self.to_relative_to_build_info_compiler_option_value(option, value);
-            self.build_info
-                .options
-                .get_or_insert_with(IndexMap::default)
-                .insert(option.name.to_string(), value);
+        if !values.is_empty() {
+            self.build_info.options = Some(values);
         }
     }
 
@@ -383,7 +380,7 @@ impl ToBuildInfo<'_> {
     fn set_referenced_map(&mut self) {
         let snapshot = self.snapshot;
         let entries: Vec<BuildInfoReferenceMapEntry> =
-            sorted(snapshot.referenced_map.get_paths_with_references())
+            sorted(&mut snapshot.referenced_map.get_paths_with_references())
                 .iter()
                 .map(|file_path| {
                     let references = snapshot
@@ -401,7 +398,7 @@ impl ToBuildInfo<'_> {
 
     // Go: incremental/snapshottobuildinfo.go:348 setChangeFileSet
     fn set_change_file_set(&mut self) {
-        let files = sorted(self.snapshot.changed_files_set.iter().cloned().collect());
+        let files = sorted(&mut self.snapshot.changed_files_set.iter());
         let ids: Vec<BuildInfoFileId> = files.iter().map(|file| self.to_file_id(file)).collect();
         self.build_info.change_file_set = non_empty(ids);
     }
@@ -411,32 +408,23 @@ impl ToBuildInfo<'_> {
         let snapshot = self.snapshot;
         for file in source_files() {
             let file_path = source_file_info(file).path().clone();
+            let mut entry = BuildInfoSemanticDiagnostic::default();
             match snapshot.semantic_diagnostics_per_file.get(&file_path) {
-                None => {
-                    if !snapshot.changed_files_set.contains(&file_path) {
-                        let file_id = self.to_file_id(&file_path);
-                        self.build_info
-                            .semantic_diagnostics_per_file
-                            .get_or_insert_with(Vec::new)
-                            .push(BuildInfoSemanticDiagnostic {
-                                file_id,
-                                ..Default::default()
-                            });
-                    }
+                None if !snapshot.changed_files_set.contains(&file_path) => {
+                    entry.file_id = self.to_file_id(&file_path);
                 }
+                None => continue,
                 Some(value) => {
-                    let diagnostics = self.to_build_info_diagnostics_of_file(&file_path, value);
-                    if diagnostics.is_some() {
-                        self.build_info
-                            .semantic_diagnostics_per_file
-                            .get_or_insert_with(Vec::new)
-                            .push(BuildInfoSemanticDiagnostic {
-                                diagnostics,
-                                ..Default::default()
-                            });
+                    entry.diagnostics = self.to_build_info_diagnostics_of_file(&file_path, value);
+                    if entry.diagnostics.is_none() {
+                        continue;
                     }
                 }
             }
+            self.build_info
+                .semantic_diagnostics_per_file
+                .get_or_insert_with(Vec::new)
+                .push(entry);
         }
     }
 
@@ -445,7 +433,7 @@ impl ToBuildInfo<'_> {
     // both empty. It marshals as `null` (`BuildInfoDiagnosticsOfFilePtr`).
     fn set_emit_diagnostics(&mut self) {
         let snapshot = self.snapshot;
-        let files = sorted(snapshot.emit_diagnostics_per_file.keys().cloned().collect());
+        let files = sorted(&mut snapshot.emit_diagnostics_per_file.keys());
         let mut entries = Vec::with_capacity(files.len());
         for file_path in &files {
             let value = &snapshot.emit_diagnostics_per_file[file_path];
@@ -459,13 +447,7 @@ impl ToBuildInfo<'_> {
     // Go: incremental/snapshottobuildinfo.go:383 setAffectedFilesPendingEmit
     fn set_affected_files_pending_emit(&mut self) {
         let snapshot = self.snapshot;
-        let files = sorted(
-            snapshot
-                .affected_files_pending_emit
-                .keys()
-                .cloned()
-                .collect(),
-        );
+        let files = sorted(&mut snapshot.affected_files_pending_emit.keys());
         let full_emit_kind = get_file_emit_kind(snapshot.options);
         for file_path in &files {
             let file = get_source_file_by_path(file_path);
@@ -507,25 +489,18 @@ impl ToBuildInfo<'_> {
 
     // Go: incremental/snapshottobuildinfo.go:408 setPackageJsons
     fn set_package_jsons(&mut self) {
-        let snapshot = self.snapshot;
-        if let Some(package_jsons) = &snapshot.package_jsons
-            && !package_jsons.is_empty()
-        {
-            let package_jsons = package_jsons
-                .iter()
-                .map(|package_json| self.relative_to_build_info(package_json))
-                .collect();
-            self.build_info.package_jsons = Some(package_jsons);
-        }
-        if let Some(missing_package_jsons) = &snapshot.missing_package_jsons
-            && !missing_package_jsons.is_empty()
-        {
-            let missing_package_jsons = missing_package_jsons
-                .iter()
-                .map(|package_json| self.relative_to_build_info(package_json))
-                .collect();
-            self.build_info.missing_package_jsons = Some(missing_package_jsons);
-        }
+        let relative = |package_jsons: &Option<Vec<String>>| {
+            let paths = items(package_jsons).iter();
+            non_empty(
+                paths
+                    .map(|path| self.relative_to_build_info(path))
+                    .collect(),
+            )
+        };
+        let package_jsons = relative(&self.snapshot.package_jsons);
+        let missing_package_jsons = relative(&self.snapshot.missing_package_jsons);
+        self.build_info.package_jsons = package_jsons;
+        self.build_info.missing_package_jsons = missing_package_jsons;
     }
 }
 

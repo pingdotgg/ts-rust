@@ -33,7 +33,7 @@ use crate::execute::build::command_line::parse_build_command_line;
 use crate::execute::build::host::TscExtendedConfigCache;
 use crate::execute::build::orchestrator::{Options as OrchestratorOptions, new_orchestrator};
 use crate::execute::incremental::emit_files::fs_error_text;
-use crate::execute::incremental::incremental::{create_host, new_build_info_reader};
+use crate::execute::incremental::incremental::new_build_info_reader;
 use crate::execute::incremental::program::{
     NestedEmitNow, Program as IncrementalProgram, new_program as new_incremental_program,
     read_build_info_program,
@@ -686,7 +686,6 @@ fn perform_incremental_compilation(
         Some(_) => None,
         None => Some(new_incremental_program(
             old_program.as_ref(),
-            create_host(host),
             Some(nested_emit_now),
             testing.is_some(),
         )),

@@ -754,6 +754,12 @@ impl Custom<Json> for BuildInfoResolvedRoot {
 }
 goport_cell::shape_custom!(Json, BuildInfoResolvedRoot);
 
+/// The items of a list of the build info or the snapshot. An absent list (Go
+/// nil) has none.
+pub(super) fn items<T>(list: &Option<Vec<T>>) -> &[T] {
+    list.as_deref().unwrap_or_default()
+}
+
 // Go: incremental/buildInfo.go:473 BuildInfo
 // PORT: Go `*collections.OrderedMap[string, any]` is
 // `Option<IndexMap<String, CompilerOptionsValue>>`. Go `any` values read
