@@ -524,6 +524,20 @@ pub mod raw {
         }
     }
 
+    /// Changes a field from `old` to `new`, or returns the value that it has
+    /// in place of `old`. It publishes and sees objects as `publish32`.
+    #[inline(always)]
+    pub(crate) fn cas32(h: u32, offset: usize, old: u32, new: u32) -> Result<u32, u32> {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at32(h, offset).compare_exchange(old, new, Ordering::AcqRel, Ordering::Acquire)
+    }
+
+    #[inline(always)]
+    pub(crate) fn cas64(h: u32, offset: usize, old: u64, new: u64) -> Result<u64, u64> {
+        debug_assert!(h > EMPTY, "write to a nil object");
+        at64(h, offset).compare_exchange(old, new, Ordering::AcqRel, Ordering::Acquire)
+    }
+
     /// Sets `bits` in a word that other threads can change too.
     #[inline(always)]
     pub fn or32(h: u32, offset: usize, bits: u32) {
