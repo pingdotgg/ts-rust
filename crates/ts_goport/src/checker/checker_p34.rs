@@ -156,6 +156,12 @@ impl Checker {
         lazy::touches()
     }
 
+    /// True while a member table or another result can be seen that is not the
+    /// last one.
+    pub(crate) fn shows_part(&self) -> bool {
+        self.members_in_progress != 0 || self.infer_memo.partial != 0
+    }
+
     /// PERF, not in Go: drops the kept answers that can read the resolved
     /// signature of a call.
     #[cold]
