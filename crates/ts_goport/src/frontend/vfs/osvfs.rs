@@ -599,7 +599,9 @@ pub fn os_fs_realpath(path: &str) -> String {
     if is_network_path(&path) {
         return orig.to_string();
     }
-    normalize_slashes(&path).into()
+    // Go: tspath/rooted_path.go:48 RootedPathFromAbsolute
+    try_rooted_path_from_absolute(&path)
+        .unwrap_or_else(|| crate::core::go_panic("path must be absolute".to_string()))
 }
 
 impl OsFs {
