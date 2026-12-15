@@ -51,9 +51,11 @@ const { exitCode, diagnostics, files } = await tsc(["-p", "/app"], {
 tsc's usual text.
 
 In a browser, call `tsc` from a module Web Worker, as `examples/browser` does, so that a run does not
-block the page. It also works on the page's main thread. A Safari worker has a small stack and no
-JSPI: a run there fails at about 230 terms of `1 + 1 + ...`, or at a chain of 200 method calls.
-Chrome and Firefox workers reach about 1,000 to 1,500 terms, and Safari's main thread about 7,000.
+block the page. It also works on the page's main thread. With emit on, a Chrome worker reaches about
+800 terms of `1 + 1 + ...` and a chain of 700 method calls. A Safari worker has a small stack and no
+JSPI: a run there fails at about 230 terms, or at a chain of 200 method calls, and on Safari's main
+thread at about 7,000 terms. The Safari numbers are from an older module. In Bun, which has the same
+engine, the present module reaches about 20% less than that one.
 Serve `ts_rust.wasm` as `application/wasm`, so that it compiles while it downloads.
 To try the example, run `python3 -m http.server -d npm/wasm` and open
 `http://localhost:8000/examples/browser/`.

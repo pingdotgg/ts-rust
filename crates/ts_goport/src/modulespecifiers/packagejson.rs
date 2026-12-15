@@ -732,8 +732,8 @@ impl JsonParser<'_> {
         }
         let text = std::str::from_utf8(&self.s[start..self.pos])
             .map_err(|_| self.err("invalid number"))?;
-        text.parse::<f64>()
+        crate::jsnum::parse_float(text)
             .map(JSONValue::Number)
-            .map_err(|_| self.err("invalid number"))
+            .ok_or_else(|| self.err("invalid number"))
     }
 }

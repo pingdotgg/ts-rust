@@ -345,7 +345,85 @@ fn parse_decimal_float(text: &str) -> Option<f64> {
             return None;
         }
     }
-    text.parse().ok()
+    parse_float(text)
+}
+
+/// The value of a decimal number: digits with an optional `-`, fraction and
+/// exponent. It rounds to nearest even, as Go `strconv.ParseFloat` does.
+#[must_use]
+pub fn parse_float(text: &str) -> Option<f64> {
+    // The parser of `core` has a table of 10 KB that no compressor can
+    // shrink, so the wasm module does without it.
+    if cfg!(target_family = "wasm") {
+        parse_float_exact(text)
+    } else {
+        text.parse().ok()
+    }
+}
+
+/// `parse_float` with big integers in place of a table.
+fn parse_float_exact(text: &str) -> Option<f64> {
+    let (text, sign) = text
+        .strip_prefix('-')
+        .map_or((text, 1.0), |text| (text, -1.0));
+    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = [integer, fraction].concat();
+    let digits = digits.trim_start_matches('0');
+    let limit = if exponent.starts_with('-') {
+        i64::MIN / 2
+    } else {
+        i64::MAX / 2
+    };
+    let exponent = exponent.parse().unwrap_or(limit) - fraction.len() as i64;
+    // The value is below 10^end, and not below 10^(end - 1).
+    let end = digits.len() as i64 + exponent;
+    if digits.is_empty() || end < -323 {
+        return Some(sign * 0.0);
+    }
+    if end > 309 {
+        return Some(sign * f64::INFINITY);
+    }
+    if let Some(value) = parse_safe_integer(digits, 10)
+        && exponent.abs() <= 22
+    {
+        // The value and the power are exact, so this rounds one time.
+        let power = (0..exponent.abs()).fold(1.0, |power, _| power * 10.0);
+        let value = sign * value as f64;
+        return Some(if exponent < 0 {
+            value / power
+        } else {
+            value * power
+        });
+    }
+    let mut number = BigInt::parse_bytes(digits.as_bytes(), 10)?;
+    let mut divisor = BigInt::from(10).pow(exponent.unsigned_abs() as u32);
+    if exponent >= 0 {
+        number *= std::mem::replace(&mut divisor, BigInt::from(1));
+    }
+    // The first 64 bits or more of the quotient. The last one is also 1 when
+    // the division leaves a rest.
+    let shift = (64 + divisor.bits()).saturating_sub(number.bits());
+    number <<= shift;
+    let quotient = &number / &divisor;
+    let exact = &quotient * &divisor == number;
+    let mut quotient = quotient.into_parts().1;
+    if !exact {
+        quotient.set_bit(0, true);
+    }
+    // The value is below 2^top. An `f64` has 53 bits, or fewer when its last
+    // bit would be below 2^-1074.
+    let top = quotient.bits() as i64 - shift as i64;
+    if top > 1024 {
+        return Some(sign * f64::INFINITY);
+    }
+    let Ok(precision) = u64::try_from((top + 1074).min(53)) else {
+        return Some(sign * 0.0);
+    };
+    let bits = round_half_even(&quotient, precision).0.to_u64()?;
+    // The first of the 53 bits, and a carry, add to the exponent.
+    let exponent = (top + 1021).max(0) as u64;
+    Some(sign * f64::from_bits((exponent << 52) + bits))
 }
 
 fn is_number_character(character: char) -> bool {
@@ -882,7 +960,8 @@ mod go_math {
 #[cfg(test)]
 mod tests {
     use super::{
-        BigInt, MAX_SAFE_INTEGER, MIN_SAFE_INTEGER, Number, PseudoBigInt, parse_pseudo_big_int,
+        BigInt, MAX_SAFE_INTEGER, MIN_SAFE_INTEGER, Number, PseudoBigInt, parse_float_exact,
+        parse_pseudo_big_int,
     };
 
     // The expected bits are Go's: `math.Float64bits(float64(jsnum.FromString(text)))`
@@ -1229,6 +1308,63 @@ mod tests {
         }
         for invalid in ["NaN", ".", "1e", "++0", "0_0", "0b2", "1.f", "\u{200b}"] {
             assert!(Number::from_string(invalid).is_nan(), "{invalid:?}");
+        }
+    }
+
+    /// The parser of the wasm module gives the same bits as `core`.
+    #[test]
+    fn exact_float_parser_equals_core() {
+        let same = |text: &str| {
+            let (exact, core) = (parse_float_exact(text).unwrap(), text.parse::<f64>());
+            assert_eq!(exact.to_bits(), core.unwrap().to_bits(), "{text}");
+        };
+        // Zeros, the ends of the ranges, and values halfway between two floats.
+        for text in [
+            "0",
+            "-0.00e5",
+            "1e-400",
+            "1e400",
+            "1e99999999999999999999",
+            "1e-99999999999999999999",
+            "1.7976931348623157e308",
+            "1.7976931348623158e308",
+            "1.797693134862315808e308",
+            "17976931348623159e292",
+            "2.2250738585072011e-308",
+            "2.2250738585072014e-308",
+            "4.9406564584124654e-324",
+            "2.4703282292062327e-324",
+            "2.4703282292062328e-324",
+            "9007199254740993",
+            "9007199254740993.0000000000000000000000001",
+            "9007199254740995e0",
+            "0.500000000000000166533453693773481063544750213623046875",
+            "123456789e-22",
+            "3e23",
+        ] {
+            same(text);
+        }
+        let mut state = 1_u64;
+        for _ in 0..20_000 {
+            state = state
+                .wrapping_mul(0x5851_f42d_4c95_7f2d)
+                .wrapping_add(0x1405_7b7e_f767_814f);
+            let digits = state >> (state % 61);
+            same(&format!(
+                "{digits}e{}",
+                (state >> 40) as i64 % 330 - 340 * i64::from(state % 7 > 2)
+            ));
+            same(&format!("{}.{digits:019}", state >> 50));
+            let float = f64::from_bits(state);
+            if float.is_finite() {
+                same(&format!("{float:e}"));
+            }
+            // Halfway between two floats, and a little more or less.
+            let tie = (u128::from(state >> 12 | 1 << 52) << 1 | 1) << (state % 70);
+            same(&format!("{tie}.0"));
+            same(&format!("{tie}.0001"));
+            same(&format!("{}.9999e-3", tie - 1));
+            same(&format!("{}.9999", tie - 1));
         }
     }
 

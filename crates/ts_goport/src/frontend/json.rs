@@ -1458,9 +1458,8 @@ impl UnmarshalerFrom for f64 {
                 let JsonToken::Number(raw) = dec.read_token()? else {
                     unreachable!("peeked a number")
                 };
-                // The strict JSON grammar is a subset of the Rust float syntax,
-                // and both round to nearest.
-                let v: f64 = raw.parse().map_err(|_| JsonError::new("invalid number"))?;
+                let v = crate::jsnum::parse_float(&raw)
+                    .ok_or_else(|| JsonError::new("invalid number"))?;
                 *self = v;
                 if v.is_infinite() {
                     return Err(crate::frontend::json_ext::unmarshal_value_error(
