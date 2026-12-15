@@ -16,7 +16,9 @@
 //!   16 GiB after its end (`GUARD`), so the process stops;
 //! - memory of the region is never unmapped. A freed chunk (`Bump::drop`)
 //!   reads as zeros and is then used again, so a stale handle reads zeros or
-//!   the data of another object: a logic error, not undefined behavior;
+//!   the data of another object. That is a logic error. But a write through
+//!   it can change the text of a `&str`, which is undefined behavior, and the
+//!   compiler does not find it: an owner must live longer than its handles;
 //! - each field access is one atomic operation of the field's size, so two
 //!   threads never race. `Relaxed` is a plain `mov` or `ldr`.
 //!
