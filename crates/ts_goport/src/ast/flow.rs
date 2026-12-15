@@ -17,8 +17,7 @@
 //! which a walk reads anyway. A bit only saves work: it can get lost when
 //! two threads write the same flow node.
 
-use crate::ast::Node;
-use crate::flags::FlowFlags;
+use crate::prelude::*;
 use goport_cell::heap::{Bump, owner};
 use goport_cell::heap_struct;
 use goport_cell::list::{List, Scalar};
@@ -41,6 +40,54 @@ const NOTES: usize = 12;
 const CLAUSE_START: usize = 12;
 const CLAUSE_END: usize = 16;
 
+/// A set of names: one bit for each name. Two names can have the same bit, so
+/// it only tells that a name is not in the set. Bit 0 is for what is no name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NameSet(u32);
+
+impl NameSet {
+    pub const ALL: Self = Self(!0);
+    /// No name.
+    pub const NONE: Self = Self(1);
+
+    #[inline]
+    #[must_use]
+    pub fn with(self, name: Name) -> Self {
+        let hash = name.id().wrapping_mul(0x9e37_79b9);
+        Self(self.0 | 2 << ((u64::from(hash) * 31) >> 32))
+    }
+
+    /// The name of the target `node` of an assignment. `ALL` when Go's
+    /// checker does more with the target than to compare its name.
+    fn of_target(node: Node) -> Self {
+        let name = match node.kind() {
+            // `for (const x in y)` also narrows `y`.
+            SyntaxKind::VariableDeclaration
+                if node.parent().parent().kind() == SyntaxKind::ForInStatement =>
+            {
+                return Self::ALL;
+            }
+            SyntaxKind::VariableDeclaration
+            | SyntaxKind::BindingElement
+            | SyntaxKind::PropertyAccessExpression => node.name(),
+            // Go resolves an identifier.
+            _ => return Self::ALL,
+        };
+        match name.kind() {
+            SyntaxKind::Identifier | SyntaxKind::PrivateIdentifier => {
+                Self(0).with(name.text_name())
+            }
+            _ => Self::ALL,
+        }
+    }
+
+    #[inline(always)]
+    #[must_use]
+    pub fn intersects(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+}
+
 /// The bit of the checker with this number (from 1) in the flow nodes: one
 /// that no Go flag has. Later checkers have none.
 #[must_use]
@@ -60,7 +107,11 @@ impl FlowNodeId {
     /// Go `&FlowNode{Flags: flags, Node: node, Antecedent: antecedent}`.
     #[must_use]
     pub fn new_ex(heap: &Bump, flags: FlowFlags, node: Node, antecedent: Self) -> Self {
-        Self::with_bytes(heap, 16, flags, node, antecedent)
+        let flow = Self::with_bytes(heap, 16, flags, node, antecedent);
+        if flags.intersects(FlowFlags::ASSIGNMENT) {
+            Scalar::store(flow.bits(), NOTES, NameSet::of_target(node).0);
+        }
+        flow
     }
 
     #[inline]
@@ -117,6 +168,15 @@ impl FlowNodeId {
     pub fn next(self) -> Self {
         debug_assert!(self.antecedent().is_some(), "no antecedent");
         Scalar::load(self.bits(), ANTECEDENT)
+    }
+
+    /// The name of the target of the assignment at this flow node.
+    // PERF: a walk passes most assignments without a read of their nodes.
+    #[inline(always)]
+    #[must_use]
+    pub fn assigned_name(self) -> NameSet {
+        debug_assert!(self.flags().intersects(FlowFlags::ASSIGNMENT));
+        NameSet(Scalar::load(self.bits(), NOTES))
     }
 
     /// True when the checker with this bit knows that the call at this flow

@@ -46,6 +46,9 @@ pub struct SharedFlow {
 #[derive(Clone)]
 pub struct FlowState {
     pub reference: Node,
+    /// PORT: not in Go. The names of `reference` (`assigns_other_name`), or
+    /// the default value while they are not known.
+    names: NameSet,
     pub declared_type: TypeId,
     pub initial_type: TypeId,
     pub flow_container: Node,
@@ -60,6 +63,7 @@ impl Default for FlowState {
     fn default() -> Self {
         Self {
             reference: Node::NIL,
+            names: NameSet::default(),
             declared_type: TypeId::NIL,
             initial_type: TypeId::NIL,
             flow_container: Node::NIL,
@@ -237,6 +241,10 @@ impl Checker {
             }
             let t: FlowType;
             if flags.intersects(FlowFlags::ASSIGNMENT) {
+                if self.assigns_other_name(f, flow) {
+                    flow = flow.next();
+                    continue;
+                }
                 t = self.get_type_at_flow_assignment(f, flow);
                 if t.is_nil() {
                     flow = flow.next();
@@ -328,15 +336,51 @@ pub fn get_branch_label_antecedents(
 }
 
 impl Checker {
+    /// True when the names show that `get_type_at_flow_assignment` gives nil
+    /// and does nothing else.
+    #[inline(always)]
+    fn assigns_other_name(&self, f: &mut FlowState, flow: FlowNodeId) -> bool {
+        if f.names == NameSet::default() {
+            f.names = self.names_of_reference(f.reference);
+        }
+        !flow.assigned_name().intersects(f.names)
+    }
+
+    /// The names that `is_matching_reference` and `contains_matching_reference`
+    /// compare for `node`. `ALL` when they do more than to compare names.
+    fn names_of_reference(&self, mut node: Node) -> NameSet {
+        let mut names = NameSet::NONE;
+        loop {
+            match node.kind() {
+                SyntaxKind::PropertyAccessExpression => {
+                    names = names.with(node.name().text_name());
+                    node = node.expression();
+                }
+                SyntaxKind::ParenthesizedExpression | SyntaxKind::NonNullExpression => {
+                    node = node.expression();
+                }
+                SyntaxKind::Identifier => {
+                    // Go resolves the identifier at the first compare. All
+                    // unknown names have the same symbol.
+                    let symbol = self.linked_symbol(node);
+                    if symbol.is_nil() || symbol == self.unknown_symbol {
+                        return NameSet::ALL;
+                    }
+                    return names.with(node.text_name());
+                }
+                SyntaxKind::ThisKeyword | SyntaxKind::SuperKeyword => return names,
+                _ => return NameSet::ALL,
+            }
+        }
+    }
+
     // Go: checker/flow.go:220 getTypeAtFlowAssignment
     pub fn get_type_at_flow_assignment(&mut self, f: &mut FlowState, flow: FlowNodeId) -> FlowType {
         let node = flow.node();
         let (reference, declared_type) = (f.reference, f.declared_type);
         // Assignments only narrow the computed type if the declared type is a union type. Thus, we
         // only need to evaluate the assigned type if the declared type is a union type.
-        if !self.matching_reference_memo_says_no(reference, node)
-            && self.is_matching_reference(reference, node)
-        {
+        if self.is_matching_reference(reference, node) {
             if !self.is_reachable_flow_node(flow) {
                 return FlowType {
                     t: self.unreachable_never_type,
