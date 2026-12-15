@@ -10,10 +10,12 @@ They are not members of the workspace.
 
 ## Why
 
-The compiler has about 500 types of hash maps. Rust makes a copy of the table code for each of
-them. Here all maps of the type `FxHashMap` or `FxHashSet` run one copy. This made `tsc` 525 KB
-smaller (opt-level z). With opt-level 3 a check needs as many instructions as before (at most
-0.1% more). With opt-level z it needs up to 0.7% more.
+The compiler has hundreds of types of hash maps. Rust makes a copy of the table code for each of
+them. Here all maps of the type `FxHashMap` or `FxHashSet` run one copy. This made `tsc` 556 KB
+smaller (opt-level z). An operation of a shared map costs more there. So the hot caches of the
+checker are `FlatMap` or `ClearMap` (`crates/ts_goport/src/checker/flat_map.rs`), and a check needs
+as many instructions as before: with one thread at most 0.14% more with opt-level z, and fewer with
+opt-level 3.
 
 ## What we changed
 

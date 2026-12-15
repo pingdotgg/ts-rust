@@ -47,8 +47,8 @@ impl<A: Word + Eq + Default, B: Word + Eq + Default> FlatKey for (A, B) {
 const MIN_SLOTS: usize = 8;
 
 /// The most keys that `slots` slots hold: 3/4.
-// PERF: with 1/2, a search is a bit shorter, but the caches of the checker
-// take 40% more memory (3% of the peak of VS Code).
+// PERF: with 1/2, a search is a bit shorter, but the peak memory of a check
+// with one thread was 1.1 to 5.8% higher (VS Code: 3.8%).
 const fn max_used(slots: usize) -> usize {
     slots * 3 / 4
 }
