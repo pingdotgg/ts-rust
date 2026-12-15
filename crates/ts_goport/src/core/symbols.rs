@@ -5,7 +5,7 @@
 use super::{FlowFlags, Node};
 use crate::flags::{CheckFlags, SymbolFlags};
 use goport_cell::atom::{Atom, Known};
-use goport_cell::heap::Bump;
+use goport_cell::heap::{Bump, raw};
 use goport_cell::list::List;
 use goport_cell::table::{NameMap, NameMapIter};
 use goport_cell::{heap_struct, scalar_newtype};
@@ -458,6 +458,16 @@ impl SymbolId {
         symbol.set_flags(flags);
         symbol.set_name(name.into());
         symbol
+    }
+
+    /// Gives a new symbol its ids. No other thread can know the symbol.
+    // PERF: plain stores. Each `publish_*` is a locked instruction, and with
+    // those a new symbol took 1.8% of the cycles of T3 client-runtime.
+    #[inline]
+    pub fn set_new_ids(self, go_id: u32, link_index: u32) {
+        debug_assert!(self.go_id() == 0 && self.link_index() == 0);
+        raw::store32(self.0, 32, go_id);
+        raw::store32(self.0, 36, link_index);
     }
 
     /// Go `symbol != nil`, as an `Option`.

@@ -11,6 +11,7 @@
 //! have (the `Checker` fields say which stores are sparse). `has` and
 //! `try_get` answer "a record exists", as Go's `TryGet` does.
 
+use crate::core::next_link_index;
 use crate::prelude::*;
 
 // Go: checker/links.go:16 nodeLinkStore
@@ -55,14 +56,14 @@ impl ValueSymbolLinkStore {
     }
 
     /// Go `symbolLinkStore.Get` followed by writes to the new record
-    /// (`LinkStore::insert_new`).
+    /// (`LinkStore::insert_new`). The caller has just made `symbol`.
     #[inline]
     pub fn insert_new_by_id(
         &mut self,
         symbol: SymbolId,
         value: ValueSymbolLinks,
     ) -> &mut ValueSymbolLinks {
-        self.ids.get_symbol_id(symbol);
+        symbol.set_new_ids(self.ids.next_go_id(), next_link_index());
         let links = self.links.insert_new(symbol, value);
         links.has_id = true;
         links

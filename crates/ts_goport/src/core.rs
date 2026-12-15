@@ -362,6 +362,11 @@ const LINK_INDEX_BLOCK: u32 = LINK_PAGE_SIZE as u32;
 #[cold]
 #[inline(never)]
 fn give_link_index(symbol: SymbolId) -> u32 {
+    symbol.publish_link_index(next_link_index())
+}
+
+/// Takes the next link index of this thread.
+pub fn next_link_index() -> u32 {
     use std::cell::Cell;
     use std::sync::atomic::Ordering::Relaxed;
     thread_local! {
@@ -375,12 +380,8 @@ fn give_link_index(symbol: SymbolId) -> u32 {
             next = NEXT_LINK_INDEX.fetch_add(LINK_INDEX_BLOCK, Relaxed);
             left = LINK_INDEX_BLOCK;
         }
-        let index = symbol.publish_link_index(next);
-        if index == next {
-            (next, left) = (next + 1, left - 1);
-        }
-        block.set((next, left));
-        index
+        block.set((next + 1, left - 1));
+        next
     })
 }
 
