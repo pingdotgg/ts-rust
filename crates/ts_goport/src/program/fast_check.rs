@@ -278,7 +278,9 @@ impl Pass {
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // True until the checker has checked a file.
             let mut is_new = true;
-            while let Some((i, mut needs_new_checker)) = self.next(me) {
+            while let Some((i, renews)) = self.next(me) {
+                let mut needs_new_checker =
+                    renews || with_checker_at(me, |checker| checker.leaves_order.get());
                 loop {
                     if needs_new_checker && !is_new {
                         renew_checker(me);

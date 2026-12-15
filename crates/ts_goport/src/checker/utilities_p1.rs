@@ -667,6 +667,8 @@ impl Checker {
             return r;
         }
         if self.is_of_this_file(type1) && self.is_of_this_file(type2) {
+            // The list of the members keeps the order of this file.
+            self.leaves_order.set(true);
             return type1.number().cmp(&type2.number()) as i32;
         }
         self.first_decides();
