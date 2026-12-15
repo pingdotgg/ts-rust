@@ -142,7 +142,17 @@ fn kind(granule: usize) -> &'static AtomicU8 {
 /// The granule of a pointer into the region.
 #[inline(always)]
 fn granule_of(p: *mut u8) -> usize {
-    (p.expose_provenance() >> SHIFT).wrapping_sub(sys::base() >> SHIFT)
+    (p.addr() >> SHIFT).wrapping_sub(sys::base() >> SHIFT)
+}
+
+/// The pointer to the whole object at `p`. The one of a caller can be valid
+/// for the bytes of its layout only (from a `Box`), and the next owner of the
+/// object can use more.
+// `expose`: when a `Box` is an argument of `drop`, only its own pointer can
+// write to it until that call ends.
+#[inline(always)]
+fn whole(p: *mut u8) -> *mut u8 {
+    std::ptr::with_exposed_provenance_mut(p.expose_provenance())
 }
 
 #[inline(always)]
@@ -540,7 +550,7 @@ fn malloc(size: usize) -> *mut u8 {
 #[inline(never)]
 unsafe fn free(p: *mut u8) {
     // SAFETY: as this function.
-    unsafe { small::free(p, kind(granule_of(p)).load(Relaxed) as usize) }
+    unsafe { small::free(whole(p), kind(granule_of(p)).load(Relaxed) as usize) }
 }
 
 #[inline(never)]
@@ -567,12 +577,12 @@ unsafe fn realloc(p: *mut u8, old: usize, new: usize) -> *mut u8 {
     let bin = kind(start).load(Relaxed) as usize;
     if new <= SMALL {
         if bin == bin_of(new) {
-            return p;
+            return whole(p);
         }
     } else if bin == LARGE {
         let (len, need) = (large_len(start), new.div_ceil(GRANULE));
         if len == need || PAGES.with(|pages| pages.resize(start, len, need)) {
-            return p;
+            return whole(p);
         }
     }
     let to = malloc(new);
