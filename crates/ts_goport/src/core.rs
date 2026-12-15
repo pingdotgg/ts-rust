@@ -123,7 +123,17 @@ pub struct Diagnostic {
 /// `ToString`. Example: `args![self.type_to_string(t), count]`.
 #[macro_export]
 macro_rules! args {
-    ($($arg:expr),* $(,)?) => { vec![$(::std::string::ToString::to_string(&$arg)),*] };
+    () => { ::std::vec::Vec::new() };
+    ($($arg:expr),* $(,)?) => {
+        $crate::core::args_list([$(::std::string::ToString::to_string(&$arg)),*])
+    };
+}
+
+/// The list of `args!`. A function, so that the 850 places with arguments are
+/// small.
+#[inline(never)]
+pub fn args_list<const N: usize>(args: [String; N]) -> Vec<String> {
+    args.into()
 }
 
 // Go panics and unported hits: `gopanic.rs` in goport_util.
