@@ -11,7 +11,7 @@
 //! Go's split (`PendingCheckerGroup::wait`), so the output is Go's.
 //!
 //! The workers of a store have the same types, so it does not matter who
-//! checks a file. There all files are in one queue, the heavy ones first, and
+//! checks a file. There all files are in one queue (`one_queue`), and
 //! each file is a job (`checker/file_job.rs`): what a worker says about it
 //! does not depend on other files. But Go's checker can enter a cycle in
 //! another file first, so the signs stay.
@@ -135,10 +135,28 @@ fn next_random(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The positions of `files` for the workers of a store. The heavy files are
-/// first, so that none of them starts late.
-fn one_queue(mut queue: Vec<usize>, files: &[Node], weights: &[u64]) -> VecDeque<usize> {
-    queue.sort_by_key(|&i| (Reverse(weights[i]), i));
+/// The queue of `count` workers of a store. The files go as in the program,
+/// where a file comes after its imports. A heavy file goes earlier, so that it
+/// does not run alone at the end.
+// PERF: with all heavy files first, the workers start where they need most
+// types of the program, and make the same types at the same time.
+fn one_queue(
+    mut files_left: Vec<usize>,
+    files: &[Node],
+    weights: &[u64],
+    count: usize,
+) -> VecDeque<usize> {
+    files_left.sort_unstable();
+    let work: u64 = files_left.iter().map(|&i| weights[i]).sum();
+    let mut before = 0;
+    let mut starts = Vec::with_capacity(files_left.len());
+    for i in files_left {
+        let latest = work.saturating_sub(weights[i] * count as u64 * 2);
+        starts.push((latest.min(before), i));
+        before += weights[i];
+    }
+    starts.sort_unstable();
+    let mut queue: Vec<usize> = starts.into_iter().map(|(_, i)| i).collect();
     let order = crate::fast_mode::store_order();
     if order == "rev" {
         queue.reverse();
@@ -257,7 +275,12 @@ impl Pass {
             .map(|(queue, &kept)| checked(&queue[..kept]).len())
             .collect();
         if workers {
-            let queue = one_queue(queues.into_iter().flatten().collect(), &files, &weights);
+            let queue = one_queue(
+                queues.into_iter().flatten().collect(),
+                &files,
+                &weights,
+                split.queues.len(),
+            );
             // A test can leave files out.
             open = queue.len();
             results = vec![Some(Vec::new()); files.len()];
